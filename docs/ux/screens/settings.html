@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+  /* Settings: one place, a menu on the left (app pages, a line, then a page per installed plugin), search on top
+     that finds any setting on any page. Every setting is a row; every on/off is a switch on the right. */
+  body { overflow: hidden; }
+  .win { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: 252px minmax(0, 1fr); background: var(--al-bg); }
+  .nav { display: flex; flex-direction: column; min-height: 0; background: var(--al-bg-bar); border-right: 1px solid var(--al-border); }
+  .nav-top { height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 16px; }
+  .traffic { display: flex; gap: 8px; margin-right: 8px; }
+  .traffic span { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+  .traffic span:nth-child(2) { background: #febc2e; } .traffic span:nth-child(3) { background: #28c840; }
+  .back { margin: 2px 10px 8px; justify-content: flex-start; gap: 8px; height: 30px; }
+  .back .pd { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .back kbd { margin-left: auto; }
+  .search { margin: 0 10px 8px; position: relative; }
+  .search input { width: 100%; padding-left: 28px; }
+  .search svg { position: absolute; left: 8px; top: 6px; color: var(--al-fg-subtle); }
+  .nav-list { flex: 1; overflow-y: auto; padding: 0 8px 12px; list-style: none; margin: 0; }
+  .nav-cap { padding: 14px 10px 4px; font-size: var(--al-text-s); font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--al-fg-subtle); display: flex; }
+  .nav-sep { border-top: 1px solid var(--al-border-strong); margin: 10px 8px 0; }
+  .nav a { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; }
+  .nav a:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+  .nav a[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); font-weight: 500; }
+  .nav a .tail { margin-left: auto; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+  .nav a .off { margin-left: auto; font-size: var(--al-text-s); color: var(--al-fg-subtle); border: 1px dashed var(--al-border-strong); border-radius: 8px; padding: 0 6px; }
+  .main { overflow-y: auto; min-height: 0; }
+  .content { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; }
+  .phead { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+  .phead h1 { font-size: var(--al-text-xl); }
+  .phead .sub { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .phead .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .picon { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--al-accent-soft); color: var(--al-accent); }
+  .picon.sm { width: 28px; height: 28px; border-radius: 7px; }
+  .picon svg.al-i { width: 18px; height: 18px; }
+  .scope { display: flex; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); margin-top: 3px; }
+  .scope button { height: 20px; padding: 0 6px; font-size: var(--al-text-s); }
+  .scope .al-chip { height: 18px; }
+  .al-set-row.over { box-shadow: inset 3px 0 0 var(--al-accent); }
+  .pl-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 14px; }
+  .pl-row + .pl-row { border-top: 1px solid var(--al-border); }
+  .pl-row .t { display: grid; gap: 2px; min-width: 0; }
+  .pl-row .t small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .pl-row .here { display: flex; align-items: center; gap: 8px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .pcard { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); text-align: left; height: auto; font-weight: 400; justify-content: stretch; white-space: normal; }
+  .pcard:hover { border-color: var(--al-border-strong); background: var(--al-surface-1); box-shadow: 0 2px 8px var(--al-shadow); }
+  .pcard .top { display: flex; align-items: center; gap: 10px; }
+  .pcard b { font-weight: 600; }
+  .pcard p { margin: 0; color: var(--al-fg-muted); font-size: var(--al-text-s); line-height: 1.45; }
+  .pcard .meta { font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 16px; }
+  .chips button { height: 24px; border-radius: 12px; font-size: var(--al-text-s); padding: 0 10px; }
+  .chips button[aria-pressed='true'] { background: var(--al-accent-soft); border-color: transparent; color: var(--al-fg); }
+  .caps { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  .caps li { display: flex; gap: 10px; align-items: flex-start; }
+  .caps svg { color: var(--al-fg-subtle); margin-top: 1px; }
+  .steps { display: grid; gap: 10px; }
+  .step { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
+  .step .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--al-text-s); font-weight: 700; background: var(--al-surface-3); flex: none; }
+  .step.done .n { background: var(--al-status-waiting); color: var(--al-bg); }
+  .step .b { flex: 1; display: grid; gap: 4px; }
+  .step .b span { color: var(--al-fg-muted); }
+  .theme-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .tcard { display: grid; gap: 8px; padding: 8px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); height: auto; justify-content: stretch; }
+  .tcard[aria-pressed='true'] { border-color: var(--al-accent); box-shadow: 0 0 0 2px var(--al-accent-soft); }
+  .tprev { display: grid; grid-template-columns: 1fr 1fr; border-radius: 6px; overflow: hidden; height: 64px; }
+  .tprev div { display: grid; grid-template-columns: 14px 1fr; }
+  .tprev i { display: block; }
+  .tcard span { font-weight: 500; text-align: left; }
+  .kb-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 8px 14px; }
+  .kb-row + .kb-row { border-top: 1px solid var(--al-border); }
+  .kb-row .keys { display: flex; gap: 3px; }
+  .nt-row { display: grid; grid-template-columns: 16px 18px minmax(0, 1fr) 150px 110px auto; gap: 10px; align-items: center; padding: 8px 14px; }
+  .nt-row + .nt-row { border-top: 1px solid var(--al-border); }
+  .nt-row .grip { color: var(--al-fg-subtle); cursor: grab; }
+  .nt-row .m { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .results .al-row { cursor: default; }
+  mark { background: var(--al-accent-soft); color: inherit; border-radius: 2px; }
+  .hidden-note { margin-top: 14px; font-size: var(--al-text-s); color: var(--al-fg-subtle); display: flex; gap: 6px; align-items: center; }
+  .detail-head { display: flex; gap: 14px; align-items: flex-start; }
+  .detail-head .t { flex: 1; display: grid; gap: 4px; }
+  .detail-head p { margin: 0; color: var(--al-fg-muted); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .dev-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+  .dev-row + .dev-row { border-top: 1px solid var(--al-border); }
+  .dev-row .t { flex: 1; display: grid; gap: 2px; }
+  .dev-row small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="win">
+  <aside class="nav" aria-label="Settings">
+    <div class="nav-top"><div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div><b>Settings</b></div>
+    <a class="back al-btn al-ghost" id="back" href="main.html"></a>
+    <div class="search"><input id="q" type="search" placeholder="Search all settings" aria-label="Search all settings"></div>
+    <ul class="nav-list" id="navList"></ul>
+  </aside>
+  <main class="main" id="main"><div class="content" id="content"></div></main>
+</div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, notice, toast, reviewStrip, params, M } = UI
+const PROJ = M.projects.find((p) => p.id === (params.get('project') || 'harbor'))
+document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Settings and plugins', note: 'Try: Plugins › Discover › Calendar › Install. Or Mail: the account differs per project. Or search “account”.' }))
+document.querySelector('.search').prepend(icon('search'))
+const back = document.getElementById('back')
+back.append(icon('back'), h('span', { class: 'pd', style: { '--c': `var(--al-project-${PROJ.color})` } }), `Back to ${PROJ.name}`, h('kbd', {}, 'esc'))
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]') && document.activeElement?.id !== 'q') location.href = back.href })
+
+// ── State (kept in sessionStorage so a flow survives page changes) ──
+const S = JSON.parse(sessionStorage.getItem('al-settings') || 'null') || {
+  on: Object.fromEntries(M.plugins.filter((p) => p.installed).map((p) => [p.id, p.on])),
+  installed: M.plugins.filter((p) => p.installed).map((p) => p.id),
+  mailAccount: { all: 'personal@example.com', harbor: 'work@example.org' },
+  orKey: false
+}
+const save = () => sessionStorage.setItem('al-settings', JSON.stringify(S))
+const P = (id) => M.plugins.find((p) => p.id === id)
+const isOn = (id, proj = PROJ.id) => (S.on[id] || []).includes(proj)
+
+// ── Small builders ──
+const sw = (id, checked, onchange, label) => h('input', { id, type: 'checkbox', switch: true, role: 'switch', checked, onchange, 'aria-label': label })
+const sel = (id, opts, value, onchange) => h('select', { id, onchange }, opts.map((o) => h('option', { selected: o === value }, o)))
+function row({ id, label, help, control, scope, over }) {
+  return h('div', { class: `al-set-row${over ? ' over' : ''}`, 'data-find': label },
+    h('div', { class: 'al-set-text' }, h('label', { for: id }, label), help ? h('small', {}, help) : null, scope || null),
+    h('div', { class: 'al-set-control' }, control))
+}
+const group = (title, desc, ...rows) => h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, title), desc ? h('p', {}, desc) : null)), h('div', { class: 'al-set-card' }, rows))
+const pIcon = (p, sm) => h('span', { class: `picon${sm ? ' sm' : ''}` }, icon(p.icon))
+const head = (title, sub, right, ic) => h('div', { class: 'phead' }, ic || null, h('div', {}, h('h1', {}, title), sub ? h('div', { class: 'sub' }, sub) : null), right ? h('div', { class: 'right' }, right) : null)
+
+// ── Navigation ──
+const APP_PAGES = [['general', 'General', 'gear'], ['appearance', 'Appearance', 'palette'], ['keyboard', 'Keyboard', 'keyboard'], ['newtab', 'New tab menu', 'plus'], ['agents', 'Agents', 'cpu'], ['sharing', 'Devices and guests', 'users'], ['plugins', 'Plugins', 'puzzle']]
+function drawNav(current) {
+  const ul = document.getElementById('navList'); ul.replaceChildren()
+  ul.append(h('li', { class: 'nav-cap' }, 'agentloft'))
+  for (const [id, label, ic] of APP_PAGES) {
+    const upd = id === 'plugins' ? h('span', { class: 'al-badge' }, '1') : id === 'agents' ? h('span', { class: 'tail', title: 'OpenRouter needs a key' }, h('span', { class: 'al-st', 'data-st': 'needs-you' })) : null
+    ul.append(h('li', {}, h('a', { href: `#${id}`, 'aria-current': current === id || current.startsWith(id + '/') ? 'page' : null }, icon(ic), label, upd ? h('span', { style: { marginLeft: 'auto' } }, upd) : null)))
+  }
+  ul.append(h('li', { class: 'nav-sep', role: 'separator' }), h('li', { class: 'nav-cap' }, 'Plugin settings'))
+  for (const id of S.installed) {
+    const p = P(id); if (!p.settings && !p.justInstalled) continue
+    ul.append(h('li', {}, h('a', { href: `#p/${id}`, 'aria-current': current === `p/${id}` ? 'page' : null }, icon(p.icon), p.name, isOn(id) ? null : h('span', { class: 'off', title: `Off in ${PROJ.name}` }, 'off here'))))
+  }
+}
+
+// ── Pages ──
+const PAGES = {
+  general() {
+    return [head('General'),
+      group('Sessions', 'What happens to terminals and agents when the app is not open.',
+        row({ id: 'quit', label: 'When the app quits', help: 'Keep running: agents go on, and the next launch reconnects to them. Closing a window never stops anything.', control: sel('quit', ['Keep sessions running', 'Stop all sessions'], 'Keep sessions running') }),
+        row({ id: 'awake', label: 'Keep this machine awake', help: 'So agents are not paused by sleep.', control: sel('awake', ['Never', 'While agents are working', 'Always'], 'While agents are working') }),
+        row({ id: 'stopall', label: 'Stop agentloft and all sessions', help: '4 agents are working right now. They stop, and nothing resumes until you start agentloft again.', control: h('button', { class: 'al-danger', id: 'stopall', onclick: () => stopDlg.showModal() }, 'Stop everything…') })),
+      group('Updates', 'Signed, one click, never silent.',
+        row({ id: 'upd', label: 'agentloft 0.4.2', help: '0.4.3 is ready. It installs when no agent is busy, or now if you choose: agents resume, shells reopen.', control: [h('button', { class: 'al-primary', onclick: () => toast('Update scheduled: it installs when no agent is busy') }, 'Update when idle'), h('button', { class: 'al-ghost' }, 'Now')] }),
+        row({ id: 'chk', label: 'Check for updates automatically', control: sw('chk', true) })),
+      group('Secrets', 'Where plugins’ passwords and keys are kept.',
+        row({ id: 'sec', label: 'Secret store: macOS Keychain', help: 'Set at install. Switching is a terminal command, so no click can move your secrets: aloft secrets migrate.', control: h('span', { class: 'al-chip', 'data-tone': 'ok' }, icon('lock'), 'Unlocked') })),
+      group('Notifications', '',
+        row({ id: 'n1', label: 'When an agent needs you', control: sw('n1', true) }),
+        row({ id: 'n2', label: 'When an agent finishes', help: 'Only when its window is not in front.', control: sw('n2', true) }),
+        row({ id: 'n3', label: 'Sound', control: sel('n3', ['None', 'Soft', 'Glass'], 'Soft') }))]
+  },
+  appearance() {
+    const T = ALTheme
+    const tcard = (id, name) => {
+      const t = T.THEMES[id]
+      const half = (v) => h('div', { style: { background: v.bg } }, h('i', { style: { background: v['bg-bar'] } }), h('div', { style: { padding: '8px 6px', display: 'grid', gap: '4px', alignContent: 'start' } }, h('i', { style: { height: '5px', width: '70%', background: v.fg, borderRadius: '2px' } }), h('i', { style: { height: '5px', width: '45%', background: v.accent, borderRadius: '2px' } }), h('i', { style: { height: '5px', width: '55%', background: v['fg-subtle'], borderRadius: '2px' } })))
+      return h('button', { class: 'tcard', 'aria-pressed': String(T.state.theme === id), onclick: () => { T.setTheme(id); route() } }, h('div', { class: 'tprev' }, half(t.light), half(t.dark)), h('span', {}, name, id === 'hearth' ? h('span', { class: 'al-subtle' }, ' · default') : null))
+    }
+    return [head('Appearance'),
+      group('Theme', 'Each theme has a light and a dark side. More themes come as plugins.',
+        h('div', { style: { padding: '14px' } }, h('div', { class: 'theme-cards' }, tcard('hearth', 'Hearth'), tcard('sage', 'Ink and sage'), h('a', { class: 'tcard al-btn', href: '#plugins/discover?cat=Themes', style: { placeItems: 'center', color: 'var(--al-fg-muted)' } }, icon('plus'), h('span', {}, 'Get more themes')))),
+        row({ id: 'sch', label: 'Light or dark', help: 'System follows macOS, including its schedule.', control: h('fieldset', { class: 'al-seg', onchange: (e) => T.setScheme(e.target.value) }, h('legend', { class: 'al-sr' }, 'Light or dark'), [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: 'sch', value: v, checked: T.state.scheme === v }), l))) })),
+      group('Terminal', '',
+        row({ id: 'tf', label: 'Font', control: sel('tf', ['SF Mono', 'JetBrains Mono', 'Menlo'], 'SF Mono') }),
+        row({ id: 'ts', label: 'Size', control: h('input', { id: 'ts', type: 'number', value: 13, style: { width: '80px' } }) }),
+        row({ id: 'tc', label: 'Cursor blinks', control: sw('tc', false) })),
+      group('Projects', 'Each project’s colour shows on its avatar, its window and its tabs.',
+        ...M.projects.map((p) => row({ id: `pc-${p.id}`, label: p.name, help: p.path, control: h('span', { style: { display: 'flex', gap: '6px' } }, ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'grey'].map((c) => h('button', { class: 'al-icon al-small', 'aria-label': c, 'aria-pressed': String(c === p.color), style: { borderRadius: '50%', width: '18px', height: '18px', background: `var(--al-project-${c})`, borderColor: c === p.color ? 'var(--al-fg)' : 'transparent', borderWidth: '2px' } }))) })))]
+  },
+  keyboard() {
+    const K = [['New tab with the default agent', ['⌘', 'T']], ['New tab: choose agent and model', ['⇧', '⌘', 'T']], ['Quick terminal (show or hide)', ['⌃', '`']], ['Search all tabs', ['⇧', '⌘', 'A']], ['Show or hide the tab list', ['⌘', 'B']], ['Bottom panel', ['⌘', 'J']], ['Right panel', ['⌥', '⌘', 'B']], ['Go to project 1 … 9', ['⌘', '1…9']], ['Next tab', ['⌃', 'Tab']], ['Split right', ['⌘', 'D']], ['Terminal actions (the buttons on a terminal)', ['⌘', '.']], ['Settings', ['⌘', ',']], ['Close tab', ['⌘', 'W']]]
+    return [head('Keyboard', 'Everything here also works with the mouse; no chord is required to reach anything.'),
+      h('div', { style: { margin: '-8px 0 18px' } }, notice({ tone: 'info', title: 'Holding Space is never bound', text: 'It is how you dictate. agentloft and plugins may not use bare Space or hold-Space.' })),
+      h('div', { class: 'al-set-card' }, K.map(([a, k]) => h('div', { class: 'kb-row', 'data-find': a }, h('span', {}, a), h('span', { class: 'keys' }, k.map((x) => h('kbd', {}, x))), h('button', { class: 'al-small al-ghost' }, 'Change'))))]
+  },
+  newtab() {
+    const rows = M.plusMenu.filter((e) => e.kind).map((e) => h('div', { class: 'nt-row' }, h('span', { class: 'grip', title: 'Drag to reorder' }, icon('grip')), agentMark(e.kind), h('span', {}, e.label), h('span', { class: 'm' }, e.hint), h('span', { class: 'm' }, e.kind === 'command' && e.hint === 'project' ? `${PROJ.name} only` : 'All projects'), h('button', { class: 'al-small al-ghost' }, 'Edit')))
+    return [head('New tab menu', 'What the + button offers, in this order. Agents show the model they start with.', [h('button', { class: 'al-primary', onclick: () => ntDlg.showModal() }, icon('plus'), 'Add entry')]),
+      h('div', { class: 'al-set-card' }, rows),
+      h('div', { style: { height: '20px' } }),
+      group('Default', '',
+        row({ id: 'def', label: 'New tab (⌘T) starts', control: sel('def', ['Claude Code · Opus 5.5', 'Codex · gpt-6.2-sol', 'Shell'], 'Claude Code · Opus 5.5') }),
+        row({ id: 'sw', label: 'Switch to a tab I open', help: 'Tabs that agents or plugins open never take your keyboard.', control: sw('sw', true) }))]
+  },
+  agents() {
+    const ad = M.adapters.map((a) => {
+      const chip = a.state === 'ready' ? h('span', { class: 'al-chip', 'data-tone': 'ok' }, h('span', { class: 'al-st', 'data-st': 'waiting' }), 'Ready') : a.state === 'down' ? h('span', { class: 'al-chip' }, h('span', { class: 'al-st', 'data-st': 'unknown' }), 'Not running') : h('span', { class: 'al-chip', 'data-tone': 'warn' }, h('span', { class: 'al-st', 'data-st': 'needs-you' }), 'Needs a key')
+      let extra = null
+      if (a.id === 'openrouter' && !S.orKey) extra = h('div', { style: { padding: '0 14px 14px' } }, notice({ tone: 'warn', title: 'OpenRouter needs an API key', text: 'Until then it is in the + menu but cannot start. Paste the key from openrouter.ai/keys.', actions: [{ label: 'Add key…', primary: true, onclick: () => keyDlg.showModal() }] }))
+      if (a.id === 'openrouter' && S.orKey) chip.replaceWith(h('span', { class: 'al-chip', 'data-tone': 'ok' }, 'Ready'))
+      if (a.id === 'lms') extra = h('div', { style: { padding: '0 14px 14px' } }, notice({ tone: 'off', title: 'LM Studio is not running', text: 'Nothing answers on localhost:1234, so its models are not listed.', actions: [{ label: 'Check again' }, { label: 'Remove from the + menu', ghost: true }] }))
+      return h('div', {}, h('div', { class: 'dev-row', 'data-find': a.name }, h('span', { class: 'picon sm' }, icon(a.id === 'local' || a.id === 'lms' ? 'cpu' : 'term')), h('div', { class: 't' }, h('b', {}, a.name), h('small', {}, a.note)), a.models.length ? sel(`m-${a.id}`, a.models, a.def) : null, a.state === 'ready' || (a.id === 'openrouter' && S.orKey) ? chip : chip), extra)
+    })
+    return [head('Agents', 'Agents come from plugins (adapters). Add one from Plugins › Discover.', [h('a', { class: 'al-btn', href: '#plugins/discover?cat=Agents' }, 'Get more agents')]),
+      h('div', { class: 'al-set-card' }, ad.map((x, i) => i ? [h('div', { style: { borderTop: '1px solid var(--al-border)' } }), x] : x)),
+      h('div', { style: { height: '20px' } }),
+      group('Trust', 'An agent started by a guest runs in its isolated mode, and only in a folder the agent itself trusts.',
+        row({ id: 'tr', label: 'harbor-api is trusted by Claude Code and Codex', help: 'Read from each agent’s own settings at every start.', control: h('span', { class: 'al-chip', 'data-tone': 'ok' }, icon('shield'), 'Trusted') }))]
+  },
+  sharing() {
+    return [head('Devices and guests', 'Who can reach this agentloft. Only this Mac (the trusted device) can add access; any of your devices can remove it.'),
+      group('Your devices', '',
+        ...M.devices.map((d) => h('div', { class: 'dev-row', 'data-find': d.name }, h('span', { class: 'picon sm' }, icon(d.kind.startsWith('Browser') ? 'phone' : 'window')), h('div', { class: 't' }, h('b', {}, d.name, d.trusted ? h('span', { class: 'al-chip', style: { marginLeft: '8px' } }, icon('shield'), 'Trusted') : null), h('small', {}, `${d.kind} · ${d.current ? 'this device' : 'seen ' + d.seen}`)), d.current ? null : h('button', { class: 'al-small' }, 'Disconnect'), d.current ? null : h('button', { class: 'al-small al-danger' }, 'Remove'))),
+        h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Pair a device'), h('small', {}, 'Shows a code to type on the other device.')), h('a', { class: 'al-btn al-primary', href: 'access.html#pair' }, 'Pair…'))),
+      group(`Guests in ${PROJ.name}`, 'A guest sees one project: the tabs and plugins you choose. A guest can deny an approval, never allow one.',
+        ...M.guests.map((g) => h('div', { class: 'dev-row', 'data-find': g.name }, h('span', { class: 'al-st', 'data-st': g.live ? 'waiting' : 'unknown', 'aria-label': g.live ? 'online' : 'offline' }), h('div', { class: 't' }, h('b', {}, g.name), h('small', {}, `${g.access === 'write' ? 'Can type' : 'Read only'} · ${g.tabs} · since ${g.since}`)), h('button', { class: 'al-small' }, 'Change'), h('button', { class: 'al-small al-danger' }, 'Remove'))),
+        h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Invite a guest'), h('small', {}, 'A link for one use that expires.')), h('a', { class: 'al-btn al-primary', href: 'access.html#invite' }, 'Invite…'))),
+      group('This Mac on the network', '',
+        row({ id: 'web', label: 'Open agentloft in a browser on this Mac', help: 'Prints a one-time sign-in link in the terminal: aloft open', control: h('button', {}, 'Copy command') }),
+        row({ id: 'servers', label: 'Other machines', help: 'Connect to agentloft on another computer; its projects open in windows here.', control: h('a', { class: 'al-btn', href: 'access.html#connect' }, 'Servers…') }))]
+  },
+  plugins(sub) {
+    const tab = sub?.startsWith('discover') ? 'discover' : 'installed'
+    const tabs = h('div', { class: 'al-tabs', role: 'tablist', 'aria-label': 'Plugins', style: { marginBottom: '18px' } },
+      h('button', { role: 'tab', 'aria-selected': String(tab === 'installed'), onclick: () => (location.hash = 'plugins') }, 'Installed ', h('span', { class: 'al-badge al-quiet' }, S.installed.length)),
+      h('button', { role: 'tab', 'aria-selected': String(tab === 'discover'), onclick: () => (location.hash = 'plugins/discover') }, 'Discover'))
+    if (tab === 'installed') {
+      const list = S.installed.map((id) => {
+        const p = P(id); const n = (S.on[id] || []).length
+        return h('div', { class: 'pl-row', 'data-find': p.name }, pIcon(p, true), h('div', { class: 't' }, h('b', {}, p.name), h('small', {}, `${p.blurb}`)),
+          h('label', { class: 'here' }, h('span', {}, `On in ${PROJ.name}`), sw(`on-${id}`, isOn(id), (e) => { toggleOn(id, e.target.checked); route() }, `${p.name} on in ${PROJ.name}`)),
+          h('a', { class: 'al-btn al-small al-ghost', href: `#p/${id}` }, 'Settings', icon('chevr')))
+      })
+      return [head('Plugins', `${S.installed.length} installed. The switch turns a plugin on or off in ${PROJ.name}; its page has the rest.`), tabs,
+        notice({ tone: 'info', ic: 'download', title: 'Update ready: Team 2.0.2', text: 'Same permissions as before.', actions: [{ label: 'Update', primary: true, onclick: () => toast('Team updated to 2.0.2') }, { label: 'What’s new', ghost: true }] }),
+        h('div', { style: { height: '14px' } }),
+        h('div', { class: 'al-set-card' }, list)]
+    }
+    // Discover
+    const cat = new URLSearchParams(sub.split('?')[1] || '').get('cat') || 'All'
+    const avail = M.plugins.filter((p) => !S.installed.includes(p.id) && !p.needs && (cat === 'All' || p.cat === cat))
+    const cats = ['All', 'Work', 'Code', 'Agents', 'Productivity', 'Themes']
+    return [head('Plugins', 'Only plugins you have not installed are listed here.'), tabs,
+      h('div', { style: { display: 'flex', gap: '8px' } }, h('input', { type: 'search', placeholder: 'Search plugins', 'aria-label': 'Search plugins', style: { flex: 1 } })),
+      h('div', { class: 'chips', role: 'group', 'aria-label': 'Category' }, cats.map((c) => h('button', { 'aria-pressed': String(c === cat), onclick: () => (location.hash = `plugins/discover?cat=${c}`) }, c))),
+      avail.length ? h('div', { class: 'cards' }, avail.map((p) => h('button', { class: 'pcard', onclick: () => (location.hash = `plugin/${p.id}`) }, h('div', { class: 'top' }, pIcon(p, true), h('div', {}, h('b', {}, p.name), h('div', { class: 'meta' }, `${p.by} · ${p.scope === 'project' ? 'per project' : 'app-wide'}`))), h('p', {}, p.blurb)))) : h('div', { class: 'al-empty' }, h('b', {}, 'Nothing more in this category'), h('span', {}, 'Everything here is installed.')),
+      h('p', { class: 'hidden-note' }, icon('info'), '1 plugin is hidden because it needs a newer agentloft (Legacy sync needs 0.4.3).', h('button', { class: 'al-small al-ghost', onclick: () => location.hash = 'general' }, 'Update agentloft'))]
+  },
+  plugin(id) {
+    // A plugin's detail page in Discover: what it is, what it may do, Install.
+    const p = P(id)
+    if (S.installed.includes(id)) return installedNext(p)
+    return [h('a', { class: 'al-btn al-ghost al-small', href: '#plugins/discover', style: { marginBottom: '16px' } }, icon('chevl'), 'Discover'),
+      h('div', { class: 'detail-head' }, h('span', { class: 'picon' }, icon(p.icon)), h('div', { class: 't' }, h('h1', { style: { fontSize: 'var(--al-text-xl)' } }, p.name), h('div', { class: 'sub al-subtle' }, `${p.by} · version ${p.version} · ${p.scope === 'project' ? 'runs per project' : 'one for all projects'}`), h('p', {}, p.blurb)), h('button', { class: 'al-primary', onclick: () => openInstall(p) }, icon('download'), 'Install')),
+      h('div', { style: { height: '22px' } }),
+      h('div', { class: 'two' }, h('div', { class: 'al-card' }, h('b', {}, 'It will be able to'), h('ul', { class: 'caps', style: { marginTop: '10px' } }, p.caps.map((c) => h('li', {}, icon('check'), h('span', {}, c))))), h('div', { class: 'al-card', style: { display: 'grid', placeItems: 'center', color: 'var(--al-fg-subtle)', minHeight: '140px' } }, 'Preview image'))]
+  }
+}
+
+function installedNext(p) {
+  // After install: on in this project, then the next step, then "check it works".
+  const steps = [
+    h('div', { class: 'step done' }, h('span', { class: 'n' }, icon('check')), h('div', { class: 'b' }, h('b', {}, `Installed and turned on in ${PROJ.name}`), h('span', {}, 'Other projects: ', ...M.projects.filter((x) => x.id !== PROJ.id).map((x, i) => [i ? ', ' : '', x.name, isOn(p.id, x.id) ? ' (on)' : ' (off)']), '. ', h('a', { href: `#p/${p.id}` }, 'Change')))),
+    h('div', { class: `step${S.setup?.[p.id] ? ' done' : ''}` }, h('span', { class: 'n' }, S.setup?.[p.id] ? icon('check') : '2'), h('div', { class: 'b' }, h('b', {}, 'Connect an account'), h('span', {}, `${p.name} needs an account. It signs in through your browser; the token goes to the secret store.`)), S.setup?.[p.id] ? h('span', { class: 'al-chip', 'data-tone': 'ok' }, 'work@example.org') : h('button', { class: 'al-primary', onclick: () => { S.setup = { ...(S.setup || {}), [p.id]: true }; save(); route() } }, 'Connect…')),
+    h('div', { class: `step${S.checked?.[p.id] ? ' done' : ''}` }, h('span', { class: 'n' }, S.checked?.[p.id] ? icon('check') : '3'), h('div', { class: 'b' }, h('b', {}, 'Check it works'), h('span', {}, S.checked?.[p.id] ? 'It read 4 items from work@example.org. It is working.' : 'Reads once from the account and shows what it found.')), h('button', { disabled: !S.setup?.[p.id], onclick: () => { S.checked = { ...(S.checked || {}), [p.id]: true }; save(); route() } }, 'Run the check'))
+  ]
+  return [head(p.name, `Installed · ${p.version}`, [h('a', { class: 'al-btn al-primary', href: `main.html?installed=${p.id}` }, `Back to ${PROJ.name}`)], h('span', { class: 'picon' }, icon(p.icon))),
+    h('div', { class: 'steps' }, steps),
+    h('p', { class: 'hidden-note' }, icon('info'), `Its view is in the right panel of ${PROJ.name}, and its settings are under Plugin settings on the left.`)]
+}
+
+function pluginPage(id) {
+  const p = P(id)
+  const on = isOn(id)
+  const others = M.projects.filter((x) => x.id !== PROJ.id)
+  const scopeLine = (key, opts) => {
+    // Per-row scope: the value for all projects, or this project's own.
+    const over = S[key][PROJ.id] != null
+    return h('div', { class: 'scope' }, over
+      ? [h('span', { class: 'al-chip', 'data-tone': 'accent' }, `${PROJ.name} only`), h('button', { class: 'al-ghost', onclick: () => { delete S[key][PROJ.id]; save(); route() } }, `Use the all-projects value (${S[key].all})`)]
+      : [h('span', {}, 'All projects'), h('button', { class: 'al-ghost', onclick: () => { S[key][PROJ.id] = opts.find((o) => o !== S[key].all); save(); route() } }, `Set for ${PROJ.name} only`)])
+  }
+  const onCard = p.globalOnly
+    ? group('Where it runs', '', row({ id: 'g', label: 'On in every project', help: `${p.name} is the same everywhere: it has no per-project settings.`, control: h('span', { class: 'al-chip', 'data-tone': 'ok' }, 'Everywhere') }))
+    : group('Where it runs', '',
+      row({ id: 'onhere', label: `On in ${PROJ.name}`, help: on ? 'Its view and buttons show in this project.' : 'Off here: no view, no buttons, no data from this project.', control: sw('onhere', on, (e) => { toggleOn(id, e.target.checked); route() }) }),
+      row({ id: 'others', label: 'Other projects', help: others.map((x) => `${x.name} ${isOn(id, x.id) ? 'on' : 'off'}`).join(' · '), control: h('button', { onclick: () => { for (const x of M.projects) toggleOn(id, true, x.id); route() } }, 'Turn on everywhere') }))
+  const body = {
+    mail: () => {
+      const accts = ['personal@example.com', 'work@example.org']
+      const val = S.mailAccount[PROJ.id] ?? S.mailAccount.all
+      return [group('Accounts', 'Sign-ins are shared by every project; each project picks which one it shows.',
+        row({ id: 'acc', label: 'Account shown', help: 'Work mail in one project, personal in another.', over: S.mailAccount[PROJ.id] != null, scope: scopeLine('mailAccount', accts), control: sel('acc', accts, val, (e) => { if (S.mailAccount[PROJ.id] != null) S.mailAccount[PROJ.id] = e.target.value; else S.mailAccount.all = e.target.value; save(); route() }) }),
+        row({ id: 'add', label: 'Signed in', help: accts.join(' · '), control: h('button', {}, 'Add account…') })),
+      group('Inbox', '',
+        row({ id: 'unread', label: 'Show unread only', control: sw('unread', true) }),
+        row({ id: 'notify', label: 'Notify about new mail', help: 'Same in every project.', control: sw('notify', false) }))]
+    },
+    files: () => [group('Tree', '', row({ id: 'hid', label: 'Show hidden files', scope: h('div', { class: 'scope' }, 'All projects', h('button', { class: 'al-ghost' }, `Set for ${PROJ.name} only`)), control: sw('hid', false) }), row({ id: 'ign', label: 'Hide what .gitignore ignores', control: sw('ign', true) }))],
+    team: () => [group('Rooms', '', row({ id: 'auto', label: 'Deliver room messages to agents automatically', help: 'Messages wait until the agent is idle, then arrive one at a time.', control: sw('auto', true) }), row({ id: 'members', label: 'Most members in a team', control: sel('members', ['3', '5', '8'], '5') }))],
+    reply: () => [group('The button on the terminal', 'Shown while the pointer is over a terminal, and always reachable with ⌘. (terminal actions).',
+      row({ id: 'corner', label: 'Corner', control: sel('corner', ['Bottom right', 'Top right'], 'Bottom right') }),
+      row({ id: 'agents', label: 'Show it on', control: sel('agents', ['Every agent', 'Claude Code only'], 'Every agent') }))],
+    speak: () => [group('Voice', '', row({ id: 'v', label: 'Voice', control: sel('v', ['Calm', 'Bright', 'Deep'], 'Calm') }), row({ id: 'sp', label: 'Speed', control: h('input', { id: 'sp', type: 'range', min: 0.8, max: 1.6, step: 0.1, value: 1.1 }) }))],
+    picks: () => [group('Service', '', row({ id: 'k', label: 'API key', help: 'Kept in the secret store.', control: h('input', { id: 'k', type: 'password', value: 'sk-••••••••' }) }), row({ id: 'cap', label: 'Daily spending cap', control: sel('cap', ['$1', '$5', 'None'], '$1') }))],
+    calendar: () => [group('Calendar', '', row({ id: 'acc2', label: 'Account', control: sel('acc2', ['work@example.org'], 'work@example.org') }))]
+  }[id] || (() => [])
+  return [head(p.name, `${p.by} · ${p.version} · ${p.globalOnly ? 'the same in every project' : 'can differ per project'}`, [h('button', { class: 'al-ghost' }, 'Uninstall…')], h('span', { class: 'picon' }, icon(p.icon))),
+    on || p.globalOnly ? null : h('div', { style: { marginBottom: '18px' } }, notice({ tone: 'off', title: `${p.name} is off in ${PROJ.name}`, text: `Installed and on in ${(S.on[id] || []).map((x) => M.projects.find((y) => y.id === x).name).join(', ') || 'no project'}. Its settings below still apply where it is on.`, actions: [{ label: `Turn on in ${PROJ.name}`, primary: true, onclick: () => { toggleOn(id, true); route() } }] })),
+    onCard, body()]
+}
+
+function toggleOn(id, v, proj = PROJ.id) {
+  const set = new Set(S.on[id] || [])
+  v ? set.add(proj) : set.delete(proj)
+  S.on[id] = [...set]; save()
+}
+
+// ── Install: approve the permissions in plain words, choose where it is on, then the next step ──
+let installTarget
+const instDlg = dialog({ id: 'inst', title: 'Install', wide: 480, body: [], foot: [] })
+function openInstall(p) {
+  installTarget = p
+  instDlg.querySelector('h1').textContent = `Install ${p.name}?`
+  instDlg.querySelector('.al-dialog-body').replaceChildren(
+    h('p', { style: { margin: 0 }, class: 'al-muted' }, `${p.name} ${p.version} by ${p.by} asks to:`),
+    h('ul', { class: 'caps' }, p.caps.map((c) => h('li', {}, icon('check'), h('span', {}, c)))),
+    h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Turn it on in'),
+      h('fieldset', { class: 'al-seg', style: { justifySelf: 'start' } }, h('legend', { class: 'al-sr' }, 'Turn it on in'), h('label', {}, h('input', { type: 'radio', name: 'where', value: 'here', checked: true }), `${PROJ.name}`), h('label', {}, h('input', { type: 'radio', name: 'where', value: 'all' }), 'Every project')),
+      h('span', { class: 'al-help' }, 'You can change this on its page later. Asking again only if an update wants more.')))
+  instDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { onclick: () => instDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', autofocus: true, onclick: doInstall }, 'Install and turn on'))
+  instDlg.showModal()
+}
+function doInstall() {
+  const p = installTarget
+  const where = instDlg.querySelector('input[name=where]:checked').value
+  S.installed.push(p.id); S.on[p.id] = where === 'all' ? M.projects.map((x) => x.id) : [PROJ.id]
+  p.settings = true; save(); instDlg.close()
+  toast(`${p.name} installed and turned on in ${where === 'all' ? 'every project' : PROJ.name}`)
+  route()
+}
+
+const stopDlg = dialog({ id: 'stop', title: 'Stop agentloft and all sessions?', body: [h('p', { style: { margin: 0 } }, '4 agents are working: auth refactor, webhook retries, api docs, sensor ingest. They stop now. Shells close. Nothing resumes until you start agentloft again.')], foot: [h('button', { class: 'al-danger', onclick: () => stopDlg.close() }, 'Stop everything'), h('button', { autofocus: true, onclick: () => stopDlg.close() }, 'Keep running')] })
+const keyDlg = dialog({ id: 'orkey', title: 'OpenRouter API key', body: [h('div', { class: 'al-field' }, h('label', { for: 'ork' }, 'Key'), h('input', { id: 'ork', type: 'password', placeholder: 'sk-or-…', autofocus: true }), h('span', { class: 'al-help' }, 'Kept in the secret store. agentloft checks it once by listing your models.'))], foot: [h('button', { onclick: () => keyDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { S.orKey = true; save(); keyDlg.close(); toast('Key works: 312 models available'); route() } }, 'Save and check')] })
+const ntDlg = dialog({ id: 'nt', title: 'Add to the New tab menu', body: [
+  h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Kind'), h('fieldset', { class: 'al-seg', style: { justifySelf: 'start' } }, h('legend', { class: 'al-sr' }, 'Kind'), ['Agent', 'Shell', 'Command'].map((k, i) => h('label', {}, h('input', { type: 'radio', name: 'k', checked: i === 0 }), k)))),
+  h('div', { class: 'two' }, h('div', { class: 'al-field' }, h('label', { for: 'nta' }, 'Agent'), sel('nta', ['Claude Code', 'Codex', 'OpenRouter', 'Ollama (local)'], 'Ollama (local)')), h('div', { class: 'al-field' }, h('label', { for: 'ntm' }, 'Model'), sel('ntm', ['qwen3-coder 30B', 'llama 4 scout', 'gpt-oss 20B'], 'gpt-oss 20B'))),
+  h('div', { class: 'al-field' }, h('label', { for: 'ntl' }, 'Name in the menu'), h('input', { id: 'ntl', value: 'Local: gpt-oss' })),
+  h('div', { class: 'two' }, h('div', { class: 'al-field' }, h('label', { for: 'nto' }, 'Opens as'), sel('nto', ['Tab', 'Split right', 'Quick terminal'], 'Tab')), h('div', { class: 'al-field' }, h('label', { for: 'nts' }, 'In'), sel('nts', ['All projects', `${PROJ.name} only`], 'All projects')))],
+  foot: [h('button', { onclick: () => ntDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { ntDlg.close(); toast('Added “Local: gpt-oss” to the New tab menu') } }, 'Add')] })
+
+// ── Search: every setting on every page ──
+const INDEX = []
+function buildIndex() {
+  INDEX.length = 0
+  const pages = [...APP_PAGES.map(([id, label]) => [id, label]), ...S.installed.map((id) => [`p/${id}`, P(id).name])]
+  for (const [id, label] of pages) {
+    const nodes = renderPage(id)
+    const box = h('div', {}, nodes)
+    for (const el of box.querySelectorAll('[data-find]')) INDEX.push({ page: id, pageLabel: label, text: el.dataset.find })
+    INDEX.push({ page: id, pageLabel: label, text: label })
+  }
+}
+function searchView(q) {
+  const ql = q.toLowerCase()
+  const hits = INDEX.filter((x) => x.text.toLowerCase().includes(ql)).slice(0, 30)
+  const mark = (t) => { const i = t.toLowerCase().indexOf(ql); return i < 0 ? t : [t.slice(0, i), h('mark', {}, t.slice(i, i + q.length)), t.slice(i + q.length)] }
+  return [head(`Results for “${q}”`, `${hits.length} settings`),
+    hits.length ? h('ul', { class: 'al-list al-set-card results', style: { padding: '6px' } }, hits.map((x) => h('li', {}, h('a', { class: 'al-row', href: `#${x.page}`, style: { textDecoration: 'none' }, onclick: () => (document.getElementById('q').value = '') }, h('div', { class: 'al-row-main' }, h('span', { class: 'al-row-title' }, mark(x.text)), h('span', { class: 'al-row-meta' }, x.pageLabel)), icon('chevr'))))) : h('div', { class: 'al-empty' }, h('b', {}, 'No setting matches'), h('span', {}, 'Plugins you have not installed are in Plugins › Discover.'), h('a', { class: 'al-btn al-small', href: '#plugins/discover' }, 'Search plugins'))]
+}
+
+function renderPage(r) {
+  if (r.startsWith('p/')) return pluginPage(r.slice(2))
+  if (r.startsWith('plugin/')) return PAGES.plugin(r.slice(7))
+  const [base, ...rest] = r.split('/')
+  return (PAGES[base] || PAGES.general)(rest.join('/'))
+}
+function route() {
+  const r = decodeURIComponent(location.hash.slice(1)) || params.get('page') || 'general'
+  const q = document.getElementById('q').value.trim()
+  drawNav(r.startsWith('plugin/') ? 'plugins' : r)
+  document.getElementById('content').replaceChildren(...[q ? searchView(q) : renderPage(r)].flat(Infinity).filter(Boolean))
+}
+addEventListener('hashchange', () => { route(); document.getElementById('main').scrollTop = 0 })
+document.getElementById('q').addEventListener('input', () => { if (!INDEX.length) buildIndex(); route() })
+document.getElementById('q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.target.value = ''; route() } })
+addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'f') { e.preventDefault(); document.getElementById('q').focus() } })
+if (params.get('reset')) sessionStorage.removeItem('al-settings')
+route()
+</script>
+</body>
+</html>
