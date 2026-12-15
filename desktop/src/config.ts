@@ -14,7 +14,7 @@ export type Config = {
   renderer: string | null
   /** Test mode: a folder for the raw latency samples and the input log. */
   testDir: string | null
-  /** Test mode only: type this many synthetic keys at start (a smoke test of the instrumentation, not D-7). */
+  /** Test mode only: type this many synthetic keys at start (a smoke test of the instrumentation, never the latency number). */
   selftest: number | null
 }
 
