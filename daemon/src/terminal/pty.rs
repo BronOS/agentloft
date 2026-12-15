@@ -1,5 +1,6 @@
 //! The real pty, through `portable-pty`. Each program is a session leader (portable-pty calls `setsid`), so its
-//! process group is everything it started that did not leave on its own, and closing the terminal ends all of it.
+//! session is everything it started that did not start a session of its own: every job of a shell, each in a process
+//! group of its own, and `nohup` jobs too. Closing the terminal ends the whole session.
 
 use std::io::{self, Read, Write};
 use std::sync::Arc;
@@ -45,14 +46,15 @@ impl PtyBackend for PortablePtyBackend {
         // The program holds the pty's other side now; keeping it open here would hide the program's end.
         drop(pair.slave);
         let pid = child.process_id().ok_or_else(|| io::Error::other("the program has no process id"))?;
-        Ok(Box::new(NativeProcess { master: pair.master, child: Some(child), pgid: pid as i32 }))
+        Ok(Box::new(NativeProcess { master: pair.master, child: Some(child), session: pid as i32 }))
     }
 }
 
 struct NativeProcess {
     master: Box<dyn MasterPty + Send>,
     child: Option<Box<dyn Child + Send + Sync>>,
-    pgid: i32,
+    /// The program's pid, which is its session's id.
+    session: i32,
 }
 
 impl PtyProcess for NativeProcess {
@@ -75,8 +77,8 @@ impl PtyProcess for NativeProcess {
     }
 
     fn killer(&mut self) -> Killer {
-        let pgid = self.pgid;
-        Arc::new(move || kill_group(pgid))
+        let session = self.session;
+        Arc::new(move || kill_session(session))
     }
 
     fn waiter(&mut self) -> Waiter {
@@ -89,33 +91,53 @@ impl PtyProcess for NativeProcess {
     }
 }
 
-/// SIGHUP to the group, then SIGKILL to what is left after a grace period.
-fn kill_group(pgid: i32) -> io::Result<()> {
-    signal_group(pgid, libc::SIGHUP)?;
+/// SIGHUP to every process of the session, then SIGKILL to what is left after a grace period.
+fn kill_session(session: i32) -> io::Result<()> {
+    signal_session(session, libc::SIGHUP);
     let deadline = Instant::now() + HANGUP_GRACE;
-    while group_alive(pgid) {
+    while !members(session).is_empty() {
         if Instant::now() >= deadline {
-            return signal_group(pgid, libc::SIGKILL);
+            signal_session(session, libc::SIGKILL);
+            return Ok(());
         }
         thread::sleep(Duration::from_millis(10));
     }
     Ok(())
 }
 
-fn signal_group(pgid: i32, signal: i32) -> io::Result<()> {
-    // SAFETY: killpg only sends a signal. A group that is gone answers ESRCH; on macOS, one whose members are all
-    // zombies not reaped yet answers EPERM.
-    if unsafe { libc::killpg(pgid, signal) } == 0 {
-        return Ok(());
+fn signal_session(session: i32, signal: i32) {
+    for pid in members(session) {
+        // SAFETY: kill only sends a signal. A process that is gone meanwhile answers ESRCH, which is what we want.
+        unsafe { libc::kill(pid, signal) };
     }
-    let e = io::Error::last_os_error();
-    if matches!(e.raw_os_error(), Some(libc::ESRCH | libc::EPERM)) { Ok(()) } else { Err(e) }
 }
 
-/// Whether any process of the group is left (a zombie the reader has not reaped yet counts, until it is reaped).
-fn group_alive(pgid: i32) -> bool {
-    // SAFETY: signal 0 checks for existence and sends nothing.
-    unsafe { libc::killpg(pgid, 0) == 0 }
+/// The processes whose session is `session` (the leader's pid), found by asking every process for its session id:
+/// a process id that was reused belongs to another session, so it is never signalled.
+fn members(session: i32) -> Vec<i32> {
+    all_pids()
+        .into_iter()
+        // SAFETY: getsid only reads a process's session id; a process that is gone answers -1.
+        .filter(|&pid| pid > 0 && unsafe { libc::getsid(pid) } == session)
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn all_pids() -> Vec<i32> {
+    // SAFETY: with a null buffer proc_listallpids answers how many processes there are; then it fills at most the
+    // buffer's size in bytes and answers how many it wrote.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let mut pids = vec![0i32; count.max(0) as usize + 64];
+    let bytes = (pids.len() * std::mem::size_of::<i32>()) as libc::c_int;
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    pids.truncate(n.max(0) as usize);
+    pids
+}
+
+#[cfg(not(target_os = "macos"))]
+fn all_pids() -> Vec<i32> {
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).collect()
 }
 
 fn pty_size(cols: u16, rows: u16) -> PtySize {
