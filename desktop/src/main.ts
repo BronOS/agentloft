@@ -4,6 +4,7 @@
 
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
+import { invoke } from '@tauri-apps/api/core'
 import { Terminal } from '@xterm/xterm'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -13,7 +14,7 @@ import { forwardInput } from './input.ts'
 import { shortcut } from './keys.ts'
 import { Latency } from './latency.ts'
 import { muteQueries } from '@agentloft/sdk/mute-queries.ts'
-import { errors, pageState, syntheticTyping, visualFixture } from './selftest.ts'
+import { errors, pageState, syntheticTyping, traceInput, visualFixture } from './selftest.ts'
 import { EchoStub } from './stub.ts'
 import { proposeViewport } from './viewport.ts'
 import type { Size, Transport } from './transport.ts'
@@ -83,12 +84,18 @@ async function main(): Promise<void> {
 
   // Every payload sent as the person's input, kept in test mode so the shortcut checks can assert on it.
   const inputLog: { t: number; data: string }[] = []
+  // Test mode: what WebKit dispatched to the terminal's textarea, beside what reached the program (`input-log`).
+  const trace = config.testDir ? traceInput(term.textarea!) : []
   let inputTimer: ReturnType<typeof setTimeout> | undefined
+  const writeInput = () => {
+    writeTestFile('input-log.json', inputLog)
+    writeTestFile('events.json', trace)
+  }
   const logInput = (data: string) => {
     if (!config.testDir) return
     inputLog.push({ t: performance.now(), data })
     clearTimeout(inputTimer)
-    inputTimer = setTimeout(() => writeTestFile('input-log.json', inputLog), 300)
+    inputTimer = setTimeout(writeInput, 300)
   }
 
   // Keys, pastes and mouse reports (both encodings) go to the program; focus reports are dropped.
@@ -221,10 +228,20 @@ async function main(): Promise<void> {
     const results: Record<string, unknown> = {}
     const report = (extra: Record<string, unknown> = {}) => {
       Object.assign(results, extra)
-      writeTestFile('page-state.json', pageState(term, renderer, { transport: transport.label, size, viewport, latency: latency.summary(), ...results }))
+      writeTestFile('page-state.json', pageState(term, renderer, { transport: transport.label, pressAndHold: config.pressAndHold, size, viewport, latency: latency.summary(), ...results }))
     }
     report()
     setInterval(report, 2000)
+    if (config.synth) {
+      // Key events made by the app itself go through AppKit's text input and WebKit as typed keys; the trace shows
+      // what WebKit dispatched, the input log what reached the program.
+      await new Promise((r) => setTimeout(r, 500))
+      await invoke('synth_keys', { scenario: config.synth }).catch((e: unknown) => errors.push(`synth: ${String(e)}`))
+      await new Promise((r) => setTimeout(r, 500))
+      writeInput()
+      report({ synthDone: true, focused: document.hasFocus() })
+      return
+    }
     if (config.selftest) {
       synthetic = true
       const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))

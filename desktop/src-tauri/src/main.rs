@@ -3,7 +3,11 @@
 //! log through `write_test_file`.
 
 #[cfg(target_os = "macos")]
+mod keyboard;
+#[cfg(target_os = "macos")]
 mod snapshot;
+#[cfg(target_os = "macos")]
+mod synth;
 
 use std::path::{Path, PathBuf};
 
@@ -24,10 +28,16 @@ struct Config {
     test_dir: Option<String>,
     /// Test mode only: synthetic keys to type at start, a smoke test of the latency instrumentation.
     selftest: Option<u32>,
+    /// Test mode only: a key scenario to play into the window once the page is up (`synth::scenario`). The window
+    /// takes focus for it: run it only when nobody is typing on the Mac.
+    synth: Option<String>,
     /// Test mode only: keep the window above the others (without taking keyboard focus), so WebKit renders it
     /// while nobody looks at it; a hidden window gets no animation frames and throttled timers.
     #[serde(skip)]
     on_top: bool,
+    /// Whether macOS's press-and-hold accent picker is on in this process (it should be off: held keys repeat).
+    #[serde(rename = "pressAndHold")]
+    press_and_hold: bool,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -51,8 +61,9 @@ fn config_from_env() -> Result<Config, String> {
         None => None,
     };
     let on_top = env("AGENTLOFT_DESKTOP_ON_TOP").is_some_and(|v| v == "1");
-    if (selftest.is_some() || on_top) && test_dir.is_none() {
-        return Err("AGENTLOFT_DESKTOP_SELFTEST and AGENTLOFT_DESKTOP_ON_TOP need AGENTLOFT_DESKTOP_TEST_DIR".into());
+    let synth = env("AGENTLOFT_DESKTOP_SYNTH");
+    if (selftest.is_some() || on_top || synth.is_some()) && test_dir.is_none() {
+        return Err("AGENTLOFT_DESKTOP_SELFTEST, _ON_TOP and _SYNTH need AGENTLOFT_DESKTOP_TEST_DIR".into());
     }
     Ok(Config {
         url: env("AGENTLOFT_URL"),
@@ -62,7 +73,9 @@ fn config_from_env() -> Result<Config, String> {
         renderer: env("AGENTLOFT_RENDERER"),
         test_dir,
         selftest,
+        synth,
         on_top,
+        press_and_hold: press_and_hold_enabled(),
     })
 }
 
@@ -72,7 +85,7 @@ fn get_config(state: tauri::State<'_, Config>) -> Config {
 }
 
 /// The page may write only these files, and only into the test folder.
-const TEST_FILES: [&str; 3] = ["samples.json", "input-log.json", "page-state.json"];
+const TEST_FILES: [&str; 4] = ["samples.json", "input-log.json", "page-state.json", "events.json"];
 
 #[tauri::command]
 fn write_test_file(state: tauri::State<'_, Config>, name: String, json: String) -> Result<(), String> {
@@ -113,7 +126,36 @@ async fn snapshot(
     Ok(path.display().to_string())
 }
 
+#[cfg(target_os = "macos")]
+fn press_and_hold_enabled() -> bool {
+    keyboard::press_and_hold_enabled()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn press_and_hold_enabled() -> bool {
+    false
+}
+
+/// Test mode: plays one of `synth`'s key scenarios into this app's own window.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn synth_keys(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Config>,
+    scenario: String,
+) -> Result<(), String> {
+    state.test_dir.as_ref().ok_or("not in test mode")?;
+    let keys = synth::scenario(&scenario).ok_or_else(|| format!("{scenario:?} is not a key scenario"))?;
+    // AppKit's text input runs only in the key window of the active app: the window comes forward and takes focus.
+    window.set_focus().map_err(|e| e.to_string())?;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    synth::play(window, keys).await
+}
+
 fn main() {
+    // Before any window: a held key repeats, as in Terminal.app, instead of opening the accent picker.
+    #[cfg(target_os = "macos")]
+    keyboard::opt_out_of_press_and_hold();
     let config = config_from_env().unwrap_or_else(|e| {
         eprintln!("agentloft-desktop: {e}");
         std::process::exit(2);
@@ -127,7 +169,7 @@ fn main() {
             Ok(())
         })
         .manage(config)
-        .invoke_handler(tauri::generate_handler![get_config, write_test_file, snapshot])
+        .invoke_handler(tauri::generate_handler![get_config, write_test_file, snapshot, synth_keys])
         .run(tauri::generate_context!())
         .expect("the window runs");
 }

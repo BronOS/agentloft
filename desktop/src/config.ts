@@ -16,6 +16,10 @@ export type Config = {
   testDir: string | null
   /** Test mode only: type this many synthetic keys at start (a smoke test of the instrumentation, never the latency number). */
   selftest: number | null
+  /** Test mode only: a key scenario the app plays into its own window (`dead-key`, `hold-j`). */
+  synth?: string | null
+  /** Whether macOS's press-and-hold accent picker is on in the app (it should be off, so held keys repeat). */
+  pressAndHold?: boolean
 }
 
 const inTauri = () => '__TAURI_INTERNALS__' in window
