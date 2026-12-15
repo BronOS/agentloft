@@ -1,0 +1,310 @@
+//! Test doubles behind the terminal's traits: a pty that runs nothing ([`FakeBackend`]) and a grid whose snapshot is
+//! the stream it was fed ([`ReplayGrid`]). Both are cheap and deterministic. Everything that can produce output has a
+//! cap, so a broken test fails in seconds instead of filling memory.
+
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+
+use super::{Grid, PtyBackend, PtyProcess, SpawnSpec};
+
+/// The most output one fake program produces in total, flood included.
+pub const FAKE_OUTPUT_CAP: usize = 16 << 20;
+/// Output the fake pty holds before the producer waits for the reader, as a real pty's buffer does.
+const PIPE_BYTES: usize = 64 * 1024;
+
+/// What a fake program does.
+#[derive(Debug, Clone, Default)]
+pub struct FakeScript {
+    /// Output produced at start, chunk by chunk.
+    pub output: Vec<Vec<u8>>,
+    /// Then this chunk again and again, until killed or [`FAKE_OUTPUT_CAP`] bytes in total.
+    pub flood: Option<Vec<u8>>,
+    /// Input is echoed back as output, as `cat` on a pty does.
+    pub echo: bool,
+    /// Writes block until the program is killed: a program that stopped reading its input.
+    pub stall_writes: bool,
+    /// Exit with this status once the output above is produced (`Some(None)`: as if by a signal). `None`: run until
+    /// killed.
+    pub exit: Option<Option<i32>>,
+}
+
+/// What every fake program of a backend saw.
+#[derive(Debug, Default)]
+pub struct FakeLog {
+    spawns: Mutex<Vec<SpawnSpec>>,
+    writes: Mutex<Vec<u8>>,
+    resizes: Mutex<Vec<(u16, u16)>>,
+    kills: AtomicUsize,
+}
+
+impl FakeLog {
+    pub fn spawns(&self) -> Vec<SpawnSpec> {
+        lock(&self.spawns).clone()
+    }
+    /// Every byte that reached a program's input, in order.
+    pub fn writes(&self) -> Vec<u8> {
+        lock(&self.writes).clone()
+    }
+    pub fn resizes(&self) -> Vec<(u16, u16)> {
+        lock(&self.resizes).clone()
+    }
+    pub fn kills(&self) -> usize {
+        self.kills.load(Ordering::SeqCst)
+    }
+}
+
+/// A [`PtyBackend`] whose programs follow a [`FakeScript`] and record into a shared [`FakeLog`].
+pub struct FakeBackend {
+    pub script: FakeScript,
+    pub log: Arc<FakeLog>,
+}
+
+impl FakeBackend {
+    pub fn new(script: FakeScript) -> Self {
+        FakeBackend { script, log: Arc::default() }
+    }
+}
+
+impl PtyBackend for FakeBackend {
+    fn spawn(&self, spec: &SpawnSpec) -> io::Result<Box<dyn PtyProcess>> {
+        lock(&self.log.spawns).push(spec.clone());
+        let pipe = Arc::new(Pipe::default());
+        let life = Arc::new(Life::default());
+        let script = self.script.clone();
+        let (out, alive) = (pipe.clone(), life.clone());
+        thread::Builder::new().name("fake-pty-output".into()).spawn(move || produce(&script, &out, &alive))?;
+        Ok(Box::new(FakeProcess {
+            pipe,
+            life,
+            log: self.log.clone(),
+            echo: self.script.echo,
+            stall_writes: self.script.stall_writes,
+        }))
+    }
+}
+
+fn produce(script: &FakeScript, pipe: &Pipe, life: &Life) {
+    let mut total = 0;
+    for chunk in &script.output {
+        total += chunk.len();
+        if total > FAKE_OUTPUT_CAP || !pipe.push(chunk) {
+            return;
+        }
+    }
+    if let Some(chunk) = script.flood.as_ref().filter(|c| !c.is_empty()) {
+        while total + chunk.len() <= FAKE_OUTPUT_CAP && pipe.push(chunk) {
+            total += chunk.len();
+        }
+    }
+    if let Some(status) = script.exit {
+        life.exit(status);
+        pipe.close();
+    }
+}
+
+struct FakeProcess {
+    pipe: Arc<Pipe>,
+    life: Arc<Life>,
+    log: Arc<FakeLog>,
+    echo: bool,
+    stall_writes: bool,
+}
+
+impl PtyProcess for FakeProcess {
+    fn reader(&mut self) -> Box<dyn Read + Send> {
+        Box::new(PipeReader(self.pipe.clone()))
+    }
+
+    fn writer(&mut self) -> Box<dyn Write + Send> {
+        Box::new(FakeWriter {
+            pipe: self.pipe.clone(),
+            life: self.life.clone(),
+            log: self.log.clone(),
+            echo: self.echo,
+            stall: self.stall_writes,
+        })
+    }
+
+    fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+        lock(&self.log.resizes).push((cols, rows));
+        Ok(())
+    }
+
+    fn kill_group(&self) -> io::Result<()> {
+        self.log.kills.fetch_add(1, Ordering::SeqCst);
+        self.life.exit(None);
+        self.pipe.close();
+        Ok(())
+    }
+
+    fn wait(&mut self) -> io::Result<Option<i32>> {
+        Ok(self.life.wait())
+    }
+}
+
+struct FakeWriter {
+    pipe: Arc<Pipe>,
+    life: Arc<Life>,
+    log: Arc<FakeLog>,
+    echo: bool,
+    stall: bool,
+}
+
+impl Write for FakeWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.stall {
+            self.life.wait();
+        }
+        if self.life.exited() {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the fake program exited"));
+        }
+        lock(&self.log.writes).extend_from_slice(buf);
+        if self.echo {
+            self.pipe.push(buf);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The program's exit status, once it has one.
+#[derive(Default)]
+struct Life {
+    status: Mutex<Option<Option<i32>>>,
+    changed: Condvar,
+}
+
+impl Life {
+    fn exit(&self, status: Option<i32>) {
+        let mut s = lock(&self.status);
+        if s.is_none() {
+            *s = Some(status);
+        }
+        self.changed.notify_all();
+    }
+
+    fn exited(&self) -> bool {
+        lock(&self.status).is_some()
+    }
+
+    fn wait(&self) -> Option<i32> {
+        let mut s = lock(&self.status);
+        loop {
+            if let Some(status) = *s {
+                return status;
+            }
+            s = self.changed.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// The pty's output side: bounded like a real pty's buffer, end of file once closed and drained.
+#[derive(Default)]
+struct Pipe {
+    inner: Mutex<PipeInner>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct PipeInner {
+    chunks: VecDeque<Vec<u8>>,
+    bytes: usize,
+    closed: bool,
+}
+
+impl Pipe {
+    /// Waits for room; false once closed.
+    fn push(&self, data: &[u8]) -> bool {
+        let mut inner = lock(&self.inner);
+        while !inner.closed && inner.bytes >= PIPE_BYTES {
+            inner = self.changed.wait(inner).unwrap_or_else(|e| e.into_inner());
+        }
+        if inner.closed {
+            return false;
+        }
+        inner.bytes += data.len();
+        inner.chunks.push_back(data.to_vec());
+        self.changed.notify_all();
+        true
+    }
+
+    fn close(&self) {
+        lock(&self.inner).closed = true;
+        self.changed.notify_all();
+    }
+}
+
+struct PipeReader(Arc<Pipe>);
+
+impl Read for PipeReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let pipe = &self.0;
+        let mut inner = lock(&pipe.inner);
+        loop {
+            if let Some(front) = inner.chunks.front_mut() {
+                let n = buf.len().min(front.len());
+                buf[..n].copy_from_slice(&front[..n]);
+                front.drain(..n);
+                if front.is_empty() {
+                    inner.chunks.pop_front();
+                }
+                inner.bytes -= n;
+                pipe.changed.notify_all();
+                return Ok(n);
+            }
+            if inner.closed {
+                return Ok(0);
+            }
+            inner = pipe.changed.wait(inner).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// A grid for tests of what is around the grid: its snapshot is the stream it was fed, which a fresh terminal of the
+/// same size redraws exactly. It answers no query. Past [`REPLAY_CAP`] bytes it keeps only the newest, so its
+/// snapshot is then no longer exact: tests that flood use the real grid.
+pub struct ReplayGrid {
+    stream: VecDeque<u8>,
+    cols: u16,
+    rows: u16,
+}
+
+/// The most a [`ReplayGrid`] keeps.
+pub const REPLAY_CAP: usize = 4 << 20;
+
+impl ReplayGrid {
+    pub fn new(cols: u16, rows: u16) -> Self {
+        ReplayGrid { stream: VecDeque::new(), cols, rows }
+    }
+}
+
+impl Grid for ReplayGrid {
+    fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.stream.extend(bytes);
+        let excess = self.stream.len().saturating_sub(REPLAY_CAP);
+        self.stream.drain(..excess);
+        Vec::new()
+    }
+
+    fn snapshot(&self) -> Vec<u8> {
+        self.stream.iter().copied().collect()
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) {
+        (self.cols, self.rows) = (cols, rows);
+    }
+
+    fn size(&self) -> (u16, u16) {
+        (self.cols, self.rows)
+    }
+}
+
+fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}

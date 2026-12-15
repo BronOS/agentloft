@@ -1,0 +1,208 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::fake::{FakeBackend, FakeScript, ReplayGrid};
+use super::*;
+
+const WAIT: Duration = Duration::from_secs(5);
+
+fn spec() -> SpawnSpec {
+    SpawnSpec { argv: Some(vec!["fake".into()]), cwd: PathBuf::from("/"), cols: 80, rows: 24, env: Vec::new() }
+}
+
+fn start(script: FakeScript) -> (Arc<Terminal>, FakeBackend) {
+    let backend = FakeBackend::new(script);
+    let terminal = Terminal::spawn(&backend, Box::new(ReplayGrid::new(80, 24)), spec()).expect("spawn");
+    (terminal, backend)
+}
+
+async fn next(sub: &mut Subscription) -> Next {
+    tokio::time::timeout(WAIT, sub.next()).await.expect("a subscription item within the deadline")
+}
+
+async fn exited(terminal: &Terminal) -> Option<i32> {
+    let mut rx = terminal.on_exit();
+    let status = tokio::time::timeout(WAIT, rx.wait_for(|s| s.is_some())).await.expect("exit within the deadline");
+    status.expect("the terminal outlives its exit channel").expect("checked by wait_for")
+}
+
+/// Everything a subscription yields until it closes, as bytes; checks the chunk numbers follow the snapshot's.
+async fn drain(snapshot: Snapshot, mut sub: Subscription) -> Vec<u8> {
+    let mut seen = snapshot.bytes;
+    let mut expected = snapshot.chunk;
+    loop {
+        match next(&mut sub).await {
+            Next::Chunk { chunk, bytes } => {
+                expected = expected.wrapping_add(1);
+                assert_eq!(chunk, expected, "chunks are numbered one after another from the snapshot's");
+                seen.extend_from_slice(&bytes);
+            }
+            Next::Closed => return seen,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_snapshot_plus_the_chunks_after_it_is_the_whole_output() {
+    // Fewer chunks than a subscription holds, so no subscription can lag whatever the scheduling.
+    let output: Vec<Vec<u8>> = (0..SUBSCRIPTION_CAPACITY / 2).map(|i| format!("{i},").into_bytes()).collect();
+    let whole: Vec<u8> = output.concat();
+    let (terminal, _backend) = start(FakeScript { output, exit: Some(Some(0)), ..FakeScript::default() });
+
+    // Subscribe again and again while the program writes: no subscription may lose or double a chunk.
+    let mut drains = Vec::new();
+    let deadline = Instant::now() + WAIT;
+    while terminal.on_exit().borrow().is_none() && Instant::now() < deadline {
+        let (snapshot, sub) = terminal.subscribe();
+        drains.push(tokio::spawn(drain(snapshot, sub)));
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(exited(&terminal).await, Some(0));
+    assert!(!drains.is_empty());
+    for d in drains {
+        assert_eq!(d.await.expect("drain task"), whole);
+    }
+    // After the end: the snapshot holds everything and the subscription is closed at once.
+    let (snapshot, mut sub) = terminal.subscribe();
+    assert_eq!(snapshot.bytes, whole);
+    assert_eq!(next(&mut sub).await, Next::Closed);
+}
+
+#[tokio::test]
+async fn a_full_subscription_lags_and_the_reader_goes_on() {
+    let (terminal, _backend) = start(FakeScript { flood: Some(vec![b'x'; 1024]), ..FakeScript::default() });
+    let (_, mut stalled) = terminal.subscribe(); // never read until it must have overflowed
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let (snapshot, _) = terminal.subscribe();
+        if snapshot.chunk as usize > SUBSCRIPTION_CAPACITY + 10 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the reader stopped at chunk {}", snapshot.chunk);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(next(&mut stalled).await, Next::Lagged);
+    // The reader still runs: a fresh subscription gets new chunks.
+    let (snapshot, mut fresh) = terminal.subscribe();
+    match next(&mut fresh).await {
+        Next::Chunk { chunk, .. } => assert_eq!(chunk, snapshot.chunk.wrapping_add(1)),
+        Next::Lagged => {} // the flood can outrun even a reading subscriber; the reader still did not block
+        other => panic!("unexpected {other:?}"),
+    }
+    terminal.close();
+    assert_eq!(exited(&terminal).await, None);
+}
+
+#[tokio::test]
+async fn write_never_blocks_and_answers_would_block_when_full() {
+    let (terminal, backend) = start(FakeScript { stall_writes: true, ..FakeScript::default() });
+    let piece = vec![b'k'; 64 * 1024];
+    for _ in 0..INPUT_QUEUE_BYTES / piece.len() {
+        terminal.write(&piece).expect("room in the queue");
+    }
+    let started = Instant::now();
+    let err = terminal.write(b"one more").expect_err("the queue is full");
+    assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+    assert!(started.elapsed() < Duration::from_millis(100), "write waited {:?}", started.elapsed());
+    terminal.close();
+    assert_eq!(exited(&terminal).await, None);
+    assert_eq!(terminal.write(b"late").expect_err("closed").kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(backend.log.kills(), 1);
+}
+
+#[tokio::test]
+async fn input_reaches_the_program_in_order() {
+    let (terminal, backend) = start(FakeScript::default());
+    for part in ["he", "llo", " world"] {
+        terminal.write(part.as_bytes()).expect("write");
+    }
+    let deadline = Instant::now() + WAIT;
+    while backend.log.writes() != b"hello world" {
+        assert!(Instant::now() < deadline, "the program got {:?}", String::from_utf8_lossy(&backend.log.writes()));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    terminal.close();
+}
+
+#[tokio::test]
+async fn a_resize_takes_its_place_among_the_chunks() {
+    let (terminal, backend) = start(FakeScript { echo: true, ..FakeScript::default() });
+    let (_, mut sub) = terminal.subscribe();
+    terminal.write(b"a").expect("write");
+    assert!(matches!(next(&mut sub).await, Next::Chunk { bytes, .. } if bytes.as_ref() == b"a"));
+    terminal.resize(80, 24); // the current size: nothing happens
+    terminal.resize(100, 30);
+    terminal.write(b"b").expect("write");
+    assert_eq!(next(&mut sub).await, Next::Resized { cols: 100, rows: 30 });
+    assert!(matches!(next(&mut sub).await, Next::Chunk { bytes, .. } if bytes.as_ref() == b"b"));
+    assert_eq!(terminal.size(), (100, 30));
+    assert_eq!(backend.log.resizes(), vec![(100, 30)]);
+    let (snapshot, _) = terminal.subscribe();
+    assert_eq!((snapshot.cols, snapshot.rows), (100, 30));
+    terminal.close();
+}
+
+#[tokio::test]
+async fn close_ends_subscriptions_and_kills_the_program() {
+    let (terminal, backend) = start(FakeScript { output: vec![b"hi".to_vec()], ..FakeScript::default() });
+    let (_, mut sub) = terminal.subscribe();
+    terminal.close();
+    loop {
+        match next(&mut sub).await {
+            Next::Closed => break,
+            Next::Chunk { .. } => continue, // output that arrived before the close
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!(exited(&terminal).await, None);
+    assert_eq!(backend.log.kills(), 1);
+    assert_eq!(backend.log.spawns(), vec![spec()]);
+}
+
+#[tokio::test]
+async fn the_programs_exit_status_is_reported() {
+    let (terminal, backend) =
+        start(FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
+    assert_eq!(exited(&terminal).await, Some(3));
+    terminal.close(); // after the exit: nothing left to kill
+    assert_eq!(backend.log.kills(), 0);
+}
+
+fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+fn value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+#[test]
+fn child_env_drops_the_daemons_variables_and_sets_the_terminal() {
+    let out = child_env(&env(&[
+        ("AGENTLOFT_TOKEN", "secret"),
+        ("AGENTLOFT_DATA_DIR", "/x"),
+        ("TERM", "dumb"),
+        ("HOME", "/home/me"),
+        ("LANG", "en_GB.UTF-8"),
+    ]));
+    assert!(out.iter().all(|(k, _)| !k.starts_with("AGENTLOFT_")));
+    assert_eq!(value(&out, "TERM"), Some("xterm-256color"));
+    assert_eq!(value(&out, "COLORTERM"), Some("truecolor"));
+    assert_eq!(value(&out, "HOME"), Some("/home/me"));
+    assert_eq!(value(&out, "LC_CTYPE"), None, "a UTF-8 LANG is kept as it is");
+    assert_eq!(out.iter().filter(|(k, _)| k == "TERM").count(), 1);
+}
+
+#[test]
+fn child_env_adds_a_utf8_locale_when_the_inherited_one_is_not() {
+    for base in [env(&[]), env(&[("LANG", "C")]), env(&[("LANG", "en_US.UTF-8"), ("LC_ALL", "C")])] {
+        let out = child_env(&base);
+        assert_eq!(value(&out, "LC_CTYPE"), Some(UTF8_LOCALE), "from {base:?}");
+        assert_eq!(value(&out, "LC_ALL"), None, "a non-UTF-8 LC_ALL would override it");
+    }
+    let out = child_env(&env(&[("LC_ALL", "de_DE.utf8")]));
+    assert_eq!(value(&out, "LC_ALL"), Some("de_DE.utf8"));
+    assert_eq!(value(&out, "LC_CTYPE"), None);
+}

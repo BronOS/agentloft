@@ -1,0 +1,377 @@
+//! Terminals (foundations §4): a pty, a grid that mirrors what the program drew, and numbered chunks for viewers.
+//!
+//! A viewer starts from a [`Snapshot`] (bytes that redraw the grid's state in a fresh xterm.js) and then applies every
+//! chunk after it. The pty reader never waits for a viewer: a subscription that falls behind is told it lagged and its
+//! owner subscribes again for a fresh snapshot. Nothing here pauses the pty.
+
+pub mod fake;
+
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+
+use bytes::Bytes;
+use tokio::sync::{mpsc, watch};
+
+/// Chunks (and size changes) a subscription may hold before it is told it lagged.
+pub const SUBSCRIPTION_CAPACITY: usize = 1024;
+/// Bytes `Terminal::write` may have queued for the program before it answers `WouldBlock`.
+pub const INPUT_QUEUE_BYTES: usize = 1 << 20;
+const READ_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Starts programs on a pty. The real one is in `pty.rs`; tests use [`fake::FakeBackend`].
+pub trait PtyBackend: Send + Sync {
+    fn spawn(&self, spec: &SpawnSpec) -> io::Result<Box<dyn PtyProcess>>;
+}
+
+/// What to start and where. `argv: None` is the login shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpawnSpec {
+    pub argv: Option<Vec<String>>,
+    pub cwd: PathBuf,
+    pub cols: u16,
+    pub rows: u16,
+    pub env: Vec<(String, String)>,
+}
+
+/// One program on a pty.
+pub trait PtyProcess: Send {
+    /// The program's output. Taken once.
+    fn reader(&mut self) -> Box<dyn Read + Send>;
+    /// The program's input. Taken once.
+    fn writer(&mut self) -> Box<dyn Write + Send>;
+    fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
+    /// SIGHUP, then SIGKILL, to the program's process group.
+    fn kill_group(&self) -> io::Result<()>;
+    /// Blocks until the program exits: its exit code, or `None` when a signal ended it.
+    fn wait(&mut self) -> io::Result<Option<i32>>;
+}
+
+/// A terminal emulator's state, fed the program's output.
+pub trait Grid: Send {
+    /// Applies the program's output; returns the replies to the program's queries (the daemon answers them, clients
+    /// never do).
+    fn feed(&mut self, bytes: &[u8]) -> Vec<u8>;
+    /// Bytes that, written to a fresh xterm.js of the same size, redraw this state.
+    fn snapshot(&self) -> Vec<u8>;
+    fn resize(&mut self, cols: u16, rows: u16);
+    /// `(cols, rows)`.
+    fn size(&self) -> (u16, u16);
+}
+
+/// The grid's state at a chunk: a viewer writes `bytes` to a fresh terminal of `cols` x `rows`, then applies the chunks
+/// numbered `chunk + 1`, `chunk + 2`, ... from its [`Subscription`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub chunk: u32,
+    pub cols: u16,
+    pub rows: u16,
+    pub bytes: Vec<u8>,
+}
+
+/// What a subscription yields, in the order the terminal saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// Output. Chunk numbers count up from the snapshot's and wrap at `u32::MAX`.
+    Chunk { chunk: u32, bytes: Bytes },
+    /// The terminal was resized here: the chunks after it were written at the new size.
+    Resized { cols: u16, rows: u16 },
+    /// The subscription fell more than [`SUBSCRIPTION_CAPACITY`] items behind and was dropped; subscribe again.
+    Lagged,
+    /// The program's output ended or the terminal was closed.
+    Closed,
+}
+
+/// A viewer's stream of [`Next`] items after its snapshot.
+pub struct Subscription {
+    rx: mpsc::Receiver<Next>,
+    lagged: Arc<AtomicBool>,
+}
+
+impl Subscription {
+    pub async fn next(&mut self) -> Next {
+        // A lagged subscription skips what it still holds: its owner starts again from a fresh snapshot anyway.
+        if self.lagged.load(Ordering::Acquire) {
+            return Next::Lagged;
+        }
+        match self.rx.recv().await {
+            Some(next) => next,
+            None if self.lagged.load(Ordering::Acquire) => Next::Lagged,
+            None => Next::Closed,
+        }
+    }
+}
+
+struct Subscriber {
+    tx: mpsc::Sender<Next>,
+    lagged: Arc<AtomicBool>,
+}
+
+struct State {
+    grid: Box<dyn Grid>,
+    /// The number of the last chunk fed to the grid.
+    chunk: u32,
+    subscribers: Vec<Subscriber>,
+    /// The output ended or the terminal was closed: no subscriber is kept.
+    ended: bool,
+}
+
+impl State {
+    /// Hands `next` to every subscriber without waiting; a full one is dropped and told it lagged.
+    fn publish(&mut self, next: Next) {
+        self.subscribers.retain(|s| match s.tx.try_send(next.clone()) {
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                s.lagged.store(true, Ordering::Release);
+                false
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+        });
+    }
+}
+
+/// A pty, its grid, and the subscriptions of its viewers.
+pub struct Terminal {
+    state: Mutex<State>,
+    process: Arc<Mutex<Box<dyn PtyProcess>>>,
+    /// The reader saw the output end and is waiting for the program: the process lock may be held for long.
+    reaping: Arc<AtomicBool>,
+    input: Arc<InputQueue>,
+    exit: watch::Sender<Option<Option<i32>>>,
+}
+
+impl Terminal {
+    /// Starts `spec` on a pty from `backend`, with `grid` mirroring its output.
+    pub fn spawn(backend: &dyn PtyBackend, mut grid: Box<dyn Grid>, spec: SpawnSpec) -> io::Result<Arc<Terminal>> {
+        if grid.size() != (spec.cols, spec.rows) {
+            grid.resize(spec.cols, spec.rows);
+        }
+        let mut process = backend.spawn(&spec)?;
+        let reader = process.reader();
+        let writer = process.writer();
+        let terminal = Arc::new(Terminal {
+            state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false }),
+            process: Arc::new(Mutex::new(process)),
+            reaping: Arc::new(AtomicBool::new(false)),
+            input: Arc::new(InputQueue::default()),
+            exit: watch::channel(None).0,
+        });
+        let input = terminal.input.clone();
+        thread::Builder::new().name("pty-writer".into()).spawn(move || input.drain(writer))?;
+        let reading = terminal.clone();
+        thread::Builder::new().name("pty-reader".into()).spawn(move || reading.read_loop(reader))?;
+        Ok(terminal)
+    }
+
+    /// The current snapshot and a subscription to everything after it, taken under one lock: no chunk is lost or
+    /// doubled between the two.
+    pub fn subscribe(&self) -> (Snapshot, Subscription) {
+        let (tx, rx) = mpsc::channel(SUBSCRIPTION_CAPACITY);
+        let lagged = Arc::new(AtomicBool::new(false));
+        let mut state = lock(&self.state);
+        let (cols, rows) = state.grid.size();
+        let snapshot = Snapshot { chunk: state.chunk, cols, rows, bytes: state.grid.snapshot() };
+        if !state.ended {
+            state.subscribers.push(Subscriber { tx, lagged: lagged.clone() });
+        }
+        (snapshot, Subscription { rx, lagged })
+    }
+
+    /// Queues `data` for the program and returns at once. `WouldBlock` when [`INPUT_QUEUE_BYTES`] are already queued
+    /// (a program that stopped reading its input); `BrokenPipe` once the terminal is closed or its program gone.
+    pub fn write(&self, data: &[u8]) -> io::Result<()> {
+        self.input.push(data.to_vec(), true)
+    }
+
+    /// Resizes the pty and the grid; every subscription gets [`Next::Resized`] in its place among the chunks.
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let mut state = lock(&self.state);
+        if state.grid.size() == (cols, rows) {
+            return;
+        }
+        state.grid.resize(cols, rows);
+        if !self.reaping.load(Ordering::Acquire) {
+            // Under the state lock, so no chunk can slip between the pty's resize and the grid's.
+            if let Err(e) = lock(&self.process).resize(cols, rows) {
+                eprintln!("terminal: pty resize failed: {e}");
+            }
+        }
+        state.publish(Next::Resized { cols, rows });
+    }
+
+    pub fn size(&self) -> (u16, u16) {
+        lock(&self.state).grid.size()
+    }
+
+    /// `None` while the program runs, then `Some(code)` (`Some(None)` when a signal ended it).
+    pub fn on_exit(&self) -> watch::Receiver<Option<Option<i32>>> {
+        self.exit.subscribe()
+    }
+
+    /// Ends every subscription, drops queued input and kills the program's process group (SIGHUP, then SIGKILL) on a
+    /// thread of its own, so the caller does not wait for the grace period. `on_exit` reports when the program is gone.
+    pub fn close(&self) {
+        self.input.close();
+        self.end();
+        if self.reaping.load(Ordering::Acquire) {
+            return; // the output already ended: the reader is collecting the exit status
+        }
+        let process = self.process.clone();
+        let spawned = thread::Builder::new().name("pty-kill".into()).spawn(move || {
+            if let Err(e) = lock(&process).kill_group() {
+                eprintln!("terminal: kill failed: {e}");
+            }
+        });
+        if let Err(e) = spawned {
+            eprintln!("terminal: no thread to kill the process group: {e}");
+        }
+    }
+
+    fn end(&self) {
+        let mut state = lock(&self.state);
+        state.ended = true;
+        state.subscribers.clear(); // dropping the senders: each subscription yields `Closed`
+    }
+
+    fn read_loop(self: Arc<Self>, mut reader: Box<dyn Read + Send>) {
+        let mut buf = vec![0u8; READ_BUFFER_BYTES];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => self.output(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                // EIO: the last holder of the pty's other side closed it.
+                Err(_) => break,
+            }
+        }
+        self.end();
+        self.input.close();
+        self.reaping.store(true, Ordering::Release);
+        let code = lock(&self.process).wait().unwrap_or_else(|e| {
+            eprintln!("terminal: wait failed: {e}");
+            None
+        });
+        self.exit.send_replace(Some(code));
+    }
+
+    fn output(&self, bytes: &[u8]) {
+        let replies = {
+            let mut state = lock(&self.state);
+            let replies = state.grid.feed(bytes);
+            state.chunk = state.chunk.wrapping_add(1);
+            let chunk = state.chunk;
+            state.publish(Next::Chunk { chunk, bytes: Bytes::copy_from_slice(bytes) });
+            replies
+        };
+        if !replies.is_empty() {
+            // Answers to the program's queries; dropped if its input is full (it is not reading anyway).
+            let _ = self.input.push(replies, false);
+        }
+    }
+}
+
+/// A poisoned lock means a thread panicked mid-update; the state is still the best there is.
+fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The program's pending input, drained by one writer thread so no caller waits on the pty.
+#[derive(Default)]
+struct InputQueue {
+    inner: Mutex<InputInner>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct InputInner {
+    queue: VecDeque<Vec<u8>>,
+    /// Queued plus being written.
+    bytes: usize,
+    closed: bool,
+}
+
+impl InputQueue {
+    fn push(&self, data: Vec<u8>, bounded: bool) -> io::Result<()> {
+        let mut inner = lock(&self.inner);
+        if inner.closed {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal closed"));
+        }
+        if bounded && inner.bytes + data.len() > INPUT_QUEUE_BYTES {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "the program is not reading its input"));
+        }
+        inner.bytes += data.len();
+        inner.queue.push_back(data);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    fn close(&self) {
+        let mut inner = lock(&self.inner);
+        inner.closed = true;
+        inner.queue.clear();
+        self.ready.notify_all();
+    }
+
+    fn drain(&self, mut writer: Box<dyn Write + Send>) {
+        loop {
+            let data = {
+                let mut inner = lock(&self.inner);
+                loop {
+                    if inner.closed {
+                        return;
+                    }
+                    if let Some(data) = inner.queue.pop_front() {
+                        break data;
+                    }
+                    inner = self.ready.wait(inner).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            let written = writer.write_all(&data).and_then(|()| writer.flush());
+            let mut inner = lock(&self.inner);
+            inner.bytes -= data.len();
+            if written.is_err() {
+                inner.closed = true;
+                inner.queue.clear();
+                return;
+            }
+        }
+    }
+}
+
+/// The child's environment from the daemon's (`base`): without the daemon's own `AGENTLOFT_*` variables (its token
+/// must not reach the program), with `TERM` and `COLORTERM` for xterm.js, and a UTF-8 character locale when the
+/// inherited one is not (dead keys and wide characters need it).
+pub fn child_env(base: &[(String, String)]) -> Vec<(String, String)> {
+    const FORCED: [&str; 2] = ["TERM", "COLORTERM"];
+    let mut env: Vec<(String, String)> =
+        base.iter().filter(|(k, _)| !k.starts_with("AGENTLOFT_") && !FORCED.contains(&k.as_str())).cloned().collect();
+    env.push(("TERM".into(), "xterm-256color".into()));
+    env.push(("COLORTERM".into(), "truecolor".into()));
+
+    let get = |key: &str| env.iter().find(|(k, v)| k == key && !v.is_empty()).map(|(_, v)| v.clone());
+    // The character locale in force: LC_ALL wins over LC_CTYPE, which wins over LANG.
+    let ctype = get("LC_ALL").or_else(|| get("LC_CTYPE")).or_else(|| get("LANG"));
+    if !ctype.as_deref().is_some_and(is_utf8_locale) {
+        // A non-UTF-8 LC_ALL would override LC_CTYPE, so it goes; the other categories fall back to LANG.
+        env.retain(|(k, _)| k != "LC_ALL" && k != "LC_CTYPE");
+        env.push(("LC_CTYPE".into(), UTF8_LOCALE.into()));
+    }
+    env
+}
+
+/// A UTF-8 locale every supported system has.
+#[cfg(target_os = "macos")]
+const UTF8_LOCALE: &str = "en_US.UTF-8";
+#[cfg(not(target_os = "macos"))]
+const UTF8_LOCALE: &str = "C.UTF-8";
+
+fn is_utf8_locale(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("utf-8") || lower.contains("utf8")
+}
+
+#[cfg(test)]
+mod tests;
