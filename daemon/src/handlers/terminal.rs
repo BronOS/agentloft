@@ -276,6 +276,29 @@ mod tests {
         assert_eq!(size_event(&a.next().await), Some(json!({"terminal": 1, "cols": 100, "rows": 30, "owner": 2})));
     }
 
+    /// A viewport narrower than the terminal's minimum changes nothing once the terminal is at it: taking the size
+    /// with it is an owner change, and every viewer is told.
+    #[tokio::test]
+    async fn a_too_narrow_fit_that_changes_nothing_still_names_the_owner() {
+        let (state, _, r) = setup(echo());
+        let mut a = Conn::new(&state, Principal::Owner, 1);
+        let mut b = Conn::new(&state, Principal::Owner, 2);
+        for c in [&mut a, &mut b] {
+            c.call(&r, &state, "terminal.attach", attach(1, 30)).unwrap();
+            assert!(matches!(c.next().await, Got::Snapshot { .. }));
+        }
+        let narrowest = a.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap();
+        b.until(|g| size_event(g).is_some_and(|s| s["owner"] == 1)).await;
+        // `b` fits the same too-narrow viewport: no resize, so the owner change goes out on its own.
+        assert_eq!(b.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap(), narrowest);
+        let to_a = a.until(|g| size_event(g).is_some_and(|s| s["owner"] == 2)).await;
+        let size = size_event(&to_a).unwrap();
+        assert_eq!(
+            (size["cols"].clone(), size["rows"].clone()),
+            (narrowest["cols"].clone(), narrowest["rows"].clone())
+        );
+    }
+
     #[tokio::test]
     async fn input_to_an_exited_terminal_answers_failed() {
         let (state, _, r) =
