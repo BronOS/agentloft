@@ -246,3 +246,36 @@ fn the_build_profile_flag_names_this_build() {
     let expect = if cfg!(debug_assertions) { "debug\n" } else { "release\n" };
     assert_eq!(String::from_utf8_lossy(&out.stdout), expect);
 }
+
+/// A viewer of an exiting daemon gets its terminal's exit, then a close frame saying why (not a dropped socket).
+#[tokio::test]
+async fn an_exiting_daemon_tells_its_clients_why() {
+    let dir = TempDir::new("exit-close");
+    let (mut daemon, addr) = start(&dir.0, &[], Stdio::inherit());
+    let mut ws = hello(&addr).await;
+    let open =
+        request(&mut ws, 1, "terminal.open", json!({"project": "p1", "argv": ["cat"], "cols": 80, "rows": 24})).await;
+    let terminal = open["result"]["terminal"].as_u64().expect("opened");
+    let attached = request(&mut ws, 2, "terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    assert!(attached["result"].is_object(), "{attached}");
+    drop(daemon.stdin.take());
+    let (mut exit, mut close) = (None, None);
+    while close.is_none() {
+        let next = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect("a frame within 10 s");
+        match next {
+            Some(Ok(Message::Text(text))) => {
+                let v: Value = serde_json::from_str(&text).unwrap();
+                if v["topic"] == "terminal.exit" {
+                    exit = Some(v["data"].clone());
+                }
+            }
+            Some(Ok(Message::Close(frame))) => close = Some(frame.expect("a close frame with a code")),
+            Some(Ok(_)) => {}
+            other => panic!("the socket ended without a close frame: {other:?}"),
+        }
+    }
+    let close = close.unwrap();
+    assert_eq!((u16::from(close.code), close.reason.as_str()), (1001, "daemon exiting"));
+    assert_eq!(exit.expect("terminal.exit before the close")["terminal"], terminal);
+    assert!(exited(&mut daemon).success());
+}
