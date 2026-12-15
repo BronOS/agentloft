@@ -59,6 +59,8 @@ pub async fn serve<S: Resolve + Connections + Send + Sync + 'static>(listener: T
         let Ok((stream, _)) = listener.accept().await else {
             continue;
         };
+        // A response and an output frame often go out back to back; Nagle would hold the second for an ACK.
+        let _ = stream.set_nodelay(true);
         let daemon = daemon.clone();
         tokio::spawn(async move {
             if let Err(e) = connection(stream, &daemon).await {
