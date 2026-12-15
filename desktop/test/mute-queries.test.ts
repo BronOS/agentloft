@@ -15,7 +15,7 @@ function replies(sequences: string[], mute: boolean): Promise<string[]> {
   return new Promise((resolve) => term.write('', () => setTimeout(() => resolve(out), 10)))
 }
 
-const QUERIES = ['\x1b[c', '\x1b[0c', '\x1b[>c', '\x1b[5n', '\x1b[6n', '\x1b[?6n', '\x1b[?2004$p', '\x1b[4$p', '\x1b]10;?\x07', '\x1b]11;?\x1b\\', '\x1b]12;?\x07']
+const QUERIES = ['\x1b[c', '\x1b[0c', '\x1b[>c', '\x1b[5n', '\x1b[6n', '\x1b[?6n', '\x1b[?2004$p', '\x1b[4$p', '\x1b]10;?\x07', '\x1b]11;?\x1b\\', '\x1b]12;?\x07', '\x1bP$qm\x1b\\', '\x1bP$q"p\x1b\\']
 
 test('unmuted, xterm.js answers the queries itself (why muting exists)', async () => {
   assert.ok((await replies(QUERIES, false)).length >= 5)

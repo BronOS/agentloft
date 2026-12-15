@@ -19,6 +19,7 @@ export function muteQueries(term: Terminal): IDisposable {
     p.registerCsiHandler({ prefix: '?', final: 'n' }, (params) => first(params) === 6), // DECXCPR
     p.registerCsiHandler({ intermediates: '$', final: 'p' }, () => true), // DECRQM, ANSI modes
     p.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, () => true), // DECRQM, private modes
+    p.registerDcsHandler({ intermediates: '$', final: 'q' }, () => true), // DECRQSS
     ...[10, 11, 12].map((osc) => p.registerOscHandler(osc, (data) => data.split(';').includes('?'))), // colours
   ]
   return { dispose: () => handlers.forEach((h) => h.dispose()) }
