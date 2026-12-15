@@ -1,6 +1,6 @@
 # Open questions: my recommendations
 
-The brief leaves three questions open. Each one below has my recommendation, the reason for it, and what it would
+The brief leaves three questions open. Each has my recommendation, the reason, and what it would
 change. The mock-ups already show these answers.
 
 ## 1. Files: a plugin or part of the foundation?
@@ -21,8 +21,8 @@ Why it should be a plugin:
 What the foundation should provide (none of it changes a decision):
 1. **A standard tree in `al.css`** (rows, indent, a modified mark, a selected row), so every tree-shaped plugin looks
    the same.
-2. **A `files.reveal(path)` service** that any plugin or overlay can call. The latest-reply overlay links file names,
-   and the Browser's "file outside the project" refusal offers "Reveal in Finder", which is the same request.
+2. **A `files.reveal(path)` service** that any plugin or overlay can call. The Browser's "file outside the project" refusal
+   offers "Reveal in Finder", which is the same request. A file name in a reply could use it too.
 3. **Watch events for the project folder**, so the plugin does not poll.
 
 Putting it in core would change ADR 0008 (a new ADR); I would not.
@@ -68,7 +68,7 @@ How it works (Settings › Mail in the mock):
 - Every row shows the value in effect here. A row the plugin marks as able to differ per project has a quiet link,
   **"Set for harbor-api only"**. Once the row is set that way, it has an accent bar, a chip "harbor-api only" and
   **"Use the all-projects value (…)"**.
-- A plugin that is the same everywhere (Quick picks, which stands for Jev) says so in its header: "the same in every
+- A plugin that is the same everywhere (Quick picks in the mock) says so in its header: "the same in every
   project". It has no project links at all.
 
 Why:

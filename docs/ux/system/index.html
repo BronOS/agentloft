@@ -63,7 +63,7 @@
     </div>
     <div style="height:14px"></div>
     <div class="swatches" id="swatches"></div>
-    <p style="margin-top:10px" class="al-subtle">The number on each text colour is its contrast against <code>bg</code>, measured live. Text must reach 4.5 and marks 3. Every text colour also reaches 4.5 on each surface (checked by script, reported in <code>system.md</code>).</p>
+    <p style="margin-top:10px" class="al-subtle">The number on each text colour is its contrast against <code>bg</code>, measured live. Text must reach 4.5 and marks 3. A script checks every text colour against every surface, in both themes and both schemes: all reach 4.5.</p>
   </section>
 
   <section>
@@ -151,7 +151,7 @@
       <div class="spec"><h3>Terminal palette</h3>
         <div class="demo-term" id="term"></div>
       </div>
-      <div class="spec" style="grid-column: span 2"><h3>Plugin view (sandboxed iframe, al.css only)</h3>
+      <div class="spec" style="grid-column: span 2"><h3>Plugin view (an iframe with al.css only)</h3>
         <iframe class="pv" data-plugin-view src="sample-plugin.html" title="Sample plugin view"></iframe>
         <small class="al-subtle">A real iframe whose page loads only <code>al.css</code>, and the host posts it the resolved colours. In the app the iframe is sandboxed with an opaque origin. Opened from disk, Chromium will not let a sandboxed frame load files, so this mock-up leaves the sandbox off.</small>
       </div>

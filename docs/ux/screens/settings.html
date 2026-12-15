@@ -117,7 +117,8 @@ const back = document.getElementById('back')
 back.append(icon('back'), h('span', { class: 'pd', style: { '--c': `var(--al-project-${PROJ.color})` } }), `Back to ${PROJ.name}`, h('kbd', {}, 'esc'))
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]') && document.activeElement?.id !== 'q') location.href = back.href })
 
-// ── State (kept in sessionStorage so a flow survives page changes) ──
+// ── State (kept in sessionStorage so a flow survives page changes; ?reset=1 starts clean) ──
+if (params.get('reset')) { sessionStorage.removeItem('al-settings'); sessionStorage.removeItem('al-cal'); params.delete('reset'); history.replaceState(null, '', `${location.pathname}${params.size ? '?' + params : ''}${location.hash}`) }
 const S = JSON.parse(sessionStorage.getItem('al-settings') || 'null') || {
   on: Object.fromEntries(M.plugins.filter((p) => p.installed).map((p) => [p.id, p.on])),
   installed: M.plugins.filter((p) => p.installed).map((p) => p.id),
@@ -151,7 +152,7 @@ function drawNav(current) {
   }
   ul.append(h('li', { class: 'nav-sep', role: 'separator' }), h('li', { class: 'nav-cap' }, 'Plugin settings'))
   for (const id of S.installed) {
-    const p = P(id); if (!p.settings && !p.justInstalled) continue
+    const p = P(id)
     ul.append(h('li', {}, h('a', { href: `#p/${id}`, 'aria-current': current === `p/${id}` ? 'page' : null }, icon(p.icon), p.name, isOn(id) ? null : h('span', { class: 'off', title: `Off in ${PROJ.name}` }, 'off here'))))
   }
 }
@@ -272,16 +273,25 @@ const PAGES = {
   }
 }
 
+// What each plugin needs after install, and how it shows that it works.
+const NEXT = {
+  calendar: { title: 'Connect an account', text: 'Calendar signs in through your browser; the token goes to the secret store.', act: 'Connect…', done: 'work@example.org', check: 'Reads today’s events once and shows what it found.', ok: 'It read 4 events for today from work@example.org. It is working.' },
+  issues: { title: 'Connect the tracker', text: 'Paste a token for issues.example.com; it goes to the secret store.', act: 'Add token…', done: 'token saved', check: 'Lists the 5 newest issues for harbor-api.', ok: 'It found 37 open issues for harbor-api. It is working.' },
+  lmstudio: { title: 'Start LM Studio', text: 'The adapter talks to LM Studio on localhost:1234. Start it there; agentloft finds it.', act: 'I started it', done: 'LM Studio found', check: 'Lists the models LM Studio serves.', ok: 'It found 2 models. They are in the + menu under Agents.' },
+  fjord: { title: 'Choose it', text: 'A theme changes only colours. Pick it in Appearance, for light, dark or both.', act: 'Use Fjord now', done: 'in use', check: null },
+  default: { title: 'Open it', text: 'It has a view in the right panel and needs no setup.', act: 'Show its view', done: 'shown', check: null }
+}
 function installedNext(p) {
   // After install: on in this project, then the next step, then "check it works".
+  const N = NEXT[p.id] || NEXT.default
   const steps = [
     h('div', { class: 'step done' }, h('span', { class: 'n' }, icon('check')), h('div', { class: 'b' }, h('b', {}, `Installed and turned on in ${PROJ.name}`), h('span', {}, 'Other projects: ', ...M.projects.filter((x) => x.id !== PROJ.id).map((x, i) => [i ? ', ' : '', x.name, isOn(p.id, x.id) ? ' (on)' : ' (off)']), '. ', h('a', { href: `#p/${p.id}` }, 'Change')))),
-    h('div', { class: `step${S.setup?.[p.id] ? ' done' : ''}` }, h('span', { class: 'n' }, S.setup?.[p.id] ? icon('check') : '2'), h('div', { class: 'b' }, h('b', {}, 'Connect an account'), h('span', {}, `${p.name} needs an account. It signs in through your browser; the token goes to the secret store.`)), S.setup?.[p.id] ? h('span', { class: 'al-chip', 'data-tone': 'ok' }, 'work@example.org') : h('button', { class: 'al-primary', onclick: () => { S.setup = { ...(S.setup || {}), [p.id]: true }; save(); route() } }, 'Connect…')),
-    h('div', { class: `step${S.checked?.[p.id] ? ' done' : ''}` }, h('span', { class: 'n' }, S.checked?.[p.id] ? icon('check') : '3'), h('div', { class: 'b' }, h('b', {}, 'Check it works'), h('span', {}, S.checked?.[p.id] ? 'It read 4 items from work@example.org. It is working.' : 'Reads once from the account and shows what it found.')), h('button', { disabled: !S.setup?.[p.id], onclick: () => { S.checked = { ...(S.checked || {}), [p.id]: true }; save(); route() } }, 'Run the check'))
+    h('div', { class: `step${S.setup?.[p.id] ? ' done' : ''}` }, h('span', { class: 'n' }, S.setup?.[p.id] ? icon('check') : '2'), h('div', { class: 'b' }, h('b', {}, N.title), h('span', {}, N.text)), S.setup?.[p.id] ? h('span', { class: 'al-chip', 'data-tone': 'ok' }, N.done) : h('button', { class: 'al-primary', onclick: () => { S.setup = { ...(S.setup || {}), [p.id]: true }; save(); route() } }, N.act)),
+    N.check ? h('div', { class: `step${S.checked?.[p.id] ? ' done' : ''}` }, h('span', { class: 'n' }, S.checked?.[p.id] ? icon('check') : '3'), h('div', { class: 'b' }, h('b', {}, 'Check it works'), h('span', {}, S.checked?.[p.id] ? N.ok : N.check)), h('button', { disabled: !S.setup?.[p.id], onclick: () => { S.checked = { ...(S.checked || {}), [p.id]: true }; save(); route() } }, 'Run the check')) : null
   ]
   return [head(p.name, `Installed · ${p.version}`, [h('a', { class: 'al-btn al-primary', href: `main.html?installed=${p.id}` }, `Back to ${PROJ.name}`)], h('span', { class: 'picon' }, icon(p.icon))),
     h('div', { class: 'steps' }, steps),
-    h('p', { class: 'hidden-note' }, icon('info'), `Its view is in the right panel of ${PROJ.name}, and its settings are under Plugin settings on the left.`)]
+    h('p', { class: 'hidden-note' }, icon('info'), `Its settings are under Plugin settings on the left.`)].filter(Boolean)
 }
 
 function pluginPage(id) {
@@ -350,7 +360,7 @@ function doInstall() {
   const p = installTarget
   const where = instDlg.querySelector('input[name=where]:checked').value
   S.installed.push(p.id); S.on[p.id] = where === 'all' ? M.projects.map((x) => x.id) : [PROJ.id]
-  p.settings = true; save(); instDlg.close()
+  save(); instDlg.close()
   toast(`${p.name} installed and turned on in ${where === 'all' ? 'every project' : PROJ.name}`)
   route()
 }
@@ -400,7 +410,6 @@ addEventListener('hashchange', () => { route(); document.getElementById('main').
 document.getElementById('q').addEventListener('input', () => { if (!INDEX.length) buildIndex(); route() })
 document.getElementById('q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.target.value = ''; route() } })
 addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'f') { e.preventDefault(); document.getElementById('q').focus() } })
-if (params.get('reset')) sessionStorage.removeItem('al-settings')
 route()
 </script>
 </body>

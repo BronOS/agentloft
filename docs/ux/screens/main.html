@@ -193,6 +193,8 @@ dialog.ov::backdrop { background: rgb(0 0 0 / .45); }
 .ov-foot .out { display: flex; align-items: center; gap: 8px; color: var(--al-fg-muted); }
 
 /* Search all tabs */
+#proj-menu { min-width: 300px; max-height: min(620px, 80vh); overflow: auto; }
+#proj-menu .al-mi.sub { padding-left: 30px; min-height: 26px; height: 26px; }
 .finder { padding: 0; }
 .finder input { margin: 12px; width: calc(100% - 24px); }
 .finder ul { list-style: none; margin: 0; padding: 0 6px 8px; max-height: 50vh; overflow: auto; }
@@ -448,8 +450,12 @@ function drawProjBtn() {
   const p = proj(); const b = document.getElementById('projBtn')
   b.replaceChildren(h('span', { class: 'pd', style: { '--c': `var(--al-project-${p.color})` } }), p.name, icon('chev'), h('span', { class: 'path' }, p.path))
   projMenu.replaceChildren(h('div', { class: 'al-menu-cap' }, 'Projects'),
-    ...M.projects.map((x) => { const all = flat(TABS[x.id]); const nu = all.filter((t) => t.status === 'needs-you').length
-      return mi({ role: 'menuitemradio', 'aria-checked': String(x.id === ST.proj), onclick: () => switchProject(x.id) }, h('span', { class: 'pd', style: { width: '10px', height: '10px', borderRadius: '3px', background: `var(--al-project-${x.color})` } }), h('span', { class: 'al-lbl' }, x.name), h('span', { class: 'al-hint' }, otherWindow[x.id] ? 'in window 2 ↗' : `${all.length} tabs${nu ? ` · ${nu} need you` : ''}`)) }),
+    ...M.projects.flatMap((x) => { const all = flat(TABS[x.id]); const nu = all.filter((t) => t.status === 'needs-you').length
+      const row = mi({ role: 'menuitemradio', 'aria-checked': String(x.id === ST.proj), onclick: () => switchProject(x.id) }, h('span', { class: 'pd', style: { width: '10px', height: '10px', borderRadius: '3px', background: `var(--al-project-${x.color})` } }), h('span', { class: 'al-lbl' }, x.name), h('span', { class: 'al-hint' }, otherWindow[x.id] ? 'in window 2 ↗' : `${all.length} tabs${nu ? ` · ${nu} need you` : ''}`))
+      if (x.id === ST.proj) return [row]
+      // The other projects' tabs, so any tab is one click away (the needing ones first).
+      const shown = [...all].sort((a, b) => (b.status === 'needs-you') - (a.status === 'needs-you')).slice(0, 4)
+      return [row, ...shown.map((t) => mi({ class: 'al-mi sub', onclick: () => { switchProject(x.id); if (!otherWindow[x.id]) select(t.id) } }, status(t.status), h('span', { class: 'al-lbl' }, t.title), h('span', { class: 'al-hint' }, t.model || M.agents[t.kind].short))), all.length > 4 ? mi({ class: 'al-mi sub', onclick: () => switchProject(x.id) }, h('span', { class: 'al-lbl al-subtle' }, `${all.length - 4} more…`)) : null].filter(Boolean) }),
     h('hr'), mi({ onclick: () => openFolder.showModal() }, icon('folder'), h('span', { class: 'al-lbl' }, 'Open a folder…'), h('span', { class: 'al-key' }, '⌘O')), mi({ onclick: () => toast(`${p.name} opened in a new window`) }, icon('window'), h('span', { class: 'al-lbl' }, 'Open in a new window')),
     h('hr'), mi({ onclick: () => (location.href = 'settings.html#plugins') }, icon('puzzle'), h('span', { class: 'al-lbl' }, `Plugins on in ${p.name}…`)), mi({ onclick: () => (location.href = 'access.html#invite') }, icon('users'), h('span', { class: 'al-lbl' }, `Share ${p.name}…`)), mi({ onclick: () => (location.href = 'settings.html#appearance') }, icon('palette'), h('span', { class: 'al-lbl' }, 'Colour…')),
     h('hr'), mi({ class: 'al-mi al-danger', onclick: () => toast(`${p.name} closed: its 20 sessions keep running`, [{ label: 'Reopen' }]) }, icon('close'), h('span', { class: 'al-lbl' }, 'Close project'), h('span', { class: 'al-hint' }, 'sessions keep running')))
@@ -589,7 +595,7 @@ finder.querySelector('.al-dialog-body').classList.add('finder')
 let fIdx = 0, fHits = []
 function drawFinder() {
   const q = fInput.value.toLowerCase()
-  fHits = M.projects.flatMap((p) => flat(GUEST ? tabsOf('harbor') : TABS[p.id]).map((t) => ({ p, t }))).filter(({ p, t }) => !q || `${t.title} ${p.name} ${t.model || ''}`.toLowerCase().includes(q)).slice(0, 40)
+  fHits = M.projects.filter((p) => !GUEST || p.id === 'harbor').flatMap((p) => flat(TABS[p.id]).map((t) => ({ p, t }))).filter(({ p, t }) => !q || `${t.title} ${p.name} ${t.model || ''}`.toLowerCase().includes(q)).slice(0, 40)
   fIdx = Math.min(fIdx, fHits.length - 1)
   fList.replaceChildren(...fHits.map(({ p, t }, i) => h('li', {}, h('button', { role: 'option', 'aria-selected': String(i === fIdx), onclick: () => pick(i) }, status(t.status), agentMark(t.kind), t.title, h('span', { class: 'm' }, h('span', { class: 'pd', style: { '--c': `var(--al-project-${p.color})`, display: 'inline-block', marginRight: '6px' } }), p.name)))))
 }
@@ -620,8 +626,9 @@ document.getElementById('rightBtn').onclick = () => panel('right')
 // ── Keys. Nothing binds bare Space or hold-Space (dictation). Every key here has a button too. ──
 addEventListener('keydown', (e) => {
   const cmd = e.metaKey || e.ctrlKey
-  if (e.ctrlKey && e.code === 'Backquote') { e.preventDefault(); toggleQuick(); return }
+  if (e.ctrlKey && e.code === 'Backquote' && !GUEST) { e.preventDefault(); toggleQuick(); return }
   if (document.querySelector('dialog[open]')) return
+  if (GUEST && !(cmd && e.shiftKey && e.key.toLowerCase() === 'a') && !(e.ctrlKey && e.key === 'Tab')) return // a guest gets only the tab finder and ⌃Tab
   if (cmd && e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); openFinder() }
   else if (cmd && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); agentDlg.showModal() }
   else if (cmd && e.key === 't') { e.preventDefault(); addTab('claude', 'new claude', 'Opus 5.5') }
@@ -638,7 +645,7 @@ if (GUEST) { TABS.harbor = tabsOf('harbor'); ST.sel = 's1'; document.title = 'ha
 if (params.get('tab')) select(params.get('tab'))
 drawRail(); drawProjBtn(); drawTree(); drawBottom(); render()
 if (GUEST) { const pb = document.getElementById('projBtn'); pb.disabled = true; pb.querySelector('svg')?.remove(); pb.querySelector('.path').textContent = 'shared by the host' }
-if (params.get('installed') === 'calendar') toast('Calendar is on in harbor-api')
+if (params.get('installed')) toast(`${M.plugins.find((p) => p.id === params.get('installed'))?.name || 'The plugin'} is on in harbor-api`)
 if (params.get('open') === 'plus') document.getElementById('plusBtn').click()
 if (params.get('open') === 'project') document.getElementById('projBtn').click()
 if (params.get('open') === 'reply') openReply(byId('t6'))
