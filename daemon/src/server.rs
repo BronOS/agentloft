@@ -15,6 +15,7 @@ use agentloft_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessa
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::access::{Principal, Resolve};
@@ -23,6 +24,10 @@ use crate::router::{Caller, ConnectionId, Router};
 
 /// A client gets this long to say `hello` (every wait is bounded, foundations §6).
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
+/// The largest message a client may send: `terminal.input` at its most (every byte a control character, escaped to six in
+/// JSON) and the envelope around it. A larger frame or message is refused before it is buffered, hello included.
+pub const MAX_CLIENT_MESSAGE: usize = 6 * crate::handlers::terminal::MAX_INPUT + 4 * 1024;
+
 /// After the close frame, how long the connection keeps reading for the client's answering close.
 const CLOSE_LINGER: Duration = Duration::from_secs(5);
 
@@ -99,7 +104,11 @@ async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
     stream: TcpStream,
     daemon: &Daemon<S>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let ws = tokio_tungstenite::accept_async(stream).await?;
+    // One limit for the connection's life: tokio-tungstenite cannot change it after the handshake, so before hello it
+    // is already the largest request's size (not the library's 64 MiB).
+    let config =
+        WebSocketConfig::default().max_message_size(Some(MAX_CLIENT_MESSAGE)).max_frame_size(Some(MAX_CLIENT_MESSAGE));
+    let ws = tokio_tungstenite::accept_async_with_config(stream, Some(config)).await?;
     let (mut tx, mut rx) = ws.split();
 
     // The hello. Anything else first, a bad token or another protocol version: one error, then close.

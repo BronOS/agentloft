@@ -722,6 +722,38 @@ mod socket_tests {
         }
     }
 
+    /// Before hello, a frame past the largest request's size is refused, not read and buffered.
+    #[tokio::test]
+    async fn an_oversized_frame_before_hello_is_refused() {
+        let (addr, _) = start(echo(), Limits::default()).await;
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://{addr}"), stream).await.unwrap();
+        // A valid hello, padded past the limit: read whole, it would be welcomed.
+        let hello = json!({"type": "hello", "token": "owner", "protocol": 1}).to_string();
+        let padded = format!("{hello}{}", " ".repeat(crate::server::MAX_CLIENT_MESSAGE));
+        let _ = ws.send(Message::text(padded)).await;
+        // The connection ends with no welcome, whatever comes before the end.
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("ended within 5 s") {
+                Some(Ok(Message::Text(t))) => assert!(!t.contains("welcome"), "{t}"),
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => break,
+            }
+        }
+    }
+
+    /// The largest request a client may send still fits: 64 KiB of control characters, six bytes each in JSON.
+    #[tokio::test]
+    async fn the_largest_input_fits_the_message_limit() {
+        let (addr, _) = start(echo(), Limits::default()).await;
+        let (mut ws, _) = connect(addr, "owner").await;
+        let t = open(&mut ws).await;
+        call(&mut ws, 2, "terminal.attach", json!({"terminal": t, "cols": 80, "rows": 24})).await;
+        let data = "\u{1}".repeat(crate::handlers::terminal::MAX_INPUT);
+        let (answer, _) = call(&mut ws, 3, "terminal.input", json!({"terminal": t, "data": data})).await;
+        assert_eq!(answer["result"], json!({}), "{answer}");
+    }
+
     #[tokio::test]
     async fn a_client_binary_frame_closes_the_connection() {
         let (addr, _) = start(echo(), Limits::default()).await;
