@@ -1,7 +1,9 @@
 # Open questions: my recommendations
 
-The brief leaves three questions open. Each has my recommendation, the reason, and what it would
-change. The mock-ups already show these answers.
+The brief left three questions open. Each has my recommendation, the reason, and what it changes.
+
+**Answered (2026-12-15): Oleg, "agree with all three"** (decisions D-3, D-4, D-5). The recommendations below are
+now decisions. D-4 has an ADR: `adr-draft-0018-adapter-latest-reply.md`, for `docs/decisions/0018`.
 
 ## 1. Files: a plugin or part of the foundation?
 
@@ -86,5 +88,4 @@ What it needs: a field in the plugin's settings schema that marks each setting a
   type, the terminal keeps padding under its last row so they cover no text, and ⌘. lists them from the keyboard.
 - **The quick terminal** belongs to the window and keeps running when hidden (a chip in the bar, a dot on the rail).
   Ctrl+D ends it.
-- **Stuck states** are shown in a strip above the terminal, never over its text, each with its way out.
 - **With the tab list hidden (⌘B)**, a "20 tabs" button in the bar, ⇧⌘A and ⌃Tab still reach every tab.

@@ -1,0 +1,47 @@
+# agentloft UX (Step 3 mock-ups)
+
+Clickable mock-ups of every screen Step 3 builds, and the design system they share with plugins. Plain HTML, CSS and
+JS: no build step, no network, no fonts. All projects, people, mail and text in them are made up.
+
+## How to view
+The pages load `../system` and `../shared`, so serve this folder with any static server instead of opening files
+directly:
+
+```
+cd docs/ux && python3 -m http.server 8765
+```
+
+Then open http://localhost:8765/. Every page has a strip at the top (not part of the app) to switch the theme
+(Hearth, Ink and sage) and the scheme (system, light, dark), with links to the other screens.
+
+## What is here
+- `index.html`: start here. It links every screen and Oleg's flows, one click each.
+- `system/`: the design system. `themes.js` holds the themes as data, `al.css` is the component stylesheet, and
+  `plugin-view.js` passes the colours into a plugin iframe. `index.html` shows every component once.
+- `screens/`: `main.html` (the window), `settings.html` (settings and plugins), `access.html` (machines, devices,
+  sign-in, guests) and `browser.html`.
+- `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip.
+- `open-questions.md`: the three questions, now answered (D-3 to D-5). `directions.md` and `directions/`: the Step 5
+  directions, kept as the record of why C was chosen.
+- `adr-draft-0018-adapter-latest-reply.md`: the ADR for D-4, to move to `docs/decisions/`.
+
+## What Step 3 must follow
+- **One stylesheet, themes as data.** The daemon serves `al.css` and the theme values. A theme is colour only and
+  comes as a light and dark pair, including the terminal colours. Plugin views get resolved values, never
+  `light-dark()`, because WebKit does not pass the scheme into iframes. Sizes, spacing, type and radii are fixed.
+- **Components come from `al.css`**, used the way `system/index.html` shows them: a switch for every on/off, always on
+  the right; one primary button per view; tabs marked by an underline; native `<dialog>` and popover menus.
+- **Status is a shape, not only a colour:** ● waiting, a turning ring for busy, ▲ needs you, ■ exited, a dashed ring
+  for starting, an empty ring for unknown.
+- **Nothing is silently off.** Every off, held, blocked or refused state shows a notice where it happens: what, why,
+  and a button that fixes it. Notices sit beside the terminal's text, never over it.
+- **Keyboard first, but no chord is required.** Every key has a button. Nothing binds bare Space or hold-Space
+  (dictation). The quick terminal is Ctrl+` and the bottom panel ⌘J (D-2).
+- **Settings:** a page per installed plugin after the app's pages. The project-or-all-projects choice is made on each
+  setting's own row (D-5), never through a gear per card, a "This Project" page or a filter.
+- **Plugins:** Installed and Discover are separate places. Install shows the permissions in plain words, turns the
+  plugin on in the current project, and gives a next step and an "it works" check.
+- **Terminal buttons** from plugins show on hover in the plugin's corner, with no cap, and ⌘. lists them from the
+  keyboard. The latest reply comes from the adapter (D-4).
+- **Contrast:** text at least 4.5:1 on every surface and marks at least 3:1, in both themes and both schemes. A new
+  theme is checked the same way.
