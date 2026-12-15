@@ -9,6 +9,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { loadConfig, writeTestFile, type Config } from './config.ts'
+import { shortcut } from './keys.ts'
 import { Latency } from './latency.ts'
 import { muteQueries } from './mute-queries.ts'
 import { pageState, syntheticTyping } from './selftest.ts'
@@ -92,39 +93,37 @@ async function main(): Promise<void> {
   })
   // Binary data is legacy X10 mouse reports only; the protocol carries text, so it is not forwarded.
 
-  // Cmd shortcuts belong to the app and never reach the shell. Copy and paste go through the browser's own
-  // copy and paste events (xterm.js handles both), so only the rest is handled here.
+  // Cmd shortcuts belong to the app and never reach the shell. Paste goes through the browser's paste event (the
+  // window's Edit menu), which xterm.js turns into input as a paste; the rest is handled here.
   term.attachCustomKeyEventHandler((e) => {
-    if (!e.metaKey) return true
+    const action = shortcut(e)
+    if (action === null) return true
     if (e.type !== 'keydown') return false
     const zoom = (to: number) => {
       term.options.fontSize = to
-      e.preventDefault()
       reportViewport()
     }
     const at = FONT_SIZES.indexOf(term.options.fontSize ?? FONT_DEFAULT)
-    switch (e.key) {
-      case 'k':
+    switch (action) {
+      case 'clear':
         term.clear() // local only: the daemon's grid keeps its scrollback, and the next snapshot brings it back
-        e.preventDefault()
         break
-      case 'c':
-        if (term.hasSelection()) {
-          void navigator.clipboard.writeText(term.getSelection())
-          e.preventDefault()
-        }
+      case 'copy':
+        if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection())
         break
-      case '=':
-      case '+':
+      case 'zoomIn':
         zoom(FONT_SIZES[Math.min(FONT_SIZES.length - 1, at + 1)] ?? FONT_DEFAULT)
         break
-      case '-':
+      case 'zoomOut':
         zoom(FONT_SIZES[Math.max(0, at - 1)] ?? FONT_DEFAULT)
         break
-      case '0':
+      case 'zoomReset':
         zoom(FONT_DEFAULT)
         break
+      case 'native':
+        return false // the menu's key equivalent (Cmd+V, Cmd+Q...) runs; xterm.js sends nothing
     }
+    e.preventDefault()
     return false
   })
 

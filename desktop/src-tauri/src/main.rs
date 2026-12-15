@@ -73,7 +73,9 @@ fn write_test_file(state: tauri::State<'_, Config>, name: String, json: String) 
     }
     let path = PathBuf::from(dir).join(&name);
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, &path)).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::write(&tmp, json)
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn main() {

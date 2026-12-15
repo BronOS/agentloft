@@ -1,0 +1,17 @@
+[package]
+name = "agentloft-key-driver"
+version = "0.0.0"
+edition = "2024"
+description = "Types real OS key events into the desktop spike's window for the latency and shortcut checks"
+publish = false
+
+# Its own project: macOS only, packaged as its own .app so Accessibility is granted to it alone.
+[workspace]
+
+[dependencies]
+core-foundation = "0.10"
+core-graphics = { version = "0.25", features = ["elcapitan"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSRunningApplication", "NSWorkspace", "NSPasteboard"] }
+objc2-foundation = "0.3"
+serde_json = "1"
