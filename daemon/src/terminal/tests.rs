@@ -231,14 +231,23 @@ async fn no_chunk_ends_inside_a_character() {
     let output = vec![b"a\xe2\x80".to_vec(), b"\xa2b\xf0\x9f".to_vec(), b"\x98\x80c\xe2".to_vec()];
     let whole = output.concat();
     // Subscribed before the output starts, so every byte comes as a chunk: a subscription made after the output ended
-    // gets it all in the snapshot, cut character at the end included (the next test).
+    // gets it all in the snapshot, cut character at the end included (the next test). Each piece is let out by an
+    // input once the one before it was published, so each is a read of its own, cut inside a character.
+    let pieces = output.len();
     let script = FakeScript { output, exit: Some(Some(0)), wait_for_input: true, ..FakeScript::default() };
     let (terminal, _backend) = start(script);
     let (snapshot, mut sub) = terminal.subscribe();
     assert!(snapshot.bytes.is_empty(), "nothing was produced yet");
-    terminal.write(b"go").expect("write");
     let mut seen = snapshot.bytes;
     let mut chunks = Vec::new();
+    for _ in 0..pieces {
+        terminal.write(b"next").expect("write");
+        // Each piece completes a character, so it publishes something.
+        match next(&mut sub).await {
+            Next::Chunk { bytes, .. } => chunks.push(bytes.to_vec()),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
     loop {
         match next(&mut sub).await {
             Next::Chunk { bytes, .. } => chunks.push(bytes.to_vec()),
