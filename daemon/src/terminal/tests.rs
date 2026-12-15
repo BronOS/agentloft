@@ -307,3 +307,16 @@ async fn a_terminal_has_two_columns_at_least() {
     assert_eq!(backend.log.resizes().last(), Some(&(2, 10)));
     terminal.close();
 }
+
+#[tokio::test]
+async fn close_kills_a_program_whose_output_already_ended() {
+    let (terminal, backend) = start(FakeScript { close_output: true, ..FakeScript::default() });
+    let (_, mut sub) = terminal.subscribe();
+    assert_eq!(next(&mut sub).await, Next::Closed, "the output ends");
+    // The output thread is now waiting for the program, which runs on.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(terminal.on_exit().borrow().is_none(), "the program still runs");
+    terminal.close();
+    assert_eq!(exited(&terminal).await, None, "close killed it");
+    assert_eq!(backend.log.kills(), 1);
+}

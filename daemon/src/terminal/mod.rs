@@ -59,11 +59,17 @@ pub trait PtyProcess: Send {
     /// The program's input. Taken once.
     fn writer(&mut self) -> Box<dyn Write + Send>;
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
-    /// SIGHUP, then SIGKILL, to the program's process group.
-    fn kill_group(&self) -> io::Result<()>;
-    /// Blocks until the program exits: its exit code, or `None` when a signal ended it.
-    fn wait(&mut self) -> io::Result<Option<i32>>;
+    /// What kills everything the program started (SIGHUP, then SIGKILL). Taken once; it holds no lock of the
+    /// process, so it works while the waiter blocks.
+    fn killer(&mut self) -> Killer;
+    /// What blocks until the program exits: its exit code, or `None` when a signal ended it. Taken once.
+    fn waiter(&mut self) -> Waiter;
 }
+
+/// Kills a program's processes; callable from any thread, any number of times.
+pub type Killer = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
+/// Waits for a program's exit.
+pub type Waiter = Box<dyn FnOnce() -> io::Result<Option<i32>> + Send>;
 
 /// A terminal emulator's state, fed the program's output.
 pub trait Grid: Send {
@@ -153,9 +159,9 @@ impl State {
 /// A pty, its grid, and the subscriptions of its viewers.
 pub struct Terminal {
     state: Mutex<State>,
-    process: Arc<Mutex<Box<dyn PtyProcess>>>,
-    /// The reader saw the output end and is waiting for the program: the process lock may be held for long.
-    reaping: Arc<AtomicBool>,
+    /// For resizes only: the kill and the wait are apart from it, so neither blocks the other.
+    process: Mutex<Box<dyn PtyProcess>>,
+    kill: Killer,
     /// The grid has failed once: said once, not on every failure.
     grid_failed: AtomicBool,
     input: Arc<InputQueue>,
@@ -172,10 +178,12 @@ impl Terminal {
         let mut process = backend.spawn(&spec)?;
         let reader = process.reader();
         let writer = process.writer();
+        let kill = process.killer();
+        let waiter = process.waiter();
         let terminal = Arc::new(Terminal {
             state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false }),
-            process: Arc::new(Mutex::new(process)),
-            reaping: Arc::new(AtomicBool::new(false)),
+            process: Mutex::new(process),
+            kill,
             grid_failed: AtomicBool::new(false),
             input: Arc::new(InputQueue::default()),
             exit: watch::channel(None).0,
@@ -187,7 +195,7 @@ impl Terminal {
         let (reads, queued) = std::sync::mpsc::sync_channel(READ_QUEUE);
         thread::Builder::new().name("pty-reader".into()).spawn(move || read_loop(reader, reads))?;
         let feeding = terminal.clone();
-        thread::Builder::new().name("pty-output".into()).spawn(move || feeding.output_loop(queued))?;
+        thread::Builder::new().name("pty-output".into()).spawn(move || feeding.output_loop(queued, waiter))?;
         Ok(terminal)
     }
 
@@ -220,11 +228,9 @@ impl Terminal {
             return;
         }
         state.grid.resize(cols, rows);
-        if !self.reaping.load(Ordering::Acquire) {
-            // Under the state lock, so no chunk can slip between the pty's resize and the grid's.
-            if let Err(e) = lock(&self.process).resize(cols, rows) {
-                eprintln!("terminal: pty resize failed: {e}");
-            }
+        // Under the state lock, so no chunk can slip between the pty's resize and the grid's.
+        if let Err(e) = lock(&self.process).resize(cols, rows) {
+            eprintln!("terminal: pty resize failed: {e}");
         }
         state.publish(Next::Resized { cols, rows });
     }
@@ -243,12 +249,14 @@ impl Terminal {
     pub fn close(&self) {
         self.input.close();
         self.end();
-        if self.reaping.load(Ordering::Acquire) {
-            return; // the output already ended: the reader is collecting the exit status
+        // Even when the output has ended: a program can close the pty and run on. Once it is reaped, its process
+        // group id may belong to someone else, so then nothing is signalled.
+        if self.exit.borrow().is_some() {
+            return;
         }
-        let process = self.process.clone();
+        let kill = self.kill.clone();
         let spawned = thread::Builder::new().name("pty-kill".into()).spawn(move || {
-            if let Err(e) = lock(&process).kill_group() {
+            if let Err(e) = kill() {
                 eprintln!("terminal: kill failed: {e}");
             }
         });
@@ -263,7 +271,7 @@ impl Terminal {
         state.subscribers.clear(); // dropping the senders: each subscription yields `Closed`
     }
 
-    fn output_loop(self: Arc<Self>, queued: std::sync::mpsc::Receiver<Vec<u8>>) {
+    fn output_loop(self: Arc<Self>, queued: std::sync::mpsc::Receiver<Vec<u8>>, waiter: Waiter) {
         // The start of a character the last chunk cut: a chunk never ends inside a character, as xterm.js 6 loses a
         // three-byte one whose first two bytes end a write.
         let mut pending: Vec<u8> = Vec::new();
@@ -294,8 +302,8 @@ impl Terminal {
         self.output(&pending);
         self.end();
         self.input.close();
-        self.reaping.store(true, Ordering::Release);
-        let code = lock(&self.process).wait().unwrap_or_else(|e| {
+        // No lock held: close() can still kill the program, and resize() still reaches the pty.
+        let code = waiter().unwrap_or_else(|e| {
             eprintln!("terminal: wait failed: {e}");
             None
         });
