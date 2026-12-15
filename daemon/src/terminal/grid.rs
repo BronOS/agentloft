@@ -113,6 +113,7 @@ impl AlacrittyGrid {
             // alacritty keeps each tracking mode apart (and has no `?9`); xterm.js has one.
             mouse: self.scanner.mouse,
             mouse_encoding: self.scanner.mouse_encoding,
+            reverse_wraparound: self.scanner.reverse_wraparound,
             focus: m.contains(TermMode::FOCUS_IN_OUT),
             bracketed_paste: m.contains(TermMode::BRACKETED_PASTE),
             autowrap: m.contains(TermMode::LINE_WRAP),
@@ -528,6 +529,7 @@ impl Vt100Grid {
             app_keypad: s.application_keypad(),
             mouse: sc.mouse,
             mouse_encoding: sc.mouse_encoding,
+            reverse_wraparound: sc.reverse_wraparound,
             focus: sc.focus,
             bracketed_paste: s.bracketed_paste(),
             autowrap: sc.autowrap,

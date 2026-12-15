@@ -1,8 +1,9 @@
 // Clients never answer the program's terminal queries: the daemon does, from its own grid. A client's answer would
 // reach the program as typing (the daemon cannot tell `ESC[1;2R` the cursor report from Shift+F3), answer twice, and
 // take the size. So every xterm.js a client draws with is muted here: each query xterm.js would answer is swallowed
-// before its handler runs. The daemon answers DA1, DA2, DSR 5 and 6, DECXCPR, DECRQM and the OSC 10/11/12 colour
-// queries; DECRQSS is swallowed and not answered. OSC 4 palette queries are swallowed and not answered.
+// before its handler runs. The daemon answers DA1, DA2, DSR 5 and 6, DECXCPR, DECRQM, DECRQSS (the pen, the cursor
+// style, DECSCA, DECSCL and the scroll region) and the OSC 10/11/12 colour queries. OSC 4 palette queries are
+// swallowed and not answered.
 
 /** The part of xterm.js's `Terminal.parser` this needs (the browser and headless builds both have it). */
 export interface QueryParser {

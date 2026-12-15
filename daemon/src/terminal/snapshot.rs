@@ -170,6 +170,8 @@ pub enum MouseEncoding {
     Utf8,
     /// `?1006`
     Sgr,
+    /// `?1016`
+    SgrPixels,
 }
 
 /// Modes that live outside the screens.
@@ -190,6 +192,8 @@ pub struct Modes {
     pub sync: bool,
     /// DECSCUSR's parameter, when the program set one.
     pub cursor_style: Option<u8>,
+    /// `?45`: a backspace at the first column goes to the end of the line above.
+    pub reverse_wraparound: bool,
 }
 
 impl Default for Modes {
@@ -208,6 +212,7 @@ impl Default for Modes {
             newline: false,
             sync: false,
             cursor_style: None,
+            reverse_wraparound: false,
         }
     }
 }
@@ -437,6 +442,8 @@ impl Encoder {
         set(m.mouse == MouseMode::Motion, "\x1b[?1003h");
         set(m.mouse_encoding == MouseEncoding::Utf8, "\x1b[?1005h");
         set(m.mouse_encoding == MouseEncoding::Sgr, "\x1b[?1006h");
+        set(m.mouse_encoding == MouseEncoding::SgrPixels, "\x1b[?1016h");
+        set(m.reverse_wraparound, "\x1b[?45h");
         set(m.focus, "\x1b[?1004h");
         set(m.bracketed_paste, "\x1b[?2004h");
         set(!m.autowrap, "\x1b[?7l");
@@ -594,6 +601,8 @@ pub struct Scanner {
     /// Mouse reporting as xterm.js keeps it: resetting any of the tracking modes turns it off.
     pub mouse: MouseMode,
     pub mouse_encoding: MouseEncoding,
+    /// `?45`.
+    pub reverse_wraparound: bool,
     /// Modes a grid may not keep (vt100 has none of these but origin, which it keeps privately).
     pub origin: bool,
     pub autowrap: bool,
@@ -624,6 +633,7 @@ impl Scanner {
             sync: false,
             mouse: MouseMode::Off,
             mouse_encoding: MouseEncoding::Default,
+            reverse_wraparound: false,
             origin: false,
             autowrap: true,
             focus: false,
@@ -952,6 +962,7 @@ impl Scanner {
             (None, [b'!'], b'p') => {
                 // DECSTR: a soft reset clears the scroll region and the shift.
                 self.origin = false;
+                self.reverse_wraparound = false;
                 self.autowrap = true;
                 self.insert = false;
                 if self.alt.is_some() {
@@ -974,6 +985,8 @@ impl Scanner {
                         1002 => self.mouse = MouseMode::Drag,
                         1003 => self.mouse = MouseMode::Motion,
                         1006 if on => self.mouse_encoding = MouseEncoding::Sgr,
+                        1016 if on => self.mouse_encoding = MouseEncoding::SgrPixels,
+                        45 => self.reverse_wraparound = on,
                         1006 | 1016 => self.mouse_encoding = MouseEncoding::Default,
                         6 => {
                             self.origin = on;

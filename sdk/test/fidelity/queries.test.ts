@@ -27,6 +27,10 @@ const cases: Record<string, string> = {
   'DECRQM, modes set': '\x1b[?1h\x1b=\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2026h\x1b[?7l\x1b[?25l\x1b[4h' +
     [1, 7, 25, 66, 1000, 1002, 1004, 1006, 2004, 2026].map((m) => `\x1b[?${m}$p`).join('') + '\x1b[4$p\x1b[20$p',
   'DECRQM, alternate screen': '\x1b[?1049h\x1b[?47$p\x1b[?1047$p\x1b[?1049$p',
+  'DECRQM, other modes': [2, 12, 20].map((m) => `\x1b[${m}$p`).join('') +
+    [8, 67, 1048].map((m) => `\x1b[?${m}$p`).join('') +
+    '\x1b[20h\x1b[20$p\x1b[?1048h\x1b[?1048$p\x1b[?67h\x1b[?67$p\x1b[?8l\x1b[?8$p' +
+    '\x1b[?45$p\x1b[?1016$p\x1b[?45h\x1b[?45$p\x1b[?1000h\x1b[?1016h\x1b[?1016$p\x1b[?1006$p',
   'DECRQSS': '\x1b[2;4r\x1bP$qr\x1b\\\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP$q"q\x1b\\\x1bP$q"p\x1b\\\x1bP$qzz\x1b\\',
   'unanswered: kitty keyboard and XTVERSION': '\x1b[?u\x1b[>q\x1b[>0q',
 }
