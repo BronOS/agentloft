@@ -1,15 +1,88 @@
 //! Dispatch: the one enforcement point (foundations §2). A handler is registered per [`Method`] type, so its
 //! capability and target come from the protocol declaration, never from the handler; every call parses the
-//! params, reads the target, checks the grant, and only then runs the handler.
+//! params, reads the target, resolves it in the daemon's state, checks the grant, and only then runs the handler.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use agentloft_protocol::{ErrorCode, Method, WireError, all_methods};
 use serde_json::Value;
 
-use crate::access::{Principal, allows};
+use crate::access::{Principal, Resolve, allows};
+use crate::outbox::Outbox;
 
-type Entry<S> = Box<dyn Fn(&S, &Principal, Value) -> Result<Value, WireError> + Send + Sync>;
+/// A connection's id, minted by the daemon at `hello` and never reused within its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ConnectionId(pub u32);
+
+/// Who is calling, as a handler sees it: the principal the connection authenticated as, the connection, and its
+/// outbox (for frames and events that follow a response).
+pub struct Caller {
+    pub principal: Principal,
+    pub connection: ConnectionId,
+    pub outbox: Outbox,
+    after: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Caller {
+    pub fn new(principal: Principal, connection: ConnectionId, outbox: Outbox) -> Caller {
+        Caller { principal, connection, outbox, after: Mutex::new(Vec::new()) }
+    }
+
+    /// Runs `f` right after the current request's response is queued, so whatever `f` queues (an attach's snapshot
+    /// frame) reaches the client after the response. Dropped unrun if the response could not be queued.
+    pub fn after_response(&self, f: impl FnOnce() + Send + 'static) {
+        self.after.lock().expect("caller lock").push(Box::new(f));
+    }
+
+    /// The server calls this once the response is queued.
+    pub(crate) fn run_after_response(&self) {
+        let pending = std::mem::take(&mut *self.after.lock().expect("caller lock"));
+        for f in pending {
+            f();
+        }
+    }
+
+    /// The server calls this when the response could not be queued.
+    pub(crate) fn drop_after_response(&self) {
+        self.after.lock().expect("caller lock").clear();
+    }
+}
+
+/// A handler's failure: `failed` with a message by default (`Err("…")?` or `Err(format!(…))`), or any wire error
+/// (`HandlerError::bad_params`).
+#[derive(Debug, Clone)]
+pub struct HandlerError(pub WireError);
+
+impl HandlerError {
+    pub fn failed(message: impl Into<String>) -> Self {
+        HandlerError(wire(ErrorCode::Failed, message))
+    }
+
+    pub fn bad_params(message: impl Into<String>) -> Self {
+        HandlerError(wire(ErrorCode::BadParams, message))
+    }
+}
+
+impl From<String> for HandlerError {
+    fn from(message: String) -> Self {
+        HandlerError::failed(message)
+    }
+}
+
+impl From<&str> for HandlerError {
+    fn from(message: &str) -> Self {
+        HandlerError::failed(message)
+    }
+}
+
+impl From<WireError> for HandlerError {
+    fn from(error: WireError) -> Self {
+        HandlerError(error)
+    }
+}
+
+type Entry<S> = Box<dyn Fn(&S, &Caller, Value) -> Result<Value, WireError> + Send + Sync>;
 
 pub struct Router<S> {
     entries: HashMap<&'static str, Entry<S>>,
@@ -25,23 +98,33 @@ impl<S> Default for Router<S> {
     }
 }
 
-impl<S: 'static> Router<S> {
+impl<S: Resolve + 'static> Router<S> {
     /// Registers the handler of `M`. A second handler for the same method is a programming error.
     pub fn add<M: Method + 'static>(
         &mut self,
-        handler: impl Fn(&S, &Principal, M::Params) -> Result<M::Result, String> + Send + Sync + 'static,
+        handler: impl Fn(&S, &Caller, M::Params) -> Result<M::Result, HandlerError> + Send + Sync + 'static,
     ) {
-        let entry: Entry<S> = Box::new(move |state, who, params| {
+        let entry: Entry<S> = Box::new(move |state, caller, params| {
             // Params first: the target the grant is checked against is read out of them.
             let params: M::Params =
                 serde_json::from_value(params).map_err(|e| wire(ErrorCode::BadParams, e.to_string()))?;
             let target = M::target(&params);
-            if !allows(who, M::CAPABILITY, &target) {
+            // An unknown target and one the caller may not touch get the same refusal, word for word: the answer
+            // must not tell a caller what exists.
+            let resolved = state.resolve(&target);
+            if !resolved.as_ref().is_some_and(|r| allows(&caller.principal, M::CAPABILITY, r)) {
                 // Every refused call is audited (foundations §2); the skeleton's access log is stderr.
-                eprintln!("access: refused {} ({}) for {:?} on {:?}", M::NAME, M::CAPABILITY.name(), who, target);
+                eprintln!(
+                    "access: refused {} ({}) for {:?} on {:?} ({})",
+                    M::NAME,
+                    M::CAPABILITY.name(),
+                    caller.principal,
+                    target,
+                    if resolved.is_some() { "exists" } else { "unknown" }
+                );
                 return Err(wire(ErrorCode::Refused, format!("{} requires {}", M::NAME, M::CAPABILITY.name())));
             }
-            let result = handler(state, who, params).map_err(|m| wire(ErrorCode::Failed, m))?;
+            let result = handler(state, caller, params).map_err(|e| e.0)?;
             serde_json::to_value(result).map_err(|e| wire(ErrorCode::Failed, e.to_string()))
         });
         let previous = self.entries.insert(M::NAME, entry);
@@ -54,9 +137,9 @@ impl<S: 'static> Router<S> {
         all_methods().into_iter().map(|m| m.name).filter(|n| !self.entries.contains_key(n)).collect()
     }
 
-    pub fn dispatch(&self, state: &S, who: &Principal, method: &str, params: Value) -> Result<Value, WireError> {
+    pub fn dispatch(&self, state: &S, caller: &Caller, method: &str, params: Value) -> Result<Value, WireError> {
         match self.entries.get(method) {
-            Some(entry) => entry(state, who, params),
+            Some(entry) => entry(state, caller, params),
             None => Err(wire(ErrorCode::UnknownMethod, format!("no method {method}"))),
         }
     }
@@ -65,48 +148,194 @@ impl<S: 'static> Router<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentloft_protocol::{Ping, PingResult, ProjectId, ProjectRename, ProjectRenameResult};
+    use crate::outbox::Limits;
+    use crate::state::{Project, State, TerminalEntry};
+    use agentloft_protocol::{
+        Empty, Ping, PingResult, ProjectId, ProjectRename, ProjectRenameResult, ServerMessage, TerminalAttach,
+        TerminalAttachResult, TerminalClose, TerminalId, TerminalInput, TerminalOpen, TerminalOpenResult,
+    };
     use serde_json::json;
+    use std::sync::Arc;
 
-    fn router() -> Router<()> {
+    fn router() -> Router<State> {
         let mut r = Router::default();
         r.add::<Ping>(|_, _, _| Ok(PingResult { protocol: 1 }));
         r.add::<ProjectRename>(|_, _, p| Ok(ProjectRenameResult { project: p.project, name: p.name }));
+        r.add::<TerminalOpen>(|_, _, _| Ok(TerminalOpenResult { terminal: TerminalId(1) }));
+        r.add::<TerminalClose>(|_, _, _| Ok(Empty {}));
+        r.add::<TerminalAttach>(|_, _, _| Ok(TerminalAttachResult { cols: 80, rows: 24, chunk: 0, owner: None }));
+        r.add::<TerminalInput>(|_, _, _| Ok(Empty {}));
         r
     }
 
-    fn guest() -> Principal {
-        Principal::Guest { project: ProjectId("p1".into()), write: true }
+    /// Projects p1 and p2, terminal 1 in p1 and terminal 2 in p2.
+    fn state() -> Arc<State> {
+        let s = State::default();
+        for p in ["p1", "p2"] {
+            s.projects.lock().unwrap().insert(ProjectId(p.into()), Project { name: p.into(), dir: None });
+        }
+        s.terminals.lock().unwrap().insert(TerminalId(1), TerminalEntry { project: ProjectId("p1".into()) });
+        s.terminals.lock().unwrap().insert(TerminalId(2), TerminalEntry { project: ProjectId("p2".into()) });
+        Arc::new(s)
+    }
+
+    fn caller(state: &Arc<State>, who: Principal) -> Caller {
+        let outbox = Outbox::new(who.clone(), state.clone(), Limits::default());
+        Caller::new(who, ConnectionId(1), outbox)
+    }
+
+    fn guest(write: bool) -> Principal {
+        Principal::Guest { project: ProjectId("p1".into()), write }
+    }
+
+    /// The error a client would read, as bytes on the wire.
+    fn on_the_wire(error: WireError) -> String {
+        serde_json::to_string(&ServerMessage::Error { id: Some(1), error }).unwrap()
     }
 
     #[test]
     fn a_complete_router_misses_nothing() {
-        assert!(router().missing().is_empty());
-        let mut partial: Router<()> = Router::default();
+        assert!(crate::router().missing().is_empty());
+        let mut partial: Router<State> = Router::default();
         partial.add::<Ping>(|_, _, _| Ok(PingResult { protocol: 1 }));
-        assert_eq!(partial.missing(), vec!["project.rename"]);
+        assert!(partial.missing().contains(&"project.rename"));
+        assert!(!partial.missing().contains(&"system.ping"));
     }
 
     #[test]
     fn refused_before_the_handler_runs() {
-        let mut r: Router<()> = Router::default();
+        let s = state();
+        let mut r: Router<State> = Router::default();
         r.add::<ProjectRename>(|_, _, _| panic!("the handler ran for a refused caller"));
-        let err = r.dispatch(&(), &guest(), "project.rename", json!({"project": "p1", "name": "x"})).unwrap_err();
+        r.add::<TerminalInput>(|_, _, _| panic!("the handler ran for a refused caller"));
+        let c = caller(&s, guest(true));
+        let err = r.dispatch(&s, &c, "project.rename", json!({"project": "p1", "name": "x"})).unwrap_err();
         assert_eq!(err.code, ErrorCode::Refused);
+        let c = caller(&s, guest(false));
+        let err = r.dispatch(&s, &c, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Refused, "a read guest's input");
     }
 
     #[test]
     fn bad_params_and_unknown_methods_are_answered() {
-        let r = router();
-        let err = r.dispatch(&(), &Principal::Owner, "project.rename", json!({"name": 3})).unwrap_err();
+        let s = state();
+        let c = caller(&s, Principal::Owner);
+        let err = router().dispatch(&s, &c, "project.rename", json!({"name": 3})).unwrap_err();
         assert_eq!(err.code, ErrorCode::BadParams);
-        let err = r.dispatch(&(), &Principal::Owner, "project.delete", json!({})).unwrap_err();
+        let err = router().dispatch(&s, &c, "project.delete", json!({})).unwrap_err();
         assert_eq!(err.code, ErrorCode::UnknownMethod);
     }
 
     #[test]
     fn the_owner_is_served() {
-        let out = router().dispatch(&(), &Principal::Owner, "project.rename", json!({"project": "p1", "name": "x"}));
+        let s = state();
+        let c = caller(&s, Principal::Owner);
+        let out = router().dispatch(&s, &c, "project.rename", json!({"project": "p1", "name": "x"}));
         assert_eq!(out.unwrap(), json!({"project": "p1", "name": "x"}));
+        let out = router().dispatch(&s, &c, "terminal.attach", json!({"terminal": 2, "cols": 80, "rows": 24}));
+        assert_eq!(out.unwrap(), json!({"cols": 80, "rows": 24, "chunk": 0, "owner": null}));
+    }
+
+    #[test]
+    fn an_unknown_project_is_refused_even_for_the_owner() {
+        let s = state();
+        let c = caller(&s, Principal::Owner);
+        let err = router().dispatch(&s, &c, "project.rename", json!({"project": "nope", "name": "x"})).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Refused);
+        let err = router()
+            .dispatch(&s, &c, "terminal.open", json!({"project": "nope", "argv": null, "cols": 80, "rows": 24}))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Refused);
+    }
+
+    /// A guest learns nothing from the difference between a terminal that does not exist and one of another
+    /// project: the error is the same, byte for byte, for every terminal method.
+    #[test]
+    fn an_unknown_terminal_and_a_foreign_one_answer_identically() {
+        let s = state();
+        let r = router();
+        for who in [guest(false), guest(true)] {
+            let c = caller(&s, who.clone());
+            for (method, params) in [
+                ("terminal.attach", json!({"cols": 80, "rows": 24})),
+                ("terminal.input", json!({"data": "x"})),
+                ("terminal.close", json!({})),
+            ] {
+                let with = |id: u32| {
+                    let mut p = params.clone();
+                    p["terminal"] = json!(id);
+                    p
+                };
+                let foreign = r.dispatch(&s, &c, method, with(2)).unwrap_err();
+                let unknown = r.dispatch(&s, &c, method, with(99)).unwrap_err();
+                assert_eq!(foreign.code, ErrorCode::Refused, "{who:?} {method}");
+                assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{who:?} {method}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_terminal_is_refused_even_for_the_owner() {
+        let s = state();
+        let c = caller(&s, Principal::Owner);
+        let r = router();
+        for (method, params) in [
+            ("terminal.attach", json!({"terminal": 99, "cols": 80, "rows": 24})),
+            ("terminal.input", json!({"terminal": 99, "data": "x"})),
+            ("terminal.close", json!({"terminal": 99})),
+        ] {
+            assert_eq!(r.dispatch(&s, &c, method, params).unwrap_err().code, ErrorCode::Refused, "{method}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_project_and_a_foreign_one_answer_identically() {
+        let s = state();
+        let r = router();
+        for who in [guest(false), guest(true)] {
+            let c = caller(&s, who.clone());
+            let open = |p: &str| json!({"project": p, "argv": null, "cols": 80, "rows": 24});
+            let foreign = r.dispatch(&s, &c, "terminal.open", open("p2")).unwrap_err();
+            let unknown = r.dispatch(&s, &c, "terminal.open", open("nope")).unwrap_err();
+            assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{who:?} open");
+            let rename = |p: &str| json!({"project": p, "name": "x"});
+            let foreign = r.dispatch(&s, &c, "project.rename", rename("p2")).unwrap_err();
+            let unknown = r.dispatch(&s, &c, "project.rename", rename("nope")).unwrap_err();
+            assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{who:?} rename");
+        }
+    }
+
+    #[test]
+    fn a_handler_may_answer_any_wire_error() {
+        let s = state();
+        let mut r: Router<State> = Router::default();
+        r.add::<TerminalInput>(|_, _, _| Err(HandlerError::bad_params("data is over 64 KiB")));
+        r.add::<TerminalClose>(|_, _, _| Err("no such thing".into()));
+        let c = caller(&s, Principal::Owner);
+        let err = r.dispatch(&s, &c, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadParams);
+        let err = r.dispatch(&s, &c, "terminal.close", json!({"terminal": 1})).unwrap_err();
+        assert_eq!((err.code, err.message.as_str()), (ErrorCode::Failed, "no such thing"));
+    }
+
+    #[test]
+    fn after_response_runs_once_and_drops_on_failure() {
+        let s = state();
+        let c = caller(&s, Principal::Owner);
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h = hits.clone();
+        c.after_response(move || {
+            h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        c.run_after_response();
+        c.run_after_response();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let h = hits.clone();
+        c.after_response(move || {
+            h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        c.drop_after_response();
+        c.run_after_response();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

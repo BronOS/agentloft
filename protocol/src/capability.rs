@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::methods::ProjectId;
+use crate::methods::{ProjectId, TerminalId};
 
 /// A named right a method requires (foundations §2). Which principal holds which capability is the daemon's
 /// grant rule (`daemon/src/access.rs`), not the protocol's: the protocol only says what each method needs.
@@ -13,6 +13,12 @@ pub enum Capability {
     Connected,
     /// Change a project's own record (its name). The owner's alone: a guest never edits the project record.
     ProjectEdit,
+    /// Open a terminal in a project, or close one.
+    TerminalManage,
+    /// Watch a terminal: attach, detach, report a viewport, and receive its frames and events.
+    TerminalRead,
+    /// A person's gestures on a terminal: its input, and "fit to this screen".
+    TerminalWrite,
 }
 
 impl Capability {
@@ -21,16 +27,22 @@ impl Capability {
         match self {
             Capability::Connected => "connected",
             Capability::ProjectEdit => "project.edit",
+            Capability::TerminalManage => "terminal.manage",
+            Capability::TerminalRead => "terminal.read",
+            Capability::TerminalWrite => "terminal.write",
         }
     }
 }
 
-/// What a request acts on, read out of its params by the method's own [`crate::Method::target`]. The grant
-/// check sees it, so a guest's right can be bound to its one project.
+/// What a request or an event acts on, read out of its params or data by the method's own
+/// [`crate::Method::target`] (or [`crate::Event::target`]). The grant check sees it after the daemon resolved it, so
+/// a guest's right can be bound to its one project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// The method acts on nothing in particular.
     None,
     /// The method acts on one project.
     Project(ProjectId),
+    /// The method acts on one terminal; the daemon looks up which project it belongs to.
+    Terminal(TerminalId),
 }

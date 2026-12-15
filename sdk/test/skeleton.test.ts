@@ -27,7 +27,7 @@ before(async () => {
         reader: { kind: 'guest', project: 'p1', write: false },
         writer: { kind: 'guest', project: 'p1', write: true },
       },
-      projects: { p1: 'Demo' },
+      projects: { p1: { name: 'Demo' } },
     }),
   )
   // --exit-with-stdin: the daemon exits when this runner's end of the pipe closes, even if the runner is
@@ -89,7 +89,9 @@ describe('the protocol skeleton', () => {
     const untyped = client as unknown as { call(method: string, params: unknown): Promise<unknown> }
     await assert.rejects(untyped.call('project.rename', { name: 3 }), { code: 'badParams' })
     await assert.rejects(untyped.call('project.delete', {}), { code: 'unknownMethod' })
-    await assert.rejects(client.call('project.rename', { project: 'nope', name: 'x' }), { code: 'failed' })
+    // An unknown project is refused like one the caller may not touch: the answer does not say what exists.
+    await assert.rejects(client.call('project.rename', { project: 'nope', name: 'x' }), { code: 'refused' })
+    await assert.rejects(client.call('project.rename', { project: 'p1', name: ' ' }), { code: 'failed' })
     client.close()
   })
 })
