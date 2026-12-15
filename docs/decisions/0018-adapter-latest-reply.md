@@ -2,8 +2,6 @@
 
 Status: accepted (2026-12-15, Oleg, UX open questions)
 
-<!-- Draft for docs/decisions/0018-adapter-latest-reply.md. My scope is docs/ux/, so the lead moves it there and adds
-     the method to foundations §4's adapter list (next to onHook), as the project's ADR rule asks. -->
 
 ## Context
 Oleg uses a button on an agent's terminal that opens the agent's latest reply in an overlay, where he selects text,

@@ -8,7 +8,8 @@ State: Step 1 (protocol skeleton) is built and passed. Step 2 (walking skeleton)
 snapshots, query answers), viewers with a size owner and guests, terminal frames and events in the TS client, and the
 bench, and a minimal Tauri desktop spike in `desktop/`; it passed (reports in `docs/spikes/step-2.md`, open items in
 `docs/backlog/`), and Step 3 goes ahead as designed. Nothing else exists yet: no store, plugins, web client or real
-desktop app.
+desktop app. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the design system,
+the v1 findings), and every Step 3 screen follows it.
 
 ## Layout
 

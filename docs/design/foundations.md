@@ -191,6 +191,7 @@ Plugin text to a typed terminal is refused and its queued plugin texts are dropp
 providing an agent:
 - `launch(opts)` and `resume(sessionId)` → argv and env;
 - `onHook(event, payload)` → `{ status?, sessionId?, title? }`;
+- `latestReply(sessionId)` → `{ markdown, at, turnId } | null`, optional, routed to the claiming adapter (ADR 0018);
 - `setup(project)` → the agent's config: hooks pointing at `aloft hook`, skills, MCP;
 - `trusted(folder)` → whether the agent's own config trusts the folder (below);
 - an isolated mode for guest-originated work (below).
@@ -234,7 +235,8 @@ Clean break from v1 (ADR 0001); bundled plugins use only the public API.
 or JS entry for Deno), and:
 - `capabilities`: `net` (hosts), `files` (`$project`, `$data` or a declared folder, each read or write), `run`
   (binaries), `protocol` (core rights such as `agents.send`, `rooms`, `notify`);
-- `contributes`: views, actions, `aloft` commands, skills, a settings schema (no regexes; secret fields), services
+- `contributes`: views, actions, `aloft` commands, skills, a settings schema (no regexes; secret fields; each setting
+  marks whether it may differ per project, default no), services
   (`provides`, `uses`, `collects`), and `agent` for an adapter.
 
 **SDK range (ADR 0015):** the manifest's `sdk` range is checked at install, update and enable and refused with "needs

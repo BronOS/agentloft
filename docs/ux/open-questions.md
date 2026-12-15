@@ -3,7 +3,7 @@
 The brief left three questions open. Each has my recommendation, the reason, and what it changes.
 
 **Answered (2026-12-15): Oleg, "agree with all three"** (decisions D-3, D-4, D-5). The recommendations below are
-now decisions. D-4 has an ADR: `adr-draft-0018-adapter-latest-reply.md`, for `docs/decisions/0018`.
+now decisions. D-4 has an ADR: `docs/decisions/0018-adapter-latest-reply.md`.
 
 ## 1. Files: a plugin or part of the foundation?
 

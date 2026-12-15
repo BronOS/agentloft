@@ -23,7 +23,8 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
 - `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip.
 - `open-questions.md`: the three questions, now answered (D-3 to D-5). `directions.md` and `directions/`: the Step 5
   directions, kept as the record of why C was chosen.
-- `adr-draft-0018-adapter-latest-reply.md`: the ADR for D-4, to move to `docs/decisions/`.
+- `brief.md`, `findings.md`, `findings-detail.md`: the run's brief and the v1 findings it designed against. The ADR
+  for D-4 is `docs/decisions/0018-adapter-latest-reply.md`.
 
 ## What Step 3 must follow
 - **One stylesheet, themes as data.** The daemon serves `al.css` and the theme values. A theme is colour only and
