@@ -31,7 +31,10 @@ export class Client {
   private constructor(ws: WebSocket, principal: PrincipalKind) {
     this.#ws = ws
     this.principal = principal
-    ws.addEventListener('message', (event) => this.#onFrame(String(event.data)))
+    ws.addEventListener('message', (event) => {
+      // Binary frames carry terminal bytes; this client does not watch terminals yet.
+      if (typeof event.data === 'string') this.#onFrame(event.data)
+    })
     ws.addEventListener('close', () => this.#failAll(new ProtocolError('failed', 'connection closed')))
   }
 
@@ -79,7 +82,7 @@ export class Client {
 
   #onFrame(data: string): void {
     const msg = JSON.parse(data) as ServerMessage
-    if (msg.type === 'welcome') return
+    if (msg.type === 'welcome' || msg.type === 'event') return
     if (msg.id === null) return // an error about a frame we never sent unreadably; nothing waits on it
     const pending = this.#pending.get(msg.id)
     if (!pending) return

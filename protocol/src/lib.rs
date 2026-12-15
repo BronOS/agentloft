@@ -18,15 +18,31 @@
 //!     fn target(_: &()) -> Target { Target::None }
 //! }
 //! ```
+//!
+//! Events are [`Event`] impls under the same rule: an event that does not say who may see it does not compile.
+//!
+//! ```compile_fail,E0046
+//! use agentloft_protocol::{Event, Target};
+//! struct Leaky;
+//! impl Event for Leaky {
+//!     const TOPIC: &'static str = "leaky.thing";
+//!     const DOC: &'static str = "No capability declared.";
+//!     type Data = ();
+//!     fn target(_: &()) -> Target { Target::None }
+//! }
+//! ```
 
 mod capability;
 mod envelope;
+mod event;
+pub mod frames;
 pub mod generate;
 mod method;
 mod methods;
 
 pub use capability::{Capability, Target};
 pub use envelope::{ClientMessage, ErrorCode, PrincipalKind, ServerMessage, WireError};
+pub use event::{Event, EventInfo};
 pub use method::{Method, MethodInfo};
 pub use methods::*;
 

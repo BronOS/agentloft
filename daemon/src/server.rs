@@ -1,33 +1,54 @@
 //! The WebSocket listener: one connection per client view (foundations §1, §6). The first frame must be a
 //! `hello` whose token names a principal; that principal is fixed for the connection's life and every request
-//! is dispatched under it. Every request gets exactly one answer.
+//! is dispatched under it. Every request gets exactly one answer. After `welcome`, everything the daemon sends goes
+//! through the connection's [`Outbox`], drained by one writer task.
 //!
-//! Skeleton scope: loopback only (`main.rs` refuses any other address), tokens from a file, no Host or Origin
+//! Skeleton scope: loopback only (`lib.rs` refuses any other address), tokens from a file, no Host or Origin
 //! check yet. Those arrive with sign-in and devices in Step 3.1; until then this listener is for tests only.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use agentloft_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WireError};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use crate::access::Principal;
-use crate::router::Router;
+use crate::access::{Principal, Resolve};
+use crate::outbox::{Limits, Outbox};
+use crate::router::{Caller, ConnectionId, Router};
 
 /// A client gets this long to say `hello` (every wait is bounded, foundations §6).
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 
 pub struct Daemon<S> {
     pub router: Router<S>,
-    pub state: S,
+    pub state: Arc<S>,
     /// Token → principal. The skeleton's stand-in for devices and guest invites.
     pub tokens: HashMap<String, Principal>,
+    pub limits: Limits,
+    /// The last connection id handed out; ids start at 1 and are never reused.
+    last_connection: AtomicU32,
 }
 
-pub async fn serve<S: Send + Sync + 'static>(listener: TcpListener, daemon: Arc<Daemon<S>>) {
+impl<S> Daemon<S> {
+    pub fn new(router: Router<S>, state: Arc<S>, tokens: HashMap<String, Principal>, limits: Limits) -> Self {
+        Daemon { router, state, tokens, limits, last_connection: AtomicU32::new(0) }
+    }
+
+    /// The next connection id, or `None` once every `u32` has been used (an id is never reused).
+    fn mint_connection(&self) -> Option<ConnectionId> {
+        self.last_connection
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
+            .ok()
+            .map(|n| ConnectionId(n + 1))
+    }
+}
+
+pub async fn serve<S: Resolve + Send + Sync + 'static>(listener: TcpListener, daemon: Arc<Daemon<S>>) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
@@ -49,7 +70,7 @@ fn error(id: Option<u32>, code: ErrorCode, message: impl Into<String>) -> Server
     ServerMessage::Error { id, error: WireError { code, message: message.into() } }
 }
 
-async fn connection<S: Send + Sync + 'static>(
+async fn connection<S: Resolve + Send + Sync + 'static>(
     stream: TcpStream,
     daemon: &Daemon<S>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -81,13 +102,31 @@ async fn connection<S: Send + Sync + 'static>(
             return Ok(tx.close().await?);
         }
     };
-    tx.send(frame(&ServerMessage::Welcome { protocol: PROTOCOL_VERSION, principal: who.kind() })).await?;
+    let Some(id) = daemon.mint_connection() else {
+        tx.send(frame(&error(None, ErrorCode::Failed, "no connection ids left; restart the daemon"))).await?;
+        return Ok(tx.close().await?);
+    };
 
-    while let Some(msg) = rx.next().await {
-        let reply = match msg? {
-            Message::Text(text) => match serde_json::from_str::<ClientMessage>(text.as_str()) {
+    // From here on every frame goes through the outbox and its one writer.
+    let outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
+    let caller = Caller::new(who.clone(), id, outbox.clone());
+    let writer = tokio::spawn({
+        let outbox = outbox.clone();
+        async move { outbox.drain(tx).await }
+    });
+    let welcome = ServerMessage::Welcome { protocol: PROTOCOL_VERSION, principal: who.kind(), connection: id.0 };
+    let _ = outbox.send_text(&welcome);
+
+    loop {
+        let msg = tokio::select! {
+            msg = rx.next() => msg,
+            () = outbox.closed() => break,
+        };
+        let Some(msg) = msg else { break };
+        let reply = match msg {
+            Ok(Message::Text(text)) => match serde_json::from_str::<ClientMessage>(text.as_str()) {
                 Ok(ClientMessage::Request { id, method, params }) => {
-                    match daemon.router.dispatch(&daemon.state, &who, &method, params) {
+                    match daemon.router.dispatch(&daemon.state, &caller, &method, params) {
                         Ok(result) => ServerMessage::Response { id, result },
                         Err(error) => ServerMessage::Error { id: Some(id), error },
                     }
@@ -96,11 +135,29 @@ async fn connection<S: Send + Sync + 'static>(
                 Err(e) => error(None, ErrorCode::BadMessage, e.to_string()),
             },
             // Clients never send binary (terminal bytes go server to client only): close, as v1's gateway did.
-            Message::Binary(_) => return Ok(tx.close().await?),
-            Message::Close(_) => break,
-            Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => continue,
+            Ok(Message::Binary(_)) => {
+                outbox.close(CloseCode::Unsupported, "clients never send binary frames");
+                break;
+            }
+            Ok(Message::Close(_)) => break,
+            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
+            Err(e) => {
+                eprintln!("connection {}: {e}", id.0);
+                break;
+            }
         };
-        tx.send(frame(&reply)).await?;
+        if outbox.send_text(&reply).is_ok() {
+            caller.run_after_response();
+        } else {
+            caller.drop_after_response();
+            break;
+        }
+    }
+    outbox.close(CloseCode::Normal, "");
+    // The writer's own waits are bounded by the stall time, so this ends.
+    match writer.await {
+        Ok(ended) => eprintln!("connection {} ended: {ended:?}", id.0),
+        Err(e) => eprintln!("connection {} writer failed: {e}", id.0),
     }
     Ok(())
 }

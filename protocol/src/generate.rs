@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::methods::{all_methods, ts_declarations};
+use crate::methods::{all_events, all_methods, ts_declarations};
 
 /// Where the generated files live, relative to the workspace root.
 pub const TS_PATH: &str = "sdk/src/protocol.gen.ts";
@@ -16,7 +16,7 @@ pub fn workspace_root() -> PathBuf {
 }
 
 /// The TS module: every type declaration, then `Methods`, mapping each method name to its params and result
-/// so a client's `call` is typed by the name alone.
+/// so a client's `call` is typed by the name alone, and `Events`, mapping each topic to its data type.
 pub fn typescript() -> String {
     let cfg = ts_rs::Config::new();
     let mut out = String::from(
@@ -32,6 +32,11 @@ pub fn typescript() -> String {
         writeln!(out, "  /** {} Requires `{}`. */", m.doc, m.capability.name()).unwrap();
         writeln!(out, "  \"{}\": {{ params: {}; result: {} }};", m.name, m.params_ts, m.result_ts).unwrap();
     }
+    out.push_str("};\n\nexport type Events = {\n");
+    for e in all_events() {
+        writeln!(out, "  /** {} Requires `{}`. */", e.doc, e.capability.name()).unwrap();
+        writeln!(out, "  \"{}\": {};", e.topic, e.data_ts).unwrap();
+    }
     out.push_str("};\n");
     out
 }
@@ -46,6 +51,14 @@ pub fn capability_table() -> String {
     );
     for m in all_methods() {
         writeln!(out, "| `{}` | `{}` | {} |", m.name, m.capability.name(), m.doc).unwrap();
+    }
+    out.push_str(
+        "\n# Event → capability\n\n\
+         A connection receives an event only if its principal holds the capability on the event's target.\n\n\
+         | Event | Capability | What it says |\n|---|---|---|\n",
+    );
+    for e in all_events() {
+        writeln!(out, "| `{}` | `{}` | {} |", e.topic, e.capability.name(), e.doc).unwrap();
     }
     out
 }
@@ -107,14 +120,41 @@ mod tests {
             .filter_map(|l| l.strip_prefix("export type "))
             .filter_map(|l| l.split([' ', '<']).next())
             .collect();
-        let code: String =
-            ts.lines().filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with("/**")).collect();
+        let code: String = ts
+            .lines()
+            .map(str::trim_start)
+            .filter(|l| !l.starts_with("//") && !l.starts_with("/**") && !l.starts_with('*'))
+            .collect();
         for word in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
             let builtin = ["Record", "Array", "PROTOCOL_VERSION"].contains(&word);
             if word.starts_with(|c: char| c.is_ascii_uppercase()) && !builtin {
                 assert!(declared.contains(&word), "the TS module uses `{word}` but never declares it");
             }
         }
+    }
+
+    #[test]
+    fn every_event_type_is_declared() {
+        let declared: Vec<String> = ts_declarations(&ts_rs::Config::new()).into_iter().map(|(n, _)| n).collect();
+        for e in all_events() {
+            assert!(
+                declared.contains(&e.data_ts),
+                "{} uses {}, which the registry's `types` does not list",
+                e.topic,
+                e.data_ts
+            );
+        }
+    }
+
+    /// A topic and a method share one namespace in logs and docs, so neither repeats.
+    #[test]
+    fn event_topics_are_unique() {
+        let mut names: Vec<_> = all_events().into_iter().map(|e| e.topic).collect();
+        names.extend(all_methods().into_iter().map(|m| m.name));
+        let n = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(n, names.len(), "two events, or an event and a method, share a name");
     }
 
     #[test]

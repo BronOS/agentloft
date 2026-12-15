@@ -7,3 +7,19 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 |---|---|---|
 | `system.ping` | `connected` | Liveness check; answers the daemon's protocol version. |
 | `project.rename` | `project.edit` | Rename a project. |
+| `terminal.open` | `terminal.manage` | Open a terminal in a project's folder; the caller is not attached by it. |
+| `terminal.close` | `terminal.manage` | Close a terminal: its process group is killed. |
+| `terminal.attach` | `terminal.read` | Watch a terminal: a snapshot frame, then its output frames and events. Again resyncs. |
+| `terminal.detach` | `terminal.read` | Stop watching a terminal. |
+| `terminal.viewport` | `terminal.read` | Report this client's viewport; resizes the terminal only if this connection owns the size. |
+| `terminal.input` | `terminal.write` | A person's keys: written to the terminal; this connection takes the size. |
+| `terminal.fit` | `terminal.write` | "Fit to this screen": this connection takes the size; the terminal takes its viewport. |
+
+# Event → capability
+
+A connection receives an event only if its principal holds the capability on the event's target.
+
+| Event | Capability | What it says |
+|---|---|---|
+| `terminal.size` | `terminal.read` | A terminal's size or size owner changed; in order with its output frames. |
+| `terminal.exit` | `terminal.read` | A terminal's program exited. |

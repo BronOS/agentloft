@@ -1,5 +1,6 @@
 //! The frames around every call (foundations §6, "Wire"). A connection's first frame is `hello`; the daemon
-//! answers `welcome` or closes. Every `request` gets exactly one `response` or `error`, a refusal included.
+//! answers `welcome` or closes. Every `request` gets exactly one `response` or `error`, a refusal included. Events
+//! arrive as `event` frames; terminal bytes arrive as binary frames (`crate::frames`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -30,6 +31,8 @@ pub enum ServerMessage {
     Welcome {
         protocol: u32,
         principal: PrincipalKind,
+        /// This connection's id, minted by the daemon, so a client can tell whether it owns a terminal's size.
+        connection: u32,
     },
     Response {
         id: u32,
@@ -39,6 +42,13 @@ pub enum ServerMessage {
     Error {
         id: Option<u32>,
         error: WireError,
+    },
+    /// Something the connection's principal may see happened. `seq` counts this connection's events from 1, with
+    /// no gaps; `data` is the topic's type in the generated `Events` map.
+    Event {
+        topic: String,
+        seq: u32,
+        data: serde_json::Value,
     },
 }
 
