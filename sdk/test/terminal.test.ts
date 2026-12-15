@@ -51,7 +51,7 @@ before(async () => {
     daemon.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening`)))
   })
   url = `ws://${line.slice('listening '.length)}`
-})
+}, { timeout: 600_000 })
 
 after(() => {
   daemon?.stdin?.end()
@@ -125,7 +125,7 @@ async function open(client: Client, argv: string[] | null, cols = 80, rows = 24)
   return (await client.call('terminal.open', { project: 'p1', argv, cols, rows })).terminal
 }
 
-describe('several clients on one terminal', () => {
+describe('several clients on one terminal', { timeout: 60_000 }, () => {
   it('two owners and a write guest type into cat; every client sees every byte in order', async () => {
     const clients = await Promise.all(['owner', 'owner', 'writer'].map((t) => Client.connect(url, t)))
     const id = await open(clients[0]!, ['cat'])
@@ -235,7 +235,7 @@ describe('several clients on one terminal', () => {
     await assert.rejects(reader.call('terminal.input', { terminal: id, data: 'guest-was-here\r' }), { code: 'refused' })
     await assert.rejects(reader.call('terminal.fit', { terminal: id }), { code: 'refused' })
     await owner.call('terminal.input', { terminal: id, data: 'marker\r' })
-    await until('the marker', () => vr.output.includes('marker\r\nmarker'))
+    await until('the marker and its echo', () => vr.output.replace(/\r\n/g, '\n') === 'marker\nmarker\n')
     assert.ok(!vo.output.includes('guest'), 'only the marker reached cat')
     assert.equal(vr.output.replace(/\r\n/g, '\n'), 'marker\nmarker\n')
     await owner.call('terminal.close', { terminal: id })

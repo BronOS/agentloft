@@ -57,17 +57,43 @@ fn start(dir: &Path, extra: &[&str], stderr: Stdio) -> (Child, String) {
         .stderr(stderr)
         .spawn()
         .unwrap();
-    let mut line = String::new();
-    BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let stdout = daemon.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout).read_line(&mut line);
+        let _ = tx.send(line);
+    });
+    let line = rx.recv_timeout(Duration::from_secs(10)).expect("the daemon says where it listens");
     let addr = line.trim().strip_prefix("listening ").expect("listening <addr>").to_string();
     (daemon, addr)
 }
 
 async fn hello(addr: &str) -> Ws {
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
+    let connect = tokio_tungstenite::connect_async(format!("ws://{addr}"));
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects").unwrap();
     ws.send(Message::text(json!({"type": "hello", "token": "owner", "protocol": 1}).to_string())).await.unwrap();
-    ws.next().await.unwrap().unwrap(); // welcome
+    welcome(&mut ws).await;
     ws
+}
+
+async fn welcome<S>(ws: &mut tokio_tungstenite::WebSocketStream<S>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect("a welcome").unwrap().unwrap();
+}
+
+/// Waits at most 10 s for the daemon to exit.
+fn exited(daemon: &mut Child) -> std::process::ExitStatus {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = daemon.try_wait().unwrap() {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "the daemon exits");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -124,14 +150,7 @@ async fn open_sleepers(addr: &str, dir: &Path) -> Vec<u32> {
 }
 
 fn wait_gone(daemon: &mut Child, pids: &[u32]) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = daemon.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "the daemon exits");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let status = exited(daemon);
     assert!(status.success(), "a clean exit: {status:?}");
     // The daemon waited for its terminals before exiting; allow the kernel a moment to reap.
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -181,20 +200,26 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
     });
 
     let mut owner = hello(&addr).await;
-    let argv = json!(["sh", "-c", "seq 1 300000; sleep 300"]);
+    let argv = json!(["sh", "-c", "read go; seq 1 300000; sleep 300"]);
     let open =
         request(&mut owner, 1, "terminal.open", json!({"project": "p1", "argv": argv, "cols": 80, "rows": 24})).await;
     let terminal = open["result"]["terminal"].as_u64().expect("opened");
     // A viewer whose socket takes little and that never reads after attaching.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_recv_buffer_size(16 * 1024).unwrap();
-    let stream = socket.connect(addr.parse().unwrap()).await.unwrap();
-    let (mut slow, _) = tokio_tungstenite::client_async(format!("ws://{addr}"), stream).await.unwrap();
+    let connect = async {
+        let stream = socket.connect(addr.parse().unwrap()).await.unwrap();
+        tokio_tungstenite::client_async(format!("ws://{addr}"), stream).await.unwrap()
+    };
+    let (mut slow, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects");
     slow.send(Message::text(json!({"type": "hello", "token": "owner", "protocol": 1}).to_string())).await.unwrap();
-    slow.next().await.unwrap().unwrap(); // welcome
+    welcome(&mut slow).await;
     let attached =
         request(&mut slow, 1, "terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
     assert!(attached["result"].is_object(), "{attached}");
+    // The flood starts only now, and this viewer reads nothing from here on.
+    let go = request(&mut slow, 2, "terminal.input", json!({"terminal": terminal, "data": "go\r"})).await;
+    assert!(go["result"].is_object(), "{go}");
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let line = loop {
@@ -210,6 +235,6 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
     assert!(line.ends_with("reason=full"), "{line}");
     request(&mut owner, 2, "terminal.close", json!({"terminal": terminal})).await;
     drop(daemon.stdin.take());
-    let _ = daemon.wait();
+    assert!(exited(&mut daemon).success());
     drop(slow);
 }
