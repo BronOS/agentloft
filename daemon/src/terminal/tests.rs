@@ -230,9 +230,13 @@ fn an_incomplete_character_is_found_at_the_end() {
 async fn no_chunk_ends_inside_a_character() {
     let output = vec![b"a\xe2\x80".to_vec(), b"\xa2b\xf0\x9f".to_vec(), b"\x98\x80c\xe2".to_vec()];
     let whole = output.concat();
-    let (terminal, _backend) = start(FakeScript { output, exit: Some(Some(0)), ..FakeScript::default() });
+    // Subscribed before the output starts, so every byte comes as a chunk: a subscription made after the output ended
+    // gets it all in the snapshot, cut character at the end included (the next test).
+    let script = FakeScript { output, exit: Some(Some(0)), wait_for_input: true, ..FakeScript::default() };
+    let (terminal, _backend) = start(script);
     let (snapshot, mut sub) = terminal.subscribe();
-    assert_eq!(incomplete_utf8_tail(&snapshot.bytes), 0, "the grid was fed whole characters");
+    assert!(snapshot.bytes.is_empty(), "nothing was produced yet");
+    terminal.write(b"go").expect("write");
     let mut seen = snapshot.bytes;
     let mut chunks = Vec::new();
     loop {
@@ -251,6 +255,18 @@ async fn no_chunk_ends_inside_a_character() {
     }
     seen.extend(chunks.concat());
     assert_eq!(seen, whole);
+}
+
+#[tokio::test]
+async fn a_snapshot_after_the_output_ended_holds_it_all() {
+    let output = vec![b"a\xe2\x80".to_vec(), b"\xa2b\xf0\x9f".to_vec(), b"\x98\x80c\xe2".to_vec()];
+    let whole = output.concat();
+    let (terminal, _backend) = start(FakeScript { output, exit: Some(Some(0)), ..FakeScript::default() });
+    let mut exit = terminal.on_exit();
+    tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("exits").expect("open");
+    let (snapshot, _sub) = terminal.subscribe();
+    // The output's own end is the one place a character may be cut.
+    assert_eq!(snapshot.bytes, whole);
 }
 
 /// A grid with a bug: it panics on any feed that holds `!`.
