@@ -55,6 +55,18 @@ describe('query answers', () => {
       assert.equal(await xtermReplies(stream, true), '')
     })
   }
+  it('colour queries reach no handler of a muted xterm.js, and colour settings still do', async () => {
+    const t = new headless.Terminal({ cols: 20, rows: 5, allowProposedApi: true })
+    const seen: string[] = []
+    // Registered first, so it runs only if the mute's handlers pass a sequence on.
+    for (const which of [10, 11, 12]) t.parser.registerOscHandler(which, (data) => (seen.push(`${which};${data}`), true))
+    muteQueries(t)
+    await write(t, '\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]12;?\x07\x1b]10;?;?\x07')
+    assert.deepEqual(seen, [])
+    await write(t, '\x1b]11;#102030\x07')
+    assert.deepEqual(seen, ['11;#102030'])
+    t.dispose()
+  })
   it('colour queries are answered with the default theme, though xterm.js 6 answers none', () => {
     assert.equal(daemonReplies('\x1b]11;?\x07\x1b]10;?\x1b\\'), '\x1b]11;rgb:0000/0000/0000\x07\x1b]10;rgb:ffff/ffff/ffff\x1b\\')
   })

@@ -107,11 +107,21 @@ function pinned(root: unknown, path: string, unset = false): unknown {
 
 function attrs(data: unknown): unknown {
   return {
-    fg: pinned(data, 'fg'),
-    bg: pinned(data, 'bg'),
+    fg: colour(pinned(data, 'fg') as number),
+    bg: colour(pinned(data, 'bg') as number),
     underlineStyle: pinned(data, 'extended.underlineStyle'),
-    underlineColor: pinned(data, 'extended.underlineColor'),
+    underlineColor: colour(pinned(data, 'extended.underlineColor') as number),
   }
+}
+
+/**
+ * An attribute word with only the colour bits its colour mode reads. xterm.js can leave stale bits in the rest when a
+ * colour sequence is cut between two writes; they show nowhere.
+ */
+function colour(word: number): number {
+  const mode = word & 0x3000000
+  const used = mode === 0x3000000 ? 0xffffff : mode ? 0xff : 0
+  return ((word & 0xff000000) | (word & used)) >>> 0
 }
 
 function internals(t: Terminal): Internals {

@@ -125,3 +125,6 @@ impl Write for Failed {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

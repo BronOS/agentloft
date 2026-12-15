@@ -1,4 +1,4 @@
-// Spike 1's pass or fail: the daemon grid's snapshots, redrawn by xterm.js, match the live stream on every committed
+// The fidelity harness's pass or fail: the daemon grid's snapshots, redrawn by xterm.js, match the live stream on every committed
 // fixture, at every chunk boundary and 200 seeded random offsets (inside escapes and UTF-8 characters included).
 // FIDELITY_GRIDS (comma-separated) picks the grids to run, alacritty by default; FIDELITY_REPORT=1 prints the numbers.
 // Fixtures named `resize-*` (no grid reflows on a resize as xterm.js does) and `known-*` (what the grids are known

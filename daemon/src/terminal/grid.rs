@@ -20,6 +20,7 @@ use super::snapshot::{
 pub fn by_name(name: &str, cols: u16, rows: u16) -> Option<Box<dyn Grid>> {
     match name {
         "alacritty" => Some(Box::new(AlacrittyGrid::new(cols, rows))),
+        "vt100" => Some(Box::new(Vt100Grid::new(cols, rows))),
         _ => None,
     }
 }
@@ -150,7 +151,7 @@ impl AlacrittyGrid {
             }
         };
         let continues = |grid: &mut alacritty_terminal::Grid<AlCell>, y: i32, on: bool| {
-            if y - 1 >= -history && y - 1 < rows {
+            if y > -history && y <= rows {
                 grid[AlLine(y - 1)][Column(cols - 1)].flags.set(Flags::WRAPLINE, on);
             }
         };
@@ -365,6 +366,234 @@ fn cursor(c: &alacritty_terminal::grid::Cursor<AlCell>) -> Cursor {
             charset(CharsetIndex::G3),
         ],
     }
+}
+
+/// `vt100` behind [`Grid`], to compare with alacritty. It keeps less than alacritty does (no autowrap or insert mode,
+/// charsets, blink, strike, underline styles; the scroll region, origin mode and saved cursor are private), so the
+/// scanner supplies what it can and the rest is lost.
+pub struct Vt100Grid {
+    parser: vt100::Parser,
+    scanner: Scanner,
+    normal: Option<Screen>,
+    /// As for alacritty: vt100 parses with vte too.
+    pending: Vec<u8>,
+}
+
+impl Vt100Grid {
+    pub fn new(cols: u16, rows: u16) -> Self {
+        let size = |n: u16| std::num::NonZeroU16::new(n.max(1)).expect("at least 1");
+        Vt100Grid {
+            parser: vt100::Parser::new(size(rows), size(cols), snapshot::SCROLLBACK_LINES),
+            scanner: Scanner::new(rows),
+            normal: None,
+            pending: Vec::new(),
+        }
+    }
+
+    fn apply(&mut self, bytes: &[u8]) {
+        self.pending.extend_from_slice(bytes);
+        let whole = self.pending.len() - incomplete_utf8_tail(&self.pending);
+        self.parser.process(&self.pending[..whole]);
+        self.pending.drain(..whole);
+    }
+
+    fn cursor(&self) -> (u16, u16, bool) {
+        let s = self.parser.screen();
+        let cols = s.size().1.get();
+        let (row, col) = s.cursor_position();
+        (row, col.min(cols - 1), col >= cols)
+    }
+
+    fn modes(&self) -> Modes {
+        let s = self.parser.screen();
+        let sc = &self.scanner;
+        let cursor_style = match s.cursor_style() {
+            vt100::CursorStyle::Default => None,
+            vt100::CursorStyle::BlinkBlock => Some(1),
+            vt100::CursorStyle::SteadyBlock => Some(2),
+            vt100::CursorStyle::BlinkUnderline => Some(3),
+            vt100::CursorStyle::SteadyUnderline => Some(4),
+            vt100::CursorStyle::BlinkVerticalBar => Some(5),
+            vt100::CursorStyle::SteadyVerticalBar => Some(6),
+        };
+        Modes {
+            show_cursor: !s.hide_cursor(),
+            app_cursor: s.application_cursor(),
+            app_keypad: s.application_keypad(),
+            mouse: sc.mouse,
+            mouse_encoding: sc.mouse_encoding,
+            focus: sc.focus,
+            bracketed_paste: s.bracketed_paste(),
+            autowrap: sc.autowrap,
+            origin: sc.origin,
+            insert: sc.insert,
+            newline: sc.newline,
+            sync: sc.sync,
+            cursor_style,
+        }
+    }
+
+    fn screen(&self, region: Option<(u16, u16)>) -> Screen {
+        let s = self.parser.screen();
+        let (rows, cols) = (s.size().0.get(), s.size().1.get());
+        let mut view = s.clone();
+        let mut lines = Vec::new();
+        // vt100 shows its scrollback only through a view scrolled back; row 0 of a view k lines back is the k-th
+        // newest line of the scrollback.
+        view.set_scrollback(usize::MAX);
+        for back in (1..=view.scrollback()).rev() {
+            view.set_scrollback(back);
+            lines.push(vt100_line(&view, 0, cols));
+        }
+        lines.extend((0..rows).map(|r| vt100_line(s, r, cols)));
+        let (row, col, pending_wrap) = self.cursor();
+        let pen = Pen {
+            fg: vt100_color(s.fgcolor()),
+            bg: vt100_color(s.bgcolor()),
+            underline: Color::Default,
+            attrs: vt100_attrs(s.bold(), s.dim(), s.italic(), s.underline(), s.inverse()),
+        };
+        let cursor = Cursor { row, col, pending_wrap, pen, ..Cursor::default() };
+        Screen { lines, cursor, saved: Cursor::default(), region }
+    }
+
+    pub fn model(&self) -> Model {
+        let s = self.parser.screen();
+        let (rows, cols) = (s.size().0.get(), s.size().1.get());
+        let (normal, alt) = match (&self.normal, s.alternate_screen()) {
+            (Some(normal), true) => {
+                let variant = self.scanner.alt.unwrap_or(AltVariant::SaveCursor);
+                let normal = Screen { region: self.scanner.normal_region, ..normal.clone() };
+                (normal, Some((variant, self.screen(self.scanner.alt_region))))
+            }
+            _ => (self.screen(self.scanner.normal_region), None),
+        };
+        Model {
+            cols,
+            rows,
+            normal,
+            alt,
+            modes: self.modes(),
+            shift_out: self.scanner.shift_out,
+            tail: self.scanner.tail().to_vec(),
+            joins: self.scanner.joins,
+        }
+    }
+
+    fn answer(&self, query: &snapshot::Query) -> Vec<u8> {
+        let modes = self.modes();
+        let s = self.parser.screen();
+        let (row, col, pending_wrap) = self.cursor();
+        let at = Answering {
+            modes: &modes,
+            row,
+            col,
+            pending_wrap,
+            alt_screen: s.alternate_screen(),
+            region: self.scanner.region(),
+            rows: s.size().0.get(),
+        };
+        queries::answer(query, &at)
+    }
+}
+
+impl Grid for Vt100Grid {
+    fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut replies = Vec::new();
+        let mut pos = 0;
+        while pos < bytes.len() {
+            let (n, event) = self.scanner.scan(&bytes[pos..]);
+            let end = pos + n;
+            match event {
+                Some(Event::AltEnter(_)) => {
+                    self.apply(&bytes[pos..end - 1]);
+                    self.normal = Some(self.screen(None));
+                    self.apply(&bytes[end - 1..end]);
+                }
+                Some(Event::Query(query)) => {
+                    self.apply(&bytes[pos..end]);
+                    replies.extend(self.answer(&query));
+                }
+                _ => self.apply(&bytes[pos..end]),
+            }
+            pos = end;
+        }
+        if !self.parser.screen().alternate_screen() {
+            self.normal = None;
+        }
+        replies
+    }
+
+    fn snapshot(&self) -> Vec<u8> {
+        snapshot::encode(&self.model())
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) {
+        let size = |n: u16| std::num::NonZeroU16::new(n.max(1)).expect("at least 1");
+        self.parser.screen_mut().set_size(size(rows), size(cols));
+        self.scanner.resize(rows);
+        if let Some(normal) = &mut self.normal {
+            fit(normal, cols, rows);
+        }
+    }
+
+    fn size(&self) -> (u16, u16) {
+        let (rows, cols) = self.parser.screen().size();
+        (cols.get(), rows.get())
+    }
+}
+
+fn vt100_line(s: &vt100::Screen, row: u16, cols: u16) -> Line {
+    let cells = (0..cols)
+        .map(|c| match s.cell(row, c) {
+            Some(cell) => vt100_cell(cell),
+            None => Cell::default(),
+        })
+        .collect();
+    Line { cells, wrapped: s.row_wrapped(row) }
+}
+
+fn vt100_cell(c: &vt100::Cell) -> Cell {
+    let mut chars = c.contents().chars();
+    let ch = chars.next().unwrap_or(' ');
+    let rest: String = chars.collect();
+    let width = if c.is_wide_continuation() {
+        Width::Spacer
+    } else if c.is_wide() {
+        Width::Wide
+    } else {
+        Width::Narrow
+    };
+    let pen = Pen {
+        fg: vt100_color(c.fgcolor()),
+        bg: vt100_color(c.bgcolor()),
+        underline: Color::Default,
+        attrs: vt100_attrs(c.bold(), c.dim(), c.italic(), c.underline(), c.inverse()),
+    };
+    Cell { ch, combining: (!rest.is_empty()).then(|| rest.into_boxed_str()), width, pen }
+}
+
+/// vt100 does not tell `SGR 31` from `SGR 38;5;1`: the first 16 are taken as the former, the commoner one.
+fn vt100_color(c: vt100::Color) -> Color {
+    match c {
+        vt100::Color::Default => Color::Default,
+        vt100::Color::Idx(i) if i < 16 => Color::Palette(i),
+        vt100::Color::Idx(i) => Color::Indexed(i),
+        vt100::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
+    }
+}
+
+fn vt100_attrs(bold: bool, dim: bool, italic: bool, underline: bool, inverse: bool) -> u16 {
+    [
+        (bold, attr::BOLD),
+        (dim, attr::DIM),
+        (italic, attr::ITALIC),
+        (underline, attr::UNDERLINE),
+        (inverse, attr::INVERSE),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .fold(0, |a, (_, bit)| a | bit)
 }
 
 #[cfg(test)]

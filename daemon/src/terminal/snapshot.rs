@@ -406,7 +406,7 @@ impl Encoder {
     fn set_charsets(&mut self, charsets: &[Charset; 4]) {
         for (i, (want, have)) in charsets.iter().zip(self.charsets).enumerate() {
             if *want != have {
-                let g = [b'(', b')', b'*', b'+'][i];
+                let g = b"()*+"[i];
                 let set = if *want == Charset::DecGraphics { b'0' } else { b'B' };
                 self.out.extend_from_slice(&[0x1b, g, set]);
             }
@@ -571,6 +571,12 @@ pub struct Scanner {
     /// Mouse reporting as xterm.js keeps it: resetting any of the tracking modes turns it off.
     pub mouse: MouseMode,
     pub mouse_encoding: MouseEncoding,
+    /// Modes a grid may not keep (vt100 has none of these but origin, which it keeps privately).
+    pub origin: bool,
+    pub autowrap: bool,
+    pub focus: bool,
+    pub insert: bool,
+    pub newline: bool,
     /// The last thing scanned printed a character (see [`Model::joins`]).
     pub joins: bool,
 }
@@ -595,6 +601,11 @@ impl Scanner {
             sync: false,
             mouse: MouseMode::Off,
             mouse_encoding: MouseEncoding::Default,
+            origin: false,
+            autowrap: true,
+            focus: false,
+            insert: false,
+            newline: false,
             joins: false,
         }
     }
@@ -699,7 +710,7 @@ impl Scanner {
                     0x30..=0x3f => self.state = State::DcsParam,
                     _ => {
                         self.state = State::DcsPassthrough;
-                        self.settings_query = b == b'q' && self.intermediates == [b'$'];
+                        self.settings_query = b == b'q' && self.intermediates == b"$";
                         self.osc.clear();
                     }
                 }
@@ -892,8 +903,22 @@ impl Scanner {
                 }
                 None
             }
+            (None, [], b'h' | b'l') => {
+                let on = final_byte == b'h';
+                for i in 0..self.params.len().max(1) {
+                    match p(i) {
+                        4 => self.insert = on,
+                        20 => self.newline = on,
+                        _ => {}
+                    }
+                }
+                None
+            }
             (None, [b'!'], b'p') => {
                 // DECSTR: a soft reset clears the scroll region and the shift.
+                self.origin = false;
+                self.autowrap = true;
+                self.insert = false;
                 if self.alt.is_some() {
                     self.alt_region = None;
                 } else {
@@ -915,7 +940,14 @@ impl Scanner {
                         1003 => self.mouse = MouseMode::Motion,
                         1006 if on => self.mouse_encoding = MouseEncoding::Sgr,
                         1006 | 1016 => self.mouse_encoding = MouseEncoding::Default,
-                        6 if !on => event = event.or(Some(Event::OriginReset)),
+                        6 => {
+                            self.origin = on;
+                            if !on {
+                                event = event.or(Some(Event::OriginReset));
+                            }
+                        }
+                        7 => self.autowrap = on,
+                        1004 => self.focus = on,
                         mode @ (47 | 1047 | 1049) => {
                             let variant = match mode {
                                 47 => AltVariant::Plain,

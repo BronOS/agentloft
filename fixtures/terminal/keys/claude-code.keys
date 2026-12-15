@@ -1,0 +1,10 @@
+# Claude Code on the cheapest model, in this repository: one short prompt, then /exit.
+sleep 8000
+send Reply with one short sentence: what does a terminal emulator do?
+sleep 400
+send \r
+sleep 25000
+send /exit
+sleep 1000
+send \r
+sleep 4000
