@@ -33,10 +33,11 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
         Query::CursorPosition => format!("\x1b[{};{}R", at.row + 1, report_col(at)).into_bytes(),
         Query::ExtendedCursorPosition => format!("\x1b[?{};{}R", at.row + 1, report_col(at)).into_bytes(),
         Query::Setting(name) => {
-            // xterm.js 6 reports fixed values for all but the scroll region.
+            // xterm.js 6 reports fixed values for all but the scroll region and the cursor-blink option.
             let value = match name.as_str() {
                 "m" => "0m".to_string(),
-                " q" => "2 q".to_string(),
+                // From the client's cursor options, which DECSCUSR does not change: a block, blinking after `?12h`.
+                " q" => format!("{} q", 2 - u8::from(at.modes.cursor_blink)),
                 "\"q" => "0\"q".to_string(),
                 "\"p" => "61;1\"p".to_string(),
                 "r" => {
@@ -96,8 +97,7 @@ fn private_mode(mode: u16, at: &Answering) -> u8 {
         1048 => 1,
         2004 => set(m.bracketed_paste),
         2026 => set(m.sync),
-        // Known to xterm.js, not tracked here: cursor blink (an option there, not a mode).
-        12 => 2,
+        12 => set(m.cursor_blink),
         1005 | 1015 => 4,
         _ => 0,
     }

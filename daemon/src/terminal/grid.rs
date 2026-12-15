@@ -8,7 +8,7 @@ use alacritty_terminal::index::{Column, Line as AlLine, Point};
 use alacritty_terminal::term::cell::{Cell as AlCell, Flags};
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::{self, CharsetIndex, CursorShape, NamedColor, Processor, StandardCharset};
+use alacritty_terminal::vte::ansi::{self, CharsetIndex, NamedColor, Processor, StandardCharset};
 
 use super::queries::{self, Answering};
 use super::snapshot::{
@@ -97,15 +97,6 @@ impl AlacrittyGrid {
 
     fn modes(&self) -> Modes {
         let m = *self.term.mode();
-        let style = self.term.cursor_style();
-        let cursor_style = (style != Config::default().default_cursor_style).then(|| {
-            let steady = u8::from(!style.blinking);
-            match style.shape {
-                CursorShape::Underline => 3 + steady,
-                CursorShape::Beam => 5 + steady,
-                _ => 1 + steady,
-            }
-        });
         Modes {
             show_cursor: m.contains(TermMode::SHOW_CURSOR),
             app_cursor: m.contains(TermMode::APP_CURSOR),
@@ -121,7 +112,8 @@ impl AlacrittyGrid {
             insert: m.contains(TermMode::INSERT),
             newline: m.contains(TermMode::LINE_FEED_NEW_LINE),
             sync: self.scanner.sync,
-            cursor_style,
+            cursor_style: self.scanner.cursor_style,
+            cursor_blink: self.scanner.cursor_blink,
         }
     }
 
@@ -514,15 +506,6 @@ impl Vt100Grid {
     fn modes(&self) -> Modes {
         let s = self.parser.screen();
         let sc = &self.scanner;
-        let cursor_style = match s.cursor_style() {
-            vt100::CursorStyle::Default => None,
-            vt100::CursorStyle::BlinkBlock => Some(1),
-            vt100::CursorStyle::SteadyBlock => Some(2),
-            vt100::CursorStyle::BlinkUnderline => Some(3),
-            vt100::CursorStyle::SteadyUnderline => Some(4),
-            vt100::CursorStyle::BlinkVerticalBar => Some(5),
-            vt100::CursorStyle::SteadyVerticalBar => Some(6),
-        };
         Modes {
             show_cursor: !s.hide_cursor(),
             app_cursor: s.application_cursor(),
@@ -537,7 +520,8 @@ impl Vt100Grid {
             insert: sc.insert,
             newline: sc.newline,
             sync: sc.sync,
-            cursor_style,
+            cursor_style: sc.cursor_style,
+            cursor_blink: sc.cursor_blink,
         }
     }
 

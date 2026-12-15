@@ -32,6 +32,8 @@ const cases: Record<string, string> = {
     '\x1b[20h\x1b[20$p\x1b[?1048h\x1b[?1048$p\x1b[?67h\x1b[?67$p\x1b[?8l\x1b[?8$p' +
     '\x1b[?45$p\x1b[?1016$p\x1b[?45h\x1b[?45$p\x1b[?1000h\x1b[?1016h\x1b[?1016$p\x1b[?1006$p',
   'DECRQSS': '\x1b[2;4r\x1bP$qr\x1b\\\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP$q"q\x1b\\\x1bP$q"p\x1b\\\x1bP$qzz\x1b\\',
+  'cursor blink and style, apart': '\x1b[?12$p\x1bP$q q\x1b\\\x1b[5 q\x1b[?12$p\x1bP$q q\x1b\\' +
+    '\x1b[?12h\x1b[?12$p\x1bP$q q\x1b\\\x1b[2 q\x1b[?12$p\x1b[0 q\x1bc\x1b[?12$p\x1b[?12l\x1b[?12$p',
   'unanswered: kitty keyboard and XTVERSION': '\x1b[?u\x1b[>q\x1b[>0q',
 }
 

@@ -190,8 +190,10 @@ pub struct Modes {
     pub newline: bool,
     /// `?2026`: synchronized output.
     pub sync: bool,
-    /// DECSCUSR's parameter, when the program set one.
+    /// DECSCUSR's parameter (1-6), when the program set one.
     pub cursor_style: Option<u8>,
+    /// `?12`. In xterm.js it is the cursor-blink option, apart from DECSCUSR.
+    pub cursor_blink: bool,
     /// `?45`: a backspace at the first column goes to the end of the line above.
     pub reverse_wraparound: bool,
 }
@@ -212,6 +214,7 @@ impl Default for Modes {
             newline: false,
             sync: false,
             cursor_style: None,
+            cursor_blink: false,
             reverse_wraparound: false,
         }
     }
@@ -450,6 +453,7 @@ impl Encoder {
         set(m.insert, "\x1b[4h");
         set(m.newline, "\x1b[20h");
         set(m.sync, "\x1b[?2026h");
+        set(m.cursor_blink, "\x1b[?12h");
         if let Some(style) = m.cursor_style {
             write!(self.out, "\x1b[{style} q").expect("writing to a Vec");
         }
@@ -603,6 +607,9 @@ pub struct Scanner {
     pub mouse_encoding: MouseEncoding,
     /// `?45`.
     pub reverse_wraparound: bool,
+    /// DECSCUSR and `?12`, kept as xterm.js keeps them: apart, where a grid joins them into one cursor style.
+    pub cursor_style: Option<u8>,
+    pub cursor_blink: bool,
     /// Modes a grid may not keep (vt100 has none of these but origin, which it keeps privately).
     pub origin: bool,
     pub autowrap: bool,
@@ -634,6 +641,8 @@ impl Scanner {
             mouse: MouseMode::Off,
             mouse_encoding: MouseEncoding::Default,
             reverse_wraparound: false,
+            cursor_style: None,
+            cursor_blink: false,
             origin: false,
             autowrap: true,
             focus: false,
@@ -829,9 +838,10 @@ impl Scanner {
                 self.push(b);
             }
             b'c' => {
-                // RIS: a full reset.
-                let rows = self.rows;
+                // RIS: a full reset, but for the cursor-blink option, which xterm.js keeps.
+                let (rows, blink) = (self.rows, self.cursor_blink);
                 *self = Scanner::new(rows);
+                self.cursor_blink = blink;
                 return Some(Event::Reset);
             }
             b'H' => {
@@ -948,6 +958,15 @@ impl Scanner {
                 }
                 None
             }
+            (None, [b' '], b'q') => {
+                // DECSCUSR: 0 (or nothing) gives the style back to the client.
+                match p(0) {
+                    0 => self.cursor_style = None,
+                    n @ 1..=6 => self.cursor_style = Some(n as u8),
+                    _ => {}
+                }
+                None
+            }
             (None, [], b'h' | b'l') => {
                 let on = final_byte == b'h';
                 for i in 0..self.params.len().max(1) {
@@ -963,6 +982,7 @@ impl Scanner {
                 // DECSTR: a soft reset clears the scroll region and the shift.
                 self.origin = false;
                 self.reverse_wraparound = false;
+                self.cursor_style = None;
                 self.autowrap = true;
                 self.insert = false;
                 if self.alt.is_some() {
@@ -987,6 +1007,7 @@ impl Scanner {
                         1006 if on => self.mouse_encoding = MouseEncoding::Sgr,
                         1016 if on => self.mouse_encoding = MouseEncoding::SgrPixels,
                         45 => self.reverse_wraparound = on,
+                        12 => self.cursor_blink = on,
                         1006 | 1016 => self.mouse_encoding = MouseEncoding::Default,
                         6 => {
                             self.origin = on;
