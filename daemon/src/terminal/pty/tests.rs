@@ -142,11 +142,13 @@ async fn close_ends_what_an_exited_program_left_behind() {
 
 #[tokio::test]
 async fn the_exit_is_reported_once_what_ignored_the_hangup_is_killed() {
-    // The daemon waits for the exit before it exits: by then nothing the terminal started may be left.
+    // The daemon waits for the exit before it exits: by then nothing the terminal started may be left. The shell dies
+    // on the hangup at once; the job ignores it (its trap is set before it prints its pid), so only the SIGKILL after
+    // the grace period ends it, and the exit must wait for that.
     let terminal = Terminal::spawn(
         &PortablePtyBackend,
         Box::new(AlacrittyGrid::new(80, 24)),
-        spec("trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo \"job $! end\"; wait"),
+        spec("sh -c 'trap \"\" HUP; echo \"job $$ end\"; exec sleep 300' </dev/null 2>&1 & wait"),
     )
     .expect("spawn");
     let job = job_pid(&read_until(&terminal, " end").await);
