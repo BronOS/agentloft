@@ -20,12 +20,9 @@ const fixtures = readdirSync(fixturesDir)
  * Known gaps, ruled acceptable: these cuts may fail, and only on these lines of the diff. In xterm.js a line keeps
  * "continues the line above" when the program overwrites the last column of the line before it; alacritty keeps that
  * flag on that last cell, so the overwrite clears it. Nothing on screen shows it (reflow on a resize and copying do).
- * REP (`CSI n b`) repeats the character printed before it; a cut between the two makes the snapshot print that
- * character again last, which xterm.js then repeats, where the live terminal (a new write) repeats nothing.
  */
 const knownGaps: Record<string, { cuts: number[]; diff: RegExp }> = {
   'less.rec': { cuts: [3487], diff: /^alternate line \d+ wrapped: true != false$/ },
-  'edges.rec': { cuts: [1568], diff: /^normal cell 31,1 \(line "x+y/ },
 }
 
 function unexpected(r: Result): Result['failures'] {

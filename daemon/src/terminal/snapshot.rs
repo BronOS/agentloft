@@ -690,7 +690,7 @@ impl Scanner {
                     _ => None,
                 };
                 self.settings_query = false;
-                self.joins = false;
+                // `joins` holds until the sequence ends: REP (`CSI n b`) still repeats the character before it.
                 self.state = State::Escape;
                 self.tail.clear();
                 self.tail.push(b);
@@ -1034,6 +1034,7 @@ impl Scanner {
     /// A C0 control inside an escape or a control sequence runs at once, as in xterm.js; it is not part of the tail.
     fn executes(&mut self, b: u8) -> bool {
         if b < 0x20 {
+            self.joins = false;
             match b {
                 0x0e => self.shift_out = true,
                 0x0f => self.shift_out = false,
@@ -1050,9 +1051,11 @@ impl Scanner {
         }
     }
 
+    /// A sequence ended: xterm.js forgets the character before it.
     fn done(&mut self) {
         self.state = State::Ground;
         self.tail.clear();
+        self.joins = false;
     }
 }
 
