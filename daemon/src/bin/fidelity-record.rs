@@ -156,7 +156,7 @@ fn record(a: Args) -> Result<(), String> {
             if grid.screen_text().contains(text.as_str()) {
                 waiting = None;
             } else if since.elapsed() > EXPECT_DEADLINE {
-                let _ = kill();
+                let _ = kill.hangup(false).and_then(|()| kill.finish(false));
                 return Err(format!("timed out waiting for {text:?}; the screen:\n{}", grid.screen_text()));
             } else {
                 continue;
@@ -188,7 +188,7 @@ fn record(a: Args) -> Result<(), String> {
     }
     if !ended {
         eprintln!("fidelity-record: {:?} passed, killing the program", a.max);
-        let _ = kill();
+        let _ = kill.hangup(false).and_then(|()| kill.finish(false));
     }
     let status = wait().map_err(|e| e.to_string())?;
     let header = Header { cols: a.cols, rows: a.rows, argv: a.argv, note: a.note };

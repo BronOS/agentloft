@@ -59,15 +59,24 @@ pub trait PtyProcess: Send {
     /// The program's input. Taken once.
     fn writer(&mut self) -> Box<dyn Write + Send>;
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
-    /// What kills everything the program started (SIGHUP, then SIGKILL). Taken once; it holds no lock of the
-    /// process, so it works while the waiter blocks.
+    /// What kills everything the program started. Taken once; it holds no lock of the process, so it works while the
+    /// waiter blocks.
     fn killer(&mut self) -> Killer;
     /// What blocks until the program exits: its exit code, or `None` when a signal ended it. Taken once.
     fn waiter(&mut self) -> Waiter;
 }
 
-/// Kills a program's processes; callable from any thread, any number of times.
-pub type Killer = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
+/// Kills a program's processes; callable from any thread, any number of times. `leader_gone`: the program itself
+/// has exited and was reaped, so only what it left behind is signalled (and nothing, if its process id is in use
+/// again).
+pub trait Kill: Send + Sync {
+    /// SIGHUP to every process the program started. Quick.
+    fn hangup(&self, leader_gone: bool) -> io::Result<()>;
+    /// SIGKILL to what is left after a grace period; blocks for that period at most.
+    fn finish(&self, leader_gone: bool) -> io::Result<()>;
+}
+
+pub type Killer = Arc<dyn Kill>;
 /// Waits for a program's exit.
 pub type Waiter = Box<dyn FnOnce() -> io::Result<Option<i32>> + Send>;
 
@@ -162,6 +171,8 @@ pub struct Terminal {
     /// For resizes only: the kill and the wait are apart from it, so neither blocks the other.
     process: Mutex<Box<dyn PtyProcess>>,
     kill: Killer,
+    /// The second half of a close's kill, while it runs: the exit is reported after it.
+    finishing: Mutex<Option<thread::JoinHandle<()>>>,
     /// The grid has failed once: said once, not on every failure.
     grid_failed: AtomicBool,
     input: Arc<InputQueue>,
@@ -184,6 +195,7 @@ impl Terminal {
             state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false }),
             process: Mutex::new(process),
             kill,
+            finishing: Mutex::new(None),
             grid_failed: AtomicBool::new(false),
             input: Arc::new(InputQueue::default()),
             exit: watch::channel(None).0,
@@ -258,24 +270,27 @@ impl Terminal {
         self.exit.subscribe()
     }
 
-    /// Ends every subscription, drops queued input and kills the program's process group (SIGHUP, then SIGKILL) on a
-    /// thread of its own, so the caller does not wait for the grace period. `on_exit` reports when the program is gone.
+    /// Ends every subscription, drops queued input and kills everything the program started: SIGHUP now, SIGKILL to
+    /// what is left after a grace period, on a thread of its own so the caller does not wait. `on_exit` reports when
+    /// the program is gone and, if it was still running, once that kill has finished.
     pub fn close(&self) {
         self.input.close();
         self.end();
-        // Even when the output has ended: a program can close the pty and run on. Once it is reaped, its process
-        // group id may belong to someone else, so then nothing is signalled.
-        if self.exit.borrow().is_some() {
-            return;
+        // Even when the output has ended (a program can close the pty and run on), and even after the program exited:
+        // what it started may still run.
+        let leader_gone = self.exit.borrow().is_some();
+        if let Err(e) = self.kill.hangup(leader_gone) {
+            eprintln!("terminal: hangup failed: {e}");
         }
         let kill = self.kill.clone();
         let spawned = thread::Builder::new().name("pty-kill".into()).spawn(move || {
-            if let Err(e) = kill() {
+            if let Err(e) = kill.finish(leader_gone) {
                 eprintln!("terminal: kill failed: {e}");
             }
         });
-        if let Err(e) = spawned {
-            eprintln!("terminal: no thread to kill the process group: {e}");
+        match spawned {
+            Ok(finishing) => *lock(&self.finishing) = Some(finishing),
+            Err(e) => eprintln!("terminal: no thread to finish the kill: {e}"),
         }
     }
 
@@ -321,6 +336,12 @@ impl Terminal {
             eprintln!("terminal: wait failed: {e}");
             None
         });
+        // A close in progress finishes its kill first, so whoever waits for the exit (the daemon, before it exits)
+        // also waits for what ignored the hangup.
+        let finishing = lock(&self.finishing).take();
+        if let Some(finishing) = finishing {
+            let _ = finishing.join();
+        }
         self.exit.send_replace(Some(code));
     }
 

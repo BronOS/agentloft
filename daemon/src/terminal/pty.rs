@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use super::{Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
+use super::{Kill, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
 
 /// How long a process group gets after SIGHUP before SIGKILL.
 const HANGUP_GRACE: Duration = Duration::from_millis(500);
@@ -77,8 +77,7 @@ impl PtyProcess for NativeProcess {
     }
 
     fn killer(&mut self) -> Killer {
-        let session = self.session;
-        Arc::new(move || kill_session(session))
+        Arc::new(SessionKill(self.session))
     }
 
     fn waiter(&mut self) -> Waiter {
@@ -91,23 +90,46 @@ impl PtyProcess for NativeProcess {
     }
 }
 
-/// SIGHUP to every process of the session, then SIGKILL to what is left after a grace period.
-fn kill_session(session: i32) -> io::Result<()> {
-    signal_session(session, libc::SIGHUP);
-    let deadline = Instant::now() + HANGUP_GRACE;
-    while !members(session).is_empty() {
-        if Instant::now() >= deadline {
-            signal_session(session, libc::SIGKILL);
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(10));
+/// Kills a program's session: every process whose session id is the program's pid.
+struct SessionKill(i32);
+
+impl SessionKill {
+    /// Whether the session may be signalled: once the program is reaped, a process with its pid is someone else's,
+    /// and its session too. (While any process of the old session lives, the pid is not given out again.)
+    fn ours(&self, leader_gone: bool) -> bool {
+        // SAFETY: signal 0 checks for existence and sends nothing; EPERM means it exists but is not ours to signal.
+        let exists =
+            unsafe { libc::kill(self.0, 0) } == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        !(leader_gone && exists)
     }
-    Ok(())
+}
+
+impl Kill for SessionKill {
+    fn hangup(&self, leader_gone: bool) -> io::Result<()> {
+        if self.ours(leader_gone) {
+            signal_session(self.0, libc::SIGHUP);
+        }
+        Ok(())
+    }
+
+    fn finish(&self, leader_gone: bool) -> io::Result<()> {
+        let deadline = Instant::now() + HANGUP_GRACE;
+        while self.ours(leader_gone) && !members(self.0).is_empty() {
+            if Instant::now() >= deadline {
+                signal_session(self.0, libc::SIGKILL);
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
 }
 
 fn signal_session(session: i32, signal: i32) {
+    // The program's own group first, as a floor should listing the processes find nothing.
+    // SAFETY: killpg and kill only send a signal; a group or process gone meanwhile answers ESRCH.
+    unsafe { libc::killpg(session, signal) };
     for pid in members(session) {
-        // SAFETY: kill only sends a signal. A process that is gone meanwhile answers ESRCH, which is what we want.
         unsafe { libc::kill(pid, signal) };
     }
 }

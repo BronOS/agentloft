@@ -112,6 +112,49 @@ async fn close_ends_jobs_in_groups_of_their_own_and_nohup_jobs() {
     }
 }
 
+/// The pid a script printed as `job <pid> end`.
+fn job_pid(seen: &str) -> i32 {
+    seen.split("job ").nth(1).and_then(|rest| rest.split_whitespace().next()?.parse().ok()).expect("the job's pid")
+}
+
+#[tokio::test]
+async fn close_ends_what_an_exited_program_left_behind() {
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("(trap '' HUP; exec sleep 300) </dev/null >/dev/null 2>&1 & echo \"job $! end\""),
+    )
+    .expect("spawn");
+    let job = job_pid(&read_until(&terminal, " end").await);
+    let _cleanup = KillOnDrop(vec![job]);
+    let mut exit = terminal.on_exit();
+    tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("the shell exits").expect("open");
+    assert!(process_alive(job), "the job outlives the shell");
+    terminal.close();
+    let deadline = Instant::now() + WAIT;
+    while process_alive(job) {
+        assert!(Instant::now() < deadline, "the job is gone after close");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[tokio::test]
+async fn the_exit_is_reported_once_what_ignored_the_hangup_is_killed() {
+    // The daemon waits for the exit before it exits: by then nothing the terminal started may be left.
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("(trap '' HUP; exec sleep 300) </dev/null >/dev/null 2>&1 & echo \"job $! end\"; wait"),
+    )
+    .expect("spawn");
+    let job = job_pid(&read_until(&terminal, " end").await);
+    let _cleanup = KillOnDrop(vec![job]);
+    terminal.close();
+    let mut exit = terminal.on_exit();
+    tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("the shell exits").expect("open");
+    assert!(!process_alive(job), "the job is gone when the exit is reported");
+}
+
 /// Kills what a failed test left running.
 struct KillOnDrop(Vec<i32>);
 
