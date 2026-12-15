@@ -5,6 +5,11 @@
 //! owner subscribes again for a fresh snapshot. Nothing here pauses the pty.
 
 pub mod fake;
+pub mod fixture;
+pub mod grid;
+pub mod pty;
+pub mod queries;
+pub mod snapshot;
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};

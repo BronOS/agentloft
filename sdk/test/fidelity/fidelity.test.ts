@@ -1,0 +1,34 @@
+// Spike 1's pass or fail: the daemon grid's snapshots, redrawn by xterm.js, match the live stream on every committed
+// fixture, at every chunk boundary and 200 seeded random offsets (inside escapes and UTF-8 characters included).
+// FIDELITY_GRIDS (comma-separated) picks the grids to run, alacritty by default; FIDELITY_REPORT=1 prints the numbers.
+// Fixtures named `resize-*` are reported, not gating (no grid reflows on a resize as xterm.js does).
+
+import { before, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { buildTools, fixturesDir, runFixture, type Result } from './harness.ts'
+
+const grids = (process.env['FIDELITY_GRIDS'] ?? 'alacritty').split(',')
+const fixtures = readdirSync(fixturesDir)
+  .filter((f) => f.endsWith('.rec'))
+  .sort()
+
+function summary(r: Result): string {
+  const lines = r.failures.slice(0, 5).map((f) => `  cut ${f.cut} ${f.phase}:\n    ${f.diffs.join('\n    ')}`)
+  return `${r.fixture} on ${r.grid}: ${r.passed}/${r.cuts} cut points passed\n${lines.join('\n')}`
+}
+
+describe('terminal fidelity', () => {
+  before(buildTools)
+  for (const grid of grids) {
+    for (const name of fixtures) {
+      it(`${name} on ${grid}`, async () => {
+        const result = await runFixture(join(fixturesDir, name), grid)
+        if (process.env['FIDELITY_REPORT']) console.log(summary(result))
+        if (!name.startsWith('resize-')) assert.equal(result.failures.length, 0, summary(result))
+      })
+    }
+  }
+})
