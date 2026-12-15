@@ -228,6 +228,8 @@ pub struct Model {
     /// The last thing the stream did was print a character, so a zero-width one next joins it. xterm.js forgets that
     /// at any control or sequence, so the snapshot prints that character again last.
     pub joins: bool,
+    /// The tab stops (columns, 0-based) when they are not the default of every 8 columns.
+    pub tabs: Option<Vec<u16>>,
 }
 
 /// The bytes that redraw `model` in a fresh xterm.js of `model.cols` x `model.rows`.
@@ -253,6 +255,12 @@ pub fn encode(model: &Model) -> Vec<u8> {
             alt
         }
     };
+    if let Some(stops) = &model.tabs {
+        e.out.extend_from_slice(b"\x1b[3g");
+        for stop in stops {
+            write!(e.out, "\x1b[{}G\x1bH", stop + 1).expect("writing to a Vec");
+        }
+    }
     if active.saved != Cursor::default() {
         e.save_cursor(&active.saved);
     }
@@ -513,6 +521,21 @@ pub enum Query {
 pub enum Event {
     /// The byte that switches to the alternate screen is next: the grid keeps the normal screen as it is now.
     AltEnter(AltVariant),
+    /// The alternate screen was left by `?47l`, `?1047l` or `?1049l` (the mode given): the grid switches back as
+    /// xterm.js does, and gives the normal screen its own scroll region again.
+    AltLeave(u16),
+    /// DECSC (`ESC 7`, `CSI s`) and DECRC (`ESC 8`, `CSI u`): xterm.js keeps the saved row in the buffer, so a
+    /// restore after the screen scrolled comes back that many rows higher; alacritty keeps it on the screen.
+    SaveCursor,
+    RestoreCursor,
+    /// HTS (`ESC H`) and TBC (`CSI g`, `CSI 3 g`; `all` for the latter): the grid keeps the tab stops, which no
+    /// crate exposes.
+    TabSet,
+    TabClear {
+        all: bool,
+    },
+    /// RIS (`ESC c`).
+    Reset,
     Query(Query),
     /// DECOM was reset: xterm.js homes the cursor (alacritty does not).
     OriginReset,
@@ -799,9 +822,18 @@ impl Scanner {
                 // RIS: a full reset.
                 let rows = self.rows;
                 *self = Scanner::new(rows);
+                return Some(Event::Reset);
+            }
+            b'H' => {
+                self.done();
+                return Some(Event::TabSet);
             }
             b'\\' => {
                 self.done();
+            }
+            b'7' | b'8' => {
+                self.done();
+                return Some(if b == b'7' { Event::SaveCursor } else { Event::RestoreCursor });
             }
             0x30..=0x7e => self.done(),
             _ => {}
@@ -879,6 +911,9 @@ impl Scanner {
         match (self.private, self.intermediates.as_slice(), final_byte) {
             (None, [], b'c') if p(0) == 0 => Some(Event::Query(Query::PrimaryAttributes)),
             (Some(b'>'), [], b'c') if p(0) == 0 => Some(Event::Query(Query::SecondaryAttributes)),
+            (None, [], b's') => Some(Event::SaveCursor),
+            (None, [], b'g') if p(0) == 0 || p(0) == 3 => Some(Event::TabClear { all: p(0) == 3 }),
+            (None, [], b'u') => Some(Event::RestoreCursor),
             (None, [], b'n') if p(0) == 5 => Some(Event::Query(Query::Status)),
             (None, [], b'n') if p(0) == 6 => Some(Event::Query(Query::CursorPosition)),
             (Some(b'?'), [], b'n') if p(0) == 6 => Some(Event::Query(Query::ExtendedCursorPosition)),
@@ -960,6 +995,7 @@ impl Scanner {
                             } else if !on && self.alt.is_some() {
                                 self.alt = None;
                                 self.alt_region = None;
+                                event = Some(Event::AltLeave(mode));
                             }
                         }
                         _ => {}

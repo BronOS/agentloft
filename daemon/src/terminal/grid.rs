@@ -40,6 +40,12 @@ pub struct AlacrittyGrid {
     /// The start of a character the last feed cut, held back: vte 0.15 skips the byte after a character split
     /// across two `advance` calls.
     pending: Vec<u8>,
+    /// The normal screen's scrollback length when its cursor was saved (see [`Event::SaveCursor`]).
+    saved_history: usize,
+    /// The normal screen's saved cursor while `?47` or `?1047` shows the alternate one.
+    kept_saved: Option<alacritty_terminal::grid::Cursor<AlCell>>,
+    /// The tab stops, once a program changed them (alacritty keeps them private).
+    tabs: Option<Vec<bool>>,
 }
 
 impl AlacrittyGrid {
@@ -51,17 +57,42 @@ impl AlacrittyGrid {
             scanner: Scanner::new(rows),
             normal: None,
             pending: Vec::new(),
+            saved_history: 0,
+            kept_saved: None,
+            tabs: None,
         }
     }
 
     fn apply(&mut self, bytes: &[u8]) {
         self.pending.extend_from_slice(bytes);
         let whole = self.pending.len() - incomplete_utf8_tail(&self.pending);
-        self.parser.advance(&mut self.term, &self.pending[..whole]);
+        // xterm.js drops bytes that are not UTF-8; vte would print U+FFFD for them, and shift the line.
+        for chunk in self.pending[..whole].utf8_chunks() {
+            self.parser.advance(&mut self.term, chunk.valid().as_bytes());
+        }
         self.pending.drain(..whole);
         // alacritty holds the output of a synchronized update back (for its renderer): nothing renders here, and a
         // snapshot must see every byte, so the hold is released at once.
         self.parser.stop_sync(&mut self.term);
+    }
+
+    /// Where the saved cursor's row (`line`) is now, as xterm.js has it: lines that scrolled into the scrollback since
+    /// the save took it up with them (to the top at most). The alternate screen has no scrollback.
+    fn saved_row(&self, line: i32) -> i32 {
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return line;
+        }
+        let scrolled = self.term.history_size().saturating_sub(self.saved_history);
+        (line - scrolled as i32).max(0)
+    }
+
+    /// Sets alacritty's one scroll region to the active screen's (xterm.js keeps one per screen), keeping the cursor.
+    fn set_region(&mut self, region: Option<(u16, u16)>) {
+        let rows = self.term.screen_lines();
+        let (top, bottom) = region.map_or((1, rows), |(t, b)| (usize::from(t) + 1, usize::from(b) + 1));
+        let cursor = self.term.grid().cursor.clone();
+        ansi::Handler::set_scrolling_region(&mut self.term, top, Some(bottom));
+        self.term.grid_mut().cursor = cursor;
     }
 
     fn modes(&self) -> Modes {
@@ -106,7 +137,9 @@ impl AlacrittyGrid {
                 Line { cells, wrapped }
             })
             .collect();
-        Screen { lines, cursor: cursor(&g.cursor), saved: cursor(&g.saved_cursor), region }
+        let mut saved = cursor(&g.saved_cursor);
+        saved.row = self.saved_row(i32::from(saved.row)) as u16;
+        Screen { lines, cursor: cursor(&g.cursor), saved, region }
     }
 
     /// Everything a snapshot redraws.
@@ -130,6 +163,7 @@ impl AlacrittyGrid {
             shift_out: self.scanner.shift_out,
             tail: self.scanner.tail().to_vec(),
             joins: self.scanner.joins,
+            tabs: custom_tabs(self.tabs.as_ref()),
         }
     }
 
@@ -234,11 +268,59 @@ impl Grid for AlacrittyGrid {
             let end = pos + n;
             match event {
                 None => self.apply(&bytes[pos..end]),
-                Some(Event::AltEnter(_)) => {
+                Some(Event::AltEnter(variant)) => {
                     // Keep the normal screen as it is just before the byte that switches away from it.
                     self.apply(&bytes[pos..end - 1]);
                     self.normal = Some(self.screen(None));
+                    let kept = self.term.grid().saved_cursor.clone();
+                    let history = self.term.history_size();
                     self.apply(&bytes[end - 1..end]);
+                    if variant == AltVariant::SaveCursor {
+                        self.saved_history = history;
+                    } else if !self.term.mode().contains(TermMode::ALT_SCREEN) {
+                        // alacritty knows `?1049` only; xterm.js switches the same way for `?47` and `?1047`, and
+                        // keeps the normal screen's saved cursor, which alacritty's switch overwrites.
+                        self.term.swap_alt();
+                        self.kept_saved = Some(kept);
+                    }
+                    self.set_region(self.scanner.region());
+                }
+                Some(Event::AltLeave(mode)) => {
+                    self.apply(&bytes[pos..end]);
+                    if mode != 1049 && self.term.mode().contains(TermMode::ALT_SCREEN) {
+                        // xterm.js leaves the cursor where it was on the alternate screen.
+                        let point = self.term.grid().cursor.point;
+                        self.term.swap_alt();
+                        self.term.grid_mut().cursor.point = point;
+                    }
+                    if let Some(kept) = self.kept_saved.take() {
+                        self.term.grid_mut().saved_cursor = kept;
+                    }
+                    self.set_region(self.scanner.region());
+                }
+                Some(Event::TabSet | Event::TabClear { .. }) => {
+                    self.apply(&bytes[pos..end]);
+                    let cols = self.term.columns();
+                    let col = self.term.grid().cursor.point.column.0;
+                    let tabs = self.tabs.get_or_insert_with(|| default_tabs(0, cols));
+                    match event {
+                        Some(Event::TabClear { all: true }) => tabs.iter_mut().for_each(|t| *t = false),
+                        Some(Event::TabClear { all: false }) => tabs[col] = false,
+                        _ => tabs[col] = true,
+                    }
+                }
+                Some(Event::Reset) => {
+                    self.apply(&bytes[pos..end]);
+                    (self.tabs, self.saved_history, self.kept_saved) = (None, 0, None);
+                }
+                Some(Event::SaveCursor) => {
+                    self.apply(&bytes[pos..end]);
+                    self.saved_history = self.term.history_size();
+                }
+                Some(Event::RestoreCursor) => {
+                    self.apply(&bytes[pos..end]);
+                    let row = self.saved_row(self.term.grid().cursor.point.line.0);
+                    self.term.grid_mut().cursor.point.line = AlLine(row);
                 }
                 Some(Event::Query(query)) => {
                     self.apply(&bytes[pos..end]);
@@ -272,6 +354,12 @@ impl Grid for AlacrittyGrid {
     fn resize(&mut self, cols: u16, rows: u16) {
         let cols = cols.max(MIN_COLS);
         self.term.resize(size(cols, rows));
+        if let Some(tabs) = &mut self.tabs {
+            // As alacritty and xterm.js do: the stops kept, new columns get the default ones.
+            let defaults = default_tabs(tabs.len(), usize::from(cols));
+            tabs.truncate(usize::from(cols));
+            tabs.extend(defaults);
+        }
         self.scanner.resize(rows);
         if let Some(normal) = &mut self.normal {
             // alacritty reflows the hidden normal screen; the kept copy is only cut to the new size.
@@ -288,6 +376,18 @@ impl Grid for AlacrittyGrid {
         let (cols, rows) = self.size();
         *self = AlacrittyGrid::new(cols, rows);
     }
+}
+
+/// The default tab stops of columns `from..to`: every 8 columns from the first.
+fn default_tabs(from: usize, to: usize) -> Vec<bool> {
+    (from..to).map(|c| c % 8 == 0).collect()
+}
+
+/// The stops of `tabs`, unless they are the default ones.
+fn custom_tabs(tabs: Option<&Vec<bool>>) -> Option<Vec<u16>> {
+    let tabs = tabs?;
+    (*tabs != default_tabs(0, tabs.len()))
+        .then(|| tabs.iter().enumerate().filter(|(_, on)| **on).map(|(c, _)| c as u16).collect())
 }
 
 fn size(cols: u16, rows: u16) -> TermSize {
@@ -483,6 +583,7 @@ impl Vt100Grid {
             shift_out: self.scanner.shift_out,
             tail: self.scanner.tail().to_vec(),
             joins: self.scanner.joins,
+            tabs: None,
         }
     }
 

@@ -136,9 +136,11 @@ function internals(t: Terminal): Internals {
     insertMode: pinned(core, 'coreService.modes.insertMode'),
     synchronizedOutput: pinned(core, 'coreService.decPrivateModes.synchronizedOutput'),
     charset: [pinned(core, '_charsetService.glevel'), JSON.stringify(pinned(core, '_charsetService.charset', true) ?? null)],
+    // The saved row as DECRC uses it: xterm.js keeps it in buffer lines (so it moves up as lines scroll into the
+    // scrollback) and restores at the top at least. A row that scrolled off the top restores at the top either way.
     savedCursor: [
       pinned(buffer, 'savedX'),
-      pinned(buffer, 'savedY'),
+      Math.max((pinned(buffer, 'savedY') as number) - (pinned(buffer, 'ybase') as number), 0),
       attrs(pinned(buffer, 'savedCurAttrData')),
       JSON.stringify(pinned(buffer, 'savedCharset', true) ?? null),
     ],
