@@ -67,6 +67,21 @@ describe('query answers', () => {
     assert.deepEqual(seen, ['11;#102030'])
     t.dispose()
   })
+  it('palette queries reach no handler of a muted xterm.js, and palette settings still do', { timeout: 30_000 }, async () => {
+    // The browser's xterm.js answers `OSC 4 ; n ; ?` (the headless one does not): a page would type the reply.
+    const t = new headless.Terminal({ cols: 20, rows: 5, allowProposedApi: true })
+    const seen: string[] = []
+    t.parser.registerOscHandler(4, (data) => (seen.push(data), true))
+    muteQueries(t)
+    await write(t, '\x1b]4;1;?\x07\x1b]4;1;?;2;?\x1b\\\x1b]4;1;#102030;2;?\x07')
+    assert.deepEqual(seen, [])
+    await write(t, '\x1b]4;1;#102030;2;rgb:10/20/30\x07')
+    assert.deepEqual(seen, ['1;#102030;2;rgb:10/20/30'])
+    t.dispose()
+  })
+  it('palette queries are not answered by the daemon', { timeout: 30_000 }, () => {
+    assert.equal(daemonReplies('\x1b]4;1;?\x07\x1b]4;1;?;2;?\x1b\\'), '')
+  })
   it('colour queries are answered with the default theme, though xterm.js 6 answers none', { timeout: 30_000 }, () => {
     assert.equal(daemonReplies('\x1b]11;?\x07\x1b]10;?\x1b\\'), '\x1b]11;rgb:0000/0000/0000\x07\x1b]10;rgb:ffff/ffff/ffff\x1b\\')
   })
