@@ -1,15 +1,22 @@
 // A typed client of the daemon's protocol (foundations §6). `call` is typed by the method name alone: the
 // params and result types come from the generated `Methods` map, so a client cannot send a method the
-// protocol lacks or params of the wrong shape without a type error.
+// protocol lacks or params of the wrong shape without a type error. Events are typed by topic from `Events`;
+// terminal bytes arrive as binary frames (`frames.ts`), handed to `onFrame` handlers synchronously, in order.
+//
+// Browser-safe: no node: imports, no Buffer.
 
+import { decodeFrame, type Frame } from './frames.ts'
 import {
   PROTOCOL_VERSION,
   type ClientMessage,
   type ErrorCode,
+  type Events,
   type Methods,
   type PrincipalKind,
   type ServerMessage,
 } from './protocol.gen.ts'
+
+export type { Frame, OutputFrame, SnapshotFrame } from './frames.ts'
 
 /** A request the daemon answered with an error, or a connection it refused. */
 export class ProtocolError extends Error {
@@ -20,28 +27,46 @@ export class ProtocolError extends Error {
   }
 }
 
+/** How a connection ended: the WebSocket close code and reason (1008 `outbox full` when this client fell too far
+ * behind on responses). */
+export type Closed = { code: number; reason: string }
+
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
+type EventHandler = (data: never, seq: number) => void
 
 export class Client {
   readonly principal: PrincipalKind
+  /** This connection's id: a terminal's size owner is named by it. */
+  readonly connection: number
+  /** Resolves once the connection is closed, by either side. */
+  readonly closed: Promise<Closed>
   readonly #ws: WebSocket
   readonly #pending = new Map<number, Pending>()
+  readonly #frameHandlers = new Set<(frame: Frame) => void>()
+  readonly #eventHandlers = new Map<string, Set<EventHandler>>()
   #nextId = 1
 
-  private constructor(ws: WebSocket, principal: PrincipalKind) {
+  private constructor(ws: WebSocket, principal: PrincipalKind, connection: number) {
     this.#ws = ws
     this.principal = principal
+    this.connection = connection
     ws.addEventListener('message', (event) => {
-      // Binary frames carry terminal bytes; this client does not watch terminals yet.
-      if (typeof event.data === 'string') this.#onFrame(event.data)
+      if (typeof event.data === 'string') this.#onText(event.data)
+      else this.#onBinary(event.data as ArrayBuffer)
     })
-    ws.addEventListener('close', () => this.#failAll(new ProtocolError('failed', 'connection closed')))
+    this.closed = new Promise((resolve) => {
+      ws.addEventListener('close', (event) => {
+        this.#failAll(new ProtocolError('failed', 'connection closed'))
+        resolve({ code: event.code, reason: event.reason })
+      })
+    })
   }
 
   /** Opens a connection and says hello. Rejects with the daemon's error when it refuses the token. */
   static connect(url: string, token: string, timeoutMs = 10_000): Promise<Client> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url)
+      ws.binaryType = 'arraybuffer'
       const timer = setTimeout(() => {
         ws.close()
         reject(new ProtocolError('failed', `no welcome within ${timeoutMs} ms`))
@@ -52,8 +77,12 @@ export class Client {
         fn()
       }
       const onFirst = (event: MessageEvent) => {
-        const msg = JSON.parse(String(event.data)) as ServerMessage
-        if (msg.type === 'welcome') done(() => resolve(new Client(ws, msg.principal)))
+        if (typeof event.data !== 'string') {
+          done(() => reject(new ProtocolError('badMessage', 'expected welcome, got a binary frame')))
+          return
+        }
+        const msg = JSON.parse(event.data) as ServerMessage
+        if (msg.type === 'welcome') done(() => resolve(new Client(ws, msg.principal, msg.connection)))
         else if (msg.type === 'error') done(() => reject(new ProtocolError(msg.error.code, msg.error.message)))
         else done(() => reject(new ProtocolError('badMessage', `expected welcome, got ${msg.type}`)))
       }
@@ -76,13 +105,47 @@ export class Client {
     })
   }
 
+  /** Calls `handler` with every binary frame, synchronously and in order. Returns a function that stops it. */
+  onFrame(handler: (frame: Frame) => void): () => void {
+    this.#frameHandlers.add(handler)
+    return () => this.#frameHandlers.delete(handler)
+  }
+
+  /** Calls `handler` with every event of `topic` this connection may see. Returns a function that stops it. */
+  on<T extends keyof Events>(topic: T, handler: (data: Events[T], seq: number) => void): () => void {
+    let handlers = this.#eventHandlers.get(topic)
+    if (!handlers) {
+      handlers = new Set()
+      this.#eventHandlers.set(topic, handlers)
+    }
+    const h = handler as EventHandler
+    handlers.add(h)
+    return () => handlers.delete(h)
+  }
+
   close(): void {
     this.#ws.close()
   }
 
-  #onFrame(data: string): void {
+  #onBinary(data: ArrayBuffer): void {
+    let frame: Frame
+    try {
+      frame = decodeFrame(data)
+    } catch {
+      // Not a frame this client understands: the stream can no longer be trusted, so stop.
+      this.#ws.close(1002, 'bad frame')
+      return
+    }
+    for (const handler of this.#frameHandlers) handler(frame)
+  }
+
+  #onText(data: string): void {
     const msg = JSON.parse(data) as ServerMessage
-    if (msg.type === 'welcome' || msg.type === 'event') return
+    if (msg.type === 'welcome') return
+    if (msg.type === 'event') {
+      for (const handler of this.#eventHandlers.get(msg.topic) ?? []) handler(msg.data as never, msg.seq)
+      return
+    }
     if (msg.id === null) return // an error about a frame we never sent unreadably; nothing waits on it
     const pending = this.#pending.get(msg.id)
     if (!pending) return
