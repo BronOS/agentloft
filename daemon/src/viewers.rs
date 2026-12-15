@@ -782,28 +782,44 @@ mod socket_tests {
 
         let (mut tx, mut rx) = fast.split();
         let total: usize = 8 << 20;
-        let reader = tokio::spawn(async move {
-            let (mut bytes, mut snapshots) = (0usize, 0usize);
-            while bytes < total {
-                let msg = tokio::time::timeout(Duration::from_secs(20), rx.next()).await.expect("output keeps coming");
-                match got(msg.unwrap().unwrap()) {
-                    Got::Output { bytes: b, .. } => bytes += b.len(),
-                    Got::Snapshot { .. } => snapshots += 1,
-                    _ => {}
+        // The sender waits until the reading viewer has every byte sent so far, so at most one input (32 KiB) is in
+        // flight: within the 64 KiB cap, so the reading viewer can never fall behind, however loaded the machine.
+        // (Paced by time instead, a loaded machine let the reading viewer's queue pass the cap; it was resynced, the
+        // snapshot replaced bytes it then never counted, and it waited for them until the timeout.)
+        const WINDOW: usize = 0;
+        let received = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reader = tokio::spawn({
+            let received = received.clone();
+            async move {
+                let (mut bytes, mut snapshots) = (0usize, 0usize);
+                while bytes < total {
+                    let msg = tokio::time::timeout(Duration::from_secs(20), rx.next())
+                        .await
+                        .unwrap_or_else(|_| panic!("output stopped at {bytes} of {total} bytes"));
+                    match got(msg.unwrap().unwrap()) {
+                        Got::Output { bytes: b, .. } => bytes += b.len(),
+                        Got::Snapshot { .. } => snapshots += 1,
+                        Got::Text(v) => assert!(v.get("error").is_none(), "an input was refused: {v}"),
+                        _ => {}
+                    }
+                    received.store(bytes, std::sync::atomic::Ordering::SeqCst);
                 }
+                (bytes, snapshots)
             }
-            (bytes, snapshots)
         });
         let chunk = "z".repeat(32 * 1024);
         let mut id = 10;
         let mut sent = 0;
         while sent < total {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            while sent - received.load(std::sync::atomic::Ordering::SeqCst) > WINDOW {
+                assert!(tokio::time::Instant::now() < deadline, "the echo stopped");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
             id += 1;
             let req = json!({"type": "request", "id": id, "method": "terminal.input", "params": {"terminal": t, "data": chunk}});
             tx.send(Message::text(req.to_string())).await.unwrap();
             sent += chunk.len();
-            // Answers come back on the reader's side; pace the input so the 1 MiB input queue never fills.
-            tokio::time::sleep(Duration::from_micros(200)).await;
         }
         let (bytes, snapshots) = tokio::time::timeout(Duration::from_secs(60), reader).await.unwrap().unwrap();
         assert_eq!(bytes, total, "the reading viewer got every byte");
