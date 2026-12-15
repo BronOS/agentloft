@@ -108,7 +108,10 @@ export class Client {
     })
   }
 
-  /** Calls `handler` with every binary frame, synchronously and in order. Returns a function that stops it. */
+  /** Calls `handler` with every binary frame, synchronously and in order. Returns a function that stops it.
+   *
+   * Install it before `terminal.attach`: the snapshot frame follows the attach response at once, and a frame that
+   * arrives with no handler is gone. */
   onFrame(handler: (frame: Frame) => void): () => void {
     this.#frameHandlers.add(handler)
     return () => this.#frameHandlers.delete(handler)

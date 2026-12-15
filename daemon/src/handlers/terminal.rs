@@ -237,6 +237,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn viewport_and_fit_on_a_closing_terminal_answer_failed() {
+        let (state, _, r) = setup(echo());
+        let a = Conn::new(&state, Principal::Owner, 1);
+        a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        // Closing, not yet removed.
+        assert!(state.terminal(agentloft_protocol::TerminalId(1)).unwrap().close());
+        failed(
+            a.call(&r, &state, "terminal.viewport", json!({"terminal": 1, "cols": 90, "rows": 20})).unwrap_err(),
+            "terminal closed",
+        );
+        failed(a.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap_err(), "terminal closed");
+        failed(
+            a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err(),
+            "terminal closed",
+        );
+    }
+
+    /// An owner change sent to the viewers skips one whose snapshot is not queued yet; that one is told after its
+    /// snapshot instead.
+    #[tokio::test]
+    async fn a_viewer_not_started_gets_the_owner_after_its_snapshot() {
+        let (state, _, r) = setup(echo());
+        let mut b = Conn::new(&state, Principal::Owner, 2);
+        b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        assert!(matches!(b.next().await, Got::Snapshot { .. }));
+        // `a` attaches, but its after-response work (the snapshot) has not run yet.
+        let mut a = Conn::new(&state, Principal::Owner, 1);
+        let live = state.terminal(agentloft_protocol::TerminalId(1)).unwrap();
+        assert_eq!(live.attach(&a.caller, (100, 30)).unwrap().owner, None);
+        // `b` takes the size: the same size, so only the owner changes.
+        b.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap();
+        let to_b = b.next().await;
+        assert_eq!(size_event(&to_b), Some(json!({"terminal": 1, "cols": 100, "rows": 30, "owner": 2})));
+        assert!(a.within(50).await.is_none(), "nothing before its snapshot");
+        a.caller.run_after_response();
+        assert!(matches!(a.next().await, Got::Snapshot { .. }));
+        assert_eq!(size_event(&a.next().await), Some(json!({"terminal": 1, "cols": 100, "rows": 30, "owner": 2})));
+    }
+
+    #[tokio::test]
     async fn input_to_an_exited_terminal_answers_failed() {
         let (state, _, r) =
             setup(FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
