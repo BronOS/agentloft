@@ -1,0 +1,15 @@
+# less: page down twice, search, scroll up, help, quit.
+expect foundations
+send \x20
+sleep 200
+send \x20
+sleep 200
+send /plugin\r
+sleep 200
+send b
+sleep 200
+send h
+sleep 300
+send q
+sleep 200
+send q

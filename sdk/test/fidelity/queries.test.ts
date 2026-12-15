@@ -1,0 +1,73 @@
+// The daemon answers the program's queries as xterm.js 6 does, and a muted xterm.js answers none of them.
+
+import { before, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+
+import headless from '@xterm/headless'
+
+import { muteQueries } from '../../src/mute-queries.ts'
+import { buildTools, root, write } from './harness.ts'
+
+const tool = join(root, 'target', 'debug', 'fidelity-snapshot')
+
+/** Each query, in states that change its answer. */
+const cases: Record<string, string> = {
+  'DA1': '\x1b[c\x1b[0c',
+  'DA2': '\x1b[>c\x1b[>0c',
+  'DSR 5': '\x1b[5n',
+  'DSR 6': 'abc\x1b[3;7H\x1b[6n',
+  'DSR 6, wrap pending': 'x'.repeat(20) + '\x1b[6n',
+  'DSR 6, origin mode': '\x1b[2;4r\x1b[?6h\x1b[2;2H\x1b[6n',
+  'DECXCPR': '\x1b[2;3H\x1b[?6n',
+  'DECRQM, modes reset': [1, 6, 7, 9, 12, 25, 45, 47, 66, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1047, 1049, 2004, 2026, 2027]
+    .map((m) => `\x1b[?${m}$p`)
+    .join(''),
+  'DECRQM, modes set': '\x1b[?1h\x1b=\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2026h\x1b[?7l\x1b[?25l\x1b[4h' +
+    [1, 7, 25, 66, 1000, 1002, 1004, 1006, 2004, 2026].map((m) => `\x1b[?${m}$p`).join('') + '\x1b[4$p\x1b[20$p',
+  'DECRQM, alternate screen': '\x1b[?1049h\x1b[?47$p\x1b[?1047$p\x1b[?1049$p',
+  'DECRQSS': '\x1b[2;4r\x1bP$qr\x1b\\\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP$q"q\x1b\\\x1bP$q"p\x1b\\\x1bP$qzz\x1b\\',
+  'unanswered: kitty keyboard and XTVERSION': '\x1b[?u\x1b[>q\x1b[>0q',
+}
+
+function daemonReplies(stream: string): string {
+  return execFileSync(tool, ['--replies', '20', '5'], { input: stream, timeout: 30_000 }).toString('latin1')
+}
+
+async function xtermReplies(stream: string, muted: boolean): Promise<string> {
+  const t = new headless.Terminal({ cols: 20, rows: 5, allowProposedApi: true })
+  if (muted) muteQueries(t)
+  let out = ''
+  t.onData((d) => (out += d))
+  await write(t, stream)
+  t.dispose()
+  return out
+}
+
+describe('query answers', () => {
+  before(buildTools, { timeout: 600_000 })
+  for (const [name, stream] of Object.entries(cases)) {
+    it(`${name}: the daemon answers as xterm.js 6 does`, { timeout: 30_000 }, async () => {
+      assert.equal(JSON.stringify(daemonReplies(stream)), JSON.stringify(await xtermReplies(stream, false)))
+    })
+    it(`${name}: a muted xterm.js answers nothing`, { timeout: 30_000 }, async () => {
+      assert.equal(await xtermReplies(stream, true), '')
+    })
+  }
+  it('colour queries reach no handler of a muted xterm.js, and colour settings still do', { timeout: 30_000 }, async () => {
+    const t = new headless.Terminal({ cols: 20, rows: 5, allowProposedApi: true })
+    const seen: string[] = []
+    // Registered first, so it runs only if the mute's handlers pass a sequence on.
+    for (const which of [10, 11, 12]) t.parser.registerOscHandler(which, (data) => (seen.push(`${which};${data}`), true))
+    muteQueries(t)
+    await write(t, '\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]12;?\x07\x1b]10;?;?\x07')
+    assert.deepEqual(seen, [])
+    await write(t, '\x1b]11;#102030\x07')
+    assert.deepEqual(seen, ['11;#102030'])
+    t.dispose()
+  })
+  it('colour queries are answered with the default theme, though xterm.js 6 answers none', { timeout: 30_000 }, () => {
+    assert.equal(daemonReplies('\x1b]11;?\x07\x1b]10;?\x1b\\'), '\x1b]11;rgb:0000/0000/0000\x07\x1b]10;rgb:ffff/ffff/ffff\x1b\\')
+  })
+})

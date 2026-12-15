@@ -1,0 +1,174 @@
+//! The daemon's answers to the program's terminal queries. Clients never answer (the sdk's `muteQueries` swallows
+//! these same queries in every xterm.js), so the answers must be the ones xterm.js 6 gives: the program then picks the
+//! features xterm.js really has. The kitty keyboard query and XTVERSION go unanswered, as in xterm.js: answering the
+//! first would switch programs to a key encoding xterm.js never sends.
+
+use super::snapshot::{Modes, MouseEncoding, MouseMode, Query};
+
+/// The clients' default theme (xterm.js's defaults), for the colour queries.
+pub const FOREGROUND: (u8, u8, u8) = (0xff, 0xff, 0xff);
+pub const BACKGROUND: (u8, u8, u8) = (0x00, 0x00, 0x00);
+pub const CURSOR: (u8, u8, u8) = (0xff, 0xff, 0xff);
+
+/// What the answers read from the terminal at the moment of the query.
+pub struct Answering<'a> {
+    pub modes: &'a Modes,
+    /// The cursor, 0-based on the screen.
+    pub row: u16,
+    pub col: u16,
+    /// The last column was just written; xterm.js then reports the column after it.
+    pub pending_wrap: bool,
+    pub alt_screen: bool,
+    /// The active screen's scroll region (0-based, inclusive) and its height.
+    pub region: Option<(u16, u16)>,
+    pub rows: u16,
+}
+
+/// The bytes that answer `query`.
+pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
+    match query {
+        Query::PrimaryAttributes => b"\x1b[?1;2c".to_vec(),
+        Query::SecondaryAttributes => b"\x1b[>0;276;0c".to_vec(),
+        Query::Status => b"\x1b[0n".to_vec(),
+        Query::CursorPosition => format!("\x1b[{};{}R", at.row + 1, report_col(at)).into_bytes(),
+        Query::ExtendedCursorPosition => format!("\x1b[?{};{}R", at.row + 1, report_col(at)).into_bytes(),
+        Query::Setting(name) => {
+            // xterm.js 6 reports fixed values for all but the scroll region.
+            let value = match name.as_str() {
+                "m" => "0m".to_string(),
+                " q" => "2 q".to_string(),
+                "\"q" => "0\"q".to_string(),
+                "\"p" => "61;1\"p".to_string(),
+                "r" => {
+                    let (top, bottom) = at.region.unwrap_or((0, at.rows.saturating_sub(1)));
+                    format!("{};{}r", top + 1, bottom + 1)
+                }
+                _ => return b"\x1bP0$r\x1b\\".to_vec(),
+            };
+            format!("\x1bP1$r{value}\x1b\\").into_bytes()
+        }
+        Query::Mode { private: true, mode } => format!("\x1b[?{mode};{}$y", private_mode(*mode, at)).into_bytes(),
+        Query::Mode { private: false, mode } => {
+            let state = match mode {
+                4 => set(at.modes.insert),
+                20 => set(at.modes.newline),
+                _ => 0,
+            };
+            format!("\x1b[{mode};{state}$y").into_bytes()
+        }
+        Query::Color { which, bel } => {
+            let (r, g, b) = match which {
+                10 => FOREGROUND,
+                11 => BACKGROUND,
+                _ => CURSOR,
+            };
+            let end = if *bel { "\x07" } else { "\x1b\\" };
+            format!("\x1b]{which};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}").into_bytes()
+        }
+    }
+}
+
+/// DECRQM's state for a private mode, as xterm.js 6 reports it: 1 set, 2 reset, 4 permanently reset, 0 unknown.
+fn private_mode(mode: u16, at: &Answering) -> u8 {
+    let m = at.modes;
+    match mode {
+        1 => set(m.app_cursor),
+        6 => set(m.origin),
+        7 => set(m.autowrap),
+        25 => set(m.show_cursor),
+        47 | 1047 | 1049 => set(at.alt_screen),
+        66 => set(m.app_keypad),
+        9 => set(m.mouse == MouseMode::X10),
+        1000 => set(m.mouse == MouseMode::Click),
+        1002 => set(m.mouse == MouseMode::Drag),
+        1003 => set(m.mouse == MouseMode::Motion),
+        1004 => set(m.focus),
+        1006 => set(m.mouse_encoding == MouseEncoding::Sgr),
+        2004 => set(m.bracketed_paste),
+        2026 => set(m.sync),
+        // Known to xterm.js, not tracked here: cursor blink, reverse wraparound, SGR pixel mouse.
+        12 | 45 | 1016 => 2,
+        1005 | 1015 => 4,
+        _ => 0,
+    }
+}
+
+/// The cursor's column as xterm.js reports it: past the last column while a wrap is pending.
+fn report_col(at: &Answering) -> u16 {
+    if at.pending_wrap { at.col + 2 } else { at.col + 1 }
+}
+
+fn set(on: bool) -> u8 {
+    if on { 1 } else { 2 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(modes: &Modes) -> Answering<'_> {
+        Answering { modes, row: 4, col: 9, pending_wrap: false, alt_screen: false, region: None, rows: 24 }
+    }
+
+    fn text(query: Query, at: &Answering) -> String {
+        String::from_utf8(answer(&query, at)).expect("answers are ASCII")
+    }
+
+    #[test]
+    fn device_attributes_are_xterm_js_6s() {
+        let modes = Modes::default();
+        assert_eq!(text(Query::PrimaryAttributes, &at(&modes)), "\x1b[?1;2c");
+        assert_eq!(text(Query::SecondaryAttributes, &at(&modes)), "\x1b[>0;276;0c");
+    }
+
+    #[test]
+    fn status_and_cursor_position() {
+        let modes = Modes::default();
+        assert_eq!(text(Query::Status, &at(&modes)), "\x1b[0n");
+        assert_eq!(text(Query::CursorPosition, &at(&modes)), "\x1b[5;10R");
+        let pending = Answering { pending_wrap: true, ..at(&modes) };
+        assert_eq!(text(Query::CursorPosition, &pending), "\x1b[5;11R", "xterm.js reports the column past the last");
+    }
+
+    #[test]
+    fn settings_are_reported_as_xterm_js_6_does() {
+        let modes = Modes::default();
+        let a = at(&modes);
+        assert_eq!(text(Query::Setting("m".into()), &a), "\x1bP1$r0m\x1b\\");
+        assert_eq!(text(Query::Setting(" q".into()), &a), "\x1bP1$r2 q\x1b\\");
+        assert_eq!(text(Query::Setting("r".into()), &a), "\x1bP1$r1;24r\x1b\\");
+        let region = Answering { region: Some((1, 3)), ..at(&modes) };
+        assert_eq!(text(Query::Setting("r".into()), &region), "\x1bP1$r2;4r\x1b\\");
+        assert_eq!(text(Query::Setting("zz".into()), &a), "\x1bP0$r\x1b\\");
+        assert_eq!(text(Query::ExtendedCursorPosition, &a), "\x1b[?5;10R");
+    }
+
+    #[test]
+    fn mode_reports_follow_the_modes() {
+        let mut modes = Modes { bracketed_paste: true, sync: true, insert: true, ..Modes::default() };
+        modes.mouse = MouseMode::Drag;
+        modes.mouse_encoding = MouseEncoding::Sgr;
+        let a = at(&modes);
+        let report = |mode| text(Query::Mode { private: true, mode }, &a);
+        assert_eq!(report(2004), "\x1b[?2004;1$y");
+        assert_eq!(report(2026), "\x1b[?2026;1$y");
+        assert_eq!(report(1), "\x1b[?1;2$y");
+        assert_eq!(report(7), "\x1b[?7;1$y");
+        assert_eq!(report(25), "\x1b[?25;1$y");
+        assert_eq!(report(1002), "\x1b[?1002;1$y");
+        assert_eq!(report(1000), "\x1b[?1000;2$y");
+        assert_eq!(report(1006), "\x1b[?1006;1$y");
+        assert_eq!(report(1049), "\x1b[?1049;2$y");
+        assert_eq!(report(1005), "\x1b[?1005;4$y");
+        assert_eq!(report(2027), "\x1b[?2027;0$y");
+        assert_eq!(text(Query::Mode { private: false, mode: 4 }, &a), "\x1b[4;1$y");
+        assert_eq!(text(Query::Mode { private: false, mode: 3 }, &a), "\x1b[3;0$y");
+    }
+
+    #[test]
+    fn colour_queries_answer_the_default_theme_with_the_querys_terminator() {
+        let modes = Modes::default();
+        assert_eq!(text(Query::Color { which: 11, bel: true }, &at(&modes)), "\x1b]11;rgb:0000/0000/0000\x07");
+        assert_eq!(text(Query::Color { which: 10, bel: false }, &at(&modes)), "\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
+    }
+}

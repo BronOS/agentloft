@@ -1,0 +1,2 @@
+Blink: [5mblinking[0m and overline: [53moverlined[0m
+Newer emoji (after Unicode 11): 🥱 🫠 🪿 🫎 end

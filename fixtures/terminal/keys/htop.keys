@@ -1,0 +1,10 @@
+# htop: its default screen, a sort change, the help screen, then quit.
+expect PID
+sleep 2500
+send P
+sleep 1500
+send h
+sleep 800
+send q
+sleep 500
+send q

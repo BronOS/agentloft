@@ -1,0 +1,14 @@
+# vim: open a file, move, insert text (wide characters too), visual mode, search, then quit without saving.
+expect fixtures/terminal/scripts/wide.txt
+sleep 300
+send 3G
+send A appended text\e
+send o日本語 and émoji 😀\e
+send ggVjj
+sleep 200
+send \e
+send /Tabs\r
+sleep 200
+send :set number\r
+sleep 300
+send :q!\r

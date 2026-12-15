@@ -1,0 +1,145 @@
+//! The real pty, with real processes (`sh`, `sleep`): no program of the person's is run.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use super::PortablePtyBackend;
+use crate::terminal::grid::AlacrittyGrid;
+use crate::terminal::{Next, SpawnSpec, Terminal};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+fn spec(script: &str) -> SpawnSpec {
+    let dir = std::env::temp_dir();
+    SpawnSpec {
+        argv: Some(vec!["/bin/sh".into(), "-c".into(), script.into()]),
+        cwd: dir.clone(),
+        cols: 80,
+        rows: 24,
+        env: vec![("PATH".into(), "/usr/bin:/bin".into()), ("HOME".into(), dir.to_string_lossy().into_owned())],
+    }
+}
+
+/// The output until it contains `want`.
+async fn read_until(terminal: &Terminal, want: &str) -> String {
+    let (snapshot, mut sub) = terminal.subscribe();
+    let mut seen = String::from_utf8_lossy(&snapshot.bytes).into_owned();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !seen.contains(want) {
+        match tokio::time::timeout_at(deadline, sub.next()).await.expect("the output within the deadline") {
+            Next::Chunk { bytes, .. } => seen.push_str(&String::from_utf8_lossy(&bytes)),
+            Next::Closed => break,
+            Next::Resized { .. } | Next::Lagged => {}
+        }
+    }
+    seen
+}
+
+#[tokio::test]
+async fn a_program_reads_input_and_its_exit_status_is_kept() {
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("printf ready; read line; printf 'got %s' \"$line\"; exit 3"),
+    )
+    .expect("spawn");
+    read_until(&terminal, "ready").await;
+    terminal.write(b"abc\r").expect("write");
+    assert!(read_until(&terminal, "got abc").await.contains("got abc"));
+    let mut exit = terminal.on_exit();
+    let status = tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("exit").expect("open");
+    assert_eq!(*status, Some(Some(3)));
+}
+
+#[tokio::test]
+async fn close_ends_the_whole_process_group() {
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("echo group $$; sleep 300 & sleep 300"),
+    )
+    .expect("spawn");
+    let seen = read_until(&terminal, "group ").await;
+    let group: i32 = seen
+        .split("group ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .expect("the shell printed its process group");
+    let deadline = Instant::now() + WAIT;
+    while sleeps_in(group) < 2 {
+        assert!(Instant::now() < deadline, "both sleeps start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    terminal.close();
+    let deadline = Instant::now() + WAIT;
+    while group_alive(group) {
+        assert!(Instant::now() < deadline, "the process group is gone after close");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flood_of_small_writes_does_not_lag_a_viewer_that_keeps_up() {
+    // `seq` writes a line at a time: tens of thousands of small reads, which the terminal must gather into chunks.
+    let terminal =
+        Terminal::spawn(&PortablePtyBackend::new(), Box::new(AlacrittyGrid::new(80, 24)), spec("read go; seq 1 40000"))
+            .expect("spawn");
+    let (_, mut sub) = terminal.subscribe();
+    terminal.write(b"\r").expect("write");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let (mut chunks, mut seen) = (0usize, Vec::new());
+    loop {
+        match tokio::time::timeout_at(deadline, sub.next()).await.expect("the flood ends within the deadline") {
+            Next::Chunk { bytes, .. } => {
+                chunks += 1;
+                seen.extend_from_slice(&bytes);
+            }
+            Next::Lagged => panic!("lagged after {chunks} chunks"),
+            Next::Resized { .. } => {}
+            Next::Closed => break,
+        }
+    }
+    // The echo of the line typed, then the numbers, each line ended by the pty as CR LF.
+    let mut want = b"\r\n".to_vec();
+    for n in 1..=40000 {
+        want.extend_from_slice(format!("{n}\r\n").as_bytes());
+    }
+    // Under backpressure, the macOS tty can send the CR it adds before a LF twice (seen once in a few runs).
+    let without_cr = |b: &[u8]| b.iter().copied().filter(|&c| c != b'\r').collect::<Vec<u8>>();
+    let (seen, want) = (without_cr(&seen), without_cr(&want));
+    if seen != want {
+        let at = seen.iter().zip(&want).position(|(a, b)| a != b).unwrap_or(seen.len().min(want.len()));
+        let around = |b: &[u8]| String::from_utf8_lossy(&b[at.saturating_sub(20)..(at + 20).min(b.len())]).into_owned();
+        panic!(
+            "{} bytes, {} expected; first difference at {at}: {:?} != {:?}",
+            seen.len(),
+            want.len(),
+            around(&seen),
+            around(&want)
+        );
+    }
+    assert!(chunks < 1000, "{chunks} chunks: the reads were not gathered");
+}
+
+/// How many `sleep` processes the group holds (`ps`, as macOS and Linux both have it).
+fn sleeps_in(group: i32) -> usize {
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pgid=,comm="]).output().expect("ps");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| {
+            let mut parts = l.split_whitespace();
+            parts.next().and_then(|p| p.parse::<i32>().ok()) == Some(group)
+                && parts.next().is_some_and(|c| Path::new(c).ends_with("sleep"))
+        })
+        .count()
+}
+
+/// Whether any process of the group is still alive (a zombie, already dead, does not count).
+fn group_alive(group: i32) -> bool {
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pgid=,stat="]).output().expect("ps");
+    String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+        let mut parts = l.split_whitespace();
+        parts.next().and_then(|p| p.parse::<i32>().ok()) == Some(group) && !parts.next().unwrap_or("").starts_with('Z')
+    })
+}

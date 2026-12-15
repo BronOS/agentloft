@@ -5,6 +5,11 @@
 //! owner subscribes again for a fresh snapshot. Nothing here pauses the pty.
 
 pub mod fake;
+pub mod fixture;
+pub mod grid;
+pub mod pty;
+pub mod queries;
+pub mod snapshot;
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -21,6 +26,14 @@ pub const SUBSCRIPTION_CAPACITY: usize = 1024;
 /// Bytes `Terminal::write` may have queued for the program before it answers `WouldBlock`.
 pub const INPUT_QUEUE_BYTES: usize = 1 << 20;
 const READ_BUFFER_BYTES: usize = 64 * 1024;
+/// Reads waiting for the grid; past this the reader waits, and so does the program.
+const READ_QUEUE: usize = 256;
+/// The most output one chunk gathers.
+const CHUNK_BYTES: usize = 64 * 1024;
+/// How long a chunk gathers reads after its first, while output is streaming (the last chunk is younger than this): a
+/// program writing many small pieces (a line at a time) makes a few chunks instead of thousands. Output after a quiet
+/// spell (a keystroke's echo) goes out at once.
+const GATHER: std::time::Duration = std::time::Duration::from_millis(2);
 
 /// Starts programs on a pty. The real one is in `pty.rs`; tests use [`fake::FakeBackend`].
 pub trait PtyBackend: Send + Sync {
@@ -161,8 +174,12 @@ impl Terminal {
         });
         let input = terminal.input.clone();
         thread::Builder::new().name("pty-writer".into()).spawn(move || input.drain(writer))?;
-        let reading = terminal.clone();
-        thread::Builder::new().name("pty-reader".into()).spawn(move || reading.read_loop(reader))?;
+        // One thread reads, another feeds the grid: the reads that pile up while a chunk is fed become one chunk, so a
+        // program writing many small pieces does not overrun its subscribers with tiny chunks.
+        let (reads, queued) = std::sync::mpsc::sync_channel(READ_QUEUE);
+        thread::Builder::new().name("pty-reader".into()).spawn(move || read_loop(reader, reads))?;
+        let feeding = terminal.clone();
+        thread::Builder::new().name("pty-output".into()).spawn(move || feeding.output_loop(queued))?;
         Ok(terminal)
     }
 
@@ -236,17 +253,29 @@ impl Terminal {
         state.subscribers.clear(); // dropping the senders: each subscription yields `Closed`
     }
 
-    fn read_loop(self: Arc<Self>, mut reader: Box<dyn Read + Send>) {
-        let mut buf = vec![0u8; READ_BUFFER_BYTES];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => self.output(&buf[..n]),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                // EIO: the last holder of the pty's other side closed it.
-                Err(_) => break,
+    fn output_loop(self: Arc<Self>, queued: std::sync::mpsc::Receiver<Vec<u8>>) {
+        // The start of a character the last chunk cut: a chunk never ends inside a character, as xterm.js 6 loses a
+        // three-byte one whose first two bytes end a write.
+        let mut pending: Vec<u8> = Vec::new();
+        let mut last = std::time::Instant::now() - GATHER;
+        while let Ok(read) = queued.recv() {
+            pending.extend_from_slice(&read);
+            let streaming = last.elapsed() < GATHER;
+            let until = std::time::Instant::now() + if streaming { GATHER } else { std::time::Duration::ZERO };
+            while pending.len() < CHUNK_BYTES {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                let more = if left.is_zero() { queued.try_recv().ok() } else { queued.recv_timeout(left).ok() };
+                match more {
+                    Some(more) => pending.extend_from_slice(&more),
+                    None => break,
+                }
             }
+            last = std::time::Instant::now();
+            let whole = pending.len() - incomplete_utf8_tail(&pending);
+            self.output(&pending[..whole]);
+            pending.drain(..whole);
         }
+        self.output(&pending);
         self.end();
         self.input.close();
         self.reaping.store(true, Ordering::Release);
@@ -258,6 +287,9 @@ impl Terminal {
     }
 
     fn output(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
         let replies = {
             let mut state = lock(&self.state);
             let replies = state.grid.feed(bytes);
@@ -271,6 +303,46 @@ impl Terminal {
             let _ = self.input.push(replies, false);
         }
     }
+}
+
+/// Reads the program's output until it ends (EOF, or EIO once the last holder of the pty's other side closed it).
+fn read_loop(mut reader: Box<dyn Read + Send>, reads: std::sync::mpsc::SyncSender<Vec<u8>>) {
+    let mut buf = vec![0u8; READ_BUFFER_BYTES];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if reads.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+/// The grid terminals use: alacritty, which passed every gating fixture of the fidelity harness. vt100 failed most cuts of
+/// four: it has no charsets, counts an emoji with VS16 as two cells (xterm.js: one), keeps no saved cursor, strike or
+/// underline styles, and loses wrapped flags.
+pub fn default_grid(cols: u16, rows: u16) -> Box<dyn Grid> {
+    Box::new(grid::AlacrittyGrid::new(cols, rows))
+}
+
+/// How many bytes at the end of `bytes` start a UTF-8 character that is not complete yet.
+pub(crate) fn incomplete_utf8_tail(bytes: &[u8]) -> usize {
+    for back in 1..=bytes.len().min(3) {
+        let b = bytes[bytes.len() - back];
+        let length = match b {
+            0x80..=0xbf => continue,
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return 0,
+        };
+        return if length > back { back } else { 0 };
+    }
+    0
 }
 
 /// A poisoned lock means a thread panicked mid-update; the state is still the best there is.

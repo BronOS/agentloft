@@ -22,6 +22,9 @@ pub struct FakeScript {
     pub output: Vec<Vec<u8>>,
     /// Then this chunk again and again, until killed or [`FAKE_OUTPUT_CAP`] bytes in total.
     pub flood: Option<Vec<u8>>,
+    /// A pause between two flood chunks (none: as fast as the pipe takes them). Longer than the terminal's gathering
+    /// window, it makes each flood chunk a chunk of its own.
+    pub flood_pause: Option<std::time::Duration>,
     /// Input is echoed back as output, as `cat` on a pty does.
     pub echo: bool,
     /// Writes block until the program is killed: a program that stopped reading its input.
@@ -97,6 +100,9 @@ fn produce(script: &FakeScript, pipe: &Pipe, life: &Life) {
     if let Some(chunk) = script.flood.as_ref().filter(|c| !c.is_empty()) {
         while total + chunk.len() <= FAKE_OUTPUT_CAP && pipe.push(chunk) {
             total += chunk.len();
+            if let Some(pause) = script.flood_pause {
+                std::thread::sleep(pause);
+            }
         }
     }
     if let Some(status) = script.exit {
