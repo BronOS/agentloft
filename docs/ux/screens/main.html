@@ -640,6 +640,7 @@ drawRail(); drawProjBtn(); drawTree(); drawBottom(); render()
 if (GUEST) { const pb = document.getElementById('projBtn'); pb.disabled = true; pb.querySelector('svg')?.remove(); pb.querySelector('.path').textContent = 'shared by the host' }
 if (params.get('installed') === 'calendar') toast('Calendar is on in harbor-api')
 if (params.get('open') === 'plus') document.getElementById('plusBtn').click()
+if (params.get('open') === 'project') document.getElementById('projBtn').click()
 if (params.get('open') === 'reply') openReply(byId('t6'))
 if (params.get('open') === 'quick') showQuick()
 </script>
