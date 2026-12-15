@@ -33,10 +33,11 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
         Query::CursorPosition => format!("\x1b[{};{}R", at.row + 1, report_col(at)).into_bytes(),
         Query::ExtendedCursorPosition => format!("\x1b[?{};{}R", at.row + 1, report_col(at)).into_bytes(),
         Query::Setting(name) => {
-            // xterm.js 6 reports fixed values for all but the scroll region.
+            // xterm.js 6 reports fixed values for all but the scroll region and the cursor-blink option.
             let value = match name.as_str() {
                 "m" => "0m".to_string(),
-                " q" => "2 q".to_string(),
+                // From the client's cursor options, which DECSCUSR does not change: a block, blinking after `?12h`.
+                " q" => format!("{} q", 2 - u8::from(at.modes.cursor_blink)),
                 "\"q" => "0\"q".to_string(),
                 "\"p" => "61;1\"p".to_string(),
                 "r" => {
@@ -60,13 +61,17 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
             format!("\x1b[{mode};{state}$y").into_bytes()
         }
         Query::Color { which, bel } => {
-            let (r, g, b) = match which {
-                10 => FOREGROUND,
-                11 => BACKGROUND,
-                _ => CURSOR,
-            };
             let end = if *bel { "\x07" } else { "\x1b\\" };
-            format!("\x1b]{which};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}").into_bytes()
+            let mut out = String::new();
+            for slot in which {
+                let (r, g, b) = match slot {
+                    10 => FOREGROUND,
+                    11 => BACKGROUND,
+                    _ => CURSOR,
+                };
+                out.push_str(&format!("\x1b]{slot};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}"));
+            }
+            out.into_bytes()
         }
     }
 }
@@ -96,8 +101,7 @@ fn private_mode(mode: u16, at: &Answering) -> u8 {
         1048 => 1,
         2004 => set(m.bracketed_paste),
         2026 => set(m.sync),
-        // Known to xterm.js, not tracked here: cursor blink (an option there, not a mode).
-        12 => 2,
+        12 => set(m.cursor_blink),
         1005 | 1015 => 4,
         _ => 0,
     }
@@ -178,7 +182,7 @@ mod tests {
     #[test]
     fn colour_queries_answer_the_default_theme_with_the_querys_terminator() {
         let modes = Modes::default();
-        assert_eq!(text(Query::Color { which: 11, bel: true }, &at(&modes)), "\x1b]11;rgb:0000/0000/0000\x07");
-        assert_eq!(text(Query::Color { which: 10, bel: false }, &at(&modes)), "\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
+        assert_eq!(text(Query::Color { which: vec![11], bel: true }, &at(&modes)), "\x1b]11;rgb:0000/0000/0000\x07");
+        assert_eq!(text(Query::Color { which: vec![10], bel: false }, &at(&modes)), "\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
     }
 }

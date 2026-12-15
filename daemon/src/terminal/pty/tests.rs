@@ -122,7 +122,9 @@ async fn close_ends_what_an_exited_program_left_behind() {
     let terminal = Terminal::spawn(
         &PortablePtyBackend,
         Box::new(AlacrittyGrid::new(80, 24)),
-        spec("(trap '' HUP; exec sleep 300) </dev/null >/dev/null 2>&1 & echo \"job $! end\""),
+        // The job ignores SIGHUP from its fork on (a trap inside it may come after the shell exits, and the hangup
+        // the shell's exit sends would end it first).
+        spec("trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo \"job $! end\""),
     )
     .expect("spawn");
     let job = job_pid(&read_until(&terminal, " end").await);
@@ -144,7 +146,7 @@ async fn the_exit_is_reported_once_what_ignored_the_hangup_is_killed() {
     let terminal = Terminal::spawn(
         &PortablePtyBackend,
         Box::new(AlacrittyGrid::new(80, 24)),
-        spec("(trap '' HUP; exec sleep 300) </dev/null >/dev/null 2>&1 & echo \"job $! end\"; wait"),
+        spec("trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo \"job $! end\"; wait"),
     )
     .expect("spawn");
     let job = job_pid(&read_until(&terminal, " end").await);
