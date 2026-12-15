@@ -146,3 +146,27 @@ test('samples are flushed after a line ends', async () => {
   l.stop()
   assert.equal(flushed.length, 1)
 })
+
+test("a lost echo is not matched against cat's copy of the line, in the same frame or the next", () => {
+  for (const split of [false, true]) {
+    const l = new Latency(() => {}, { timeoutMs: 10_000 })
+    typed(l, 'a', 'a')
+    typed(l, 'b', 'b') // its echo is lost
+    typed(l, 'Enter', '\r')
+    assert.ok(echo(l, 'a', 1))
+    if (split) {
+      assert.ok(echo(l, '\r\n', 2))
+      assert.equal(l.frame(enc.encode('ab\r\n'), 3), undefined, "cat's copy matches nothing")
+    } else {
+      assert.ok(echo(l, '\r\nab\r\n', 2))
+    }
+    typed(l, 'b', 'b') // the next line's b matches its own echo, not the copy
+    assert.ok(echo(l, 'b', 4))
+    l.stop()
+    assert.deepEqual(
+      l.samples.map((s) => [s.key, s.missed, s.chunk]),
+      [['a', null, 1], ['b', 'no-echo', null], ['Enter', null, 2], ['b', null, 4]],
+      split ? 'copy in the next frame' : 'copy in the same frame',
+    )
+  }
+})
