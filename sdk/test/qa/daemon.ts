@@ -54,7 +54,7 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
   )
   const env = options.env ?? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: dir, LANG: 'en_US.UTF-8' }
   const proc = spawn(
-    join(root, 'target', 'debug', 'agentloft-daemon'),
+    process.env['QA_DAEMON_BIN'] ?? join(root, 'target', 'debug', 'agentloft-daemon'),
     ['--principals', principals, '--exit-with-stdin', ...(options.args ?? [])],
     { stdio: ['pipe', 'pipe', 'pipe'], env },
   )
