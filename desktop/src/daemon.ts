@@ -17,18 +17,30 @@ export class DaemonTransport implements Transport {
   readonly closed: Promise<void>
   readonly #client: DaemonClient
   readonly #config: Config
-  readonly #storage: Pick<Storage, 'getItem' | 'setItem'>
+  readonly #storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+  readonly #retryMs: number
+  #trouble: (message: string | null) => void = () => {}
   #terminal: number | null = null
   /** The last chunk drawn; null until the snapshot after an attach arrives (output before it is dropped). */
   #lastChunk: number | null = null
   #viewport = { cols: 80, rows: 24 }
   #frame: (frame: Frame) => void = () => {}
 
-  constructor(client: DaemonClient, config: Config, storage: Pick<Storage, 'getItem' | 'setItem'> = sessionStorage) {
+  constructor(
+    client: DaemonClient,
+    config: Config,
+    storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = sessionStorage,
+    opts: { retryMs?: number } = {},
+  ) {
     if (!config.project) throw new Error('AGENTLOFT_PROJECT is needed to open a terminal')
     this.#client = client
     this.#config = config
     this.#storage = storage
+    this.#retryMs = opts.retryMs ?? 1000
+    // A terminal that exited is not reattached after a reload: the next load opens a new one.
+    client.on('terminal.exit', (d) => {
+      if (d.terminal === this.#terminal) this.#storage.removeItem(STORED_TERMINAL)
+    })
     this.closed = client.closed.then(() => {})
     client.onFrame((f) => this.#onFrame(f))
   }
@@ -92,10 +104,32 @@ export class DaemonTransport implements Transport {
     })
   }
 
+  /** Called with a message while the terminal cannot be shown (a resync keeps failing), and with null once it can. */
+  onTrouble(handler: (message: string | null) => void): void {
+    this.#trouble = handler
+  }
+
   onExit(handler: (code: number | null) => void): void {
     this.#client.on('terminal.exit', (d) => {
       if (d.terminal === this.#terminal) handler(d.code)
     })
+  }
+
+  /** Attaches again for a fresh snapshot; a failed attach is retried, and said, until one works or the connection
+   * ends (which reloads the page). */
+  async #resync(terminal: number): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.#attach(terminal)
+        this.#trouble(null)
+        return
+      } catch (e) {
+        if (this.#terminal !== terminal) return // another attach took over
+        this.#trouble(`resync failed (attempt ${attempt}): ${e instanceof Error ? e.message : String(e)}`)
+        const closed = await Promise.race([this.closed.then(() => true), new Promise((r) => setTimeout(() => r(false), this.#retryMs))])
+        if (closed) return
+      }
+    }
   }
 
   #onFrame(f: SdkFrame): void {
@@ -110,7 +144,7 @@ export class DaemonTransport implements Transport {
     // snapshot rather than draw on a wrong screen.
     if (f.chunk !== (this.#lastChunk + 1) >>> 0) {
       console.warn(`chunk ${f.chunk} after ${this.#lastChunk}: resyncing`)
-      void this.#attach(f.terminal).catch((e: unknown) => console.error('resync', e))
+      void this.#resync(f.terminal)
       return
     }
     this.#lastChunk = f.chunk

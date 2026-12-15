@@ -3,82 +3,111 @@
 // the display (about a frame) and t0 misses the path from the keyboard to WebKit. Raw samples are kept; the
 // percentiles are computed outside the page.
 //
-// Matching assumes one key in flight, as the driver types (15 keys a second, echo far faster than 66 ms): a keydown
-// becomes a sample when xterm.js turns it into data, and the sample takes the first later output frame that holds its
-// echo. Output with no key waiting (the line `cat` prints back after Enter) is ignored.
+// Every keydown that may type a character gets a sample, timed or missed: a key that produced no data, whose echo
+// never came, or that was not rendered within the timeout is written with `missed` set and `latency: null`, so a
+// lost key counts as a failure rather than disappearing. A frame is matched against every key still waiting, oldest
+// first, so one lost echo does not hold the keys after it. Output with no key waiting (the line `cat` prints back
+// after Enter) is ignored.
+
+export type Missed = 'no-data' | 'no-echo' | 'no-render'
 
 export type Sample = {
   /** Order of the key in the run, from 0. */
   i: number
-  /** `KeyboardEvent.key` and the data xterm.js produced for it. */
+  /** `KeyboardEvent.key` and the data xterm.js produced for it (null when it produced none). */
   key: string
-  data: string
+  data: string | null
   /** Milliseconds on the page's clock (`performance.now()` origin). */
   t0: number
   /** When the keydown handler ran; `tKeydown - t0` is WebKit's dispatch delay. */
   tKeydown: number
   /** When the data was handed to the transport. */
-  tSend: number
+  tSend: number | null
   /** When the output frame holding the echo arrived, was parsed by xterm.js, and was first rendered. */
   tFrame: number | null
   tParsed: number | null
   t1: number | null
   chunk: number | null
-  /** t1 - t0, or null when no echo was rendered within the timeout. */
+  /** t1 - t0, or null when the key was missed. */
   latency: number | null
+  /** Why the key has no latency: no data from xterm.js, no echo, or no render, each within the timeout. */
+  missed: Missed | null
 }
 
-type Pending = { t0: number; tKeydown: number; key: string }
 type Live = Sample & { echo: string }
 
-const TIMEOUT_MS = 1000
+export const TIMEOUT_MS = 1000
+/** Keys that type nothing by themselves. */
+const NOT_TYPING = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Dead', 'Process']
 const decoder = new TextDecoder()
 
 export class Latency {
   readonly samples: Sample[] = []
-  #pending: Pending[] = []
+  /** Keydowns not yet turned into data. */
+  #pending: Live[] = []
+  /** Sent, waiting for the frame holding the echo. */
   #awaiting: Live[] = []
+  /** Echo written, waiting for a render. */
   #rendering: Live[] = []
   #next = 0
+  /** The keydown being dispatched right now, if any: the one whose data xterm.js is about to produce. */
+  #current: Live | null = null
   #flushTimer: ReturnType<typeof setTimeout> | undefined
+  #expiry: ReturnType<typeof setInterval> | undefined
   readonly #flush: (samples: Sample[]) => void
+  readonly #timeoutMs: number
 
-  constructor(flush: (samples: Sample[]) => void) {
+  constructor(flush: (samples: Sample[]) => void, opts: { timeoutMs?: number } = {}) {
     this.#flush = flush
+    this.#timeoutMs = opts.timeoutMs ?? TIMEOUT_MS
   }
 
   /** A keydown that may produce data. Call in the capture phase, before xterm.js sees it. */
   keydown(event: KeyboardEvent): void {
-    if (event.metaKey || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(event.key)) return
-    const now = performance.now()
-    this.#pending = this.#pending.filter((p) => now - p.tKeydown < TIMEOUT_MS)
-    this.#pending.push({ t0: event.timeStamp, tKeydown: now, key: event.key })
-  }
-
-  /** Data xterm.js produced, just before it goes to the transport. */
-  data(data: string): void {
-    const pending = this.#pending.shift()
-    if (!pending) return
-    // One printable character or Enter: a typed key whose echo we can find. Anything else (a paste, an escape
-    // sequence) drops the keys waiting, so they are not matched to the wrong echo.
-    if (!(data === '\r' || (data.length === 1 && data >= ' ' && data !== '\x7f'))) {
-      this.#pending = []
-      return
-    }
+    if (event.metaKey || event.isComposing || NOT_TYPING.includes(event.key)) return
     const sample: Live = {
       i: this.#next++,
-      key: pending.key,
-      data,
-      t0: pending.t0,
-      tKeydown: pending.tKeydown,
-      tSend: performance.now(),
+      key: event.key,
+      data: null,
+      t0: event.timeStamp,
+      tKeydown: performance.now(),
+      tSend: null,
       tFrame: null,
       tParsed: null,
       t1: null,
       chunk: null,
       latency: null,
-      echo: data === '\r' ? '\r\n' : data,
+      missed: null,
+      echo: '',
     }
+    this.#pending.push(sample)
+    // xterm.js turns a keydown into data within the same dispatch; data later than that (an IME or dead-key commit)
+    // belongs to the oldest key waiting.
+    this.#current = sample
+    queueMicrotask(() => {
+      if (this.#current === sample) this.#current = null
+    })
+    this.#watch()
+  }
+
+  /** Data xterm.js produced, just before it goes to the transport. */
+  data(data: string): void {
+    // One printable character or Enter: a typed key whose echo we can find. Anything else (a paste, an escape
+    // sequence) is not a timed key: the keys waiting for data are dropped, so they are not matched to it.
+    const current = this.#current
+    this.#current = null
+    if (!(data === '\r' || ([...data].length === 1 && data >= ' ' && data !== '\x7f'))) {
+      // Not a timed key: drop the keydown that produced it (an arrow, Tab); data no key produced (a paste, a mouse
+      // report) leaves the waiting keys alone.
+      if (current) this.#pending.splice(this.#pending.indexOf(current), 1)
+      return
+    }
+    const sample = current ?? this.#pending[0]
+    if (!sample) return
+    this.#pending.splice(this.#pending.indexOf(sample), 1)
+    sample.data = data
+    sample.tSend = performance.now()
+    sample.echo = data === '\r' ? '\r\n' : data
     this.#awaiting.push(sample)
   }
 
@@ -86,18 +115,17 @@ export class Latency {
   frame(bytes: Uint8Array, chunk: number): (() => void) | undefined {
     if (this.#awaiting.length === 0) return undefined
     const now = performance.now()
-    this.#expire(now)
     const text = decoder.decode(bytes)
     const hit: Live[] = []
     let from = 0
-    while (this.#awaiting.length > 0) {
-      const sample = this.#awaiting[0]!
+    for (const sample of [...this.#awaiting]) {
       const at = text.indexOf(sample.echo, from)
-      if (at < 0) break
+      if (at < 0) continue // its echo is not here (lost, or later): the keys after it may still match
       from = at + sample.echo.length
       sample.tFrame = now
       sample.chunk = chunk
-      hit.push(this.#awaiting.shift()!)
+      hit.push(sample)
+      this.#awaiting.splice(this.#awaiting.indexOf(sample), 1)
     }
     if (hit.length === 0) return undefined
     return () => {
@@ -118,17 +146,48 @@ export class Latency {
     }
   }
 
-  #expire(now: number): void {
-    while (this.#awaiting.length > 0 && now - this.#awaiting[0]!.tSend > TIMEOUT_MS) this.#done(this.#awaiting.shift()!)
+  /** Ends every key older than the timeout as missed; runs on a timer, so it needs no frame to arrive. */
+  expire(now = performance.now()): void {
+    const old = (s: Live) => now - s.tKeydown >= this.#timeoutMs
+    for (const [queue, why] of [
+      [this.#pending, 'no-data'],
+      [this.#awaiting, 'no-echo'],
+      [this.#rendering, 'no-render'],
+    ] as const) {
+      for (const s of queue.filter(old)) {
+        queue.splice(queue.indexOf(s), 1)
+        s.missed = why
+        this.#done(s)
+      }
+    }
+    if (this.#waiting() === 0) {
+      clearInterval(this.#expiry)
+      this.#expiry = undefined
+    }
+  }
+
+  #waiting(): number {
+    return this.#pending.length + this.#awaiting.length + this.#rendering.length
+  }
+
+  #watch(): void {
+    this.#expiry ??= setInterval(() => this.expire(), Math.max(10, this.#timeoutMs / 4))
   }
 
   #done(sample: Live): void {
     const { echo: _, ...rest } = sample
     this.samples.push(rest)
+    this.samples.sort((a, b) => a.i - b.i)
     // Write the file away from the next key: right after a line ends (the driver sends Enter every 64 keys), or
     // when typing pauses.
     clearTimeout(this.#flushTimer)
     this.#flushTimer = setTimeout(() => this.#flush(this.samples), sample.data === '\r' ? 20 : 1500)
+  }
+
+  /** Stops the timers (tests; the page never stops measuring). */
+  stop(): void {
+    clearInterval(this.#expiry)
+    clearTimeout(this.#flushTimer)
   }
 
   /** p50 and p99 of what is done, for the status bar only (the run's numbers come from the raw samples). */

@@ -8,6 +8,8 @@ import { Terminal } from '@xterm/xterm'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { loadConfig, snapshot, writeTestFile, type Config } from './config.ts'
+import { applyResize, applySnapshot } from './apply.ts'
+import { forwardInput } from './input.ts'
 import { shortcut } from './keys.ts'
 import { Latency } from './latency.ts'
 import { muteQueries } from '@agentloft/sdk/mute-queries.ts'
@@ -18,7 +20,6 @@ import type { Size, Transport } from './transport.ts'
 
 const FONT_SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32]
 const FONT_DEFAULT = 13
-const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 
 // Written with every samples file: a run in a hidden or unfocused window is throttled and does not count.
 const windowState = () => ({ visible: document.visibilityState === 'visible', focused: document.hasFocus() })
@@ -69,6 +70,8 @@ async function main(): Promise<void> {
   const transport = await connect(config)
   let synthetic = false
   let disconnected = false
+  /** A problem to show in the status bar instead of the usual line, until it clears. */
+  let trouble: string | null = null
   let size: Size = { cols: term.cols, rows: term.rows, owner: null }
 
   // Latency: the keydown is seen in the capture phase, before xterm.js handles it.
@@ -88,13 +91,12 @@ async function main(): Promise<void> {
     inputTimer = setTimeout(() => writeTestFile('input-log.json', inputLog), 300)
   }
 
-  term.onData((data) => {
-    if (FOCUS_REPORTS.has(data)) return // a refocus is not a gesture and must not take the size
+  // Keys, pastes and mouse reports (both encodings) go to the program; focus reports are dropped.
+  forwardInput(term, (data) => {
     latency.data(data)
     logInput(data)
     transport.input(data)
   })
-  // Binary data is legacy X10 mouse reports only; the protocol carries text, so it is not forwarded.
 
   // Cmd shortcuts belong to the app and never reach the shell. Paste goes through the browser's paste event (the
   // window's Edit menu), which xterm.js turns into input as a paste; the rest is handled here.
@@ -132,10 +134,9 @@ async function main(): Promise<void> {
 
   transport.onFrame((frame) => {
     if (frame.kind === 'snapshot') {
-      // A snapshot redraws a fresh terminal of its own size; it carries no reset of its own.
-      term.reset()
-      term.resize(frame.cols, frame.rows)
-      term.write(frame.bytes)
+      // A snapshot redraws a fresh terminal of its own size (it carries no reset of its own), after any output
+      // still waiting to be parsed.
+      applySnapshot(term, frame.cols, frame.rows, frame.bytes)
       return
     }
     const echoed = latency.frame(frame.bytes, frame.chunk)
@@ -144,7 +145,11 @@ async function main(): Promise<void> {
   })
   transport.onSize((s) => {
     size = s
-    if (term.cols !== s.cols || term.rows !== s.rows) term.resize(s.cols, s.rows)
+    applyResize(term, s.cols, s.rows)
+    status()
+  })
+  transport.onTrouble?.((message) => {
+    trouble = message
     status()
   })
   transport.onExit((code) => {
@@ -174,14 +179,24 @@ async function main(): Promise<void> {
   new ResizeObserver(reportViewport).observe($('viewport'))
 
   $('fit').addEventListener('click', async () => {
-    const s = await transport.fit()
-    if (term.cols !== s.cols || term.rows !== s.rows) term.resize(s.cols, s.rows)
+    try {
+      const s = await transport.fit()
+      applyResize(term, s.cols, s.rows)
+      trouble = null
+    } catch (e) {
+      trouble = `Fit failed: ${e instanceof Error ? e.message : String(e)}`
+    }
+    status()
     term.focus()
   })
 
   function status(): void {
     if (disconnected) {
       $('state').textContent = `${transport.label} · disconnected: reconnecting…`
+      return
+    }
+    if (trouble) {
+      $('state').textContent = `${transport.label} · ${trouble}`
       return
     }
     const owner = size.owner === null ? 'none' : size.owner === transport.connection ? 'this window' : `#${size.owner}`
@@ -196,7 +211,7 @@ async function main(): Promise<void> {
 
   const started = await transport.start(viewport)
   size = started.size
-  term.resize(size.cols, size.rows)
+  applyResize(term, size.cols, size.rows)
   status()
   term.focus()
   Object.assign(window, { agentloft: { term, latency, transport, inputLog } })
