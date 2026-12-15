@@ -200,7 +200,10 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
     });
 
     let mut owner = hello(&addr).await;
-    let argv = json!(["sh", "-c", "read go; seq 1 300000; sleep 300"]);
+    // Far more output than the kernel's socket buffers between the daemon and this viewer can hold (on Linux they can
+    // grow to megabytes, and a 2 MB flood never filled the outbox there), yet bounded: about 170 MB, cut short when the
+    // terminal closes.
+    let argv = json!(["sh", "-c", "read go; seq 1 20000000; sleep 300"]);
     let open =
         request(&mut owner, 1, "terminal.open", json!({"project": "p1", "argv": argv, "cols": 80, "rows": 24})).await;
     let terminal = open["result"]["terminal"].as_u64().expect("opened");
@@ -231,7 +234,6 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
         }
     };
     assert!(line.starts_with(&format!("resync terminal={terminal} connection=")), "{line}");
-    // About 2 MB of output: past a 64 KiB cap, well within the default one.
     assert!(line.ends_with("reason=full"), "{line}");
     request(&mut owner, 2, "terminal.close", json!({"terminal": terminal})).await;
     drop(daemon.stdin.take());
