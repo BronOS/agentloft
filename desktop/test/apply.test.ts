@@ -28,3 +28,24 @@ test('a resize waits for output already written, which is parsed at the old size
   assert.equal(line(term, 0), '0123456789')
   assert.deepEqual([term.cols, term.rows], [20, 3])
 })
+
+// A frame can end inside an escape sequence (output is cut at any byte). xterm.js's reset() leaves the parser in that
+// sequence, so without a cancel the snapshot's first bytes would be read as its rest.
+for (const [name, tail] of [
+  ['an OSC (a title)', '\x1b]0;title'],
+  ['a CSI', '\x1b['],
+  ['a bare ESC', '\x1b'],
+  ['a DCS', '\x1bP1$q'],
+  ['plain text', 'abc'],
+] as const) {
+  test(`a snapshot after output cut inside ${name} draws its first character`, async () => {
+    const term = new Terminal({ cols: 20, rows: 4, allowProposedApi: true })
+    const titles: string[] = []
+    term.onTitleChange((t) => titles.push(t))
+    term.write(enc.encode(tail))
+    applySnapshot(term as unknown as Writable, 20, 4, enc.encode('hello'))
+    await flushed(term)
+    assert.equal(line(term, 0), 'hello')
+    assert.deepEqual(titles, [], 'the cut title is not set either')
+  })
+}
