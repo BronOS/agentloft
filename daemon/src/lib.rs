@@ -29,6 +29,10 @@ use crate::access::Principal;
 use crate::outbox::Limits;
 use crate::router::Router;
 use crate::state::{Project, Spawner, State};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+/// How long an exiting daemon waits for its connections to take their close frames.
+const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The command line: `agentloft-daemon --principals <file> [--listen 127.0.0.1:0] [--exit-with-stdin]`.
 /// - `--principals`: skeleton-only JSON, `{ "tokens": { "<token>": {"kind": "owner"} |
@@ -203,11 +207,13 @@ pub async fn run(config: Config, spawner: Spawner) -> Result<(), Fatal> {
 
     let daemon = Arc::new(server::Daemon::new(router, state.clone(), principals.tokens, config.limits));
     tokio::select! {
-        () = server::serve(listener, daemon) => {}
+        () = server::serve(listener, daemon.clone()) => {}
         why = shutdown_signal(config.exit_with_stdin) => {
             // Terminals live until closed or the daemon exits: close every one, bounded, before exiting.
             eprintln!("agentloft-daemon: {why}; closing terminals");
             state.close_all(handlers::terminal::CLOSE_WAIT).await;
+            // Then every connection, after its last events, with the reason (a client otherwise sees the socket drop).
+            daemon.close_connections(CloseCode::Away, "daemon exiting", CLOSE_CONNECTIONS_WAIT).await;
         }
     }
     Ok(())
