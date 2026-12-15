@@ -252,3 +252,58 @@ async fn no_chunk_ends_inside_a_character() {
     seen.extend(chunks.concat());
     assert_eq!(seen, whole);
 }
+
+/// A grid with a bug: it panics on any feed that holds `!`.
+struct PanickingGrid(ReplayGrid);
+
+impl Grid for PanickingGrid {
+    fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        assert!(!bytes.contains(&b'!'), "a grid bug");
+        self.0.feed(bytes)
+    }
+    fn snapshot(&self) -> Vec<u8> {
+        self.0.snapshot()
+    }
+    fn resize(&mut self, cols: u16, rows: u16) {
+        self.0.resize(cols, rows);
+    }
+    fn size(&self) -> (u16, u16) {
+        self.0.size()
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+}
+
+#[tokio::test]
+async fn a_panic_in_the_grid_resyncs_the_viewers_and_the_output_goes_on() {
+    let backend = FakeBackend::new(FakeScript { echo: true, ..FakeScript::default() });
+    let grid = Box::new(PanickingGrid(ReplayGrid::new(80, 24)));
+    let terminal = Terminal::spawn(&backend, grid, spec()).expect("spawn");
+    let (_, mut sub) = terminal.subscribe();
+    terminal.write(b"before!").expect("write");
+    assert_eq!(next(&mut sub).await, Next::Lagged, "a viewer of a grid that failed starts again");
+
+    let (snapshot, mut sub) = terminal.subscribe();
+    assert!(snapshot.bytes.is_empty(), "the grid starts again from nothing");
+    terminal.write(b"after").expect("write");
+    match next(&mut sub).await {
+        Next::Chunk { bytes, .. } => assert_eq!(&bytes[..], b"after"),
+        other => panic!("expected the output after the failed feed, got {other:?}"),
+    }
+    terminal.close();
+}
+
+#[tokio::test]
+async fn a_terminal_has_two_columns_at_least() {
+    let backend = FakeBackend::new(FakeScript::default());
+    let terminal =
+        Terminal::spawn(&backend, Box::new(ReplayGrid::new(80, 24)), SpawnSpec { cols: 1, ..spec() }).expect("spawn");
+    assert_eq!(terminal.size(), (2, 24));
+    assert_eq!(backend.log.spawns()[0].cols, 2, "the pty too");
+    terminal.resize(80, 24);
+    terminal.resize(1, 10);
+    assert_eq!(terminal.size(), (2, 10));
+    assert_eq!(backend.log.resizes().last(), Some(&(2, 10)));
+    terminal.close();
+}

@@ -309,6 +309,10 @@ impl Grid for ReplayGrid {
     fn size(&self) -> (u16, u16) {
         (self.cols, self.rows)
     }
+
+    fn reset(&mut self) {
+        self.stream.clear();
+    }
 }
 
 fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {

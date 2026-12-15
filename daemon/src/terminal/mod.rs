@@ -28,6 +28,8 @@ pub const INPUT_QUEUE_BYTES: usize = 1 << 20;
 const READ_BUFFER_BYTES: usize = 64 * 1024;
 /// Reads waiting for the grid; past this the reader waits, and so does the program.
 const READ_QUEUE: usize = 256;
+/// The narrowest a terminal gets: a wide character takes two columns, and a grid of one cannot place it.
+pub const MIN_COLS: u16 = 2;
 /// The most output one chunk gathers.
 const CHUNK_BYTES: usize = 64 * 1024;
 /// How long a chunk gathers reads after its first, while output is streaming (the last chunk took several reads and
@@ -73,6 +75,8 @@ pub trait Grid: Send {
     fn resize(&mut self, cols: u16, rows: u16);
     /// `(cols, rows)`.
     fn size(&self) -> (u16, u16);
+    /// Forgets everything but the size: a fresh start after a feed failed.
+    fn reset(&mut self);
 }
 
 /// The grid's state at a chunk: a viewer writes `bytes` to a fresh terminal of `cols` x `rows`, then applies the chunks
@@ -152,6 +156,8 @@ pub struct Terminal {
     process: Arc<Mutex<Box<dyn PtyProcess>>>,
     /// The reader saw the output end and is waiting for the program: the process lock may be held for long.
     reaping: Arc<AtomicBool>,
+    /// The grid has failed once: said once, not on every failure.
+    grid_failed: AtomicBool,
     input: Arc<InputQueue>,
     exit: watch::Sender<Option<Option<i32>>>,
 }
@@ -159,6 +165,7 @@ pub struct Terminal {
 impl Terminal {
     /// Starts `spec` on a pty from `backend`, with `grid` mirroring its output.
     pub fn spawn(backend: &dyn PtyBackend, mut grid: Box<dyn Grid>, spec: SpawnSpec) -> io::Result<Arc<Terminal>> {
+        let spec = SpawnSpec { cols: spec.cols.max(MIN_COLS), rows: spec.rows.max(1), ..spec };
         if grid.size() != (spec.cols, spec.rows) {
             grid.resize(spec.cols, spec.rows);
         }
@@ -169,6 +176,7 @@ impl Terminal {
             state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false }),
             process: Arc::new(Mutex::new(process)),
             reaping: Arc::new(AtomicBool::new(false)),
+            grid_failed: AtomicBool::new(false),
             input: Arc::new(InputQueue::default()),
             exit: watch::channel(None).0,
         });
@@ -203,8 +211,10 @@ impl Terminal {
         self.input.push(data.to_vec(), true)
     }
 
-    /// Resizes the pty and the grid; every subscription gets [`Next::Resized`] in its place among the chunks.
+    /// Resizes the pty and the grid (to [`MIN_COLS`] at least); every subscription gets [`Next::Resized`] in its
+    /// place among the chunks.
     pub fn resize(&self, cols: u16, rows: u16) {
+        let (cols, rows) = (cols.max(MIN_COLS), rows.max(1));
         let mut state = lock(&self.state);
         if state.grid.size() == (cols, rows) {
             return;
@@ -298,7 +308,19 @@ impl Terminal {
         }
         let replies = {
             let mut state = lock(&self.state);
-            let replies = state.grid.feed(bytes);
+            // A grid bug must not end this thread: the program would block on a full pty and never be reaped.
+            let fed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.grid.feed(bytes)));
+            let replies = fed.unwrap_or_else(|_| {
+                if !self.grid_failed.swap(true, Ordering::AcqRel) {
+                    eprintln!("terminal: the grid failed on the program's output; it starts again from a blank screen");
+                }
+                state.grid.reset();
+                // Every viewer holds the old state: each one lags, so it attaches again for the fresh snapshot.
+                for s in state.subscribers.drain(..) {
+                    s.lagged.store(true, Ordering::Release);
+                }
+                Vec::new()
+            });
             state.chunk = state.chunk.wrapping_add(1);
             let chunk = state.chunk;
             state.publish(Next::Chunk { chunk, bytes: Bytes::copy_from_slice(bytes) });
