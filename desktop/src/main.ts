@@ -10,7 +10,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { loadConfig, snapshot, writeTestFile, type Config } from './config.ts'
 import { shortcut } from './keys.ts'
 import { Latency } from './latency.ts'
-import { muteQueries } from './mute-queries.ts'
+import { muteQueries } from '@agentloft/sdk/mute-queries.ts'
 import { errors, pageState, syntheticTyping, visualFixture } from './selftest.ts'
 import { EchoStub } from './stub.ts'
 import { proposeViewport } from './viewport.ts'
@@ -23,12 +23,16 @@ const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 // Written with every samples file: a run in a hidden or unfocused window is throttled and does not count.
 const windowState = () => ({ visible: document.visibilityState === 'visible', focused: document.hasFocus() })
 
+/** The self-test's screen text from before its reload, kept across it. */
+const BEFORE_RELOAD = 'agentloft.selftest.before-reload'
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
 async function connect(config: Config): Promise<Transport> {
   if (!config.url) return new EchoStub()
-  const { DaemonTransport } = await import('./daemon.ts')
-  return DaemonTransport.connect(config)
+  if (!config.token) throw new Error('AGENTLOFT_URL is set but AGENTLOFT_TOKEN is not')
+  const [{ Client }, { DaemonTransport }] = await Promise.all([import('@agentloft/sdk/client.ts'), import('./daemon.ts')])
+  return new DaemonTransport(await Client.connect(config.url, config.token), config)
 }
 
 async function main(): Promise<void> {
@@ -64,6 +68,7 @@ async function main(): Promise<void> {
 
   const transport = await connect(config)
   let synthetic = false
+  let disconnected = false
   let size: Size = { cols: term.cols, rows: term.rows, owner: null }
 
   // Latency: the keydown is seen in the capture phase, before xterm.js handles it.
@@ -145,8 +150,11 @@ async function main(): Promise<void> {
   transport.onExit((code) => {
     term.write(`\r\n[process exited${code === null ? '' : ` with ${code}`}]\r\n`)
   })
+  // A lost connection reloads the page, which attaches to the same terminal again and redraws from its snapshot.
   void transport.closed.then(() => {
-    $('state').textContent = 'disconnected'
+    disconnected = true
+    status()
+    setTimeout(() => location.reload(), 1500)
   })
 
   // The viewport: what would fit this window. Reported, never applied; only input or Fit resizes the pty.
@@ -172,6 +180,10 @@ async function main(): Promise<void> {
   })
 
   function status(): void {
+    if (disconnected) {
+      $('state').textContent = `${transport.label} · disconnected: reconnecting…`
+      return
+    }
     const owner = size.owner === null ? 'none' : size.owner === transport.connection ? 'this window' : `#${size.owner}`
     const l = latency.summary()
     const ms = (v: number | null) => (v === null ? '-' : v.toFixed(1))
@@ -190,22 +202,47 @@ async function main(): Promise<void> {
   Object.assign(window, { agentloft: { term, latency, transport, inputLog } })
 
   if (config.testDir) {
-    const report = (extra: Record<string, unknown> = {}) =>
-      writeTestFile('page-state.json', pageState(term, renderer, { transport: transport.label, size, viewport, latency: latency.summary(), ...extra }))
+    // Results added by the self-test stay in every later report (the periodic one included).
+    const results: Record<string, unknown> = {}
+    const report = (extra: Record<string, unknown> = {}) => {
+      Object.assign(results, extra)
+      writeTestFile('page-state.json', pageState(term, renderer, { transport: transport.label, size, viewport, latency: latency.summary(), ...results }))
+    }
     report()
     setInterval(report, 2000)
     if (config.selftest) {
       synthetic = true
+      const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
       const shot = async (name: string) => {
-        await new Promise((r) => setTimeout(r, 300)) // a few frames, so the snapshot shows the last write
+        await delay(300) // a few frames, so the snapshot shows the last write
         await snapshot(`${name}-${renderer.split(' ')[0]}`).catch((e: unknown) => errors.push(`snapshot ${name}: ${String(e)}`))
       }
-      await new Promise<void>((r) => term.write(visualFixture(), r))
-      await shot('fixture')
+      const screen = () => pageState(term, renderer, {}).term.lines
+      // Against the daemon the self-test ends with a reload: the page must attach to the same terminal again and
+      // redraw the same screen from the snapshot.
+      const before = sessionStorage.getItem(BEFORE_RELOAD)
+      if (before !== null) {
+        sessionStorage.removeItem(BEFORE_RELOAD)
+        await delay(1000)
+        await shot('reloaded')
+        const after = screen()
+        report({ selftestDone: true, reload: { sameScreen: JSON.stringify(after) === before, before: JSON.parse(before), after } })
+        return
+      }
+      if (transport.label === 'echo stub') {
+        await new Promise<void>((r) => term.write(visualFixture(), r)) // the renderers' check; the stub has no grid
+        await shot('fixture')
+      }
       await syntheticTyping(term, config.selftest, 15)
       await shot('typed')
-      await new Promise((r) => setTimeout(r, 500))
+      await delay(500)
       writeTestFile('samples.json', { renderer, transport: transport.label, synthetic, ...windowState(), samples: latency.samples })
+      if (transport.label === 'daemon') {
+        sessionStorage.setItem(BEFORE_RELOAD, JSON.stringify(screen()))
+        await delay(300) // let the samples file be written
+        location.reload()
+        return
+      }
       report({ selftestDone: true })
     }
   }
