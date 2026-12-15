@@ -10,4 +10,6 @@ async fn main() {
         eprintln!("agentloft-daemon: {}", fatal.message);
         std::process::exit(fatal.code);
     }
+    // Exit at once: a blocking stdin read would otherwise hold the runtime's shutdown.
+    std::process::exit(0);
 }

@@ -24,6 +24,12 @@ use crate::router::{Caller, ConnectionId, Router};
 /// A client gets this long to say `hello` (every wait is bounded, foundations §6).
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 
+/// What the server tells the state about connections.
+pub trait Connections {
+    /// `connection` is gone: it watches nothing and owns no terminal's size any more.
+    fn disconnected(&self, connection: ConnectionId);
+}
+
 pub struct Daemon<S> {
     pub router: Router<S>,
     pub state: Arc<S>,
@@ -48,7 +54,7 @@ impl<S> Daemon<S> {
     }
 }
 
-pub async fn serve<S: Resolve + Send + Sync + 'static>(listener: TcpListener, daemon: Arc<Daemon<S>>) {
+pub async fn serve<S: Resolve + Connections + Send + Sync + 'static>(listener: TcpListener, daemon: Arc<Daemon<S>>) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
@@ -70,7 +76,7 @@ fn error(id: Option<u32>, code: ErrorCode, message: impl Into<String>) -> Server
     ServerMessage::Error { id, error: WireError { code, message: message.into() } }
 }
 
-async fn connection<S: Resolve + Send + Sync + 'static>(
+async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
     stream: TcpStream,
     daemon: &Daemon<S>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -159,6 +165,7 @@ async fn connection<S: Resolve + Send + Sync + 'static>(
             break;
         }
     }
+    daemon.state.disconnected(id);
     outbox.close(CloseCode::Normal, "");
     // The writer's own waits are bounded by the stall time, so this ends.
     match writer.await {

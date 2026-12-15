@@ -1,0 +1,351 @@
+//! The `terminal.*` handlers. The router has already checked the grant on the resolved terminal or project, so a
+//! handler only checks what the grant rule cannot: sizes and input within bounds, and that the caller attached.
+
+use std::time::Duration;
+
+use agentloft_protocol::{
+    Empty, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult, TerminalId, TerminalInput,
+    TerminalOpen, TerminalOpenResult, TerminalViewport,
+};
+
+use crate::router::{HandlerError, Router};
+use crate::state::State;
+use crate::viewers::Live;
+
+/// The largest terminal side accepted, in cells.
+pub const MAX_SIDE: u16 = 1000;
+/// The most input one `terminal.input` carries, in bytes.
+pub const MAX_INPUT: usize = 64 * 1024;
+/// How long a close waits for the program before telling the viewers it is gone.
+pub const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
+fn size(cols: u16, rows: u16) -> Result<(u16, u16), HandlerError> {
+    let ok = |n: u16| (1..=MAX_SIDE).contains(&n);
+    if ok(cols) && ok(rows) {
+        Ok((cols, rows))
+    } else {
+        Err(HandlerError::bad_params(format!("cols and rows are 1 to {MAX_SIDE}, not {cols}x{rows}")))
+    }
+}
+
+/// The terminal the router resolved; gone only if it was removed in between.
+fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerError> {
+    state.terminal(id).ok_or_else(|| HandlerError::failed("terminal closed"))
+}
+
+pub fn register(r: &mut Router<State>) {
+    r.add::<TerminalOpen>(|state: &State, _, p| {
+        let (cols, rows) = size(p.cols, p.rows)?;
+        if p.argv.as_ref().is_some_and(|a| a.is_empty()) {
+            return Err(HandlerError::bad_params("argv is null (the login shell) or names a program"));
+        }
+        let terminal = state.open(&p.project, p.argv, cols, rows)?;
+        Ok(TerminalOpenResult { terminal })
+    });
+    r.add::<TerminalClose>(|state: &State, _, p| {
+        let live = live(state, p.terminal)?;
+        if live.close() {
+            let terminals = state.terminals.clone();
+            tokio::spawn(async move {
+                live.finish_close(&terminals, tokio::time::Instant::now() + CLOSE_WAIT).await;
+            });
+        }
+        Ok(Empty {})
+    });
+    r.add::<TerminalAttach>(|state: &State, caller, p| {
+        let viewport = size(p.cols, p.rows)?;
+        live(state, p.terminal)?.attach(caller, viewport)
+    });
+    r.add::<TerminalDetach>(|state: &State, caller, p| {
+        live(state, p.terminal)?.detach(caller.connection);
+        Ok(Empty {})
+    });
+    r.add::<TerminalViewport>(|state: &State, caller, p| {
+        let viewport = size(p.cols, p.rows)?;
+        live(state, p.terminal)?.viewport(caller.connection, viewport)?;
+        Ok(Empty {})
+    });
+    r.add::<TerminalInput>(|state: &State, caller, p| {
+        if p.data.len() > MAX_INPUT {
+            return Err(HandlerError::bad_params(format!("input is at most {MAX_INPUT} bytes")));
+        }
+        live(state, p.terminal)?.input(caller.connection, p.data.as_bytes())?;
+        Ok(Empty {})
+    });
+    r.add::<TerminalFit>(|state: &State, caller, p| {
+        let (cols, rows) = live(state, p.terminal)?.fit(caller.connection)?;
+        Ok(TerminalFitResult { cols, rows })
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use agentloft_protocol::{ErrorCode, ProjectId, WireError};
+    use serde_json::{Value, json};
+
+    use crate::access::Principal;
+    use crate::router::ConnectionId;
+    use crate::server::Connections;
+    use crate::state::{State, fake_state};
+    use crate::terminal::fake::{FakeLog, FakeScript};
+    use crate::viewers::testing::{Conn, Got};
+
+    fn echo() -> FakeScript {
+        FakeScript { echo: true, ..FakeScript::default() }
+    }
+
+    /// Project p1 and p2 with an echoing program open in p1 (terminal 1) at 100x30.
+    fn setup(script: FakeScript) -> (Arc<State>, Arc<FakeLog>, crate::router::Router<State>) {
+        let (state, log) = fake_state(&["p1", "p2"], script);
+        let r = crate::router();
+        let owner = Conn::new(&state, Principal::Owner, 99);
+        let opened =
+            owner.call(&r, &state, "terminal.open", json!({"project": "p1", "argv": ["cat"], "cols": 100, "rows": 30}));
+        assert_eq!(opened.unwrap(), json!({"terminal": 1}));
+        (state, log, r)
+    }
+
+    fn guest(write: bool) -> Principal {
+        Principal::Guest { project: ProjectId("p1".into()), write }
+    }
+
+    fn failed(err: WireError, message: &str) {
+        assert_eq!((err.code, err.message.as_str()), (ErrorCode::Failed, message));
+    }
+
+    fn attach(cols: u16, rows: u16) -> Value {
+        json!({"terminal": 1, "cols": cols, "rows": rows})
+    }
+
+    fn size_event(g: &Got) -> Option<Value> {
+        match g {
+            Got::Event { topic, data, .. } if topic == "terminal.size" => Some(data.clone()),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn input_fit_and_viewport_before_attach_answer_attach_first() {
+        let (state, log, r) = setup(echo());
+        let c = Conn::new(&state, Principal::Owner, 1);
+        failed(c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err(), "attach first");
+        failed(c.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap_err(), "attach first");
+        failed(c.call(&r, &state, "terminal.viewport", attach(80, 24)).unwrap_err(), "attach first");
+        assert!(log.writes().is_empty());
+        assert_eq!(state.terminal(agentloft_protocol::TerminalId(1)).unwrap().owner(), None);
+    }
+
+    #[tokio::test]
+    async fn bad_sizes_and_oversized_data_answer_bad_params() {
+        let (state, _, r) = setup(echo());
+        let c = Conn::new(&state, Principal::Owner, 1);
+        for (cols, rows) in [(0, 24), (80, 0), (1001, 24), (80, 1001)] {
+            let open = json!({"project": "p1", "argv": null, "cols": cols, "rows": rows});
+            assert_eq!(c.call(&r, &state, "terminal.open", open).unwrap_err().code, ErrorCode::BadParams);
+            assert_eq!(
+                c.call(&r, &state, "terminal.attach", attach(cols, rows)).unwrap_err().code,
+                ErrorCode::BadParams
+            );
+        }
+        assert_eq!(c.call(&r, &state, "terminal.attach", attach(1000, 1)).unwrap()["chunk"], 0);
+        for (cols, rows) in [(0, 24), (1001, 24)] {
+            assert_eq!(
+                c.call(&r, &state, "terminal.viewport", attach(cols, rows)).unwrap_err().code,
+                ErrorCode::BadParams
+            );
+        }
+        let big = "x".repeat(64 * 1024 + 1);
+        let err = c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": big})).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadParams);
+        let fits = "x".repeat(64 * 1024);
+        assert!(c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": fits})).is_ok());
+        let empty = json!({"project": "p1", "argv": [], "cols": 80, "rows": 24});
+        assert_eq!(c.call(&r, &state, "terminal.open", empty).unwrap_err().code, ErrorCode::BadParams);
+    }
+
+    #[tokio::test]
+    async fn a_full_write_queue_answers_failed() {
+        let (state, _, r) = setup(FakeScript { stall_writes: true, ..FakeScript::default() });
+        let c = Conn::new(&state, Principal::Owner, 1);
+        c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
+        let chunk = "y".repeat(64 * 1024);
+        let mut answers = Vec::new();
+        for _ in 0..40 {
+            answers.push(c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": chunk})));
+        }
+        let refused = answers.iter().position(Result::is_err).expect("the 1 MiB queue fills");
+        assert!(refused <= 17, "refused only after {refused} chunks");
+        failed(answers[refused].clone().unwrap_err(), "the program is not reading its input");
+    }
+
+    #[tokio::test]
+    async fn terminal_exit_reaches_viewers_on_close() {
+        let (state, log, r) = setup(echo());
+        let mut a = Conn::new(&state, Principal::Owner, 1);
+        let mut g = Conn::new(&state, guest(false), 2);
+        a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        g.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        assert_eq!(a.call(&r, &state, "terminal.close", json!({"terminal": 1})).unwrap(), json!({}));
+        for c in [&mut a, &mut g] {
+            let exit = c.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
+            let Got::Event { data, .. } = exit else { unreachable!() };
+            assert_eq!(data, json!({"terminal": 1, "code": null}), "killed by a signal");
+        }
+        assert_eq!(log.kills(), 1);
+        // Removed after the event: the terminal is now unknown, so even the owner is refused.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(a.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap_err().code, ErrorCode::Refused);
+    }
+
+    #[tokio::test]
+    async fn input_to_an_exited_terminal_answers_failed() {
+        let (state, _, r) =
+            setup(FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
+        let mut a = Conn::new(&state, Principal::Owner, 1);
+        a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        let exit = a.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
+        assert!(matches!(exit, Got::Event { data, .. } if data == json!({"terminal": 1, "code": 3})));
+        failed(
+            a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err(),
+            "terminal exited",
+        );
+        // Still attachable until closed: a later viewer sees what it printed.
+        let mut b = Conn::new(&state, Principal::Owner, 2);
+        b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        assert!(matches!(b.next().await, Got::Snapshot { bytes, .. } if bytes == b"bye"));
+    }
+
+    #[tokio::test]
+    async fn a_read_guests_input_and_fit_are_refused_and_reach_nothing() {
+        let (state, log, r) = setup(echo());
+        let mut g = Conn::new(&state, guest(false), 1);
+        g.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
+        assert!(matches!(g.next().await, Got::Snapshot { .. }), "a read guest receives frames");
+        let err = g.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "rm -rf ~"})).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Refused);
+        assert_eq!(g.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap_err().code, ErrorCode::Refused);
+        let live = state.terminal(agentloft_protocol::TerminalId(1)).unwrap();
+        assert_eq!(live.owner(), None);
+        assert!(!live.typed());
+        // The owner's keys arrive and are the only ones.
+        let o = Conn::new(&state, Principal::Owner, 2);
+        o.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
+        o.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "marker"})).unwrap();
+        g.until_bytes(b"marker").await;
+        assert_eq!(log.writes(), b"marker");
+    }
+
+    #[tokio::test]
+    async fn a_write_guest_types_and_takes_the_size() {
+        let (state, log, r) = setup(echo());
+        let mut w = Conn::new(&state, guest(true), 1);
+        w.call(&r, &state, "terminal.attach", attach(90, 20)).unwrap();
+        w.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "hi"})).unwrap();
+        w.until_bytes(b"hi").await;
+        let live = state.terminal(agentloft_protocol::TerminalId(1)).unwrap();
+        assert_eq!(live.owner(), Some(ConnectionId(1)));
+        assert!(live.typed());
+        assert_eq!(live.terminal.size(), (90, 20));
+        assert_eq!(log.writes(), b"hi");
+        assert_eq!(log.resizes(), [(90, 20)]);
+    }
+
+    /// Viewports never resize; input and fit take the size; every viewer hears it with the owner; the owner leaving
+    /// keeps the size and clears the owner.
+    #[tokio::test]
+    async fn the_size_moves_only_on_a_gesture() {
+        let (state, log, r) = setup(echo());
+        let mut a = Conn::new(&state, Principal::Owner, 1);
+        let mut b = Conn::new(&state, Principal::Owner, 2);
+        let res = a.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
+        assert_eq!(res, json!({"cols": 100, "rows": 30, "chunk": 0, "owner": null}), "attaching takes nothing");
+        b.call(&r, &state, "terminal.attach", attach(120, 40)).unwrap();
+        a.call(&r, &state, "terminal.viewport", attach(70, 20)).unwrap();
+        b.call(&r, &state, "terminal.viewport", attach(110, 35)).unwrap();
+        let live = state.terminal(agentloft_protocol::TerminalId(1)).unwrap();
+        assert_eq!(live.terminal.size(), (100, 30), "viewports never resize");
+        assert!(log.resizes().is_empty());
+
+        a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "a"})).unwrap();
+        assert_eq!(live.terminal.size(), (70, 20), "the typist's last viewport");
+        for c in [&mut a, &mut b] {
+            let size = c.until(|g| size_event(g).is_some()).await;
+            assert_eq!(size_event(&size).unwrap(), json!({"terminal": 1, "cols": 70, "rows": 20, "owner": 1}));
+        }
+        // The owner's viewport now resizes; the other's still does not.
+        a.call(&r, &state, "terminal.viewport", attach(75, 22)).unwrap();
+        b.call(&r, &state, "terminal.viewport", attach(115, 36)).unwrap();
+        assert_eq!(live.terminal.size(), (75, 22));
+
+        assert_eq!(
+            b.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap(),
+            json!({"cols": 115, "rows": 36})
+        );
+        let size = a.until(|g| size_event(g).is_some_and(|d| d["owner"] == 2)).await;
+        assert_eq!(size_event(&size).unwrap(), json!({"terminal": 1, "cols": 115, "rows": 36, "owner": 2}));
+        assert_eq!(log.resizes(), [(70, 20), (75, 22), (115, 36)]);
+
+        // The owner disconnects: the size stays, nobody owns it.
+        state.disconnected(b.id());
+        let size = a.until(|g| size_event(g).is_some_and(|d| d["owner"].is_null())).await;
+        assert_eq!(size_event(&size).unwrap(), json!({"terminal": 1, "cols": 115, "rows": 36, "owner": null}));
+        assert_eq!(live.terminal.size(), (115, 36));
+        assert_eq!(live.owner(), None);
+    }
+
+    #[tokio::test]
+    async fn a_detach_by_the_owner_clears_it() {
+        let (state, _, r) = setup(echo());
+        let a = Conn::new(&state, Principal::Owner, 1);
+        let mut b = Conn::new(&state, Principal::Owner, 2);
+        a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        a.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap();
+        let taken = b.until(|g| size_event(g).is_some()).await;
+        assert_eq!(size_event(&taken).unwrap()["owner"], 1, "an owner change alone is announced");
+        a.call(&r, &state, "terminal.detach", json!({"terminal": 1})).unwrap();
+        let cleared = b.until(|g| size_event(g).is_some()).await;
+        assert_eq!(size_event(&cleared).unwrap(), json!({"terminal": 1, "cols": 100, "rows": 30, "owner": null}));
+        failed(a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err(), "attach first");
+    }
+
+    /// A size change sits between the output frames written before it and after it.
+    #[tokio::test]
+    async fn terminal_size_reaches_a_viewer_in_order_with_its_output() {
+        let (state, _, r) = setup(echo());
+        let a = Conn::new(&state, Principal::Owner, 1);
+        let mut b = Conn::new(&state, Principal::Owner, 2);
+        a.call(&r, &state, "terminal.attach", attach(60, 15)).unwrap();
+        b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        b.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "before"})).unwrap();
+        b.until_bytes(b"before").await;
+        a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "after"})).unwrap();
+        let seen = b.until_bytes(b"after").await;
+        let resized = seen.iter().position(|g| size_event(g).is_some_and(|d| d["cols"] == 60)).expect("a size event");
+        let after = seen
+            .iter()
+            .position(|g| matches!(g, Got::Output { bytes, .. } if bytes.windows(5).any(|w| w == b"after")))
+            .unwrap();
+        assert!(resized < after, "the size event precedes the output written at the new size: {seen:?}");
+    }
+
+    #[tokio::test]
+    async fn attaching_again_resyncs_from_a_fresh_snapshot() {
+        let (state, _, r) = setup(echo());
+        let mut a = Conn::new(&state, Principal::Owner, 1);
+        a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "one"})).unwrap();
+        a.until_bytes(b"one").await;
+        let again = a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        let snap = a.until(|g| matches!(g, Got::Snapshot { .. })).await;
+        let Got::Snapshot { chunk, bytes, .. } = snap else { unreachable!() };
+        assert_eq!(json!(chunk), again["chunk"]);
+        assert_eq!(bytes, b"one");
+        a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "two"})).unwrap();
+        let rest = a.until_bytes(b"two").await;
+        let outputs = rest.iter().filter(|g| matches!(g, Got::Output { .. })).count();
+        assert_eq!(outputs, 1, "one forwarder, not two: {rest:?}");
+    }
+}

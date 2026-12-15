@@ -5,29 +5,30 @@
 //! The daemon is a library with a thin `main.rs`, so tests and tools can build it in process.
 
 pub mod access;
+pub mod handlers {
+    pub mod terminal;
+}
 pub mod outbox;
 pub mod projects;
 pub mod router;
 pub mod server;
 pub mod state;
 pub mod terminal;
+pub mod viewers;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agentloft_protocol::{
-    ProjectId, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalInput, TerminalOpen,
-    TerminalViewport,
-};
+use agentloft_protocol::ProjectId;
 use serde::Deserialize;
 use tokio::io::AsyncReadExt;
 
 use crate::access::Principal;
 use crate::outbox::Limits;
-use crate::router::{HandlerError, Router};
-use crate::state::{Project, State};
+use crate::router::Router;
+use crate::state::{Project, Spawner, State};
 
 /// The command line: `agentloft-daemon --principals <file> [--listen 127.0.0.1:0] [--exit-with-stdin]`.
 /// - `--principals`: skeleton-only JSON, `{ "tokens": { "<token>": {"kind": "owner"} |
@@ -130,22 +131,38 @@ pub fn load_principals(text: &str) -> Result<Principals, String> {
     Ok(Principals { tokens, projects })
 }
 
-fn not_built<T>() -> Result<T, HandlerError> {
-    Err(HandlerError::failed("not built yet"))
-}
-
 /// The daemon's router with every protocol method's handler; `run` refuses to start if one is missing.
 pub fn router() -> Router<State> {
     let mut r = Router::default();
     projects::register(&mut r);
-    r.add::<TerminalOpen>(|_, _, _| not_built());
-    r.add::<TerminalClose>(|_, _, _| not_built());
-    r.add::<TerminalAttach>(|_, _, _| not_built());
-    r.add::<TerminalDetach>(|_, _, _| not_built());
-    r.add::<TerminalViewport>(|_, _, _| not_built());
-    r.add::<TerminalInput>(|_, _, _| not_built());
-    r.add::<TerminalFit>(|_, _, _| not_built());
+    handlers::terminal::register(&mut r);
     r
+}
+
+/// How this build starts terminals. The children's environment is the daemon's, minus its own variables.
+pub fn spawner() -> Spawner {
+    let base: Vec<(String, String)> = std::env::vars().collect();
+    Spawner { env: terminal::child_env(&base), ..Spawner::none() }
+}
+
+/// What ends the daemon: SIGTERM, SIGINT, or stdin closing when `--exit-with-stdin` was given.
+async fn shutdown_signal(exit_with_stdin: bool) -> &'static str {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).expect("a SIGTERM handler");
+    let mut int = signal(SignalKind::interrupt()).expect("a SIGINT handler");
+    let stdin = async {
+        if exit_with_stdin {
+            let mut sink = Vec::new();
+            let _ = tokio::io::stdin().read_to_end(&mut sink).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        _ = term.recv() => "SIGTERM",
+        _ = int.recv() => "SIGINT",
+        () = stdin => "stdin closed",
+    }
 }
 
 /// Why the daemon could not start, and the exit code to stop with.
@@ -155,7 +172,8 @@ pub struct Fatal {
     pub message: String,
 }
 
-/// Runs the daemon until it is stopped (or stdin closes, with `--exit-with-stdin`).
+/// Runs the daemon until SIGTERM, SIGINT or (with `--exit-with-stdin`) stdin closing; then closes every terminal,
+/// waiting at most a couple of seconds, and returns. The caller exits the process.
 pub async fn run(config: Config) -> Result<(), Fatal> {
     let fatal = |code, message: String| Fatal { code, message };
     let text = std::fs::read_to_string(&config.principals)
@@ -168,23 +186,24 @@ pub async fn run(config: Config) -> Result<(), Fatal> {
         return Err(fatal(1, format!("no handler for {}", missing.join(", "))));
     }
 
-    let state = State::default();
+    let state = State::new(spawner());
     *state.projects.lock().expect("projects lock") = principals.projects;
+    let state = Arc::new(state);
 
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .map_err(|e| fatal(1, format!("cannot listen on {}: {e}", config.listen)))?;
     println!("listening {}", listener.local_addr().expect("a bound listener has an address"));
 
-    let daemon = Arc::new(server::Daemon::new(router, Arc::new(state), principals.tokens, config.limits));
-    if config.exit_with_stdin {
-        tokio::spawn(async {
-            let mut sink = Vec::new();
-            let _ = tokio::io::stdin().read_to_end(&mut sink).await;
-            std::process::exit(0);
-        });
+    let daemon = Arc::new(server::Daemon::new(router, state.clone(), principals.tokens, config.limits));
+    tokio::select! {
+        () = server::serve(listener, daemon) => {}
+        why = shutdown_signal(config.exit_with_stdin) => {
+            // Terminals live until closed or the daemon exits: close every one, bounded, before exiting.
+            eprintln!("agentloft-daemon: {why}; closing terminals");
+            state.close_all(handlers::terminal::CLOSE_WAIT).await;
+        }
     }
-    server::serve(listener, daemon).await;
     Ok(())
 }
 
