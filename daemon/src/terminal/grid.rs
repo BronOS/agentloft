@@ -10,11 +10,11 @@ use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{self, CharsetIndex, CursorShape, NamedColor, Processor, StandardCharset};
 
-use super::Grid;
 use super::queries::{self, Answering};
 use super::snapshot::{
     self, AltVariant, Cell, Charset, Color, Cursor, Event, Line, Model, Modes, Pen, Scanner, Screen, Width, attr,
 };
+use super::{Grid, MIN_COLS};
 
 /// The grid named `name` (`alacritty` or `vt100`), for tools that compare them.
 pub fn by_name(name: &str, cols: u16, rows: u16) -> Option<Box<dyn Grid>> {
@@ -270,6 +270,7 @@ impl Grid for AlacrittyGrid {
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
+        let cols = cols.max(MIN_COLS);
         self.term.resize(size(cols, rows));
         self.scanner.resize(rows);
         if let Some(normal) = &mut self.normal {
@@ -282,10 +283,15 @@ impl Grid for AlacrittyGrid {
         let g = self.term.grid();
         (g.columns() as u16, g.screen_lines() as u16)
     }
+
+    fn reset(&mut self) {
+        let (cols, rows) = self.size();
+        *self = AlacrittyGrid::new(cols, rows);
+    }
 }
 
 fn size(cols: u16, rows: u16) -> TermSize {
-    TermSize::new(usize::from(cols.max(1)), usize::from(rows.max(1)))
+    TermSize::new(usize::from(cols.max(MIN_COLS)), usize::from(rows.max(1)))
 }
 
 fn fit(screen: &mut Screen, cols: u16, rows: u16) {
@@ -381,9 +387,9 @@ pub struct Vt100Grid {
 
 impl Vt100Grid {
     pub fn new(cols: u16, rows: u16) -> Self {
-        let size = |n: u16| std::num::NonZeroU16::new(n.max(1)).expect("at least 1");
+        let size = |n: u16, min: u16| std::num::NonZeroU16::new(n.max(min)).expect("at least 1");
         Vt100Grid {
-            parser: vt100::Parser::new(size(rows), size(cols), snapshot::SCROLLBACK_LINES),
+            parser: vt100::Parser::new(size(rows, 1), size(cols, MIN_COLS), snapshot::SCROLLBACK_LINES),
             scanner: Scanner::new(rows),
             normal: None,
             pending: Vec::new(),
@@ -529,8 +535,8 @@ impl Grid for Vt100Grid {
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
-        let size = |n: u16| std::num::NonZeroU16::new(n.max(1)).expect("at least 1");
-        self.parser.screen_mut().set_size(size(rows), size(cols));
+        let size = |n: u16, min: u16| std::num::NonZeroU16::new(n.max(min)).expect("at least 1");
+        self.parser.screen_mut().set_size(size(rows, 1), size(cols, MIN_COLS));
         self.scanner.resize(rows);
         if let Some(normal) = &mut self.normal {
             fit(normal, cols, rows);
@@ -540,6 +546,11 @@ impl Grid for Vt100Grid {
     fn size(&self) -> (u16, u16) {
         let (rows, cols) = self.parser.screen().size();
         (cols.get(), rows.get())
+    }
+
+    fn reset(&mut self) {
+        let (cols, rows) = self.size();
+        *self = Vt100Grid::new(cols, rows);
     }
 }
 

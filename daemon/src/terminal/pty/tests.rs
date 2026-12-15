@@ -79,6 +79,23 @@ async fn close_ends_the_whole_process_group() {
     }
 }
 
+#[tokio::test]
+async fn close_kills_a_program_that_closed_the_pty_and_ignores_hangups() {
+    // On Linux the pty's output ends once no process holds its other side; the program runs on regardless.
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("trap '' HUP; exec </dev/null >/dev/null 2>&1; exec sleep 300"),
+    )
+    .expect("spawn");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(terminal.on_exit().borrow().is_none(), "the program still runs");
+    terminal.close();
+    let mut exit = terminal.on_exit();
+    let status = tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("killed").expect("open");
+    assert_eq!(*status, Some(None), "a signal ended it");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_flood_of_small_writes_does_not_lag_a_viewer_that_keeps_up() {
     // `seq` writes a line at a time: tens of thousands of small reads, which the terminal must gather into chunks.

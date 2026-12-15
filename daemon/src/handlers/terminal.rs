@@ -199,6 +199,43 @@ mod tests {
         assert_eq!(a.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap_err().code, ErrorCode::Refused);
     }
 
+    /// The program's own exit and the close both announce it; whichever wins, every viewer gets exactly one
+    /// `terminal.exit` before the terminal is removed. Many rounds on several threads, to give the race room.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn every_viewer_gets_exactly_one_exit_on_close() {
+        let (state, _, r) = setup(echo());
+        let owner = Conn::new(&state, Principal::Owner, 1);
+        for round in 0..200u32 {
+            let opened = owner
+                .call(&r, &state, "terminal.open", json!({"project": "p1", "argv": ["cat"], "cols": 80, "rows": 24}))
+                .unwrap();
+            let t = opened["terminal"].clone();
+            let mut a = Conn::new(&state, Principal::Owner, 10 + 2 * round);
+            let mut g = Conn::new(&state, guest(false), 11 + 2 * round);
+            for c in [&mut a, &mut g] {
+                c.call(&r, &state, "terminal.attach", json!({"terminal": t, "cols": 80, "rows": 24})).unwrap();
+                assert!(matches!(c.next().await, Got::Snapshot { .. }));
+            }
+            a.call(&r, &state, "terminal.close", json!({"terminal": t})).unwrap();
+            let id = agentloft_protocol::TerminalId(t.as_u64().unwrap() as u32);
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            while state.terminal(id).is_some() {
+                assert!(tokio::time::Instant::now() < deadline, "round {round}: the terminal is removed");
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            // Removed, so everything for it is queued: count what each viewer got.
+            for (who, c) in [("owner", &mut a), ("reader", &mut g)] {
+                let mut exits = 0;
+                while let Some(g) = c.within(20).await {
+                    if matches!(g, Got::Event { topic, .. } if topic == "terminal.exit") {
+                        exits += 1;
+                    }
+                }
+                assert_eq!(exits, 1, "round {round}: the {who} got {exits} terminal.exit");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn input_to_an_exited_terminal_answers_failed() {
         let (state, _, r) =

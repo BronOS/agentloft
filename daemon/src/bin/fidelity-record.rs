@@ -121,6 +121,8 @@ fn record(a: Args) -> Result<(), String> {
     let mut process = PortablePtyBackend.spawn(&spec).map_err(|e| format!("spawn: {e}"))?;
     let mut reader = process.reader();
     let mut writer = process.writer();
+    let kill = process.killer();
+    let wait = process.waiter();
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
@@ -154,7 +156,7 @@ fn record(a: Args) -> Result<(), String> {
             if grid.screen_text().contains(text.as_str()) {
                 waiting = None;
             } else if since.elapsed() > EXPECT_DEADLINE {
-                let _ = process.kill_group();
+                let _ = kill();
                 return Err(format!("timed out waiting for {text:?}; the screen:\n{}", grid.screen_text()));
             } else {
                 continue;
@@ -186,9 +188,9 @@ fn record(a: Args) -> Result<(), String> {
     }
     if !ended {
         eprintln!("fidelity-record: {:?} passed, killing the program", a.max);
-        let _ = process.kill_group();
+        let _ = kill();
     }
-    let status = process.wait().map_err(|e| e.to_string())?;
+    let status = wait().map_err(|e| e.to_string())?;
     let header = Header { cols: a.cols, rows: a.rows, argv: a.argv, note: a.note };
     let fixture = Fixture { header, records };
     let bytes = fixture.encode();
