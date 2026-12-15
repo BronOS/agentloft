@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-State: Step 1 (protocol skeleton) is built. Nothing past it exists yet: no terminals, store, plugins or clients.
+State: Step 1 (protocol skeleton) is built and passed. Nothing past it exists yet: no terminals, store, plugins or clients.
 
 ## Layout
 

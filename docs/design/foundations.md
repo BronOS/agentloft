@@ -340,6 +340,8 @@ mapped to keep, plugin, structural, drop or open). *Passes when* the owner has r
 **Step 1: protocol skeleton.** The `protocol` crate, TS generation with its bytes test, and the capability table
 mechanism (a method without a capability does not compile). *Passes when* one method runs end to end (Rust →
 generated TS → a typed call from a test client) and is refused for the wrong principal.
+(Met on 2026-12-15: `sdk/test/skeleton.test.ts`, run on macOS locally and on Linux in CI; the first macOS CI run
+was cancelled twice for lack of a GitHub runner, never reaching our code.)
 
 **Step 2: walking skeleton (a team run, four spikes in parallel).**
 1. Terminal fidelity: snapshots from the Rust grid redrawn by xterm.js match live output for Claude's TUI, vim, htop
