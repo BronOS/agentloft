@@ -170,6 +170,8 @@ pub enum MouseEncoding {
     Utf8,
     /// `?1006`
     Sgr,
+    /// `?1016`
+    SgrPixels,
 }
 
 /// Modes that live outside the screens.
@@ -190,6 +192,8 @@ pub struct Modes {
     pub sync: bool,
     /// DECSCUSR's parameter, when the program set one.
     pub cursor_style: Option<u8>,
+    /// `?45`: a backspace at the first column goes to the end of the line above.
+    pub reverse_wraparound: bool,
 }
 
 impl Default for Modes {
@@ -208,6 +212,7 @@ impl Default for Modes {
             newline: false,
             sync: false,
             cursor_style: None,
+            reverse_wraparound: false,
         }
     }
 }
@@ -228,6 +233,8 @@ pub struct Model {
     /// The last thing the stream did was print a character, so a zero-width one next joins it. xterm.js forgets that
     /// at any control or sequence, so the snapshot prints that character again last.
     pub joins: bool,
+    /// The tab stops (columns, 0-based) when they are not the default of every 8 columns.
+    pub tabs: Option<Vec<u16>>,
 }
 
 /// The bytes that redraw `model` in a fresh xterm.js of `model.cols` x `model.rows`.
@@ -253,6 +260,12 @@ pub fn encode(model: &Model) -> Vec<u8> {
             alt
         }
     };
+    if let Some(stops) = &model.tabs {
+        e.out.extend_from_slice(b"\x1b[3g");
+        for stop in stops {
+            write!(e.out, "\x1b[{}G\x1bH", stop + 1).expect("writing to a Vec");
+        }
+    }
     if active.saved != Cursor::default() {
         e.save_cursor(&active.saved);
     }
@@ -429,6 +442,8 @@ impl Encoder {
         set(m.mouse == MouseMode::Motion, "\x1b[?1003h");
         set(m.mouse_encoding == MouseEncoding::Utf8, "\x1b[?1005h");
         set(m.mouse_encoding == MouseEncoding::Sgr, "\x1b[?1006h");
+        set(m.mouse_encoding == MouseEncoding::SgrPixels, "\x1b[?1016h");
+        set(m.reverse_wraparound, "\x1b[?45h");
         set(m.focus, "\x1b[?1004h");
         set(m.bracketed_paste, "\x1b[?2004h");
         set(!m.autowrap, "\x1b[?7l");
@@ -513,6 +528,21 @@ pub enum Query {
 pub enum Event {
     /// The byte that switches to the alternate screen is next: the grid keeps the normal screen as it is now.
     AltEnter(AltVariant),
+    /// The alternate screen was left by `?47l`, `?1047l` or `?1049l` (the mode given): the grid switches back as
+    /// xterm.js does, and gives the normal screen its own scroll region again.
+    AltLeave(u16),
+    /// DECSC (`ESC 7`, `CSI s`) and DECRC (`ESC 8`, `CSI u`): xterm.js keeps the saved row in the buffer, so a
+    /// restore after the screen scrolled comes back that many rows higher; alacritty keeps it on the screen.
+    SaveCursor,
+    RestoreCursor,
+    /// HTS (`ESC H`) and TBC (`CSI g`, `CSI 3 g`; `all` for the latter): the grid keeps the tab stops, which no
+    /// crate exposes.
+    TabSet,
+    TabClear {
+        all: bool,
+    },
+    /// RIS (`ESC c`).
+    Reset,
     Query(Query),
     /// DECOM was reset: xterm.js homes the cursor (alacritty does not).
     OriginReset,
@@ -571,6 +601,8 @@ pub struct Scanner {
     /// Mouse reporting as xterm.js keeps it: resetting any of the tracking modes turns it off.
     pub mouse: MouseMode,
     pub mouse_encoding: MouseEncoding,
+    /// `?45`.
+    pub reverse_wraparound: bool,
     /// Modes a grid may not keep (vt100 has none of these but origin, which it keeps privately).
     pub origin: bool,
     pub autowrap: bool,
@@ -601,6 +633,7 @@ impl Scanner {
             sync: false,
             mouse: MouseMode::Off,
             mouse_encoding: MouseEncoding::Default,
+            reverse_wraparound: false,
             origin: false,
             autowrap: true,
             focus: false,
@@ -657,7 +690,7 @@ impl Scanner {
                     _ => None,
                 };
                 self.settings_query = false;
-                self.joins = false;
+                // `joins` holds until the sequence ends: REP (`CSI n b`) still repeats the character before it.
                 self.state = State::Escape;
                 self.tail.clear();
                 self.tail.push(b);
@@ -799,9 +832,18 @@ impl Scanner {
                 // RIS: a full reset.
                 let rows = self.rows;
                 *self = Scanner::new(rows);
+                return Some(Event::Reset);
+            }
+            b'H' => {
+                self.done();
+                return Some(Event::TabSet);
             }
             b'\\' => {
                 self.done();
+            }
+            b'7' | b'8' => {
+                self.done();
+                return Some(if b == b'7' { Event::SaveCursor } else { Event::RestoreCursor });
             }
             0x30..=0x7e => self.done(),
             _ => {}
@@ -879,6 +921,9 @@ impl Scanner {
         match (self.private, self.intermediates.as_slice(), final_byte) {
             (None, [], b'c') if p(0) == 0 => Some(Event::Query(Query::PrimaryAttributes)),
             (Some(b'>'), [], b'c') if p(0) == 0 => Some(Event::Query(Query::SecondaryAttributes)),
+            (None, [], b's') => Some(Event::SaveCursor),
+            (None, [], b'g') if p(0) == 0 || p(0) == 3 => Some(Event::TabClear { all: p(0) == 3 }),
+            (None, [], b'u') => Some(Event::RestoreCursor),
             (None, [], b'n') if p(0) == 5 => Some(Event::Query(Query::Status)),
             (None, [], b'n') if p(0) == 6 => Some(Event::Query(Query::CursorPosition)),
             (Some(b'?'), [], b'n') if p(0) == 6 => Some(Event::Query(Query::ExtendedCursorPosition)),
@@ -917,6 +962,7 @@ impl Scanner {
             (None, [b'!'], b'p') => {
                 // DECSTR: a soft reset clears the scroll region and the shift.
                 self.origin = false;
+                self.reverse_wraparound = false;
                 self.autowrap = true;
                 self.insert = false;
                 if self.alt.is_some() {
@@ -939,6 +985,8 @@ impl Scanner {
                         1002 => self.mouse = MouseMode::Drag,
                         1003 => self.mouse = MouseMode::Motion,
                         1006 if on => self.mouse_encoding = MouseEncoding::Sgr,
+                        1016 if on => self.mouse_encoding = MouseEncoding::SgrPixels,
+                        45 => self.reverse_wraparound = on,
                         1006 | 1016 => self.mouse_encoding = MouseEncoding::Default,
                         6 => {
                             self.origin = on;
@@ -960,6 +1008,7 @@ impl Scanner {
                             } else if !on && self.alt.is_some() {
                                 self.alt = None;
                                 self.alt_region = None;
+                                event = Some(Event::AltLeave(mode));
                             }
                         }
                         _ => {}
@@ -985,6 +1034,7 @@ impl Scanner {
     /// A C0 control inside an escape or a control sequence runs at once, as in xterm.js; it is not part of the tail.
     fn executes(&mut self, b: u8) -> bool {
         if b < 0x20 {
+            self.joins = false;
             match b {
                 0x0e => self.shift_out = true,
                 0x0f => self.shift_out = false,
@@ -1001,9 +1051,11 @@ impl Scanner {
         }
     }
 
+    /// A sequence ended: xterm.js forgets the character before it.
     fn done(&mut self) {
         self.state = State::Ground;
         self.tail.clear();
+        self.joins = false;
     }
 }
 

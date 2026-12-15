@@ -52,6 +52,9 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
             let state = match mode {
                 4 => set(at.modes.insert),
                 20 => set(at.modes.newline),
+                // Keyboard action and send/receive: permanently reset and set in xterm.js.
+                2 => 4,
+                12 => 3,
                 _ => 0,
             };
             format!("\x1b[{mode};{state}$y").into_bytes()
@@ -68,7 +71,8 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
     }
 }
 
-/// DECRQM's state for a private mode, as xterm.js 6 reports it: 1 set, 2 reset, 4 permanently reset, 0 unknown.
+/// DECRQM's state for a private mode, as xterm.js 6 reports it: 1 set, 2 reset, 3 permanently set, 4 permanently
+/// reset, 0 unknown.
 fn private_mode(mode: u16, at: &Answering) -> u8 {
     let m = at.modes;
     match mode {
@@ -84,10 +88,16 @@ fn private_mode(mode: u16, at: &Answering) -> u8 {
         1003 => set(m.mouse == MouseMode::Motion),
         1004 => set(m.focus),
         1006 => set(m.mouse_encoding == MouseEncoding::Sgr),
+        1016 => set(m.mouse_encoding == MouseEncoding::SgrPixels),
+        45 => set(m.reverse_wraparound),
+        // Autorepeat is permanently set, backarrow-sends-backspace permanently reset, and `?1048` always reads set.
+        8 => 3,
+        67 => 4,
+        1048 => 1,
         2004 => set(m.bracketed_paste),
         2026 => set(m.sync),
-        // Known to xterm.js, not tracked here: cursor blink, reverse wraparound, SGR pixel mouse.
-        12 | 45 | 1016 => 2,
+        // Known to xterm.js, not tracked here: cursor blink (an option there, not a mode).
+        12 => 2,
         1005 | 1015 => 4,
         _ => 0,
     }

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 
-use super::{Grid, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
+use super::{Grid, Kill, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
 
 /// The most output one fake program produces in total, flood included.
 pub const FAKE_OUTPUT_CAP: usize = 16 << 20;
@@ -145,18 +145,35 @@ impl PtyProcess for FakeProcess {
     }
 
     fn killer(&mut self) -> Killer {
-        let (log, life, pipe) = (self.log.clone(), self.life.clone(), self.pipe.clone());
-        Arc::new(move || {
-            log.kills.fetch_add(1, Ordering::SeqCst);
-            life.exit(None);
-            pipe.close();
-            Ok(())
-        })
+        Arc::new(FakeKill { log: self.log.clone(), life: self.life.clone(), pipe: self.pipe.clone() })
     }
 
     fn waiter(&mut self) -> Waiter {
         let life = self.life.clone();
         Box::new(move || Ok(life.wait()))
+    }
+}
+
+struct FakeKill {
+    log: Arc<FakeLog>,
+    life: Arc<Life>,
+    pipe: Arc<Pipe>,
+}
+
+impl Kill for FakeKill {
+    fn hangup(&self, leader_gone: bool) -> io::Result<()> {
+        // A fake program starts nothing that could outlive it.
+        if leader_gone {
+            return Ok(());
+        }
+        self.log.kills.fetch_add(1, Ordering::SeqCst);
+        self.life.exit(None);
+        self.pipe.close();
+        Ok(())
+    }
+
+    fn finish(&self, _leader_gone: bool) -> io::Result<()> {
+        Ok(())
     }
 }
 

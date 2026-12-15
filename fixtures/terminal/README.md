@@ -15,6 +15,14 @@ One entry per fixture: what it exercises, then how it was made, its size and its
   `cat scripts/wide.txt`; 1,312 bytes; 80x24.
 - `modes.rec` (hand-written): keypad and cursor keys, mouse tracking and SGR encoding, focus, bracketed paste, a scroll region, origin, insert, DEC line drawing in G0 and in G1 with SO/SI, DECSC/DECRC, a hidden beam cursor, synchronized output, autowrap off, a pending wrap, and a pen left set.
   `sh scripts/modes.sh`; 1,444 bytes; 80x24.
+- `edges.rec` (hand-written): where a grid and xterm.js part ways. A scroll region set on the alternate screen and the
+  normal screen scrolled after it (each screen has its own); `?47` and `?1047`; bytes that are not UTF-8 (shown as
+  nothing); DECRC after the screen scrolled; REP; custom tab stops, left set.
+  `sh scripts/edges.sh`; 1,615 bytes; 80x24.
+- `alt.rec` (hand-written): the alternate screen entered after real content (colours, scrollback, a wrapped line, a
+  scroll region, the cursor), so the normal screen behind it is compared while the alternate one shows; reverse
+  wraparound and SGR-pixel mouse reports left set.
+  `sh scripts/alt.sh`; 1,266 bytes; 80x24.
 - `scrollback.rec`: 1,300 lines, past the 1,000-line scrollback, with wrapped and coloured lines among them.
   `sh scripts/scrollback.sh`; 50,335 bytes; 80x24.
 - `vim.rec`: the alternate screen with the normal one behind it, cursor addressing, insertion of wide text, visual mode, search, line numbers.
