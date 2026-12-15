@@ -1,0 +1,17 @@
+[package]
+name = "agentloft-desktop"
+version = "0.0.0"
+edition = "2024"
+description = "macOS spike: one xterm.js terminal in a Tauri v2 window"
+publish = false
+
+# Its own project, outside the workspace: Tauri's Linux dependencies stay out of the workspace's CI.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
