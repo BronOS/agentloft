@@ -114,7 +114,8 @@
 .av {
   position: relative; width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 10px;
   font-weight: 700; font-size: 12px; letter-spacing: 0.02em;
-  color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent);
+  /* Light: the initials are the project colour darkened, so they pass 4.5:1 on the tint. */
+  color: light-dark(color-mix(in srgb, var(--c) 55%, #000), var(--c)); background: color-mix(in srgb, var(--c) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent);
 }
 .av:hover { background: color-mix(in srgb, var(--c) 24%, transparent); }
@@ -201,6 +202,8 @@
 .composer { margin: 0 10px 10px; padding: 8px 10px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); color: var(--al-fg-subtle); background: var(--al-surface-1); }
 .bottom .term { padding-top: 6px; }
 .files .tree li { height: 23px; }
+.vtab { border: 0; background: none; padding: 2px 6px; margin-left: -6px; margin-right: 6px; border-radius: 4px; font: inherit; color: var(--al-fg-subtle); letter-spacing: inherit; text-transform: inherit; }
+.vtab[aria-selected='true'] { color: var(--al-fg); background: var(--al-surface-3); }
 </style>
 </head>
 <body>
@@ -213,14 +216,14 @@
     <button class="newtab" id="plus"><span>New tab</span><span class="key">⌘T</span></button>
     <div class="cap">Tabs <span class="n">20</span><span class="sp"></span><span id="tabsTools"></span></div>
     <ul class="tabs" id="tabs" role="tree" aria-label="Tabs"></ul>
-    <div class="files"><div class="cap">Files <span class="sp"></span></div><div id="files"></div></div>
+    <div class="files"><div class="cap" role="tablist" aria-label="Left panel views"><button class="vtab" role="tab" aria-selected="true">Files</button><button class="vtab" role="tab">Search</button><button class="vtab" role="tab">Git 2</button><span class="sp"></span></div><div id="files"></div></div>
   </aside>
   <div class="bar" id="bar"></div>
   <main class="card centre">
     <div class="split" id="split"></div>
   </main>
   <section class="card right" aria-label="Right panel">
-    <div class="ch">Room <span class="meta">review · 4</span><span class="sp"></span></div>
+    <div class="ch"><div class="ch-tabs" role="tablist" aria-label="Right panel views"><button class="ch-tab" role="tab" aria-selected="true">Room 4</button><button class="ch-tab" role="tab">Browser</button><button class="ch-tab" role="tab">Notes</button></div><span class="sp"></span></div>
     <div class="cb"><div id="room"></div><div class="composer">Message the room…</div></div>
   </section>
   <section class="card bottom" aria-label="Bottom panel">

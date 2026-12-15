@@ -62,7 +62,6 @@
   // ── Menus: popover="auto", opened by an invoker button; roles and arrow keys set here ──
   const hasAnchor = CSS.supports('position-area: block-end')
   const hasInvoker = 'command' in HTMLButtonElement.prototype
-  let keyboardOpen = false
   let anchorN = 0
 
   function wireMenu(trigger, menu) {
@@ -80,10 +79,10 @@
       trigger.addEventListener('click', () => (menu.matches(':popover-open') ? menu.hidePopover() : menu.showPopover()))
     }
     trigger.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') keyboardOpen = true
+      if (e.key === 'Enter' || e.key === ' ') menu._kb = true
       if (e.key === 'ArrowDown') {
         e.preventDefault()
-        keyboardOpen = true
+        menu._kb = true
         if (!menu.matches(':popover-open')) trigger.click()
         else items(menu)[0]?.focus()
       }
@@ -92,8 +91,9 @@
       const open = e.newState === 'open'
       trigger.setAttribute('aria-expanded', String(open))
       if (open && !hasAnchor) place(trigger, menu)
-      if (open && keyboardOpen) items(menu)[0]?.focus()
-      keyboardOpen = false
+      // Per menu: opening one popover="auto" menu closes another, whose toggle must not clear this one's flag.
+      if (open && menu._kb) items(menu)[0]?.focus()
+      menu._kb = false
     })
   }
 

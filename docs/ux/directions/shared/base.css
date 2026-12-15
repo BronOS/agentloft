@@ -307,6 +307,10 @@ svg.i {
 .mi:focus-visible {
   box-shadow: inset 0 0 0 2px var(--al-focus);
 }
+/* On a tinted (hovered, focused) row the weakest text step drops under 4.5:1: lift it one step. */
+.mi:is(:hover, :focus) :is(.hint, .key) {
+  color: var(--al-fg-muted);
+}
 .mi .lbl {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -425,8 +429,8 @@ svg.i {
 .tree .mod {
   margin-left: auto;
   font-size: var(--al-text-s);
-  color: var(--al-status-needs-you);
-  font-weight: 600;
+  color: var(--al-fg-muted);
+  font-weight: 700;
 }
 .room {
   list-style: none;
