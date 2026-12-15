@@ -3,8 +3,9 @@
 // program gets when it turns mouse tracking on without asking for SGR (macOS's vim does). Both are a person's
 // gestures. Focus reports are not: a refocus must not take the size, so they are dropped.
 //
-// The protocol's input is text: a default-encoding report past column or row 95 (bytes above 127) reaches the
-// program UTF-8 encoded, as in xterm's UTF-8 mouse mode, not as raw bytes.
+// The protocol's input is text, written to the pty as UTF-8. A default-encoding report past column or row 95 carries
+// bytes 128-255, which would reach the program as two UTF-8 bytes each and be read as other input (a click at column
+// 100 in vim could type a key). Such a report is dropped; SGR mouse reports have no limit.
 
 import type { IDisposable, Terminal } from '@xterm/xterm'
 
@@ -15,7 +16,9 @@ export function forwardInput(term: Pick<Terminal, 'onData' | 'onBinary'>, send: 
     term.onData((data) => {
       if (!FOCUS_REPORTS.has(data)) send(data)
     }),
-    term.onBinary((data) => send(data)),
+    term.onBinary((data) => {
+      if (!/[^\x00-\x7f]/.test(data)) send(data)
+    }),
   ]
   return { dispose: () => subs.forEach((s) => s.dispose()) }
 }
