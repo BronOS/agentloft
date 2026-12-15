@@ -80,6 +80,105 @@ async fn close_ends_the_whole_process_group() {
 }
 
 #[tokio::test]
+async fn close_ends_jobs_in_groups_of_their_own_and_nohup_jobs() {
+    // Job control puts each job in a process group of its own, as an interactive shell does; nohup ignores SIGHUP.
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("set -m; sleep 300 & a=$!; nohup sleep 300 >/dev/null 2>&1 & echo \"jobs $a $! end\"; wait"),
+    )
+    .expect("spawn");
+    let seen = read_until(&terminal, " end").await;
+    let jobs: Vec<i32> = seen
+        .split("jobs ")
+        .nth(1)
+        .unwrap_or_default()
+        .split_whitespace()
+        .take(2)
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let _cleanup = KillOnDrop(jobs.clone());
+    assert_eq!(jobs.len(), 2, "both jobs started: {seen:?}");
+    for &job in &jobs {
+        // SAFETY: both only read a process's ids.
+        let (group, session) = unsafe { (libc::getpgid(job), libc::getsid(job)) };
+        assert_ne!(group, session, "job {job} has a group of its own");
+    }
+    terminal.close();
+    let deadline = Instant::now() + WAIT;
+    while jobs.iter().any(|&job| process_alive(job)) {
+        assert!(Instant::now() < deadline, "every job is gone after close");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The pid a script printed as `job <pid> end`.
+fn job_pid(seen: &str) -> i32 {
+    seen.split("job ").nth(1).and_then(|rest| rest.split_whitespace().next()?.parse().ok()).expect("the job's pid")
+}
+
+#[tokio::test]
+async fn close_ends_what_an_exited_program_left_behind() {
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        // The job ignores SIGHUP from its fork on (a trap inside it may come after the shell exits, and the hangup
+        // the shell's exit sends would end it first).
+        spec("trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo \"job $! end\""),
+    )
+    .expect("spawn");
+    let job = job_pid(&read_until(&terminal, " end").await);
+    let _cleanup = KillOnDrop(vec![job]);
+    let mut exit = terminal.on_exit();
+    tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("the shell exits").expect("open");
+    assert!(process_alive(job), "the job outlives the shell");
+    terminal.close();
+    let deadline = Instant::now() + WAIT;
+    while process_alive(job) {
+        assert!(Instant::now() < deadline, "the job is gone after close");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[tokio::test]
+async fn the_exit_is_reported_once_what_ignored_the_hangup_is_killed() {
+    // The daemon waits for the exit before it exits: by then nothing the terminal started may be left.
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo \"job $! end\"; wait"),
+    )
+    .expect("spawn");
+    let job = job_pid(&read_until(&terminal, " end").await);
+    let _cleanup = KillOnDrop(vec![job]);
+    terminal.close();
+    let mut exit = terminal.on_exit();
+    tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("the shell exits").expect("open");
+    assert!(!process_alive(job), "the job is gone when the exit is reported");
+}
+
+/// Kills what a failed test left running.
+struct KillOnDrop(Vec<i32>);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        for &pid in &self.0 {
+            if process_alive(pid) {
+                // SAFETY: only sends a signal, to a process this test started.
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+    }
+}
+
+/// Whether `pid` runs (a zombie, which is already dead, does not count).
+fn process_alive(pid: i32) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().expect("ps");
+    let stat = String::from_utf8_lossy(&out.stdout);
+    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+}
+
+#[tokio::test]
 async fn close_kills_a_program_that_closed_the_pty_and_ignores_hangups() {
     // On Linux the pty's output ends once no process holds its other side; the program runs on regardless.
     let terminal = Terminal::spawn(

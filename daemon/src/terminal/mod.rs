@@ -59,15 +59,24 @@ pub trait PtyProcess: Send {
     /// The program's input. Taken once.
     fn writer(&mut self) -> Box<dyn Write + Send>;
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
-    /// What kills everything the program started (SIGHUP, then SIGKILL). Taken once; it holds no lock of the
-    /// process, so it works while the waiter blocks.
+    /// What kills everything the program started. Taken once; it holds no lock of the process, so it works while the
+    /// waiter blocks.
     fn killer(&mut self) -> Killer;
     /// What blocks until the program exits: its exit code, or `None` when a signal ended it. Taken once.
     fn waiter(&mut self) -> Waiter;
 }
 
-/// Kills a program's processes; callable from any thread, any number of times.
-pub type Killer = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
+/// Kills a program's processes; callable from any thread, any number of times. `leader_gone`: the program itself
+/// has exited and was reaped, so only what it left behind is signalled (and nothing, if its process id is in use
+/// again).
+pub trait Kill: Send + Sync {
+    /// SIGHUP to every process the program started. Quick.
+    fn hangup(&self, leader_gone: bool) -> io::Result<()>;
+    /// SIGKILL to what is left after a grace period; blocks for that period at most.
+    fn finish(&self, leader_gone: bool) -> io::Result<()>;
+}
+
+pub type Killer = Arc<dyn Kill>;
 /// Waits for a program's exit.
 pub type Waiter = Box<dyn FnOnce() -> io::Result<Option<i32>> + Send>;
 
@@ -162,6 +171,8 @@ pub struct Terminal {
     /// For resizes only: the kill and the wait are apart from it, so neither blocks the other.
     process: Mutex<Box<dyn PtyProcess>>,
     kill: Killer,
+    /// The second half of a close's kill, while it runs: the exit is reported after it.
+    finishing: Mutex<Option<thread::JoinHandle<()>>>,
     /// The grid has failed once: said once, not on every failure.
     grid_failed: AtomicBool,
     input: Arc<InputQueue>,
@@ -184,6 +195,7 @@ impl Terminal {
             state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false }),
             process: Mutex::new(process),
             kill,
+            finishing: Mutex::new(None),
             grid_failed: AtomicBool::new(false),
             input: Arc::new(InputQueue::default()),
             exit: watch::channel(None).0,
@@ -205,6 +217,8 @@ impl Terminal {
         let (tx, rx) = mpsc::channel(SUBSCRIPTION_CAPACITY);
         let lagged = Arc::new(AtomicBool::new(false));
         let mut state = lock(&self.state);
+        // A silent terminal publishes nothing, so dropped subscriptions are let go here too.
+        state.subscribers.retain(|s| !s.tx.is_closed());
         let (cols, rows) = state.grid.size();
         let snapshot = Snapshot { chunk: state.chunk, cols, rows, bytes: state.grid.snapshot() };
         if !state.ended {
@@ -216,7 +230,7 @@ impl Terminal {
     /// Queues `data` for the program and returns at once. `WouldBlock` when [`INPUT_QUEUE_BYTES`] are already queued
     /// (a program that stopped reading its input); `BrokenPipe` once the terminal is closed or its program gone.
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
-        self.input.push(data.to_vec(), true)
+        self.input.push(data.to_vec())
     }
 
     /// Resizes the pty and the grid (to [`MIN_COLS`] at least); every subscription gets [`Next::Resized`] in its
@@ -239,29 +253,44 @@ impl Terminal {
         lock(&self.state).grid.size()
     }
 
+    /// Subscriptions held.
+    #[cfg(test)]
+    fn subscribers(&self) -> usize {
+        lock(&self.state).subscribers.len()
+    }
+
+    /// Bytes queued for the program, being written included.
+    #[cfg(test)]
+    fn input_bytes(&self) -> usize {
+        lock(&self.input.inner).bytes
+    }
+
     /// `None` while the program runs, then `Some(code)` (`Some(None)` when a signal ended it).
     pub fn on_exit(&self) -> watch::Receiver<Option<Option<i32>>> {
         self.exit.subscribe()
     }
 
-    /// Ends every subscription, drops queued input and kills the program's process group (SIGHUP, then SIGKILL) on a
-    /// thread of its own, so the caller does not wait for the grace period. `on_exit` reports when the program is gone.
+    /// Ends every subscription, drops queued input and kills everything the program started: SIGHUP now, SIGKILL to
+    /// what is left after a grace period, on a thread of its own so the caller does not wait. `on_exit` reports when
+    /// the program is gone and, if it was still running, once that kill has finished.
     pub fn close(&self) {
         self.input.close();
         self.end();
-        // Even when the output has ended: a program can close the pty and run on. Once it is reaped, its process
-        // group id may belong to someone else, so then nothing is signalled.
-        if self.exit.borrow().is_some() {
-            return;
+        // Even when the output has ended (a program can close the pty and run on), and even after the program exited:
+        // what it started may still run.
+        let leader_gone = self.exit.borrow().is_some();
+        if let Err(e) = self.kill.hangup(leader_gone) {
+            eprintln!("terminal: hangup failed: {e}");
         }
         let kill = self.kill.clone();
         let spawned = thread::Builder::new().name("pty-kill".into()).spawn(move || {
-            if let Err(e) = kill() {
+            if let Err(e) = kill.finish(leader_gone) {
                 eprintln!("terminal: kill failed: {e}");
             }
         });
-        if let Err(e) = spawned {
-            eprintln!("terminal: no thread to kill the process group: {e}");
+        match spawned {
+            Ok(finishing) => *lock(&self.finishing) = Some(finishing),
+            Err(e) => eprintln!("terminal: no thread to finish the kill: {e}"),
         }
     }
 
@@ -307,6 +336,12 @@ impl Terminal {
             eprintln!("terminal: wait failed: {e}");
             None
         });
+        // A close in progress finishes its kill first, so whoever waits for the exit (the daemon, before it exits)
+        // also waits for what ignored the hangup.
+        let finishing = lock(&self.finishing).take();
+        if let Some(finishing) = finishing {
+            let _ = finishing.join();
+        }
         self.exit.send_replace(Some(code));
     }
 
@@ -335,8 +370,9 @@ impl Terminal {
             replies
         };
         if !replies.is_empty() {
-            // Answers to the program's queries; dropped if its input is full (it is not reading anyway).
-            let _ = self.input.push(replies, false);
+            // Answers to the program's queries count against the input cap: dropped when it is full (the program is not
+            // reading anyway), so a program that asks forever cannot grow the daemon's memory.
+            let _ = self.input.push(replies);
         }
     }
 }
@@ -402,12 +438,12 @@ struct InputInner {
 }
 
 impl InputQueue {
-    fn push(&self, data: Vec<u8>, bounded: bool) -> io::Result<()> {
+    fn push(&self, data: Vec<u8>) -> io::Result<()> {
         let mut inner = lock(&self.inner);
         if inner.closed {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal closed"));
         }
-        if bounded && inner.bytes + data.len() > INPUT_QUEUE_BYTES {
+        if inner.bytes + data.len() > INPUT_QUEUE_BYTES {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "the program is not reading its input"));
         }
         inner.bytes += data.len();

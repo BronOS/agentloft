@@ -17,17 +17,18 @@ const fixtures = readdirSync(fixturesDir)
   .sort()
 
 /**
- * Known gaps, ruled acceptable: these cuts may fail, and only on these lines of the diff. In xterm.js a line keeps
+ * Known gaps, ruled acceptable: a cut may fail when every line of its diff is of this kind (a class, not cut numbers:
+ * other cut points hit the same class). In xterm.js a line keeps
  * "continues the line above" when the program overwrites the last column of the line before it; alacritty keeps that
  * flag on that last cell, so the overwrite clears it. Nothing on screen shows it (reflow on a resize and copying do).
  */
-const knownGaps: Record<string, { cuts: number[]; diff: RegExp }> = {
-  'less.rec': { cuts: [3487], diff: /^alternate line \d+ wrapped: true != false$/ },
+const knownGaps: Record<string, RegExp> = {
+  'less.rec': /^alternate line \d+ wrapped: true != false$/,
 }
 
 function unexpected(r: Result): Result['failures'] {
   const gap = r.grid === 'alacritty' ? knownGaps[r.fixture] : undefined
-  return r.failures.filter((f) => !gap || !gap.cuts.includes(f.cut) || !f.diffs.every((d) => gap.diff.test(d)))
+  return r.failures.filter((f) => !gap || !f.diffs.every((d) => gap.test(d)))
 }
 
 function summary(r: Result): string {

@@ -340,10 +340,13 @@ impl Live {
 
     /// Resizes the terminal, under the viewers' lock, and records who owned the size at that resize.
     fn resize_locked(&self, inner: &mut Inner, (cols, rows): (u16, u16)) -> bool {
-        if self.terminal.size() == (cols, rows) {
+        // Compared after the terminal's own clamp (a viewport narrower than its minimum is no change at the minimum):
+        // every resize holds this lock, so nothing else moves the size in between.
+        let before = self.terminal.size();
+        self.terminal.resize(cols, rows);
+        if self.terminal.size() == before {
             return false;
         }
-        self.terminal.resize(cols, rows);
         inner.resizes = inner.resizes.wrapping_add(1);
         let entry = (inner.resizes, inner.owner);
         inner.owners.push_back(entry);
@@ -722,6 +725,38 @@ mod socket_tests {
         }
     }
 
+    /// Before hello, a frame past the largest request's size is refused, not read and buffered.
+    #[tokio::test]
+    async fn an_oversized_frame_before_hello_is_refused() {
+        let (addr, _) = start(echo(), Limits::default()).await;
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://{addr}"), stream).await.unwrap();
+        // A valid hello, padded past the limit: read whole, it would be welcomed.
+        let hello = json!({"type": "hello", "token": "owner", "protocol": 1}).to_string();
+        let padded = format!("{hello}{}", " ".repeat(crate::server::MAX_CLIENT_MESSAGE));
+        let _ = ws.send(Message::text(padded)).await;
+        // The connection ends with no welcome, whatever comes before the end.
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("ended within 5 s") {
+                Some(Ok(Message::Text(t))) => assert!(!t.contains("welcome"), "{t}"),
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => break,
+            }
+        }
+    }
+
+    /// The largest request a client may send still fits: 64 KiB of control characters, six bytes each in JSON.
+    #[tokio::test]
+    async fn the_largest_input_fits_the_message_limit() {
+        let (addr, _) = start(echo(), Limits::default()).await;
+        let (mut ws, _) = connect(addr, "owner").await;
+        let t = open(&mut ws).await;
+        call(&mut ws, 2, "terminal.attach", json!({"terminal": t, "cols": 80, "rows": 24})).await;
+        let data = "\u{1}".repeat(crate::handlers::terminal::MAX_INPUT);
+        let (answer, _) = call(&mut ws, 3, "terminal.input", json!({"terminal": t, "data": data})).await;
+        assert_eq!(answer["result"], json!({}), "{answer}");
+    }
+
     #[tokio::test]
     async fn a_client_binary_frame_closes_the_connection() {
         let (addr, _) = start(echo(), Limits::default()).await;
@@ -750,28 +785,44 @@ mod socket_tests {
 
         let (mut tx, mut rx) = fast.split();
         let total: usize = 8 << 20;
-        let reader = tokio::spawn(async move {
-            let (mut bytes, mut snapshots) = (0usize, 0usize);
-            while bytes < total {
-                let msg = tokio::time::timeout(Duration::from_secs(20), rx.next()).await.expect("output keeps coming");
-                match got(msg.unwrap().unwrap()) {
-                    Got::Output { bytes: b, .. } => bytes += b.len(),
-                    Got::Snapshot { .. } => snapshots += 1,
-                    _ => {}
+        // The sender waits until the reading viewer has every byte sent so far, so at most one input (32 KiB) is in
+        // flight: within the 64 KiB cap, so the reading viewer can never fall behind, however loaded the machine.
+        // (Paced by time instead, a loaded machine let the reading viewer's queue pass the cap; it was resynced, the
+        // snapshot replaced bytes it then never counted, and it waited for them until the timeout.)
+        const WINDOW: usize = 0;
+        let received = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reader = tokio::spawn({
+            let received = received.clone();
+            async move {
+                let (mut bytes, mut snapshots) = (0usize, 0usize);
+                while bytes < total {
+                    let msg = tokio::time::timeout(Duration::from_secs(20), rx.next())
+                        .await
+                        .unwrap_or_else(|_| panic!("output stopped at {bytes} of {total} bytes"));
+                    match got(msg.unwrap().unwrap()) {
+                        Got::Output { bytes: b, .. } => bytes += b.len(),
+                        Got::Snapshot { .. } => snapshots += 1,
+                        Got::Text(v) => assert!(v.get("error").is_none(), "an input was refused: {v}"),
+                        _ => {}
+                    }
+                    received.store(bytes, std::sync::atomic::Ordering::SeqCst);
                 }
+                (bytes, snapshots)
             }
-            (bytes, snapshots)
         });
         let chunk = "z".repeat(32 * 1024);
         let mut id = 10;
         let mut sent = 0;
         while sent < total {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            while sent - received.load(std::sync::atomic::Ordering::SeqCst) > WINDOW {
+                assert!(tokio::time::Instant::now() < deadline, "the echo stopped");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
             id += 1;
             let req = json!({"type": "request", "id": id, "method": "terminal.input", "params": {"terminal": t, "data": chunk}});
             tx.send(Message::text(req.to_string())).await.unwrap();
             sent += chunk.len();
-            // Answers come back on the reader's side; pace the input so the 1 MiB input queue never fills.
-            tokio::time::sleep(Duration::from_micros(200)).await;
         }
         let (bytes, snapshots) = tokio::time::timeout(Duration::from_secs(60), reader).await.unwrap().unwrap();
         assert_eq!(bytes, total, "the reading viewer got every byte");

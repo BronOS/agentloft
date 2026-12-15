@@ -6,8 +6,9 @@
 // Every keydown that may type a character gets a sample, timed or missed: a key that produced no data, whose echo
 // never came, or that was not rendered within the timeout is written with `missed` set and `latency: null`, so a
 // lost key counts as a failure rather than disappearing. A frame is matched against every key still waiting, oldest
-// first, so one lost echo does not hold the keys after it. Output with no key waiting (the line `cat` prints back
-// after Enter) is ignored.
+// first, so one lost echo does not hold the keys after it. Echoes come in typing order, so once a line's Enter is
+// echoed, a key of that line still waiting has lost its echo and is missed; the copy of the line `cat` prints right
+// after the Enter is skipped, so it is never taken for an echo.
 
 export type Missed = 'no-data' | 'no-echo' | 'no-render'
 
@@ -34,7 +35,8 @@ export type Sample = {
   missed: Missed | null
 }
 
-type Live = Sample & { echo: string }
+/** `line`: for an Enter, the text typed on its line, which `cat` prints back after the Enter's echo. */
+type Live = Sample & { echo: string; line: string }
 
 export const TIMEOUT_MS = 1000
 /** Keys that type nothing by themselves. */
@@ -52,6 +54,10 @@ export class Latency {
   #next = 0
   /** The keydown being dispatched right now, if any: the one whose data xterm.js is about to produce. */
   #current: Live | null = null
+  /** What was typed since the last Enter. */
+  #line = ''
+  /** The copy of a line `cat` will print, when it was not in the frame that held the Enter's echo. */
+  #catCopy: string | null = null
   #flushTimer: ReturnType<typeof setTimeout> | undefined
   #expiry: ReturnType<typeof setInterval> | undefined
   readonly #flush: (samples: Sample[]) => void
@@ -79,6 +85,7 @@ export class Latency {
       latency: null,
       missed: null,
       echo: '',
+      line: '',
     }
     this.#pending.push(sample)
     // xterm.js turns a keydown into data within the same dispatch; data later than that (an IME or dead-key commit)
@@ -96,6 +103,8 @@ export class Latency {
     // sequence) is not a timed key: the keys waiting for data are dropped, so they are not matched to it.
     const current = this.#current
     this.#current = null
+    const line = this.#line
+    this.#line = data === '\r' ? '' : line + data
     if (!(data === '\r' || ([...data].length === 1 && data >= ' ' && data !== '\x7f'))) {
       // Not a timed key: drop the keydown that produced it (an arrow, Tab); data no key produced (a paste, a mouse
       // report) leaves the waiting keys alone.
@@ -108,6 +117,7 @@ export class Latency {
     sample.data = data
     sample.tSend = performance.now()
     sample.echo = data === '\r' ? '\r\n' : data
+    sample.line = line
     this.#awaiting.push(sample)
   }
 
@@ -118,14 +128,29 @@ export class Latency {
     const text = decoder.decode(bytes)
     const hit: Live[] = []
     let from = 0
+    if (this.#catCopy !== null) {
+      if (text.startsWith(this.#catCopy)) from = this.#catCopy.length
+      this.#catCopy = null
+    }
     for (const sample of [...this.#awaiting]) {
+      if (!this.#awaiting.includes(sample)) continue // ended as missed by an Enter below
+      // A key before a waiting Enter has its echo before the Enter's.
+      const enterAfter = this.#awaiting.some((s) => s.i > sample.i && s.echo === '\r\n')
+      const end = enterAfter && sample.echo !== '\r\n' ? text.indexOf('\r\n', from) : -1
       const at = text.indexOf(sample.echo, from)
-      if (at < 0) continue // its echo is not here (lost, or later): the keys after it may still match
+      if (at < 0 || (end >= 0 && at >= end)) continue // its echo is not here (lost, or later): later keys may match
       from = at + sample.echo.length
       sample.tFrame = now
       sample.chunk = chunk
       hit.push(sample)
       this.#awaiting.splice(this.#awaiting.indexOf(sample), 1)
+      if (sample.echo === '\r\n') {
+        // The keys of this line that are still waiting lost their echo; `cat`'s copy of the line is not an echo.
+        for (const lost of this.#awaiting.filter((s) => s.i < sample.i)) this.#miss(this.#awaiting, lost, 'no-echo')
+        const copy = sample.line + '\r\n'
+        if (from === text.length) this.#catCopy = copy
+        else if (text.startsWith(copy, from)) from += copy.length
+      }
     }
     if (hit.length === 0) return undefined
     return () => {
@@ -154,16 +179,18 @@ export class Latency {
       [this.#awaiting, 'no-echo'],
       [this.#rendering, 'no-render'],
     ] as const) {
-      for (const s of queue.filter(old)) {
-        queue.splice(queue.indexOf(s), 1)
-        s.missed = why
-        this.#done(s)
-      }
+      for (const s of queue.filter(old)) this.#miss(queue, s, why)
     }
     if (this.#waiting() === 0) {
       clearInterval(this.#expiry)
       this.#expiry = undefined
     }
+  }
+
+  #miss(queue: Live[], sample: Live, why: Missed): void {
+    queue.splice(queue.indexOf(sample), 1)
+    sample.missed = why
+    this.#done(sample)
   }
 
   #waiting(): number {
@@ -175,7 +202,7 @@ export class Latency {
   }
 
   #done(sample: Live): void {
-    const { echo: _, ...rest } = sample
+    const { echo: _, line: __, ...rest } = sample
     this.samples.push(rest)
     this.samples.sort((a, b) => a.i - b.i)
     // Write the file away from the next key: right after a line ends (the driver sends Enter every 64 keys), or

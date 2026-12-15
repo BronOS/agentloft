@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 
-use super::{Grid, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
+use super::{Grid, Kill, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
 
 /// The most output one fake program produces in total, flood included.
 pub const FAKE_OUTPUT_CAP: usize = 16 << 20;
@@ -27,6 +27,9 @@ pub struct FakeScript {
     pub flood_pause: Option<std::time::Duration>,
     /// Input is echoed back as output, as `cat` on a pty does.
     pub echo: bool,
+    /// Nothing is produced until the first input arrives (or [`FAKE_START_WAIT`] passed), so a test can subscribe
+    /// before the output starts.
+    pub wait_for_input: bool,
     /// Writes block until the program is killed: a program that stopped reading its input.
     pub stall_writes: bool,
     /// The output ends (end of file) once produced, while the program runs on: on Linux, a program that closed every
@@ -80,11 +83,18 @@ impl PtyBackend for FakeBackend {
         let pipe = Arc::new(Pipe::default());
         let life = Arc::new(Life::default());
         let script = self.script.clone();
-        let (out, alive) = (pipe.clone(), life.clone());
-        thread::Builder::new().name("fake-pty-output".into()).spawn(move || produce(&script, &out, &alive))?;
+        let input = Arc::new(Gate::default());
+        let (out, alive, started) = (pipe.clone(), life.clone(), input.clone());
+        thread::Builder::new().name("fake-pty-output".into()).spawn(move || {
+            if script.wait_for_input {
+                started.wait(FAKE_START_WAIT);
+            }
+            produce(&script, &out, &alive)
+        })?;
         Ok(Box::new(FakeProcess {
             pipe,
             life,
+            input,
             log: self.log.clone(),
             echo: self.script.echo,
             stall_writes: self.script.stall_writes,
@@ -119,6 +129,7 @@ fn produce(script: &FakeScript, pipe: &Pipe, life: &Life) {
 struct FakeProcess {
     pipe: Arc<Pipe>,
     life: Arc<Life>,
+    input: Arc<Gate>,
     log: Arc<FakeLog>,
     echo: bool,
     stall_writes: bool,
@@ -133,6 +144,7 @@ impl PtyProcess for FakeProcess {
         Box::new(FakeWriter {
             pipe: self.pipe.clone(),
             life: self.life.clone(),
+            input: self.input.clone(),
             log: self.log.clone(),
             echo: self.echo,
             stall: self.stall_writes,
@@ -145,13 +157,7 @@ impl PtyProcess for FakeProcess {
     }
 
     fn killer(&mut self) -> Killer {
-        let (log, life, pipe) = (self.log.clone(), self.life.clone(), self.pipe.clone());
-        Arc::new(move || {
-            log.kills.fetch_add(1, Ordering::SeqCst);
-            life.exit(None);
-            pipe.close();
-            Ok(())
-        })
+        Arc::new(FakeKill { log: self.log.clone(), life: self.life.clone(), pipe: self.pipe.clone() })
     }
 
     fn waiter(&mut self) -> Waiter {
@@ -160,9 +166,33 @@ impl PtyProcess for FakeProcess {
     }
 }
 
+struct FakeKill {
+    log: Arc<FakeLog>,
+    life: Arc<Life>,
+    pipe: Arc<Pipe>,
+}
+
+impl Kill for FakeKill {
+    fn hangup(&self, leader_gone: bool) -> io::Result<()> {
+        // A fake program starts nothing that could outlive it.
+        if leader_gone {
+            return Ok(());
+        }
+        self.log.kills.fetch_add(1, Ordering::SeqCst);
+        self.life.exit(None);
+        self.pipe.close();
+        Ok(())
+    }
+
+    fn finish(&self, _leader_gone: bool) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 struct FakeWriter {
     pipe: Arc<Pipe>,
     life: Arc<Life>,
+    input: Arc<Gate>,
     log: Arc<FakeLog>,
     echo: bool,
     stall: bool,
@@ -177,6 +207,7 @@ impl Write for FakeWriter {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the fake program exited"));
         }
         lock(&self.log.writes).extend_from_slice(buf);
+        self.input.open();
         if self.echo {
             self.pipe.push(buf);
         }
@@ -185,6 +216,28 @@ impl Write for FakeWriter {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+/// How long a fake program that waits for input waits at most before it starts anyway.
+pub const FAKE_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Opened once, by the first input.
+#[derive(Default)]
+struct Gate {
+    open: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Gate {
+    fn open(&self) {
+        *lock(&self.open) = true;
+        self.changed.notify_all();
+    }
+
+    fn wait(&self, at_most: std::time::Duration) {
+        let open = lock(&self.open);
+        let _ = self.changed.wait_timeout_while(open, at_most, |open| !*open);
     }
 }
 

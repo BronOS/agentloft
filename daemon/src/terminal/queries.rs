@@ -33,10 +33,11 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
         Query::CursorPosition => format!("\x1b[{};{}R", at.row + 1, report_col(at)).into_bytes(),
         Query::ExtendedCursorPosition => format!("\x1b[?{};{}R", at.row + 1, report_col(at)).into_bytes(),
         Query::Setting(name) => {
-            // xterm.js 6 reports fixed values for all but the scroll region.
+            // xterm.js 6 reports fixed values for all but the scroll region and the cursor-blink option.
             let value = match name.as_str() {
                 "m" => "0m".to_string(),
-                " q" => "2 q".to_string(),
+                // From the client's cursor options, which DECSCUSR does not change: a block, blinking after `?12h`.
+                " q" => format!("{} q", 2 - u8::from(at.modes.cursor_blink)),
                 "\"q" => "0\"q".to_string(),
                 "\"p" => "61;1\"p".to_string(),
                 "r" => {
@@ -52,23 +53,31 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
             let state = match mode {
                 4 => set(at.modes.insert),
                 20 => set(at.modes.newline),
+                // Keyboard action and send/receive: permanently reset and set in xterm.js.
+                2 => 4,
+                12 => 3,
                 _ => 0,
             };
             format!("\x1b[{mode};{state}$y").into_bytes()
         }
         Query::Color { which, bel } => {
-            let (r, g, b) = match which {
-                10 => FOREGROUND,
-                11 => BACKGROUND,
-                _ => CURSOR,
-            };
             let end = if *bel { "\x07" } else { "\x1b\\" };
-            format!("\x1b]{which};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}").into_bytes()
+            let mut out = String::new();
+            for slot in which {
+                let (r, g, b) = match slot {
+                    10 => FOREGROUND,
+                    11 => BACKGROUND,
+                    _ => CURSOR,
+                };
+                out.push_str(&format!("\x1b]{slot};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}"));
+            }
+            out.into_bytes()
         }
     }
 }
 
-/// DECRQM's state for a private mode, as xterm.js 6 reports it: 1 set, 2 reset, 4 permanently reset, 0 unknown.
+/// DECRQM's state for a private mode, as xterm.js 6 reports it: 1 set, 2 reset, 3 permanently set, 4 permanently
+/// reset, 0 unknown.
 fn private_mode(mode: u16, at: &Answering) -> u8 {
     let m = at.modes;
     match mode {
@@ -84,10 +93,15 @@ fn private_mode(mode: u16, at: &Answering) -> u8 {
         1003 => set(m.mouse == MouseMode::Motion),
         1004 => set(m.focus),
         1006 => set(m.mouse_encoding == MouseEncoding::Sgr),
+        1016 => set(m.mouse_encoding == MouseEncoding::SgrPixels),
+        45 => set(m.reverse_wraparound),
+        // Autorepeat is permanently set, backarrow-sends-backspace permanently reset, and `?1048` always reads set.
+        8 => 3,
+        67 => 4,
+        1048 => 1,
         2004 => set(m.bracketed_paste),
         2026 => set(m.sync),
-        // Known to xterm.js, not tracked here: cursor blink, reverse wraparound, SGR pixel mouse.
-        12 | 45 | 1016 => 2,
+        12 => set(m.cursor_blink),
         1005 | 1015 => 4,
         _ => 0,
     }
@@ -168,7 +182,7 @@ mod tests {
     #[test]
     fn colour_queries_answer_the_default_theme_with_the_querys_terminator() {
         let modes = Modes::default();
-        assert_eq!(text(Query::Color { which: 11, bel: true }, &at(&modes)), "\x1b]11;rgb:0000/0000/0000\x07");
-        assert_eq!(text(Query::Color { which: 10, bel: false }, &at(&modes)), "\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
+        assert_eq!(text(Query::Color { which: vec![11], bel: true }, &at(&modes)), "\x1b]11;rgb:0000/0000/0000\x07");
+        assert_eq!(text(Query::Color { which: vec![10], bel: false }, &at(&modes)), "\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
     }
 }

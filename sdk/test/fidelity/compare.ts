@@ -1,6 +1,6 @@
 // Whether two xterm.js terminals show the same thing: the fidelity harness's oracle, also used by the viewer tests and
 // QA. It reads cells through the public buffer API and, for the state xterm.js does not expose (cursor visibility,
-// mouse encoding, scroll region, charset, saved cursor, the current pen), a few internal fields of the exact
+// mouse encoding, scroll region, charsets, saved cursor, the current pen, cursor style, underline styles), a few internal fields of the exact
 // xterm.js version pinned in package.json. A pinned field that disappears throws: an upgrade must look again.
 //
 // Blank cells are compared by what shows: an erased cell and a written space are the same unless a background, inverse,
@@ -71,7 +71,11 @@ function describeCell(c: Cell): string {
   const chars = c.getChars()
   const blank = chars === '' || chars === ' '
   const bg = `${c.getBgColorMode()}:${c.getBgColor()}`
-  const lines = [c.isInverse(), c.isUnderline(), c.isStrikethrough(), c.isOverline()].map(Number).join('')
+  // An underline's style and colour (pinned internals: the public API says only whether there is one).
+  const underline = c.isUnderline()
+    ? `:${String(pinned(c, 'extended.underlineStyle'))}:${colour(pinned(c, 'extended.underlineColor') as number)}`
+    : ''
+  const lines = [c.isInverse(), c.isUnderline(), c.isStrikethrough(), c.isOverline()].map(Number).join('') + underline
   if (blank && c.getWidth() === 1) return `blank bg=${bg} lines=${lines}`
   const fg = `${c.getFgColorMode()}:${c.getFgColor()}`
   const attrs = [c.isBold(), c.isDim(), c.isItalic(), c.isBlink(), c.isInvisible()].map(Number).join('')
@@ -88,6 +92,8 @@ interface Internals {
   charset: unknown
   savedCursor: unknown
   pen: unknown
+  cursorStyle: unknown
+  charsets: unknown
 }
 
 /**
@@ -136,12 +142,28 @@ function internals(t: Terminal): Internals {
     insertMode: pinned(core, 'coreService.modes.insertMode'),
     synchronizedOutput: pinned(core, 'coreService.decPrivateModes.synchronizedOutput'),
     charset: [pinned(core, '_charsetService.glevel'), JSON.stringify(pinned(core, '_charsetService.charset', true) ?? null)],
+    // The saved row as DECRC uses it: xterm.js keeps it in buffer lines (so it moves up as lines scroll into the
+    // scrollback) and restores at the top at least. A row that scrolled off the top restores at the top either way.
     savedCursor: [
       pinned(buffer, 'savedX'),
-      pinned(buffer, 'savedY'),
+      Math.max((pinned(buffer, 'savedY') as number) - (pinned(buffer, 'ybase') as number), 0),
       attrs(pinned(buffer, 'savedCurAttrData')),
       JSON.stringify(pinned(buffer, 'savedCharset', true) ?? null),
     ],
     pen: attrs(pinned(core, '_inputHandler._curAttrData')),
+    // DECSCUSR's shape and blink, and `?12`.
+    cursorStyle: [
+      pinned(core, 'coreService.decPrivateModes.cursorStyle', true) ?? null,
+      pinned(core, 'coreService.decPrivateModes.cursorBlink', true) ?? null,
+      pinned(core, 'optionsService.options.cursorBlink'),
+    ],
+    // G0 to G3, not only the one in use; one never set and one set to ASCII are the same.
+    charsets: JSON.stringify(trimNulls(Array.from(pinned(core, '_charsetService._charsets') as unknown[], (c) => c ?? null))),
   }
+}
+
+function trimNulls(list: unknown[]): unknown[] {
+  let end = list.length
+  while (end > 0 && list[end - 1] === null) end--
+  return list.slice(0, end)
 }

@@ -33,7 +33,7 @@ describe('muting colour queries', () => {
     assert.equal(await swallowed(10, 'red'), false, 'OSC 10;red sets the colour')
   })
 
-  it('swallows every sequence that holds a colour query', { todo: 'set+query and OSC 4 queries are answered by the page' }, async () => {
+  it('swallows every sequence that holds a colour query', async () => {
     const { parser, swallowed } = fakeParser()
     muteQueries({ parser })
     for (const [ident, data] of [[10, 'red;?'], [11, 'blue;?'], [4, '1;?'], [4, '1;red;2;?']] as const)

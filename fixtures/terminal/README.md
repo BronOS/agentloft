@@ -15,6 +15,14 @@ One entry per fixture: what it exercises, then how it was made, its size and its
   `cat scripts/wide.txt`; 1,312 bytes; 80x24.
 - `modes.rec` (hand-written): keypad and cursor keys, mouse tracking and SGR encoding, focus, bracketed paste, a scroll region, origin, insert, DEC line drawing in G0 and in G1 with SO/SI, DECSC/DECRC, a hidden beam cursor, synchronized output, autowrap off, a pending wrap, and a pen left set.
   `sh scripts/modes.sh`; 1,444 bytes; 80x24.
+- `edges.rec` (hand-written): where a grid and xterm.js part ways. A scroll region set on the alternate screen and the
+  normal screen scrolled after it (each screen has its own); `?47` and `?1047`; bytes that are not UTF-8 (shown as
+  nothing); DECRC after the screen scrolled; REP; custom tab stops, left set.
+  `sh scripts/edges.sh`; 1,615 bytes; 80x24.
+- `alt.rec` (hand-written): the alternate screen entered after real content (colours, scrollback, a wrapped line, a
+  scroll region, the cursor), so the normal screen behind it is compared while the alternate one shows; reverse
+  wraparound and SGR-pixel mouse reports left set.
+  `sh scripts/alt.sh`; 1,266 bytes; 80x24.
 - `scrollback.rec`: 1,300 lines, past the 1,000-line scrollback, with wrapped and coloured lines among them.
   `sh scripts/scrollback.sh`; 50,335 bytes; 80x24.
 - `vim.rec`: the alternate screen with the normal one behind it, cursor addressing, insertion of wide text, visual mode, search, line numbers.
@@ -24,7 +32,9 @@ One entry per fixture: what it exercises, then how it was made, its size and its
 - `less.rec`: paging, search highlight, scrolling back, and the help screen, on the alternate screen.
   `less docs/design/foundations.md`, `keys/less.keys`; 10,407 bytes; 80x24.
 - `claude-code.rec`: Claude Code's own UI (alternate screen, mouse tracking, truecolour, its queries); one prompt, then /exit.
-  `claude --model claude-haiku-5-5` in this repository, `keys/claude-code.keys`; 6,711 bytes; 100x30. Scrubbed with `sdk/test/fidelity/scrub.ts` (plan name and session id, same length).
+  `claude --setting-sources project --permission-mode default --model claude-haiku-5-5` in this repository, so no
+  user settings (status line, hooks, plugins) are on screen; `keys/claude-code.keys`; 7,326 bytes; 100x30. Scrubbed
+  with `sdk/test/fidelity/scrub.ts` (plan name and session id, same length).
 - `resize-vim.rec` (not gating): vim resized to 100x30, then to 60x20. No grid reflows as xterm.js does.
   `keys/resize-vim.keys`; 7,926 bytes; 80x24 at the start.
 - `known-gaps.rec` (not gating): what the grids lose. Blink and overline, and emoji newer than Unicode 11 (one cell in xterm.js with unicode11, two in the grids).

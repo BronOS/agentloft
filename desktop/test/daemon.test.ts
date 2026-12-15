@@ -8,7 +8,8 @@ const config: Config = { url: 'ws://x', token: 't', project: 'p', argv: ['cat'],
 const bytes = (s: string) => new TextEncoder().encode(s)
 
 type Call = { method: string; params: any }
-function fake(opts: { refuseAttach?: number; failAttaches?: number } = {}) {
+function fake(opts: { refuseAttach?: number; failAttaches?: number; goneAfterStart?: boolean } = {}) {
+  let started = false
   let failures = 0
   const calls: Call[] = []
   let frame: (f: any) => void = () => {}
@@ -21,7 +22,9 @@ function fake(opts: { refuseAttach?: number; failAttaches?: number } = {}) {
       calls.push({ method, params })
       if (method === 'terminal.open') return { terminal: ++nextTerminal }
       if (method === 'terminal.attach') {
-        if (params.terminal === opts.refuseAttach) throw new Error('refused: no such terminal')
+        if (params.terminal === opts.refuseAttach || (opts.goneAfterStart && started && params.terminal === 41))
+          throw Object.assign(new Error('refused: no such terminal'), { code: 'refused' })
+        started = true
         if (calls.filter((c) => c.method === 'terminal.attach').length > 1 && failures < (opts.failAttaches ?? 0)) {
           failures++
           throw new Error('failed: busy')
@@ -153,4 +156,26 @@ test('a failed resync is retried and said, then cleared once it works', async ()
   f.frame({ kind: 'snapshot', terminal: 41, chunk: 20, cols: 80, rows: 24, bytes: bytes('') })
   f.frame({ kind: 'output', terminal: 41, chunk: 21, bytes: bytes('x') })
   assert.deepEqual(got, ['snapshot 5', 'snapshot 20', 'output 21'])
+})
+
+test('a resync of a terminal that is gone opens a new one instead of retrying forever', async () => {
+  const f = fake({ goneAfterStart: true })
+  const t = new DaemonTransport(f.client, config, f.storage, { retryMs: 5 })
+  const trouble: (string | null)[] = []
+  const got: string[] = []
+  t.onTrouble((m) => trouble.push(m))
+  t.onFrame((fr) => got.push(`${fr.kind} ${fr.chunk}`))
+  await t.start({ cols: 80, rows: 24 })
+  f.frame({ kind: 'snapshot', terminal: 41, chunk: 5, cols: 80, rows: 24, bytes: bytes('') })
+  f.frame({ kind: 'output', terminal: 41, chunk: 9, bytes: bytes('gap') })
+  await new Promise((r) => setTimeout(r, 40))
+  assert.deepEqual(
+    f.calls.map((c) => `${c.method} ${c.params.terminal ?? ''}`.trim()),
+    ['terminal.open', 'terminal.attach 41', 'terminal.attach 41', 'terminal.open', 'terminal.attach 42'],
+  )
+  assert.equal(f.store.get(STORED_TERMINAL), '42')
+  assert.deepEqual(trouble.map((m) => m?.slice(0, 20) ?? null), ['terminal 41 is gone ', null])
+  f.frame({ kind: 'output', terminal: 41, chunk: 10, bytes: bytes('old') })
+  f.frame({ kind: 'snapshot', terminal: 42, chunk: 0, cols: 80, rows: 24, bytes: bytes('') })
+  assert.deepEqual(got, ['snapshot 5', 'snapshot 0'], 'only the new terminal is shown')
 })

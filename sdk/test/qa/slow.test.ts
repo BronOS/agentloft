@@ -113,20 +113,22 @@ describe('a viewer that stops reading', { timeout: 120_000 }, () => {
     return { slow, ended, N }
   }
 
-  // What is observable from outside: the connection is closed and the daemon says why. Whether a reply was skipped
-  // cannot be seen here: the daemon closes with this client's requests still unread, which resets the connection, so
-  // the replies already queued are lost with it (none arrived on the first verify run).
-  it('closes a connection whose replies cannot be queued, and says why on stderr', async () => {
-    const { slow, ended } = await overflow()
+  it('closes a connection whose replies cannot be queued, never skipping one', async () => {
+    const { slow, ended, N } = await overflow()
     const closed = await Promise.race([ended.then(() => true), sleep(20_000).then(() => false)])
     assert.ok(closed, 'the connection is closed')
+    const ids = slow.messages
+      .flatMap((m) => (m.kind === 'text' ? [JSON.parse(m.text) as { id?: number }] : []))
+      .flatMap((m) => (typeof m.id === 'number' ? [m.id] : []))
+    assert.deepEqual(ids, ids.map((_, i) => i + 1), 'replies in order, none skipped')
+    assert.ok(ids.length < N, `closed before all ${N} replies (got ${ids.length})`)
     await until('the daemon says why', () => d.stderr.some((l) => /outbox full/.test(l)))
     slow.destroy()
   })
 
-  // Seen on the first verify run: the daemon logs 1008 `outbox full`, but the close frame never reaches the client,
-  // which sees the TCP connection end (an abnormal close), with no reason.
-  it('tells the client why: close 1008 "outbox full"', { todo: 'the close frame is not delivered' }, async () => {
+  // Seen on the first verify run: the daemon logged 1008 `outbox full`, but the close frame never reached the client,
+  // which saw the TCP connection end (an abnormal close), with no reason.
+  it('tells the client why: close 1008 "outbox full"', async () => {
     const { slow, ended } = await overflow()
     await Promise.race([ended, sleep(20_000)])
     const close = slow.messages.find((m) => m.kind === 'close') as { code: number; reason: string } | undefined

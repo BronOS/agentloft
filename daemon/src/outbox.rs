@@ -28,6 +28,10 @@ use crate::access::{Principal, Resolve, allows};
 
 const MIB: usize = 1024 * 1024;
 
+/// The longest the writer tries to hand the socket a close frame: a client that reads gets the reason, one that does
+/// not is not waited on.
+const CLOSE_FLUSH: Duration = Duration::from_secs(5);
+
 /// The outbox's limits. [`Limits::default`] is the daemon's; tests shrink them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -229,6 +233,20 @@ impl Outbox {
         self.close_locked(&mut q, code, reason);
     }
 
+    /// Closes the outbox after what is queued: nothing more is admitted, the queued frames are written, then the close
+    /// frame. For an orderly end (the daemon exiting), where a viewer should still get its last events.
+    pub fn finish(&self, code: CloseCode, reason: &str) {
+        let mut q = self.lock();
+        if q.closed {
+            return;
+        }
+        q.closed = true;
+        q.close = Some(CloseFrame { code, reason: reason.into() });
+        self.changed(&q);
+        drop(q);
+        self.inner.wake.notify_one();
+    }
+
     fn close_locked(&self, q: &mut Queue, code: CloseCode, reason: &str) {
         if q.closed {
             return;
@@ -289,7 +307,11 @@ impl Outbox {
         loop {
             let next = {
                 let mut q = self.lock();
-                if let Some(close) = q.close.take() { Err(close) } else { Ok(q.frames.pop_front()) }
+                // Queued frames first: `close` empties the queue, `finish` keeps it for the close to follow.
+                match q.frames.pop_front() {
+                    Some(msg) => Ok(Some(msg)),
+                    None => q.close.take().map_or(Ok(None), Err),
+                }
             };
             match next {
                 Ok(Some(msg)) => {
@@ -313,6 +335,9 @@ impl Outbox {
                         Err(_) => {
                             eprintln!("outbox stalled: no progress for {stall:?}; closing the connection");
                             self.close(CloseCode::Policy, "stalled");
+                            // A client that reads again soon still learns why.
+                            let frame = self.lock().close.take();
+                            Self::send_close(&mut sink, frame, stall).await;
                             return Ended::Stalled;
                         }
                     }
@@ -320,13 +345,23 @@ impl Outbox {
                 Ok(None) => self.inner.wake.notified().await,
                 Err(close) => {
                     let ended = Ended::Closed { code: close.code.into(), reason: close.reason.to_string() };
-                    // Best effort and bounded: a socket that cannot take the close frame is dropped anyway.
-                    let _ = tokio::time::timeout(stall, sink.send(Message::Close(Some(close)))).await;
-                    let _ = tokio::time::timeout(stall, sink.close()).await;
+                    Self::send_close(&mut sink, Some(close), stall).await;
                     return ended;
                 }
             }
         }
+    }
+
+    /// Sends the close frame and flushes it. Best effort and bounded: a socket that cannot take it is dropped anyway.
+    async fn send_close<Si>(sink: &mut Si, close: Option<CloseFrame>, stall: Duration)
+    where
+        Si: Sink<Message> + Unpin,
+    {
+        let wait = stall.min(CLOSE_FLUSH);
+        if let Some(close) = close {
+            let _ = tokio::time::timeout(wait, sink.send(Message::Close(Some(close)))).await;
+        }
+        let _ = tokio::time::timeout(wait, sink.close()).await;
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
@@ -468,6 +503,48 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(100));
         assert!(out.is_closed());
         assert_eq!(out.queued_bytes(), 0);
+    }
+
+    /// A socket that takes nothing for longer than the stall time, then reads again: it still gets the close frame.
+    #[tokio::test]
+    async fn a_stalled_connection_is_sent_its_close_frame() {
+        let out = outbox(small());
+        out.send_binary(vec![1; 10]).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        let slow_once = Box::pin(sink::unfold(0u32, move |n, msg: Message| {
+            let s = s.clone();
+            async move {
+                if n == 0 {
+                    tokio::time::sleep(Duration::from_millis(150)).await; // past the 100 ms stall
+                }
+                s.lock().unwrap().push(msg);
+                Ok::<_, String>(n + 1)
+            }
+        }));
+        let ended = tokio::time::timeout(Duration::from_secs(5), out.drain(slow_once)).await.expect("the writer ends");
+        assert_eq!(ended, Ended::Stalled);
+        let seen = seen.lock().unwrap();
+        let last = seen.last().expect("something sent");
+        let Message::Close(Some(close)) = last else { panic!("the last frame is a close: {last:?}") };
+        assert_eq!((u16::from(close.code), close.reason.as_str()), (1008, "stalled"));
+    }
+
+    #[tokio::test]
+    async fn finish_writes_what_is_queued_then_the_close() {
+        let out = outbox(small());
+        out.send_text(&response(40)).unwrap();
+        out.send_binary(vec![7; 3]).unwrap();
+        out.finish(CloseCode::Away, "daemon exiting");
+        assert_eq!(out.send_text(&response(40)), Err(SendError::Closed), "nothing admitted after");
+        let (sink, seen) = recorder();
+        let ended = tokio::time::timeout(Duration::from_secs(5), out.drain(sink)).await.unwrap();
+        assert_eq!(ended, Ended::Closed { code: 1001, reason: "daemon exiting".into() });
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(matches!(seen[0], Message::Text(_)));
+        assert!(matches!(seen[1], Message::Binary(_)));
+        assert!(matches!(&seen[2], Message::Close(Some(c)) if u16::from(c.code) == 1001));
     }
 
     #[tokio::test]

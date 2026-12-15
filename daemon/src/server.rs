@@ -7,14 +7,15 @@
 //! check yet. Those arrive with sign-in and devices in Step 3.1; until then this listener is for tests only.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agentloft_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WireError};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::access::{Principal, Resolve};
@@ -23,6 +24,12 @@ use crate::router::{Caller, ConnectionId, Router};
 
 /// A client gets this long to say `hello` (every wait is bounded, foundations §6).
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
+/// The largest message a client may send: `terminal.input` at its most (every byte a control character, escaped to six in
+/// JSON) and the envelope around it. A larger frame or message is refused before it is buffered, hello included.
+pub const MAX_CLIENT_MESSAGE: usize = 6 * crate::handlers::terminal::MAX_INPUT + 4 * 1024;
+
+/// After the close frame, how long the connection keeps reading for the client's answering close.
+const CLOSE_LINGER: Duration = Duration::from_secs(5);
 
 /// What the server tells the state about connections.
 pub trait Connections {
@@ -38,11 +45,26 @@ pub struct Daemon<S> {
     pub limits: Limits,
     /// The last connection id handed out; ids start at 1 and are never reused.
     last_connection: AtomicU32,
+    /// The open connections' outboxes, so an exiting daemon can close each with a reason.
+    open: Mutex<HashMap<ConnectionId, Outbox>>,
 }
 
 impl<S> Daemon<S> {
     pub fn new(router: Router<S>, state: Arc<S>, tokens: HashMap<String, Principal>, limits: Limits) -> Self {
-        Daemon { router, state, tokens, limits, last_connection: AtomicU32::new(0) }
+        Daemon { router, state, tokens, limits, last_connection: AtomicU32::new(0), open: Mutex::default() }
+    }
+
+    /// Closes every connection after what is queued for it, with `code` and `reason`, and waits at most `wait` for
+    /// them to end.
+    pub async fn close_connections(&self, code: CloseCode, reason: &str, wait: Duration) {
+        let all: Vec<Outbox> = self.open.lock().expect("connections lock").values().cloned().collect();
+        for outbox in &all {
+            outbox.finish(code, reason);
+        }
+        let deadline = tokio::time::Instant::now() + wait;
+        while !self.open.lock().expect("connections lock").is_empty() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// The next connection id, or `None` once every `u32` has been used (an id is never reused).
@@ -82,7 +104,11 @@ async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
     stream: TcpStream,
     daemon: &Daemon<S>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let ws = tokio_tungstenite::accept_async(stream).await?;
+    // One limit for the connection's life: tokio-tungstenite cannot change it after the handshake, so before hello it
+    // is already the largest request's size (not the library's 64 MiB).
+    let config =
+        WebSocketConfig::default().max_message_size(Some(MAX_CLIENT_MESSAGE)).max_frame_size(Some(MAX_CLIENT_MESSAGE));
+    let ws = tokio_tungstenite::accept_async_with_config(stream, Some(config)).await?;
     let (mut tx, mut rx) = ws.split();
 
     // The hello. Anything else first, a bad token or another protocol version: one error, then close.
@@ -117,6 +143,7 @@ async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
 
     // From here on every frame goes through the outbox and its one writer.
     let outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
+    daemon.open.lock().expect("connections lock").insert(id, outbox.clone());
     let caller = Caller::new(who.clone(), id, outbox.clone());
     let writer = tokio::spawn({
         let outbox = outbox.clone();
@@ -169,8 +196,18 @@ async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
     }
     daemon.state.disconnected(id);
     outbox.close(CloseCode::Normal, "");
-    // The writer's own waits are bounded by the stall time, so this ends.
-    match writer.await {
+    // Read on until the client answers the close, bounded: a socket closed with input still unread is reset, and the
+    // reset can destroy the close frame before the client reads it. The writer's own waits are bounded too.
+    let linger = tokio::time::timeout(CLOSE_LINGER, async {
+        while let Some(Ok(msg)) = rx.next().await {
+            if matches!(msg, Message::Close(_)) {
+                break;
+            }
+        }
+    });
+    let (ended, _) = tokio::join!(writer, linger);
+    daemon.open.lock().expect("connections lock").remove(&id);
+    match ended {
         Ok(ended) => eprintln!("connection {} ended: {ended:?}", id.0),
         Err(e) => eprintln!("connection {} writer failed: {e}", id.0),
     }
