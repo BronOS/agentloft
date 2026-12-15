@@ -86,3 +86,17 @@ fn vt100_keeps_the_scrollback_in_order() {
     let text: Vec<char> = grid.model().normal.lines.iter().map(|l| l.cells[0].ch).collect();
     assert_eq!(text, ['1', '2', '3', '4']);
 }
+
+#[test]
+fn a_wide_character_in_one_column_does_not_panic() {
+    for name in ["alacritty", "vt100"] {
+        let mut grid = by_name(name, 80, 24).expect("a grid");
+        grid.resize(1, 24);
+        grid.feed("中a😀\r\n中".as_bytes());
+        assert!(grid.size().0 >= 2, "{name}: a wide character needs two columns");
+        grid.snapshot();
+        let mut fresh = by_name(name, 1, 24).expect("a grid");
+        fresh.feed("中".as_bytes());
+        assert!(fresh.size().0 >= 2, "{name}: a new grid has two columns at least");
+    }
+}

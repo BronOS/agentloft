@@ -2,12 +2,13 @@
 //! process group is everything it started that did not leave on its own, and closing the terminal ends all of it.
 
 use std::io::{self, Read, Write};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use super::{PtyBackend, PtyProcess, SpawnSpec};
+use super::{Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
 
 /// How long a process group gets after SIGHUP before SIGKILL.
 const HANGUP_GRACE: Duration = Duration::from_millis(500);
@@ -44,13 +45,13 @@ impl PtyBackend for PortablePtyBackend {
         // The program holds the pty's other side now; keeping it open here would hide the program's end.
         drop(pair.slave);
         let pid = child.process_id().ok_or_else(|| io::Error::other("the program has no process id"))?;
-        Ok(Box::new(NativeProcess { master: pair.master, child, pgid: pid as i32 }))
+        Ok(Box::new(NativeProcess { master: pair.master, child: Some(child), pgid: pid as i32 }))
     }
 }
 
 struct NativeProcess {
     master: Box<dyn MasterPty + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    child: Option<Box<dyn Child + Send + Sync>>,
     pgid: i32,
 }
 
@@ -73,22 +74,32 @@ impl PtyProcess for NativeProcess {
         self.master.resize(pty_size(cols, rows)).map_err(other)
     }
 
-    fn kill_group(&self) -> io::Result<()> {
-        signal_group(self.pgid, libc::SIGHUP)?;
-        let deadline = Instant::now() + HANGUP_GRACE;
-        while group_alive(self.pgid) {
-            if Instant::now() >= deadline {
-                return signal_group(self.pgid, libc::SIGKILL);
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        Ok(())
+    fn killer(&mut self) -> Killer {
+        let pgid = self.pgid;
+        Arc::new(move || kill_group(pgid))
     }
 
-    fn wait(&mut self) -> io::Result<Option<i32>> {
-        let status = self.child.wait()?;
-        Ok(if status.signal().is_some() { None } else { Some(status.exit_code() as i32) })
+    fn waiter(&mut self) -> Waiter {
+        let child = self.child.take();
+        Box::new(move || {
+            let mut child = child.ok_or_else(|| io::Error::other("the program's waiter was taken already"))?;
+            let status = child.wait()?;
+            Ok(if status.signal().is_some() { None } else { Some(status.exit_code() as i32) })
+        })
     }
+}
+
+/// SIGHUP to the group, then SIGKILL to what is left after a grace period.
+fn kill_group(pgid: i32) -> io::Result<()> {
+    signal_group(pgid, libc::SIGHUP)?;
+    let deadline = Instant::now() + HANGUP_GRACE;
+    while group_alive(pgid) {
+        if Instant::now() >= deadline {
+            return signal_group(pgid, libc::SIGKILL);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
 }
 
 fn signal_group(pgid: i32, signal: i32) -> io::Result<()> {

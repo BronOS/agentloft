@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 
-use super::{Grid, PtyBackend, PtyProcess, SpawnSpec};
+use super::{Grid, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
 
 /// The most output one fake program produces in total, flood included.
 pub const FAKE_OUTPUT_CAP: usize = 16 << 20;
@@ -29,6 +29,9 @@ pub struct FakeScript {
     pub echo: bool,
     /// Writes block until the program is killed: a program that stopped reading its input.
     pub stall_writes: bool,
+    /// The output ends (end of file) once produced, while the program runs on: on Linux, a program that closed every
+    /// descriptor of the pty.
+    pub close_output: bool,
     /// Exit with this status once the output above is produced (`Some(None)`: as if by a signal). `None`: run until
     /// killed.
     pub exit: Option<Option<i32>>,
@@ -108,6 +111,8 @@ fn produce(script: &FakeScript, pipe: &Pipe, life: &Life) {
     if let Some(status) = script.exit {
         life.exit(status);
         pipe.close();
+    } else if script.close_output {
+        pipe.close();
     }
 }
 
@@ -139,15 +144,19 @@ impl PtyProcess for FakeProcess {
         Ok(())
     }
 
-    fn kill_group(&self) -> io::Result<()> {
-        self.log.kills.fetch_add(1, Ordering::SeqCst);
-        self.life.exit(None);
-        self.pipe.close();
-        Ok(())
+    fn killer(&mut self) -> Killer {
+        let (log, life, pipe) = (self.log.clone(), self.life.clone(), self.pipe.clone());
+        Arc::new(move || {
+            log.kills.fetch_add(1, Ordering::SeqCst);
+            life.exit(None);
+            pipe.close();
+            Ok(())
+        })
     }
 
-    fn wait(&mut self) -> io::Result<Option<i32>> {
-        Ok(self.life.wait())
+    fn waiter(&mut self) -> Waiter {
+        let life = self.life.clone();
+        Box::new(move || Ok(life.wait()))
     }
 }
 
@@ -308,6 +317,10 @@ impl Grid for ReplayGrid {
 
     fn size(&self) -> (u16, u16) {
         (self.cols, self.rows)
+    }
+
+    fn reset(&mut self) {
+        self.stream.clear();
     }
 }
 
