@@ -254,20 +254,33 @@ fn shortcuts(kb: &mut Keyboard, paste: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts `text` on the clipboard and returns what was there. Refuses when the clipboard holds something that is
-/// not plain text, which this could not put back.
+/// Puts `text` on the clipboard and returns what was there. Refuses unless the clipboard is empty or holds plain text
+/// alone: anything richer (a copy from a browser carries HTML and rich text beside the text) could not be put back.
 fn set_clipboard(text: &str) -> Result<Option<String>, String> {
     let board = NSPasteboard::generalPasteboard();
     // SAFETY: NSPasteboardTypeString is a static NSString provided by AppKit.
     let kind = unsafe { NSPasteboardTypeString };
-    let saved = board.stringForType(kind).map(|s| s.to_string());
     let items = board.pasteboardItems().map(|i| i.count()).unwrap_or(0);
-    if saved.is_none() && items > 0 {
-        return Err("the clipboard holds something other than text; clear it or run without --paste".into());
+    let types: Vec<String> = board.types().map(|t| t.iter().map(|t| t.to_string()).collect()).unwrap_or_default();
+    if !plain_text_only(items, &types) {
+        return Err(format!(
+            "the clipboard holds more than plain text ({}); copy some plain text or clear it, or run without --paste",
+            types.join(", ")
+        ));
     }
+    let saved = board.stringForType(kind).map(|s| s.to_string());
     board.clearContents();
     board.setString_forType(&NSString::from_str(text), kind);
     Ok(saved)
+}
+
+/// Pasteboard types that are the plain text itself (its modern name, its legacy alias and its UTF-16 forms).
+const PLAIN_TEXT: [&str; 4] =
+    ["public.utf8-plain-text", "NSStringPboardType", "public.utf16-plain-text", "public.utf16-external-plain-text"];
+
+/// Whether the clipboard can be saved and put back as a string: empty, or one item whose types are all plain text.
+fn plain_text_only(items: usize, types: &[String]) -> bool {
+    items == 0 || (items == 1 && !types.is_empty() && types.iter().all(|t| PLAIN_TEXT.contains(&t.as_str())))
 }
 
 fn restore_clipboard(saved: Option<String>) {
@@ -298,5 +311,30 @@ fn main() {
             eprintln!("agentloft-key-driver: {e}");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_text_only;
+
+    fn types(t: &[&str]) -> Vec<String> {
+        t.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn plain_text_alone_or_nothing_can_be_put_back() {
+        assert!(plain_text_only(0, &[]));
+        assert!(plain_text_only(1, &types(&["public.utf8-plain-text"])));
+        assert!(plain_text_only(1, &types(&["public.utf8-plain-text", "NSStringPboardType"])));
+    }
+
+    #[test]
+    fn anything_richer_is_refused() {
+        // A copy from a browser: the text plus HTML and rich text, which a string restore would lose.
+        assert!(!plain_text_only(1, &types(&["public.html", "public.rtf", "public.utf8-plain-text"])));
+        assert!(!plain_text_only(1, &types(&["public.png"])));
+        assert!(!plain_text_only(2, &types(&["public.utf8-plain-text"])));
+        assert!(!plain_text_only(1, &[]));
     }
 }

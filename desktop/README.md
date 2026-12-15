@@ -97,7 +97,8 @@ latency. `stats.mjs` checks the samples against the driver's log (every key it s
 missed or unseen key as a failure, as infinitely slow in the percentiles; `--p99-ms` exits 1 on a failed gate.
 
 Shortcuts (Cmd+C, Cmd+K, Cmd+=, Cmd+-, Cmd+0, then Ctrl+C, Ctrl+Z, Ctrl+D; with `--paste` also Cmd+V, after
-setting the clipboard to a marker and putting the person's text back afterwards):
+setting the clipboard to a marker and putting the person's text back afterwards; `--paste` refuses unless the
+clipboard is empty or holds plain text alone, since a richer copy, from a browser say, could not be put back whole):
 
 ```sh
 OUT=/tmp/agentloft-keys-$(date +%s)
