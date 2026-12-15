@@ -320,3 +320,23 @@ async fn close_kills_a_program_whose_output_already_ended() {
     assert_eq!(exited(&terminal).await, None, "close killed it");
     assert_eq!(backend.log.kills(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replies_to_queries_count_against_the_input_cap() {
+    // A program that never reads its input and asks for the cursor position again and again: 2.4 MB of replies.
+    let queries = b"\x1b[6n".repeat(400_000);
+    let backend = FakeBackend::new(FakeScript { output: vec![queries], stall_writes: true, ..FakeScript::default() });
+    let terminal = Terminal::spawn(&backend, Box::new(grid::AlacrittyGrid::new(80, 24)), spec()).expect("spawn");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut last = (terminal.input_bytes(), Instant::now());
+    while last.1.elapsed() < Duration::from_millis(500) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let now = terminal.input_bytes();
+        assert!(now <= INPUT_QUEUE_BYTES, "{now} bytes queued for a program that does not read");
+        if now != last.0 {
+            last = (now, Instant::now());
+        }
+    }
+    assert!(last.0 > INPUT_QUEUE_BYTES / 2, "the replies were queued up to the cap: {}", last.0);
+    terminal.close();
+}

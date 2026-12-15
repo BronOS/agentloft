@@ -216,7 +216,7 @@ impl Terminal {
     /// Queues `data` for the program and returns at once. `WouldBlock` when [`INPUT_QUEUE_BYTES`] are already queued
     /// (a program that stopped reading its input); `BrokenPipe` once the terminal is closed or its program gone.
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
-        self.input.push(data.to_vec(), true)
+        self.input.push(data.to_vec())
     }
 
     /// Resizes the pty and the grid (to [`MIN_COLS`] at least); every subscription gets [`Next::Resized`] in its
@@ -237,6 +237,12 @@ impl Terminal {
 
     pub fn size(&self) -> (u16, u16) {
         lock(&self.state).grid.size()
+    }
+
+    /// Bytes queued for the program, being written included.
+    #[cfg(test)]
+    fn input_bytes(&self) -> usize {
+        lock(&self.input.inner).bytes
     }
 
     /// `None` while the program runs, then `Some(code)` (`Some(None)` when a signal ended it).
@@ -335,8 +341,9 @@ impl Terminal {
             replies
         };
         if !replies.is_empty() {
-            // Answers to the program's queries; dropped if its input is full (it is not reading anyway).
-            let _ = self.input.push(replies, false);
+            // Answers to the program's queries count against the input cap: dropped when it is full (the program is not
+            // reading anyway), so a program that asks forever cannot grow the daemon's memory.
+            let _ = self.input.push(replies);
         }
     }
 }
@@ -402,12 +409,12 @@ struct InputInner {
 }
 
 impl InputQueue {
-    fn push(&self, data: Vec<u8>, bounded: bool) -> io::Result<()> {
+    fn push(&self, data: Vec<u8>) -> io::Result<()> {
         let mut inner = lock(&self.inner);
         if inner.closed {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal closed"));
         }
-        if bounded && inner.bytes + data.len() > INPUT_QUEUE_BYTES {
+        if inner.bytes + data.len() > INPUT_QUEUE_BYTES {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "the program is not reading its input"));
         }
         inner.bytes += data.len();
