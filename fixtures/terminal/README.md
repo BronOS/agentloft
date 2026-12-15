@@ -32,7 +32,9 @@ One entry per fixture: what it exercises, then how it was made, its size and its
 - `less.rec`: paging, search highlight, scrolling back, and the help screen, on the alternate screen.
   `less docs/design/foundations.md`, `keys/less.keys`; 10,407 bytes; 80x24.
 - `claude-code.rec`: Claude Code's own UI (alternate screen, mouse tracking, truecolour, its queries); one prompt, then /exit.
-  `claude --model claude-haiku-5-5` in this repository, `keys/claude-code.keys`; 6,711 bytes; 100x30. Scrubbed with `sdk/test/fidelity/scrub.ts` (plan name and session id, same length).
+  `claude --setting-sources project --permission-mode default --model claude-haiku-5-5` in this repository, so no
+  user settings (status line, hooks, plugins) are on screen; `keys/claude-code.keys`; 7,326 bytes; 100x30. Scrubbed
+  with `sdk/test/fidelity/scrub.ts` (plan name and session id, same length).
 - `resize-vim.rec` (not gating): vim resized to 100x30, then to 60x20. No grid reflows as xterm.js does.
   `keys/resize-vim.keys`; 7,926 bytes; 80x24 at the start.
 - `known-gaps.rec` (not gating): what the grids lose. Blink and overline, and emoji newer than Unicode 11 (one cell in xterm.js with unicode11, two in the grids).
