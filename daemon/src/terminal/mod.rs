@@ -205,6 +205,8 @@ impl Terminal {
         let (tx, rx) = mpsc::channel(SUBSCRIPTION_CAPACITY);
         let lagged = Arc::new(AtomicBool::new(false));
         let mut state = lock(&self.state);
+        // A silent terminal publishes nothing, so dropped subscriptions are let go here too.
+        state.subscribers.retain(|s| !s.tx.is_closed());
         let (cols, rows) = state.grid.size();
         let snapshot = Snapshot { chunk: state.chunk, cols, rows, bytes: state.grid.snapshot() };
         if !state.ended {
@@ -237,6 +239,12 @@ impl Terminal {
 
     pub fn size(&self) -> (u16, u16) {
         lock(&self.state).grid.size()
+    }
+
+    /// Subscriptions held.
+    #[cfg(test)]
+    fn subscribers(&self) -> usize {
+        lock(&self.state).subscribers.len()
     }
 
     /// Bytes queued for the program, being written included.

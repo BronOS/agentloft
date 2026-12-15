@@ -340,3 +340,14 @@ async fn replies_to_queries_count_against_the_input_cap() {
     assert!(last.0 > INPUT_QUEUE_BYTES / 2, "the replies were queued up to the cap: {}", last.0);
     terminal.close();
 }
+
+#[tokio::test]
+async fn dropped_subscriptions_do_not_pile_up_on_a_silent_terminal() {
+    let (terminal, _backend) = start(FakeScript::default());
+    for _ in 0..1000 {
+        drop(terminal.subscribe());
+    }
+    let (_snapshot, _kept) = terminal.subscribe();
+    assert_eq!(terminal.subscribers(), 1, "only the live subscription is kept");
+    terminal.close();
+}
