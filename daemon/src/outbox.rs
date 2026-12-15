@@ -255,6 +255,13 @@ impl Outbox {
         self.lock().total()
     }
 
+    /// Binary bytes queued or being written, and how many binary frames wait in the queue (tests check the cap).
+    #[cfg(test)]
+    pub(crate) fn queued_binary(&self) -> (usize, usize) {
+        let q = self.lock();
+        (q.binary, q.frames.iter().filter(|m| !is_text(m)).count())
+    }
+
     /// Resolves once the queue holds fewer than `bytes` (`true`) or the outbox is closed (`false`). Bounded by the
     /// stall rule: a socket that stops taking frames closes the outbox, which ends the wait.
     pub async fn wait_below(&self, bytes: usize) -> bool {

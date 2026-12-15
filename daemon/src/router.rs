@@ -149,7 +149,8 @@ impl<S: Resolve + 'static> Router<S> {
 mod tests {
     use super::*;
     use crate::outbox::Limits;
-    use crate::state::{Project, State, TerminalEntry};
+    use crate::state::State;
+    use crate::terminal::fake::FakeScript;
     use agentloft_protocol::{
         Empty, Ping, PingResult, ProjectId, ProjectRename, ProjectRenameResult, ServerMessage, TerminalAttach,
         TerminalAttachResult, TerminalClose, TerminalId, TerminalInput, TerminalOpen, TerminalOpenResult,
@@ -168,15 +169,12 @@ mod tests {
         r
     }
 
-    /// Projects p1 and p2, terminal 1 in p1 and terminal 2 in p2.
+    /// Projects p1 and p2, terminal 1 in p1 and terminal 2 in p2 (fake programs).
     fn state() -> Arc<State> {
-        let s = State::default();
-        for p in ["p1", "p2"] {
-            s.projects.lock().unwrap().insert(ProjectId(p.into()), Project { name: p.into(), dir: None });
-        }
-        s.terminals.lock().unwrap().insert(TerminalId(1), TerminalEntry { project: ProjectId("p1".into()) });
-        s.terminals.lock().unwrap().insert(TerminalId(2), TerminalEntry { project: ProjectId("p2".into()) });
-        Arc::new(s)
+        let (s, _) = crate::state::fake_state(&["p1", "p2"], FakeScript::default());
+        assert_eq!(s.open(&ProjectId("p1".into()), None, 80, 24), Ok(TerminalId(1)));
+        assert_eq!(s.open(&ProjectId("p2".into()), None, 80, 24), Ok(TerminalId(2)));
+        s
     }
 
     fn caller(state: &Arc<State>, who: Principal) -> Caller {
@@ -193,8 +191,8 @@ mod tests {
         serde_json::to_string(&ServerMessage::Error { id: Some(1), error }).unwrap()
     }
 
-    #[test]
-    fn a_complete_router_misses_nothing() {
+    #[tokio::test]
+    async fn a_complete_router_misses_nothing() {
         assert!(crate::router().missing().is_empty());
         let mut partial: Router<State> = Router::default();
         partial.add::<Ping>(|_, _, _| Ok(PingResult { protocol: 1 }));
@@ -202,8 +200,8 @@ mod tests {
         assert!(!partial.missing().contains(&"system.ping"));
     }
 
-    #[test]
-    fn refused_before_the_handler_runs() {
+    #[tokio::test]
+    async fn refused_before_the_handler_runs() {
         let s = state();
         let mut r: Router<State> = Router::default();
         r.add::<ProjectRename>(|_, _, _| panic!("the handler ran for a refused caller"));
@@ -216,8 +214,8 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Refused, "a read guest's input");
     }
 
-    #[test]
-    fn bad_params_and_unknown_methods_are_answered() {
+    #[tokio::test]
+    async fn bad_params_and_unknown_methods_are_answered() {
         let s = state();
         let c = caller(&s, Principal::Owner);
         let err = router().dispatch(&s, &c, "project.rename", json!({"name": 3})).unwrap_err();
@@ -226,8 +224,8 @@ mod tests {
         assert_eq!(err.code, ErrorCode::UnknownMethod);
     }
 
-    #[test]
-    fn the_owner_is_served() {
+    #[tokio::test]
+    async fn the_owner_is_served() {
         let s = state();
         let c = caller(&s, Principal::Owner);
         let out = router().dispatch(&s, &c, "project.rename", json!({"project": "p1", "name": "x"}));
@@ -236,8 +234,8 @@ mod tests {
         assert_eq!(out.unwrap(), json!({"cols": 80, "rows": 24, "chunk": 0, "owner": null}));
     }
 
-    #[test]
-    fn an_unknown_project_is_refused_even_for_the_owner() {
+    #[tokio::test]
+    async fn an_unknown_project_is_refused_even_for_the_owner() {
         let s = state();
         let c = caller(&s, Principal::Owner);
         let err = router().dispatch(&s, &c, "project.rename", json!({"project": "nope", "name": "x"})).unwrap_err();
@@ -250,8 +248,8 @@ mod tests {
 
     /// A guest learns nothing from the difference between a terminal that does not exist and one of another
     /// project: the error is the same, byte for byte, for every terminal method.
-    #[test]
-    fn an_unknown_terminal_and_a_foreign_one_answer_identically() {
+    #[tokio::test]
+    async fn an_unknown_terminal_and_a_foreign_one_answer_identically() {
         let s = state();
         let r = router();
         for who in [guest(false), guest(true)] {
@@ -274,8 +272,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_unknown_terminal_is_refused_even_for_the_owner() {
+    #[tokio::test]
+    async fn an_unknown_terminal_is_refused_even_for_the_owner() {
         let s = state();
         let c = caller(&s, Principal::Owner);
         let r = router();
@@ -288,8 +286,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_unknown_project_and_a_foreign_one_answer_identically() {
+    #[tokio::test]
+    async fn an_unknown_project_and_a_foreign_one_answer_identically() {
         let s = state();
         let r = router();
         for who in [guest(false), guest(true)] {
@@ -305,8 +303,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_handler_may_answer_any_wire_error() {
+    #[tokio::test]
+    async fn a_handler_may_answer_any_wire_error() {
         let s = state();
         let mut r: Router<State> = Router::default();
         r.add::<TerminalInput>(|_, _, _| Err(HandlerError::bad_params("data is over 64 KiB")));
@@ -318,8 +316,8 @@ mod tests {
         assert_eq!((err.code, err.message.as_str()), (ErrorCode::Failed, "no such thing"));
     }
 
-    #[test]
-    fn after_response_runs_once_and_drops_on_failure() {
+    #[tokio::test]
+    async fn after_response_runs_once_and_drops_on_failure() {
         let s = state();
         let c = caller(&s, Principal::Owner);
         let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
