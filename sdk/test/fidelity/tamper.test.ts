@@ -25,26 +25,26 @@ describe('tampered snapshots fail the harness', () => {
     const chunks = [enc(lines), enc('\x1b[3'), enc('2mthe tail\r\n')]
     cut = chunks[0]!.length + chunks[1]!.length
     writeFileSync(path, encodeFixture({ cols: 40, rows: 24, argv: ['synthetic'], note: 'tamper test' }, chunks))
-  })
+  }, { timeout: 600_000 })
   after(() => rmSync(dir, { recursive: true, force: true }))
 
   const run = (tamper?: (bytes: Uint8Array) => Uint8Array) =>
     runFixture(path, 'alacritty', { cuts: [cut], ...(tamper ? { tamper } : {}) })
 
-  it('passes untouched', async () => {
+  it('passes untouched', { timeout: 120_000 }, async () => {
     const result = await run()
     assert.equal(result.failures.length, 0, JSON.stringify(result.failures))
   })
-  it('fails without the colours', async () => {
+  it('fails without the colours', { timeout: 120_000 }, async () => {
     const result = await run((b) => enc(dec(b).replace(/\x1b\[[0-9;:]*m/g, '')))
     assert.ok(result.failures.length > 0)
   })
-  it('fails without the scrollback', async () => {
+  it('fails without the scrollback', { timeout: 120_000 }, async () => {
     // The snapshot starts with the scrollback's lines: drop the first.
     const result = await run((b) => enc(dec(b).slice(dec(b).indexOf('\r\n') + 2)))
     assert.ok(result.failures.length > 0)
   })
-  it('fails without the unfinished sequence', async () => {
+  it('fails without the unfinished sequence', { timeout: 120_000 }, async () => {
     const result = await run((b) => {
       const text = dec(b)
       assert.ok(text.endsWith('\x1b[3'), 'the snapshot ends with the cut sequence')

@@ -29,9 +29,10 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 /// Reads waiting for the grid; past this the reader waits, and so does the program.
 const READ_QUEUE: usize = 256;
 /// The most output one chunk gathers.
-const CHUNK_BYTES: usize = 256 * 1024;
-/// How long a chunk gathers reads after its first: a program writing many small pieces (a line at a time) makes a
-/// few chunks instead of thousands, for a delay nobody sees.
+const CHUNK_BYTES: usize = 64 * 1024;
+/// How long a chunk gathers reads after its first, while output is streaming (the last chunk is younger than this): a
+/// program writing many small pieces (a line at a time) makes a few chunks instead of thousands. Output after a quiet
+/// spell (a keystroke's echo) goes out at once.
 const GATHER: std::time::Duration = std::time::Duration::from_millis(2);
 
 /// Starts programs on a pty. The real one is in `pty.rs`; tests use [`fake::FakeBackend`].
@@ -256,16 +257,20 @@ impl Terminal {
         // The start of a character the last chunk cut: a chunk never ends inside a character, as xterm.js 6 loses a
         // three-byte one whose first two bytes end a write.
         let mut pending: Vec<u8> = Vec::new();
+        let mut last = std::time::Instant::now() - GATHER;
         while let Ok(read) = queued.recv() {
             pending.extend_from_slice(&read);
-            let until = std::time::Instant::now() + GATHER;
+            let streaming = last.elapsed() < GATHER;
+            let until = std::time::Instant::now() + if streaming { GATHER } else { std::time::Duration::ZERO };
             while pending.len() < CHUNK_BYTES {
                 let left = until.saturating_duration_since(std::time::Instant::now());
-                match queued.recv_timeout(left) {
-                    Ok(more) => pending.extend_from_slice(&more),
-                    Err(_) => break,
+                let more = if left.is_zero() { queued.try_recv().ok() } else { queued.recv_timeout(left).ok() };
+                match more {
+                    Some(more) => pending.extend_from_slice(&more),
+                    None => break,
                 }
             }
+            last = std::time::Instant::now();
             let whole = pending.len() - incomplete_utf8_tail(&pending);
             self.output(&pending[..whole]);
             pending.drain(..whole);
@@ -317,8 +322,9 @@ fn read_loop(mut reader: Box<dyn Read + Send>, reads: std::sync::mpsc::SyncSende
     }
 }
 
-/// The grid terminals use: alacritty, which passed every gating fixture of the fidelity harness, where vt100 lost
-/// charsets, insert and autowrap modes, the scroll region and the saved cursor.
+/// The grid terminals use: alacritty, which passed every gating fixture of the fidelity harness. vt100 failed most cuts of
+/// four: it has no charsets, counts an emoji with VS16 as two cells (xterm.js: one), keeps no saved cursor, strike or
+/// underline styles, and loses wrapped flags.
 pub fn default_grid(cols: u16, rows: u16) -> Box<dyn Grid> {
     Box::new(grid::AlacrittyGrid::new(cols, rows))
 }

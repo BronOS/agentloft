@@ -83,6 +83,7 @@ export function buildTools(): void {
   execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon', '--bin', 'fidelity-snapshot'], {
     cwd: root,
     stdio: 'inherit',
+    timeout: 600_000,
   })
 }
 
@@ -97,6 +98,7 @@ export function snapshotsAt(grid: string, path: string, cuts: number[]): Map<num
   const out = execFileSync(snapshotTool, ['--grid', grid, path], {
     input: cuts.join(' '),
     maxBuffer: 1 << 30,
+    timeout: 300_000,
   })
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength)
   const snapshots = new Map<number, Snapshot>()

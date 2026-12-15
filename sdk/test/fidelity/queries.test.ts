@@ -32,7 +32,7 @@ const cases: Record<string, string> = {
 }
 
 function daemonReplies(stream: string): string {
-  return execFileSync(tool, ['--replies', '20', '5'], { input: stream }).toString('latin1')
+  return execFileSync(tool, ['--replies', '20', '5'], { input: stream, timeout: 30_000 }).toString('latin1')
 }
 
 async function xtermReplies(stream: string, muted: boolean): Promise<string> {
@@ -46,16 +46,16 @@ async function xtermReplies(stream: string, muted: boolean): Promise<string> {
 }
 
 describe('query answers', () => {
-  before(buildTools)
+  before(buildTools, { timeout: 600_000 })
   for (const [name, stream] of Object.entries(cases)) {
-    it(`${name}: the daemon answers as xterm.js 6 does`, async () => {
+    it(`${name}: the daemon answers as xterm.js 6 does`, { timeout: 30_000 }, async () => {
       assert.equal(JSON.stringify(daemonReplies(stream)), JSON.stringify(await xtermReplies(stream, false)))
     })
-    it(`${name}: a muted xterm.js answers nothing`, async () => {
+    it(`${name}: a muted xterm.js answers nothing`, { timeout: 30_000 }, async () => {
       assert.equal(await xtermReplies(stream, true), '')
     })
   }
-  it('colour queries reach no handler of a muted xterm.js, and colour settings still do', async () => {
+  it('colour queries reach no handler of a muted xterm.js, and colour settings still do', { timeout: 30_000 }, async () => {
     const t = new headless.Terminal({ cols: 20, rows: 5, allowProposedApi: true })
     const seen: string[] = []
     // Registered first, so it runs only if the mute's handlers pass a sequence on.
@@ -67,7 +67,7 @@ describe('query answers', () => {
     assert.deepEqual(seen, ['11;#102030'])
     t.dispose()
   })
-  it('colour queries are answered with the default theme, though xterm.js 6 answers none', () => {
+  it('colour queries are answered with the default theme, though xterm.js 6 answers none', { timeout: 30_000 }, () => {
     assert.equal(daemonReplies('\x1b]11;?\x07\x1b]10;?\x1b\\'), '\x1b]11;rgb:0000/0000/0000\x07\x1b]10;rgb:ffff/ffff/ffff\x1b\\')
   })
 })

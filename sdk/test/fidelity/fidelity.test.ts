@@ -36,10 +36,10 @@ function summary(r: Result): string {
 }
 
 describe('terminal fidelity', () => {
-  before(buildTools)
+  before(buildTools, { timeout: 600_000 })
   for (const grid of grids) {
     for (const name of fixtures) {
-      it(`${name} on ${grid}`, async () => {
+      it(`${name} on ${grid}`, { timeout: 600_000 }, async () => {
         const result = await runFixture(join(fixturesDir, name), grid)
         if (process.env['FIDELITY_REPORT']) console.log(summary(result))
         const gating = !name.startsWith('resize-') && !name.startsWith('known-')

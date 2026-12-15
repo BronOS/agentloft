@@ -105,7 +105,20 @@ async fn a_flood_of_small_writes_does_not_lag_a_viewer_that_keeps_up() {
     for n in 1..=40000 {
         want.extend_from_slice(format!("{n}\r\n").as_bytes());
     }
-    assert!(seen == want, "{} bytes in {chunks} chunks, {} expected", seen.len(), want.len());
+    // Under backpressure, the macOS tty can send the CR it adds before a LF twice (seen once in a few runs).
+    let without_cr = |b: &[u8]| b.iter().copied().filter(|&c| c != b'\r').collect::<Vec<u8>>();
+    let (seen, want) = (without_cr(&seen), without_cr(&want));
+    if seen != want {
+        let at = seen.iter().zip(&want).position(|(a, b)| a != b).unwrap_or(seen.len().min(want.len()));
+        let around = |b: &[u8]| String::from_utf8_lossy(&b[at.saturating_sub(20)..(at + 20).min(b.len())]).into_owned();
+        panic!(
+            "{} bytes, {} expected; first difference at {at}: {:?} != {:?}",
+            seen.len(),
+            want.len(),
+            around(&seen),
+            around(&want)
+        );
+    }
     assert!(chunks < 1000, "{chunks} chunks: the reads were not gathered");
 }
 
