@@ -453,7 +453,8 @@ impl Encoder {
         set(m.insert, "\x1b[4h");
         set(m.newline, "\x1b[20h");
         set(m.sync, "\x1b[?2026h");
-        set(m.cursor_blink, "\x1b[?12h");
+        // Always written: a client's xterm.js keeps the blink option through a reset.
+        self.out.extend_from_slice(if m.cursor_blink { b"\x1b[?12h" } else { b"\x1b[?12l" });
         if let Some(style) = m.cursor_style {
             write!(self.out, "\x1b[{style} q").expect("writing to a Vec");
         }

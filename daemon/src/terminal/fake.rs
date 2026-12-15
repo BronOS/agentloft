@@ -27,8 +27,8 @@ pub struct FakeScript {
     pub flood_pause: Option<std::time::Duration>,
     /// Input is echoed back as output, as `cat` on a pty does.
     pub echo: bool,
-    /// Nothing is produced until the first input arrives (or [`FAKE_START_WAIT`] passed), so a test can subscribe
-    /// before the output starts.
+    /// Each piece of `output` waits for an input of its own (or [`FAKE_START_WAIT`]), so a test can subscribe before
+    /// the output starts and take each piece as a read of its own.
     pub wait_for_input: bool,
     /// Writes block until the program is killed: a program that stopped reading its input.
     pub stall_writes: bool,
@@ -86,10 +86,8 @@ impl PtyBackend for FakeBackend {
         let input = Arc::new(Gate::default());
         let (out, alive, started) = (pipe.clone(), life.clone(), input.clone());
         thread::Builder::new().name("fake-pty-output".into()).spawn(move || {
-            if script.wait_for_input {
-                started.wait(FAKE_START_WAIT);
-            }
-            produce(&script, &out, &alive)
+            let gate = script.wait_for_input.then_some(&*started);
+            produce(&script, &out, &alive, gate)
         })?;
         Ok(Box::new(FakeProcess {
             pipe,
@@ -102,9 +100,12 @@ impl PtyBackend for FakeBackend {
     }
 }
 
-fn produce(script: &FakeScript, pipe: &Pipe, life: &Life) {
+fn produce(script: &FakeScript, pipe: &Pipe, life: &Life, gate: Option<&Gate>) {
     let mut total = 0;
-    for chunk in &script.output {
+    for (i, chunk) in script.output.iter().enumerate() {
+        if let Some(gate) = gate {
+            gate.wait(i + 1, FAKE_START_WAIT);
+        }
         total += chunk.len();
         if total > FAKE_OUTPUT_CAP || !pipe.push(chunk) {
             return;
@@ -219,25 +220,26 @@ impl Write for FakeWriter {
     }
 }
 
-/// How long a fake program that waits for input waits at most before it starts anyway.
+/// How long a fake program that waits for input waits at most for each piece before it goes on anyway.
 pub const FAKE_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Opened once, by the first input.
+/// Counts the inputs (writes) the program got.
 #[derive(Default)]
 struct Gate {
-    open: Mutex<bool>,
+    inputs: Mutex<usize>,
     changed: Condvar,
 }
 
 impl Gate {
     fn open(&self) {
-        *lock(&self.open) = true;
+        *lock(&self.inputs) += 1;
         self.changed.notify_all();
     }
 
-    fn wait(&self, at_most: std::time::Duration) {
-        let open = lock(&self.open);
-        let _ = self.changed.wait_timeout_while(open, at_most, |open| !*open);
+    /// Until `n` inputs came, or `at_most` passed.
+    fn wait(&self, n: usize, at_most: std::time::Duration) {
+        let inputs = lock(&self.inputs);
+        let _ = self.changed.wait_timeout_while(inputs, at_most, |inputs| *inputs < n);
     }
 }
 
