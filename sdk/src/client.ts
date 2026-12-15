@@ -28,8 +28,11 @@ export class ProtocolError extends Error {
 }
 
 /** How a connection ended: the WebSocket close code and reason (1008 `outbox full` when this client fell too far
- * behind on responses). */
+ * behind on responses; `BAD_FRAME` when this client closed it on a binary frame it could not decode). */
 export type Closed = { code: number; reason: string }
+
+/** The close code this client uses when the daemon sends a binary frame it cannot decode. */
+export const BAD_FRAME = 4000
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
 type EventHandler = (data: never, seq: number) => void
@@ -132,8 +135,9 @@ export class Client {
     try {
       frame = decodeFrame(data)
     } catch {
-      // Not a frame this client understands: the stream can no longer be trusted, so stop.
-      this.#ws.close(1002, 'bad frame')
+      // Not a frame this client understands: the stream can no longer be trusted, so stop. The WebSocket API takes
+      // only 1000 or 3000-4999 from a client (1002 throws and leaves the socket open): BAD_FRAME is in the 4000s.
+      this.#ws.close(BAD_FRAME, 'bad frame')
       return
     }
     for (const handler of this.#frameHandlers) handler(frame)
