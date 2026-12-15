@@ -1,0 +1,9 @@
+CJK: 日本語のテキスト、中文字符，한국어 텍스트
+Fullwidth: ＡＢＣ１２３！？
+Emoji (Unicode 11 and older): 😀 🎉 🚀 👍 ❤️ ⭐ 🐍 🦀 🧪
+Combining: é à ö ñ (decomposed accents)
+Box drawing: ┌─┬─┐ │ │ │ ├─┼─┤ └─┴─┘ ╔═╗ ╚═╝
+Arrows and symbols: → ← ↑ ↓ ✓ ✗ • … « » ° ± ×
+Wide at the wrap edge: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx日本語 and yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy😀😀 continues
+A long line of wide text: 漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字
+Tabs:	one	two	three

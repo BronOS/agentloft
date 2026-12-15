@@ -243,15 +243,24 @@ impl Terminal {
 
     fn read_loop(self: Arc<Self>, mut reader: Box<dyn Read + Send>) {
         let mut buf = vec![0u8; READ_BUFFER_BYTES];
+        // The start of a character the last read cut: a chunk never ends inside a character, as xterm.js 6 loses a
+        // three-byte one whose first two bytes end a write.
+        let mut carry: Vec<u8> = Vec::new();
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
-                Ok(n) => self.output(&buf[..n]),
+                Ok(n) => {
+                    carry.extend_from_slice(&buf[..n]);
+                    let whole = carry.len() - incomplete_utf8_tail(&carry);
+                    self.output(&carry[..whole]);
+                    carry.drain(..whole);
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 // EIO: the last holder of the pty's other side closed it.
                 Err(_) => break,
             }
         }
+        self.output(&carry);
         self.end();
         self.input.close();
         self.reaping.store(true, Ordering::Release);
@@ -263,6 +272,9 @@ impl Terminal {
     }
 
     fn output(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
         let replies = {
             let mut state = lock(&self.state);
             let replies = state.grid.feed(bytes);
@@ -276,6 +288,22 @@ impl Terminal {
             let _ = self.input.push(replies, false);
         }
     }
+}
+
+/// How many bytes at the end of `bytes` start a UTF-8 character that is not complete yet.
+pub(crate) fn incomplete_utf8_tail(bytes: &[u8]) -> usize {
+    for back in 1..=bytes.len().min(3) {
+        let b = bytes[bytes.len() - back];
+        let length = match b {
+            0x80..=0xbf => continue,
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return 0,
+        };
+        return if length > back { back } else { 0 };
+    }
+    0
 }
 
 /// A poisoned lock means a thread panicked mid-update; the state is still the best there is.

@@ -23,14 +23,23 @@ export function compareTerminals(a: Terminal, b: Terminal, limit = 10): string[]
   const ia = internals(a)
   const ib = internals(b)
   for (const key of Object.keys(ia) as (keyof Internals)[]) check(key, ia[key], ib[key])
-  compareBuffer('normal', a.buffer.normal, b.buffer.normal, check)
-  if (a.buffer.active.type === 'alternate') compareBuffer('alternate', a.buffer.alternate, b.buffer.alternate, check)
+  const cols = Math.min(a.cols, b.cols)
+  const full = a.buffer.normal.length >= a.rows + (a.options.scrollback ?? 1000)
+  compareBuffer('normal', a.buffer.normal, b.buffer.normal, cols, full, check)
+  if (a.buffer.active.type === 'alternate') compareBuffer('alternate', a.buffer.alternate, b.buffer.alternate, cols, true, check)
   return diffs
 }
 
 type Buffer = Terminal['buffer']['normal']
 
-function compareBuffer(name: string, a: Buffer, b: Buffer, check: (what: string, x: unknown, y: unknown) => void): void {
+function compareBuffer(
+  name: string,
+  a: Buffer,
+  b: Buffer,
+  cols: number,
+  firstMayContinue: boolean,
+  check: (what: string, x: unknown, y: unknown) => void,
+): void {
   check(`${name} lines`, a.length, b.length)
   check(`${name} scrollback`, a.baseY, b.baseY)
   const cellA = a.getNullCell()
@@ -39,8 +48,10 @@ function compareBuffer(name: string, a: Buffer, b: Buffer, check: (what: string,
     const la = a.getLine(y)
     const lb = b.getLine(y)
     if (!la || !lb) continue
-    check(`${name} line ${y} wrapped`, la.isWrapped, lb.isWrapped)
-    const cols = Math.max(la.length, lb.length)
+    // The first line of a buffer that dropped lines off its top may continue a dropped one: xterm.js keeps that flag,
+    // no grid can know it (the line it points to is gone), and nothing shows it.
+    if (y > 0 || !firstMayContinue) check(`${name} line ${y} wrapped`, la.isWrapped, lb.isWrapped)
+    // xterm.js keeps a line's cells past the width after a shrink (for a later reflow); only the width shows.
     for (let x = 0; x < cols; x++) {
       const ca = la.getCell(x, cellA)
       const cb = lb.getCell(x, cellB)

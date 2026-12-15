@@ -128,12 +128,23 @@ export function write(t: Terminal, bytes: Uint8Array | string): Promise<void> {
  * Feeds `t` the fixture's output in [from, to). A resize at offset p belongs to p: it is applied by a feed that
  * reaches p (so a snapshot at p has it), and not by a feed that starts at p.
  */
-export async function feed(t: Terminal, fixture: Fixture, from: number, to: number, fromStart = false): Promise<void> {
+export async function feed(
+  t: Terminal,
+  fixture: Fixture,
+  from: number,
+  to: number,
+  fromStart = false,
+  carry: Carry = { bytes: new Uint8Array() },
+): Promise<void> {
   // Output between two resizes goes in one write: xterm.js parses it the same, and a write per chunk is slow.
-  let pending: Uint8Array[] = []
+  let pending: Uint8Array[] = [carry.bytes]
   const flush = async (): Promise<void> => {
-    if (pending.length) await write(t, concat(pending))
-    pending = []
+    const bytes = concat(pending)
+    // As the daemon's chunks: no write ends inside a character, but the output's own end.
+    const keep = to < fixture.length ? incompleteTail(bytes) : 0
+    if (bytes.length > keep) await write(t, bytes.subarray(0, bytes.length - keep))
+    carry.bytes = bytes.slice(bytes.length - keep)
+    pending = [carry.bytes]
   }
   for (const e of fixture.events) {
     if (e.kind === 'resize') {
@@ -148,6 +159,25 @@ export async function feed(t: Terminal, fixture: Fixture, from: number, to: numb
     if (start < end) pending.push(e.bytes.subarray(start - e.at, end - e.at))
   }
   await flush()
+}
+
+/** The start of a character that a write would cut, held for the next write. */
+export interface Carry {
+  bytes: Uint8Array
+}
+
+/**
+ * How many bytes at the end start a UTF-8 character that is not complete. xterm.js 6 loses a three-byte character
+ * whose first two bytes end a write, so the daemon never ends a chunk inside a character; the harness writes as it does.
+ */
+export function incompleteTail(bytes: Uint8Array): number {
+  for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+    const b = bytes[bytes.length - back]!
+    if (b >= 0x80 && b <= 0xbf) continue
+    const length = b >= 0xc2 && b <= 0xdf ? 2 : b >= 0xe0 && b <= 0xef ? 3 : b >= 0xf0 && b <= 0xf4 ? 4 : 0
+    return length > back ? back : 0
+  }
+  return 0
 }
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -212,13 +242,14 @@ export async function runFixture(path: string, grid: string, options: Options = 
   const whole = newTerminal(cols, rows)
   await feed(whole, fixture, 0, fixture.length, true)
   const prefix = newTerminal(cols, rows)
+  const prefixCarry: Carry = { bytes: new Uint8Array() }
   let fed = 0
   let fromStart = true
 
   const failures: Failure[] = []
   let passed = 0
   for (const cut of cuts) {
-    await feed(prefix, fixture, fed, cut, fromStart)
+    await feed(prefix, fixture, fed, cut, fromStart, prefixCarry)
     fed = cut
     fromStart = false
     const snapshot = snapshots.get(cut)
@@ -227,9 +258,11 @@ export async function runFixture(path: string, grid: string, options: Options = 
     const t = newTerminal(cols, rows)
     t.reset()
     t.resize(snapshot.cols, snapshot.rows)
-    await write(t, options.tamper ? options.tamper(snapshot.bytes, cut) : snapshot.bytes)
+    const bytes = options.tamper ? options.tamper(snapshot.bytes, cut) : snapshot.bytes
+    const keep = incompleteTail(bytes)
+    await write(t, bytes.subarray(0, bytes.length - keep))
     const after = compareTerminals(prefix, t)
-    await feed(t, fixture, cut, fixture.length)
+    await feed(t, fixture, cut, fixture.length, false, { bytes: bytes.slice(bytes.length - keep) })
     const end = compareTerminals(whole, t)
     t.dispose()
     if (after.length) failures.push({ cut, phase: 'after the snapshot', diffs: after })

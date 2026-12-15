@@ -19,6 +19,9 @@ pub struct Answering<'a> {
     /// The last column was just written; xterm.js then reports the column after it.
     pub pending_wrap: bool,
     pub alt_screen: bool,
+    /// The active screen's scroll region (0-based, inclusive) and its height.
+    pub region: Option<(u16, u16)>,
+    pub rows: u16,
 }
 
 /// The bytes that answer `query`.
@@ -27,9 +30,22 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
         Query::PrimaryAttributes => b"\x1b[?1;2c".to_vec(),
         Query::SecondaryAttributes => b"\x1b[>0;276;0c".to_vec(),
         Query::Status => b"\x1b[0n".to_vec(),
-        Query::CursorPosition => {
-            let col = if at.pending_wrap { at.col + 2 } else { at.col + 1 };
-            format!("\x1b[{};{}R", at.row + 1, col).into_bytes()
+        Query::CursorPosition => format!("\x1b[{};{}R", at.row + 1, report_col(at)).into_bytes(),
+        Query::ExtendedCursorPosition => format!("\x1b[?{};{}R", at.row + 1, report_col(at)).into_bytes(),
+        Query::Setting(name) => {
+            // xterm.js 6 reports fixed values for all but the scroll region.
+            let value = match name.as_str() {
+                "m" => "0m".to_string(),
+                " q" => "2 q".to_string(),
+                "\"q" => "0\"q".to_string(),
+                "\"p" => "61;1\"p".to_string(),
+                "r" => {
+                    let (top, bottom) = at.region.unwrap_or((0, at.rows.saturating_sub(1)));
+                    format!("{};{}r", top + 1, bottom + 1)
+                }
+                _ => return b"\x1bP0$r\x1b\\".to_vec(),
+            };
+            format!("\x1bP1$r{value}\x1b\\").into_bytes()
         }
         Query::Mode { private: true, mode } => format!("\x1b[?{mode};{}$y", private_mode(*mode, at)).into_bytes(),
         Query::Mode { private: false, mode } => {
@@ -77,6 +93,11 @@ fn private_mode(mode: u16, at: &Answering) -> u8 {
     }
 }
 
+/// The cursor's column as xterm.js reports it: past the last column while a wrap is pending.
+fn report_col(at: &Answering) -> u16 {
+    if at.pending_wrap { at.col + 2 } else { at.col + 1 }
+}
+
 fn set(on: bool) -> u8 {
     if on { 1 } else { 2 }
 }
@@ -86,7 +107,7 @@ mod tests {
     use super::*;
 
     fn at(modes: &Modes) -> Answering<'_> {
-        Answering { modes, row: 4, col: 9, pending_wrap: false, alt_screen: false }
+        Answering { modes, row: 4, col: 9, pending_wrap: false, alt_screen: false, region: None, rows: 24 }
     }
 
     fn text(query: Query, at: &Answering) -> String {
@@ -107,6 +128,19 @@ mod tests {
         assert_eq!(text(Query::CursorPosition, &at(&modes)), "\x1b[5;10R");
         let pending = Answering { pending_wrap: true, ..at(&modes) };
         assert_eq!(text(Query::CursorPosition, &pending), "\x1b[5;11R", "xterm.js reports the column past the last");
+    }
+
+    #[test]
+    fn settings_are_reported_as_xterm_js_6_does() {
+        let modes = Modes::default();
+        let a = at(&modes);
+        assert_eq!(text(Query::Setting("m".into()), &a), "\x1bP1$r0m\x1b\\");
+        assert_eq!(text(Query::Setting(" q".into()), &a), "\x1bP1$r2 q\x1b\\");
+        assert_eq!(text(Query::Setting("r".into()), &a), "\x1bP1$r1;24r\x1b\\");
+        let region = Answering { region: Some((1, 3)), ..at(&modes) };
+        assert_eq!(text(Query::Setting("r".into()), &region), "\x1bP1$r2;4r\x1b\\");
+        assert_eq!(text(Query::Setting("zz".into()), &a), "\x1bP0$r\x1b\\");
+        assert_eq!(text(Query::ExtendedCursorPosition, &a), "\x1b[?5;10R");
     }
 
     #[test]

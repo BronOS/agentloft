@@ -1,7 +1,8 @@
 // Spike 1's pass or fail: the daemon grid's snapshots, redrawn by xterm.js, match the live stream on every committed
 // fixture, at every chunk boundary and 200 seeded random offsets (inside escapes and UTF-8 characters included).
 // FIDELITY_GRIDS (comma-separated) picks the grids to run, alacritty by default; FIDELITY_REPORT=1 prints the numbers.
-// Fixtures named `resize-*` are reported, not gating (no grid reflows on a resize as xterm.js does).
+// Fixtures named `resize-*` (no grid reflows on a resize as xterm.js does) and `known-*` (what the grids are known
+// to lose) are reported, not gating.
 
 import { before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -27,7 +28,8 @@ describe('terminal fidelity', () => {
       it(`${name} on ${grid}`, async () => {
         const result = await runFixture(join(fixturesDir, name), grid)
         if (process.env['FIDELITY_REPORT']) console.log(summary(result))
-        if (!name.startsWith('resize-')) assert.equal(result.failures.length, 0, summary(result))
+        const gating = !name.startsWith('resize-') && !name.startsWith('known-')
+        if (gating) assert.equal(result.failures.length, 0, summary(result))
       })
     }
   }

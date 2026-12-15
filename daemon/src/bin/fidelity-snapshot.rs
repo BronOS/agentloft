@@ -2,6 +2,8 @@
 //! against xterm.js.
 //!
 //! Usage: `fidelity-snapshot [--grid alacritty|vt100] FIXTURE [OFFSET...]` (offsets from stdin when none are given).
+//! With `--replies COLS ROWS` instead of a fixture, it feeds stdin to the grid and prints the grid's answers to the
+//! queries in it (to compare them with xterm.js's).
 //! An offset counts output bytes; a snapshot at k is taken after everything at k, resizes included. Output, per offset
 //! in ascending order: offset u32, cols u16, rows u16, length u32 (all big-endian), then the snapshot's bytes.
 
@@ -30,6 +32,15 @@ fn run() -> Result<(), String> {
         grid_name = args.next().ok_or("--grid needs a name")?;
     }
     let path = args.next().ok_or("usage: fidelity-snapshot [--grid NAME] FIXTURE [OFFSET...]")?;
+    if path == "--replies" {
+        let mut size = || args.next().and_then(|v| v.parse::<u16>().ok()).ok_or("--replies COLS ROWS");
+        let (cols, rows) = (size()?, size()?);
+        let mut grid = grid::by_name(&grid_name, cols, rows).ok_or_else(|| format!("no grid named {grid_name}"))?;
+        let mut stream = Vec::new();
+        io::stdin().read_to_end(&mut stream).map_err(|e| e.to_string())?;
+        let replies = grid.feed(&stream);
+        return io::stdout().write_all(&replies).map_err(|e| e.to_string());
+    }
     let mut words: Vec<String> = args.collect();
     if words.is_empty() {
         let mut s = String::new();

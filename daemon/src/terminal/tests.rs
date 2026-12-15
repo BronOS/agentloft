@@ -206,3 +206,43 @@ fn child_env_adds_a_utf8_locale_when_the_inherited_one_is_not() {
     assert_eq!(value(&out, "LC_ALL"), Some("de_DE.utf8"));
     assert_eq!(value(&out, "LC_CTYPE"), None);
 }
+
+#[test]
+fn an_incomplete_character_is_found_at_the_end() {
+    assert_eq!(incomplete_utf8_tail(b""), 0);
+    assert_eq!(incomplete_utf8_tail(b"ab"), 0);
+    assert_eq!(incomplete_utf8_tail("a\u{e9}".as_bytes()), 0);
+    assert_eq!(incomplete_utf8_tail(b"a\xc3"), 1);
+    assert_eq!(incomplete_utf8_tail(b"a\xe2\x80"), 2);
+    assert_eq!(incomplete_utf8_tail(b"\xf0\x9f\x98"), 3);
+    assert_eq!(incomplete_utf8_tail("\u{1f600}".as_bytes()), 0);
+    assert_eq!(incomplete_utf8_tail(b"\x80\x80\x80"), 0, "stray continuation bytes are not held");
+    assert_eq!(incomplete_utf8_tail(b"a\xff"), 0);
+}
+
+#[tokio::test]
+async fn no_chunk_ends_inside_a_character() {
+    let output = vec![b"a\xe2\x80".to_vec(), b"\xa2b\xf0\x9f".to_vec(), b"\x98\x80c\xe2".to_vec()];
+    let whole = output.concat();
+    let (terminal, _backend) = start(FakeScript { output, exit: Some(Some(0)), ..FakeScript::default() });
+    let (snapshot, mut sub) = terminal.subscribe();
+    assert_eq!(incomplete_utf8_tail(&snapshot.bytes), 0, "the grid was fed whole characters");
+    let mut seen = snapshot.bytes;
+    let mut chunks = Vec::new();
+    loop {
+        match next(&mut sub).await {
+            Next::Chunk { bytes, .. } => chunks.push(bytes.to_vec()),
+            Next::Closed => break,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    if let Some((last, rest)) = chunks.split_last() {
+        for chunk in rest {
+            assert_eq!(incomplete_utf8_tail(chunk), 0, "{chunk:?} ends inside a character");
+        }
+        // Only the output's own end may be a cut character.
+        assert!(incomplete_utf8_tail(last) == 0 || last.ends_with(b"\xe2"));
+    }
+    seen.extend(chunks.concat());
+    assert_eq!(seen, whole);
+}

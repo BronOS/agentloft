@@ -225,6 +225,9 @@ pub struct Model {
     pub shift_out: bool,
     /// The bytes of a sequence the parser has only half seen, for the client's parser to continue from.
     pub tail: Vec<u8>,
+    /// The last thing the stream did was print a character, so a zero-width one next joins it. xterm.js forgets that
+    /// at any control or sequence, so the snapshot prints that character again last.
+    pub joins: bool,
 }
 
 /// The bytes that redraw `model` in a fresh xterm.js of `model.cols` x `model.rows`.
@@ -261,7 +264,9 @@ pub fn encode(model: &Model) -> Vec<u8> {
     let cursor = &active.cursor;
     let history = active.lines.len().saturating_sub(model.rows as usize);
     let line = active.lines.get(history + cursor.row as usize);
-    match line.filter(|_| cursor.pending_wrap && model.modes.autowrap) {
+    // xterm.js leaves the cursor past the last column after writing there, whether or not autowrap is on (the
+    // modes, autowrap among them, are set after this).
+    match line.filter(|_| cursor.pending_wrap) {
         Some(line) => e.pending_wrap(line, cursor.row.saturating_sub(top), model.cols),
         None => e.cup(cursor.row.saturating_sub(top), cursor.col),
     }
@@ -271,6 +276,10 @@ pub fn encode(model: &Model) -> Vec<u8> {
         e.out.push(0x0e);
     }
     e.modes(&model.modes);
+    if model.joins && !model.modes.insert {
+        let gl = cursor.charsets[usize::from(model.shift_out)];
+        e.rejoin(line, cursor, cursor.row.saturating_sub(top), gl);
+    }
     e.out.extend_from_slice(&model.tail);
     e.out
 }
@@ -291,11 +300,15 @@ impl Encoder {
                 self.out.extend_from_slice(b"\r\n");
             }
             // A wrapped line is written to its end, so the next character wraps as it did for the program.
-            let end = if line.wrapped {
+            let mut end = if line.wrapped {
                 line.cells.len()
             } else {
                 line.cells.iter().rposition(|c| !c.is_blank()).map_or(0, |i| i + 1)
             };
+            if i > 0 && lines[i - 1].wrapped {
+                // A continuation shows only once a character wraps onto it, even a blank one.
+                end = end.max(1).min(line.cells.len());
+            }
             for cell in &line.cells[..end] {
                 self.cell(cell);
             }
@@ -331,6 +344,31 @@ impl Encoder {
             }
         }
         debug_assert!(start < cols as usize);
+    }
+
+    /// Prints the character before the cursor again, so xterm.js joins a zero-width character that follows to it.
+    /// Skipped where printing it would change the cell (another pen, a charset that maps it).
+    fn rejoin(&mut self, line: Option<&Line>, cursor: &Cursor, row: u16, gl: Charset) {
+        let Some(line) = line else { return };
+        let col = cursor.col as usize;
+        let start = if cursor.pending_wrap {
+            col
+        } else if col == 0 {
+            return;
+        } else {
+            col - 1
+        };
+        let start = match line.cells.get(start) {
+            Some(c) if c.width == Width::Spacer && start > 0 => start - 1,
+            _ => start,
+        };
+        let Some(cell) = line.cells.get(start) else { return };
+        let mapped = gl == Charset::DecGraphics && ('\x5f'..='\x7e').contains(&cell.ch);
+        if cell.width == Width::Spacer || cell.pen != self.pen || mapped {
+            return;
+        }
+        self.cup(row, start as u16);
+        self.cell(cell);
     }
 
     fn save_cursor(&mut self, saved: &Cursor) {
@@ -459,6 +497,10 @@ pub enum Query {
     Status,
     /// DSR 6, `CSI 6 n`.
     CursorPosition,
+    /// DECXCPR, `CSI ? 6 n`.
+    ExtendedCursorPosition,
+    /// DECRQSS, `DCS $ q Pt ST`: a setting, named by `Pt`.
+    Setting(String),
     /// DECRQM, `CSI ? Ps $ p` (private) or `CSI Ps $ p`.
     Mode { private: bool, mode: u16 },
     /// OSC 10, 11 or 12 with `?`: the foreground, background or cursor colour. `bel`: the query ended with BEL (the
@@ -472,6 +514,15 @@ pub enum Event {
     /// The byte that switches to the alternate screen is next: the grid keeps the normal screen as it is now.
     AltEnter(AltVariant),
     Query(Query),
+    /// DECOM was reset: xterm.js homes the cursor (alacritty does not).
+    OriginReset,
+    /// ED (`display`) or EL with mode 0, 1 or 2 (also the selective `CSI ?` forms): the grid erases as xterm.js
+    /// does, which differs from alacritty at a pending wrap, in what it does to the wrapped flags, and in that it
+    /// erases the normal screen in place instead of scrolling it into the scrollback.
+    Erase {
+        display: bool,
+        mode: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -506,7 +557,10 @@ pub struct Scanner {
     private: Option<u8>,
     params: Vec<u16>,
     intermediates: Vec<u8>,
+    /// An OSC string's start, or a DECRQSS's setting name.
     osc: Vec<u8>,
+    /// The DCS being read is DECRQSS.
+    settings_query: bool,
     rows: u16,
     /// The alternate screen is active, entered this way.
     pub alt: Option<AltVariant>,
@@ -514,6 +568,11 @@ pub struct Scanner {
     pub alt_region: Option<(u16, u16)>,
     pub shift_out: bool,
     pub sync: bool,
+    /// Mouse reporting as xterm.js keeps it: resetting any of the tracking modes turns it off.
+    pub mouse: MouseMode,
+    pub mouse_encoding: MouseEncoding,
+    /// The last thing scanned printed a character (see [`Model::joins`]).
+    pub joins: bool,
 }
 
 const OSC_KEEP: usize = 16;
@@ -527,12 +586,16 @@ impl Scanner {
             params: Vec::new(),
             intermediates: Vec::new(),
             osc: Vec::new(),
+            settings_query: false,
             rows,
             alt: None,
             normal_region: None,
             alt_region: None,
             shift_out: false,
             sync: false,
+            mouse: MouseMode::Off,
+            mouse_encoding: MouseEncoding::Default,
+            joins: false,
         }
     }
 
@@ -568,13 +631,22 @@ impl Scanner {
         // Anywhere: CAN and SUB abort a sequence, ESC starts one (and ends a string).
         match b {
             0x18 | 0x1a => {
+                self.joins = false;
                 self.state = State::Ground;
                 self.tail.clear();
                 return None;
             }
             0x1b => {
                 // In a string, the ESC of the string terminator (ESC \) ends it.
-                let event = if self.state == State::Osc { self.osc_end(false) } else { None };
+                let event = match self.state {
+                    State::Osc => self.osc_end(false),
+                    State::DcsPassthrough if self.settings_query => {
+                        Some(Event::Query(Query::Setting(String::from_utf8_lossy(&self.osc).into_owned())))
+                    }
+                    _ => None,
+                };
+                self.settings_query = false;
+                self.joins = false;
                 self.state = State::Escape;
                 self.tail.clear();
                 self.tail.push(b);
@@ -591,6 +663,7 @@ impl Scanner {
                     self.state = if need == 1 { State::Ground } else { State::Utf8 { need: need - 1 } };
                     if self.state == State::Ground {
                         self.tail.clear();
+                        self.joins = true;
                     }
                     None
                 } else {
@@ -619,9 +692,16 @@ impl Scanner {
             State::DcsEntry | State::DcsParam | State::DcsIntermediate => {
                 match b {
                     0x00..=0x1f | 0x7f => return None, // ignored before the data starts
-                    0x20..=0x2f => self.state = State::DcsIntermediate,
+                    0x20..=0x2f => {
+                        self.state = State::DcsIntermediate;
+                        self.intermediates.push(b);
+                    }
                     0x30..=0x3f => self.state = State::DcsParam,
-                    _ => self.state = State::DcsPassthrough,
+                    _ => {
+                        self.state = State::DcsPassthrough;
+                        self.settings_query = b == b'q' && self.intermediates == [b'$'];
+                        self.osc.clear();
+                    }
                 }
                 self.push(b);
                 None
@@ -629,6 +709,9 @@ impl Scanner {
             State::DcsPassthrough | State::IgnoredString => {
                 if b != 0x7f {
                     self.push(b);
+                    if self.settings_query && self.osc.len() < OSC_KEEP {
+                        self.osc.push(b);
+                    }
                 }
                 None
             }
@@ -649,7 +732,11 @@ impl Scanner {
     }
 
     fn ground(&mut self, b: u8) -> Option<Event> {
+        if b < 0x20 {
+            self.joins = false;
+        }
         match b {
+            0x20..=0x7e => self.joins = true,
             0x0e => self.shift_out = true,
             0x0f => self.shift_out = false,
             0xc2..=0xdf => self.utf8(b, 1),
@@ -685,6 +772,7 @@ impl Scanner {
             }
             b'P' => {
                 self.state = State::DcsEntry;
+                self.intermediates.clear();
                 self.push(b);
             }
             b'X' | b'^' | b'_' => {
@@ -782,8 +870,12 @@ impl Scanner {
             (Some(b'>'), [], b'c') if p(0) == 0 => Some(Event::Query(Query::SecondaryAttributes)),
             (None, [], b'n') if p(0) == 5 => Some(Event::Query(Query::Status)),
             (None, [], b'n') if p(0) == 6 => Some(Event::Query(Query::CursorPosition)),
+            (Some(b'?'), [], b'n') if p(0) == 6 => Some(Event::Query(Query::ExtendedCursorPosition)),
             (private, [b'$'], b'p') if private.is_none() || private == Some(b'?') => {
                 Some(Event::Query(Query::Mode { private: private.is_some(), mode: p(0) }))
+            }
+            (None | Some(b'?'), [], b'J' | b'K') if p(0) <= 2 => {
+                Some(Event::Erase { display: final_byte == b'J', mode: p(0) })
             }
             (None, [], b'r') => {
                 // DECSTBM, as xterm.js takes it: ignored unless top < bottom.
@@ -816,6 +908,14 @@ impl Scanner {
                 for i in 0..self.params.len().max(1) {
                     match p(i) {
                         2026 => self.sync = on,
+                        9 | 1000 | 1002 | 1003 if !on => self.mouse = MouseMode::Off,
+                        9 => self.mouse = MouseMode::X10,
+                        1000 => self.mouse = MouseMode::Click,
+                        1002 => self.mouse = MouseMode::Drag,
+                        1003 => self.mouse = MouseMode::Motion,
+                        1006 if on => self.mouse_encoding = MouseEncoding::Sgr,
+                        1006 | 1016 => self.mouse_encoding = MouseEncoding::Default,
+                        6 if !on => event = event.or(Some(Event::OriginReset)),
                         mode @ (47 | 1047 | 1049) => {
                             let variant = match mode {
                                 47 => AltVariant::Plain,

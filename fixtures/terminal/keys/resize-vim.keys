@@ -1,0 +1,8 @@
+# vim resized while running, twice.
+expect fixtures/terminal/scripts/wide.txt
+sleep 300
+resize 100 30
+sleep 500
+resize 60 20
+sleep 500
+send :q!\r

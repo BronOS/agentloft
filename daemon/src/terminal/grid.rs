@@ -1,9 +1,10 @@
 //! The grids behind [`Grid`]: `alacritty_terminal` and `vt100`, each beside a [`Scanner`] that keeps what the crate
 //! does not expose. Both describe their state as a snapshot [`Model`]; [`encode`] does the rest.
 
+use super::incomplete_utf8_tail;
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line as AlLine};
+use alacritty_terminal::index::{Column, Line as AlLine, Point};
 use alacritty_terminal::term::cell::{Cell as AlCell, Flags};
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode};
@@ -12,8 +13,7 @@ use alacritty_terminal::vte::ansi::{self, CharsetIndex, CursorShape, NamedColor,
 use super::Grid;
 use super::queries::{self, Answering};
 use super::snapshot::{
-    self, AltVariant, Cell, Charset, Color, Cursor, Event, Line, Model, Modes, MouseEncoding, MouseMode, Pen, Scanner,
-    Screen, Width, attr,
+    self, AltVariant, Cell, Charset, Color, Cursor, Event, Line, Model, Modes, Pen, Scanner, Screen, Width, attr,
 };
 
 /// The grid named `name` (`alacritty` or `vt100`), for tools that compare them.
@@ -36,6 +36,9 @@ pub struct AlacrittyGrid {
     /// The normal screen as it was when the alternate one was entered (alacritty keeps it, but privately). Nothing
     /// writes to it while the alternate screen is active.
     normal: Option<Screen>,
+    /// The start of a character the last feed cut, held back: vte 0.15 skips the byte after a character split
+    /// across two `advance` calls.
+    pending: Vec<u8>,
 }
 
 impl AlacrittyGrid {
@@ -46,11 +49,15 @@ impl AlacrittyGrid {
             parser: Processor::new(),
             scanner: Scanner::new(rows),
             normal: None,
+            pending: Vec::new(),
         }
     }
 
     fn apply(&mut self, bytes: &[u8]) {
-        self.parser.advance(&mut self.term, bytes);
+        self.pending.extend_from_slice(bytes);
+        let whole = self.pending.len() - incomplete_utf8_tail(&self.pending);
+        self.parser.advance(&mut self.term, &self.pending[..whole]);
+        self.pending.drain(..whole);
         // alacritty holds the output of a synchronized update back (for its renderer): nothing renders here, and a
         // snapshot must see every byte, so the hold is released at once.
         self.parser.stop_sync(&mut self.term);
@@ -58,22 +65,6 @@ impl AlacrittyGrid {
 
     fn modes(&self) -> Modes {
         let m = *self.term.mode();
-        let mouse = if m.contains(TermMode::MOUSE_MOTION) {
-            MouseMode::Motion
-        } else if m.contains(TermMode::MOUSE_DRAG) {
-            MouseMode::Drag
-        } else if m.contains(TermMode::MOUSE_REPORT_CLICK) {
-            MouseMode::Click
-        } else {
-            MouseMode::Off
-        };
-        let mouse_encoding = if m.contains(TermMode::SGR_MOUSE) {
-            MouseEncoding::Sgr
-        } else if m.contains(TermMode::UTF8_MOUSE) {
-            MouseEncoding::Utf8
-        } else {
-            MouseEncoding::Default
-        };
         let style = self.term.cursor_style();
         let cursor_style = (style != Config::default().default_cursor_style).then(|| {
             let steady = u8::from(!style.blinking);
@@ -87,8 +78,9 @@ impl AlacrittyGrid {
             show_cursor: m.contains(TermMode::SHOW_CURSOR),
             app_cursor: m.contains(TermMode::APP_CURSOR),
             app_keypad: m.contains(TermMode::APP_KEYPAD),
-            mouse,
-            mouse_encoding,
+            // alacritty keeps each tracking mode apart (and has no `?9`); xterm.js has one.
+            mouse: self.scanner.mouse,
+            mouse_encoding: self.scanner.mouse_encoding,
             focus: m.contains(TermMode::FOCUS_IN_OUT),
             bracketed_paste: m.contains(TermMode::BRACKETED_PASTE),
             autowrap: m.contains(TermMode::LINE_WRAP),
@@ -136,6 +128,74 @@ impl AlacrittyGrid {
             modes: self.modes(),
             shift_out: self.scanner.shift_out,
             tail: self.scanner.tail().to_vec(),
+            joins: self.scanner.joins,
+        }
+    }
+
+    /// ED or EL as xterm.js does them (see [`Event::Erase`]). xterm.js keeps "this line continues the one above" on
+    /// the line; alacritty keeps it as a flag on the last cell of the line above, so that is the flag changed here.
+    fn erase(&mut self, display: bool, mode: u16) {
+        let cols = self.term.columns();
+        let rows = self.term.screen_lines() as i32;
+        let history = self.term.history_size() as i32;
+        let grid = self.term.grid_mut();
+        // xterm.js first moves the cursor back onto the last column, ending a pending wrap.
+        grid.cursor.input_needs_wrap = false;
+        let Point { line, column } = grid.cursor.point;
+        let (y, x) = (line.0, column.0);
+        let bg = grid.cursor.template.bg;
+        let blank = |grid: &mut alacritty_terminal::Grid<AlCell>, y: i32, from: usize, to: usize| {
+            for cell in &mut grid[AlLine(y)][Column(from)..Column(to.min(cols))] {
+                *cell = bg.into();
+            }
+        };
+        let continues = |grid: &mut alacritty_terminal::Grid<AlCell>, y: i32, on: bool| {
+            if y - 1 >= -history && y - 1 < rows {
+                grid[AlLine(y - 1)][Column(cols - 1)].flags.set(Flags::WRAPLINE, on);
+            }
+        };
+        let wraps = |grid: &alacritty_terminal::Grid<AlCell>, y: i32| {
+            grid[AlLine(y)][Column(cols - 1)].flags.contains(Flags::WRAPLINE)
+        };
+        match (display, mode) {
+            (false, _) => {
+                let (from, to) = match mode {
+                    0 => (x, cols),
+                    1 => (0, x + 1),
+                    _ => (0, cols),
+                };
+                let next = wraps(grid, y);
+                blank(grid, y, from, to);
+                continues(grid, y + 1, next);
+                if mode == 2 || (mode == 0 && x == 0) {
+                    continues(grid, y, false);
+                }
+            }
+            (true, 0) => {
+                blank(grid, y, x, cols);
+                for below in y + 1..rows {
+                    blank(grid, below, 0, cols);
+                }
+                if x == 0 {
+                    continues(grid, y, false);
+                }
+            }
+            (true, 1) => {
+                let next = wraps(grid, y) && x + 1 < cols;
+                for above in 0..y {
+                    blank(grid, above, 0, cols);
+                }
+                blank(grid, y, 0, x + 1);
+                continues(grid, y + 1, next);
+                continues(grid, 0, false);
+                continues(grid, y, false);
+            }
+            _ => {
+                for row in 0..rows {
+                    blank(grid, row, 0, cols);
+                }
+                continues(grid, 0, false);
+            }
         }
     }
 
@@ -157,6 +217,8 @@ impl AlacrittyGrid {
             col: cursor.point.column.0 as u16,
             pending_wrap: cursor.input_needs_wrap,
             alt_screen: self.term.mode().contains(TermMode::ALT_SCREEN),
+            region: self.scanner.region(),
+            rows: self.term.grid().screen_lines() as u16,
         };
         queries::answer(query, &at)
     }
@@ -180,6 +242,18 @@ impl Grid for AlacrittyGrid {
                 Some(Event::Query(query)) => {
                     self.apply(&bytes[pos..end]);
                     replies.extend(self.answer(&query));
+                }
+                Some(Event::Erase { display, mode }) => {
+                    // CAN ends the sequence in alacritty's parser without acting on it.
+                    self.apply(&bytes[pos..end - 1]);
+                    self.apply(b"\x18");
+                    self.erase(display, mode);
+                }
+                Some(Event::OriginReset) => {
+                    self.apply(&bytes[pos..end]);
+                    let cursor = &mut self.term.grid_mut().cursor;
+                    cursor.point = Point::new(AlLine(0), Column(0));
+                    cursor.input_needs_wrap = false;
                 }
             }
             pos = end;
@@ -235,7 +309,9 @@ fn cell(c: &AlCell) -> Cell {
         Width::Narrow
     };
     let combining = c.zerowidth().filter(|z| !z.is_empty()).map(|z| z.iter().collect::<String>().into_boxed_str());
-    Cell { ch: c.c, combining, width, pen: pen(c) }
+    // alacritty marks where a tab started with a '\t' (for copying); xterm.js leaves those cells as they were.
+    let ch = if c.c == '\t' { ' ' } else { c.c };
+    Cell { ch, combining, width, pen: pen(c) }
 }
 
 fn pen(c: &AlCell) -> Pen {
