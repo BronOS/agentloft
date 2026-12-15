@@ -113,6 +113,10 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Err(e) = release_only(cfg!(debug_assertions), build_profile(&options.daemon)) {
+        eprintln!("agentloft-bench: {e}");
+        return ExitCode::from(2);
+    }
     let daemon = match Daemon::start(&options.daemon, options.time_limit, options.memory_cap_mb * 1024) {
         Ok(d) => d,
         Err(e) => {
@@ -154,6 +158,44 @@ async fn main() -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// The flood ping's budget text, verdict word and outcome: gated when a budget was given, otherwise reported (and
+/// never a failure).
+fn flood_verdict(gate: Option<f64>, p99_ms: f64) -> (String, &'static str, bool) {
+    match gate {
+        Some(b) => {
+            let pass = p99_ms < b;
+            (format!("budget < {b} ms"), verdict(pass), pass)
+        }
+        None => ("reported, target < 50 ms".to_string(), "report", true),
+    }
+}
+
+/// The numbers are a release build's. The bench refuses to run as a debug build, or against a daemon that says it is
+/// one (`--build-profile`).
+fn release_only(bench_is_debug: bool, daemon_says: Result<String, String>) -> Result<(), String> {
+    if bench_is_debug {
+        return Err("the bench is a debug build: run it with `cargo run --release -p agentloft-bench`".into());
+    }
+    match daemon_says?.trim() {
+        "release" => Ok(()),
+        "debug" => Err("the daemon is a debug build: build it with `cargo build --release -p agentloft-daemon`".into()),
+        other => Err(format!("the daemon's --build-profile said {other:?}, not release")),
+    }
+}
+
+/// What `<daemon> --build-profile` prints.
+fn build_profile(daemon: &std::path::Path) -> Result<String, String> {
+    let out = std::process::Command::new(daemon)
+        .arg("--build-profile")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", daemon.display()))?;
+    if !out.status.success() {
+        return Err(format!("{} --build-profile failed: is it an older daemon?", daemon.display()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn verdict(pass: bool) -> &'static str {
@@ -297,8 +339,13 @@ async fn flood(daemon: &Daemon, o: &Options) -> Outcome {
             Ok(Ok(_)) => samples.push(sent.elapsed()),
             Ok(Err(e)) => return Err(e),
             Err(_) => {
-                println!("flood ping p99: FAIL (a ping took over {} ms)", SAMPLE_DEADLINE.as_millis());
-                return Ok(false);
+                // A lower bound: the p99 is at least this. Fails a gate; reported, it is a number like any other.
+                let (budget, word, pass) = flood_verdict(o.flood_ping_p99_ms, ms(SAMPLE_DEADLINE));
+                println!(
+                    "flood ping p99: over {} ms (a ping took that long) ({budget}) {word}",
+                    SAMPLE_DEADLINE.as_millis()
+                );
+                return Ok(pass);
             }
         }
     }
@@ -321,11 +368,7 @@ async fn flood(daemon: &Daemon, o: &Options) -> Outcome {
     }
     let p99 = percentile(&samples, 99.0).ok_or("no samples")?;
     let p50 = percentile(&samples, 50.0).ok_or("no samples")?;
-    let (budget, pass) = match o.flood_ping_p99_ms {
-        Some(b) => (format!("budget < {b} ms"), ms(p99) < b),
-        None => ("reported, target < 50 ms".to_string(), true),
-    };
-    let word = if o.flood_ping_p99_ms.is_some() { verdict(pass) } else { "report" };
+    let (budget, word, pass) = flood_verdict(o.flood_ping_p99_ms, ms(p99));
     println!(
         "flood ping p99: {:.2} ms (p50 {:.2} ms, {} pings while a viewer took {:.1} MB of `seq 1 2000000`) ({budget}) {word}",
         ms(p99),
@@ -334,4 +377,25 @@ async fn flood(daemon: &Daemon, o: &Options) -> Outcome {
         flood_bytes as f64 / 1_048_576.0,
     );
     Ok(pass)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_flood_ping_fails_only_a_gate() {
+        assert_eq!(flood_verdict(None, 2000.0), ("reported, target < 50 ms".to_string(), "report", true));
+        assert_eq!(flood_verdict(Some(50.0), 2000.0), ("budget < 50 ms".to_string(), "FAIL", false));
+        assert_eq!(flood_verdict(Some(50.0), 3.0), ("budget < 50 ms".to_string(), "pass", true));
+    }
+
+    #[test]
+    fn only_release_builds_are_measured() {
+        assert_eq!(release_only(false, Ok("release\n".into())), Ok(()));
+        assert!(release_only(true, Ok("release\n".into())).unwrap_err().contains("the bench is a debug build"));
+        assert!(release_only(false, Ok("debug\n".into())).unwrap_err().contains("the daemon is a debug build"));
+        assert!(release_only(false, Err("old".into())).is_err());
+        assert!(release_only(false, Ok("".into())).is_err());
+    }
 }

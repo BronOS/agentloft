@@ -29,17 +29,26 @@ fi
 DAEMON=$ROOT/target/$PROFILE/agentloft-daemon
 
 TMP=$(mktemp -d)
+# Waits up to $2 tenths of a second for process $1 to end; true when it did.
+gone() {
+  for _ in $(seq "$2"); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done
+  ! kill -0 "$1" 2>/dev/null
+}
 cleanup() {
-  exec 3>&- 2>/dev/null || true
-  [ -n "${PID:-}" ] && for _ in $(seq 30); do kill -0 "$PID" 2>/dev/null || break; sleep 0.1; done
-  [ -n "${PID:-}" ] && kill "$PID" 2>/dev/null || true
+  exec 3>&- 2>/dev/null || true # the daemon's stdin closes: it closes its terminals and exits
+  if [ -n "${PID:-}" ] && ! gone "$PID" 30; then
+    kill "$PID" 2>/dev/null || true
+    gone "$PID" 30 || kill -9 "$PID" 2>/dev/null || true
+  fi
   rm -rf "$TMP"
 }
 trap cleanup EXIT
 
 TOKEN=$(openssl rand -hex 16)
-printf '{"tokens":{"%s":{"kind":"owner"}},"projects":{"desktop":{"name":"desktop","dir":"%s"}}}\n' "$TOKEN" "$DIR" \
-  > "$TMP/principals.json"
+DIR="$DIR" TOKEN="$TOKEN" node -e '
+  const { DIR, TOKEN } = process.env
+  console.log(JSON.stringify({ tokens: { [TOKEN]: { kind: "owner" } }, projects: { desktop: { name: "desktop", dir: DIR } } }))
+' > "$TMP/principals.json"
 mkfifo "$TMP/stdin"
 "$DAEMON" --principals "$TMP/principals.json" --exit-with-stdin < "$TMP/stdin" > "$TMP/out" 2> "$TMP/err" &
 PID=$!
@@ -56,7 +65,7 @@ echo "with-daemon: daemon $PID on $ADDR, project folder $DIR (log: stderr below)
 
 export AGENTLOFT_URL=ws://$ADDR AGENTLOFT_TOKEN=$TOKEN AGENTLOFT_PROJECT=desktop
 set +e
-"$@"
+"$@" 3>&- # the command gets no handle on the daemon's stdin, so nothing it leaves behind keeps the daemon up
 STATUS=$?
 set -e
 cat "$TMP/err" >&2

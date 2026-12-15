@@ -238,3 +238,11 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
     assert!(exited(&mut daemon).success());
     drop(slow);
 }
+
+#[test]
+fn the_build_profile_flag_names_this_build() {
+    let out = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon")).arg("--build-profile").output().unwrap();
+    assert!(out.status.success());
+    let expect = if cfg!(debug_assertions) { "debug\n" } else { "release\n" };
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expect);
+}

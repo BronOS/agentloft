@@ -91,6 +91,17 @@ fn not_attached() -> HandlerError {
     HandlerError::failed("attach first")
 }
 
+/// Whether `connection` may act on the terminal: attached to it, and the terminal not closing.
+fn open_to(inner: &Inner, connection: ConnectionId) -> Result<(), HandlerError> {
+    if !inner.viewers.contains_key(&connection) {
+        return Err(not_attached());
+    }
+    if inner.closing {
+        return Err(HandlerError::failed("terminal closed"));
+    }
+    Ok(())
+}
+
 fn snapshot_frame(id: TerminalId, s: &Snapshot) -> Vec<u8> {
     encode(&Frame::Snapshot { terminal: id, chunk: s.chunk, cols: s.cols, rows: s.rows, bytes: &s.bytes })
 }
@@ -160,7 +171,8 @@ impl Live {
     fn broadcast_size(&self) {
         let (outboxes, owner): (Vec<Outbox>, _) = {
             let inner = self.lock();
-            (inner.viewers.values().map(|v| v.outbox.clone()).collect(), inner.owner)
+            // A viewer not started yet is told by `start`, after its snapshot, if the owner moved since its attach.
+            (inner.viewers.values().filter(|v| v.started).map(|v| v.outbox.clone()).collect(), inner.owner)
         };
         let data = self.size_data(owner);
         for outbox in outboxes {
@@ -202,7 +214,9 @@ impl Live {
         };
         let live = self.clone();
         let (connection, outbox) = (caller.connection, caller.outbox.clone());
-        caller.after_response(move || live.start(connection, generation, outbox, snapshot, (subscription, resizes)));
+        caller.after_response(move || {
+            live.start(connection, generation, outbox, snapshot, (subscription, resizes), owner)
+        });
         Ok(result)
     }
 
@@ -214,6 +228,7 @@ impl Live {
         outbox: Outbox,
         snapshot: Snapshot,
         sub: (Subscription, u32),
+        owner_at_attach: Option<ConnectionId>,
     ) {
         // The snapshot is queued under the viewers' lock, so an exit announced at any moment reaches this viewer once,
         // after its snapshot: from `announce_exit` if it comes later, from here if it came first.
@@ -229,11 +244,17 @@ impl Live {
                 Err(SendError::Closed) => return,
                 Err(SendError::Full) => Some(Behind::Full),
             };
+            let resyncs = v.resyncs.clone();
             // Under the lock, as in `announce_exit`: before the terminal can be removed.
             if let Some(code) = exited {
                 outbox.send_event::<TerminalExit>(&TerminalExitData { terminal: self.id, code });
             }
-            (v.resyncs.clone(), first)
+            // An owner change alone since the attach answered was not sent to this viewer (not started then); a
+            // resize since then reaches it through the subscription, naming the owner.
+            if inner.owner != owner_at_attach && inner.resizes == sub.1 {
+                outbox.send_event::<TerminalSize>(&self.size_data(inner.owner));
+            }
+            (resyncs, first)
         };
         let live = self.clone();
         let task = tokio::spawn(async move { live.forward(connection, outbox, sub, first, resyncs).await });
@@ -352,6 +373,7 @@ impl Live {
     /// Records this viewer's viewport; resizes the terminal only if this connection owns the size.
     pub fn viewport(&self, connection: ConnectionId, viewport: (u16, u16)) -> Result<(), HandlerError> {
         let mut inner = self.lock();
+        open_to(&inner, connection)?;
         let viewer = inner.viewers.get_mut(&connection).ok_or_else(not_attached)?;
         viewer.viewport = viewport;
         if inner.owner == Some(connection) {
@@ -364,12 +386,7 @@ impl Live {
     pub fn input(&self, connection: ConnectionId, data: &[u8]) -> Result<(), HandlerError> {
         {
             let inner = self.lock();
-            if !inner.viewers.contains_key(&connection) {
-                return Err(not_attached());
-            }
-            if inner.closing {
-                return Err(HandlerError::failed("terminal closed"));
-            }
+            open_to(&inner, connection)?;
             if inner.exited.is_some() {
                 return Err(HandlerError::failed("terminal exited"));
             }
@@ -387,6 +404,7 @@ impl Live {
 
     /// "Fit to this screen": this connection takes the size. Answers the terminal's size after.
     pub fn fit(&self, connection: ConnectionId) -> Result<(u16, u16), HandlerError> {
+        open_to(&self.lock(), connection)?;
         self.take_size(connection)?;
         Ok(self.terminal.size())
     }
@@ -686,6 +704,22 @@ mod socket_tests {
             call(&mut stranger, 7, "terminal.attach", json!({"terminal": 999, "cols": 80, "rows": 24})).await;
         assert_eq!(foreign["error"]["code"], "refused");
         assert_eq!(foreign.to_string(), unknown.to_string(), "the same bytes");
+        let methods = [
+            ("terminal.detach", json!({})),
+            ("terminal.viewport", json!({"cols": 80, "rows": 24})),
+            ("terminal.fit", json!({})),
+        ];
+        for (method, extra) in methods {
+            let with = |terminal: u32| {
+                let mut params = extra.clone();
+                params["terminal"] = json!(terminal);
+                params
+            };
+            let (foreign, _) = call(&mut stranger, 8, method, with(t)).await;
+            let (unknown, _) = call(&mut stranger, 8, method, with(999)).await;
+            assert_eq!(foreign["error"]["code"], "refused", "{method}");
+            assert_eq!(foreign.to_string(), unknown.to_string(), "{method}: the same bytes");
+        }
     }
 
     #[tokio::test]

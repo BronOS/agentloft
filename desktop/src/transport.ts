@@ -20,6 +20,8 @@ export interface Transport {
   onFrame(handler: (frame: Frame) => void): void
   onSize(handler: (size: Size) => void): void
   onExit(handler: (code: number | null) => void): void
+  /** Called with a message while the terminal cannot be shown, and with null once it can (optional). */
+  onTrouble?(handler: (message: string | null) => void): void
   /** Settles when the connection is gone. */
   readonly closed: Promise<void>
 }

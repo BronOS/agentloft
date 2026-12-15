@@ -8,10 +8,11 @@ const config: Config = { url: 'ws://x', token: 't', project: 'p', argv: ['cat'],
 const bytes = (s: string) => new TextEncoder().encode(s)
 
 type Call = { method: string; params: any }
-function fake(opts: { refuseAttach?: number } = {}) {
+function fake(opts: { refuseAttach?: number; failAttaches?: number } = {}) {
+  let failures = 0
   const calls: Call[] = []
   let frame: (f: any) => void = () => {}
-  const events = new Map<string, (d: any) => void>()
+  const events = new Map<string, ((d: any) => void)[]>()
   let nextTerminal = 40
   const client = {
     connection: 7,
@@ -21,6 +22,10 @@ function fake(opts: { refuseAttach?: number } = {}) {
       if (method === 'terminal.open') return { terminal: ++nextTerminal }
       if (method === 'terminal.attach') {
         if (params.terminal === opts.refuseAttach) throw new Error('refused: no such terminal')
+        if (calls.filter((c) => c.method === 'terminal.attach').length > 1 && failures < (opts.failAttaches ?? 0)) {
+          failures++
+          throw new Error('failed: busy')
+        }
         return { cols: 100, rows: 30, chunk: 5, owner: null }
       }
       if (method === 'terminal.fit') return { cols: 1, rows: 1 }
@@ -31,13 +36,17 @@ function fake(opts: { refuseAttach?: number } = {}) {
       return () => {}
     },
     on(topic: string, h: (d: any) => void) {
-      events.set(topic, h)
+      events.set(topic, [...(events.get(topic) ?? []), h])
       return () => {}
     },
   } as unknown as DaemonClient
   const store = new Map<string, string>()
-  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }
-  return { client, calls, store, storage, frame: (f: any) => frame(f), event: (t: string, d: any) => events.get(t)?.(d) }
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  }
+  return { client, calls, store, storage, frame: (f: any) => frame(f), event: (t: string, d: any) => events.get(t)?.forEach((h) => h(d)) }
 }
 
 test('with no stored terminal it opens one with the argv and viewport, stores it, and attaches', async () => {
@@ -116,4 +125,32 @@ test('input, viewport and fit name the terminal; size and exit events are filter
   f.event('terminal.exit', { terminal: 41, code: 0 })
   assert.deepEqual(sizes, [{ cols: 120, rows: 40, owner: 7 }])
   assert.deepEqual(exits, [0])
+})
+
+test('after the terminal exits, a reload opens a new one instead of reattaching', async () => {
+  const f = fake()
+  await new DaemonTransport(f.client, config, f.storage).start({ cols: 80, rows: 24 })
+  assert.equal(f.store.get(STORED_TERMINAL), '41')
+  f.event('terminal.exit', { terminal: 99, code: 0 })
+  assert.equal(f.store.get(STORED_TERMINAL), '41', "another terminal's exit changes nothing")
+  f.event('terminal.exit', { terminal: 41, code: 0 })
+  assert.equal(f.store.get(STORED_TERMINAL), undefined)
+})
+
+test('a failed resync is retried and said, then cleared once it works', async () => {
+  const f = fake({ failAttaches: 2 })
+  const t = new DaemonTransport(f.client, config, f.storage, { retryMs: 5 })
+  const trouble: (string | null)[] = []
+  const got: string[] = []
+  t.onTrouble((m) => trouble.push(m))
+  t.onFrame((fr) => got.push(`${fr.kind} ${fr.chunk}`))
+  await t.start({ cols: 80, rows: 24 })
+  f.frame({ kind: 'snapshot', terminal: 41, chunk: 5, cols: 80, rows: 24, bytes: bytes('') })
+  f.frame({ kind: 'output', terminal: 41, chunk: 9, bytes: bytes('gap') })
+  await new Promise((r) => setTimeout(r, 60))
+  assert.equal(f.calls.filter((c) => c.method === 'terminal.attach').length, 4, 'the first attach, two failures, one success')
+  assert.deepEqual(trouble.map((m) => m && m.slice(0, 31)), ['resync failed (attempt 1): fail', 'resync failed (attempt 2): fail', null])
+  f.frame({ kind: 'snapshot', terminal: 41, chunk: 20, cols: 80, rows: 24, bytes: bytes('') })
+  f.frame({ kind: 'output', terminal: 41, chunk: 21, bytes: bytes('x') })
+  assert.deepEqual(got, ['snapshot 5', 'snapshot 20', 'output 21'])
 })

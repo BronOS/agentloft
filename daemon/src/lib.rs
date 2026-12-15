@@ -141,8 +141,14 @@ pub fn router() -> Router<State> {
 
 /// How terminals start: `backend` and `grid`, with the daemon's environment minus its own variables for the children.
 pub fn spawner(backend: Arc<dyn terminal::PtyBackend>, grid: state::GridFactory) -> Spawner {
-    let base: Vec<(String, String)> = std::env::vars().collect();
+    let base = utf8_vars(std::env::vars_os());
     Spawner { backend: Some(backend), grid, env: terminal::child_env(&base) }
+}
+
+/// The variables that are UTF-8, name and value; the others are left out of the children's environment (`vars()`
+/// would panic on one).
+fn utf8_vars(vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>) -> Vec<(String, String)> {
+    vars.into_iter().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect()
 }
 
 /// What ends the daemon: SIGTERM, SIGINT, or stdin closing when `--exit-with-stdin` was given.
@@ -245,5 +251,17 @@ mod tests {
         assert!(relative.unwrap_err().contains("not an absolute path"));
         // The old bare-name form is refused rather than read as a project without a folder.
         assert!(load_principals(r#"{"tokens": {}, "projects": {"p1": "One"}}"#).is_err());
+    }
+
+    #[test]
+    fn variables_that_are_not_utf8_are_left_out() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let vars = vec![
+            (OsString::from("KEEP"), OsString::from("yes")),
+            (OsString::from("BAD_VALUE"), OsString::from_vec(vec![0x66, 0xff])),
+            (OsString::from_vec(vec![0xfe, 0x41]), OsString::from("bad name")),
+        ];
+        assert_eq!(utf8_vars(vars), vec![("KEEP".to_string(), "yes".to_string())]);
     }
 }

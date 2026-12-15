@@ -1,0 +1,25 @@
+// Snapshots and resizes go through xterm.js's write queue. `term.write` only queues bytes; `reset` and `resize` act at
+// once. Called directly, they would act before output that is still waiting to be parsed: that output would then be
+// parsed after the reset (drawing under the snapshot, in whatever mode it switched on) or reflowed at the new size.
+// Queued behind it with an empty write's callback, they act exactly between the output before and the bytes after.
+
+import type { Terminal } from '@xterm/xterm'
+
+/** The part of xterm.js's `Terminal` this needs (the browser and headless builds both have it). */
+export type Writable = Pick<Terminal, 'write' | 'reset' | 'resize' | 'cols' | 'rows'>
+
+/** Draws a snapshot: a fresh terminal of the snapshot's size, then its bytes, after everything already written. */
+export function applySnapshot(term: Writable, cols: number, rows: number, bytes: Uint8Array): void {
+  term.write('', () => {
+    term.reset()
+    term.resize(cols, rows)
+  })
+  term.write(bytes)
+}
+
+/** Resizes after everything already written has been parsed at the old size. */
+export function applyResize(term: Writable, cols: number, rows: number): void {
+  term.write('', () => {
+    if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows)
+  })
+}
