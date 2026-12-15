@@ -1,0 +1,451 @@
+/* Shared by the direction pages: the review strip (outside the mocked window), resets, and the parts that
+   every direction draws the same way from its own tokens (menus, status marks, agent marks, terminal text).
+   Each page sets the tokens (--al-*) and the shell layout. Colours come only from tokens. */
+
+:root {
+  color-scheme: light dark;
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+  }
+  --review-h: 44px;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+body {
+  font-family: var(--al-font-ui);
+  font-size: var(--al-text-m);
+  line-height: 1.35;
+  color: var(--al-fg);
+  background: light-dark(#d9d9dc, #0a0a0b);
+  min-width: 1180px;
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit;
+  color: inherit;
+}
+svg.i {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:focus-visible {
+  outline: 2px solid var(--al-focus);
+  outline-offset: 1px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── Review strip: not part of the app. Direction links and the light/dark switch. ── */
+.review {
+  height: var(--review-h);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  font: 13px/1.2 -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif;
+  color: light-dark(#333, #ccc);
+  background: light-dark(#c9c9cd, #1b1b1d);
+  border-bottom: 1px solid light-dark(#b5b5ba, #2a2a2d);
+}
+.review b {
+  font-weight: 650;
+}
+.review nav {
+  display: flex;
+  gap: 4px;
+}
+.review a {
+  color: inherit;
+  text-decoration: none;
+  padding: 5px 10px;
+  border-radius: 6px;
+}
+.review a[aria-current='page'] {
+  background: light-dark(#fff, #333);
+  font-weight: 600;
+}
+.review a:hover:not([aria-current]) {
+  background: light-dark(#ffffff80, #ffffff14);
+}
+.review .note {
+  flex: 1;
+  color: light-dark(#555, #999);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scheme {
+  display: flex;
+  border: 0;
+  margin: 0;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: light-dark(#b8b8bd, #2a2a2d);
+}
+.scheme label {
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.scheme input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.scheme label:has(input:checked) {
+  background: light-dark(#fff, #444);
+  font-weight: 600;
+}
+.scheme label:has(input:focus-visible) {
+  outline: 2px solid light-dark(#0a5bd6, #7fb2ff);
+}
+
+/* ── The mocked window ── */
+.window {
+  height: calc(100vh - var(--review-h));
+  min-height: 680px;
+  overflow: hidden;
+  background: var(--al-bg);
+  color: var(--al-fg);
+  position: relative;
+}
+.traffic {
+  display: flex;
+  gap: 8px;
+  padding: 0 18px 0 14px;
+  flex: none;
+}
+.traffic span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff5f57;
+}
+.traffic span:nth-child(2) {
+  background: #febc2e;
+}
+.traffic span:nth-child(3) {
+  background: #28c840;
+}
+
+/* ── Status marks: colour AND shape, so they read without colour (WCAG 1.4.1). ── */
+.st {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  position: relative;
+}
+.st-waiting {
+  background: var(--al-status-waiting);
+}
+.st-busy {
+  border: 2px solid var(--al-status-busy);
+  border-top-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .st-busy {
+    animation: spin 0.9s linear infinite;
+  }
+}
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+.st-needs-you {
+  border-radius: 1px;
+  rotate: 45deg;
+  background: var(--al-status-needs-you);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--al-status-needs-you) 28%, transparent);
+}
+.st-exited {
+  border-radius: 2px;
+  background: var(--al-status-exited);
+  width: 7px;
+  height: 7px;
+}
+.st-starting {
+  border: 1.5px dashed var(--al-status-starting);
+}
+.st-unknown {
+  border: 1.5px solid var(--al-status-unknown);
+}
+
+/* Agent mark: the adapter's icon (a letter here). */
+.am {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font: 700 9.5px/1 var(--al-font-ui);
+  color: var(--al-fg-muted);
+  background: color-mix(in srgb, var(--al-fg) 9%, transparent);
+}
+.am[data-kind='shell'],
+.am[data-kind='command'] {
+  font-family: var(--al-font-mono);
+  font-weight: 600;
+}
+
+/* ── Menu (popover) ── */
+.menu {
+  min-width: 260px;
+  max-width: 340px;
+  padding: 5px;
+  margin: 0;
+  border: 1px solid var(--al-border-strong);
+  border-radius: var(--al-radius-m);
+  background: var(--al-bg-menu);
+  color: var(--al-fg);
+  box-shadow: 0 12px 32px var(--al-shadow), 0 2px 6px var(--al-shadow);
+  font-size: var(--al-text-m);
+}
+@supports (position-area: block-end) {
+  .menu[popover] {
+    inset: auto;
+    margin: 6px 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+  .menu[popover][data-place='right'] {
+    margin: 0 8px;
+    position-area: inline-end span-block-end;
+    position-try-fallbacks: flip-inline, flip-block;
+  }
+  .menu[popover][data-place='end'] {
+    position-area: block-end span-inline-start;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .menu[popover] {
+    opacity: 0;
+    translate: 0 -3px;
+    transition: opacity 0.12s, translate 0.12s, display 0.12s, overlay 0.12s;
+    transition-behavior: allow-discrete;
+  }
+  .menu[popover]:popover-open {
+    opacity: 1;
+    translate: 0 0;
+    @starting-style {
+      opacity: 0;
+      translate: 0 -3px;
+    }
+  }
+}
+.menu-cap {
+  padding: 7px 9px 4px;
+  font-size: var(--al-text-s);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--al-fg-subtle);
+}
+.menu-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px 8px;
+  border-bottom: 1px solid var(--al-border);
+  margin: -5px -5px 5px;
+}
+.menu-head .path {
+  color: var(--al-fg-subtle);
+  font-size: var(--al-text-s);
+  margin-left: auto;
+}
+.menu hr {
+  border: 0;
+  border-top: 1px solid var(--al-border);
+  margin: 5px 2px;
+}
+.mi {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: calc(var(--al-radius-m) - 2px);
+  background: none;
+  text-align: left;
+  cursor: default;
+  white-space: nowrap;
+}
+.mi:hover,
+.mi:focus {
+  background: var(--al-accent-soft);
+  outline: none;
+}
+.mi:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--al-focus);
+}
+.mi .lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi .hint {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--al-fg-subtle);
+  font-size: var(--al-text-s);
+}
+.mi .key {
+  color: var(--al-fg-subtle);
+  font-size: var(--al-text-s);
+  font-family: var(--al-font-ui);
+  min-width: 34px;
+  text-align: right;
+}
+.mi[aria-current='true'] {
+  font-weight: 600;
+}
+.mi.member {
+  padding-left: 30px;
+}
+.mi .grp {
+  color: var(--al-fg-subtle);
+}
+
+/* ── Terminal text ── */
+.term {
+  margin: 0;
+  padding: 10px 12px;
+  font: 12.5px/1.45 var(--al-font-mono);
+  color: var(--al-term-fg);
+  background: var(--al-term-bg);
+  white-space: pre;
+  overflow: hidden;
+  height: 100%;
+}
+.term .dim {
+  color: var(--al-term-dim);
+}
+.term .user {
+  color: var(--al-term-fg);
+  font-weight: 600;
+}
+.term .ok {
+  color: var(--al-term-green);
+}
+.term .err,
+.term .del {
+  color: var(--al-term-red);
+}
+.term .add {
+  color: var(--al-term-green);
+}
+.term .busy {
+  color: var(--al-term-yellow);
+}
+.term .prompt {
+  color: var(--al-term-blue);
+}
+.cursor {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  vertical-align: -2px;
+  background: var(--al-term-fg);
+}
+
+/* Project colour dot. */
+.pd {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c);
+}
+.menu-scroll {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* File tree and room log, shared look. */
+.tree {
+  list-style: none;
+  margin: 0;
+  padding: 4px 6px;
+}
+.tree li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding-left: calc(var(--d) * 14px + 4px);
+  padding-right: 6px;
+  border-radius: var(--al-radius-s);
+  color: var(--al-fg-muted);
+  white-space: nowrap;
+}
+.tree li .ic-gap {
+  width: 16px;
+  flex: none;
+}
+.tree li svg.i {
+  width: 14px;
+  height: 14px;
+}
+.tree li[aria-selected='true'] {
+  background: var(--al-accent-soft);
+  color: var(--al-fg);
+}
+.tree li:hover:not([aria-selected='true']) {
+  background: color-mix(in srgb, var(--al-fg) 5%, transparent);
+}
+.tree .mod {
+  margin-left: auto;
+  font-size: var(--al-text-s);
+  color: var(--al-status-needs-you);
+  font-weight: 600;
+}
+.room {
+  list-style: none;
+  margin: 0;
+  padding: 8px 12px;
+  display: grid;
+  gap: 12px;
+}
+.room .who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--al-text-s);
+}
+.room time {
+  margin-left: auto;
+  color: var(--al-fg-subtle);
+}
+.room p {
+  margin: 4px 0 0 22px;
+  color: var(--al-fg-muted);
+}
