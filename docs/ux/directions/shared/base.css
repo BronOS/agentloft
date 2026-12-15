@@ -177,11 +177,13 @@ svg.i {
     rotate: 1turn;
   }
 }
+/* ▲ needs you: the shape Oleg's own v1 backlog asked for (findings: status by shape). */
 .st-needs-you {
-  border-radius: 1px;
-  rotate: 45deg;
+  width: 10px;
+  height: 9px;
+  border-radius: 0;
   background: var(--al-status-needs-you);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--al-status-needs-you) 28%, transparent);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 .st-exited {
   border-radius: 2px;

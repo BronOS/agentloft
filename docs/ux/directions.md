@@ -5,11 +5,11 @@ System/Light/Dark. Start at `index.html`.
 
 ## Fixed in all three
 
-- Open projects only, each with a dropdown of its tabs; a diamond marks one where an agent needs you.
+- Open projects only, each with a dropdown of its tabs; a ▲ marks one where an agent needs you.
 - The left panel runs full height; the bottom panel starts to its right and runs under the right panel.
 - An agent-neutral + menu: Claude Code, Codex, OpenRouter, a local model, each with its model; Shell; your
   commands; "Edit this menu…". No money counter.
-- Statuses are the foundation's six, each with its own shape as well as colour.
+- Statuses are the foundation's six, each with its own shape (▲ needs you, as in v1's backlog).
 - Text tokens pass WCAG AA (4.5:1) on every surface token, both modes (v1's weakest: 3.9:1 on dark menus).
 
 ## A · Hearth: close to cc-cockpit

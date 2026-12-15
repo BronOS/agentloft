@@ -122,8 +122,8 @@
 .av[aria-current='true'] { color: light-dark(#fff, #0d1210); background: var(--c); box-shadow: none; }
 .av[aria-current='true']::before { content: ''; position: absolute; left: -11px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 3px 3px 0; background: var(--al-fg); }
 .av .badge {
-  position: absolute; right: -4px; top: -4px; width: 12px; height: 12px; border-radius: 2px; rotate: 45deg;
-  background: var(--al-status-needs-you); box-shadow: 0 0 0 2px var(--al-bg-bar);
+  position: absolute; right: -5px; top: -5px; width: 14px; height: 12px;
+  background: var(--al-status-needs-you); clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 .rbtn { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--al-fg-subtle); }
 .rbtn:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
