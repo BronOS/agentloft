@@ -1,66 +1,58 @@
 # Style directions
 
-Three pages show the same main window with the same made-up data: four open projects, 20 tabs in the current one, a tab
-group, a split, three panels and the + menu open. The strip at the top of each page switches between the directions
-and between System, Light and Dark. It is not part of the app. Open `directions/a-hearth.html` in a browser.
+Three pages show one main window with the same made-up data: four projects, 20 tabs, a tab group, a split, three
+panels, the + menu open. The strip on top (not part of the app) switches direction and System/Light/Dark. Start at
+`index.html`.
 
-## What all three fix
+## Fixed in all three
 
-- **Projects:** the bar lists only the open projects. Each opens a dropdown of its tabs, with groups and splits
-  nested. A diamond marks a project where an agent needs you. Tabs no longer take over the bar.
-- **Panels:** the left panel runs the full height. The bottom panel starts to its right and runs under the right
-  panel.
-- **The + menu works for any agent.** Agents come first, each showing its model (Claude Code, Codex, OpenRouter, a
-  local model), then "Agent and model…". After them come Shell, your own commands, and "Edit this menu…".
-- No money counter.
-- **Status** uses the foundation's set (busy, waiting, needs-you, exited, starting, unknown). Each status has its own
-  shape as well as its colour, so it reads without colour.
-- **Contrast:** every text step passes WCAG AA (4.5:1) on every surface, in both modes. v1 fails in two places: the
-  weakest text on menus is 3.9:1 in dark, and on the title bar it is 4.2:1 in light.
+- The bar lists open projects only; each opens a dropdown of its tabs (groups and splits nested). A diamond marks a
+  project where an agent needs you.
+- The left panel runs full height; the bottom panel starts to its right and runs under the right panel.
+- The + menu is agent-neutral: Claude Code, Codex, OpenRouter, a local model, each with its model, then "Agent and
+  model…", Shell, your commands, "Edit this menu…". No money counter.
+- Statuses are the foundation's six, each with its own shape as well as colour.
+- Every text step passes WCAG AA (4.5:1) on every surface in both modes. v1 fails in two places: its weakest text
+  on menus is 3.9:1 in dark, and on the title bar 4.2:1 in light.
 
-## A · Hearth (close to cc-cockpit)
+## A · Hearth: close to cc-cockpit
 
-v1's warm greys, terracotta accent, segmented tab track and icon strips, kept as they are. Projects are pills in the
-title bar, each with ▾. A tab group is one tab showing its most urgent status and its size. "20 ▾" lists every tab.
+v1's warm greys, terracotta accent, segmented tab track and icon strips. Projects are title-bar pills with ▾. A tab
+group is one tab showing its most urgent status and its size; "20 ▾" lists every tab.
 
-- For: nothing to relearn, and it is the look Oleg already likes.
-- Against: with 20 tabs only about six are visible, and the rest sit behind "20 ▾". The accent is the colour of
-  Claude's brand.
+- For: nothing to relearn; the look Oleg likes.
+- Against: at 20 tabs about six are visible, the rest sit behind "20 ▾". The accent is Claude's brand colour.
 
-## B · Graphite (less chrome)
+## B · Graphite: less chrome
 
-Cool neutral greys with a periwinkle accent that belongs to no agent. The bars are thinner. There are no icon
-strips: each panel's views are tabs in its header, and the panel toggles sit in the title bar. A tab group is a
-coloured chip followed by its members, with a band of the same colour, in the style of Chrome's tab groups. Every
-pane in a split has a thin header (status, agent, model), and plugin buttons such as "Latest" live there instead of
-hovering over the terminal.
+Cool greys, a periwinkle accent that belongs to no agent, thinner bars. No icon strips: panel views are tabs in the
+panel header, and the panel toggles sit in the title bar. A tab group is a coloured chip followed by its members
+(Chrome style). Every pane in a split has a thin header (status, agent, model) that holds plugin buttons like
+"Latest".
 
-- For: about 80 px wider and 8 px taller for terminals. You can always tell which pane is which.
-- Against: it is the furthest from v1's feel. The tab strip still scrolls at 20 tabs.
+- For: about 80 px more width for terminals; you always know which pane is which.
+- Against: the furthest from v1's feel; the tab strip still scrolls at 20 tabs.
 
-## C · Rail (built for 20 tabs)
+## C · Rail: built for 20 tabs
 
-The open projects become a rail of avatars on the far left; click one to see its tabs. The tabs become a vertical list
-at the top of the left panel. Groups and splits are folders, every name shows in full, and each row shows its status
-and model. There is no tab bar and no title-bar row, so the terminals get the height back. The work areas are cards.
-The default colours are ink and sage, and a switch shows the same page in Hearth colours.
+Open projects are a rail of avatars on the far left; click one for its tabs. Tabs are a vertical list at the top of
+the left panel, with groups and splits as folders, full names, status and model on every row. No tab bar and no
+title-bar row. Work areas are cards. Ink and sage by default, with a switch to Hearth colours.
 
-- For: 20 tabs are all readable at a glance, and so is which agent needs you. Groups become easier to use, not
-  harder.
-- Against: the tab list takes 268 px of width; ⌘B hides it, and ⌘⇧A still searches the tabs. Plugin views in the
-  left panel (such as Files) stack under the tab list.
+- For: all 20 tabs readable at a glance, and which one needs you; groups get easier, not harder.
+- Against: the list takes 268 px (⌘B hides it; ⌘⇧A still searches tabs). Left-panel plugin views such as Files
+  stack below the list.
 
 ## My pick
 
-**C's layout in A's colours** (`c-rail.html?skin=hearth`, or the "Hearth colours" switch). The brief's two biggest
-complaints are tabs eating the bar at 20 tabs and groups being hard to follow. Only the vertical list solves both
-without hiding tabs. The Hearth palette keeps the look Oleg likes, and it becomes a theme like any other.
+**C's layout in A's colours** (`c-rail.html?skin=hearth`). The brief's biggest complaints are tabs eating the bar at
+20 tabs and groups that are hard to follow; only the vertical list solves both without hiding tabs. Hearth keeps the
+look Oleg likes, and becomes one theme among others.
 
-**Raise with the lead (layout fit):** the tab list draws the daemon's tab order and group tree (foundations §3), so
-no decision changes. But "the tab list sits at the top of the left zone" is shell chrome, not a plugin view. Step
-3.2 should treat it as a fixed part of the left zone.
+For the lead: the list draws the daemon's tab order and group tree (foundations §3), so no decision changes. But a
+tab list fixed at the top of the left zone is shell chrome, not a plugin view; Step 3.2 should know that.
 
-## Contrast (WCAG ratio, body text = fg / muted / subtle on the window background)
+## Contrast (fg / muted / subtle on the window background)
 
 | | Light | Dark | Weakest pair |
 |---|---|---|---|
@@ -68,5 +60,4 @@ no decision changes. But "the tab list sits at the top of the left zone" is shel
 | B | 15.9 / 6.9 / 5.4 | 14.9 / 7.6 / 6.3 | subtle on surface-3, 4.8 |
 | C | 15.1 / 6.9 / 5.2 | 14.1 / 7.5 / 6.2 | subtle on title bar, 4.6 |
 
-Text on the accent is 4.8 to 8.8, and terminal dim text is 5.1 to 5.3. Status marks and the accent are at least 3:1
-against the background.
+Text on the accent: 4.8 to 8.8. Terminal dim text: 5.1 to 5.3. Status marks and the accent: at least 3:1.
