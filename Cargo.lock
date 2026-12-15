@@ -3,6 +3,17 @@
 version = 4
 
 [[package]]
+name = "agentloft-bench"
+version = "0.1.0"
+dependencies = [
+ "agentloft-protocol",
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "agentloft-daemon"
 version = "0.1.0"
 dependencies = [

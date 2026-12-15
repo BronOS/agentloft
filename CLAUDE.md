@@ -14,6 +14,8 @@ State: Step 1 (protocol skeleton) is built and passed. Nothing past it exists ye
   WebSocket listener (skeleton: loopback only, tokens from `--principals`).
 - `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts` (npm until the pnpm workspace arrives with the
   web client).
+- `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
+  budgets.
 
 ## Commands
 
@@ -23,6 +25,10 @@ State: Step 1 (protocol skeleton) is built and passed. Nothing past it exists ye
 - In `sdk/`: `npm run typecheck` (includes `test/types.check.ts`, compile-time checks of the typed client) and
   `npm test` (builds the daemon and runs it end to end; the daemon is started with `--exit-with-stdin`, so it never
   outlives the runner).
+- `cargo build --release -p agentloft-daemon -p agentloft-bench && target/release/agentloft-bench`: the bench. One
+  line per measure; exit 1 is a failed gate, 2 a bench that could not run. The defaults are CI's budgets (memory < 50
+  MB, echo p99 < 50 ms, flood ping reported); on a person's machine add `--echo-p99-ms 10 --flood-ping-p99-ms 50`.
+  `--only rss,echo,flood` picks measures; `--daemon <path>` runs another build.
 
 ## Rules that are code
 

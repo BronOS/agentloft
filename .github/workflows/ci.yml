@@ -35,3 +35,22 @@ jobs:
         working-directory: sdk
       - run: npm test
         working-directory: sdk
+      # The bench runs the release daemon. Memory and the echo ceiling are gates; ping under a flood is reported,
+      # since shared runners are too noisy for it.
+      - run: cargo build --release --locked -p agentloft-daemon -p agentloft-bench
+      - name: bench
+        run: target/release/agentloft-bench
+        timeout-minutes: 10
+      # Each gate is shown failing: an impossible budget must exit 1 (a failed gate), not 0 or 2 (could not run).
+      - name: the memory gate can fail
+        run: |
+          set +e
+          target/release/agentloft-bench --only rss --rss-budget-mb 1
+          test $? -eq 1
+        timeout-minutes: 5
+      - name: the echo gate can fail
+        run: |
+          set +e
+          target/release/agentloft-bench --only echo --echo-p99-ms 0
+          test $? -eq 1
+        timeout-minutes: 5
