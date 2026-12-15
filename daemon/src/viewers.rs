@@ -340,10 +340,13 @@ impl Live {
 
     /// Resizes the terminal, under the viewers' lock, and records who owned the size at that resize.
     fn resize_locked(&self, inner: &mut Inner, (cols, rows): (u16, u16)) -> bool {
-        if self.terminal.size() == (cols, rows) {
+        // Compared after the terminal's own clamp (a viewport narrower than its minimum is no change at the minimum):
+        // every resize holds this lock, so nothing else moves the size in between.
+        let before = self.terminal.size();
+        self.terminal.resize(cols, rows);
+        if self.terminal.size() == before {
             return false;
         }
-        self.terminal.resize(cols, rows);
         inner.resizes = inner.resizes.wrapping_add(1);
         let entry = (inner.resizes, inner.owner);
         inner.owners.push_back(entry);
