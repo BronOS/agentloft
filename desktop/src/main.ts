@@ -8,6 +8,7 @@ import { Terminal } from '@xterm/xterm'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { loadConfig, snapshot, writeTestFile, type Config } from './config.ts'
+import { applyResize, applySnapshot } from './apply.ts'
 import { shortcut } from './keys.ts'
 import { Latency } from './latency.ts'
 import { muteQueries } from '@agentloft/sdk/mute-queries.ts'
@@ -132,10 +133,9 @@ async function main(): Promise<void> {
 
   transport.onFrame((frame) => {
     if (frame.kind === 'snapshot') {
-      // A snapshot redraws a fresh terminal of its own size; it carries no reset of its own.
-      term.reset()
-      term.resize(frame.cols, frame.rows)
-      term.write(frame.bytes)
+      // A snapshot redraws a fresh terminal of its own size (it carries no reset of its own), after any output
+      // still waiting to be parsed.
+      applySnapshot(term, frame.cols, frame.rows, frame.bytes)
       return
     }
     const echoed = latency.frame(frame.bytes, frame.chunk)
@@ -144,7 +144,7 @@ async function main(): Promise<void> {
   })
   transport.onSize((s) => {
     size = s
-    if (term.cols !== s.cols || term.rows !== s.rows) term.resize(s.cols, s.rows)
+    applyResize(term, s.cols, s.rows)
     status()
   })
   transport.onExit((code) => {
@@ -175,7 +175,7 @@ async function main(): Promise<void> {
 
   $('fit').addEventListener('click', async () => {
     const s = await transport.fit()
-    if (term.cols !== s.cols || term.rows !== s.rows) term.resize(s.cols, s.rows)
+    applyResize(term, s.cols, s.rows)
     term.focus()
   })
 
@@ -196,7 +196,7 @@ async function main(): Promise<void> {
 
   const started = await transport.start(viewport)
   size = started.size
-  term.resize(size.cols, size.rows)
+  applyResize(term, size.cols, size.rows)
   status()
   term.focus()
   Object.assign(window, { agentloft: { term, latency, transport, inputLog } })

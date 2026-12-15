@@ -1,0 +1,30 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import headless from '@xterm/headless'
+import { applyResize, applySnapshot, type Writable } from '../src/apply.ts'
+
+const { Terminal } = headless
+const enc = new TextEncoder()
+const flushed = (term: InstanceType<typeof Terminal>) => new Promise<void>((r) => term.write('', r))
+const line = (term: InstanceType<typeof Terminal>, y: number) => term.buffer.active.getLine(y)?.translateToString(true)
+
+test('a snapshot lands on a fresh terminal even when earlier output is not parsed yet', async () => {
+  const term = new Terminal({ cols: 20, rows: 4, allowProposedApi: true })
+  // Output still queued when the snapshot frame arrives: the alternate screen and the line-drawing charset.
+  term.write(enc.encode('\x1b[?1049h\x1b(0qqq'))
+  applySnapshot(term as unknown as Writable, 30, 5, enc.encode('hello q'))
+  await flushed(term)
+  assert.equal(term.buffer.active.type, 'normal', 'the snapshot is drawn on the normal screen')
+  assert.equal(line(term, 0), 'hello q', 'in the default charset')
+  assert.deepEqual([term.cols, term.rows], [30, 5])
+})
+
+test('a resize waits for output already written, which is parsed at the old size', async () => {
+  const term = new Terminal({ cols: 10, rows: 3, allowProposedApi: true })
+  term.write(enc.encode('0123456789ab'))
+  applyResize(term as unknown as Writable, 20, 3)
+  await flushed(term)
+  // Parsed at 10 columns the text wraps after 9; parsed after the resize it would sit on one line.
+  assert.equal(line(term, 0), '0123456789')
+  assert.deepEqual([term.cols, term.rows], [20, 3])
+})
