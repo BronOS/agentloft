@@ -20,6 +20,7 @@ export class DaemonTransport implements Transport {
   readonly #storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
   readonly #retryMs: number
   #trouble: (message: string | null) => void = () => {}
+  #resyncs = 0
   #terminal: number | null = null
   /** The last chunk drawn; null until the snapshot after an attach arrives (output before it is dropped). */
   #lastChunk: number | null = null
@@ -59,11 +60,15 @@ export class DaemonTransport implements Transport {
         console.warn(`terminal ${stored} cannot be attached, opening a new one:`, e)
       }
     }
+    return this.#open()
+  }
+
+  async #open(): Promise<{ terminal: number; size: Size }> {
     const { terminal } = await this.#client.call('terminal.open', {
       project: this.#config.project!,
       argv: this.#config.argv,
-      cols: viewport.cols,
-      rows: viewport.rows,
+      cols: this.#viewport.cols,
+      rows: this.#viewport.rows,
     })
     this.#storage.setItem(STORED_TERMINAL, String(terminal))
     return this.#attach(terminal)
@@ -116,16 +121,25 @@ export class DaemonTransport implements Transport {
   }
 
   /** Attaches again for a fresh snapshot; a failed attach is retried, and said, until one works or the connection
-   * ends (which reloads the page). */
+   * ends (which reloads the page). A terminal the daemon refuses is gone: a new one is opened, as a reload would. */
   async #resync(terminal: number): Promise<void> {
+    const run = ++this.#resyncs
+    let gone = false
     for (let attempt = 1; ; attempt++) {
       try {
-        await this.#attach(terminal)
+        await (gone ? this.#open() : this.#attach(terminal))
         this.#trouble(null)
         return
       } catch (e) {
-        if (this.#terminal !== terminal) return // another attach took over
-        this.#trouble(`resync failed (attempt ${attempt}): ${e instanceof Error ? e.message : String(e)}`)
+        if (run !== this.#resyncs) return // another resync took over
+        const message = e instanceof Error ? e.message : String(e)
+        if (!gone && (e as { code?: unknown }).code === 'refused') {
+          gone = true
+          this.#storage.removeItem(STORED_TERMINAL)
+          this.#trouble(`terminal ${terminal} is gone (${message}): opening a new one`)
+          continue
+        }
+        this.#trouble(`${gone ? 'opening a new terminal' : 'resync'} failed (attempt ${attempt}): ${message}`)
         const closed = await Promise.race([this.closed.then(() => true), new Promise((r) => setTimeout(() => r(false), this.#retryMs))])
         if (closed) return
       }

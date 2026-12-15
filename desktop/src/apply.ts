@@ -6,11 +6,16 @@
 import type { Terminal } from '@xterm/xterm'
 
 /** The part of xterm.js's `Terminal` this needs (the browser and headless builds both have it). */
+const CAN = new Uint8Array([0x18])
+
 export type Writable = Pick<Terminal, 'write' | 'reset' | 'resize' | 'cols' | 'rows'>
 
 /** Draws a snapshot: a fresh terminal of the snapshot's size, then its bytes, after everything already written. */
 export function applySnapshot(term: Writable, cols: number, rows: number, bytes: Uint8Array): void {
-  term.write('', () => {
+  // Output may end inside an escape sequence, and reset() does not reset the parser: CAN ends any sequence (an
+  // unfinished OSC is dropped, not applied), so the snapshot's first bytes are read as text. Outside a sequence CAN
+  // does nothing.
+  term.write(CAN, () => {
     term.reset()
     term.resize(cols, rows)
   })

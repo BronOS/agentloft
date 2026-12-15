@@ -36,3 +36,13 @@ test('focus reports are dropped', () => {
   emit('data', '\x1b[O')
   assert.deepEqual(sent, [])
 })
+
+test('a default-encoding report past column or row 95 is dropped, not sent as UTF-8', () => {
+  const { term, emit } = fakeTerm()
+  const sent: string[] = []
+  forwardInput(term, (d) => sent.push(d))
+  emit('binary', '\x1b[M ' + String.fromCharCode(32 + 100) + '#') // column 100: byte 132
+  emit('binary', '\x1b[M #' + String.fromCharCode(32 + 96)) // row 96: byte 128
+  emit('binary', '\x1b[M ' + String.fromCharCode(32 + 95) + '#') // column 95: byte 127, still one byte
+  assert.deepEqual(sent, ['\x1b[M \x7f#'])
+})
