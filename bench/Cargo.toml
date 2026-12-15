@@ -1,0 +1,14 @@
+[package]
+name = "agentloft-bench"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Starts a release daemon and measures its idle memory, echo latency and ping latency under a flood."
+
+[dependencies]
+agentloft-protocol = { version = "0.1.0", path = "../protocol" }
+futures-util = "0.3.34"
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio-tungstenite = "0.30.0"
