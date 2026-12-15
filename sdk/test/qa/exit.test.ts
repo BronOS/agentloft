@@ -25,7 +25,8 @@ async function run(how: 'stdin' | 'SIGTERM' | 'SIGINT' | 'close'): Promise<void>
   const owner = await connect(d.url, 'owner')
   // Two terminals, each with a background job and a foreground one; every pid written down.
   for (let i = 0; i < 2; i++) {
-    const script = `sleep 300 & echo $! >> ${pids}; echo $$ >> ${pids}; sleep 301 & echo $! >> ${pids}; wait`
+    // The jobs ignore SIGHUP, so the pty's hangup alone cannot end them: only the daemon closing its terminals can.
+    const script = `trap '' HUP; sleep 300 & echo $! >> ${pids}; echo $$ >> ${pids}; sleep 301 & echo $! >> ${pids}; wait`
     await owner.call('terminal.open', { project: 'p1', argv: ['/bin/sh', '-c', script], cols: 80, rows: 24 })
   }
   await until('pids written', () => {
@@ -48,7 +49,8 @@ async function run(how: 'stdin' | 'SIGTERM' | 'SIGINT' | 'close'): Promise<void>
     assert.notEqual(code, 'still running', `the daemon exits after ${how}`)
     assert.ok(Date.now() - t0 < 4000, `within the 2 s wait plus slack: ${Date.now() - t0} ms`)
   }
-  await sleep(500)
+  // A close sends SIGHUP, then SIGKILL after a grace period; allow it and the reap.
+  await until('the jobs end', () => !list.some(alive), 3000).catch(() => {})
   const left = list.filter(alive)
   for (const pid of left) process.kill(pid, 'SIGKILL')
   owner.close()
