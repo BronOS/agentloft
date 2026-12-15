@@ -13,6 +13,8 @@ use super::{Kill, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
 
 /// How long a process group gets after SIGHUP before SIGKILL.
 const HANGUP_GRACE: Duration = Duration::from_millis(500);
+/// How long a kill waits at most for the killed processes to be gone.
+const KILL_WAIT: Duration = Duration::from_millis(500);
 
 /// The system's ptys.
 #[derive(Debug, Default, Clone, Copy)]
@@ -117,6 +119,12 @@ impl Kill for SessionKill {
         while self.ours(leader_gone) && !members(self.0).is_empty() {
             if Instant::now() >= deadline {
                 signal_session(self.0, libc::SIGKILL);
+                // A signal is sent before it is acted on: wait (a little) until they are gone, so whoever waits for
+                // this finds nothing left.
+                let gone = Instant::now() + KILL_WAIT;
+                while !members(self.0).is_empty() && Instant::now() < gone {
+                    thread::sleep(Duration::from_millis(5));
+                }
                 return Ok(());
             }
             thread::sleep(Duration::from_millis(10));
