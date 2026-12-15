@@ -34,3 +34,8 @@ export function writeTestFile(name: string, value: unknown): void {
     console.error(`cannot write ${name}:`, e),
   )
 }
+
+/** Test mode: a PNG of the page as WebKit composited it, written to the test folder as `<name>.png`. */
+export function snapshot(name: string): Promise<string> {
+  return invoke<string>('snapshot', { name })
+}

@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EchoStub } from '../src/stub.ts'
 import type { Frame, Size } from '../src/transport.ts'
@@ -13,6 +13,7 @@ async function stub() {
   s.onFrame((f: Frame) => out.push(dec.decode(f.bytes)))
   s.onSize((z) => sizes.push(z))
   await s.start({ cols: 80, rows: 24 })
+  after(() => s.close())
   return { s, out, sizes }
 }
 

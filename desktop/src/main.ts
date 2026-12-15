@@ -5,15 +5,15 @@
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
 import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
-import { loadConfig, writeTestFile, type Config } from './config.ts'
+import { loadConfig, snapshot, writeTestFile, type Config } from './config.ts'
 import { shortcut } from './keys.ts'
 import { Latency } from './latency.ts'
 import { muteQueries } from './mute-queries.ts'
-import { pageState, syntheticTyping } from './selftest.ts'
+import { errors, pageState, syntheticTyping, visualFixture } from './selftest.ts'
 import { EchoStub } from './stub.ts'
+import { proposeViewport } from './viewport.ts'
 import type { Size, Transport } from './transport.ts'
 
 const FONT_SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32]
@@ -43,8 +43,6 @@ async function main(): Promise<void> {
   })
   term.loadAddon(new Unicode11Addon())
   term.unicode.activeVersion = '11'
-  const fit = new FitAddon()
-  term.loadAddon(fit)
   term.open($('term'))
 
   let renderer = 'dom'
@@ -152,12 +150,13 @@ async function main(): Promise<void> {
   })
 
   // The viewport: what would fit this window. Reported, never applied; only input or Fit resizes the pty.
-  let viewport = fit.proposeDimensions() ?? { cols: 80, rows: 24 }
+  const measure = () => proposeViewport(term, $('viewport'))
+  let viewport = measure() ?? { cols: 80, rows: 24 }
   let viewportTimer: ReturnType<typeof setTimeout> | undefined
   function reportViewport(): void {
     clearTimeout(viewportTimer)
     viewportTimer = setTimeout(() => {
-      const next = fit.proposeDimensions()
+      const next = measure()
       if (!next || (next.cols === viewport.cols && next.rows === viewport.rows)) return
       viewport = next
       transport.viewport(next.cols, next.rows)
@@ -197,7 +196,14 @@ async function main(): Promise<void> {
     setInterval(report, 2000)
     if (config.selftest) {
       synthetic = true
+      const shot = async (name: string) => {
+        await new Promise((r) => setTimeout(r, 300)) // a few frames, so the snapshot shows the last write
+        await snapshot(`${name}-${renderer.split(' ')[0]}`).catch((e: unknown) => errors.push(`snapshot ${name}: ${String(e)}`))
+      }
+      await new Promise<void>((r) => term.write(visualFixture(), r))
+      await shot('fixture')
       await syntheticTyping(term, config.selftest, 15)
+      await shot('typed')
       await new Promise((r) => setTimeout(r, 500))
       writeTestFile('samples.json', { renderer, transport: transport.label, synthetic, ...windowState(), samples: latency.samples })
       report({ selftestDone: true })

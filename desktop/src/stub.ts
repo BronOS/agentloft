@@ -82,9 +82,21 @@ export class EchoStub implements Transport {
     return true
   }
 
-  // A macrotask, like a socket message: the echo never lands inside the keydown that caused it.
+  // A message-channel task, like a socket message: the echo never lands inside the keydown that caused it, and
+  // (unlike setTimeout) it is not clamped or aligned by the browser's timer throttling.
+  #channel = new MessageChannel()
+  #queue: Uint8Array[] = []
   #emit(text: string): void {
-    const bytes = encoder.encode(text)
-    setTimeout(() => this.#frame({ kind: 'output', chunk: ++this.#chunk, bytes }), 0)
+    this.#queue.push(encoder.encode(text))
+    this.#channel.port1.onmessage = () => {
+      const bytes = this.#queue.shift()
+      if (bytes) this.#frame({ kind: 'output', chunk: ++this.#chunk, bytes })
+    }
+    this.#channel.port2.postMessage(null)
+  }
+
+  /** Stops the stub's message channel (tests; the page never closes it). */
+  close(): void {
+    this.#channel.port1.close()
   }
 }

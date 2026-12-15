@@ -11,6 +11,8 @@ export type PageState = {
   secureContext: boolean
   userAgent: string
   devicePixelRatio: number
+  /** The page's layout size in CSS pixels, to compare with the window's. */
+  inner: [number, number]
   renderer: string
   webgl2: boolean
   /** Smallest non-zero step of `performance.now()`, in ms: the latency numbers' resolution. */
@@ -64,6 +66,7 @@ export function pageState(term: Terminal, renderer: string, extra: Record<string
     secureContext: window.isSecureContext,
     userAgent: navigator.userAgent,
     devicePixelRatio: window.devicePixelRatio,
+    inner: [window.innerWidth, window.innerHeight],
     renderer,
     webgl2: hasWebgl2,
     timerStepMs: step,
@@ -95,4 +98,28 @@ export async function syntheticTyping(term: Terminal, count: number, perSecond: 
     target.dispatchEvent(new KeyboardEvent('keyup', init))
     await new Promise((r) => setTimeout(r, 1000 / perSecond))
   }
+}
+
+const ESC = '\x1b['
+/** Output that shows what a glance at a snapshot should check: colours, attributes, and wide characters lined up
+ * against an ASCII ruler (each `|` must sit in the same column as the ruler's). */
+export function visualFixture(): string {
+  const basic = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `${ESC}4${i}m  ${ESC}0m`).join('')
+  const bright = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `${ESC}10${i}m  ${ESC}0m`).join('')
+  const ramp = Array.from({ length: 24 }, (_, i) => `${ESC}48;5;${232 + i}m ${ESC}0m`).join('')
+  const truecolor = Array.from({ length: 24 }, (_, i) => `${ESC}48;2;${i * 11};${100 + i * 6};${255 - i * 10}m ${ESC}0m`).join('')
+  const attrs = `${ESC}1mbold${ESC}0m ${ESC}2mdim${ESC}0m ${ESC}3mitalic${ESC}0m ${ESC}4munderline${ESC}0m ${ESC}7minverse${ESC}0m ${ESC}9mstrike${ESC}0m`
+  return [
+    'self-test: colours, attributes, widths',
+    `16 colours  ${basic} ${bright}`,
+    `256 / true  ${ramp} ${truecolor}`,
+    `attributes  ${attrs}`,
+    'ruler       0123456789|',
+    'CJK         漢字かな한국|',
+    'emoji       👍🎉🚀❤️🧪|',
+    'flag, ZWJ   🇺🇦👨‍👩‍👧ab|',
+    'box         ┌──┬──┐ab|',
+    '            └──┴──┘ab|',
+    '',
+  ].join('\r\n')
 }
