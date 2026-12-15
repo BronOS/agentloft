@@ -70,6 +70,8 @@ async function main(): Promise<void> {
   const transport = await connect(config)
   let synthetic = false
   let disconnected = false
+  /** A problem to show in the status bar instead of the usual line, until it clears. */
+  let trouble: string | null = null
   let size: Size = { cols: term.cols, rows: term.rows, owner: null }
 
   // Latency: the keydown is seen in the capture phase, before xterm.js handles it.
@@ -146,6 +148,10 @@ async function main(): Promise<void> {
     applyResize(term, s.cols, s.rows)
     status()
   })
+  transport.onTrouble?.((message) => {
+    trouble = message
+    status()
+  })
   transport.onExit((code) => {
     term.write(`\r\n[process exited${code === null ? '' : ` with ${code}`}]\r\n`)
   })
@@ -173,14 +179,24 @@ async function main(): Promise<void> {
   new ResizeObserver(reportViewport).observe($('viewport'))
 
   $('fit').addEventListener('click', async () => {
-    const s = await transport.fit()
-    applyResize(term, s.cols, s.rows)
+    try {
+      const s = await transport.fit()
+      applyResize(term, s.cols, s.rows)
+      trouble = null
+    } catch (e) {
+      trouble = `Fit failed: ${e instanceof Error ? e.message : String(e)}`
+    }
+    status()
     term.focus()
   })
 
   function status(): void {
     if (disconnected) {
       $('state').textContent = `${transport.label} · disconnected: reconnecting…`
+      return
+    }
+    if (trouble) {
+      $('state').textContent = `${transport.label} · ${trouble}`
       return
     }
     const owner = size.owner === null ? 'none' : size.owner === transport.connection ? 'this window' : `#${size.owner}`

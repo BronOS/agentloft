@@ -5,7 +5,7 @@
 #[cfg(target_os = "macos")]
 mod snapshot;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -82,9 +82,17 @@ fn write_test_file(state: tauri::State<'_, Config>, name: String, json: String) 
     }
     let path = PathBuf::from(dir).join(&name);
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)
-        .and_then(|()| std::fs::rename(&tmp, &path))
-        .map_err(|e| format!("{}: {e}", path.display()))
+    write_file(&tmp, json.as_bytes())?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Writes a file in the test folder, refusing a symlink in its place: the page names the file, and a link planted
+/// there must not turn the write into one somewhere else.
+fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{} is a symlink; not writing through it", path.display()));
+    }
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Test mode: writes a PNG of the page as WebKit composited it to `<test dir>/<name>.png` and returns its path.
@@ -101,7 +109,7 @@ async fn snapshot(
     }
     let png = snapshot::png(&window).await?;
     let path = PathBuf::from(dir).join(format!("{name}.png"));
-    std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
+    write_file(&path, &png)?;
     Ok(path.display().to_string())
 }
 
@@ -122,4 +130,26 @@ fn main() {
         .invoke_handler(tauri::generate_handler![get_config, write_test_file, snapshot])
         .run(tauri::generate_context!())
         .expect("the window runs");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_file;
+
+    #[test]
+    fn a_symlink_in_the_test_folder_is_not_written_through() {
+        let dir = std::env::temp_dir().join(format!("agentloft-desktop-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let elsewhere = dir.join("elsewhere.txt");
+        std::fs::write(&elsewhere, "keep").unwrap();
+        let link = dir.join("samples.json");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        assert!(write_file(&link, b"{}").is_err());
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep");
+        let plain = dir.join("input-log.json");
+        write_file(&plain, b"[]").unwrap();
+        assert_eq!(std::fs::read_to_string(&plain).unwrap(), "[]");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
