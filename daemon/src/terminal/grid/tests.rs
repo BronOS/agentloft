@@ -100,3 +100,18 @@ fn a_wide_character_in_one_column_does_not_panic() {
         assert!(fresh.size().0 >= 2, "{name}: a new grid has two columns at least");
     }
 }
+
+/// xterm.js keeps its cursor-blink option through a reset, so a snapshot says it either way: a client that saw `?12h`
+/// before a resync must not keep blinking.
+#[test]
+fn a_snapshot_sets_the_cursor_blink_either_way() {
+    let grids: [Box<dyn Fn() -> Box<dyn Grid>>; 2] =
+        [Box::new(|| Box::new(AlacrittyGrid::new(20, 3))), Box::new(|| Box::new(Vt100Grid::new(20, 3)))];
+    for make in grids {
+        let has = |g: &dyn Grid, s: &str| g.snapshot().windows(s.len()).any(|w| w == s.as_bytes());
+        let mut grid = make();
+        assert!(has(&*grid, "\x1b[?12l") && !has(&*grid, "\x1b[?12h"));
+        grid.feed(b"\x1b[?12h");
+        assert!(has(&*grid, "\x1b[?12h") && !has(&*grid, "\x1b[?12l"));
+    }
+}
