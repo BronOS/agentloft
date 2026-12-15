@@ -41,11 +41,7 @@ pub struct Spawner {
 impl Spawner {
     /// No backend: `terminal.open` answers `failed`.
     pub fn none() -> Spawner {
-        Spawner {
-            backend: None,
-            grid: Arc::new(|c, r| Box::new(crate::terminal::fake::ReplayGrid::new(c, r))),
-            env: Vec::new(),
-        }
+        Spawner { backend: None, grid: Arc::new(crate::terminal::default_grid), env: Vec::new() }
     }
 }
 

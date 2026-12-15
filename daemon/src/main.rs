@@ -6,7 +6,11 @@ async fn main() {
         eprintln!("agentloft-daemon: {e}");
         std::process::exit(2);
     });
-    if let Err(fatal) = agentloft_daemon::run(config).await {
+    let spawner = agentloft_daemon::spawner(
+        std::sync::Arc::new(agentloft_daemon::terminal::pty::PortablePtyBackend::new()),
+        std::sync::Arc::new(agentloft_daemon::terminal::default_grid),
+    );
+    if let Err(fatal) = agentloft_daemon::run(config, spawner).await {
         eprintln!("agentloft-daemon: {}", fatal.message);
         std::process::exit(fatal.code);
     }

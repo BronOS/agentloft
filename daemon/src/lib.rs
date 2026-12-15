@@ -139,10 +139,10 @@ pub fn router() -> Router<State> {
     r
 }
 
-/// How this build starts terminals. The children's environment is the daemon's, minus its own variables.
-pub fn spawner() -> Spawner {
+/// How terminals start: `backend` and `grid`, with the daemon's environment minus its own variables for the children.
+pub fn spawner(backend: Arc<dyn terminal::PtyBackend>, grid: state::GridFactory) -> Spawner {
     let base: Vec<(String, String)> = std::env::vars().collect();
-    Spawner { env: terminal::child_env(&base), ..Spawner::none() }
+    Spawner { backend: Some(backend), grid, env: terminal::child_env(&base) }
 }
 
 /// What ends the daemon: SIGTERM, SIGINT, or stdin closing when `--exit-with-stdin` was given.
@@ -174,7 +174,7 @@ pub struct Fatal {
 
 /// Runs the daemon until SIGTERM, SIGINT or (with `--exit-with-stdin`) stdin closing; then closes every terminal,
 /// waiting at most a couple of seconds, and returns. The caller exits the process.
-pub async fn run(config: Config) -> Result<(), Fatal> {
+pub async fn run(config: Config, spawner: Spawner) -> Result<(), Fatal> {
     let fatal = |code, message: String| Fatal { code, message };
     let text = std::fs::read_to_string(&config.principals)
         .map_err(|e| fatal(2, format!("{}: {e}", config.principals.display())))?;
@@ -186,7 +186,7 @@ pub async fn run(config: Config) -> Result<(), Fatal> {
         return Err(fatal(1, format!("no handler for {}", missing.join(", "))));
     }
 
-    let state = State::new(spawner());
+    let state = State::new(spawner);
     *state.projects.lock().expect("projects lock") = principals.projects;
     let state = Arc::new(state);
 
