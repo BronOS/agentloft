@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Design system — agentloft</title>
+<script src="themes.js"></script>
+<link rel="stylesheet" href="al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+  .page { max-width: 1080px; margin: 0 auto; padding: 28px 28px 80px; }
+  .page > header h1 { font-size: 24px; }
+  .page > header p { color: var(--al-fg-muted); max-width: 760px; margin: 6px 0 0; }
+  section { margin-top: 40px; }
+  section > h2 { font-size: var(--al-text-l); margin-bottom: 4px; }
+  section > p { margin: 0 0 14px; color: var(--al-fg-muted); max-width: 780px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .spec { border: 1px solid var(--al-border); border-radius: var(--al-radius-l); padding: 16px; background: var(--al-bg); display: grid; gap: 12px; align-content: start; }
+  .spec > h3 { font-size: var(--al-text-s); text-transform: uppercase; letter-spacing: 0.05em; color: var(--al-fg-subtle); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
+  .sw { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--al-border); border-radius: var(--al-radius-s); background: var(--al-surface-1); }
+  .sw i { width: 28px; height: 28px; border-radius: 6px; flex: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--al-fg) 15%, transparent); }
+  .sw div { display: grid; min-width: 0; }
+  .sw code { font: 11.5px var(--al-font-mono); }
+  .sw small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .sw .ok { color: var(--al-fg-muted); font-variant-numeric: tabular-nums; }
+  .sw .bad { color: var(--al-status-exited); font-weight: 700; }
+  .scale { display: flex; align-items: end; gap: 14px; }
+  .scale div { display: grid; justify-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+  .scale b { display: block; background: var(--al-accent-soft); border: 1px solid var(--al-accent); }
+  .type > div { display: flex; align-items: baseline; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--al-border); }
+  .type small { width: 120px; flex: none; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .demo-term { border-radius: var(--al-radius-m); overflow: hidden; border: 1px solid var(--al-border); }
+  iframe.pv { width: 100%; height: 250px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); }
+  .decision { border-left: 3px solid var(--al-accent); padding: 10px 14px; background: var(--al-surface-1); border-radius: 0 var(--al-radius-m) var(--al-radius-m) 0; }
+  .decision ul { margin: 6px 0 0; padding-left: 18px; color: var(--al-fg-muted); }
+  .decision li { margin: 3px 0; }
+  .st-legend { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="page">
+  <header>
+    <h1>agentloft design system</h1>
+    <p>One stylesheet (<code>system/al.css</code>) and the theme variables (<code>system/themes.js</code>). The app uses them,
+      and so does every plugin view, which gets nothing else. Each component is shown once here. Switch the theme and the
+      scheme in the strip above.</p>
+  </header>
+
+  <section>
+    <h2>Themes</h2>
+    <div class="decision">
+      <b>Decision: a theme is colour only, as in v1, and comes as a light and dark pair.</b>
+      <ul>
+        <li>The daemon accepts a value only if it is a colour, and caps how many there are, as v1 did. A plugin theme cannot move a size or load a font.</li>
+        <li>A theme is a pair, <i>light</i> and <i>dark</i>. "System" picks one of the pair. "Hearth" is the default (D-1), "Ink and sage" ships with it, and more come as plugins.</li>
+        <li>The terminal palette is part of the theme (<code>term-*</code>), so a theme never leaves a white terminal in a dark window.</li>
+        <li>Plugin views get resolved values, never <code>light-dark()</code>: WebKit, which Tauri uses on macOS, does not pass the scheme into iframes.</li>
+        <li>Sizes, spacing, type and radii are fixed tokens and not part of a theme. If density is ever wanted, it is a setting, not a theme.</li>
+      </ul>
+    </div>
+    <div style="height:14px"></div>
+    <div class="swatches" id="swatches"></div>
+    <p style="margin-top:10px" class="al-subtle">The number on each text colour is its contrast against <code>bg</code>, measured live. Text must reach 4.5 and marks 3. A script checks every text colour against every surface, in both themes and both schemes: all reach 4.5.</p>
+  </section>
+
+  <section>
+    <h2>Type, spacing, radii</h2>
+    <div class="grid">
+      <div class="spec type">
+        <h3>Type</h3>
+        <div><small>xl 20 · titles</small><span style="font-size:var(--al-text-xl);font-weight:650">Settings</span></div>
+        <div><small>l 15 · headings</small><span style="font-size:var(--al-text-l);font-weight:650">Mail</span></div>
+        <div><small>m 13 · body</small><span>Turned on in harbor-api</span></div>
+        <div><small>s 11 · meta</small><span style="font-size:var(--al-text-s);color:var(--al-fg-subtle)">Opus 5.5 · 12:04</span></div>
+        <div><small>mono 12.5 · terminal</small><span style="font:12.5px var(--al-font-mono)">❯ pnpm test</span></div>
+      </div>
+      <div class="spec">
+        <h3>Spacing (4 px scale) and radii</h3>
+        <div class="scale"><div><b style="width:4px;height:4px"></b>4</div><div><b style="width:8px;height:8px"></b>8</div><div><b style="width:12px;height:12px"></b>12</div><div><b style="width:16px;height:16px"></b>16</div><div><b style="width:24px;height:24px"></b>24</div><div><b style="width:32px;height:32px"></b>32</div></div>
+        <div class="scale"><div><b style="width:40px;height:28px;border-radius:5px"></b>s 5</div><div><b style="width:40px;height:28px;border-radius:8px"></b>m 8</div><div><b style="width:40px;height:28px;border-radius:10px"></b>l 10</div></div>
+        <p class="al-subtle" style="margin:0">Controls are 28 px high, rows 32 (26 when compact), bars 38.</p>
+      </div>
+      <div class="spec">
+        <h3>Status: a shape for each, not just a colour</h3>
+        <div class="st-legend" id="stLegend"></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Components</h2>
+    <p>The kickoff lists toggle, input, select, list, menu, button, dialog, tabs and badge. Added here: the segmented control (used for scope), the notice, the settings row, chips and keys, the empty state, the toast, and the plugin view.</p>
+    <div class="grid">
+      <div class="spec"><h3>Buttons</h3>
+        <div class="row"><button class="al-primary">Install</button><button>Cancel</button><button class="al-ghost">Skip</button><button class="al-danger">Uninstall</button></div>
+        <div class="row"><button class="al-icon" aria-label="Refresh" id="ic1"></button><button class="al-small">Small</button><button class="al-primary" disabled>Disabled</button></div>
+        <small class="al-subtle">One primary per view. Icon buttons carry a label.</small>
+      </div>
+      <div class="spec"><h3>Switch (toggle)</h3>
+        <div class="al-set-card">
+          <div class="al-set-row"><div class="al-set-text"><label for="sw1">Turned on in harbor-api</label><small>Off in 2 other projects</small></div><div class="al-set-control"><input id="sw1" type="checkbox" switch role="switch" checked></div></div>
+          <div class="al-set-row"><div class="al-set-text"><label for="sw2">Read replies aloud</label><small>Off</small></div><div class="al-set-control"><input id="sw2" type="checkbox" switch role="switch"></div></div>
+        </div>
+        <small class="al-subtle">Every on/off setting uses a switch, always on the right.</small>
+      </div>
+      <div class="spec"><h3>Input and field</h3>
+        <div class="al-field"><label for="f1">API key</label><input id="f1" type="password" value="sk-or-•••••••" aria-describedby="f1h"><span class="al-help" id="f1h">Kept in the secret store, never shown again.</span></div>
+        <div class="al-field"><label for="f2">Port</label><input id="f2" value="80" aria-invalid="true" aria-describedby="f2e"><span class="al-error" id="f2e">Choose 1024 or higher: lower ports need root.</span></div>
+      </div>
+      <div class="spec"><h3>Select, checkbox, radio</h3>
+        <div class="al-field"><label for="s1">When the app quits</label><select id="s1"><option>Keep sessions running</option><option>Stop all sessions</option></select></div>
+        <div class="row"><label class="row"><input type="checkbox" checked> Notify me</label><label class="row"><input type="radio" name="r" checked> Read</label><label class="row"><input type="radio" name="r"> Write</label></div>
+      </div>
+      <div class="spec"><h3>Segmented control (scope)</h3>
+        <fieldset class="al-seg"><legend class="al-sr">Show settings for</legend><label><input type="radio" name="sc" checked>All projects</label><label><input type="radio" name="sc">harbor-api</label></fieldset>
+        <small class="al-subtle">For a choice between a few options that is always visible.</small>
+      </div>
+      <div class="spec"><h3>Tabs</h3>
+        <div class="al-tabs" role="tablist" aria-label="Plugins"><button role="tab" aria-selected="true">Installed <span class="al-badge al-quiet">6</span></button><button role="tab" aria-selected="false">Discover</button><button role="tab" aria-selected="false">Updates <span class="al-badge">1</span></button></div>
+        <small class="al-subtle">The selected tab is marked by an underline, not only a colour.</small>
+      </div>
+      <div class="spec"><h3>List rows</h3>
+        <ul class="al-list" id="rows"></ul>
+      </div>
+      <div class="spec"><h3>Menu</h3>
+        <div class="row"><button id="menuBtn">Tab actions <span id="menuChev"></span></button></div>
+        <small class="al-subtle">Arrow keys, Home/End, Esc. Opens next to its button and flips at the edges.</small>
+      </div>
+      <div class="spec"><h3>Dialog</h3>
+        <div class="row"><button id="dlgBtn">Close a busy tab…</button></div>
+        <small class="al-subtle">A native modal. Esc or a click outside closes it. The safe button gets focus first.</small>
+      </div>
+      <div class="spec"><h3>Badges, chips, keys</h3>
+        <div class="row"><span class="al-badge">4</span><span class="al-badge al-quiet">20</span><span class="al-chip" data-tone="ok"><span class="al-st" data-st="waiting"></span>Connected</span><span class="al-chip" data-tone="warn"><span class="al-st" data-st="needs-you"></span>Needs key</span><span class="al-chip" data-tone="accent">project</span></div>
+        <div class="row"><kbd>⌃</kbd><kbd>`</kbd><span class="al-subtle">quick terminal</span> <kbd>⌘</kbd><kbd>J</kbd><span class="al-subtle">bottom panel</span></div>
+      </div>
+      <div class="spec" style="grid-column: 1 / -1"><h3>Notice: what, why, and the way out</h3>
+        <div class="grid" id="notices" style="grid-template-columns: repeat(auto-fill, minmax(420px, 1fr))"></div>
+        <small class="al-subtle">Anything off, held, blocked or refused shows one of these, where it happens, with a button that fixes it (findings §2).</small>
+      </div>
+      <div class="spec"><h3>Empty state</h3>
+        <div class="al-empty" id="empty"></div>
+      </div>
+      <div class="spec"><h3>Toast</h3>
+        <div class="row"><button id="toastBtn">Install a plugin (toast)</button></div>
+        <small class="al-subtle">Confirms something that already happened. Never asks a question, and never the only place a problem shows.</small>
+      </div>
+      <div class="spec"><h3>Terminal palette</h3>
+        <div class="demo-term" id="term"></div>
+      </div>
+      <div class="spec" style="grid-column: span 2"><h3>Plugin view (an iframe with al.css only)</h3>
+        <iframe class="pv" data-plugin-view src="sample-plugin.html" title="Sample plugin view"></iframe>
+        <small class="al-subtle">A real iframe whose page loads only <code>al.css</code>, and the host posts it the resolved colours. In the app the iframe is sandboxed with an opaque origin. Opened from disk, Chromium will not let a sandboxed frame load files, so this mock-up leaves the sandbox off.</small>
+      </div>
+    </div>
+  </section>
+</div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, notice, toast, reviewStrip, M, STATUS_WORDS } = UI
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Design system', note: 'Tokens, themes and components. Plugins get the same stylesheet.' }))
+
+// Swatches with live contrast.
+const hex = (s) => { const m = s.match(/^#([0-9a-f]{6})$/i); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null }
+const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) }
+const TEXT = { 'fg': 4.5, 'fg-muted': 4.5, 'fg-subtle': 4.5, 'accent': 3, 'focus': 3, 'status-busy': 3, 'status-waiting': 3, 'status-needs-you': 3, 'status-exited': 3, 'status-starting': 3, 'status-unknown': 3 }
+const NOTES = { bg: 'window', 'bg-bar': 'sidebar, bars', 'bg-menu': 'menus, dialogs', 'surface-1': 'cards, inputs', 'surface-2': 'raised, selected', 'surface-3': 'pressed, chips', fg: 'text', 'fg-muted': 'secondary text', 'fg-subtle': 'meta text', accent: 'one accent', 'accent-fg': 'text on accent', 'term-bg': 'terminal' }
+function drawSwatches() {
+  const v = ALTheme.vars(); const bg = hex(v.bg); const box = document.getElementById('swatches'); box.replaceChildren()
+  for (const [k, val] of Object.entries(v)) {
+    const c = hex(val); const min = TEXT[k]
+    let tag = null
+    if (min && c) { const r = ratio(c, bg); tag = h('span', { class: r >= min ? 'ok' : 'bad' }, `${r.toFixed(1)}:1`) }
+    if (k === 'accent-fg') tag = h('span', { class: 'ok' }, `${ratio(c, hex(v.accent)).toFixed(1)}:1 on accent`)
+    box.append(h('div', { class: 'sw' }, h('i', { style: { background: `var(--al-${k})` } }), h('div', {}, h('code', {}, `--al-${k}`), h('small', {}, NOTES[k] || val, ' ', tag))))
+  }
+}
+drawSwatches(); ALTheme.onChange(drawSwatches)
+
+document.getElementById('stLegend').append(...['waiting', 'busy', 'needs-you', 'exited', 'starting', 'unknown'].flatMap((s) => [status(s), h('span', {}, h('b', {}, s), ' · ', STATUS_WORDS[s])]))
+document.getElementById('ic1').append(icon('refresh'))
+
+document.getElementById('rows').append(
+  h('li', { class: 'al-row', tabindex: '0' }, h('span', { class: 'al-am', style: { width: '28px', height: '28px', fontSize: '12px' } }, '✉'), h('div', { class: 'al-row-main' }, h('span', { class: 'al-row-title' }, 'Mail'), h('span', { class: 'al-row-meta' }, 'On in 2 of 4 projects · 0.9.3')), h('span', { class: 'al-row-actions' }, h('button', { class: 'al-small al-ghost' }, 'Settings'))),
+  h('li', { class: 'al-row', tabindex: '0', 'aria-selected': 'true' }, h('span', { class: 'al-am', style: { width: '28px', height: '28px', fontSize: '12px' } }, 'F'), h('div', { class: 'al-row-main' }, h('span', { class: 'al-row-title' }, 'Files'), h('span', { class: 'al-row-meta' }, 'On everywhere · 1.2.0'))),
+  h('li', { class: 'al-row', tabindex: '0' }, status('needs-you'), agentMark('claude'), h('div', { class: 'al-row-main' }, h('span', { class: 'al-row-title' }, 'migrations'), h('span', { class: 'al-row-meta' }, 'Opus 5.5 · needs you'))))
+
+const menu = makeMenu('demo-menu', 'Tab actions', [mi({}, icon('split'), h('span', { class: 'al-lbl' }, 'Split right'), h('span', { class: 'al-key' }, '⌘D')), mi({}, icon('group'), h('span', { class: 'al-lbl' }, 'Move to group…')), mi({ role: 'menuitemcheckbox', 'aria-checked': 'true', 'data-keep': '1' }, icon('pin'), h('span', { class: 'al-lbl' }, 'Pinned')), h('hr', { 'aria-hidden': 'true' }), mi({ class: 'al-mi al-danger' }, icon('close'), h('span', { class: 'al-lbl' }, 'Close tab'), h('span', { class: 'al-key' }, '⌘W'))])
+document.body.append(menu); const mb = document.getElementById('menuBtn'); document.getElementById('menuChev').replaceWith(icon('chev')); wireMenu(mb, menu)
+
+const dlg = dialog({ id: 'demo-dlg', title: 'Close “auth refactor”?', body: [h('p', { style: { margin: 0 } }, 'Claude Code is working in it. Closing ends the session; you can resume it later from the + menu.')], foot: [h('button', { class: 'al-danger', onclick: () => dlg.close('close') }, 'Close tab'), h('button', { autofocus: true, onclick: () => dlg.close() }, 'Keep it')] })
+document.getElementById('dlgBtn').addEventListener('click', () => dlg.showModal())
+
+document.getElementById('notices').append(
+  notice({ tone: 'off', title: 'Mail is off in this project', text: 'It is installed and on in field-notes. Turn it on here to see your inbox.', actions: [{ label: 'Turn on in harbor-api', primary: true }, { label: 'Settings', ghost: true }] }),
+  notice({ tone: 'warn', title: 'Message held for “reviewer”', text: 'The agent is waiting for permission in its terminal, so the room’s message is held until it is free.', actions: [{ label: 'Show the terminal', primary: true }, { label: 'Drop the message', ghost: true }] }),
+  notice({ tone: 'error', title: 'Can’t open /tmp/report.html', text: 'The Browser shows only files inside the project folder (harbor-api).', actions: [{ label: 'Copy into the project', primary: true }, { label: 'Reveal in Finder', ghost: true }] }),
+  notice({ tone: 'info', title: 'Secrets are locked', text: 'macOS did not get an answer from the keychain prompt. Plugins that need a password wait.', actions: [{ label: 'Ask again', primary: true }] }))
+
+document.getElementById('empty').append(icon('puzzle'), h('b', {}, 'No plugin views in the right panel'), h('span', {}, 'Plugins you turn on in this project can put a view here.'), h('button', { class: 'al-small' }, 'Browse plugins'))
+document.getElementById('toastBtn').addEventListener('click', () => toast('Calendar installed and turned on in harbor-api', [{ label: 'Undo' }]))
+const t = h('pre', { class: 'al-term' }); for (const [c, x] of M.term.shell.slice(0, 10)) t.append(c ? h('span', { class: c }, x) : x, '\n'); document.getElementById('term').append(t)
+
+const pv = document.querySelector('iframe.pv'); pv.addEventListener('load', () => ALTheme.post(pv))
+</script>
+</body>
+</html>

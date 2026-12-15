@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>try{var q=new URLSearchParams(location.search).get('theme');document.querySelector('meta[name="color-scheme"]').content=(q==='light'||q==='dark')?q:(localStorage.getItem('al-mock-scheme')||'light dark')}catch(e){}</script>
+<title>Direction A · Hearth — agentloft</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+/* Direction A · Hearth: cc-cockpit's look, kept and fixed. Warm greys, the terracotta accent, the segmented tab
+   track, icon strips. Values are v1's, with the weak text steps lifted to pass 4.5:1. */
+:root {
+  --al-font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', system-ui, sans-serif;
+  --al-font-mono: ui-monospace, 'SF Mono', Menlo, 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
+  --al-text-s: 11px; --al-text-m: 13px; --al-text-l: 15px;
+  --al-radius-s: 4px; --al-radius-m: 8px; --al-radius-l: 10px;
+  --al-titlebar-h: 40px; --al-bar-h: 36px;
+
+  --al-bg: light-dark(#faf8f6, #1a1817);
+  --al-bg-bar: light-dark(#f2eeea, #211f1d);
+  --al-bg-menu: light-dark(#ffffff, #2a2725);
+  --al-surface-1: light-dark(#ffffff, #211f1d);
+  --al-surface-2: light-dark(#ffffff, #2a2725);
+  --al-surface-3: light-dark(#f3efeb, #33302d);
+  --al-fg: light-dark(#2a2523, #ece6e1);
+  --al-fg-muted: light-dark(#5e5650, #aaa29c);
+  --al-fg-subtle: light-dark(#6f665f, #a0978f);
+  --al-border: light-dark(#e4ded8, #2e2a27);
+  --al-border-strong: light-dark(#d2c9c1, #3e3935);
+  --al-accent: light-dark(#b5562f, #d97757);
+  --al-accent-hover: light-dark(#a14b28, #e5896b);
+  --al-accent-fg: light-dark(#ffffff, #1c1411);
+  --al-accent-soft: light-dark(rgb(196 99 63 / 0.11), rgb(217 119 87 / 0.16));
+  --al-focus: light-dark(#b5562f, #e08a6c);
+  --al-shadow: light-dark(rgb(60 40 30 / 0.14), rgb(0 0 0 / 0.5));
+  --al-status-starting: light-dark(#7a7a7a, #8f8f8f);
+  --al-status-busy: light-dark(#2472c8, #4b9bf0);
+  --al-status-waiting: light-dark(#0b7d47, #23d18b);
+  --al-status-needs-you: light-dark(#a86f00, #f5a623);
+  --al-status-exited: light-dark(#cd3131, #f14c4c);
+  --al-status-unknown: light-dark(#7a7a7a, #8f8f8f);
+  --al-project-red: light-dark(#d23a32, #f0625b);
+  --al-project-orange: light-dark(#d0701a, #f0974a);
+  --al-project-yellow: light-dark(#b08a00, #e6c24a);
+  --al-project-green: light-dark(#2b9446, #5ec26e);
+  --al-project-teal: light-dark(#11898a, #45c0bb);
+  --al-project-blue: light-dark(#2a6bd6, #5b9df5);
+  --al-project-purple: light-dark(#8549d0, #b484f2);
+  --al-project-grey: light-dark(#857c75, #9b948e);
+  --al-term-bg: light-dark(#ffffff, #0f0e0d);
+  --al-term-fg: light-dark(#222222, #dddddd);
+  --al-term-dim: light-dark(#6e6e6e, #8a8580);
+  --al-term-green: light-dark(#00805a, #23d18b);
+  --al-term-red: light-dark(#cd3131, #f14c4c);
+  --al-term-blue: light-dark(#0451a5, #3b8eea);
+  --al-term-yellow: light-dark(#8a6d00, #e5c07b);
+}
+
+.window { display: grid; grid-template-rows: var(--al-titlebar-h) 1fr; }
+
+/* Title bar: the open projects only, each a pill with its tab list behind ▾. */
+.titlebar {
+  display: flex; align-items: center; gap: 4px;
+  background: var(--al-bg-bar); border-bottom: 1px solid var(--al-border); padding-right: 8px;
+}
+.proj {
+  display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px 0 10px;
+  border: 1px solid transparent; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted);
+  cursor: default; white-space: nowrap;
+}
+.proj:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); color: var(--al-fg); }
+.proj[aria-current='true'] {
+  color: var(--al-fg); background: var(--al-surface-2); border-color: var(--al-border-strong); font-weight: 600;
+  box-shadow: 0 1px 2px var(--al-shadow);
+}
+.proj .n { font-size: var(--al-text-s); color: var(--al-fg-subtle); font-weight: 500; font-variant-numeric: tabular-nums; }
+.proj .alert { width: 9px; height: 8px; background: var(--al-status-needs-you); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.proj svg.i { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.titlebar .spacer { flex: 1; }
+.tb-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 0; border-radius: var(--al-radius-s);
+  background: none; color: var(--al-fg-muted);
+}
+.tb-btn:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); color: var(--al-fg); }
+.tb-btn.icon { width: 28px; padding: 0; justify-content: center; }
+.chip-guests { font-size: var(--al-text-s); border: 1px solid var(--al-border-strong); border-radius: 999px; }
+.chip-guests .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--al-status-waiting); }
+
+/* Body grid: left zone full height; the bottom zone starts right of it and runs under the right zone. */
+.body {
+  display: grid; min-height: 0;
+  grid-template-columns: 40px 252px minmax(0, 1fr) 288px 40px;
+  grid-template-rows: minmax(0, 1fr) 196px;
+}
+.strip {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; background: var(--al-bg-bar);
+}
+.strip.l { grid-column: 1; grid-row: 1 / 3; border-right: 1px solid var(--al-border); }
+.strip.r { grid-column: 5; grid-row: 1; border-left: 1px solid var(--al-border); }
+.strip .sp { flex: 1; }
+.sbtn {
+  width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--al-radius-m);
+  background: none; color: var(--al-fg-subtle); position: relative;
+}
+.sbtn:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.sbtn[aria-pressed='true'] { color: var(--al-accent); background: var(--al-accent-soft); }
+.sbtn .badge {
+  position: absolute; top: 3px; right: 3px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px;
+  font-size: 9px; font-weight: 700; line-height: 14px; background: var(--al-accent); color: var(--al-accent-fg);
+}
+
+.panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--al-bg); }
+.panel.left { grid-column: 2; grid-row: 1 / 3; border-right: 1px solid var(--al-border); }
+.panel.right { grid-column: 4; grid-row: 1; border-left: 1px solid var(--al-border); }
+.panel.bottom { grid-column: 3 / 6; grid-row: 2; border-top: 1px solid var(--al-border); }
+.ph {
+  flex: none; height: var(--al-bar-h); display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--al-border); font-weight: 600;
+}
+.ph .meta { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.ph .sp { flex: 1; }
+.ph .tb-btn.icon { width: 24px; height: 24px; }
+.pb { flex: 1; min-height: 0; overflow: hidden; }
+.ph-tabs { display: flex; gap: 2px; }
+.ph-tab {
+  height: 24px; padding: 0 9px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-weight: 500;
+}
+.ph-tab[aria-selected='true'] { background: var(--al-surface-3); color: var(--al-fg); }
+
+/* Centre: the tab bar (segmented track, v1) and the split. */
+.centre { grid-column: 3; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tabbar {
+  flex: none; height: var(--al-bar-h); display: flex; align-items: center; gap: 6px; padding: 0 8px;
+  border-bottom: 1px solid var(--al-border); min-width: 0;
+}
+.track {
+  display: flex; gap: 2px; padding: 2px; min-width: 0; overflow: hidden; border-radius: 9px;
+  background: color-mix(in srgb, var(--al-fg) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--al-fg) 4%, transparent);
+  mask-image: linear-gradient(to left, transparent, #000 28px);
+}
+.tab {
+  flex: 0 1 auto; min-width: 112px; display: flex; align-items: center; gap: 7px; height: 26px; max-width: 200px; padding: 0 8px 0 9px;
+  border: 0; border-radius: 7px; background: none; color: var(--al-fg-muted); white-space: nowrap;
+}
+.tab:hover:not([aria-selected='true']) { background: color-mix(in srgb, var(--al-fg) 6%, transparent); color: var(--al-fg); }
+.tab[aria-selected='true'] {
+  flex: none;
+  background: var(--al-surface-2); color: var(--al-fg); font-weight: 500;
+  box-shadow: 0 0 0 1px var(--al-border-strong), 0 1px 3px var(--al-shadow);
+}
+.tab .lbl { overflow: hidden; text-overflow: ellipsis; }
+.tab svg.i { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.tab .cnt { font-size: var(--al-text-s); color: var(--al-fg-subtle); font-variant-numeric: tabular-nums; }
+.tab .dots { display: flex; gap: 3px; }
+.tab .x { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; color: var(--al-fg-subtle); margin-right: -3px; }
+.tab .x svg.i { width: 12px; height: 12px; }
+.tab-all {
+  flex: none; display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: 7px;
+  background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); font-weight: 600;
+}
+.tab-all:hover, .tab-plus:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); color: var(--al-fg); }
+.tab-plus {
+  flex: none; width: 28px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--al-fg-muted);
+}
+.tab-plus[aria-expanded='true'], .tab-all[aria-expanded='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+.tabbar .sp { flex: 1; }
+
+.split { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--al-border); }
+.pane { position: relative; min-width: 0; min-height: 0; background: var(--al-term-bg); }
+.pane.focus::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--al-accent) 55%, transparent);
+}
+.pane-btns { position: absolute; top: 8px; right: 10px; display: flex; gap: 6px; z-index: 2; }
+.pbtn {
+  width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--al-fg);
+  background: var(--al-surface-3); border: 1px solid var(--al-border-strong); box-shadow: 0 4px 14px var(--al-shadow);
+}
+.pbtn:hover { border-color: var(--al-accent); background: color-mix(in srgb, var(--al-accent) 18%, var(--al-surface-3)); }
+.pane-cap {
+  position: absolute; left: 10px; bottom: 8px; display: flex; gap: 6px; align-items: center; font-size: var(--al-text-s);
+  color: var(--al-fg-subtle); background: color-mix(in srgb, var(--al-term-bg) 80%, transparent); padding: 2px 6px; border-radius: 4px;
+}
+
+.composer { margin: 0 12px 12px; padding: 8px 10px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); color: var(--al-fg-subtle); background: var(--al-surface-1); }
+.right .pb { display: flex; flex-direction: column; justify-content: space-between; }
+.bottom .term { padding-top: 6px; }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="window" id="win">
+  <header class="titlebar">
+    <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+    <nav class="projects" id="projects" aria-label="Open projects" style="display:flex;gap:4px"></nav>
+    <div class="spacer"></div>
+    <button class="tb-btn chip-guests" title="Guests and devices"><span class="dot"></span>1 guest</button>
+    <button class="tb-btn icon" title="Notifications" id="bell"></button>
+    <button class="tb-btn icon" title="Settings (⌘,)" id="gear"></button>
+  </header>
+  <div class="body">
+    <nav class="strip l" aria-label="Left panel" id="stripL"></nav>
+    <section class="panel left" aria-label="Files">
+      <div class="ph">Files <span class="meta">harbor-api</span><span class="sp"></span><button class="tb-btn icon" title="More" id="filesMore"></button></div>
+      <div class="pb" id="files"></div>
+    </section>
+    <main class="centre">
+      <div class="tabbar">
+        <div class="track" role="tablist" aria-label="Tabs" id="track"></div>
+        <button class="tab-all" id="allTabs" title="All tabs (⌘⇧A)">20</button>
+        <button class="tab-plus" id="plus" title="New tab (⌘T)"></button>
+        <span class="sp"></span>
+      </div>
+      <div class="split" id="split"></div>
+    </main>
+    <section class="panel right" aria-label="Room">
+      <div class="ph">Room <span class="meta">review · 4</span><span class="sp"></span></div>
+      <div class="pb"><div id="room"></div><div class="composer">Message the room…</div></div>
+    </section>
+    <nav class="strip r" aria-label="Right panel" id="stripR"></nav>
+    <section class="panel bottom" aria-label="Terminal panel">
+      <div class="ph"><div class="ph-tabs" role="tablist"><button class="ph-tab" role="tab" aria-selected="true">api logs</button><button class="ph-tab" role="tab">zsh</button></div><span class="sp"></span></div>
+      <div class="pb" id="bottomTerm"></div>
+    </section>
+  </div>
+</div>
+<script src="shared/data.js"></script>
+<script src="shared/mock.js"></script>
+<script>
+const { h, icon, status, agentMark, projectVar, wireMenu, plusMenu, projectMenu, terminal, fileTree, roomLog, reviewStrip, openOnLoad, M } = UI
+document.getElementById('review').replaceWith(reviewStrip('a-hearth.html', 'Close to cc-cockpit, fixed: projects only in the title bar, the left panel full height, an agent-neutral + menu.'))
+const win = document.getElementById('win')
+
+// Projects: one pill each, ▾ opens its tabs.
+const projNav = document.getElementById('projects')
+for (const p of M.projects) {
+  const tabs = p.current ? M.tabs : M.otherTabs[p.id]
+  const count = tabs.reduce((n, t) => n + (t.members ? t.members.length : 1), 0)
+  const needs = tabs.some((t) => (t.members || [t]).some((m) => m.status === 'needs-you'))
+  const b = h('button', { class: 'proj', 'aria-current': p.current ? 'true' : null, title: p.path },
+    h('span', { class: 'pd', style: `--c:${projectVar(p)}` }), p.name, h('span', { class: 'n' }, count),
+    needs ? h('span', { class: 'alert', role: 'img', 'aria-label': 'needs you' }) : null, icon('chev'))
+  projNav.append(b)
+  const menu = projectMenu(p)
+  win.append(menu)
+  wireMenu(b, menu)
+}
+document.getElementById('bell').append(icon('bell'))
+document.getElementById('gear').append(icon('gear'))
+document.getElementById('filesMore').append(icon('dots'))
+
+// Icon strips.
+const sb = (n, label, pressed, badge) => h('button', { class: 'sbtn', title: label, 'aria-pressed': pressed ? 'true' : 'false' }, icon(n), badge ? h('span', { class: 'badge' }, badge) : null)
+document.getElementById('stripL').append(sb('files', 'Files', true), sb('search', 'Search'), sb('git', 'Git'), h('span', { class: 'sp' }), sb('puzzle', 'Plugins'))
+document.getElementById('stripR').append(sb('room', 'Room', true, '4'), sb('browser', 'Browser'), sb('bubble', 'Notes'))
+
+// Tab track. A tab group shows its most urgent member's status and its size.
+const rank = ['needs-you', 'exited', 'busy', 'waiting', 'starting', 'unknown']
+const worst = (ms) => rank.find((r) => ms.some((m) => m.status === r))
+const track = document.getElementById('track')
+for (const t of M.tabs) {
+  if (t.members) {
+    const sel = !!t.current
+    track.append(h('button', { class: 'tab', role: 'tab', 'aria-selected': String(sel), title: `${t.group === 'split' ? 'Split' : 'Tab group'}: ${t.title}` },
+      icon(t.group === 'split' ? 'split' : 'group'),
+      h('span', { class: 'lbl' }, t.title),
+      t.group === 'tabs' ? status(worst(t.members)) : h('span', { class: 'dots' }, t.members.map((m) => status(m.status))),
+      t.group === 'tabs' ? h('span', { class: 'cnt' }, t.members.length) : null,
+      sel ? h('span', { class: 'x', 'aria-hidden': 'true' }, icon('close')) : null))
+  } else {
+    track.append(h('button', { class: 'tab', role: 'tab', 'aria-selected': 'false', title: `${t.title} · ${t.model || M.agents[t.kind].label}` },
+      status(t.status), agentMark(t.kind), h('span', { class: 'lbl' }, t.title)))
+  }
+}
+const all = document.getElementById('allTabs')
+all.prepend(icon('list'))
+all.append(icon('chev'))
+const allMenu = projectMenu(M.projects[0], 'end')
+allMenu.id = 'pm-all'
+win.append(allMenu)
+wireMenu(all, allMenu)
+
+const plus = document.getElementById('plus')
+plus.append(icon('plus'))
+const pm = plusMenu()
+win.append(pm)
+wireMenu(plus, pm)
+
+// The split: Claude on the left (focused), a shell on the right.
+const split = document.getElementById('split')
+const s = M.tabs.find((t) => t.current)
+const paneL = h('div', { class: 'pane focus' },
+  h('div', { class: 'pane-btns' }, h('button', { class: 'pbtn', title: 'Latest response (plugin)' }, icon('bubble')), h('button', { class: 'pbtn', title: 'Fit to this screen' }, icon('fit'))),
+  terminal(M.term.claude),
+  h('div', { class: 'pane-cap' }, status(s.members[0].status), agentMark('claude'), `${s.members[0].title} · Opus 5.5`))
+const paneR = h('div', { class: 'pane' }, terminal(M.term.shell, true),
+  h('div', { class: 'pane-cap' }, status(s.members[1].status), agentMark('shell'), 'zsh'))
+split.append(paneL, paneR)
+
+document.getElementById('files').append(fileTree())
+document.getElementById('room').append(roomLog())
+document.getElementById('bottomTerm').append(terminal(M.term.bottom, true))
+
+openOnLoad(pm)
+</script>
+</body>
+</html>

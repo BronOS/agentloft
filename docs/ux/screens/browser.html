@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* The Browser tab: a project's own pages through agentloft's proxy. Every refusal says why and offers a way out. */
+body { overflow: hidden; }
+.wrap { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: 230px minmax(0, 1fr); background: var(--al-bg-bar); }
+.idx { padding: 14px 8px; overflow: auto; border-right: 1px solid var(--al-border); }
+.idx h2 { font-size: var(--al-text-s); text-transform: uppercase; letter-spacing: .05em; color: var(--al-fg-subtle); padding: 10px 10px 4px; }
+.idx a { display: block; padding: 6px 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; }
+.idx a:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.idx a[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); }
+.card { margin: 8px; background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); display: flex; flex-direction: column; overflow: hidden; min-height: 0; box-shadow: 0 1px 2px var(--al-shadow); }
+.tbar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--al-border); }
+.url { flex: 1; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); color: var(--al-fg-muted); min-width: 0; }
+.url b { color: var(--al-fg); font-weight: 500; }
+.url .via { margin-left: auto; font-size: var(--al-text-s); color: var(--al-fg-subtle); white-space: nowrap; }
+.body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.site { min-height: 100%; background: #f6f7fb; color: #1d2330; font: 14px/1.5 system-ui, sans-serif; }
+.site header { display: flex; align-items: center; gap: 18px; padding: 14px 28px; background: #fff; border-bottom: 1px solid #e3e6ee; }
+.site header b { font-size: 16px; }
+.site nav { display: flex; gap: 14px; color: #556; }
+.site main { padding: 28px; display: grid; gap: 14px; max-width: 760px; }
+.site table { border-collapse: collapse; background: #fff; border: 1px solid #e3e6ee; border-radius: 8px; overflow: hidden; }
+.site td, .site th { padding: 8px 12px; border-bottom: 1px solid #eef0f5; text-align: left; }
+.site .dead { color: #b42318; font-weight: 600; }
+.refuse { max-width: 560px; margin: 70px auto; padding: 0 20px; display: grid; gap: 14px; }
+.refuse .al-notice { box-shadow: 0 10px 30px var(--al-shadow); }
+@media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } .idx { display: none; } }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="wrap">
+  <nav class="idx" id="idx" aria-label="States"></nav>
+  <section class="card" aria-label="Browser"><div class="tbar" id="tbar"></div><div class="body" id="body"></div></section>
+</div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, notice, toast, dialog, reviewStrip } = UI
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Browser', note: 'A Browser tab in harbor-api. Pick a state; refusals say why and what to do.', extra: h('span', { class: 'rv-links' }, h('a', { href: 'main.html' }, 'Main window'), h('a', { href: 'access.html' }, 'Other screens')) }))
+
+const site = () => h('div', { class: 'site' }, h('header', {}, h('b', {}, 'Harbor admin'), h('nav', {}, h('span', {}, 'Deliveries'), h('span', {}, 'Endpoints'), h('span', {}, 'Settings'))), h('main', {}, h('h2', { style: { margin: 0 } }, 'Webhook deliveries'), h('table', {}, h('tr', {}, h('th', {}, 'Job'), h('th', {}, 'Endpoint'), h('th', {}, 'Attempts'), h('th', {}, 'Status')), [['8812', 'acme.test/hooks', '3', 'retrying'], ['8809', 'shop.test/in', '5', 'dead'], ['8807', 'acme.test/hooks', '1', 'delivered']].map(([a, b, c, d]) => h('tr', {}, h('td', {}, a), h('td', {}, b), h('td', {}, c), h('td', { class: d === 'dead' ? 'dead' : '' }, d)))), h('p', {}, h('a', { href: '#download', style: { color: '#2b59c3' } }, 'Download the report (deliveries.csv)'))))
+const ref = (...n) => h('div', { class: 'refuse' }, n)
+const S = {
+  ok: ['Works', 'A dev server, through the proxy', 'localhost:5173', '/deliveries', 'pnpm dev opened this port', site],
+  port: ['Refused', 'A port nobody opened', 'localhost:8080', '/', 'not opened', () => ref(notice({ tone: 'error', title: 'Nothing here is open to the Browser: localhost:8080', text: 'The Browser reaches only ports that you or an agent in harbor-api opened. Nothing in this project is listening on 8080; pnpm dev is on 5173.', actions: [{ label: 'Go to localhost:5173', primary: true, onclick: () => (location.hash = 'ok') }, { label: 'Open port 8080 for harbor-api…', ghost: true, onclick: () => toast('Port 8080 opened for harbor-api until you close it') }] }))],
+  file: ['Refused', 'A file outside the project', 'file', '/tmp/report.html', 'outside the project', () => ref(notice({ tone: 'error', title: 'Can’t show /tmp/report.html', text: 'The Browser shows files only from inside the project folder (~/code/harbor-api), and never from .git.', actions: [{ label: 'Copy it into the project', primary: true, onclick: () => toast('Copied to harbor-api/tmp/report.html') }, { label: 'Reveal in Finder', ghost: true }] }))],
+  cert: ['Refused', 'A bad certificate', 'staging.example.net', '/', 'certificate expired', () => ref(notice({ tone: 'error', title: 'Not shown: staging.example.net’s certificate expired 2 days ago', text: 'The Browser does not show pages with certificate errors, and there is no way to click through here. Your own browser lets you decide.', actions: [{ label: 'Open in your browser', primary: true, onclick: () => toast('Opened in your browser') }] }))],
+  frame: ['Refused', 'A site that refuses to be framed (web client)', 'github.com', '/acme/harbor-api/pull/412', 'opened in a new tab', () => ref(notice({ tone: 'info', title: 'github.com opened in a new browser tab', text: 'It refuses to be shown inside another page, and in the web client there is no way around that. In the desktop app it shows here.', actions: [{ label: 'Open it again', primary: true, onclick: () => toast('Opened in a new tab') }] }))],
+  popup: ['Works', 'A page that opens a window', 'localhost:5173', '/login', 'pnpm dev opened this port', () => { setTimeout(() => toast('The page opened accounts.example.com: it went to your browser'), 300); return site() }],
+  download: ['Works', 'A download (save gate)', 'localhost:5173', '/deliveries', 'pnpm dev opened this port', () => { setTimeout(() => saveDlg.showModal(), 200); return site() }]
+}
+const saveDlg = dialog({ id: 'save', title: 'Save deliveries.csv?', wide: 440, body: [h('p', { style: { margin: 0 } }, 'localhost:5173 (Harbor admin) wants to save a file: 18 KB.'), h('div', { class: 'al-field' }, h('label', { for: 'to' }, 'Save to'), h('select', { id: 'to' }, h('option', {}, '~/Downloads'), h('option', {}, '~/code/harbor-api/tmp')))], foot: [h('button', { onclick: () => saveDlg.close() }, 'Don’t save'), h('button', { class: 'al-primary', onclick: () => { saveDlg.close(); toast('Saved deliveries.csv', [{ label: 'Reveal in Finder' }]) } }, 'Save')] })
+function route() {
+  const id = S[location.hash.slice(1)] ? location.hash.slice(1) : 'ok'
+  const [, , host, path, via, body] = S[id]
+  const nav = document.getElementById('idx'); nav.replaceChildren()
+  for (const g of ['Works', 'Refused']) { nav.append(h('h2', {}, g)); for (const [k, [gg, l]] of Object.entries(S)) if (gg === g) nav.append(h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, l)) }
+  const okv = ['ok', 'popup', 'download'].includes(id)
+  document.getElementById('tbar').replaceChildren(h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Back' }, icon('chevl')), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Forward' }, icon('chevr')), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Reload' }, icon('refresh')),
+    h('div', { class: 'url' }, icon(okv ? 'lock' : 'warn'), h('span', {}, h('b', {}, host), path), h('span', { class: 'via' }, via)), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Open in your browser', title: 'Open in your browser' }, icon('external')))
+  document.getElementById('body').replaceChildren(body())
+}
+addEventListener('hashchange', route); route()
+</script>
+</body>
+</html>

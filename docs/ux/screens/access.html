@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Machines, devices and guests — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* The less-used screens: reaching agentloft on another machine, pairing a device, signing in from a browser,
+   sharing a project with a guest. Each state is a page of its own (the list on the left is the review index). */
+body { overflow: hidden; }
+.wrap { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: 230px minmax(0, 1fr); }
+.idx { background: var(--al-bg-bar); border-right: 1px solid var(--al-border); padding: 14px 8px; overflow: auto; }
+.idx h2 { font-size: var(--al-text-s); text-transform: uppercase; letter-spacing: .05em; color: var(--al-fg-subtle); padding: 10px 10px 4px; }
+.idx a { display: block; padding: 6px 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; }
+.idx a:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.idx a[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); }
+.stage { overflow: auto; padding: 32px; background: var(--al-bg); display: grid; align-content: start; justify-items: center; gap: 18px; }
+.cap { max-width: 760px; color: var(--al-fg-muted); text-align: center; margin: 0; }
+.panel { width: min(640px, 100%); background: var(--al-bg-menu); border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); box-shadow: 0 18px 50px var(--al-shadow); overflow: hidden; }
+.panel-h { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--al-border); }
+.panel-h h1 { font-size: var(--al-text-l); }
+.panel-h .sp { flex: 1; }
+.panel-b { padding: 16px; display: grid; gap: 14px; }
+.panel-f { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--al-border); }
+.srv { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); text-align: left; height: auto; font-weight: 400; justify-content: stretch; }
+.srv[aria-pressed='true'] { border-color: var(--al-accent); box-shadow: 0 0 0 2px var(--al-accent-soft); }
+.srv .t { display: grid; gap: 2px; min-width: 0; }
+.srv small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.ic { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--al-surface-3); color: var(--al-fg-muted); }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; width: min(980px, 100%); align-items: start; }
+.two .panel { width: 100%; }
+.dev-label { font-size: var(--al-text-s); text-transform: uppercase; letter-spacing: .05em; color: var(--al-fg-subtle); margin-bottom: 6px; display: flex; gap: 6px; align-items: center; }
+.code { font: 600 30px/1 var(--al-font-mono); letter-spacing: .12em; text-align: center; padding: 18px; border-radius: var(--al-radius-m); background: var(--al-surface-2); }
+.browser { width: min(880px, 100%); border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); overflow: hidden; box-shadow: 0 18px 50px var(--al-shadow); background: var(--al-bg); }
+.chrome { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--al-bg-bar); border-bottom: 1px solid var(--al-border); }
+.chrome .url { flex: 1; height: 26px; border-radius: 13px; background: var(--al-surface-1); border: 1px solid var(--al-border); display: flex; align-items: center; gap: 6px; padding: 0 12px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.signin { padding: 60px 40px; display: grid; justify-items: center; gap: 14px; text-align: center; }
+.signin h1 { font-size: var(--al-text-xl); }
+.signin p { margin: 0; color: var(--al-fg-muted); max-width: 52ch; }
+.cmd { font: 13px var(--al-font-mono); padding: 10px 14px; border-radius: var(--al-radius-m); background: var(--al-term-bg); color: var(--al-term-fg); display: flex; gap: 12px; align-items: center; }
+.checks { display: grid; gap: 6px; padding: 6px 0 0 4px; }
+.checks label { display: flex; gap: 8px; align-items: center; }
+.checks label small { color: var(--al-fg-subtle); margin-left: auto; font-size: var(--al-text-s); }
+.link { display: flex; gap: 8px; }
+.link input { flex: 1; font-family: var(--al-font-mono); font-size: 12px; }
+.guest { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 12px; }
+.guest + .guest { border-top: 1px solid var(--al-border); }
+.guest .t { display: grid; gap: 2px; }
+.guest small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 12px; background: var(--al-surface-3); position: relative; }
+.avatar.live::after { content: ''; position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--al-status-waiting); box-shadow: 0 0 0 2px var(--al-bg-menu); }
+.log { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.log li { display: flex; gap: 8px; align-items: center; }
+.log time { color: var(--al-fg-subtle); font-variant-numeric: tabular-nums; width: 38px; }
+@media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } .idx { display: none; } .two { grid-template-columns: 1fr; } .stage { padding: 16px; } }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="wrap">
+  <nav class="idx" aria-label="States" id="idx"></nav>
+  <main class="stage" id="stage"></main>
+</div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, notice, toast, reviewStrip, M } = UI
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Machines, devices, guests', note: 'The less-used screens. Pick a state on the left; buttons move between them.', extra: h('span', { class: 'rv-links' }, h('a', { href: 'main.html' }, 'Main window'), h('a', { href: 'browser.html' }, 'Browser')) }))
+
+const go = (id) => (location.hash = id)
+const panel = (title, right, body, foot, ic) => h('section', { class: 'panel', 'aria-label': title }, h('div', { class: 'panel-h' }, ic ? h('span', { class: 'ic' }, icon(ic)) : null, h('h1', {}, title), h('span', { class: 'sp' }), right || null), h('div', { class: 'panel-b' }, body), foot ? h('div', { class: 'panel-f' }, foot) : null)
+const cap = (t) => h('p', { class: 'cap' }, t)
+const seg = (name, opts, cur) => h('fieldset', { class: 'al-seg', style: { justifySelf: 'start' } }, h('legend', { class: 'al-sr' }, name), opts.map((o) => h('label', {}, h('input', { type: 'radio', name, checked: o === cur }), o)))
+
+function servers(sel) {
+  const chip = (s) => s.state === 'pin' ? h('span', { class: 'al-chip', 'data-tone': 'warn' }, status('needs-you'), 'Certificate changed') : s.version === 'older' ? h('span', { class: 'al-chip', 'data-tone': 'warn' }, 'Older version') : h('span', { class: 'al-chip', 'data-tone': 'ok' }, status('waiting'), 'Connected')
+  const list = [...M.servers.map((s) => s.name === 'build-box' ? { ...s, version: 'older' } : s)]
+  return list.map((s) => h('button', { class: 'srv', 'aria-pressed': String(s.name === sel), onclick: () => go(s.state === 'pin' ? 'pin' : s.version === 'older' ? 'version' : 'connect') }, h('span', { class: 'ic' }, icon(s.addr === 'local' ? 'window' : 'server')), h('span', { class: 't' }, h('b', {}, s.name), h('small', {}, `${s.addr === 'local' ? 'this computer' : s.addr} · ${s.projects} projects`)), chip(s)))
+}
+
+const STATES = {
+  connect: ['Machines', 'Connect to another machine', () => [
+    cap('Every agentloft window belongs to one machine. Picking another machine opens its projects in new windows; the rail shows which machine a window is on.'),
+    panel('Machines', h('button', { class: 'al-primary al-small', onclick: () => go('add') }, icon('plus'), 'Add a machine'), servers('This Mac'), null, 'server')]],
+  add: ['Machines', 'Add a machine', () => [
+    cap('Two ways in: through SSH (nothing to open on the other machine), or straight to its address when it is set up to listen.'),
+    panel('Add a machine', null, [
+      h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'How to reach it'), seg('how', ['Through SSH', 'Direct address'], 'Through SSH')),
+      h('div', { class: 'al-field' }, h('label', { for: 'host' }, 'SSH host'), h('input', { id: 'host', value: 'build-box.lan' }), h('span', { class: 'al-help' }, 'Uses your SSH config and keys. agentloft starts there if it is installed but not running.')),
+      h('div', { class: 'al-field' }, h('label', { for: 'nm' }, 'Name in agentloft'), h('input', { id: 'nm', value: 'build-box' }))],
+      [h('button', { onclick: () => go('connect') }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { toast('Connected to build-box: 2 projects'); go('version') } }, 'Connect')], 'plus')]],
+  version: ['Machines', 'Older version on the other machine', () => [
+    cap('A version mismatch is shown, never hidden. It does not block: most of the app works.'),
+    panel('Machines', null, [...servers('build-box'), notice({ tone: 'warn', title: 'build-box runs agentloft 0.4.1; this Mac runs 0.4.2', text: 'Plugins that need 0.4.2 stay off in its projects (Calendar is one). Update agentloft on build-box to use them there.', actions: [{ label: 'Update build-box…', primary: true, onclick: () => toast('Updating build-box: its agents finish first, then it restarts') }, { label: 'Open its projects anyway', ghost: true }] })], null, 'server')]],
+  pin: ['Machines', 'Certificate changed (refused)', () => [
+    cap('agentloft remembers each machine’s certificate the first time. If it changes, the connection is refused: there is no “continue anyway”.'),
+    panel('Machines', null, [...servers('lab-server'), notice({ tone: 'error', title: 'Not connected: lab-server’s certificate changed', text: 'It is not the one this Mac saw on 3 November. That happens when lab-server is reinstalled, or when something sits between you. Compare the fingerprint on lab-server itself: run aloft cert show there.', actions: [{ label: 'I checked it: trust the new one…', primary: true, onclick: () => go('pin2') }, { label: 'Leave it disconnected', ghost: true }] })], null, 'server')]],
+  pin2: ['Machines', 'Trust a changed certificate', () => [
+    cap('Trusting the new certificate takes the fingerprint typed or pasted from lab-server, so no single click can accept it.'),
+    panel('Trust lab-server’s new certificate', null, [
+      h('div', { class: 'al-field' }, h('label', { for: 'fp' }, 'Fingerprint shown by aloft cert show on lab-server'), h('input', { id: 'fp', placeholder: 'SHA256:…', style: { fontFamily: 'var(--al-font-mono)' } }), h('span', { class: 'al-help' }, 'The one lab-server now sends begins SHA256:7Qk1 and ends ZpA. They must match exactly.'))],
+      [h('button', { onclick: () => go('pin') }, 'Cancel'), h('button', { class: 'al-primary', disabled: true }, 'Trust and connect')], 'lock')]],
+  pair: ['Devices', 'Pair a device', () => [
+    cap('Pairing starts on the new device and is approved on a device you already use. Both show the same code.'),
+    h('div', { class: 'two' },
+      h('div', {}, h('div', { class: 'dev-label' }, icon('window'), 'On the new device: Work laptop'), panel('Connect to This Mac', null, [h('p', { style: { margin: 0 }, class: 'al-muted' }, 'Approve on This Mac. Check that it shows this code:'), h('div', { class: 'code' }, '482 913'), h('p', { class: 'al-subtle', style: { margin: 0, fontSize: 'var(--al-text-s)' } }, 'Waiting for approval… The code expires in 4:52.')], null, 'link')),
+      h('div', {}, h('div', { class: 'dev-label' }, icon('window'), 'On This Mac (trusted)'), panel('Work laptop wants to connect', null, [h('p', { style: { margin: 0 } }, 'It will reach every project on this Mac, as you. Does it show this code?'), h('div', { class: 'code' }, '482 913'), h('p', { class: 'al-subtle', style: { margin: 0, fontSize: 'var(--al-text-s)' } }, 'Shown on all your devices; only This Mac can allow it.')], [h('button', { class: 'al-danger', onclick: () => toast('Denied') }, 'Deny'), h('button', { class: 'al-primary', onclick: () => { toast('Work laptop paired'); go('devices') } }, 'Allow')], 'shield')))]],
+  phone: ['Devices', 'Adding a device from a phone (refused)', () => [
+    cap('Widening access happens only on the trusted device. Elsewhere the button stays, disabled, with the reason and where to go.'),
+    h('div', { style: { width: 'min(390px, 100%)' } }, panel('Devices', null, [notice({ tone: 'off', title: 'Add devices on This Mac', text: 'Only the trusted device (This Mac) can pair a device or invite a guest. From here you can see and remove access.' }), h('button', { class: 'al-primary', disabled: true }, icon('plus'), 'Pair a device')], null, 'phone'))]],
+  devices: ['Devices', 'Your devices', () => [
+    panel('Your devices', h('button', { class: 'al-small', onclick: () => go('pair') }, 'Pair a device'), M.devices.map((d) => h('div', { class: 'guest' }, h('span', { class: `avatar${d.current ? ' live' : ''}` }, icon(d.kind.startsWith('Browser') ? 'phone' : 'window')), h('div', { class: 't' }, h('b', {}, d.name), h('small', {}, `${d.kind} · ${d.current ? 'this device' : 'seen ' + d.seen}${d.trusted ? ' · trusted' : ''}`)), d.current ? null : h('button', { class: 'al-small' }, 'Sign out'), d.current ? null : h('button', { class: 'al-small al-danger' }, 'Remove'))), null, 'users')]],
+  signin: ['Sign in', 'A browser on this Mac', () => [
+    cap('No anonymous mode. A browser on this Mac signs in with a one-time link that aloft open prints and opens.'),
+    h('div', { class: 'browser' }, h('div', { class: 'chrome' }, icon('lock'), h('div', { class: 'url' }, 'localhost:7433')), h('div', { class: 'signin' }, h('h1', {}, 'Sign in to agentloft'), h('p', {}, 'Run this in a terminal on this Mac. It opens this page signed in. The link works once, for 2 minutes.'), h('div', { class: 'cmd' }, h('span', {}, '$ aloft open'), h('button', { class: 'al-small', onclick: () => toast('Copied') }, 'Copy')), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'From another device? Pair it from the app on this Mac instead.')))]],
+  used: ['Sign in', 'Link already used (refused)', () => [
+    h('div', { class: 'browser' }, h('div', { class: 'chrome' }, icon('lock'), h('div', { class: 'url' }, 'localhost:7433/open/k2…')), h('div', { class: 'signin' }, notice({ tone: 'error', title: 'This sign-in link was already used', text: 'Each link signs in one browser, once, so a copied link is no use to anyone else. Run aloft open again for a new one.', actions: [{ label: 'Copy “aloft open”', primary: true, onclick: () => toast('Copied') }] })))]],
+  invite: ['Guests', 'Invite a guest', () => [
+    cap('A guest sees one project: the tabs you choose, no plugins unless you allow them. The link works for one person, once, and expires.'),
+    panel('Share harbor-api', null, [
+      h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'They can'), seg('acc', ['Watch', 'Watch and type'], 'Watch'), h('span', { class: 'al-help' }, 'A guest can deny a permission request, never allow one. Agents a guest starts run isolated.')),
+      h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Tabs'), seg('tabs', ['All tabs, and new ones', 'Only these'], 'Only these'), h('div', { class: 'checks' }, [['webhooks', 'split · 2 terminals', true], ['api docs', 'OpenRouter', true], ['reviewer', 'Claude Code', true], ['migrations', 'Claude Code', false], ['psql', 'shell', false]].map(([n, m, c]) => h('label', {}, h('input', { type: 'checkbox', checked: c }), n, h('small', {}, m))), h('span', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, '+ 15 more'))),
+      h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Plugins they see'), h('div', { class: 'checks' }, [['Room (Team)', false], ['Files', false], ['Mail', false, 'its author keeps it from guests']].map(([n, c, why]) => h('label', {}, h('input', { type: 'checkbox', checked: c, disabled: !!why }), n, why ? h('small', {}, why) : null)))),
+      h('div', { class: 'al-field' }, h('label', { for: 'exp' }, 'Link expires'), h('select', { id: 'exp' }, h('option', {}, 'In 1 hour'), h('option', {}, 'In 1 day'), h('option', {}, 'In 7 days')))],
+      [h('button', { onclick: () => toast('Cancelled') }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => go('link') }, 'Create link')], 'users')]],
+  link: ['Guests', 'Invite link ready', () => [
+    panel('Share harbor-api', null, [notice({ tone: 'ok', title: 'Link for one guest', text: 'Works once, until 13:05. Watch only: webhooks, api docs, reviewer. No plugins.' }), h('div', { class: 'link' }, h('input', { readonly: true, value: 'https://studio.example.net:7433/join/h7Q2-mx8K', 'aria-label': 'Invite link' }), h('button', { class: 'al-primary', onclick: () => toast('Copied') }, 'Copy'))], [h('button', { class: 'al-ghost' }, 'Revoke'), h('button', { onclick: () => go('guests') }, 'Done')], 'link')]],
+  guests: ['Guests', 'Guests in harbor-api, live', () => [
+    panel('Guests in harbor-api', h('button', { class: 'al-small al-primary', onclick: () => go('invite') }, 'Invite'), [
+      ...M.guests.map((g) => h('div', { class: 'guest' }, h('span', { class: `avatar${g.live ? ' live' : ''}` }, g.name[0]), h('div', { class: 't' }, h('b', {}, g.name), h('small', {}, g.live ? `watching webhooks now · ${g.access === 'write' ? 'can type' : 'watch only'} · ${g.tabs}` : `offline · ${g.access === 'write' ? 'can type' : 'watch only'} · ${g.tabs}`)), h('button', { class: 'al-small' }, 'Change'), h('button', { class: 'al-small al-danger', onclick: () => toast(`${g.name} removed: disconnected now`) }, 'Remove'))),
+      h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Today'), h('ul', { class: 'log' }, h('li', {}, h('time', {}, '12:06'), status('needs-you'), 'Sam denied reviewer’s request to run rm -rf dist/docs'), h('li', {}, h('time', {}, '12:01'), status('waiting'), 'Sam joined with the link you created at 11:58'), h('li', {}, h('time', {}, '09:12'), status('exited'), 'Robin left')))], null, 'users')]]
+}
+const GROUPS = ['Machines', 'Devices', 'Sign in', 'Guests']
+function route() {
+  const id = STATES[location.hash.slice(1)] ? location.hash.slice(1) : 'connect'
+  const nav = document.getElementById('idx'); nav.replaceChildren()
+  for (const g of GROUPS) { nav.append(h('h2', {}, g)); for (const [k, [gg, label]] of Object.entries(STATES)) if (gg === g) nav.append(h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, label)) }
+  document.getElementById('stage').replaceChildren(...STATES[id][2]())
+}
+addEventListener('hashchange', route); route()
+</script>
+</body>
+</html>

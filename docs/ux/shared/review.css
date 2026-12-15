@@ -1,0 +1,79 @@
+/* The review strip on top of every mock-up page. Not part of the app: neutral greys, its own font. */
+:root {
+  --review-h: 40px;
+}
+.review {
+  position: relative;
+  z-index: 100;
+  height: var(--review-h);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px;
+  font: 12.5px/1.2 -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif;
+  color: light-dark(#333, #ccc);
+  background: light-dark(#c9c9cd, #1b1b1d);
+  border-bottom: 1px solid light-dark(#b5b5ba, #2a2a2d);
+}
+.review a {
+  color: inherit;
+}
+.review .rv-home {
+  text-decoration: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: light-dark(#ffffff80, #ffffff12);
+}
+.review .rv-note {
+  flex: 1;
+  min-width: 0;
+  color: light-dark(#555, #999);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review .rv-links {
+  display: flex;
+  gap: 2px;
+}
+.review .rv-links a {
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+.review .rv-links a[aria-current='page'] {
+  background: light-dark(#fff, #333);
+  font-weight: 600;
+}
+.rv-seg {
+  display: flex;
+  border: 0;
+  margin: 0;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: light-dark(#b8b8bd, #2a2a2d);
+}
+.rv-seg label {
+  padding: 3px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.rv-seg input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.rv-seg label:has(input:checked) {
+  background: light-dark(#fff, #444);
+  font-weight: 600;
+}
+.rv-seg label:has(input:focus-visible) {
+  outline: 2px solid light-dark(#0a5bd6, #7fb2ff);
+}
+
+/* Narrow: the strip keeps its switches and drops the notes. */
+@media (max-width: 760px) {
+  .review { overflow-x: auto; scrollbar-width: none; }
+  .review :is(.rv-note, .rv-links) { display: none; }
+}

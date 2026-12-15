@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>harbor-api — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* The main window, in direction C (Rail): open projects as a rail of avatars, the tabs as a vertical list with
+   groups and splits as folders, cards for the work areas. Built only from al.css plus this layout. */
+body { overflow: hidden; }
+.window {
+  --gap: 8px; position: relative; height: calc(100vh - var(--review-h)); display: grid; background: var(--al-bg-bar);
+  grid-template-columns: 58px 268px minmax(0, 1fr) 300px; grid-template-rows: var(--al-bar-h) minmax(0, 1fr) 190px;
+}
+.window[data-left='closed'] { grid-template-columns: 58px 0 minmax(0, 1fr) 300px; }
+.window[data-left='closed'] .side { display: none; }
+.window[data-right='closed'] { grid-template-columns: 58px 268px minmax(0, 1fr) 0; }
+.window[data-right='closed'][data-left='closed'] { grid-template-columns: 58px 0 minmax(0, 1fr) 0; }
+.window[data-right='closed'] .right { display: none; }
+.window[data-bottom='closed'] { grid-template-rows: var(--al-bar-h) minmax(0, 1fr) 0; }
+.window[data-bottom='closed'] .bottom { display: none; }
+.traffic { position: absolute; top: 13px; left: 16px; display: flex; gap: 8px; z-index: 3; }
+.traffic span { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+.traffic span:nth-child(2) { background: #febc2e; } .traffic span:nth-child(3) { background: #28c840; }
+.window[data-client='web'] .traffic { display: none; }
+
+/* Rail */
+.rail { grid-column: 1; grid-row: 1 / 4; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 46px 0 10px; }
+.window[data-client='web'] .rail { padding-top: 10px; }
+.rail .sp { flex: 1; }
+.rail hr { width: 26px; border: 0; border-top: 1px solid var(--al-border-strong); margin: 2px 0; }
+.av { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; font-weight: 700; font-size: 12px;
+  color: var(--av-fg); background: color-mix(in srgb, var(--c) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent); }
+[data-scheme='light'] .av { --av-fg: color-mix(in srgb, var(--c) 55%, #000); }
+[data-scheme='dark'] .av { --av-fg: var(--c); }
+.av:hover { background: color-mix(in srgb, var(--c) 24%, transparent); }
+.av[aria-current='true'] { color: var(--al-bg); background: var(--c); box-shadow: none; }
+[data-scheme='light'] .av[aria-current='true'] { color: #fff; }
+.av[aria-current='true']::before { content: ''; position: absolute; left: -11px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 3px 3px 0; background: var(--al-fg); }
+.av .badge { position: absolute; right: -5px; top: -5px; width: 14px; height: 12px; background: var(--al-status-needs-you); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.av .win2 { position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px; border-radius: 4px; display: grid; place-items: center; background: var(--al-surface-3); color: var(--al-fg-muted); font-size: 9px; font-weight: 700; }
+.rbtn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--al-fg-muted); }
+.rbtn:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+.rbtn .run { position: absolute; right: 4px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--al-status-busy); box-shadow: 0 0 0 2px var(--al-bg-bar); }
+
+/* Left panel */
+.side { grid-column: 2; grid-row: 1 / 4; display: flex; flex-direction: column; min-height: 0; padding: var(--al-bar-h) 0 var(--gap); }
+.window[data-client='web'] .side { padding-top: 6px; }
+.proj-btn { display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 8px; padding: 0 8px; border: 0; background: none; border-radius: var(--al-radius-m); font-weight: 650; font-size: var(--al-text-l); justify-content: flex-start; }
+.proj-btn:hover, .proj-btn[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+.proj-btn .pd { width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
+.proj-btn .path { margin-left: auto; font-weight: 400; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.newtab { display: flex; align-items: center; gap: 8px; height: 32px; margin: 8px 10px 6px; padding: 0 10px; justify-content: flex-start; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 1px 2px var(--al-shadow); }
+.newtab .key { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-weight: 400; }
+.newtab[aria-expanded='true'] { border-color: var(--al-accent); box-shadow: 0 0 0 3px var(--al-accent-soft); }
+.cap { display: flex; align-items: center; gap: 6px; padding: 8px 12px 4px; font-size: var(--al-text-s); font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--al-fg-subtle); }
+.cap .n { font-weight: 500; }
+.cap .sp { flex: 1; }
+.cap .sum { display: flex; gap: 8px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.cap .sum span { display: inline-flex; align-items: center; gap: 4px; }
+.tabs { flex: 1.6; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 0 6px; list-style: none; margin: 0; }
+.tabs ul { list-style: none; padding: 0; margin: 0; }
+.vt { width: 100%; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); white-space: nowrap; font-weight: 400; justify-content: flex-start; }
+.vt:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); color: var(--al-fg); }
+.vt .lbl { overflow: hidden; text-overflow: ellipsis; }
+.vt .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.vt:hover .m, .vt[aria-current='true'] .m { color: var(--al-fg-muted); }
+.vt > svg.al-i { color: var(--al-fg-subtle); }
+.vt.folder { color: var(--al-fg); font-weight: 600; }
+.vt.folder .cnt { color: var(--al-fg-subtle); font-weight: 400; font-size: var(--al-text-s); }
+.vt.folder .tw { transition: rotate .12s; }
+.vt.folder[aria-expanded='false'] .tw { rotate: -90deg; }
+.vt[aria-current='true'] { background: var(--al-surface-2); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border), 0 1px 2px var(--al-shadow); }
+.vt.new { animation: flash 1.2s; }
+@keyframes flash { from { background: var(--al-accent-soft); } }
+.members { margin: 0 0 2px 15px !important; padding-left: 8px !important; border-left: 2px solid var(--g, var(--al-border-strong)); }
+.members .vt { height: 26px; }
+.members.cur { --g: var(--al-accent); }
+.files { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--al-border); margin-top: 4px; }
+.tree { list-style: none; margin: 0; padding: 0 6px; font-size: 12.5px; }
+.tree li { display: flex; align-items: center; gap: 6px; height: 23px; padding-left: calc(var(--d) * 14px + 8px); border-radius: 4px; color: var(--al-fg-muted); }
+.tree li.sel { background: var(--al-surface-2); color: var(--al-fg); }
+.tree li svg.al-i { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.tree .mod { margin-left: auto; margin-right: 8px; color: var(--al-fg-muted); font-weight: 700; font-size: 11px; }
+
+/* Bar */
+.bar { grid-column: 3 / 5; grid-row: 1; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 4px; min-width: 0; }
+.crumb { display: flex; align-items: center; gap: 6px; color: var(--al-fg-muted); white-space: nowrap; overflow: hidden; }
+.crumb b { color: var(--al-fg); }
+.bar .sp { flex: 1; }
+.tb { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); font-weight: 500; }
+.tb:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
+.tb.icon { width: 30px; padding: 0; justify-content: center; }
+.tb[aria-pressed='true'] { color: var(--al-fg); }
+.tb[aria-pressed='false'] { color: var(--al-fg-subtle); }
+.tb .who { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; background: var(--al-surface-3); color: var(--al-fg); position: relative; }
+.tb .who::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--al-status-waiting); box-shadow: 0 0 0 2px var(--al-bg-bar); }
+.tb-sep { width: 1px; height: 16px; background: var(--al-border-strong); margin: 0 4px; }
+.qchip { display: none; }
+.window[data-quick='hidden'] .qchip { display: inline-flex; }
+.tabsbtn { display: none; }
+.window[data-left='closed'] .tabsbtn { display: inline-flex; }
+
+/* Cards */
+.card { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-shadow: 0 1px 2px var(--al-shadow); }
+.centre { grid-column: 3; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; position: relative; }
+.window[data-right='closed'] .centre, .window[data-right='closed'] .bottom { margin-right: var(--gap); }
+.right { grid-column: 4; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; }
+.bottom { grid-column: 3 / 5; grid-row: 3; margin: 0 var(--gap) var(--gap) 0; }
+.ch { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); font-weight: 600; min-width: 0; }
+.ch .meta { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
+.ch .sp { flex: 1; }
+.ch-tabs { display: flex; gap: 2px; margin-left: -6px; min-width: 0; overflow: hidden; }
+.ch-tab { height: 26px; padding: 0 9px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-weight: 500; gap: 6px; }
+.ch-tab[aria-selected='true'] { background: var(--al-surface-3); color: var(--al-fg); }
+.cb { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.strip { flex: none; padding: 8px; border-bottom: 1px solid var(--al-border); background: var(--al-bg); }
+.strip .al-notice { box-shadow: none; }
+.panes { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 1px; background: var(--al-border); }
+.pane { position: relative; min-width: 0; min-height: 0; background: var(--al-term-bg); display: flex; flex-direction: column; }
+.pane .al-term { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 14px 44px; }
+.pane-h { flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); }
+.pane.focus .pane-h { color: var(--al-fg); box-shadow: inset 0 2px 0 var(--al-accent); }
+/* Terminal buttons: shown while the pointer is over the terminal, in the corner each plugin chose. They hide while you
+   type. ⌘. reaches every one of them from the keyboard. The terminal keeps 44px of padding under its last row so
+   the bottom corner covers no text. */
+.pbtns { position: absolute; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; z-index: 2; opacity: 0; translate: 0 4px; transition: opacity .12s, translate .12s; pointer-events: none; max-width: 70%; }
+.pbtns.br { right: 12px; bottom: 10px; }
+.pbtns.tr { right: 12px; top: 34px; }
+.pane:only-child .pbtns.tr, .pane:not(:has(.pane-h)) .pbtns.tr { top: 8px; }
+.pane:hover .pbtns, .pane:focus-within .pbtns.kb { opacity: 1; translate: 0; pointer-events: auto; }
+.pane.typing .pbtns { opacity: 0 !important; pointer-events: none !important; }
+@media (prefers-reduced-motion: reduce) { .pbtns { transition: none; } }
+.pbtn { height: 28px; padding: 0 9px; gap: 6px; border-radius: 8px; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 4px 14px var(--al-shadow); font-size: var(--al-text-s); }
+.pbtn:hover { border-color: var(--al-accent); background: var(--al-surface-2); }
+.pbtn .from { color: var(--al-fg-subtle); }
+
+/* Right panel */
+.room { list-style: none; margin: 0; padding: 10px 12px; display: grid; gap: 12px; overflow: auto; flex: 1; align-content: start; }
+.room li { display: grid; grid-template-columns: 22px 1fr; gap: 2px 8px; }
+.room li .al-am { grid-row: span 2; width: 22px; height: 22px; }
+.room li b { font-size: var(--al-text-s); display: flex; gap: 6px; }
+.room li b span { font-weight: 400; color: var(--al-fg-subtle); }
+.room li p { margin: 0; color: var(--al-fg-muted); }
+.composer { margin: 0 10px 10px; display: flex; gap: 6px; }
+.composer input { flex: 1; }
+iframe.pv { flex: 1; border: 0; width: 100%; background: var(--al-bg); }
+.cal { padding: 10px; display: grid; gap: 8px; overflow: auto; }
+.ev { display: grid; grid-template-columns: 46px 1fr; gap: 8px; padding: 8px 10px; border-radius: var(--al-radius-m); background: var(--al-surface-1); border: 1px solid var(--al-border); }
+.ev time { color: var(--al-fg-muted); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
+.ev small { display: block; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+
+/* Quick terminal: drops over the work area, keeps running when hidden. */
+.quick { position: absolute; z-index: 20; left: calc(58px + 268px); right: var(--gap); top: var(--al-bar-h); height: 46%; display: flex; flex-direction: column; border: 1px solid var(--al-border-strong); border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); background: var(--al-term-bg); box-shadow: 0 18px 50px var(--al-shadow); }
+.window[data-left='closed'] .quick { left: 58px; }
+.quick[hidden] { display: none; }
+.quick .ch { background: var(--al-bg-menu); }
+.quick .al-term { flex: 1; overflow: auto; margin: 0; padding: 10px 14px 0; }
+.quick .line { display: flex; gap: 8px; padding: 2px 14px 12px; font: 12.5px var(--al-font-mono); color: var(--al-term-fg); }
+.quick .line input { flex: 1; border: 0; background: none; padding: 0; height: auto; font: inherit; color: inherit; box-shadow: none; outline: none; }
+@media (prefers-reduced-motion: no-preference) { .quick:not([hidden]) { animation: drop .14s ease-out; } @keyframes drop { from { translate: 0 -12px; opacity: 0; } } }
+
+/* Overlay (the latest reply): roomy, one column with a notes drawer, a toolbar of actions. */
+dialog.ov { width: min(1040px, calc(100vw - 64px)); height: min(760px, calc(100vh - 64px)); max-width: none; max-height: none; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); color: var(--al-fg); box-shadow: 0 24px 70px var(--al-shadow); }
+dialog.ov[open] { display: flex; flex-direction: column; }
+dialog.ov::backdrop { background: rgb(0 0 0 / .45); }
+.ov-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--al-border); }
+.ov-bar h1 { font-size: var(--al-text-l); display: flex; gap: 8px; align-items: center; }
+.ov-bar .meta { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.ov-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0; }
+.ov-body.notes { grid-template-columns: minmax(0, 1fr) 320px; }
+.reply { overflow: auto; padding: 26px 40px 60px; }
+.reply article { max-width: 70ch; margin: 0 auto; line-height: 1.6; font-size: 14px; }
+.reply article p { margin: 0 0 12px; }
+.reply article h2 { font-size: 15px; margin: 20px 0 8px; }
+.reply article code { font: 12.5px var(--al-font-mono); background: var(--al-surface-2); padding: 1px 4px; border-radius: 4px; }
+.reply article pre { font: 12.5px/1.5 var(--al-font-mono); background: var(--al-term-bg); color: var(--al-term-fg); padding: 12px; border-radius: var(--al-radius-m); overflow: auto; }
+.reply article ol { padding-left: 20px; }
+.reply mark { background: color-mix(in srgb, var(--al-status-needs-you) 30%, transparent); color: inherit; border-radius: 2px; }
+.addnote { position: fixed; z-index: 30; }
+.drawer { overflow: auto; border-left: 1px solid var(--al-border); background: var(--al-bg-bar); display: flex; flex-direction: column; }
+.ov-body:not(.notes) .drawer { display: none; }
+.drawer h2 { font-size: var(--al-text-s); text-transform: uppercase; letter-spacing: .05em; color: var(--al-fg-subtle); padding: 12px 14px 4px; }
+.note { margin: 6px 10px; padding: 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); display: grid; gap: 6px; }
+.note blockquote { margin: 0; padding-left: 8px; border-left: 3px solid var(--al-status-needs-you); color: var(--al-fg-muted); font-size: var(--al-text-s); max-height: 4.5em; overflow: hidden; }
+.note textarea { min-height: 52px; resize: vertical; }
+.note .x { justify-self: end; }
+.ov-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--al-border); }
+.ov-foot .sp { flex: 1; }
+.ov-foot .out { display: flex; align-items: center; gap: 8px; color: var(--al-fg-muted); }
+
+/* Search all tabs */
+#proj-menu { min-width: 300px; max-height: min(620px, 80vh); overflow: auto; }
+#proj-menu .al-mi.sub { padding-left: 30px; min-height: 26px; height: 26px; }
+.finder { padding: 0; }
+.finder input { margin: 12px; width: calc(100% - 24px); }
+.finder ul { list-style: none; margin: 0; padding: 0 6px 8px; max-height: 50vh; overflow: auto; }
+.finder li button { width: 100%; justify-content: flex-start; gap: 8px; border: 0; background: none; height: 30px; font-weight: 400; color: var(--al-fg-muted); }
+.finder li button[aria-selected='true'] { background: var(--al-accent-soft); color: var(--al-fg); }
+.finder .pd { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+.finder .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+
+/* Guest */
+.guestbar { display: none; }
+.window[data-guest] .guestbar { display: flex; }
+.window[data-guest] :is(.rail, .newtab, .files, .right, .bottom, .pbtns, .host-only) { display: none !important; }
+.window[data-guest] { grid-template-columns: 0 240px minmax(0, 1fr) 0; grid-template-rows: var(--al-bar-h) minmax(0, 1fr) 0; }
+.window[data-guest] .side { padding-top: var(--al-bar-h); }
+.window[data-guest] .centre { margin-right: var(--gap); }
+
+/* Narrow: a phone or a small browser window. One column; the tabs are a drawer. */
+.drawerbtn { display: none; }
+@media (max-width: 760px) {
+  .window, .window[data-guest] { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: var(--al-bar-h) minmax(0, 1fr) !important; }
+  .rail, .right, .bottom, .traffic { display: none !important; }
+  .bar { grid-column: 1; padding-left: 8px; }
+  .centre { grid-column: 1; margin: 0 6px 6px !important; }
+  .side { position: absolute; z-index: 25; grid-area: 2 / 1 / 3 / 2; inset: 0 auto 0 0; width: min(300px, 86vw); background: var(--al-bg-bar); border-right: 1px solid var(--al-border); box-shadow: 10px 0 40px var(--al-shadow); padding-top: 8px !important; display: none; }
+  .window.drawer-open .side { display: flex; }
+  .drawerbtn { display: inline-flex; }
+  .wide-only, .tabsbtn { display: none !important; }
+  .pane .al-term { font-size: 11px; padding-inline: 10px; }
+  .panes { grid-auto-flow: row; grid-auto-rows: 1fr; }
+  .crumb { font-size: 0; } .crumb b { font-size: var(--al-text-m); } .crumb > :not(b) { display: none; }
+}
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="window" id="win" data-left="open" data-right="open" data-bottom="open">
+  <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+  <nav class="rail" aria-label="Open projects" id="rail"></nav>
+  <aside class="side" aria-label="Tabs">
+    <button class="proj-btn" id="projBtn" aria-haspopup="menu"></button>
+    <button class="newtab" id="plusBtn" aria-haspopup="menu"></button>
+    <div class="cap"><span>Tabs</span><span class="n" id="tabCount"></span><span class="sp"></span><span class="sum" id="tabSum"></span></div>
+    <ul class="tabs" id="tabList"></ul>
+    <div class="files host-only"><div class="cap"><span>Files</span><span class="sp"></span><span class="n" style="text-transform:none;letter-spacing:0">plugin</span></div><ul class="tree" id="tree"></ul></div>
+  </aside>
+  <header class="bar" id="bar">
+    <button class="tb icon drawerbtn" id="drawerBtn" aria-label="Tabs"></button>
+    <div class="crumb" id="crumb"></div>
+    <span class="guestbar al-chip" data-tone="accent" style="margin-left:8px">Guest · read only</span>
+    <span class="sp"></span>
+    <button class="tb qchip" id="qchip" title="Show the quick terminal (Ctrl+`)"></button>
+    <button class="tb tabsbtn" id="tabsBtn"></button>
+    <button class="tb wide-only" id="findBtn" title="Search all tabs (⇧⌘A)"></button>
+    <button class="tb host-only wide-only" id="shareBtn" title="Guests in harbor-api"></button>
+    <span class="tb-sep wide-only host-only"></span>
+    <button class="tb icon wide-only" id="leftBtn" aria-pressed="true" title="Tab list (⌘B)" aria-label="Tab list"></button>
+    <button class="tb icon wide-only host-only" id="bottomBtn" aria-pressed="true" title="Bottom panel (⌘J)" aria-label="Bottom panel"></button>
+    <button class="tb icon wide-only host-only" id="rightBtn" aria-pressed="true" title="Right panel (⌥⌘B)" aria-label="Right panel"></button>
+  </header>
+  <main class="card centre" id="centre"></main>
+  <aside class="card right" id="right" aria-label="Right panel"></aside>
+  <section class="card bottom" id="bottom" aria-label="Bottom panel"></section>
+  <section class="quick" id="quick" hidden aria-label="Quick terminal"></section>
+</div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, notice, toast, reviewStrip, params, M, STATUS_WORDS } = UI
+const win = document.getElementById('win')
+const GUEST = params.has('guest')
+if (GUEST) win.dataset.guest = '1'
+if (params.get('client') === 'web' || GUEST) win.dataset.client = 'web'
+if (params.get('left') === 'closed') win.dataset.left = 'closed'
+
+const flows = h('span', { class: 'rv-links' }, [['Desktop', 'main.html'], ['Web client', 'main.html?client=web'], ['Tabs hidden', 'main.html?left=closed'], ['Guest (try it narrow)', 'main.html?guest=sam'], ['Settings', 'settings.html'], ['Other screens', 'access.html']].map(([l, u]) => h('a', { href: u }, l)))
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Main window', note: 'Try: + New tab, the project name, Ctrl+` , hover a terminal, ⌘. , ⌘B, ⌘J, ⇧⌘A.', extra: flows }))
+
+// ── State ──
+const ST = { proj: 'harbor', sel: 's1', pane: 0, groupSel: {}, collapsed: {}, quick: 'off', right: params.get('installed') === 'calendar' ? 'calendar' : 'room', newN: 0, calendar: params.get('installed') === 'calendar' || sessionStorage.getItem('al-cal') === '1' }
+if (params.get('installed') === 'calendar') sessionStorage.setItem('al-cal', '1')
+const TABS = { harbor: structuredClone(M.tabs), ...structuredClone(M.otherTabs) }
+const SHARED = ['s1', 't12', 't3']
+const proj = () => M.projects.find((p) => p.id === ST.proj)
+const flat = (list) => list.flatMap((t) => (t.members ? t.members : [t]))
+const tabsOf = (pid) => (GUEST ? TABS.harbor.filter((t) => SHARED.includes(t.id) || t.members?.some((m) => SHARED.includes(m.id))).map((t) => (t.group === 'tabs' ? { ...t, members: t.members.filter((m) => SHARED.includes(m.id)) } : t)) : TABS[pid])
+const owner = (id) => TABS[ST.proj].find((t) => t.id === id || t.members?.some((m) => m.id === id))
+const byId = (id) => flat(TABS[ST.proj]).find((t) => t.id === id) || TABS[ST.proj].find((t) => t.id === id)
+const otherWindow = { tide: 2 } // tidepool is open in a second window
+
+// ── Rail ──
+function drawRail() {
+  const rail = document.getElementById('rail'); rail.replaceChildren()
+  for (const p of M.projects) {
+    const needs = flat(TABS[p.id]).some((t) => t.status === 'needs-you')
+    const b = h('button', { class: 'av', style: { '--c': `var(--al-project-${p.color})` }, 'aria-current': String(p.id === ST.proj), title: `${p.name}${needs ? ' · needs you' : ''}${otherWindow[p.id] ? ' · open in window 2' : ''}`, 'aria-label': p.name, onclick: () => switchProject(p.id) }, p.name.slice(0, 2).toUpperCase(), needs ? h('span', { class: 'badge', 'aria-hidden': 'true' }) : null, otherWindow[p.id] ? h('span', { class: 'win2', 'aria-hidden': 'true' }, '2') : null)
+    rail.append(b)
+  }
+  rail.append(h('button', { class: 'rbtn', title: 'Open a project…', 'aria-label': 'Open a project', onclick: () => openFolder.showModal() }, icon('plus')), h('span', { class: 'sp' }),
+    h('button', { class: 'rbtn', id: 'quickRail', title: ST.quick === 'off' ? 'Quick terminal (Ctrl+`)' : 'Quick terminal: running (Ctrl+`)', 'aria-label': 'Quick terminal', onclick: toggleQuick }, icon('term'), ST.quick !== 'off' ? h('span', { class: 'run', 'aria-hidden': 'true' }) : null),
+    h('a', { class: 'rbtn', href: 'access.html#connect', title: 'This Mac · connected', 'aria-label': 'Machine: This Mac' }, icon('server')),
+    h('a', { class: 'rbtn', href: `settings.html?project=${ST.proj}`, title: 'Settings (⌘,)', 'aria-label': 'Settings' }, icon('gear')))
+}
+
+// ── Tab list ──
+function vt(t, extra = {}) {
+  const cur = ST.sel === t.id || (owner(t.id)?.group === 'split' && ST.sel === owner(t.id).id && owner(t.id).members[ST.pane]?.id === t.id) || (owner(t.id)?.group === 'tabs' && ST.sel === owner(t.id).id && (ST.groupSel[owner(t.id).id] ?? owner(t.id).active) === owner(t.id).members.indexOf(t))
+  return h('li', {}, h('button', { class: `vt${t.fresh ? ' new' : ''}`, 'aria-current': cur ? 'true' : null, 'data-id': t.id, onclick: () => select(t.id), ...extra }, status(t.status), agentMark(t.kind), h('span', { class: 'lbl' }, t.title), t.model ? h('span', { class: 'm' }, t.model) : null))
+}
+function drawTabs() {
+  const list = tabsOf(ST.proj); const ul = document.getElementById('tabList'); ul.replaceChildren()
+  for (const t of list) {
+    if (!t.members) { ul.append(vt(t)); continue }
+    const open = !ST.collapsed[t.id]
+    const isCur = ST.sel === t.id
+    ul.append(h('li', {}, h('button', { class: 'vt folder', 'aria-expanded': String(open), onclick: () => { ST.collapsed[t.id] = open; drawTabs() } }, h('span', { class: 'tw' }, icon('chev')), icon(t.group === 'split' ? 'split' : 'group'), h('span', { class: 'lbl' }, t.title), h('span', { class: 'cnt' }, t.group === 'split' ? 'split' : `${t.members.length} tab${t.members.length > 1 ? 's' : ''}`), !open && t.members.some((m) => m.status === 'needs-you') ? h('span', { class: 'm' }, status('needs-you')) : null),
+      open ? h('ul', { class: `members${isCur ? ' cur' : ''}`, style: t.color ? { '--g': `var(--al-project-${t.color})` } : null }, t.members.map((m) => vt(m))) : null))
+  }
+  const all = flat(list)
+  document.getElementById('tabCount').textContent = all.length
+  const n = (s) => all.filter((t) => t.status === s).length
+  document.getElementById('tabSum').replaceChildren(...[['needs-you', 'need you'], ['busy', 'working']].filter(([s]) => n(s)).map(([s, w]) => h('span', { title: `${n(s)} ${w}` }, status(s), n(s))))
+  document.getElementById('tabsBtn').replaceChildren(icon('list'), `${all.length} tabs`, icon('chev'))
+}
+
+// ── Terminal text ──
+const pre = (lines) => { const p = h('pre', { class: 'al-term', tabindex: '0' }); for (const [c, x] of lines) p.append(c ? h('span', { class: c }, x) : x, '\n'); return p }
+function linesFor(t) {
+  const A = M.agents[t.kind]
+  if (t.status === 'starting') return [['dim', `Starting ${A.label} (${t.model})…`], ['dim', 'Reading the project’s settings']]
+  if (t.status === 'needs-you') return [['dim', `╭─ ${A.label} ─ ${t.title} ─────────────────────────────╮`], ['', ''], ['user', '> rebuild the docs bundle and check the links'], ['', ''], ['ok', '● Read docs/build.ts (61 lines)'], ['', ''], ['', '● Bash(rm -rf dist/docs && pnpm docs:build)'], ['dim', '  ╭──────────────────────────────────────────────────╮'], ['', '  │ Do you want to run this command?                 │'], ['prompt', '  │ ❯ 1. Yes                                         │'], ['', '  │   2. Yes, and don’t ask again for rm in dist/    │'], ['', '  │   3. No, and tell Claude what to do differently  │'], ['dim', '  ╰──────────────────────────────────────────────────╯']]
+  if (t.status === 'exited') return t.kind === 'shell' ? [...M.term.shell.slice(0, 8), ['', ''], ['dim', '[exited with code 0 at 11:58]']] : [['dim', `${A.label} · ${t.title}`], ['', ''], ['', '  Generated 214 types from openapi.yaml.'], ['err', '  Error: spec/components/Delivery.yaml: $ref not found'], ['', ''], ['dim', '[exited with code 1 at 11:42]']]
+  if (t.kind === 'shell' || t.kind === 'command') return t.title === 'pnpm dev' ? [['prompt', '❯ pnpm dev'], ['', ''], ['ok', '  ➜  Local:   http://localhost:5173/'], ['dim', '  ➜  press h + enter to show help'], ['', ''], ['', '12:04:09 [vite] hmr update /src/routes/hooks.tsx']] : M.term.shell
+  if (t.status === 'busy') return M.term.claude.map(([c, x]) => [c, x.replace('webhook retries', t.title)])
+  return [['dim', `╭─ ${A.label} ─ ${t.title} ─────────────────────────────╮`], ['dim', `│  ~/code/${proj().name} · ${t.model}`], ['dim', '╰──────────────────────────────────────────────────────╯'], ['', ''], ['', '  Done. The flaky test was a shared fixture; it now gets a fresh'], ['', '  temp dir per test. 40 runs in a row pass.'], ['', ''], ['prompt', '> '], ['dim', '  ? for shortcuts']]
+}
+
+// ── Terminal buttons from plugins on in this project, each in the corner its plugin chose ──
+function termButtons(t) {
+  const agent = !['shell', 'command'].includes(t.kind)
+  const B = []
+  if (agent) B.push({ id: 'reply', corner: 'br', ic: 'note', label: 'Latest reply', from: 'Reply notes', run: () => openReply(t) })
+  B.push({ id: 'room', corner: 'br', ic: 'bubble', label: 'Send to room', from: 'Team', run: () => toast(`Sent the last output of “${t.title}” to the room`) })
+  if (agent) B.push({ id: 'speak', corner: 'tr', ic: 'mic', label: 'Read aloud', from: 'Speak', run: () => toast('Reading the latest reply aloud', [{ label: 'Stop' }]) })
+  if (agent) B.push({ id: 'pick', corner: 'br', ic: 'bolt', label: 'Quick pick', from: 'Quick picks', run: () => toast('Quick picks answered: “yes, 0.92”') })
+  return B
+}
+function paneEl(t, focus, showHead) {
+  const btns = termButtons(t)
+  const corner = (c) => { const bs = btns.filter((b) => b.corner === c); return bs.length ? h('div', { class: `pbtns ${c}`, role: 'toolbar', 'aria-label': `Terminal actions for ${t.title}` }, bs.map((b) => h('button', { class: 'pbtn', title: `${b.label} · from ${b.from}`, onclick: b.run }, icon(b.ic), b.label))) : null }
+  const p = h('div', { class: `pane${focus ? ' focus' : ''}`, 'data-id': t.id, onclick: () => { if (ST.pane !== paneIndex(t.id)) { ST.pane = paneIndex(t.id); drawTabs(); for (const x of document.querySelectorAll('.pane')) x.classList.toggle('focus', x.dataset.id === t.id) } } },
+    showHead ? h('div', { class: 'pane-h' }, status(t.status), agentMark(t.kind), t.title, t.model ? h('span', { class: 'meta', style: { marginLeft: 'auto' } }, t.model) : null) : null,
+    pre(linesFor(t)), corner('br'), corner('tr'))
+  p.addEventListener('keydown', (e) => { if (e.key.length === 1 && !e.metaKey) { p.classList.add('typing'); clearTimeout(p._t); p._t = setTimeout(() => p.classList.remove('typing'), 1500) } })
+  p.addEventListener('pointermove', () => p.classList.remove('typing'))
+  p._buttons = btns
+  return p
+}
+const paneIndex = (id) => { const o = owner(id); return o?.group === 'split' ? o.members.findIndex((m) => m.id === id) : 0 }
+
+// ── What is off, held or stuck: the reason and the way out, above the terminal (never over its text) ──
+function stateNotice(t) {
+  if (t.status === 'needs-you') return GUEST
+    ? notice({ tone: 'warn', title: `${t.title} is asking to run a command`, text: 'Only the host can allow it. You can deny it; the agent is told no and carries on.', actions: [{ label: 'Deny', primary: true, onclick: () => { t.status = 'busy'; toast('Denied. The host sees that you did.'); render() } }] })
+    : notice({ tone: 'warn', title: `${t.title} needs you: it asks to run a command`, text: 'Answer in the terminal. 1 room message from “second look” is held for it until you do, so it is not typed into the question.', actions: [{ label: 'Go to the question', primary: true, onclick: () => document.querySelector('.pane .al-term')?.focus() }, { label: 'Show the held message', ghost: true, onclick: () => toast('Held: “Agree. Also the jitter is missing…” · delivers when reviewer is idle', [{ label: 'Drop it' }]) }] })
+  if (t.status === 'unknown') return notice({ tone: 'off', title: 'Status unknown: the LM Studio adapter is not running', text: 'agentloft cannot tell whether this agent is working or waiting, so its tab shows a ring. The terminal itself still works.', actions: [{ label: 'Start the adapter', primary: true, onclick: () => { t.status = 'waiting'; toast('LM Studio adapter started'); render() } }, { label: 'Agents settings', ghost: true, onclick: () => (location.href = 'settings.html#agents') }] })
+  if (t.status === 'exited' && t.kind === 'shell') return notice({ tone: 'off', title: `${t.title} exited (code 0)`, text: 'The command finished. The tab stays so you can read the output.', actions: [{ label: 'Run again', primary: true, onclick: () => { t.status = 'busy'; render() } }, { label: 'Close tab', ghost: true, onclick: () => closeTab(t.id) }] })
+  if (t.status === 'exited') return notice({ tone: 'error', title: `${M.agents[t.kind].label} exited with code 1 at 11:42`, text: 'The session is saved. Resume it to continue the conversation where it stopped.', actions: [{ label: 'Resume session', primary: true, onclick: () => { t.status = 'starting'; render(); setTimeout(() => { t.status = 'waiting'; render() }, 1200) } }, { label: 'Start fresh', ghost: true }, { label: 'Close tab', ghost: true, onclick: () => closeTab(t.id) }] })
+  return null
+}
+
+// ── Centre ──
+function drawCentre() {
+  const c = document.getElementById('centre'); c.replaceChildren()
+  const o = TABS[ST.proj].find((t) => t.id === ST.sel) || byId(ST.sel)
+  if (!o) { c.append(h('div', { class: 'al-empty', style: { margin: 'auto' } }, h('b', {}, 'No tabs in this project'), h('span', {}, 'Start an agent or a shell.'), h('button', { class: 'al-primary', onclick: () => document.getElementById('plusBtn').click() }, 'New tab'))); return }
+  let head, panes, cur
+  if (o.group === 'split') {
+    cur = o.members[ST.pane] || o.members[0]
+    head = h('div', { class: 'ch' }, icon('split'), o.title, h('span', { class: 'meta' }, `split · ${o.members.length} terminals`), h('span', { class: 'sp' }), ...headActions(cur))
+    panes = o.members.map((m, i) => paneEl(m, i === ST.pane, true))
+  } else if (o.group === 'tabs') {
+    const i = ST.groupSel[o.id] ?? o.active; cur = o.members[i]
+    head = h('div', { class: 'ch' }, h('div', { class: 'ch-tabs', role: 'tablist', 'aria-label': o.title }, o.members.map((m, j) => h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': String(j === i), onclick: () => { ST.groupSel[o.id] = j; render() } }, status(m.status), m.title))), h('span', { class: 'meta' }, `in ${o.title}`), h('span', { class: 'sp' }), ...headActions(cur))
+    panes = [paneEl(cur, true, false)]
+  } else {
+    cur = o
+    head = h('div', { class: 'ch' }, status(o.status), agentMark(o.kind), o.title, h('span', { class: 'meta' }, [o.model, STATUS_WORDS[o.status]].filter(Boolean).join(' · ')), h('span', { class: 'sp' }), ...headActions(o))
+    panes = [paneEl(o, true, false)]
+  }
+  const n = stateNotice(cur)
+  c.append(head, h('div', { class: 'cb' }, n ? h('div', { class: 'strip' }, n) : null, h('div', { class: 'panes' }, panes)))
+  document.getElementById('crumb').replaceChildren(...[h('span', { class: 'pd', style: { width: '8px', height: '8px', borderRadius: '2px', background: `var(--al-project-${proj().color})` } }), proj().name, icon('chevr'), ...(o.group ? [o.title, icon('chevr')] : []), h('b', {}, cur.title)])
+  document.title = `${cur.title} — ${proj().name}`
+}
+function headActions(t) {
+  if (GUEST) return []
+  const more = h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Tab actions', 'aria-haspopup': 'menu' }, icon('dots'))
+  const m = makeMenu(`tm-${t.id}`, 'Tab actions', [mi({ onclick: openActions }, icon('bolt'), h('span', { class: 'al-lbl' }, 'Terminal actions…'), h('span', { class: 'al-key' }, '⌘.')), mi({}, icon('split'), h('span', { class: 'al-lbl' }, 'Split right'), h('span', { class: 'al-key' }, '⌘D')), mi({}, icon('group'), h('span', { class: 'al-lbl' }, 'Move to group…')), mi({}, icon('pen'), h('span', { class: 'al-lbl' }, 'Rename…')), h('hr'), mi({ class: 'al-mi al-danger', onclick: () => closeTab(t.id) }, icon('close'), h('span', { class: 'al-lbl' }, 'Close tab'), h('span', { class: 'al-key' }, '⌘W'))], 'end')
+  document.getElementById(m.id)?.remove(); document.body.append(m); wireMenu(more, m)
+  return [h('button', { class: 'al-ghost al-small', title: 'Split right (⌘D)' }, icon('split')), more]
+}
+
+// ── Right panel: plugin views ──
+function drawRight() {
+  const r = document.getElementById('right'); r.replaceChildren()
+  const on = (id) => (M.plugins.find((p) => p.id === id)?.on || []).includes(ST.proj)
+  const views = [['room', 'Room', 'bubble', true], ['mail', 'Mail', 'mail', on('mail')], ['calendar', 'Calendar', 'calendar', ST.calendar && ST.proj === 'harbor']].filter((v) => v[3])
+  if (!views.find((v) => v[0] === ST.right)) ST.right = views[0][0]
+  r.append(h('div', { class: 'ch' }, h('div', { class: 'ch-tabs', role: 'tablist', 'aria-label': 'Right panel views' }, views.map(([id, l, ic]) => h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': String(ST.right === id), onclick: () => { ST.right = id; drawRight() } }, icon(ic), l))), h('span', { class: 'sp' }), h('a', { class: 'al-btn al-ghost al-icon al-small', href: 'settings.html#plugins/discover', title: 'Add a view (plugins)', 'aria-label': 'Add a view' }, icon('plus'))))
+  const body = h('div', { class: 'cb' })
+  if (ST.right === 'room') {
+    body.append(h('ul', { class: 'room' }, M.room.map((m) => h('li', {}, m.kind === 'person' ? h('span', { class: 'al-am' }, 'Y') : agentMark(m.kind), h('b', {}, m.who, h('span', {}, m.time)), h('p', {}, m.text)))),
+      h('div', { class: 'al-subtle', style: { padding: '0 12px 6px', fontSize: 'var(--al-text-s)', display: 'flex', gap: '6px', alignItems: 'center' } }, status('needs-you'), '1 message held for reviewer until it is free'),
+      h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); toast('Delivered to 3 agents in the room') } }, h('input', { placeholder: 'Message the room', 'aria-label': 'Message the room' }), h('button', { class: 'al-icon', 'aria-label': 'Send' }, icon('send'))))
+  } else if (ST.right === 'mail') {
+    const f = h('iframe', { class: 'pv', src: '../system/sample-plugin.html', title: 'Mail', 'data-plugin-view': '' }); f.addEventListener('load', () => ALTheme.post(f)); body.append(f)
+  } else {
+    body.append(h('div', { class: 'cal' }, params.get('installed') === 'calendar' ? notice({ tone: 'ok', title: 'Calendar is on in harbor-api', text: 'It shows today’s events from work@example.org. Its settings are in Settings › Calendar.', actions: [{ label: 'Got it', primary: true, onclick: (e) => e.target.closest('.al-notice').remove() }] }) : null,
+      [['09:30', 'Stand-up', 'Video call · 15 min'], ['11:00', 'Webhook incident review', 'Room 2 · 45 min'], ['14:00', 'Pairing: rate limiter', 'Video call · 1 h'], ['16:30', 'Release check', '30 min']].map(([t, a, b]) => h('div', { class: 'ev' }, h('time', {}, t), h('div', {}, a, h('small', {}, b))))))
+  }
+  r.append(body)
+}
+function drawBottom() {
+  const b = document.getElementById('bottom')
+  b.replaceChildren(h('div', { class: 'ch' }, h('div', { class: 'ch-tabs', role: 'tablist', 'aria-label': 'Bottom panel' }, h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': 'true' }, icon('term'), 'docker logs'), h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': 'false' }, 'zsh')), h('span', { class: 'sp' }), h('span', { class: 'meta' }, '⌘J hides it'), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Hide the bottom panel', onclick: () => panel('bottom') }, icon('close'))), h('div', { class: 'cb' }, pre(M.term.bottom)))
+}
+function drawTree() { document.getElementById('tree').replaceChildren(...M.files.map((f) => h('li', { class: f.sel ? 'sel' : '', style: { '--d': f.d } }, icon(f.dir ? 'folder' : 'file'), f.name, f.mod ? h('span', { class: 'mod' }, f.mod) : null))) }
+
+// ── Selecting, switching ──
+function select(id) {
+  const o = owner(id)
+  if (o?.group === 'split') { ST.sel = o.id; ST.pane = o.members.findIndex((m) => m.id === id) }
+  else if (o?.group === 'tabs') { ST.sel = o.id; ST.groupSel[o.id] = o.members.findIndex((m) => m.id === id) }
+  else { ST.sel = id; ST.pane = 0 }
+  win.classList.remove('drawer-open')
+  render()
+}
+function switchProject(pid) {
+  if (otherWindow[pid]) { toast(`tidepool is open in window 2: brought it to the front`); return }
+  ST.proj = pid; ST.sel = tabsOf(pid)[0].id; ST.pane = 0; render(); drawRail(); drawProjBtn()
+}
+function closeTab(id) {
+  const list = TABS[ST.proj]; const o = owner(id)
+  if (o && o.members) o.members.splice(o.members.findIndex((m) => m.id === id), 1); else list.splice(list.findIndex((t) => t.id === id), 1)
+  ST.sel = list[0].id; ST.pane = 0; render(); toast('Tab closed', [{ label: 'Undo' }])
+}
+function render() { drawTabs(); drawCentre(); drawRight() }
+
+// ── Project dropdown ──
+const projMenu = makeMenu('proj-menu', 'Projects', [])
+document.body.append(projMenu)
+function drawProjBtn() {
+  const p = proj(); const b = document.getElementById('projBtn')
+  b.replaceChildren(h('span', { class: 'pd', style: { '--c': `var(--al-project-${p.color})` } }), p.name, icon('chev'), h('span', { class: 'path' }, p.path))
+  projMenu.replaceChildren(h('div', { class: 'al-menu-cap' }, 'Projects'),
+    ...M.projects.flatMap((x) => { const all = flat(TABS[x.id]); const nu = all.filter((t) => t.status === 'needs-you').length
+      const row = mi({ role: 'menuitemradio', 'aria-checked': String(x.id === ST.proj), onclick: () => switchProject(x.id) }, h('span', { class: 'pd', style: { width: '10px', height: '10px', borderRadius: '3px', background: `var(--al-project-${x.color})` } }), h('span', { class: 'al-lbl' }, x.name), h('span', { class: 'al-hint' }, otherWindow[x.id] ? 'in window 2 ↗' : `${all.length} tabs${nu ? ` · ${nu} need you` : ''}`))
+      if (x.id === ST.proj) return [row]
+      // The other projects' tabs, so any tab is one click away (the needing ones first).
+      const shown = [...all].sort((a, b) => (b.status === 'needs-you') - (a.status === 'needs-you')).slice(0, 4)
+      return [row, ...shown.map((t) => mi({ class: 'al-mi sub', onclick: () => { switchProject(x.id); if (!otherWindow[x.id]) select(t.id) } }, status(t.status), h('span', { class: 'al-lbl' }, t.title), h('span', { class: 'al-hint' }, t.model || M.agents[t.kind].short))), all.length > 4 ? mi({ class: 'al-mi sub', onclick: () => switchProject(x.id) }, h('span', { class: 'al-lbl al-subtle' }, `${all.length - 4} more…`)) : null].filter(Boolean) }),
+    h('hr'), mi({ onclick: () => openFolder.showModal() }, icon('folder'), h('span', { class: 'al-lbl' }, 'Open a folder…'), h('span', { class: 'al-key' }, '⌘O')), mi({ onclick: () => toast(`${p.name} opened in a new window`) }, icon('window'), h('span', { class: 'al-lbl' }, 'Open in a new window')),
+    h('hr'), mi({ onclick: () => (location.href = 'settings.html#plugins') }, icon('puzzle'), h('span', { class: 'al-lbl' }, `Plugins on in ${p.name}…`)), mi({ onclick: () => (location.href = 'access.html#invite') }, icon('users'), h('span', { class: 'al-lbl' }, `Share ${p.name}…`)), mi({ onclick: () => (location.href = 'settings.html#appearance') }, icon('palette'), h('span', { class: 'al-lbl' }, 'Colour…')),
+    h('hr'), mi({ class: 'al-mi al-danger', onclick: () => toast(`${p.name} closed: its 20 sessions keep running`, [{ label: 'Reopen' }]) }, icon('close'), h('span', { class: 'al-lbl' }, 'Close project'), h('span', { class: 'al-hint' }, 'sessions keep running')))
+}
+wireMenu(document.getElementById('projBtn'), projMenu)
+
+// ── + menu: adds a tab and focuses it ──
+const plusMenu = makeMenu('plus-menu', 'New tab', M.plusMenu.map((e) => {
+  if (e.section) return h('div', { class: 'al-menu-cap' }, e.section)
+  if (e.sep) return h('hr')
+  if (e.edit) return mi({ onclick: () => (location.href = 'settings.html#newtab') }, icon('pen'), h('span', { class: 'al-lbl' }, e.label))
+  if (e.more) return mi({ onclick: () => agentDlg.showModal() }, icon('dots'), h('span', { class: 'al-lbl' }, e.label), h('span', { class: 'al-key' }, e.key))
+  return mi({ onclick: () => addTab(e.kind, e.kind === 'command' ? e.label : `new ${M.agents[e.kind].short.toLowerCase()}`, e.hint) }, agentMark(e.kind), h('span', { class: 'al-lbl' }, e.label), h('span', { class: 'al-hint' }, e.hint), e.key ? h('span', { class: 'al-key' }, e.key) : null)
+}))
+document.body.append(plusMenu)
+document.getElementById('plusBtn').append(icon('plus'), 'New tab', h('span', { class: 'key' }, '⌘T'))
+wireMenu(document.getElementById('plusBtn'), plusMenu)
+function addTab(kind, title, model, where = 'Tab') {
+  if (where === 'Quick terminal') { showQuick(); return }
+  const id = `n${++ST.newN}`
+  const t = { id, kind, title: ST.newN > 1 ? `${title} ${ST.newN}` : title, status: 'starting', model: ['shell', 'command'].includes(kind) ? null : model, fresh: true }
+  TABS[ST.proj].push(t); select(id)
+  setTimeout(() => { t.status = kind === 'command' ? 'busy' : 'waiting'; t.fresh = false; render() }, 1400)
+  requestAnimationFrame(() => { document.querySelector(`.vt[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }); document.querySelector('.pane .al-term')?.focus() })
+}
+
+// ── Agent and model… ──
+const ready = M.adapters
+const agentSel = h('select', { id: 'ag', onchange: () => fillModels() }, ready.map((a) => h('option', { value: a.id, disabled: a.state !== 'ready' }, a.state === 'ready' ? a.name : `${a.name} (${a.state === 'down' ? 'not running' : 'needs a key'})`)))
+const modelSel = h('select', { id: 'md' })
+const fillModels = () => { const a = ready.find((x) => x.id === agentSel.value); modelSel.replaceChildren(...a.models.map((m) => h('option', { selected: m === a.def }, m))) }
+fillModels()
+const agentDlg = dialog({ id: 'agent-dlg', title: 'New tab: agent and model', wide: 460, body: [
+  h('div', { class: 'al-field' }, h('label', { for: 'ag' }, 'Agent'), agentSel, h('span', { class: 'al-help' }, 'OpenRouter needs a key and LM Studio is not running: ', h('a', { href: 'settings.html#agents' }, 'Agents settings'), '.')),
+  h('div', { class: 'al-field' }, h('label', { for: 'md' }, 'Model'), modelSel),
+  h('div', { class: 'al-field' }, h('label', { for: 'nm' }, 'Tab name'), h('input', { id: 'nm', placeholder: 'Named after the first message if empty' })),
+  h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Open as'), h('fieldset', { class: 'al-seg', style: { justifySelf: 'start' } }, h('legend', { class: 'al-sr' }, 'Open as'), ['Tab', 'Split right', 'Quick terminal'].map((k, i) => h('label', {}, h('input', { type: 'radio', name: 'oa', value: k, checked: i === 0 }), k)))),
+  h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, h('input', { type: 'checkbox' }), 'Add to the New tab menu')],
+  foot: [h('button', { onclick: () => agentDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { const a = ready.find((x) => x.id === agentSel.value); agentDlg.close(); addTab(a.id === 'claude' || a.id === 'codex' ? a.id : 'local', document.getElementById('nm').value || `new ${a.name.toLowerCase()}`, modelSel.value, agentDlg.querySelector('input[name=oa]:checked').value) } }, 'Start')] })
+
+const openFolder = dialog({ id: 'open-dlg', title: 'Open a project', wide: 460, body: [h('div', { class: 'al-field' }, h('label', { for: 'of' }, 'Folder on This Mac'), h('input', { id: 'of', value: '~/code/', autofocus: true }), h('span', { class: 'al-help' }, 'Or drop a folder on the window. Recent: ~/code/old-site, ~/notes/talks'))], foot: [h('button', { onclick: () => openFolder.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => openFolder.close() }, 'Open')] })
+
+// ── Terminal actions from the keyboard: ⌘. lists every button on the focused terminal ──
+const actMenu = makeMenu('act-menu', 'Terminal actions', [], 'up')
+document.body.append(actMenu)
+function openActions() {
+  const p = document.querySelector('.pane.focus') || document.querySelector('.pane'); if (!p) return
+  actMenu.replaceChildren(h('div', { class: 'al-menu-cap' }, 'Terminal actions'), ...p._buttons.map((b) => mi({ onclick: b.run }, icon(b.ic), h('span', { class: 'al-lbl' }, b.label), h('span', { class: 'al-hint' }, b.from))))
+  const r = p.getBoundingClientRect()
+  actMenu.showPopover()
+  const m = actMenu.getBoundingClientRect()
+  Object.assign(actMenu.style, { position: 'fixed', inset: 'auto', margin: 0, left: `${r.right - m.width - 12}px`, top: `${r.bottom - m.height - 12}px` })
+  actMenu.querySelector('.al-mi')?.focus()
+}
+
+// ── Quick terminal ──
+function drawQuick() {
+  const q = document.getElementById('quick')
+  const input = h('input', { 'aria-label': 'Quick terminal input', autocomplete: 'off', spellcheck: false })
+  const term = pre(M.term.quick.slice(0, -1))
+  input.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.key === 'd') { e.preventDefault(); ST.quick = 'off'; q.hidden = true; win.dataset.quick = ''; drawRail(); toast('Quick terminal ended'); return }
+    if (e.key === 'Enter') { term.append(h('span', { class: 'prompt' }, `❯ ${input.value}`), '\n', input.value ? `zsh: ran “${input.value}” (mock)\n` : ''); input.value = ''; term.scrollTop = 1e6 }
+  })
+  q.replaceChildren(h('div', { class: 'ch' }, icon('term'), 'Quick terminal', h('span', { class: 'meta' }, `zsh · ${proj().name} · keeps running when hidden`), h('span', { class: 'sp' }), h('span', { class: 'meta' }, h('kbd', {}, '⌃'), h('kbd', {}, '`'), ' hide · ', h('kbd', {}, '⌃'), h('kbd', {}, 'D'), ' end'), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Hide the quick terminal', onclick: toggleQuick }, icon('minus'))), term, h('div', { class: 'line' }, h('span', { class: 'al-term', style: { padding: 0, background: 'none', color: 'var(--al-accent)' } }, '❯'), input))
+  return input
+}
+function showQuick() {
+  const q = document.getElementById('quick')
+  if (ST.quick === 'off') { ST.quick = 'shown'; q._input = drawQuick() }
+  ST.quick = 'shown'; q.hidden = false; win.dataset.quick = 'shown'; drawRail(); q._input.focus()
+}
+function toggleQuick() {
+  const q = document.getElementById('quick')
+  if (ST.quick === 'shown') { ST.quick = 'hidden'; q.hidden = true; win.dataset.quick = 'hidden'; drawRail(); document.querySelector('.pane .al-term')?.focus() } else showQuick()
+}
+document.getElementById('qchip').append(status('busy'), 'Quick terminal running')
+document.getElementById('qchip').onclick = showQuick
+
+// ── Latest reply overlay: select, note, send; the send settles once (delivered, dropped or refused) ──
+const REPLY = h('article', {},
+  h('p', {}, 'Done. Retries now back off and stop after the fifth failure.'),
+  h('h2', {}, 'What changed'),
+  h('ol', {}, h('li', {}, h('code', {}, 'deliver.ts'), ': the delay is ', h('code', {}, '500 ms × 2^attempt'), ', capped at 30 s, with ±20% jitter so two workers don’t retry in lockstep.'), h('li', {}, 'After ', h('code', {}, 'MAX_ATTEMPTS'), ' (5) the delivery is marked ', h('code', {}, 'dead'), ' and ', h('code', {}, 'webhook.dead'), ' is emitted.'), h('li', {}, 'The config key is read as ', h('code', {}, 'maxAttempts'), ', as the reviewer pointed out.')),
+  h('pre', {}, 'const delay = Math.min(30_000, 500 * 2 ** attempt)\nconst jittered = delay * (0.8 + Math.random() * 0.4)\nif (attempt >= cfg.maxAttempts) return markDead(job)'),
+  h('h2', {}, 'Tests'),
+  h('p', {}, '12 of 13 pass. ', h('code', {}, 'keeps the order per endpoint'), ' fails: two retries for the same endpoint can now overtake each other, because each gets its own jitter. I can either serialize per endpoint or drop the ordering promise from the docs. Which do you want?'),
+  h('p', {}, 'I did not touch the queue itself, and the dead-letter view in the admin UI still reads the old status name.'))
+const notes = []
+const ovBody = h('div', { class: 'ov-body' }, h('div', { class: 'reply', id: 'replyText' }, REPLY), h('aside', { class: 'drawer', 'aria-label': 'Notes' }, h('h2', {}, 'Notes'), h('div', { id: 'noteList' })))
+const outEl = h('span', { class: 'out', role: 'status' })
+const sendBtn = h('button', { class: 'al-primary', disabled: true, onclick: () => sendNotes() }, icon('send'), 'Send notes')
+const ov = h('dialog', { class: 'ov', id: 'reply-ov', 'aria-labelledby': 'ov-t', closedby: 'any' },
+  h('div', { class: 'ov-bar' }, h('h1', { id: 'ov-t' }, icon('note'), 'Latest reply'), h('span', { class: 'meta', id: 'ovMeta' }), h('span', { style: { flex: 1 } }),
+    h('div', { role: 'toolbar', 'aria-label': 'Reply actions', style: { display: 'flex', gap: '4px' } }, h('button', { class: 'al-ghost al-small', onclick: () => toast('Copied as Markdown') }, 'Copy'), h('button', { class: 'al-ghost al-small', onclick: () => toast('Reading aloud', [{ label: 'Stop' }]) }, icon('mic'), 'Read aloud'), h('button', { class: 'al-ghost al-small', title: 'Previous reply' }, icon('chevl'), 'Earlier')),
+    h('button', { class: 'al-ghost al-icon', 'aria-label': 'Close (Esc)', onclick: () => ov.close() }, icon('close'))),
+  ovBody,
+  h('div', { class: 'ov-foot' }, h('span', { class: 'al-subtle', id: 'ovHint' }, 'Select text to add a note. Notes go to the agent as one message, each with its quote.'), h('span', { class: 'sp' }), outEl, sendBtn))
+document.body.append(ov)
+const addBtn = h('button', { class: 'al-primary al-small addnote', hidden: true, onmousedown: (e) => e.preventDefault(), onclick: () => addNote() }, icon('pen'), 'Add note')
+ov.append(addBtn)
+let replyTab
+function openReply(t) {
+  replyTab = t; document.getElementById('ovMeta').textContent = `${t.title} · ${M.agents[t.kind].label} · 12:05`
+  outEl.replaceChildren(); ov.showModal(); document.getElementById('replyText').focus?.()
+}
+document.addEventListener('selectionchange', () => {
+  const s = getSelection()
+  if (!ov.open || s.isCollapsed || !document.getElementById('replyText').contains(s.anchorNode)) { addBtn.hidden = true; return }
+  const r = s.getRangeAt(0).getBoundingClientRect()
+  addBtn.hidden = false; Object.assign(addBtn.style, { left: `${r.left + r.width / 2 - 45}px`, top: `${r.top - 36}px` })
+})
+function addNote(text) {
+  const s = getSelection(); const quote = text || s.toString().trim(); if (!quote) return
+  try { const m = document.createElement('mark'); s.getRangeAt(0).surroundContents(m) } catch {}
+  s.removeAllRanges(); addBtn.hidden = true
+  const ta = h('textarea', { placeholder: 'Your note', 'aria-label': 'Note' })
+  const n = h('div', { class: 'note' }, h('blockquote', {}, quote), ta, h('button', { class: 'al-ghost al-small x', onclick: () => { n.remove(); notes.splice(notes.indexOf(n), 1); upd() } }, 'Remove'))
+  notes.push(n); document.getElementById('noteList').append(n); upd(); ta.focus()
+}
+function upd() { ovBody.classList.toggle('notes', notes.length > 0); sendBtn.disabled = !notes.length; sendBtn.lastChild.textContent = notes.length ? `Send ${notes.length} note${notes.length > 1 ? 's' : ''} to ${replyTab?.title}` : 'Send notes' }
+function sendNotes() {
+  const busy = replyTab.status === 'busy'
+  sendBtn.disabled = true
+  if (busy) {
+    outEl.replaceChildren(status('busy'), `Waiting: ${replyTab.title} is working. It goes in when the agent is idle, not into its typing.`, h('button', { class: 'al-small al-ghost', onclick: () => { clearTimeout(outEl._t); outEl.replaceChildren(icon('close'), 'Dropped: not sent.'); sendBtn.disabled = false } }, 'Don’t send'))
+    outEl._t = setTimeout(done, 2600)
+  } else done()
+  function done() { outEl.replaceChildren(h('span', { style: { color: 'var(--al-status-waiting)', display: 'inline-flex' } }, icon('check')), `Delivered to ${replyTab.title} at 12:07.`); notes.splice(0).forEach((n) => n.remove()); upd(); sendBtn.disabled = true }
+}
+
+// ── Search all tabs (⇧⌘A) ──
+const fInput = h('input', { type: 'search', placeholder: 'Search tabs in every project', 'aria-label': 'Search tabs', role: 'combobox', 'aria-controls': 'fList', 'aria-expanded': 'true' })
+const fList = h('ul', { id: 'fList', role: 'listbox' })
+const finder = dialog({ id: 'finder', title: 'Go to tab', wide: 520, body: [fInput, fList] })
+finder.querySelector('.al-dialog-body').classList.add('finder')
+let fIdx = 0, fHits = []
+function drawFinder() {
+  const q = fInput.value.toLowerCase()
+  fHits = M.projects.filter((p) => !GUEST || p.id === 'harbor').flatMap((p) => flat(TABS[p.id]).map((t) => ({ p, t }))).filter(({ p, t }) => !q || `${t.title} ${p.name} ${t.model || ''}`.toLowerCase().includes(q)).slice(0, 40)
+  fIdx = Math.min(fIdx, fHits.length - 1)
+  fList.replaceChildren(...fHits.map(({ p, t }, i) => h('li', {}, h('button', { role: 'option', 'aria-selected': String(i === fIdx), onclick: () => pick(i) }, status(t.status), agentMark(t.kind), t.title, h('span', { class: 'm' }, h('span', { class: 'pd', style: { '--c': `var(--al-project-${p.color})`, display: 'inline-block', marginRight: '6px' } }), p.name)))))
+}
+function pick(i) { const { p, t } = fHits[i]; finder.close(); if (p.id !== ST.proj) switchProject(p.id); select(t.id) }
+fInput.addEventListener('input', () => { fIdx = 0; drawFinder() })
+fInput.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { fIdx = Math.min(fIdx + 1, fHits.length - 1); drawFinder(); e.preventDefault() } if (e.key === 'ArrowUp') { fIdx = Math.max(fIdx - 1, 0); drawFinder(); e.preventDefault() } if (e.key === 'Enter') pick(fIdx) })
+const openFinder = () => { fInput.value = ''; fIdx = 0; drawFinder(); finder.showModal(); fInput.focus() }
+
+// ── Bar ──
+document.getElementById('findBtn').append(icon('search'), 'Search tabs', h('kbd', {}, '⇧⌘A'))
+document.getElementById('findBtn').onclick = openFinder
+document.getElementById('tabsBtn').onclick = openFinder
+document.getElementById('shareBtn').append(h('span', { class: 'who', 'aria-hidden': 'true' }, 'S'), 'Sam is watching')
+document.getElementById('shareBtn').onclick = () => (location.href = 'access.html#invite')
+document.getElementById('leftBtn').append(icon('list')); document.getElementById('bottomBtn').append(icon('term')); document.getElementById('rightBtn').append(icon('window'))
+document.getElementById('drawerBtn').append(icon('list'))
+document.getElementById('drawerBtn').onclick = () => win.classList.toggle('drawer-open')
+function panel(which) {
+  const k = { left: 'left', bottom: 'bottom', right: 'right' }[which]
+  win.dataset[k] = win.dataset[k] === 'closed' ? 'open' : 'closed'
+  document.getElementById(`${k}Btn`).setAttribute('aria-pressed', String(win.dataset[k] === 'open'))
+  if (k === 'left' && win.dataset.left === 'closed') toast('Tab list hidden. Reach tabs with “20 tabs” in the bar, ⇧⌘A, or ⌃Tab. ⌘B shows it again.')
+}
+document.getElementById('leftBtn').onclick = () => panel('left')
+document.getElementById('bottomBtn').onclick = () => panel('bottom')
+document.getElementById('rightBtn').onclick = () => panel('right')
+
+// ── Keys. Nothing binds bare Space or hold-Space (dictation). Every key here has a button too. ──
+addEventListener('keydown', (e) => {
+  const cmd = e.metaKey || e.ctrlKey
+  if (e.ctrlKey && e.code === 'Backquote' && !GUEST) { e.preventDefault(); toggleQuick(); return }
+  if (document.querySelector('dialog[open]')) return
+  if (GUEST && !(cmd && e.shiftKey && e.key.toLowerCase() === 'a') && !(e.ctrlKey && e.key === 'Tab')) return // a guest gets only the tab finder and ⌃Tab
+  if (cmd && e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); openFinder() }
+  else if (cmd && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); agentDlg.showModal() }
+  else if (cmd && e.key === 't') { e.preventDefault(); addTab('claude', 'new claude', 'Opus 5.5') }
+  else if (cmd && e.altKey && e.code === 'KeyB') { e.preventDefault(); panel('right') }
+  else if (cmd && e.key === 'b') { e.preventDefault(); panel('left') }
+  else if (cmd && e.key === 'j') { e.preventDefault(); panel('bottom') }
+  else if (cmd && e.key === '.') { e.preventDefault(); openActions() }
+  else if (e.ctrlKey && e.key === 'Tab') { e.preventDefault(); const all = flat(tabsOf(ST.proj)); const cur = document.querySelector('.vt[aria-current="true"]')?.dataset.id; const i = all.findIndex((t) => t.id === cur); select(all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length].id) }
+  else if (cmd && e.key === ',') { e.preventDefault(); location.href = `settings.html?project=${ST.proj}` }
+})
+
+// ── Start ──
+if (GUEST) { TABS.harbor = tabsOf('harbor'); ST.sel = 's1'; document.title = 'harbor-api (guest) — agentloft' }
+if (params.get('tab')) select(params.get('tab'))
+drawRail(); drawProjBtn(); drawTree(); drawBottom(); render()
+if (GUEST) { const pb = document.getElementById('projBtn'); pb.disabled = true; pb.querySelector('svg')?.remove(); pb.querySelector('.path').textContent = 'shared by the host' }
+if (params.get('installed')) toast(`${M.plugins.find((p) => p.id === params.get('installed'))?.name || 'The plugin'} is on in harbor-api`)
+if (params.get('open') === 'plus') document.getElementById('plusBtn').click()
+if (params.get('open') === 'project') document.getElementById('projBtn').click()
+if (params.get('open') === 'reply') openReply(byId('t6'))
+if (params.get('open') === 'quick') showQuick()
+</script>
+</body>
+</html>
