@@ -66,6 +66,8 @@ struct Viewer {
     /// Counts this viewer's attachments, so a forwarder of an earlier one never lands in a later one.
     generation: u32,
     resyncs: Arc<AtomicU32>,
+    /// Its snapshot is queued: events go to it from here on, after the snapshot.
+    started: bool,
 }
 
 impl Drop for Viewer {
@@ -122,7 +124,8 @@ impl Live {
                 return;
             }
             inner.exited = Some(code);
-            inner.viewers.values().map(|v| v.outbox.clone()).collect()
+            // A viewer not started yet is told by `start`, after its snapshot.
+            inner.viewers.values().filter(|v| v.started).map(|v| v.outbox.clone()).collect()
         };
         let data = TerminalExitData { terminal: self.id, code };
         for outbox in outboxes {
@@ -138,10 +141,10 @@ impl Live {
         self.lock().typed
     }
 
-    /// Bytes queued in this connection's outbox, for tests of the cap.
+    /// Binary bytes and frames queued in this connection's outbox, for tests of the cap.
     #[cfg(test)]
-    pub(crate) fn queued(&self, connection: ConnectionId) -> Option<usize> {
-        self.lock().viewers.get(&connection).map(|v| v.outbox.queued_bytes())
+    pub(crate) fn queued_binary(&self, connection: ConnectionId) -> Option<(usize, usize)> {
+        self.lock().viewers.get(&connection).map(|v| v.outbox.queued_binary())
     }
 
     /// How many times this connection's viewer was resynced (tests read it beside the stderr line).
@@ -187,6 +190,7 @@ impl Live {
                 forwarder: None,
                 generation,
                 resyncs: Arc::default(),
+                started: false,
             };
             inner.viewers.insert(caller.connection, viewer);
             (snapshot, subscription, inner.resizes, inner.owner, generation)
@@ -212,18 +216,25 @@ impl Live {
         snapshot: Snapshot,
         sub: (Subscription, u32),
     ) {
-        let resyncs = {
-            let inner = self.lock();
-            match inner.viewers.get(&connection) {
-                Some(v) if v.generation == generation => v.resyncs.clone(),
-                _ => return, // detached or attached again in between
-            }
+        // The snapshot is queued under the viewers' lock, so an exit announced at any moment reaches this viewer once,
+        // after its snapshot: from `announce_exit` if it comes later, from here if it came first.
+        let (resyncs, first, exited) = {
+            let mut inner = self.lock();
+            let exited = inner.exited;
+            let Some(v) = inner.viewers.get_mut(&connection).filter(|v| v.generation == generation) else {
+                return; // detached or attached again in between
+            };
+            v.started = true;
+            let first = match outbox.send_binary(snapshot_frame(self.id, &snapshot)) {
+                Ok(()) => None,
+                Err(SendError::Closed) => return,
+                Err(SendError::Full) => Some(Behind::Full),
+            };
+            (v.resyncs.clone(), first, exited)
         };
-        let first = match outbox.send_binary(snapshot_frame(self.id, &snapshot)) {
-            Ok(()) => None,
-            Err(SendError::Closed) => return,
-            Err(SendError::Full) => Some(Behind::Full),
-        };
+        if let Some(code) = exited {
+            outbox.send_event::<TerminalExit>(&TerminalExitData { terminal: self.id, code });
+        }
         let live = self.clone();
         let task = tokio::spawn(async move { live.forward(connection, outbox, sub, first, resyncs).await });
         let mut inner = self.lock();
@@ -261,18 +272,21 @@ impl Live {
                 };
                 eprintln!("resync terminal={} connection={} reason={reason}", self.id.0, connection.0);
                 drop(sub);
-                // Frames are dropped until the outbox drains; the wait ends when the connection closes.
-                if !outbox.wait_below(outbox.limits().resume_below()).await {
-                    return;
-                }
-                let snapshot;
-                (snapshot, sub, seen) = self.subscribe();
-                match outbox.send_binary(snapshot_frame(self.id, &snapshot)) {
-                    Ok(()) => {}
-                    Err(SendError::Closed) => return,
-                    Err(SendError::Full) => {
-                        behind = Some(Behind::Full);
-                        continue;
+                // Frames are dropped until the outbox drains; each wait ends when the connection closes. A snapshot
+                // too large for the queue's room goes only into an empty queue, so then the wait is for empty.
+                let mut room = outbox.limits().resume_below();
+                loop {
+                    if !outbox.wait_below(room).await {
+                        return;
+                    }
+                    let (snapshot, fresh, at) = self.subscribe();
+                    match outbox.send_binary(snapshot_frame(self.id, &snapshot)) {
+                        Ok(()) => {
+                            (sub, seen) = (fresh, at);
+                            break;
+                        }
+                        Err(SendError::Closed) => return,
+                        Err(SendError::Full) => room = 1,
                     }
                 }
                 // The owner may have changed while this viewer missed events.
@@ -288,9 +302,11 @@ impl Live {
                 }
                 Next::Resized { cols, rows } => {
                     seen = seen.wrapping_add(1);
+                    // The latest resize names the owner now: an owner change sent on its own may have overtaken it in
+                    // this viewer's queue, and the last word must be right. An older one names its own moment's.
                     let owner = {
                         let inner = self.lock();
-                        inner.owner_at(seen).unwrap_or(inner.owner)
+                        if seen == inner.resizes { inner.owner } else { inner.owner_at(seen).unwrap_or(inner.owner) }
                     };
                     let data = TerminalSizeData { terminal: self.id, cols, rows, owner: owner.map(|c| c.0) };
                     outbox.send_event::<TerminalSize>(&data);
@@ -344,7 +360,7 @@ impl Live {
         Ok(())
     }
 
-    /// A person's keys: written to the program, the terminal marked typed, and the size taken.
+    /// A person's keys: the size taken, then the keys written to the program and the terminal marked typed.
     pub fn input(&self, connection: ConnectionId, data: &[u8]) -> Result<(), HandlerError> {
         {
             let inner = self.lock();
@@ -358,12 +374,14 @@ impl Live {
                 return Err(HandlerError::failed("terminal exited"));
             }
         }
+        // The size first, so the program's echo is drawn at the typist's size; a write the program refuses has still
+        // been a person's gesture.
+        self.take_size(connection)?;
         self.terminal.write(data).map_err(|e| match e.kind() {
             io::ErrorKind::WouldBlock => HandlerError::failed("the program is not reading its input"),
             _ => HandlerError::failed("terminal exited"),
         })?;
         self.lock().typed = true;
-        self.take_size(connection)?;
         Ok(())
     }
 
@@ -714,13 +732,45 @@ mod socket_tests {
 
         let live = state.terminal(TerminalId(t)).unwrap();
         assert_eq!(live.resyncs(ConnectionId(fast_id)), Some(0));
-        assert!(live.resyncs(ConnectionId(slow_id)).unwrap() >= 1, "the slow viewer was resynced");
-        let queued = live.queued(ConnectionId(slow_id)).unwrap();
-        assert!(
-            queued <= cap || queued <= crate::terminal::fake::REPLAY_CAP + 13,
-            "the cap holds: {queued} bytes queued"
-        );
-        drop(slow);
+        let behind = live.resyncs(ConnectionId(slow_id)).unwrap();
+        // Each resync waits for room before it snapshots again: a handful while the socket buffers fill, never a spin.
+        assert!((1..=8).contains(&behind), "the slow viewer was resynced, without spinning: {behind}");
+        // The cap holds while it is stuck: binary within the cap, or one frame too large for it, queued alone.
+        let (binary, frames) = live.queued_binary(ConnectionId(slow_id)).unwrap();
+        assert!(binary <= cap || frames <= 1, "{binary} bytes in {frames} frames queued");
+
+        // The slow viewer reads again: everything still queued (a fresh snapshot among it, larger than the cap, so it
+        // waited for an empty queue), until nothing more comes. Every run of output is contiguous from its snapshot.
+        let mut expect = None;
+        let mut snapshots = 0;
+        let mut drawn = Vec::new();
+        let mut take = |g: Got, drawn: &mut Vec<u8>| match g {
+            Got::Snapshot { chunk, bytes, .. } => {
+                snapshots += 1;
+                expect = Some(chunk.wrapping_add(1));
+                *drawn = bytes;
+            }
+            Got::Output { chunk, bytes, .. } => {
+                if let Some(e) = expect {
+                    assert_eq!(chunk, e, "contiguous after the snapshot");
+                }
+                expect = Some(chunk.wrapping_add(1));
+                drawn.extend(bytes);
+            }
+            _ => {}
+        };
+        while let Ok(msg) = tokio::time::timeout(Duration::from_millis(300), slow.next()).await {
+            take(got(msg.unwrap().unwrap()), &mut drawn);
+        }
+        // Caught up, it stays in step: new output arrives live, with no further resync.
+        let caught_up = live.resyncs(ConnectionId(slow_id)).unwrap();
+        let req = json!({"type": "request", "id": 999, "method": "terminal.input", "params": {"terminal": t, "data": "tail"}});
+        tx.send(Message::text(req.to_string())).await.unwrap();
+        while !drawn.ends_with(b"tail") {
+            take(recv(&mut slow).await, &mut drawn);
+        }
+        assert!(snapshots >= 1, "a fresh snapshot after falling behind");
+        assert_eq!(live.resyncs(ConnectionId(slow_id)), Some(caught_up), "no resync once it has caught up");
     }
 
     /// A client that disconnects mid-stream and attaches again draws what a client that stayed attached shows. The

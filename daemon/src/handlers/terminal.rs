@@ -211,10 +211,14 @@ mod tests {
             a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err(),
             "terminal exited",
         );
-        // Still attachable until closed: a later viewer sees what it printed.
+        // Still attachable until closed: a later viewer sees what it printed, then is told it exited.
         let mut b = Conn::new(&state, Principal::Owner, 2);
         b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         assert!(matches!(b.next().await, Got::Snapshot { bytes, .. } if bytes == b"bye"));
+        let exit = b.next().await;
+        assert!(
+            matches!(exit, Got::Event { topic, data, .. } if topic == "terminal.exit" && data == json!({"terminal": 1, "code": 3}))
+        );
     }
 
     #[tokio::test]
