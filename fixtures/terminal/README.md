@@ -31,7 +31,8 @@ One entry per fixture: what it exercises, then how it was made, its size and its
   `htop -u nobody`, `keys/htop.keys`; 8,301 bytes; 80x24.
 - `less.rec`: paging, search highlight, scrolling back, and the help screen, on the alternate screen.
   `less docs/design/foundations.md`, `keys/less.keys`; 10,407 bytes; 80x24.
-- `claude-code.rec`: Claude Code's own UI (alternate screen, mouse tracking, truecolour, its queries); one prompt, then /exit.
+- `claude-code.rec`: Claude Code's own UI, inline on the normal screen (no alternate screen or mouse tracking in 2.1.347):
+  truecolour, bracketed paste, focus reports, ?2031, and its queries (DA1, XTVERSION, kitty keyboard); one prompt, then /exit.
   `claude --setting-sources project --permission-mode default --model claude-haiku-5-5` in this repository, so no
   user settings (status line, hooks, plugins) are on screen; `keys/claude-code.keys`; 7,326 bytes; 100x30. Scrubbed
   with `sdk/test/fidelity/scrub.ts` (plan name and session id, same length).
