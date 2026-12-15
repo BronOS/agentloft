@@ -11,14 +11,14 @@ One entry per fixture: what it exercises, then how it was made, its size and its
 
 - `colours.rec`: 16 colours under each attribute, the 256-colour table, a truecolour ramp, underline styles and colours, a background erase, and a pen left set at the end.
   `sh scripts/colours.sh`; 16,292 bytes; 80x24.
-- `wide.rec`: CJK, fullwidth and emoji up to Unicode 11; combining accents; box drawing; wide characters at the wrap edge; tabs.
-  `cat scripts/wide.txt`; 1,057 bytes; 80x24.
+- `wide.rec`: CJK, fullwidth and emoji up to Unicode 11; emoji with VS16 and in text style; flags and ZWJ sequences; combining accents; box drawing; wide characters at the wrap edge; tabs.
+  `cat scripts/wide.txt`; 1,312 bytes; 80x24.
 - `modes.rec` (hand-written): keypad and cursor keys, mouse tracking and SGR encoding, focus, bracketed paste, a scroll region, origin, insert, DEC line drawing in G0 and in G1 with SO/SI, DECSC/DECRC, a hidden beam cursor, synchronized output, autowrap off, a pending wrap, and a pen left set.
   `sh scripts/modes.sh`; 1,444 bytes; 80x24.
 - `scrollback.rec`: 1,300 lines, past the 1,000-line scrollback, with wrapped and coloured lines among them.
   `sh scripts/scrollback.sh`; 50,335 bytes; 80x24.
 - `vim.rec`: the alternate screen with the normal one behind it, cursor addressing, insertion of wide text, visual mode, search, line numbers.
-  `/usr/bin/vim --clean` on `scripts/wide.txt`, `keys/vim.keys`; 5,724 bytes; 80x24.
+  `/usr/bin/vim --clean` on `scripts/wide.txt`, `keys/vim.keys`; 6,264 bytes; 80x24.
 - `htop.rec`: a full-screen redraw with colours, a sort change, and the help screen.
   `htop -u nobody`, `keys/htop.keys`; 8,301 bytes; 80x24.
 - `less.rec`: paging, search highlight, scrolling back, and the help screen, on the alternate screen.
@@ -26,6 +26,6 @@ One entry per fixture: what it exercises, then how it was made, its size and its
 - `claude-code.rec`: Claude Code's own UI (alternate screen, mouse tracking, truecolour, its queries); one prompt, then /exit.
   `claude --model claude-haiku-5-5` in this repository, `keys/claude-code.keys`; 6,711 bytes; 100x30. Scrubbed with `sdk/test/fidelity/scrub.ts` (plan name and session id, same length).
 - `resize-vim.rec` (not gating): vim resized to 100x30, then to 60x20. No grid reflows as xterm.js does.
-  `keys/resize-vim.keys`; 7,549 bytes; 80x24 at the start.
-- `known-gaps.rec` (not gating): what the grids lose. Blink, overline, and emoji newer than Unicode 11 (one cell in xterm.js with unicode11, two in the grids); also ZWJ sequences, flags and variation selectors.
-  `cat scripts/known-gaps.txt`; 486 bytes; 80x24.
+  `keys/resize-vim.keys`; 7,926 bytes; 80x24 at the start.
+- `known-gaps.rec` (not gating): what the grids lose. Blink and overline, and emoji newer than Unicode 11 (one cell in xterm.js with unicode11, two in the grids).
+  `cat scripts/known-gaps.txt`; 305 bytes; 80x24.

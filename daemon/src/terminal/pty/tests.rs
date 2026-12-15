@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::NativePty;
+use super::PortablePtyBackend;
 use crate::terminal::grid::AlacrittyGrid;
 use crate::terminal::{Next, SpawnSpec, Terminal};
 
@@ -38,7 +38,7 @@ async fn read_until(terminal: &Terminal, want: &str) -> String {
 #[tokio::test]
 async fn a_program_reads_input_and_its_exit_status_is_kept() {
     let terminal = Terminal::spawn(
-        &NativePty,
+        &PortablePtyBackend,
         Box::new(AlacrittyGrid::new(80, 24)),
         spec("printf ready; read line; printf 'got %s' \"$line\"; exit 3"),
     )
@@ -53,9 +53,12 @@ async fn a_program_reads_input_and_its_exit_status_is_kept() {
 
 #[tokio::test]
 async fn close_ends_the_whole_process_group() {
-    let terminal =
-        Terminal::spawn(&NativePty, Box::new(AlacrittyGrid::new(80, 24)), spec("echo group $$; sleep 300 & sleep 300"))
-            .expect("spawn");
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("echo group $$; sleep 300 & sleep 300"),
+    )
+    .expect("spawn");
     let seen = read_until(&terminal, "group ").await;
     let group: i32 = seen
         .split("group ")
@@ -74,6 +77,36 @@ async fn close_ends_the_whole_process_group() {
         assert!(Instant::now() < deadline, "the process group is gone after close");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flood_of_small_writes_does_not_lag_a_viewer_that_keeps_up() {
+    // `seq` writes a line at a time: tens of thousands of small reads, which the terminal must gather into chunks.
+    let terminal =
+        Terminal::spawn(&PortablePtyBackend::new(), Box::new(AlacrittyGrid::new(80, 24)), spec("read go; seq 1 40000"))
+            .expect("spawn");
+    let (_, mut sub) = terminal.subscribe();
+    terminal.write(b"\r").expect("write");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let (mut chunks, mut seen) = (0usize, Vec::new());
+    loop {
+        match tokio::time::timeout_at(deadline, sub.next()).await.expect("the flood ends within the deadline") {
+            Next::Chunk { bytes, .. } => {
+                chunks += 1;
+                seen.extend_from_slice(&bytes);
+            }
+            Next::Lagged => panic!("lagged after {chunks} chunks"),
+            Next::Resized { .. } => {}
+            Next::Closed => break,
+        }
+    }
+    // The echo of the line typed, then the numbers, each line ended by the pty as CR LF.
+    let mut want = b"\r\n".to_vec();
+    for n in 1..=40000 {
+        want.extend_from_slice(format!("{n}\r\n").as_bytes());
+    }
+    assert!(seen == want, "{} bytes in {chunks} chunks, {} expected", seen.len(), want.len());
+    assert!(chunks < 1000, "{chunks} chunks: the reads were not gathered");
 }
 
 /// How many `sleep` processes the group holds (`ps`, as macOS and Linux both have it).

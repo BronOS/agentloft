@@ -14,9 +14,15 @@ const HANGUP_GRACE: Duration = Duration::from_millis(500);
 
 /// The system's ptys.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct NativePty;
+pub struct PortablePtyBackend;
 
-impl PtyBackend for NativePty {
+impl PortablePtyBackend {
+    pub fn new() -> Self {
+        PortablePtyBackend
+    }
+}
+
+impl PtyBackend for PortablePtyBackend {
     fn spawn(&self, spec: &SpawnSpec) -> io::Result<Box<dyn PtyProcess>> {
         let pair = native_pty_system().openpty(pty_size(spec.cols, spec.rows)).map_err(other)?;
         let mut cmd = match &spec.argv {
@@ -86,12 +92,13 @@ impl PtyProcess for NativeProcess {
 }
 
 fn signal_group(pgid: i32, signal: i32) -> io::Result<()> {
-    // SAFETY: killpg only sends a signal; a group that is already gone answers ESRCH.
+    // SAFETY: killpg only sends a signal. A group that is gone answers ESRCH; on macOS, one whose members are all
+    // zombies not reaped yet answers EPERM.
     if unsafe { libc::killpg(pgid, signal) } == 0 {
         return Ok(());
     }
     let e = io::Error::last_os_error();
-    if e.raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(e) }
+    if matches!(e.raw_os_error(), Some(libc::ESRCH | libc::EPERM)) { Ok(()) } else { Err(e) }
 }
 
 /// Whether any process of the group is left (a zombie the reader has not reaped yet counts, until it is reaped).

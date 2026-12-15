@@ -1,6 +1,8 @@
 CJK: 日本語のテキスト、中文字符，한국어 텍스트
 Fullwidth: ＡＢＣ１２３！？
 Emoji (Unicode 11 and older): 😀 🎉 🚀 👍 ❤️ ⭐ 🐍 🦀 🧪
+Emoji with VS16 (one cell in xterm.js): ❤️ ✔️ ☺️ ⭐️ and text style ☺︎ ✔︎
+Flags and ZWJ sequences: 🇺🇦 🇯🇵 👨‍👩‍👧 🏳️‍🌈 👩🏽‍💻 end
 Combining: é à ö ñ (decomposed accents)
 Box drawing: ┌─┬─┐ │ │ │ ├─┼─┤ └─┴─┘ ╔═╗ ╚═╝
 Arrows and symbols: → ← ↑ ↓ ✓ ✗ • … « » ° ± ×

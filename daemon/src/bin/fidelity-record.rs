@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use agentloft_daemon::terminal::fixture::{Fixture, Header, Record};
 use agentloft_daemon::terminal::grid::AlacrittyGrid;
-use agentloft_daemon::terminal::pty::NativePty;
+use agentloft_daemon::terminal::pty::PortablePtyBackend;
 use agentloft_daemon::terminal::{Grid, PtyBackend, SpawnSpec, child_env};
 
 const EXPECT_DEADLINE: Duration = Duration::from_secs(30);
@@ -118,7 +118,7 @@ fn record(a: Args) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let env: Vec<(String, String)> = std::env::vars().collect();
     let spec = SpawnSpec { argv: Some(a.argv.clone()), cwd, cols: a.cols, rows: a.rows, env: child_env(&env) };
-    let mut process = NativePty.spawn(&spec).map_err(|e| format!("spawn: {e}"))?;
+    let mut process = PortablePtyBackend.spawn(&spec).map_err(|e| format!("spawn: {e}"))?;
     let mut reader = process.reader();
     let mut writer = process.writer();
     let (tx, rx) = mpsc::channel::<Vec<u8>>();

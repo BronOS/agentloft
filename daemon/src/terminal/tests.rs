@@ -72,9 +72,15 @@ async fn a_snapshot_plus_the_chunks_after_it_is_the_whole_output() {
 
 #[tokio::test]
 async fn a_full_subscription_lags_and_the_reader_goes_on() {
-    let (terminal, _backend) = start(FakeScript { flood: Some(vec![b'x'; 1024]), ..FakeScript::default() });
+    // Paced, so the terminal does not gather the flood into a few large chunks.
+    let flood = FakeScript {
+        flood: Some(vec![b'x'; 1024]),
+        flood_pause: Some(Duration::from_millis(3)),
+        ..FakeScript::default()
+    };
+    let (terminal, _backend) = start(flood);
     let (_, mut stalled) = terminal.subscribe(); // never read until it must have overflowed
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + 4 * WAIT;
     loop {
         let (snapshot, _) = terminal.subscribe();
         if snapshot.chunk as usize > SUBSCRIPTION_CAPACITY + 10 {
