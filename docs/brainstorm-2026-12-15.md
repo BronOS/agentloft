@@ -46,3 +46,55 @@ Oleg's own work.
 ## Design sections validated
 1. Processes and topology  2. Permission layer  3. UI primitive and layout  4. Terminals and agents
 5. Plugins  6. State and protocol  7. Repo, testing and docs (validated before the naming detour)
+
+## Open questions round (from docs/v1-invariants.md)
+
+A. Server flag → no flag, each rule keys on something principled. Approvals, tab toggles and invites from a browser:
+   any owner device (widening access stays trusted-device only; guests never Allow). Secrets: an install-time setting
+   `secrets: keychain | keyfile` (desktop installer → keychain, headless package → keyfile), never decided by the
+   keychain's state; switched only by `aloft secrets migrate` from the local shell. Notices: every connected owner
+   client, native in Tauri or in-page in a browser, plus the log.
+B1. Child token: the daemon puts a token in the env of every child it spawns; a plugin's child acts as that plugin
+    (its grants, never more), an agent's child as that agent; only a token-less process reads as the local shell
+    (not a boundary: same OS user, a process can drop its env).
+B2. Guest work: the daemon enforces it. A guest-originated call cannot use `processes.spawn`; it can only start an
+    agent through the adapter's isolated mode (the adapter builds the argv and checks every flag in `--help`); the
+    daemon refuses when the adapter has no isolated mode.
+B3. Folder trust: an adapter method `trusted(folder) -> bool` from the agent's own config (Claude's
+    `hasTrustDialogAccepted`, Codex's `trust_level`), read-only, re-read at each start; untrusted or unknown means
+    isolated mode.
+C.  Room mark: on at every join (as v1 today), the person's alone to turn off; the draft bit still holds a paste
+    until the next prompt; delivery stays pull-only behind the send gate.
+D1. Table scope: every transport goes through the one permission table: methods, events, a view's messages to its
+    backend, and every HTTP route (proxy, SDK, plugin files, uploads/downloads), each declared in Rust and
+    compile-checked. Nothing hand-checked.
+D2. No sign-in mode: none. Tauri uses the token file; a local browser pairs through `aloft open` (a one-time link).
+    No anonymous caller at all.
+E.  Remote rows (v1-invariants 13, 14, 17): already answered by foundations §1 (the remote picker stays): carry all
+    eight remote-server rules and the guest certificate pin.
+E1. Proxy reach: only ports opened by the person or an agent (`aloft browser open`); guests only ports shared with
+    them explicitly; loopback only (never the LAN, never the daemon's own port); files only inside the project folder
+    (symlinks resolved and checked, `.git` refused, v1's outside-files rule); HTTP and WebSocket only.
+E2. Tauri web views (Browser pages, proxied or external): no Tauri IPC or capabilities for page content; certificate
+    errors rejected, no click-through; no `file://` navigation; new windows open in the system browser; downloads go
+    through the save gate; JS dialogs, file choosers and auth prompts allowed (a person is at the screen).
+F.  Transfers: daemon routes. The daemon owns `/d/<token>` and `/u/<token>`, the tokens, the temp-then-link writer,
+    the name checks and the paste into a terminal; plugins ask through `ctx.transfers.offer(path)`; a drop on a
+    terminal is the shell's. Tauri on the daemon's own machine gets no download ("Reveal in Finder"); Tauri on a
+    remote daemon downloads through v1's save gate for remote windows.
+G1. SDK skew: the manifest's `sdk` range is checked at install, update and enable, refused with "needs agentloft >= X";
+    the marketplace hides entries the daemon can't run. A page never loads half-broken.
+G2. Provenance: a static closure. A guest sees a plugin's views only when every plugin linked to it through services,
+    in either direction (manifests and the project's provider picks), is visible to that guest. No run-time `via`;
+    coarser than v1, fails closed.
+G3. Send outcome: every send through the gate returns a handle that settles once: delivered, dropped (typed, closed,
+    queue cleared) or refused; the caller (plugin or view) gets the event.
+H1. Keychain: one master key in the keychain, every other secret encrypted with it in a file (at most one prompt per
+    update); Developer ID signing and notarization before the public release. An unanswered or denied prompt leaves
+    secrets "locked" (plugins say so), never a silent fallback to another store.
+H2. Keep awake: a setting "Keep this machine awake": never / while agents are working (default) / always (servers).
+    The daemon owns the holds with per-hold counting; the person's manual toggle is one more hold.
+H3. Updates: signed, one click, never silent; waits until no agent is busy (or "update now"); the Tauri app and the
+    daemon update together; Homebrew and deb installs get a notice and update through their package manager.
+
+All open questions of docs/v1-invariants.md are answered (2026-12-15).

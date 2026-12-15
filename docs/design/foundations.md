@@ -8,7 +8,8 @@ state store.
 This document is the source of truth for the foundation. It is a living document: edit it in place when a decision
 changes, and record the change as an ADR in `docs/decisions/`. Never add a section that "overrides" an earlier one.
 
-Status: designed (brainstorm of 2026-12-15, `docs/brainstorm-2026-12-15.md`); nothing is built yet.
+Status: designed (brainstorm of 2026-12-15, `docs/brainstorm-2026-12-15.md`); the open questions of the v1 checklist
+(`docs/v1-invariants.md`) were answered on 2026-12-15 (ADRs 0010 to 0017); nothing is built yet.
 
 ## Principles
 
@@ -52,18 +53,37 @@ agents, language servers), the HTTP and WebSocket listener, and the proxy for lo
 any process a plugin runs through the daemon's process API, counted against that plugin.
 
 **Connections:** one WebSocket per client view, carrying JSON messages and binary terminal frames (§6). Local clients
-authenticate with a per-user token file readable only by the owner; remote clients through sign-in modes, devices
-and guest invites, all principals of the same permission layer (§2).
+authenticate with a per-user token file readable only by the owner (Tauri reads it; a local browser pairs through
+`aloft open`, which prints a one-time link); remote clients through sign-in, devices and guest invites, all
+principals of the same permission layer (§2). There is no mode without sign-in and no anonymous caller (ADR 0012).
 
 **Remote:** the desktop's server picker connects to another machine's daemon (built-in SSH tunnel or a direct link)
-and opens its projects in windows like local ones. There is no "server mode": a server is a daemon with no desktop
-attached.
+and opens its projects in windows like local ones. The picker carries v1's eight remote-server rules and the guest
+certificate pin (ADR 0013). There is no "server mode" and no headless flag: a server is a daemon with no desktop
+attached, and each rule that differed in v1 keys on something principled (ADR 0010): who the caller is (§2), the
+install-time secrets setting, and the connected clients.
 
 **Lifecycle (ADR 0006):** the daemon outlives the UI. Closing windows never stops anything. A setting, "When the app
 quits", is either *keep sessions running* (default: terminals and agents go on, the next launch reconnects) or *stop
 all sessions* (sessions end, the daemon exits, the next launch starts fresh). "Stop agentloft and all sessions" is
 always available as an explicit off. Updating the daemon itself restarts the ptys: agents resume, shells reopen
 fresh. The UI must make running work visible, since running agents use memory and tokens after a "quit".
+
+**Platform: secrets, keep-awake, updates.**
+- **Secrets (ADRs 0010, 0017):** an install-time setting `secrets: keychain | keyfile` (a desktop installer sets
+  keychain, a headless package keyfile), never decided by the keychain's state, so a keychain that fails once never
+  moves secrets to a file. It is switched only by `aloft secrets migrate` from the local shell. With the keychain, one
+  master key lives there and every other secret is encrypted with it in a file, so an update asks at most once. An
+  unanswered or denied prompt leaves secrets "locked" (plugins say so), never a silent fallback to another store.
+  Developer ID signing and notarization come before the public release.
+- **Notices** (core's own, never carrying plugin text) go to every connected owner client, native in Tauri and
+  in-page in a browser, plus the log.
+- **Keep awake (ADR 0010):** a setting "Keep this machine awake": never, while agents are working (default) or
+  always (for servers). The daemon owns the holds with per-hold counting (one blocker per hold; on Linux each hold
+  also takes a logind inhibitor); the person's manual toggle is one more hold.
+- **Updates (ADR 0017):** signed, one click, never silent. An update waits until no agent is busy (or "update now");
+  the Tauri app and the daemon update together. Homebrew and deb installs get a notice and update through their
+  package manager.
 
 ## 2. The permission layer
 
@@ -73,13 +93,23 @@ fresh. The UI must make running work visible, since running agents use memory an
 - **Guest:** invited into one project, read or write, with the plugins shown to them.
 - **Plugin:** id, scope (`app` or `project`), and the capabilities approved at install.
 - **Agent:** an `aloft` call from inside a terminal the daemon started, identified by that terminal's token.
-- **Local shell:** an `aloft` call without a terminal token (the person at a prompt).
+- **Local shell:** an `aloft` call with no token at all (the person at a prompt).
+
+**Child tokens (ADR 0011).** The daemon puts a token in the env of every child it spawns: a plugin's child (a
+process it runs, an Ask-style `claude -p`) acts as that plugin, with its grants and never more, and an agent's child
+acts as that agent. Only a token-less process reads as the local shell. This is not a boundary (same OS user, a
+process can drop its env); it keeps a prompt-injected process from reconfiguring access by accident.
+
+**No sign-in-less mode (ADR 0012).** Tauri uses the token file; a local browser pairs through `aloft open` (a
+one-time link). No caller is anonymous.
 
 **Capabilities** are named rights with an optional target: `terminal.write(tab)`, `layout.edit(project)`,
 `secrets(plugin)`, `access.widen`, `plugin.install`, and so on. Grant rules:
-- **Owner:** everything, but `access.widen` (new devices, sign-in modes, guest invites, binding beyond loopback) only
-  from the trusted device; other owner devices may only narrow (revoke, disconnect).
-- **Guest:** read or write within its project and the plugins shown to it.
+- **Owner:** everything, but `access.widen` (new devices, sign-in modes, binding beyond loopback, widening a guest)
+  only from the trusted device; other owner devices may only narrow (revoke, disconnect). Approvals (links, trash,
+  offers), plugin tab toggles and guest invites may come from any owner device, a browser included (ADR 0010).
+- **Guest:** read or write within its project and the plugins shown to it. A guest never answers an approval with
+  Allow (it may only Deny).
 - **Plugin:** what its manifest declared and the person approved (§5); the same list produces its Deno flags (OS
   reach) and its protocol grants.
 - **Agent:** its own terminal and project; never `access.*` or `plugin.install` (a prompt-injected agent must not
@@ -88,8 +118,13 @@ fresh. The UI must make running work visible, since running agents use memory an
 **One enforcement point.** Every protocol method is declared in Rust with its required capability and how its target
 is read from the request; a method without a declaration does not compile. Dispatch checks the grant live on every
 call, so a revoke applies to the next message. Every event type declares who may see it, filtered at each
-connection's single outgoing sink. File and port proxy routes go through the same check. Unknown or missing means
-refuse.
+connection's single outgoing sink. The one table covers every transport (ADR 0012): methods, events, a view's
+messages to its plugin backend, and every HTTP route (the proxy, SDK bundles, plugin files, transfers), each declared
+in Rust and compile-checked; nothing is hand-checked. Unknown or missing means refuse.
+
+**Guest visibility of plugins** is a static closure (ADR 0015): a guest sees a plugin's views only when every plugin
+linked to it through services, in either direction (manifests and the project's provider picks), is visible to that
+guest. There is no run-time provenance; it is coarser than v1 and fails closed.
 
 **Review aid:** a generated method → capability table is committed with a snapshot test, so any change in who may do
 what shows in a diff. **Audit:** every widening of access and every refused call goes to `access.log`.
@@ -127,6 +162,15 @@ through the send gate (§4). Notes, Ask and the Reviewer's extras are plugin fea
 them in a native child web view, the web client in an iframe, or in a new tab when the page refuses framing. External
 `https://` pages load directly in the client.
 
+**Proxy reach (ADR 0013):** only ports opened by the person or an agent (`aloft browser open`); guests only ports
+shared with them explicitly; loopback only (never the LAN, never the daemon's own port); files only inside the project
+folder (symlinks resolved and checked, `.git` refused, the outside-files rule of v1); HTTP and WebSocket only.
+
+**Tauri web views** (Browser pages, proxied or external; ADR 0013): no Tauri IPC or capabilities for page content;
+certificate errors rejected, no click-through; no `file://` navigation; new windows open in the system browser;
+downloads go through the save gate; JS dialogs, file choosers and auth prompts are allowed (a person is at the
+screen).
+
 ## 4. Terminals and agents
 
 **Terminals.** A pty in the daemon (`portable-pty`) with a terminal grid (`alacritty_terminal` or `vt100`, chosen by
@@ -147,7 +191,9 @@ Plugin text to a typed terminal is refused and its queued plugin texts are dropp
 providing an agent:
 - `launch(opts)` and `resume(sessionId)` → argv and env;
 - `onHook(event, payload)` → `{ status?, sessionId?, title? }`;
-- `setup(project)` → the agent's config: hooks pointing at `aloft hook`, skills, MCP.
+- `setup(project)` → the agent's config: hooks pointing at `aloft hook`, skills, MCP;
+- `trusted(folder)` → whether the agent's own config trusts the folder (below);
+- an isolated mode for guest-originated work (below).
 
 Statuses: `starting`, `busy`, `waiting`, `needs-you` (a permission prompt), `exited`, and `unknown` when the adapter
 is down (nothing is sent then). The daemon trusts an adapter's status only for terminals that adapter launched, and
@@ -156,13 +202,24 @@ an adapter stays up while its agents run.
 **The send gate** (core, as in v1): delivery only at `waiting`, as a bracketed paste plus Enter with paste markers
 stripped; text starting with `/`, `!`, `#` or `&` refused; queued while busy; one delivery per Stop.
 
+**Send outcome (ADR 0016):** every send through the gate returns a handle that settles once: delivered, dropped
+(typed, closed, queue cleared) or refused. The caller, plugin or view, gets the event.
+
+**Guest-originated agent work (ADR 0011):** a guest-originated call cannot use `processes.spawn`; it can only start an
+agent through the adapter's isolated mode (the adapter builds the argv and checks every flag in `--help`), and the
+daemon refuses when the adapter has no isolated mode. The adapter also has `trusted(folder) -> bool`, read-only from
+the agent's own config (Claude's `hasTrustDialogAccepted`, Codex's `trust_level`) and re-read at each start; an
+untrusted or unknown folder means isolated mode.
+
 **The hook path:** the agent runs `aloft hook <event>`; the terminal's token in its env identifies it; the daemon
 passes the event to the adapter and gets the status back, within a budget (about 2 s for a blocking Stop).
 
 **Messaging between agents (rooms' core):** pull only. The adapter's notify method carries a fixed pointer (for
 Claude, a Stop-hook block). Message text enters an agent only through its own `aloft room read`, fenced with a
 per-delivery nonce and acked before it is dequeued. The auto-delivery mark, pause and resume are the person's alone.
-Plugins own rooms; agents join by redeeming an invite.
+Plugins own rooms; agents join by redeeming an invite. The auto-delivery mark is on at every join (v1's loosening,
+ADR 0016) and the person's alone to turn off; the draft bit still holds a paste until the next prompt, and delivery
+stays pull-only behind the send gate.
 
 **Skills:** plugins contribute `SKILL.md` folders; each adapter installs them its agent's way (`--plugin-dir` for
 Claude). Nothing is written to `~/.claude` or `~/.codex`.
@@ -180,6 +237,9 @@ or JS entry for Deno), and:
 - `contributes`: views, actions, `aloft` commands, skills, a settings schema (no regexes; secret fields), services
   (`provides`, `uses`, `collects`), and `agent` for an adapter.
 
+**SDK range (ADR 0015):** the manifest's `sdk` range is checked at install, update and enable and refused with "needs
+agentloft >= X"; the marketplace hides entries the daemon cannot run. A page never loads half-broken.
+
 **Approval:** install shows the capabilities in plain words for the person to approve; an update that widens them
 asks again; a narrowing applies silently.
 
@@ -193,13 +253,13 @@ an allowed binary runs unsandboxed; npm packages with native addons do not run.
 start, idle stop (adapters stay up while their agents run).
 
 **The `ctx` API:**
-- data: `storage` (key-value and a data folder), `secrets` (keychain on desktop, key file on a server), `settings`
+- data: `storage` (key-value and a data folder), `secrets` (the install's secret store, §1), `settings`
   (global value plus per-project override), `oauth` (sign-in helper);
 - between plugins: `services` (call and emit by name, plain data, the project's provider pick), routed through the
   daemon;
 - UI: `views` (connections, post, open in a host), `actions`, `notify`;
 - work: `terminals` (open, beside or into a group, never focus-stealing), `agents` (open, status, send through the
-  gate), `rooms`, `processes`, `commands`;
+  gate), `rooms`, `processes`, `commands`, `transfers` (`offer(path)`, see §6);
 - context: `projects` (open and close events; the current call's project for app-scoped plugins).
 
 **Install:** a git URL pinned to a tag with its commit checked, the static marketplace index, or a linked folder for
@@ -209,7 +269,7 @@ development. `agentloft.*` ids are reserved for bundled plugins.
 
 **One store:** SQLite in the daemon (`<data>/agentloft.db`, WAL): projects, layout, terminal records for restore,
 installed plugins and their grants, devices, guests, settings, plugin key-value storage, rooms. Secrets never go in it
-(keychain on the desktop, key file on a server). Migrations only move forward and back up the file first.
+(the install's secret store, §1). Migrations only move forward and back up the file first.
 `AGENTLOFT_DATA_DIR` overrides the folder; tests always set it.
 
 **One change model:** every write goes through a typed domain (`layout`, `terminals`, `agents`, `plugins`, `access`,
@@ -227,6 +287,13 @@ committed and guarded by a bytes test. One WebSocket per client view:
 
 Each connection's outgoing queue is capped: past it, terminal streams pause and resync; a single oversized message is
 dropped and logged.
+
+**Transfers (ADR 0014):** the daemon owns downloads and uploads to the person's device. It owns the routes `/d/<token>`
+and `/u/<token>` (declared in the permission table), the tokens, the temp-then-link writer, the name checks and the
+paste of uploaded paths into a terminal. Plugins ask through `ctx.transfers.offer(path)`; a drop on a terminal is the
+shell's. Tauri on the daemon's own machine gets no download (Reveal in Finder); Tauri on a remote daemon downloads
+through the save gate for remote windows. The detailed token, writer and gate rules are decided in the Step 3.1 and
+3.6 designs from the rows of `docs/v1-invariants.md` section 6.
 
 **Versions:** the daemon serves the web client and the Deno host library, so both always match it. `aloft` and a
 Tauri shell connected to a remote daemon read the protocol version in `hello` and warn on a mismatch (`aloft hook`
@@ -262,8 +329,9 @@ implementation and a fake. A fake `claude` and a fake `codex` emulate hooks, Sto
 
 Each step has a test it must pass before the next starts.
 
-**Step 0: foundations (docs only).** This document, ADRs 0001–0009, and `docs/v1-invariants.md` (every v1 rule
-mapped to keep, plugin, structural, drop or open). *Passes when* the owner has read them and no question is open.
+**Step 0: foundations (docs only).** This document, ADRs 0001–0017, and `docs/v1-invariants.md` (every v1 rule
+mapped to keep, plugin, structural, drop or open). *Passes when* the owner has read them and no question is open
+(met on 2026-12-15: ADRs 0010 to 0017 answer the v1 checklist).
 
 **Step 1: protocol skeleton.** The `protocol` crate, TS generation with its bytes test, and the capability table
 mechanism (a method without a capability does not compile). *Passes when* one method runs end to end (Rust →

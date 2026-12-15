@@ -73,9 +73,9 @@ client view), "the person" is the owner at their own device.
 | A plugin command handed a tab id answers an unknown and a foreign id the same way | Otherwise it is an oracle for other tabs | **Keep (core)** in the SDK guide | §5 commands |
 | Plugin CLI commands and their stdin are always bounded (30 s plugin, 40 s client, exit 124); a new wait needs a deadline | A hung command hangs the agent's tool call | **Becomes structural**: every protocol request carries a deadline and is always answered | §6 protocol |
 | The CLI warns when its version differs from the running app's | Mismatched CLI and app misread each other | **Keep (core)** | §6 versioning |
-| Ask's process (the app's own `claude -p`) resolves to a window caller, never a tab, so its CLI calls get no shell-only command | A prompt-injected side chat must not reconfigure access | **Open** | §2 principals |
+| Ask's process (the app's own `claude -p`) resolves to a window caller, never a tab, so its CLI calls get no shell-only command | A prompt-injected side chat must not reconfigure access | **Keep (core)** | §2 child tokens, ADR 0011 |
 | The owner's Ask is a normal session with `--permission-prompts none` | Nothing can answer a prompt there; it would wait forever | **Keep (plugin: Ask)** | §5 |
-| A write guest's Ask adds `--restricted --safe-mode --strict-mcp-config --tools ""`; the mode comes from the daemon's view of who is asking, never the page | The process runs as the owner's OS user; `--restricted` alone still ran the owner's hooks | **Open** | §2, §5 |
+| A write guest's Ask adds `--restricted --safe-mode --strict-mcp-config --tools ""`; the mode comes from the daemon's view of who is asking, never the page | The process runs as the owner's OS user; `--restricted` alone still ran the owner's hooks | **Keep (core)** | §4, ADR 0011 |
 | Every flag an Ask or quick-chat run uses is checked in `claude --help` before each spawn | An older CLI that ignored `--safe-mode` would run a guest's chat with the owner's hooks | **Keep (plugin: Claude adapter)** | §4 adapters |
 | Ask's flag lists equal the real-CLI check script's, and that script runs after a change or a new Claude Code | Only the real CLI proves hooks and tools stay off | **Keep (plugin: Ask)** | §7 tests |
 | Read guests never get Ask or quick chat; write guests may (guests D-22) | A chat runs as the owner's OS user | **Keep (core)**: a capability the read-guest principal lacks | §2 guest, §5 |
@@ -83,7 +83,7 @@ client view), "the person" is the owner at their own device.
 | A guest's Ask chat is never stored, never continued in a tab, and ends on any change of that guest's access, widening included | Its mode and document were decided under the old access | **Keep (plugin: Ask)**; needs an access-change event in ctx | §5, §2 |
 | Continue in a tab waits for the Ask process to be gone before the tab resumes the session | Two writers corrupt one session file | **Keep (plugin: Ask)** with the adapter's resume | §4, §5 |
 | Handlers re-check the copy and the person after every await | Access may have changed while waiting | **Keep (core)** | §2 checked live |
-| The owner's Ask in a folder Claude Code never trusted runs with the guest isolation until it is trusted; trust read read-only from Claude's own record at each chat start, never wider than Claude Code's own check, unknown = untrusted, and the panel says so | `-p` shows no trust dialog, so a cloned repo's hooks would run unasked | **Open** | §4 adapters |
+| The owner's Ask in a folder Claude Code never trusted runs with the guest isolation until it is trusted; trust read read-only from Claude's own record at each chat start, never wider than Claude Code's own check, unknown = untrusted, and the panel says so | `-p` shows no trust dialog, so a cloned repo's hooks would run unasked | **Keep (plugin: Claude adapter)** | §4 `trusted(folder)`, ADR 0011 |
 | Quick chat (editor) runs a fixed argv: `--restricted --safe-mode --strict-mcp-config --tools Read,Grep,Glob --permission-prompts none` plus stream-json; the host refuses to spawn if `--help` lacks any | `--safe-mode` keeps the person's plugins, hooks, skills and CLAUDE.md out; prompts would hang | **Keep (plugin: editor)** | §5 |
 | Quick chat's model, effort and resume picks are checked against the plugin's own lists, never passed through from the page | A page string becomes an argument | **Keep (plugin: editor)** | §5 |
 | The Claude status view is a plugin (Sessions); core draws no session list of its own | Core stays the foundation; status display is replaceable | **Keep (plugin: Sessions)**; statuses themselves are core | §4 statuses |
@@ -97,7 +97,7 @@ client view), "the person" is the owner at their own device.
 | The CLI acks a read (and a Stop block) before the daemon dequeues it or counts it printed | A crash between would lose or duplicate messages | **Keep (core)** | §4 rooms |
 | `hook Stop` acks the block, then prints it, inside the 2 s budget; a connection that closes unacked means nothing was printed, so the plain Stop applies and the pointer is offered again | A half-delivered block would leave the agent stuck or the message lost | **Keep (core)** | §4 rooms |
 | The gate path honours the per-tab Stop cap too | Claude Code caps Stop blocks (8); a loop could otherwise run on through pastes | **Keep (core)** | §4 rooms, send gate |
-| The room mark ("deliver automatically") is ON at every join, a daemon constant, never an argument | Deliberate loosening: typing in a member tab no longer holds delivery for good | **Open** | §4 rooms |
+| The room mark ("deliver automatically") is ON at every join, a daemon constant, never an argument | Deliberate loosening: typing in a member tab no longer holds delivery for good | **Keep (core)** | §4 rooms, ADR 0016 |
 | After the join the mark is the person's alone: changed only from core chrome on their own tabs, never by a plugin, hook or CLI | A mark an agent could set would mean nothing | **Keep (core)** | §4 rooms, §2 |
 | The mark is bound to (tab, room): a new membership starts marked again | An old choice must not carry to a different room | **Keep (core)** | §4 rooms |
 | The draft bit holds a gate paste until the next prompt | Delivery must not land on a half-typed draft | **Keep (core)** | §4 rooms, typed |
@@ -118,7 +118,7 @@ client view), "the person" is the owner at their own device.
 | The daemon is the only authority: clients and plugin backends ask, it checks who is asking; never trust a project or tab id a plugin passes (Conventions) | A plugin naming another project's tab acts there | **Becomes structural**: every method declares its capability and target extractor in Rust (compile error without), checked per call against the connection's principal | §2 |
 | Who a caller is comes from the connection, frozen at hello, never from a payload; registering a client view takes the principal with no default | A payload claiming "owner" | **Becomes structural**: the principal is bound at connect | §2 principals |
 | Rights are read live on every call, event, port frame and HTTP route | A revoked guest would keep working until reconnect | **Keep (core)**: methods are checked live per call | §2 |
-| View message channels (plugin ports) and HTTP routes are checked live with the same rights as methods | The v2 summary names methods and events only; in v1 ports and routes needed their own checks | **Open** | §2, §3, §6 |
+| View message channels (plugin ports) and HTTP routes are checked live with the same rights as methods | The v2 summary names methods and events only; in v1 ports and routes needed their own checks | **Keep (core)** | §2 one table, ADR 0012 |
 | A revoked principal is nobody, never the owner | A fallback to owner on a missing record | **Keep (core)** | §2 |
 | "The person" is the owner principal, never "a remote view" (grep test on `.remote` uses) | "remote" is true for guests too, so using it as authority would let guests through | **Becomes structural**: principals distinguish owner device, trusted device and guest; there is no remote flag to misuse | §2 principals |
 | Every new method needs its remote and guest class in the same change; a missing row fails typecheck; default deny | A new channel would ship open to guests | **Becomes structural**: capability per method, generated table with snapshot test | §2 |
@@ -135,7 +135,7 @@ client view), "the person" is the owner at their own device.
 | Invite tokens are kept only as SHA-256 hashes, live only in the link's fragment, never logged; the log names a guest by invite name and device id | A log or a Referer leaking a live invite | **Keep (core)** | §2 access.log |
 | One device per invite (guests D-20) | A forwarded link would admit many devices | **Keep (core)** | §2 guest |
 | Invite redemption has its own failed-attempt bucket (guests D-19) | Guessing invites on a public tunnel must not slow the owner's sign-in | **Keep (core)** | gateway |
-| No guests while the gateway has no sign-in; switching to no sign-in with guests in or invites pending is refused (guests D-1, D-15) | With no cookie match the caller became the anonymous owner, so a guest dropping its cookie became the owner | **Open** | §2, gateway |
+| No guests while the gateway has no sign-in; switching to no sign-in with guests in or invites pending is refused (guests D-1, D-15) | With no cookie match the caller became the anonymous owner, so a guest dropping its cookie became the owner | **Drop** | ADR 0012 (no sign-in-less mode) |
 | Read guests read files only in page tabs shared with them and cannot open new ones (guests D-2) | Page tabs are project-wide | **Keep (core)** | §2, §3 |
 | Write guests close only tabs they opened; closing the owner's asks the owner (guests D-9) | A guest closing the owner's running agent | **Keep (core)** | §2 |
 | A write guest's new tab joins its own scope, is tagged, stays when the guest leaves, at most 4 per guest (guests D-21) | Unbounded spawning as the owner's OS user | **Keep (core)** | §2, §4 |
@@ -149,11 +149,11 @@ client view), "the person" is the owner at their own device.
 | Read guests of a plugin that is not guest-aware get a one-way (display-only) channel (guests D-17) | A plugin not written for guests would act on their messages as the owner | **Keep (core)** | §3 View channel |
 | Bundled plugins adopt guest visibility through the public API only (guests D-34) | No special case for first-party ids | **Keep (core)** | §5 |
 | A remote client cannot add or widen access (mode, bind, secrets, hosts, new devices); it may narrow (revoke, disconnect), logged with the acting device | A stolen browser session widening its own reach | **Keep (core)**: one trusted device for access widening | §2 trusted device |
-| The owner's browser may invite and upgrade a guest to write in server mode, behind an armed confirm (guests D-11) | A deliberate exception: a server has no desktop | **Keep (core)** as the trusted device's right | §2 trusted device; "server mode" per the server flag Open row |
-| Access-changing CLI commands are refused for any caller holding a tab token, before lookup; an unlisted name in that family throws; each handler refuses again | A prompt-injected agent reconfiguring access (not a boundary: same OS user) | **Keep (core)**: those methods need the local-shell capability, which the agent principal never holds; holds only once Open question 1 (a child process's principal) is answered | §2 principals |
+| The owner's browser may invite and upgrade a guest to write in server mode, behind an armed confirm (guests D-11) | A deliberate exception: a server has no desktop | **Keep (core)** as the trusted device's right | §2 trusted device; no server flag, ADR 0010 |
+| Access-changing CLI commands are refused for any caller holding a tab token, before lookup; an unlisted name in that family throws; each handler refuses again | A prompt-injected agent reconfiguring access (not a boundary: same OS user) | **Keep (core)**: those methods need the local-shell capability, which the agent principal never holds; holds through child tokens (ADR 0011) | §2 principals |
 | On a desktop host the CLI cannot invite or upgrade a guest to write; minting stays on the desktop page (guests D-25) | An agent with shell access minting guests | **Keep (core)** | §2 trusted device |
 | An approval (link, trash, download offer) is shared by every view: first answer wins, replayed on hello, a timeout denies | Two screens answering differently, or an ask lost on reconnect | **Keep (core)** | §2, §3 approvals |
-| An Allow counts from a client only when it is the desktop or the host is a server; elsewhere a remote client may only Deny (guests D-10) | A guest or remote tab approving something on the owner's machine | **Open** | §2 approvals |
+| An Allow counts from a client only when it is the desktop or the host is a server; elsewhere a remote client may only Deny (guests D-10) | A guest or remote tab approving something on the owner's machine | **Keep (core)** | §2 approvals, ADR 0010 |
 | The plugin-link (install a linked folder) approval is never a guest's (guests D-4) | Linking installs code that runs as the owner | **Keep (core)** | §5 install |
 | Every approval a browser may give uses the armed dialog: no default Allow, Enter and Space blocked, no focus taken from a terminal, Allow armed after about a second visible, a backdrop click answers nothing | A keystroke meant for a terminal would click Allow | **Keep (core)** | §3 core confirm |
 
@@ -175,49 +175,48 @@ client view), "the person" is the owner at their own device.
 | Plugin pages use relative URLs; root-absolute `src`/`href` in HTML are rewritten, and linking warns | Root-absolute URLs break under the token prefix | **Keep (core)** | §3 View, §5 SDK |
 | Links a plugin opens go to the person's client (a notice in browser views); a server never opens a browser on itself | Nobody is at the server's screen; a link opened there is lost or acts as the server | **Keep (core)** | §3, §5 ctx |
 | A page-tab channel is never closed by the relay: past its high water it is paused and resynced, and a single message too large for a frame is dropped alone, logged once per port | Pausing for one oversize message looped until the connect cap cut the tab off | **Keep (core)**: per-connection queue cap | §6 |
-| Core notices on a server are a stdout line each, last 50 kept for status; plain text, no link, no plugin text, never a mail subject in the log | Server logs are read by others; plugin text in a core notice is spoofing | **Keep (core)** | §1 daemon, notify; "server" per the server flag Open row |
-| The daemon's Browser shows local files and ports through its proxy, each port its own origin | v1's remote windows blocked loopback requests so a remote page could not reach the viewer's local services; v2's proxy reaches the host's | **Open** | Brainstorm #2, §2 |
-| Pages in a web view (remote windows, streamed pages) reject certificate errors, cancel login prompts, file choosers and print | A page could raise native UI nobody answers or trick a click | **Open** | §3 Tauri shell |
-| Remote servers: a remote window is a sandboxed browser tab, no preload, its own partition per server, never a project window | A server's page with the desktop's powers | **Open** | not in v2 |
-| Remote servers: the device cookie is stored encrypted and kept in the jar as a session cookie only, never on disk | A cookie file on disk is a credential to the server | **Open** | not in v2 |
-| Remote servers: SSH is built in (one module), the system `ssh` is never spawned, the remote command is fully single-quoted with `'`, `\`, `!` and control characters refused | The person's ssh config and shell parsing run untrusted words | **Open** | not in v2 |
-| Remote servers: the app owns the loopback listener of a built-in tunnel; "My own tunnel" cannot verify the listener, so every cookie-bearing request waits for a passed probe, and the docs say so | Another local process holding the port gets the cookie | **Open** | not in v2 |
-| Remote servers: nothing from a connect's answers (host key, secret, record) is saved before the window opens | A failed or hostile connect leaves trust behind | **Open** | not in v2 |
-| Remote servers: a changed host key is never a question, it is refused and fixed only by Forget | People click through key-change prompts | **Open** | not in v2 |
-| Remote servers: passwords, passphrases and cookies sit only in the encrypted record, never in lists, logs or events | Secrets in a list reach every client | **Open** | not in v2 |
-| Remote servers: the picker's channels answer the local picker only; machine chips carry counts under opaque per-run ids, never the saved server id; the "This computer" navigation is cancelled and reads nothing else from the URL | A remote page probing or steering the local picker | **Open** | not in v2 |
-| The guest's own app may trust a self-signed certificate only as pinned by the invite link, after one prompt; a changed certificate is refused (guests D-29) | Blind trust of self-signed certs; a re-prompt invites click-through | **Open** | not in v2 |
+| Core notices on a server are a stdout line each, last 50 kept for status; plain text, no link, no plugin text, never a mail subject in the log | Server logs are read by others; plugin text in a core notice is spoofing | **Keep (core)** | §1 daemon, notify; no server flag, ADR 0010 |
+| The daemon's Browser shows local files and ports through its proxy, each port its own origin | v1's remote windows blocked loopback requests so a remote page could not reach the viewer's local services; v2's proxy reaches the host's | **Keep (core)** | §3 proxy reach, ADR 0013 |
+| Pages in a web view (remote windows, streamed pages) reject certificate errors, cancel login prompts, file choosers and print | A page could raise native UI nobody answers or trick a click | **Keep (core)** | §3 Tauri web views, ADR 0013 |
+| Remote servers: a remote window is a sandboxed browser tab, no preload, its own partition per server, never a project window | A server's page with the desktop's powers | **Keep (core)** | §1 remote picker, ADR 0013 |
+| Remote servers: the device cookie is stored encrypted and kept in the jar as a session cookie only, never on disk | A cookie file on disk is a credential to the server | **Keep (core)** | §1 remote picker, ADR 0013 |
+| Remote servers: SSH is built in (one module), the system `ssh` is never spawned, the remote command is fully single-quoted with `'`, `\`, `!` and control characters refused | The person's ssh config and shell parsing run untrusted words | **Keep (core)** | §1 remote picker, ADR 0013 |
+| Remote servers: the app owns the loopback listener of a built-in tunnel; "My own tunnel" cannot verify the listener, so every cookie-bearing request waits for a passed probe, and the docs say so | Another local process holding the port gets the cookie | **Keep (core)** | §1 remote picker, ADR 0013 |
+| Remote servers: nothing from a connect's answers (host key, secret, record) is saved before the window opens | A failed or hostile connect leaves trust behind | **Keep (core)** | §1 remote picker, ADR 0013 |
+| Remote servers: a changed host key is never a question, it is refused and fixed only by Forget | People click through key-change prompts | **Keep (core)** | §1 remote picker, ADR 0013 |
+| Remote servers: passwords, passphrases and cookies sit only in the encrypted record, never in lists, logs or events | Secrets in a list reach every client | **Keep (core)** | §1 remote picker, ADR 0013 |
+| Remote servers: the picker's channels answer the local picker only; machine chips carry counts under opaque per-run ids, never the saved server id; the "This computer" navigation is cancelled and reads nothing else from the URL | A remote page probing or steering the local picker | **Keep (core)** | §1 remote picker, ADR 0013 |
+| The guest's own app may trust a self-signed certificate only as pinned by the invite link, after one prompt; a changed certificate is refused (guests D-29) | Blind trust of self-signed certs; a re-prompt invites click-through | **Keep (core)** | §1 remote picker, ADR 0013 |
 | The wrong CLI on a machine running both a desktop and a server cockpit is named in the error | Calls would reach the other instance | **Drop**: one daemon per OS user, `aloft` always reaches it | §1 |
 
 ## 6. Files: downloads and uploads
 
-Every Keep row below is conditional on the two Open rows that ask whether downloads and uploads are core daemon routes
-in v2; "file transfer route (Open)" in the last column marks that.
+The Keep rows below follow the two rows that made downloads and uploads core daemon routes (ADR 0014); "§6 Transfers, ADR 0014" in the last column marks that.
 
 | Rule (v1) | Why | v2 | Where in v2 |
 |---|---|---|---|
-| Downloads to the person's device (a file or a streamed zip of a folder) exist as a core route | Browser views need the files on their own device | **Open** | not in v2 |
+| Downloads to the person's device (a file or a streamed zip of a folder) exist as a core route | Browser views need the files on their own device | **Keep (core)** | §6 Transfers, ADR 0014 |
 | The outside-file rule (which paths may be handed out) has one source in core that the Files and editor plugins import; core to plugin, never back | A plugin edit must not widen what the daemon hands out | **Keep (core)** | §5 path fences |
-| A download token is one-use, 60 s, 32 random bytes in memory only, bound to device, view, window and path, and to the cookie | A leaked URL is useless elsewhere or later | **Keep (core)** | file transfer route (Open) |
-| Every download refusal is a 204 with no body plus a failure event to the token's view | No oracle; the view still learns it failed | **Keep (core)** | file transfer route (Open) |
-| The token is consumed in the same synchronous step as the 200 head | Two racing requests both streaming | **Keep (core)** | file transfer route (Open) |
-| Revoke, disconnect, leaving no-sign-in and listener stop drop live download streams | A revoked device would keep streaming | **Keep (core)** | file transfer route (Open), §2 |
-| No download token for the desktop page or the hidden page | They are not a person's device | **Open** | Tauri shell |
+| A download token is one-use, 60 s, 32 random bytes in memory only, bound to device, view, window and path, and to the cookie | A leaked URL is useless elsewhere or later | **Keep (core)** | §6 Transfers, ADR 0014 |
+| Every download refusal is a 204 with no body plus a failure event to the token's view | No oracle; the view still learns it failed | **Keep (core)** | §6 Transfers, ADR 0014 |
+| The token is consumed in the same synchronous step as the 200 head | Two racing requests both streaming | **Keep (core)** | §6 Transfers, ADR 0014 |
+| Revoke, disconnect, leaving no-sign-in and listener stop drop live download streams | A revoked device would keep streaming | **Keep (core)** | §6 Transfers, ADR 0014, §2 |
+| No download token for the desktop page or the hidden page | They are not a person's device | **Keep (core)** | §6 Transfers, ADR 0014 |
 | `download` offers from the CLI go through the shared asks with hold (a later browser finds them on hello); accept is taken from the connection; the CLI waits at most 30 s | An agent pushing files to a device unasked | **Keep (core)** | §2 approvals |
 | Read guests never download; write guests may, to their own device (guests D-23) | A read guest copying the owner's files out | **Keep (core)** | §2 guest |
 | The Files menu always shows both zip items on a folder | The page cannot know whether `.git` or `node_modules` would be left out | **Keep (plugin: Files)** | §5 |
-| A remote window's download: own server's origin only, a click within 5 s, one at a time and 3 per 10 s, 4 GiB cap, sanitised name, hidden temp then exclusive link, never opened, no dialog | A remote page writing arbitrary files to the desktop | **Open** | not in v2 |
-| Uploads from the person's device (Files' Upload here, drops and pastes onto a tab) exist as a core route | A browser view has no other way to give files | **Open** | not in v2 |
-| The upload route is the only one taking a PUT, admitted before the guest block and behind the full cookie-and-key check | An unauthenticated write route | **Keep (core)** | file transfer route (Open) |
-| An upload token is per file, multi-use for chunks, minted for and bound to the device, with one 60 s idle clock; chunks sized to finish inside the 30 s request bound | A stalled upload holding a temp forever | **Keep (core)** | file transfer route (Open) |
-| Upload answers are JSON with real statuses; a guest not entitled gets the guest block's 404 byte for byte | No oracle | **Keep (core)** | file transfer route (Open) |
-| Every teardown (revoke, disconnect, leaving no-sign-in, listener stop, window close, any narrowing of a guest) deletes its temp; a cancel or idle with a settled file finishes it instead | Revoked uploads would leave files behind | **Keep (core)** | file transfer route (Open), §2 |
-| While the writer holds a chunk the socket's idle timeout is ignored | A slow copy commit has nothing on the socket and would be cut | **Keep (core)** | file transfer route (Open) |
-| The writer writes a temp beside the target and commits by exclusive link (rename only for Replace, exclusive copy where hard links fail); never overwrite or follow | Overwriting a file or following a planted link | **Keep (core)** | file transfer route (Open) |
+| A remote window's download: own server's origin only, a click within 5 s, one at a time and 3 per 10 s, 4 GiB cap, sanitised name, hidden temp then exclusive link, never opened, no dialog | A remote page writing arbitrary files to the desktop | **Keep (core)** | §6 Transfers, ADR 0014 |
+| Uploads from the person's device (Files' Upload here, drops and pastes onto a tab) exist as a core route | A browser view has no other way to give files | **Keep (core)** | §6 Transfers, ADR 0014 |
+| The upload route is the only one taking a PUT, admitted before the guest block and behind the full cookie-and-key check | An unauthenticated write route | **Keep (core)** | §6 Transfers, ADR 0014 |
+| An upload token is per file, multi-use for chunks, minted for and bound to the device, with one 60 s idle clock; chunks sized to finish inside the 30 s request bound | A stalled upload holding a temp forever | **Keep (core)** | §6 Transfers, ADR 0014 |
+| Upload answers are JSON with real statuses; a guest not entitled gets the guest block's 404 byte for byte | No oracle | **Keep (core)** | §6 Transfers, ADR 0014 |
+| Every teardown (revoke, disconnect, leaving no-sign-in, listener stop, window close, any narrowing of a guest) deletes its temp; a cancel or idle with a settled file finishes it instead | Revoked uploads would leave files behind | **Keep (core)** | §6 Transfers, ADR 0014, §2 |
+| While the writer holds a chunk the socket's idle timeout is ignored | A slow copy commit has nothing on the socket and would be cut | **Keep (core)** | §6 Transfers, ADR 0014 |
+| The writer writes a temp beside the target and commits by exclusive link (rename only for Replace, exclusive copy where hard links fail); never overwrite or follow | Overwriting a file or following a planted link | **Keep (core)** | §6 Transfers, ADR 0014 |
 | Each temp is recorded with its project root before it is created; the start sweep deletes only recorded temps still inside their root | A crash leaves temps; a sweep by name pattern could delete the person's files | **Keep (core)**: record in the SQLite store | §6 store |
-| Names are checked by the daemon (hidden or control text, `.git` refused); never trust a name, size or folder from the page | A page writing into `.git/hooks` | **Keep (core)** | file transfer route (Open) |
-| Deletes are checked against the written file's identity and unlink after re-reading the folder's real path; the residual same-user race is accepted and documented | A swapped folder or file would make the app delete something else | **Keep (core)** | file transfer route (Open) |
-| A committed temp is never truncated; only an abort's discard truncates | A hard-linked temp is the placed file | **Keep (core)** | file transfer route (Open) |
+| Names are checked by the daemon (hidden or control text, `.git` refused); never trust a name, size or folder from the page | A page writing into `.git/hooks` | **Keep (core)** | §6 Transfers, ADR 0014 |
+| Deletes are checked against the written file's identity and unlink after re-reading the folder's real path; the residual same-user race is accepted and documented | A swapped folder or file would make the app delete something else | **Keep (core)** | §6 Transfers, ADR 0014 |
+| A committed temp is never truncated; only an abort's discard truncates | A hard-linked temp is the placed file | **Keep (core)** | §6 Transfers, ADR 0014 |
 | A plugin page asks to upload by posting to its parent; the shell accepts it only from a mounted panel frame (checked against the event source) and names the panel, which the daemon resolves against the layout | A page claiming to be another panel, or an overlay starting uploads | **Keep (core)** | §3 View channel |
 | A file is read only in the page and sent as `fetch` PUT slices, never XHR | XHR PUT of a whole File failed; slices let the chunk size adapt | **Keep (core)** | web client |
 | The terminal paste after an upload: the daemon checks and writes in one synchronous step, as the calling view's own input (so the tab becomes typed), bracketed when the terminal is in that mode; the client types nothing | A round trip let the agent reach a permission dialog before the paste | **Keep (core)** | §4 terminals |
@@ -225,7 +224,7 @@ in v2; "file transfer route (Open)" in the last column marks that.
 | A path with a control, bidi or invisible character is never pasted | A crafted name becomes keystrokes | **Keep (core)** | §4 |
 | Upload channels serve only remote views; guests need write | Desktop uses local paths; read guests must not write | **Keep (core)** | §2 |
 | A drop on an agent or shell tab in the desktop pastes the dropped paths (no upload), through the terminal's own paste | A local drop has real paths; uploading copies for nothing | **Keep (core)** in the Tauri shell | §3 Tauri shell |
-| Trash goes through an approval in server mode; a guest on a desktop host may only Deny | Deleting files from a browser with nobody at the host | **Keep (core)** | §2 approvals; "server mode" per the server flag Open row |
+| Trash goes through an approval in server mode; a guest on a desktop host may only Deny | Deleting files from a browser with nobody at the host | **Keep (core)** | §2 approvals; no server flag, ADR 0010 |
 
 ## 7. Plugins and marketplace
 
@@ -259,7 +258,7 @@ in v2; "file transfer route (Open)" in the last column marks that.
 | Processes were not a capability, because a host could exec anyway; the cap and the kill were the control | Honest about the v1 boundary | **Becomes structural**: no `--allow-run`; the daemon is the only way to start a process, with a binary allow-list approved at install | §5, summary over Brainstorm #3 |
 | The editor's saves are compare-and-swap against what was last read; a write the agent made meanwhile is merged or conflicted, never overwritten | Silently losing the agent's edit | **Keep (plugin: editor)** | later run |
 | The editor's backend is the only LSP client (initialize, config, URI checks, method allow-list); a page never sends LSP and never names a binary | A page choosing a binary to run | **Keep (plugin: editor)** | later run |
-| The overlay kit is vendored by each plugin and pinned by a test, never served by the app | A served kit 404s on an older app and changes under every plugin at each release | **Open** | §3 SDK bundles |
+| The overlay kit is vendored by each plugin and pinned by a test, never served by the app | A served kit 404s on an older app and changes under every plugin at each release | **Becomes structural** | §3 versioned SDK bundles plus §5 SDK range, ADR 0015 |
 | The panel SDK is built as a classic script with no `require`; constants it shares with the daemon live in their own leaf files | A shared bundle chunk loaded with `require` threw in a page | **Drop**: an electron-vite build quirk; v2 serves versioned SDK bundles | §3 SDK bundles |
 | No check of the app may rest on plugin-vendored code | The plugin controls those bytes | **Keep (core)** | §3, §5 |
 
@@ -269,13 +268,13 @@ in v2; "file transfer route (Open)" in the last column marks that.
 |---|---|---|---|
 | A per-view overlay gets one page per view; the daemon mints each copy id, binds it to the view, and accepts a copy's calls only from that view while it is live | A stale or foreign copy acting | **Becomes structural**: one View instance per client view, its channel bound to that connection | §3 View |
 | Owner views always get a copy; guests are admitted live on every connect, message and growth; read guests of a non-aware plugin get a one-way copy | Guests seeing what they may not | **Keep (core)** | §3, §2 |
-| An overlay's provenance (`via`: every plugin it was opened or filled for) only grows, from the daemon's own record of the caller chain; a guest sees it only if every `via` plugin is visible; a growth releases the guest's copy before the post that grew it; an unreadable source fails closed | Plugin A showing plugin B's data to a guest who may not see B | **Open** | §3, §2 |
+| An overlay's provenance (`via`: every plugin it was opened or filled for) only grows, from the daemon's own record of the caller chain; a guest sees it only if every `via` plugin is visible; a growth releases the guest's copy before the post that grew it; an unreadable source fails closed | Plugin A showing plugin B's data to a guest who may not see B | **Becomes structural** | §2 static closure, ADR 0015 |
 | Release and hide are separate: release only lets go; hide is a read guest's close, recorded per guest, refused for the owner and write guests | One guest closing the window for everyone | **Keep (core)** | §3 overlay host |
 | A view's `from` (view, access, person) is filled by the daemon and parsed in one place; an author comes from it, never the page | A page forging the author | **Keep (core)** | §3 View channel |
-| Overlay notes are kept by the daemon, because only it composes Discuss and knows whether a send was delivered or dropped | In a plugin it would need a persisted delivered/dropped event | **Open** | §3, Notes as plugin |
-| Notes: the key and opener come from the daemon's record, the copy must be the caller's own live copy, the author is the daemon's | Writing notes into someone else's overlay | **Keep (core)** for the inputs it supplies; storage per the Open row | §3 |
+| Overlay notes are kept by the daemon, because only it composes Discuss and knows whether a send was delivered or dropped | In a plugin it would need a persisted delivered/dropped event | **Keep (plugin: Notes)** | §4 send outcome, ADR 0016 |
+| Notes: the key and opener come from the daemon's record, the copy must be the caller's own live copy, the author is the daemon's | Writing notes into someone else's overlay | **Keep (core)** for the inputs it supplies; storage per the Notes plugin row (ADR 0016) | §3 |
 | Notes caps refuse, never cut | A silently shortened note is worse than an error | **Keep (plugin: Notes)** | later run |
-| Discuss removes only notes still at their sent revision, and only once the send is delivered | A note edited while the send waited, or a send still queued, would lose notes | **Open** | §3, §4 send gate |
+| Discuss removes only notes still at their sent revision, and only once the send is delivered | A note edited while the send waited, or a send still queued, would lose notes | **Keep (plugin: Notes)** | §4 send outcome, ADR 0016 |
 | A top-level `$cc` field in a page message is the app's: every plugin post path refuses it and the daemon marks its own pushes | A plugin faking core's answers to its own page | **Keep (core)** | §3 View channel |
 | Every page request is answered, `ok: false` on refusal | A page hanging forever | **Becomes structural**: every protocol request answered | §6 |
 | A new page operation becomes a daemon method with its classes | Ops slipping past the permission table | **Becomes structural**: capability per method | §2 |
@@ -289,7 +288,7 @@ in v2; "file transfer route (Open)" in the last column marks that.
 | Plugin terminal buttons are clicked only from core chrome, never from a page | A page triggering another plugin's action | **Keep (core)** | §3 Action |
 | A tab's flag is the person's alone: written only from core chrome on their own tabs; never by a plugin, never read from a hook or plugin payload | A mark a plugin could set would mean nothing | **Keep (core)** | §3 Action, §2 |
 | A plugin tab toggle's switch is the person's alone; the plugin only sets busy or unavailable | A plugin switching itself on for a tab | **Keep (core)** | §3 tab switch Action |
-| Tab toggles work only from the owner's desktop page: closed to remote views, guests, and in server mode | The switch starts work as the owner on a reply | **Open** | §3, §2 |
+| Tab toggles work only from the owner's desktop page: closed to remote views, guests, and in server mode | The switch starts work as the owner on a reply | **Keep (core)** | §2 tab toggles, ADR 0010 |
 | The "turn on in new tabs" default has one writer and applies only to tabs the owner opens from the desktop; every other open (plugin, Discuss, Ask, guest, restore) starts off | A plugin or restore path switching toggles on unasked | **Keep (core)** | §3, §4 |
 | A stored toggle counts only while the running manifest declares it with the same `replies` bit; otherwise dropped, and uninstall sweeps it; the click carries the bit it showed | A plugin update quietly gaining replies from tabs switched on before | **Keep (core)** | §5 manifest |
 | Toggle replies go from the hook path through a sink that never throws into a hook, to the one plugin per switch | A plugin error failing the agent's hook | **Keep (core)** | §4 hook |
@@ -322,9 +321,9 @@ in v2; "file transfer route (Open)" in the last column marks that.
 | Rule (v1) | Why | v2 | Where in v2 |
 |---|---|---|---|
 | The OS keychain is reached through one secret-store module only | Keychain calls scattered past the test fake would hit the real keychain in tests | **Keep (core)**: one secret-store trait, fake in tests | §5 secrets, §7 |
-| The secret store is chosen by the one server flag (server: key file, desktop: keychain), never by the keychain's state | A keychain that fails once would silently move secrets to a file | **Open** | §5 secrets |
+| The secret store is chosen by the one server flag (server: key file, desktop: keychain), never by the keychain's state | A keychain that fails once would silently move secrets to a file | **Keep (core)** | §1 platform, ADR 0010 |
 | Chromium's own password store is kept off the keychain on a server | The keychain prompts with nobody at the screen | **Drop**: no Chromium in the daemon | §1 |
-| An ad-hoc signed app's keychain ACL resets on every update | Every update prompts for keychain access, unanswerable on a server | **Open** | §1, §7 release |
+| An ad-hoc signed app's keychain ACL resets on every update | Every update prompts for keychain access, unanswerable on a server | **Keep (core)** | §1 platform, ADR 0017 |
 | The key file is created exclusively with 0600, read without following links and checked by `fstat` on that descriptor, never created again over an existing file | A planted link or a lax file mode exposes every secret | **Keep (core)** | §5 secrets |
 | Key file values are versioned AES-256-GCM; each store refuses the other's values with its own message; a client never shows "set" for a value it cannot read | After a mode switch a secret the store cannot read must not show as present | **Keep (core)** | §5 secrets |
 | Plugin secret fields live in the secret store under per-field keys (global and per-project), never in plain settings | Secrets in a settings file | **Keep (core)** | §5 settings |
@@ -341,14 +340,14 @@ in v2; "file transfer route (Open)" in the last column marks that.
 | A server never shows a native dialog: a message box rejects, an open dialog cancels, an error box is a log line | Under headless Ozone a message box aborts the process | **Becomes structural**: the daemon has no UI; dialogs are client UI | §1, §3 |
 | The one dialog a macOS server shows is a reopen notice, only on a Dock reopen, one at a time | LaunchServices turns a reopened process into a Dock app | **Drop**: the daemon is a separate background service | §1 |
 | Reveal, open-with-system and trash go through one adapter; tests replace it | A test run opening Finder or trashing real files | **Keep (core)**; on a daemon with no desktop, reveal and open become client actions | §1, §3 |
-| Keep-awake: one blocker per hold, so keep-awake and a server's whole-run hold never release each other; on Linux each hold also takes a logind inhibitor through one module | Releasing one hold would drop the other and let the server sleep | **Open** | §1 |
+| Keep-awake: one blocker per hold, so keep-awake and a server's whole-run hold never release each other; on Linux each hold also takes a logind inhibitor through one module | Releasing one hold would drop the other and let the server sleep | **Keep (core)** | §1 platform, ADR 0010 |
 | Hung off-screen pages get their renderer killed by pid from one module, never by the crash API | A core-dumping host held the crash 40 s | **Drop**: no streamed web views | Brainstorm #2 |
 
 ## 12. Server mode, platform and distribution
 
 | Rule (v1) | Why | v2 | Where in v2 |
 |---|---|---|---|
-| Server mode is one flag decided once at start and passed in; never re-derived from `DISPLAY` or a payload | Services disagreeing about whether anyone is at the screen | **Open** | §1 |
+| Server mode is one flag decided once at start and passed in; never re-derived from `DISPLAY` or a payload | Services disagreeing about whether anyone is at the screen | **Drop** | ADR 0010 (no server flag) |
 | On Linux the server re-executes itself in place with headless switches; on failure spawns and watches; never `try`/`catch` around `execve` | Electron needs its switches before start; a failed execve aborts | **Drop**: the daemon is a plain Rust binary | §1 |
 | Desktop and server run one at a time on a Mac; a server launch that loses the lock exits | Two instances fighting for the same data | **Becomes structural**: one daemon per OS user; the desktop is a client of it | §1 |
 | The macOS server's accessory policy, no GPU, mock keychain; no Dock-hiding keys in the app's packaging | Electron app shape | **Drop**: the daemon has no Dock presence | §1 |
@@ -360,7 +359,7 @@ in v2; "file transfer route (Open)" in the last column marks that.
 | Test hooks need the test flag and are never active in a packaged build; "skip bundled plugins" needs the test flag too | A test hook in production is a backdoor | **Keep (core)** | §7 |
 | CI workflows use first-party actions only, pinned to commit SHAs, least permissions, the token only in the step that needs it; unit tests read the workflow files | Supply-chain attacks through actions | **Keep (core)** | §7 CI |
 | The build tool never publishes; a tag makes a draft release | An accidental publish of an unreviewed build | **Keep (core)** | §7 release |
-| The update check is notice-only, a setting, and never hits the network in test runs | Silent updates of a tool that runs agents | **Open** | §1, §7 |
+| The update check is notice-only, a setting, and never hits the network in test runs | Silent updates of a tool that runs agents | **Keep (core)** | §1 platform, ADR 0017 |
 
 ## 13. Testing
 
@@ -379,72 +378,47 @@ in v2; "file transfer route (Open)" in the last column marks that.
 | Many e2e suites ran on one OS only (macOS or Linux), recorded per feature | Platform bugs ship untested | **Keep (core)**: macOS and Linux CI run every suite | §7 |
 | The headless server start, the SSH client under BoringSSL and off-screen input each need their own script | Electron-specific paths no e2e covers | **Drop**: those paths are gone | §1 |
 
-## Open rows
+## Resolved open questions
 
-Each needs a decision before the v2 design section it touches is frozen. Rows that share one question are listed
-together; the area name points at the table above.
+All 24 questions were answered on 2026-12-15 (`docs/brainstorm-2026-12-15.md`, "Open questions round"). The Open rows
+above carry their verdicts.
 
-**A. What replaces "server mode"** (one question for four rows)
-1. *Server, platform and distribution*: "Server mode is one flag decided once": v2 has no server mode, only a daemon
-   with no desktop. What replaces the flag, who decides it, and when? Rows that still say "server mode" (trash approval,
-   the owner's browser inviting, core notices) read through this answer.
-2. *Permissions*: "An Allow counts from a client only when it is the desktop or the host is a server": which principals
-   may Allow an approval (owner devices, the trusted device), and do guests stay Deny-only?
-3. *Views*: "Tab toggles work only from the owner's desktop page": may an owner's browser device flip a toggle, and what
-   replaces "not in server mode"?
-4. *Secrets*: "The secret store is chosen by the one server flag": what tells the daemon to use the key file instead of
-   the keychain, never deciding by the keychain's state?
+**A. What replaces "server mode"**
+1. Server flag: none; each rule keys on something principled. ADR 0010.
+2. Who may Allow: any owner device; guests never Allow; widening stays trusted-device only. ADR 0010.
+3. Tab toggles: any owner device, a browser included. ADR 0010.
+4. Secret store: install-time setting `secrets: keychain | keyfile`, switched only by `aloft secrets migrate`. ADR 0010.
 
 **B. Agents and Ask**
-5. *Agents*: "Ask's process resolves to a window caller": what principal does `aloft` get inside a child the daemon
-   spawned for a plugin (Ask's `claude -p`, any plugin process)? With no terminal token it would read as the local shell
-   and get access-changing commands.
-6. *Agents*: "A write guest's Ask adds the isolation flags": with Ask a plugin feature, who chooses and enforces the guest
-   flags, given the process runs as the owner's OS user?
-7. *Agents*: "The owner's Ask in an untrusted folder runs isolated": does the Claude adapter own the trust check, and
-   what is Codex's equivalent?
+5. A child's principal: a token in every spawned child's env (plugin or agent); token-less means the local shell. ADR 0011.
+6. Guest flags: the daemon refuses `processes.spawn` for guest-originated calls; only the adapter's isolated mode. ADR 0011.
+7. Untrusted folders: adapter method `trusted(folder)`; untrusted or unknown means isolated mode. ADR 0011.
 
 **C. Rooms**
-8. *Rooms*: "The room mark is ON at every join": keep v1's late loosening as v2's default, or start unmarked?
+8. Room mark: on at every join, the person's alone to turn off. ADR 0016.
 
 **D. Permissions and guests**
-9. *Permissions*: "View message channels and HTTP routes are checked live": does the generated permission table cover
-   view channels and HTTP routes, or only methods and events?
-10. *Permissions*: "No guests while the gateway has no sign-in": does v2 have a no-sign-in mode at all; if so, how is the
-    anonymous caller kept from being the owner?
+9. Table scope: methods, events, view messages and every HTTP route, compile-checked. ADR 0012.
+10. No-sign-in mode: none; no anonymous caller. ADR 0012.
 
 **E. Web, proxy and remote**
-11. *Web*: "The Browser shows local files and ports through its proxy": which principals may use the proxy (guests,
-    plugins, a remote owner device), and which ports and paths may it reach?
-12. *Web*: "Pages in a web view reject certificate errors, cancel login prompts, file choosers and print": what does the
-    Tauri web view do with these for proxied and external pages?
-13. *Web*: the eight remote-server rows (remote window is a sandboxed tab; device cookie session-only; built-in SSH with a
-    quoted remote command; the app owns the tunnel listener; nothing saved before the window opens; a changed host key is
-    refused; secrets only in the encrypted record; picker channels and machine chips): does v2 have a desktop client that
-    connects to another machine's daemon? If yes carry all eight, if no drop them.
-14. *Web*: "The guest's own app trusts a certificate only as pinned by the invite": same question as 13, for a guest's
-    Tauri shell reaching another owner's daemon.
+11. Proxy reach: ports the person or an agent opened, guests only shared ones, loopback, project folder files. ADR 0013.
+12. Tauri web views: no IPC for pages, certificate errors rejected, system browser for new windows. ADR 0013.
+13. Remote servers: the picker stays; all eight rules carry over. ADR 0013.
+14. Guest certificate pin: carries over. ADR 0013.
 
 **F. Files**
-15. *Files*: "Downloads exist as a core route": a daemon route, a Files-plugin feature over the proxy, or both?
-16. *Files*: "No download token for the desktop page": does the Tauri desktop take downloads at all, or save locally?
-17. *Files*: "A remote window's download gates": follows question 13.
-18. *Files*: "Uploads exist as a core route": a daemon route (tokens, temp-then-link writer, terminal paste) or a plugin
-    feature on daemon primitives?
+15. Downloads: daemon routes, plugins ask through `ctx.transfers.offer`. ADR 0014.
+16. Tauri downloads: none on the daemon's own machine (Reveal in Finder); save gate for a remote daemon. ADR 0014.
+17. Remote window download gates: carried (follows 13). ADR 0014.
+18. Uploads: daemon route with tokens, writer and terminal paste. ADR 0014.
 
 **G. Views and overlays**
-19. *Plugins*: "The overlay kit is never served by the app": v2 serves versioned immutable SDK bundles, which answers
-    "changes under every plugin" but not "404 on an older app". How does a plugin needing a newer bundle behave on an
-    older daemon?
-20. *Views*: "An overlay's provenance (`via`) only grows": does v2 track which plugins' data a view shows, so a guest is
-    never shown a view filled with a hidden plugin's data?
-21. *Views*: "Overlay notes are kept by the daemon" and "Discuss removes only delivered notes": with Notes a plugin, how
-    does it learn a send was delivered or dropped?
+19. SDK skew: `sdk` range checked at install, update and enable; marketplace hides what the daemon cannot run. ADR 0015.
+20. Provenance: static closure over services, no run-time `via`. ADR 0015.
+21. Send outcome: a handle that settles once as delivered, dropped or refused. ADR 0016.
 
 **H. Secrets, platform and distribution**
-22. *Secrets*: "An ad-hoc signed app's keychain ACL resets on every update": will the daemon be signed so its keychain
-    access survives updates, and what happens when the keychain prompts with nobody at the screen?
-23. *Processes*: "Keep-awake: one blocker per hold": does the daemon hold the machine awake (a server, running agents),
-    with per-hold counting?
-24. *Server, platform and distribution*: "The update check is notice-only": notice-only as in v1, or a Tauri or daemon
-    auto-update?
+22. Keychain: one master key, other secrets encrypted in a file; signing and notarization; "locked" on a denied prompt. ADR 0017.
+23. Keep awake: a setting (never, while agents work, always), per-hold counting. ADR 0010.
+24. Updates: signed, one click, never silent, wait for idle agents; package installs get a notice. ADR 0017.
