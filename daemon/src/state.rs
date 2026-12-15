@@ -81,6 +81,10 @@ impl State {
             let p = projects.get(project).ok_or("no such project")?;
             p.dir.clone().ok_or("this project has no folder to open a terminal in")?
         };
+        // Checked here: the pty would start the program in the home folder instead.
+        if !dir.is_dir() {
+            return Err(format!("the project's folder {} is not a directory", dir.display()));
+        }
         let backend = self.spawner.backend.as_ref().ok_or("no pty backend in this build")?;
         let id = self
             .last_terminal
@@ -220,5 +224,18 @@ mod tests {
             .unwrap()
             .insert(ProjectId("p".into()), Project { name: "P".into(), dir: Some("/".into()) });
         assert_eq!(none.open(&ProjectId("p".into()), None, 80, 24), Err("no pty backend in this build".into()));
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_is_missing_or_a_file_opens_nothing() {
+        let (s, log) = fake_state(&[], FakeScript::default());
+        let file = std::env::current_exe().unwrap();
+        for dir in [PathBuf::from("/nonexistent/agentloft-test-folder"), file] {
+            let project = Project { name: "Gone".into(), dir: Some(dir.clone()) };
+            s.projects.lock().unwrap().insert(ProjectId("gone".into()), project);
+            let err = s.open(&ProjectId("gone".into()), None, 80, 24).unwrap_err();
+            assert_eq!(err, format!("the project's folder {} is not a directory", dir.display()));
+        }
+        assert!(log.spawns().is_empty(), "nothing started, so nothing starts in the home folder");
     }
 }
