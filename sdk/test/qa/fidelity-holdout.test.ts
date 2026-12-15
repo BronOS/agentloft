@@ -12,12 +12,7 @@ import { buildTools, readFixture, runFixture } from '../fidelity/harness.ts'
 const dir = join(import.meta.dirname, 'fixtures')
 
 const known: Record<string, string> = {
-  'alt47.rec': 'the alternate screen entered with ?47 loses the normal screen and the active buffer',
-  'alt1047.rec': 'the alternate screen entered with ?1047 (and DECSC/DECRC around it) loses state',
   'osc8.rec': 'OSC 8 hyperlinks are not carried by the snapshot',
-  'tabs.rec': 'tab stops set with HTS after TBC are not carried by the snapshot',
-  'rep.rec': 'REP (CSI b) right after a cut repeats a character the snapshot did not set as the last printed',
-  'behind.rec': 'at the very end, the saved cursor row differs by one after vim exits',
 }
 
 describe('fidelity on QA hold-out fixtures, every byte offset', () => {
