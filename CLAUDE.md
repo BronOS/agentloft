@@ -4,7 +4,9 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-State: Step 1 (protocol skeleton) is built and passed. Nothing past it exists yet: no terminals, store, plugins or clients.
+State: Step 1 (protocol skeleton) is built and passed. Step 2 (walking skeleton) added terminals (a real pty, the grid,
+snapshots, query answers), viewers with a size owner and guests, terminal frames and events in the TS client, and the
+bench; its desktop spike is pending. Nothing else exists yet: no store, plugins, web or desktop client.
 
 ## Layout
 
