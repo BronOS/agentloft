@@ -123,3 +123,33 @@ export function visualFixture(): string {
     '',
   ].join('\r\n')
 }
+
+/** Test mode: every keyboard, composition and input event the terminal's textarea sees, in order. */
+export function traceInput(textarea: HTMLTextAreaElement): Record<string, unknown>[] {
+  const trace: Record<string, unknown>[] = []
+  const types = ['keydown', 'keypress', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input']
+  for (const type of types) {
+    textarea.addEventListener(
+      type,
+      (e) => {
+        const k = e as KeyboardEvent & InputEvent & CompositionEvent
+        trace.push({
+          t: Math.round(performance.now() * 10) / 10,
+          type,
+          key: k.key,
+          code: k.code,
+          keyCode: k.keyCode,
+          charCode: k.charCode,
+          repeat: k.repeat,
+          alt: k.altKey,
+          data: k.data,
+          inputType: k.inputType,
+          isComposing: k.isComposing,
+          value: textarea.value,
+        })
+      },
+      true,
+    )
+  }
+  return trace
+}
