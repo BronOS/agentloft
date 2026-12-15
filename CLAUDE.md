@@ -6,7 +6,9 @@ cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
 State: Step 1 (protocol skeleton) is built and passed. Step 2 (walking skeleton) added terminals (a real pty, the grid,
 snapshots, query answers), viewers with a size owner and guests, terminal frames and events in the TS client, and the
-bench; its desktop spike is pending. Nothing else exists yet: no store, plugins, web or desktop client.
+bench, and a minimal Tauri desktop spike in `desktop/`; it passed (reports in `docs/spikes/step-2.md`, open items in
+`docs/backlog/`), and Step 3 goes ahead as designed. Nothing else exists yet: no store, plugins, web client or real
+desktop app.
 
 ## Layout
 
