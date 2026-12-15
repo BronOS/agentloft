@@ -25,7 +25,7 @@ What the foundation should provide (none of it changes a decision):
    and the Browser's "file outside the project" refusal offers "Reveal in Finder", which is the same request.
 3. **Watch events for the project folder**, so the plugin does not poll.
 
-If Oleg still wants it in core, that is a change to ADR 0008 and needs a new ADR. I would not do it.
+Putting it in core would change ADR 0008 (a new ADR); I would not.
 
 ## 2. The latest reply for the terminal button
 
@@ -53,8 +53,7 @@ How it fits together:
   refused. The mock shows the wait while the agent is busy and a "Don't send" that drops it.
 
 **This widens the adapter contract.** Today `onHook` returns only `{ status, sessionId, title }`, and the adapter API
-has no read method. That needs an ADR. The cost is small: one optional method, and an adapter without it simply has
-no button.
+has no read method. That needs an ADR. It is one optional method; an adapter without it has no button.
 
 ## 3. Project vs global plugin settings
 
