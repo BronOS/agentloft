@@ -10,6 +10,7 @@ pub mod projects;
 pub mod router;
 pub mod server;
 pub mod state;
+pub mod terminal;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

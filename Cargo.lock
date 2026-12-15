@@ -7,6 +7,7 @@ name = "agentloft-daemon"
 version = "0.1.0"
 dependencies = [
  "agentloft-protocol",
+ "bytes",
  "futures-util",
  "serde",
  "serde_json",
