@@ -2,6 +2,11 @@
 
 #[tokio::main]
 async fn main() {
+    // For the bench: which build this is (its numbers are a release build's).
+    if std::env::args().nth(1).as_deref() == Some("--build-profile") {
+        println!("{}", if cfg!(debug_assertions) { "debug" } else { "release" });
+        return;
+    }
     let config = agentloft_daemon::parse_args(std::env::args().skip(1)).unwrap_or_else(|e| {
         eprintln!("agentloft-daemon: {e}");
         std::process::exit(2);
