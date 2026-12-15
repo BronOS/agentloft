@@ -246,7 +246,7 @@
   }
 
   // ── Review strip and the light/dark switch (dark-mode-toggle: system, light, dark) ──
-  function reviewStrip(current, note) {
+  function reviewStrip(current, note, extra) {
     const pages = [
       ['a-hearth.html', 'A · Hearth'],
       ['b-graphite.html', 'B · Graphite'],
@@ -273,6 +273,7 @@
       h('b', {}, 'agentloft · directions'),
       h('nav', { 'aria-label': 'Directions' }, pages.map(([f, l]) => h('a', { href: f, 'aria-current': f === current ? 'page' : null }, l))),
       h('span', { class: 'note' }, note),
+      extra || null,
       fs
     )
   }

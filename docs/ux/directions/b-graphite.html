@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>try{var q=new URLSearchParams(location.search).get('theme');document.querySelector('meta[name="color-scheme"]').content=(q==='light'||q==='dark')?q:(localStorage.getItem('al-mock-scheme')||'light dark')}catch(e){}</script>
+<title>Direction B · Graphite — agentloft</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+/* Direction B · Graphite: terminal first, less chrome. Cool neutral greys, one periwinkle accent that belongs to no
+   agent's brand. No icon strips: each zone has a header with its views as tabs, and the zone toggles sit in the
+   title bar. Tab groups are coloured runs in the tab bar (label chip + members, collapsible). Every pane in a split
+   has a thin header, where plugin buttons live. */
+:root {
+  --al-font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', system-ui, sans-serif;
+  --al-font-mono: ui-monospace, 'SF Mono', Menlo, 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
+  --al-text-s: 11px; --al-text-m: 12.5px; --al-text-l: 15px;
+  --al-radius-s: 3px; --al-radius-m: 6px; --al-radius-l: 8px;
+  --al-titlebar-h: 36px; --al-bar-h: 32px;
+
+  --al-bg: light-dark(#f7f7f8, #111214);
+  --al-bg-bar: light-dark(#eeeef1, #17181b);
+  --al-bg-menu: light-dark(#ffffff, #1e2024);
+  --al-surface-1: light-dark(#ffffff, #18191c);
+  --al-surface-2: light-dark(#ffffff, #1f2125);
+  --al-surface-3: light-dark(#e9e9ed, #282a2f);
+  --al-fg: light-dark(#1b1c20, #e4e5e9);
+  --al-fg-muted: light-dark(#53565e, #a2a5ad);
+  --al-fg-subtle: light-dark(#62666f, #9296a0);
+  --al-border: light-dark(#e1e2e6, #24262a);
+  --al-border-strong: light-dark(#cdd0d5, #34373d);
+  --al-accent: light-dark(#4656d6, #8f9dff);
+  --al-accent-hover: light-dark(#3a49c0, #a5b0ff);
+  --al-accent-fg: light-dark(#ffffff, #0e1124);
+  --al-accent-soft: light-dark(rgb(70 86 214 / 0.10), rgb(143 157 255 / 0.14));
+  --al-focus: light-dark(#4656d6, #8f9dff);
+  --al-shadow: light-dark(rgb(20 22 30 / 0.12), rgb(0 0 0 / 0.55));
+  --al-status-starting: light-dark(#767a83, #8b8f98);
+  --al-status-busy: light-dark(#1f6fd1, #5aa2ff);
+  --al-status-waiting: light-dark(#13804c, #3ccf8e);
+  --al-status-needs-you: light-dark(#a36300, #f2a93b);
+  --al-status-exited: light-dark(#c8333a, #f0616a);
+  --al-status-unknown: light-dark(#767a83, #8b8f98);
+  --al-project-red: light-dark(#d0393f, #f0616a);
+  --al-project-orange: light-dark(#c9671c, #f2994a);
+  --al-project-yellow: light-dark(#a68300, #e2c25a);
+  --al-project-green: light-dark(#1f8a4c, #4fcf8a);
+  --al-project-teal: light-dark(#0f8584, #4cc6c2);
+  --al-project-blue: light-dark(#2d67d2, #63a4ff);
+  --al-project-purple: light-dark(#7a4fd0, #b294ff);
+  --al-project-grey: light-dark(#7a7e86, #9a9ea6);
+  --al-term-bg: light-dark(#ffffff, #0b0c0e);
+  --al-term-fg: light-dark(#1f2024, #dcdee3);
+  --al-term-dim: light-dark(#6a6e76, #7f838c);
+  --al-term-green: light-dark(#0f7a48, #4fd18f);
+  --al-term-red: light-dark(#c42f37, #f26b72);
+  --al-term-blue: light-dark(#2457c5, #7aa7ff);
+  --al-term-yellow: light-dark(#8a6a00, #e6c46a);
+}
+
+.window { display: grid; grid-template-rows: var(--al-titlebar-h) 1fr; }
+
+/* Title bar: projects as plain text tabs with ⌘1..⌘4, the current one underlined in its colour; ▾ shows its tabs. */
+.titlebar { display: flex; align-items: stretch; background: var(--al-bg-bar); border-bottom: 1px solid var(--al-border); padding-right: 6px; }
+.titlebar .traffic { align-self: center; }
+.projects { display: flex; align-items: stretch; }
+.proj {
+  position: relative; display: flex; align-items: center; gap: 7px; padding: 0 6px 0 12px; border: 0; background: none;
+  color: var(--al-fg-muted); white-space: nowrap; border-left: 1px solid var(--al-border);
+}
+.proj:last-child { border-right: 1px solid var(--al-border); }
+.proj:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 4%, transparent); }
+.proj[aria-current='true'] { color: var(--al-fg); background: var(--al-bg); font-weight: 600; }
+.proj[aria-current='true']::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--c); }
+.proj[aria-current='true']::after { content: ''; position: absolute; inset: auto 0 -1px; height: 1px; background: var(--al-bg); }
+.proj .k { font-size: var(--al-text-s); color: var(--al-fg-subtle); font-weight: 400; }
+.proj .alert { width: 6px; height: 6px; border-radius: 1px; rotate: 45deg; background: var(--al-status-needs-you); }
+.proj .dd { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; color: var(--al-fg-subtle); }
+.proj svg.i { width: 13px; height: 13px; }
+.titlebar .spacer { flex: 1; }
+.tb { display: flex; align-items: center; gap: 2px; }
+.tb-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 7px; border: 0; border-radius: var(--al-radius-s);
+  background: none; color: var(--al-fg-muted); font-size: var(--al-text-s);
+}
+.tb-btn:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
+.tb-btn.icon { width: 26px; padding: 0; justify-content: center; }
+.tb-btn[aria-pressed='true'] { color: var(--al-fg); }
+.tb-sep { width: 1px; height: 16px; background: var(--al-border-strong); margin: 0 6px; }
+.tb .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--al-status-waiting); }
+
+/* Body: left zone full height, bottom starts right of it and runs under the right zone. No icon strips. */
+.body {
+  display: grid; min-height: 0;
+  grid-template-columns: 260px minmax(0, 1fr) 280px;
+  grid-template-rows: minmax(0, 1fr) 190px;
+}
+.panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--al-bg); }
+.panel.left { grid-column: 1; grid-row: 1 / 3; border-right: 1px solid var(--al-border); background: var(--al-bg-bar); }
+.panel.right { grid-column: 3; grid-row: 1; border-left: 1px solid var(--al-border); }
+.panel.bottom { grid-column: 2 / 4; grid-row: 2; border-top: 1px solid var(--al-border); }
+.ph { flex: none; height: var(--al-bar-h); display: flex; align-items: stretch; gap: 0; padding: 0 4px 0 0; border-bottom: 1px solid var(--al-border); }
+.ph .sp { flex: 1; }
+.ph .tb-btn.icon { align-self: center; }
+.vt {
+  position: relative; display: flex; align-items: center; gap: 6px; padding: 0 11px; border: 0; background: none;
+  color: var(--al-fg-subtle); font-size: var(--al-text-s); font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase;
+}
+.vt:hover { color: var(--al-fg); }
+.vt[aria-selected='true'] { color: var(--al-fg); }
+.vt[aria-selected='true']::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--al-accent); border-radius: 1px; }
+.vt .n { font-weight: 700; color: var(--al-accent); }
+.pb { flex: 1; min-height: 0; overflow: hidden; }
+
+/* Tab bar: flat tabs, an underline for the selected one; groups are runs with a coloured chip and band. */
+.centre { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tabbar { flex: none; height: var(--al-bar-h); display: flex; align-items: stretch; border-bottom: 1px solid var(--al-border); min-width: 0; background: var(--al-bg-bar); }
+.track { display: flex; align-items: stretch; min-width: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+.tab {
+  position: relative; flex: none; max-width: 160px; display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  border: 0; border-right: 1px solid var(--al-border); background: none; color: var(--al-fg-muted); white-space: nowrap;
+}
+.tab .lbl { overflow: hidden; text-overflow: ellipsis; }
+.tab:hover:not([aria-selected='true']) { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 4%, transparent); }
+.tab[aria-selected='true'] { background: var(--al-bg); color: var(--al-fg); }
+.tab[aria-selected='true']::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--al-accent); }
+.tab[aria-selected='true']::after { content: ''; position: absolute; inset: auto 0 -1px; height: 1px; background: var(--al-bg); }
+.tab svg.i { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.tab .dots { display: flex; gap: 3px; }
+.tab.member { box-shadow: inset 0 -2px 0 var(--g); }
+.gchip {
+  flex: none; align-self: center; display: flex; align-items: center; gap: 5px; height: 20px; margin: 0 4px 0 8px; padding: 0 7px;
+  border: 0; border-radius: 5px; background: var(--g); color: light-dark(#fff, #14101e); font-size: var(--al-text-s); font-weight: 700;
+}
+.gchip svg.i { width: 12px; height: 12px; }
+.tab-all, .tab-plus {
+  flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 32px; padding: 0 8px; border: 0;
+  border-left: 1px solid var(--al-border); background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); font-weight: 600;
+}
+.tab-all:hover, .tab-plus:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 5%, transparent); }
+.tab-plus[aria-expanded='true'], .tab-all[aria-expanded='true'] { color: var(--al-accent); background: var(--al-accent-soft); }
+.tabbar .sp { flex: 1; border-left: 1px solid var(--al-border); }
+
+.split { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--al-border); }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--al-term-bg); }
+.pane-h {
+  flex: none; height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; font-size: var(--al-text-s);
+  color: var(--al-fg-subtle); background: var(--al-bg); border-bottom: 1px solid var(--al-border);
+}
+.pane.focus .pane-h { color: var(--al-fg); box-shadow: inset 0 2px 0 var(--al-accent); }
+.pane-h .m { color: var(--al-fg-subtle); }
+.pane-h .sp { flex: 1; }
+.pane-h .tb-btn { height: 20px; }
+.pane-h .tb-btn.icon { width: 22px; }
+.pane-h svg.i { width: 13px; height: 13px; }
+.pane .term { flex: 1; }
+
+.right .pb { display: flex; flex-direction: column; justify-content: space-between; }
+.composer { margin: 0 10px 10px; padding: 7px 9px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); color: var(--al-fg-subtle); background: var(--al-surface-1); }
+.bottom .term { padding-top: 6px; }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="window" id="win">
+  <header class="titlebar">
+    <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+    <nav class="projects" id="projects" aria-label="Open projects"></nav>
+    <div class="spacer"></div>
+    <div class="tb" id="tbRight"></div>
+  </header>
+  <div class="body">
+    <section class="panel left" aria-label="Left panel">
+      <div class="ph"><div role="tablist" style="display:flex"><button class="vt" role="tab" aria-selected="true">Files</button><button class="vt" role="tab">Search</button><button class="vt" role="tab">Git <span class="n">2</span></button></div><span class="sp"></span><button class="tb-btn icon" title="More" id="filesMore"></button></div>
+      <div class="pb" id="files"></div>
+    </section>
+    <main class="centre">
+      <div class="tabbar">
+        <div class="track" role="tablist" aria-label="Tabs" id="track"></div>
+        <span class="sp"></span>
+        <button class="tab-all" id="allTabs" title="All tabs (⌘⇧A)">20</button>
+        <button class="tab-plus" id="plus" title="New tab (⌘T)"></button>
+      </div>
+      <div class="split" id="split"></div>
+    </main>
+    <section class="panel right" aria-label="Right panel">
+      <div class="ph"><div role="tablist" style="display:flex"><button class="vt" role="tab" aria-selected="true">Room <span class="n">4</span></button><button class="vt" role="tab">Browser</button><button class="vt" role="tab">Notes</button></div></div>
+      <div class="pb"><div id="room"></div><div class="composer">Message the room…</div></div>
+    </section>
+    <section class="panel bottom" aria-label="Bottom panel">
+      <div class="ph"><div role="tablist" style="display:flex"><button class="vt" role="tab" aria-selected="true">Terminal</button><button class="vt" role="tab">Problems</button></div><span class="sp"></span><button class="tb-btn" style="align-self:center">api logs ▾</button></div>
+      <div class="pb" id="bottomTerm"></div>
+    </section>
+  </div>
+</div>
+<script src="shared/data.js"></script>
+<script src="shared/mock.js"></script>
+<script>
+const { h, icon, status, agentMark, projectVar, wireMenu, plusMenu, projectMenu, terminal, fileTree, roomLog, reviewStrip, openOnLoad, M } = UI
+document.getElementById('review').replaceWith(reviewStrip('b-graphite.html', 'Further: less chrome, a neutral accent, zone views as header tabs, tab groups as coloured runs, a header on every pane.'))
+const win = document.getElementById('win')
+
+const projNav = document.getElementById('projects')
+M.projects.forEach((p, i) => {
+  const tabs = p.current ? M.tabs : M.otherTabs[p.id]
+  const needs = tabs.some((t) => (t.members || [t]).some((m) => m.status === 'needs-you'))
+  const b = h('button', { class: 'proj', 'aria-current': p.current ? 'true' : null, style: `--c:${projectVar(p)}`, title: `${p.path} · its tabs` },
+    h('span', { class: 'pd', style: `--c:${projectVar(p)}` }), p.name,
+    needs ? h('span', { class: 'alert', role: 'img', 'aria-label': 'needs you' }) : null,
+    h('span', { class: 'k' }, `⌘${i + 1}`), h('span', { class: 'dd' }, icon('chev')))
+  projNav.append(b)
+  const menu = projectMenu(p)
+  win.append(menu)
+  wireMenu(b, menu)
+})
+
+const tb = (n, label, pressed) => h('button', { class: 'tb-btn icon', title: label, 'aria-pressed': pressed == null ? null : String(pressed) }, icon(n))
+document.getElementById('tbRight').append(
+  h('button', { class: 'tb-btn', title: 'Guests and devices' }, h('span', { class: 'dot' }), '1 guest'),
+  h('span', { class: 'tb-sep' }),
+  tb('panelL', 'Left panel (⌘B)', true), tb('panelB', 'Bottom panel (⌘J)', true), tb('panelR', 'Right panel (⌥⌘B)', true),
+  h('span', { class: 'tb-sep' }), tb('bell', 'Notifications'), tb('gear', 'Settings (⌘,)'))
+document.getElementById('filesMore').append(icon('dots'))
+
+// Tabs: a group is a coloured chip, then its members with a band of the same colour.
+const track = document.getElementById('track')
+for (const t of M.tabs) {
+  if (t.group === 'tabs') {
+    const g = `var(--al-project-${t.color})`
+    track.append(h('button', { class: 'gchip', style: `--g:${g}`, title: 'Tab group: click to collapse', 'aria-expanded': 'true' }, t.title, h('span', {}, t.members.length)))
+    t.members.forEach((m, i) => track.append(h('button', { class: 'tab member', role: 'tab', style: `--g:${g}`, 'aria-selected': 'false' }, status(m.status), agentMark(m.kind), h('span', { class: 'lbl' }, m.title))))
+  } else if (t.group === 'split') {
+    track.append(h('button', { class: 'tab', role: 'tab', 'aria-selected': String(!!t.current), title: `Split: ${t.title}` },
+      icon('split'), h('span', { class: 'lbl' }, t.title), h('span', { class: 'dots' }, t.members.map((m) => status(m.status)))))
+  } else {
+    track.append(h('button', { class: 'tab', role: 'tab', 'aria-selected': 'false', title: `${t.title} · ${t.model || M.agents[t.kind].label}` },
+      status(t.status), agentMark(t.kind), h('span', { class: 'lbl' }, t.title)))
+  }
+}
+const all = document.getElementById('allTabs')
+all.prepend(icon('list'))
+const allMenu = projectMenu(M.projects[0], 'end')
+allMenu.id = 'pm-all'
+win.append(allMenu)
+wireMenu(all, allMenu)
+const plus = document.getElementById('plus')
+plus.append(icon('plus'))
+const pm = plusMenu('plus-menu', 'end')
+win.append(pm)
+wireMenu(plus, pm)
+
+// Split: every pane has a header (status, agent, title, model) and the buttons plugins place.
+const s = M.tabs.find((t) => t.current)
+const head = (m, focus, btns) => h('div', { class: 'pane-h' }, status(m.status), agentMark(m.kind), h('b', {}, m.title), m.model ? h('span', { class: 'm' }, m.model) : null, h('span', { class: 'sp' }), btns)
+document.getElementById('split').append(
+  h('div', { class: 'pane focus' }, head(s.members[0], true, [
+    h('button', { class: 'tb-btn', title: 'Latest response (plugin)' }, icon('bubble'), 'Latest'),
+    h('button', { class: 'tb-btn icon', title: 'Fit to this screen' }, icon('fit')),
+    h('button', { class: 'tb-btn icon', title: 'More' }, icon('dots'))]), terminal(M.term.claude)),
+  h('div', { class: 'pane' }, head(s.members[1], false, [h('button', { class: 'tb-btn icon', title: 'More' }, icon('dots'))]), terminal(M.term.shell, true)))
+
+document.getElementById('files').append(fileTree())
+document.getElementById('room').append(roomLog())
+document.getElementById('bottomTerm').append(terminal(M.term.bottom, true))
+// Keep the selected tab in view: the strip scrolls, both edges fade.
+const chip = track.querySelector('.gchip')
+track.scrollLeft = chip.offsetLeft - track.offsetLeft - 120
+openOnLoad(pm)
+</script>
+</body>
+</html>

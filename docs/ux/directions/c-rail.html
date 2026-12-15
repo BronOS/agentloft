@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>try{var q=new URLSearchParams(location.search).get('theme');document.querySelector('meta[name="color-scheme"]').content=(q==='light'||q==='dark')?q:(localStorage.getItem('al-mock-scheme')||'light dark')}catch(e){}</script>
+<title>Direction C · Rail — agentloft</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+/* Direction C · Rail: built for 20 tabs. Open projects are a rail of avatars on the far left (click one: its tabs).
+   Tabs are a vertical list in the left panel, groups and splits as folders, every name whole. No tab bar and no
+   title bar row: the traffic lights sit on the sidebar, the centre gets the height back. The work areas are cards
+   on a quiet background. Ink and sage. */
+:root {
+  --al-font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', system-ui, sans-serif;
+  --al-font-mono: ui-monospace, 'SF Mono', Menlo, 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
+  --al-text-s: 11px; --al-text-m: 13px; --al-text-l: 15px;
+  --al-radius-s: 5px; --al-radius-m: 8px; --al-radius-l: 10px;
+  --al-bar-h: 38px; --gap: 6px;
+
+  --al-bg: light-dark(#fbfaf7, #1a1d1b);
+  --al-bg-bar: light-dark(#ecebe5, #121413);
+  --al-bg-menu: light-dark(#ffffff, #222624);
+  --al-surface-1: light-dark(#ffffff, #1a1d1b);
+  --al-surface-2: light-dark(#ffffff, #232725);
+  --al-surface-3: light-dark(#f1efe9, #2b302d);
+  --al-fg: light-dark(#1f2421, #e8ebe7);
+  --al-fg-muted: light-dark(#525954, #a6aea8);
+  --al-fg-subtle: light-dark(#646b66, #959e97);
+  --al-border: light-dark(#e2e0d8, #2a2f2c);
+  --al-border-strong: light-dark(#cfccc2, #3a403c);
+  --al-accent: light-dark(#2d7a5c, #7cc4a4);
+  --al-accent-hover: light-dark(#24664c, #92d3b6);
+  --al-accent-fg: light-dark(#ffffff, #0d1a14);
+  --al-accent-soft: light-dark(rgb(45 122 92 / 0.11), rgb(124 196 164 / 0.15));
+  --al-focus: light-dark(#2d7a5c, #7cc4a4);
+  --al-shadow: light-dark(rgb(30 40 30 / 0.12), rgb(0 0 0 / 0.5));
+  --al-status-starting: light-dark(#737a75, #8d968f);
+  --al-status-busy: light-dark(#2268c9, #62a6ff);
+  --al-status-waiting: light-dark(#167a48, #47cf8c);
+  --al-status-needs-you: light-dark(#a35f00, #f3aa3c);
+  --al-status-exited: light-dark(#c3343b, #ef6269);
+  --al-status-unknown: light-dark(#737a75, #8d968f);
+  --al-project-red: light-dark(#c9383e, #ef6269);
+  --al-project-orange: light-dark(#c4651d, #f0984d);
+  --al-project-yellow: light-dark(#a07f00, #e0c15c);
+  --al-project-green: light-dark(#1f8550, #52cc8d);
+  --al-project-teal: light-dark(#0f817f, #4dc3bf);
+  --al-project-blue: light-dark(#2c64cb, #66a5ff);
+  --al-project-purple: light-dark(#7650c9, #b396ff);
+  --al-project-grey: light-dark(#767d78, #9aa29c);
+  --al-term-bg: light-dark(#ffffff, #0e100f);
+  --al-term-fg: light-dark(#1f2421, #dde2de);
+  --al-term-dim: light-dark(#666d68, #808a83);
+  --al-term-green: light-dark(#13784a, #52d194);
+  --al-term-red: light-dark(#c0333a, #f06b71);
+  --al-term-blue: light-dark(#2459c2, #7caaff);
+  --al-term-yellow: light-dark(#876800, #e4c56c);
+}
+
+/* The pick: C's layout in A's (cc-cockpit's) colours. Toggle in the review strip. */
+:root[data-skin='hearth'] {
+  --al-bg: light-dark(#faf8f6, #1a1817);
+  --al-bg-bar: light-dark(#f2eeea, #211f1d);
+  --al-bg-menu: light-dark(#ffffff, #2a2725);
+  --al-surface-1: light-dark(#ffffff, #211f1d);
+  --al-surface-2: light-dark(#ffffff, #2a2725);
+  --al-surface-3: light-dark(#f3efeb, #33302d);
+  --al-fg: light-dark(#2a2523, #ece6e1);
+  --al-fg-muted: light-dark(#5e5650, #aaa29c);
+  --al-fg-subtle: light-dark(#6f665f, #a0978f);
+  --al-border: light-dark(#e4ded8, #2e2a27);
+  --al-border-strong: light-dark(#d2c9c1, #3e3935);
+  --al-accent: light-dark(#b5562f, #d97757);
+  --al-accent-hover: light-dark(#a14b28, #e5896b);
+  --al-accent-fg: light-dark(#ffffff, #1c1411);
+  --al-accent-soft: light-dark(rgb(196 99 63 / 0.11), rgb(217 119 87 / 0.16));
+  --al-focus: light-dark(#b5562f, #e08a6c);
+  --al-shadow: light-dark(rgb(60 40 30 / 0.14), rgb(0 0 0 / 0.5));
+  --al-status-starting: light-dark(#7a7a7a, #8f8f8f);
+  --al-status-busy: light-dark(#2472c8, #4b9bf0);
+  --al-status-waiting: light-dark(#0b7d47, #23d18b);
+  --al-status-needs-you: light-dark(#a86f00, #f5a623);
+  --al-status-exited: light-dark(#cd3131, #f14c4c);
+  --al-status-unknown: light-dark(#7a7a7a, #8f8f8f);
+  --al-project-red: light-dark(#d23a32, #f0625b);
+  --al-project-orange: light-dark(#d0701a, #f0974a);
+  --al-project-yellow: light-dark(#b08a00, #e6c24a);
+  --al-project-green: light-dark(#2b9446, #5ec26e);
+  --al-project-teal: light-dark(#11898a, #45c0bb);
+  --al-project-blue: light-dark(#2a6bd6, #5b9df5);
+  --al-project-purple: light-dark(#8549d0, #b484f2);
+  --al-project-grey: light-dark(#857c75, #9b948e);
+  --al-term-bg: light-dark(#ffffff, #0f0e0d);
+  --al-term-fg: light-dark(#222222, #dddddd);
+  --al-term-dim: light-dark(#6e6e6e, #8a8580);
+  --al-term-green: light-dark(#00805a, #23d18b);
+  --al-term-red: light-dark(#cd3131, #f14c4c);
+  --al-term-blue: light-dark(#0451a5, #3b8eea);
+  --al-term-yellow: light-dark(#8a6d00, #e5c07b);
+}
+
+.window {
+  display: grid; background: var(--al-bg-bar);
+  grid-template-columns: 58px 268px minmax(0, 1fr) 284px;
+  grid-template-rows: var(--al-bar-h) minmax(0, 1fr) 192px;
+}
+
+/* Rail: the open projects. */
+.rail { grid-column: 1; grid-row: 1 / 4; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 38px 0 10px; }
+.rail .sp { flex: 1; }
+.rail hr { width: 26px; border: 0; border-top: 1px solid var(--al-border-strong); margin: 2px 0; }
+.av {
+  position: relative; width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 10px;
+  font-weight: 700; font-size: 12px; letter-spacing: 0.02em;
+  color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent);
+}
+.av:hover { background: color-mix(in srgb, var(--c) 24%, transparent); }
+.av[aria-current='true'] { color: light-dark(#fff, #0d1210); background: var(--c); box-shadow: none; }
+.av[aria-current='true']::before { content: ''; position: absolute; left: -11px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 3px 3px 0; background: var(--al-fg); }
+.av .badge {
+  position: absolute; right: -4px; top: -4px; width: 12px; height: 12px; border-radius: 2px; rotate: 45deg;
+  background: var(--al-status-needs-you); box-shadow: 0 0 0 2px var(--al-bg-bar);
+}
+.rbtn { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--al-fg-subtle); }
+.rbtn:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+.window > .traffic { position: absolute; top: 13px; left: 0; padding-left: 16px; }
+
+/* Sidebar = the left panel, full height: the project, New tab, the tab list, then Files. */
+.side { grid-column: 2; grid-row: 1 / 4; display: flex; flex-direction: column; min-height: 0; padding: var(--al-bar-h) 0 var(--gap) 0; }
+.side-head { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px 0 12px; }
+.side-head .name { font-weight: 650; font-size: var(--al-text-l); }
+.side-head .path { color: var(--al-fg-subtle); font-size: var(--al-text-s); margin-left: auto; }
+.newtab {
+  display: flex; align-items: center; gap: 8px; height: 32px; margin: 8px 10px 6px; padding: 0 10px; border: 1px solid var(--al-border-strong);
+  border-radius: var(--al-radius-m); background: var(--al-surface-2); color: var(--al-fg); font-weight: 500; box-shadow: 0 1px 2px var(--al-shadow);
+}
+.newtab .key { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.newtab[aria-expanded='true'] { border-color: var(--al-accent); box-shadow: 0 0 0 3px var(--al-accent-soft); }
+.cap {
+  display: flex; align-items: center; gap: 6px; padding: 8px 12px 4px; font-size: var(--al-text-s); font-weight: 650; letter-spacing: 0.05em;
+  text-transform: uppercase; color: var(--al-fg-subtle);
+}
+.cap .n { font-weight: 500; }
+.cap .sp { flex: 1; }
+.cap svg.i { width: 13px; height: 13px; }
+.tabs { flex: 1.5; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 0 6px; list-style: none; margin: 0; }
+.vt {
+  display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); white-space: nowrap;
+}
+.vt:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); color: var(--al-fg); }
+.vt .lbl { overflow: hidden; text-overflow: ellipsis; }
+.vt .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.vt svg.i { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.vt.folder { color: var(--al-fg); font-weight: 600; }
+.vt.folder .cnt { color: var(--al-fg-subtle); font-weight: 400; font-size: var(--al-text-s); }
+.vt[aria-selected='true'] { background: var(--al-surface-2); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border), 0 1px 2px var(--al-shadow); }
+.members { list-style: none; margin: 0 0 2px 15px; padding: 0 0 0 8px; border-left: 2px solid var(--g, var(--al-border-strong)); }
+.members .vt { height: 26px; }
+.members.cur { --g: var(--al-accent); }
+.members.cur .vt { color: var(--al-fg); }
+.files { flex: 0.8; min-height: 0; overflow: hidden; border-top: 1px solid var(--al-border); margin-top: 4px; }
+
+/* Main toolbar (the title bar's place): where you are, the window's buttons. */
+.bar { grid-column: 3 / 5; grid-row: 1; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 4px; }
+.crumb { display: flex; align-items: center; gap: 6px; color: var(--al-fg-muted); }
+.crumb b { color: var(--al-fg); }
+.crumb svg.i { width: 14px; height: 14px; }
+.bar .sp { flex: 1; }
+.tb-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 0; border-radius: var(--al-radius-s);
+  background: none; color: var(--al-fg-muted); font-size: var(--al-text-s);
+}
+.tb-btn:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
+.tb-btn.icon { width: 28px; padding: 0; justify-content: center; }
+.tb-btn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--al-status-waiting); }
+.tb-sep { width: 1px; height: 16px; background: var(--al-border-strong); margin: 0 4px; }
+
+/* Cards. */
+.card { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-shadow: 0 1px 2px var(--al-shadow); }
+.centre { grid-column: 3; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; }
+.right { grid-column: 4; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; }
+.bottom { grid-column: 3 / 5; grid-row: 3; margin: 0 var(--gap) var(--gap) 0; }
+.ch { flex: none; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); font-weight: 600; }
+.ch .meta { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.ch .sp { flex: 1; }
+.ch-tabs { display: flex; gap: 2px; margin-left: -6px; }
+.ch-tab { height: 24px; padding: 0 9px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-weight: 500; }
+.ch-tab[aria-selected='true'] { background: var(--al-surface-3); color: var(--al-fg); }
+.cb { flex: 1; min-height: 0; overflow: hidden; }
+
+.split { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--al-border); }
+.pane { position: relative; min-width: 0; min-height: 0; background: var(--al-term-bg); }
+.pane.focus::after { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--al-accent); }
+.pane-btns { position: absolute; top: 8px; right: 10px; display: flex; gap: 6px; z-index: 2; }
+.pbtn { height: 28px; min-width: 28px; padding: 0 7px; display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; color: var(--al-fg); background: var(--al-surface-2); border: 1px solid var(--al-border-strong); box-shadow: 0 4px 14px var(--al-shadow); font-size: var(--al-text-s); }
+.pbtn:hover { border-color: var(--al-accent); }
+.right .cb { display: flex; flex-direction: column; justify-content: space-between; }
+.composer { margin: 0 10px 10px; padding: 8px 10px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); color: var(--al-fg-subtle); background: var(--al-surface-1); }
+.bottom .term { padding-top: 6px; }
+.files .tree li { height: 23px; }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="window" id="win">
+  <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+  <nav class="rail" id="rail" aria-label="Open projects"></nav>
+  <aside class="side" aria-label="Left panel">
+    <div class="side-head"><span class="pd" id="curDot"></span><span class="name">harbor-api</span><span class="path">~/code/harbor-api</span></div>
+    <button class="newtab" id="plus"><span>New tab</span><span class="key">⌘T</span></button>
+    <div class="cap">Tabs <span class="n">20</span><span class="sp"></span><span id="tabsTools"></span></div>
+    <ul class="tabs" id="tabs" role="tree" aria-label="Tabs"></ul>
+    <div class="files"><div class="cap">Files <span class="sp"></span></div><div id="files"></div></div>
+  </aside>
+  <div class="bar" id="bar"></div>
+  <main class="card centre">
+    <div class="split" id="split"></div>
+  </main>
+  <section class="card right" aria-label="Right panel">
+    <div class="ch">Room <span class="meta">review · 4</span><span class="sp"></span></div>
+    <div class="cb"><div id="room"></div><div class="composer">Message the room…</div></div>
+  </section>
+  <section class="card bottom" aria-label="Bottom panel">
+    <div class="ch"><div class="ch-tabs" role="tablist"><button class="ch-tab" role="tab" aria-selected="true">api logs</button><button class="ch-tab" role="tab">zsh</button></div><span class="sp"></span></div>
+    <div class="cb" id="bottomTerm"></div>
+  </section>
+</div>
+<script src="shared/data.js"></script>
+<script src="shared/mock.js"></script>
+<script>
+const { h, icon, status, agentMark, projectVar, wireMenu, plusMenu, projectMenu, terminal, fileTree, roomLog, reviewStrip, openOnLoad, M } = UI
+const skin = new URLSearchParams(location.search).get('skin') === 'hearth' ? 'hearth' : 'sage'
+document.documentElement.dataset.skin = skin
+const skinOpt = (v, l) => h('label', {}, h('input', { type: 'radio', name: 'skin', value: v, checked: v === skin }), l)
+const skinSwitch = h('fieldset', { class: 'scheme', onchange: (e) => (document.documentElement.dataset.skin = e.target.value) }, h('legend', { class: 'sr-only' }, 'Colours'), skinOpt('sage', 'Sage'), skinOpt('hearth', 'Hearth colours'))
+document.getElementById('review').replaceWith(reviewStrip('c-rail.html', 'Furthest: projects as a rail, tabs as a vertical list with groups as folders, no tab bar, cards.', skinSwitch))
+const win = document.getElementById('win')
+
+// Rail.
+const rail = document.getElementById('rail')
+M.projects.forEach((p, i) => {
+  const tabs = p.current ? M.tabs : M.otherTabs[p.id]
+  const needs = tabs.some((t) => (t.members || [t]).some((m) => m.status === 'needs-you'))
+  const initials = p.name.split('-').map((w) => w[0]).join('').slice(0, 2).toUpperCase()
+  const b = h('button', { class: 'av', style: `--c:${projectVar(p)}`, 'aria-current': p.current ? 'true' : null, 'aria-label': `${p.name}${needs ? ', needs you' : ''}`, title: `${p.name} · ⌘${i + 1}` },
+    initials, needs ? h('span', { class: 'badge', 'aria-hidden': 'true' }) : null)
+  rail.append(b)
+  const menu = projectMenu(p, 'right')
+  win.append(menu)
+  wireMenu(b, menu)
+})
+rail.append(h('hr'), h('button', { class: 'rbtn', title: 'Open a project (⌘O)' }, icon('plus')), h('span', { class: 'sp' }),
+  h('button', { class: 'rbtn', title: 'Settings (⌘,)' }, icon('gear')))
+document.getElementById('curDot').style.setProperty('--c', projectVar(M.projects[0]))
+
+// The tab list.
+const ul = document.getElementById('tabs')
+const row = (t, sel) => h('li', { class: 'vt', role: 'treeitem', 'aria-selected': sel ? 'true' : 'false', title: `${t.title} · ${t.model || M.agents[t.kind].label}` },
+  status(t.status), agentMark(t.kind), h('span', { class: 'lbl' }, t.title), h('span', { class: 'm' }, t.model || ''))
+for (const t of M.tabs) {
+  if (t.members) {
+    const g = t.color ? `var(--al-project-${t.color})` : null
+    ul.append(h('li', { class: 'vt folder', role: 'treeitem', 'aria-expanded': 'true', 'aria-selected': t.current ? 'true' : 'false' },
+      icon('chev'), icon(t.group === 'split' ? 'split' : 'group'), h('span', { class: 'lbl' }, t.title), h('span', { class: 'cnt' }, t.group === 'split' ? 'split' : t.members.length)))
+    ul.append(h('ul', { class: `members${t.current ? ' cur' : ''}`, role: 'group', style: g ? `--g:${g}` : null }, t.members.map((m) => row(m))))
+  } else ul.append(row(t))
+}
+document.getElementById('tabsTools').append(h('button', { class: 'tb-btn icon', title: 'Filter tabs (⌘⇧A)', style: 'width:22px;height:22px' }, icon('search')))
+
+const plus = document.getElementById('plus')
+plus.prepend(icon('plus'))
+const pm = plusMenu('plus-menu', 'right')
+win.append(pm)
+wireMenu(plus, pm)
+
+// Toolbar.
+document.getElementById('bar').append(
+  h('div', { class: 'crumb' }, icon('split'), h('b', {}, 'webhooks'), h('span', {}, '· split of 2')),
+  h('span', { class: 'sp' }),
+  h('button', { class: 'tb-btn', title: 'Guests and devices' }, h('span', { class: 'dot' }), '1 guest'),
+  h('span', { class: 'tb-sep' }),
+  h('button', { class: 'tb-btn icon', title: 'Left panel (⌘B)' }, icon('panelL')),
+  h('button', { class: 'tb-btn icon', title: 'Bottom panel (⌘J)' }, icon('panelB')),
+  h('button', { class: 'tb-btn icon', title: 'Right panel (⌥⌘B)' }, icon('panelR')),
+  h('span', { class: 'tb-sep' }),
+  h('button', { class: 'tb-btn icon', title: 'Notifications' }, icon('bell')))
+
+const s = M.tabs.find((t) => t.current)
+document.getElementById('split').append(
+  h('div', { class: 'pane focus' }, h('div', { class: 'pane-btns' },
+    h('button', { class: 'pbtn', title: 'Latest response (plugin)' }, icon('bubble'), 'Latest'),
+    h('button', { class: 'pbtn', title: 'Fit to this screen' }, icon('fit'))), terminal(M.term.claude)),
+  h('div', { class: 'pane' }, terminal(M.term.shell, true)))
+document.getElementById('files').append(fileTree())
+document.getElementById('room').append(roomLog())
+document.getElementById('bottomTerm').append(terminal(M.term.bottom, true))
+openOnLoad(pm)
+</script>
+</body>
+</html>
