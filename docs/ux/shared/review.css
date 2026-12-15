@@ -71,3 +71,9 @@
 .rv-seg label:has(input:focus-visible) {
   outline: 2px solid light-dark(#0a5bd6, #7fb2ff);
 }
+
+/* Narrow: the strip keeps its switches and drops the notes. */
+@media (max-width: 760px) {
+  .review { overflow-x: auto; scrollbar-width: none; }
+  .review :is(.rv-note, .rv-links) { display: none; }
+}

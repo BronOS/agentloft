@@ -50,7 +50,7 @@ window.MOCK = (() => {
     t('t16', 'shell', 'psql', 'waiting'),
     t('t17', 'claude', 'release notes', 'starting', { model: 'Haiku 5.5' }),
     t('t18', 'command', 'pi', 'waiting'),
-    t('t19', 'shell', 'deploy', 'unknown'),
+    t('t19', 'local', 'triage bot', 'unknown', { model: 'LM Studio · mistral' }),
     t('t20', 'claude', 'error budget', 'waiting', { model: 'Opus 5.5' })
   ]
 
@@ -219,7 +219,7 @@ window.MOCK = (() => {
     { name: 'Phone', kind: 'Browser · paired', seen: 'yesterday' }
   ]
   const guests = [
-    { name: 'Sam (guest)', access: 'read', tabs: 'webhooks, api docs', since: '12:01', live: true },
+    { name: 'Sam (guest)', access: 'read', tabs: 'webhooks, api docs, reviewer', since: '12:01', live: true },
     { name: 'Robin (guest)', access: 'write', tabs: 'all tabs', since: 'yesterday', live: false }
   ]
   const servers = [

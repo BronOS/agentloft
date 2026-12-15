@@ -4,6 +4,11 @@
    Classes are al-*; bare button, input, select, textarea, dialog and a few others are styled too. */
 
 @layer al {
+  /* hidden always hides, even on elements whose component rule sets display. */
+  [hidden]:not([hidden='until-found']) {
+    display: none !important;
+  }
+
   :root {
     /* Spacing: a 4 px scale. */
     --al-space-1: 4px;
