@@ -30,9 +30,9 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 const READ_QUEUE: usize = 256;
 /// The most output one chunk gathers.
 const CHUNK_BYTES: usize = 64 * 1024;
-/// How long a chunk gathers reads after its first, while output is streaming (the last chunk is younger than this): a
-/// program writing many small pieces (a line at a time) makes a few chunks instead of thousands. Output after a quiet
-/// spell (a keystroke's echo) goes out at once.
+/// How long a chunk gathers reads after its first, while output is streaming (the last chunk took several reads and
+/// is younger than this): a program writing many small pieces (a line at a time) makes a few chunks instead of
+/// thousands. A lone read goes out at once, so a keystroke's echo is never held, even when keys come fast.
 const GATHER: std::time::Duration = std::time::Duration::from_millis(2);
 
 /// Starts programs on a pty. The real one is in `pty.rs`; tests use [`fake::FakeBackend`].
@@ -258,19 +258,25 @@ impl Terminal {
         // three-byte one whose first two bytes end a write.
         let mut pending: Vec<u8> = Vec::new();
         let mut last = std::time::Instant::now() - GATHER;
+        let mut last_reads = 0;
         while let Ok(read) = queued.recv() {
             pending.extend_from_slice(&read);
-            let streaming = last.elapsed() < GATHER;
+            let mut reads = 1;
+            let streaming = last_reads > 1 && last.elapsed() < GATHER;
             let until = std::time::Instant::now() + if streaming { GATHER } else { std::time::Duration::ZERO };
             while pending.len() < CHUNK_BYTES {
                 let left = until.saturating_duration_since(std::time::Instant::now());
                 let more = if left.is_zero() { queued.try_recv().ok() } else { queued.recv_timeout(left).ok() };
                 match more {
-                    Some(more) => pending.extend_from_slice(&more),
+                    Some(more) => {
+                        pending.extend_from_slice(&more);
+                        reads += 1;
+                    }
                     None => break,
                 }
             }
             last = std::time::Instant::now();
+            last_reads = reads;
             let whole = pending.len() - incomplete_utf8_tail(&pending);
             self.output(&pending[..whole]);
             pending.drain(..whole);
