@@ -522,9 +522,10 @@ pub enum Query {
     Setting(String),
     /// DECRQM, `CSI ? Ps $ p` (private) or `CSI Ps $ p`.
     Mode { private: bool, mode: u16 },
-    /// OSC 10, 11 or 12 with `?`: the foreground, background or cursor colour. `bel`: the query ended with BEL (the
-    /// answer ends the same way).
-    Color { which: u8, bel: bool },
+    /// OSC 10, 11 or 12 with a `?` part: the foreground (10), background (11) or cursor (12) colour. The parts of one
+    /// OSC go to the slots from its number on, as in xterm.js (`OSC 10 ; red ; ?` sets 10 and asks 11); `which` are
+    /// the slots asked, in order. `bel`: the query ended with BEL (the answers end the same way).
+    Color { which: Vec<u8>, bel: bool },
 }
 
 /// What the scanner saw that the grid around it must act on.
@@ -583,6 +584,57 @@ enum State {
 /// Reads the program's output beside the grid and keeps what the grid crates do not expose, with xterm.js's rules:
 /// the parser's state (to carry an unfinished sequence over to a client), the scroll region of each screen, the SO/SI
 /// shift and synchronized output. It also finds the queries the daemon answers and the switch to the alternate screen.
+/// What an OSC asks of the colour slots 10 to 12, read as it streams, so a sequence of any length is read whole.
+#[derive(Clone, Debug, Default)]
+struct OscColours {
+    /// The OSC's number while it is read; None once it is not 10, 11 or 12.
+    ident: Option<u16>,
+    /// Past the number: the part being read.
+    part: Option<u16>,
+    /// The part so far: empty (None), exactly `?`, or anything else.
+    query: Option<bool>,
+    asks: Vec<u8>,
+}
+
+impl OscColours {
+    fn start() -> Self {
+        OscColours { ident: Some(0), ..OscColours::default() }
+    }
+
+    fn byte(&mut self, b: u8) {
+        let Some(ident) = self.ident else { return };
+        match (self.part, b) {
+            (None, b'0'..=b'9') => {
+                self.ident = ident.checked_mul(10).map(|i| i + u16::from(b - b'0')).filter(|&i| i <= 12);
+            }
+            (None, b';') if (10..=12).contains(&ident) => self.part = Some(0),
+            (None, _) => self.ident = None,
+            (Some(part), b';') => {
+                self.end_part(ident, part);
+                self.part = Some(part.saturating_add(1));
+                self.query = None;
+            }
+            (Some(_), b'?') => self.query = Some(self.query.is_none()),
+            (Some(_), _) => self.query = Some(false),
+        }
+    }
+
+    fn end_part(&mut self, ident: u16, part: u16) {
+        let slot = ident.saturating_add(part);
+        if self.query == Some(true) && slot <= 12 {
+            self.asks.push(slot as u8);
+        }
+    }
+
+    /// The slots asked, once the OSC has ended.
+    fn finish(&mut self) -> Vec<u8> {
+        if let (Some(ident), Some(part)) = (self.ident, self.part) {
+            self.end_part(ident, part);
+        }
+        std::mem::take(&mut self.asks)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Scanner {
     state: State,
@@ -591,8 +643,10 @@ pub struct Scanner {
     private: Option<u8>,
     params: Vec<u16>,
     intermediates: Vec<u8>,
-    /// An OSC string's start, or a DECRQSS's setting name.
+    /// A DECRQSS's setting name.
     osc: Vec<u8>,
+    /// The colour queries of the OSC being read.
+    colours: OscColours,
     /// The DCS being read is DECRQSS.
     settings_query: bool,
     rows: u16,
@@ -631,6 +685,7 @@ impl Scanner {
             params: Vec::new(),
             intermediates: Vec::new(),
             osc: Vec::new(),
+            colours: OscColours::default(),
             settings_query: false,
             rows,
             alt: None,
@@ -774,9 +829,7 @@ impl Scanner {
                     0x00..=0x1f => {}
                     _ => {
                         self.push(b);
-                        if self.osc.len() < OSC_KEEP {
-                            self.osc.push(b);
-                        }
+                        self.colours.byte(b);
                     }
                 }
                 None
@@ -820,7 +873,7 @@ impl Scanner {
             }
             b']' => {
                 self.state = State::Osc;
-                self.osc.clear();
+                self.colours = OscColours::start();
                 self.push(b);
             }
             b'P' => {
@@ -1043,13 +1096,8 @@ impl Scanner {
 
     fn osc_end(&mut self, bel: bool) -> Option<Event> {
         self.done();
-        let which = match self.osc.as_slice() {
-            b"10;?" => 10,
-            b"11;?" => 11,
-            b"12;?" => 12,
-            _ => return None,
-        };
-        Some(Event::Query(Query::Color { which, bel }))
+        let which = self.colours.finish();
+        (!which.is_empty()).then_some(Event::Query(Query::Color { which, bel }))
     }
 
     /// A C0 control inside an escape or a control sequence runs at once, as in xterm.js; it is not part of the tail.

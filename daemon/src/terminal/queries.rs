@@ -61,13 +61,17 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
             format!("\x1b[{mode};{state}$y").into_bytes()
         }
         Query::Color { which, bel } => {
-            let (r, g, b) = match which {
-                10 => FOREGROUND,
-                11 => BACKGROUND,
-                _ => CURSOR,
-            };
             let end = if *bel { "\x07" } else { "\x1b\\" };
-            format!("\x1b]{which};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}").into_bytes()
+            let mut out = String::new();
+            for slot in which {
+                let (r, g, b) = match slot {
+                    10 => FOREGROUND,
+                    11 => BACKGROUND,
+                    _ => CURSOR,
+                };
+                out.push_str(&format!("\x1b]{slot};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}"));
+            }
+            out.into_bytes()
         }
     }
 }
@@ -178,7 +182,7 @@ mod tests {
     #[test]
     fn colour_queries_answer_the_default_theme_with_the_querys_terminator() {
         let modes = Modes::default();
-        assert_eq!(text(Query::Color { which: 11, bel: true }, &at(&modes)), "\x1b]11;rgb:0000/0000/0000\x07");
-        assert_eq!(text(Query::Color { which: 10, bel: false }, &at(&modes)), "\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
+        assert_eq!(text(Query::Color { which: vec![11], bel: true }, &at(&modes)), "\x1b]11;rgb:0000/0000/0000\x07");
+        assert_eq!(text(Query::Color { which: vec![10], bel: false }, &at(&modes)), "\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
     }
 }

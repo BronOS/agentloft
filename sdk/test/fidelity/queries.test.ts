@@ -85,6 +85,41 @@ describe('query answers', () => {
     assert.deepEqual(seen, ['1;#102030;2;rgb:10/20/30'])
     t.dispose()
   })
+  it('each colour query form: the mute swallows exactly what the daemon answers, a reply per slot asked', { timeout: 30_000 }, async () => {
+    // [the OSC's data, the slots it asks]
+    const forms: [string, number[]][] = [
+      ['10;?', [10]],
+      ['11;?', [11]],
+      ['12;?', [12]],
+      ['10;?;?', [10, 11]],
+      ['10;?;?;?', [10, 11, 12]],
+      ['10;?;?;?;?', [10, 11, 12]],
+      ['11;?;?', [11, 12]],
+      ['12;?;?', [12]],
+      ['10;red;?', [11]],
+      ['10;#102030;?;?', [11, 12]],
+      ['10;?;#102030', [10]],
+      [`10;${'x'.repeat(40)};?`, [11]],
+      ['10;rgb:ffff/ffff/ffff;rgb:0000/0000/0000;?', [12]],
+      ['12;red;?', []],
+      ['11;#102030', []],
+      ['10;??', []],
+      ['10;', []],
+    ]
+    for (const [data, slots] of forms) {
+      const t = new headless.Terminal({ cols: 20, rows: 5, allowProposedApi: true })
+      let seen = false
+      for (const which of [10, 11, 12]) t.parser.registerOscHandler(which, () => ((seen = true), true))
+      muteQueries(t)
+      await write(t, `\x1b]${data}\x07`)
+      t.dispose()
+      const reply = daemonReplies(`\x1b]${data}\x07`)
+      const answered = [...reply.matchAll(/\x1b\](\d+);rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}\x07/g)]
+      assert.equal(answered.map((m) => m[0]).join(''), reply, `${data}: only colour replies`)
+      assert.deepEqual(answered.map((m) => Number(m[1])), slots, `${data}: the daemon answers the slots asked`)
+      assert.equal(!seen, slots.length > 0, `${data}: swallowed exactly when answered`)
+    }
+  })
   it('palette queries are not answered by the daemon', { timeout: 30_000 }, () => {
     assert.equal(daemonReplies('\x1b]4;1;?\x07\x1b]4;1;?;2;?\x1b\\'), '')
   })
