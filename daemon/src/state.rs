@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,6 +24,9 @@ pub struct Project {
     pub name: String,
     pub dir: Option<PathBuf>,
 }
+
+/// What `terminal.open` answers once the daemon has begun to exit.
+pub const SHUTTING_DOWN: &str = "the daemon is shutting down";
 
 /// Makes a grid of a size.
 pub type GridFactory = Arc<dyn Fn(u16, u16) -> Box<dyn Grid> + Send + Sync>;
@@ -54,6 +57,8 @@ pub struct State {
     spawner: Spawner,
     /// The last terminal id handed out; ids start at 1 and are never reused.
     last_terminal: AtomicU32,
+    /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running.
+    shutting_down: AtomicBool,
 }
 
 impl Default for State {
@@ -64,7 +69,13 @@ impl Default for State {
 
 impl State {
     pub fn new(spawner: Spawner) -> State {
-        State { projects: Mutex::default(), terminals: Terminals::default(), spawner, last_terminal: AtomicU32::new(0) }
+        State {
+            projects: Mutex::default(),
+            terminals: Terminals::default(),
+            spawner,
+            last_terminal: AtomicU32::new(0),
+            shutting_down: AtomicBool::new(false),
+        }
     }
 
     /// Starts `argv` (the login shell when `None`) in the project's folder and registers it. Must run inside the
@@ -85,6 +96,9 @@ impl State {
         if !dir.is_dir() {
             return Err(format!("the project's folder {} is not a directory", dir.display()));
         }
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(SHUTTING_DOWN.into());
+        }
         let backend = self.spawner.backend.as_ref().ok_or("no pty backend in this build")?;
         let id = self
             .last_terminal
@@ -95,7 +109,16 @@ impl State {
         let terminal = Terminal::spawn(backend.as_ref(), (self.spawner.grid)(cols, rows), spec)
             .map_err(|e| format!("cannot start: {e}"))?;
         let live = Arc::new(Live::new(id, project.clone(), terminal));
-        self.terminals.lock().expect("terminals lock").insert(id, live.clone());
+        {
+            // Checked again under the lock `close_all` sets it under: a terminal is either in its list or not started.
+            let mut terminals = self.terminals.lock().expect("terminals lock");
+            if self.shutting_down.load(Ordering::SeqCst) {
+                drop(terminals);
+                live.close();
+                return Err(SHUTTING_DOWN.into());
+            }
+            terminals.insert(id, live.clone());
+        }
         live.watch_exit();
         Ok(id)
     }
@@ -111,7 +134,11 @@ impl State {
     /// Closes every terminal (daemon exit): kills each process group, waits at most `wait` for them all, tells the
     /// viewers, and empties the registry.
     pub async fn close_all(&self, wait: Duration) {
-        let all = self.all();
+        let all: Vec<Arc<Live>> = {
+            let terminals = self.terminals.lock().expect("terminals lock");
+            self.shutting_down.store(true, Ordering::SeqCst);
+            terminals.values().cloned().collect()
+        };
         for live in &all {
             live.close();
         }
@@ -237,5 +264,16 @@ mod tests {
             assert_eq!(err, format!("the project's folder {} is not a directory", dir.display()));
         }
         assert!(log.spawns().is_empty(), "nothing started, so nothing starts in the home folder");
+    }
+
+    #[tokio::test]
+    async fn nothing_opens_once_the_daemon_is_shutting_down() {
+        let (s, log) = fake_state(&["p1"], FakeScript::default());
+        let first = s.open(&ProjectId("p1".into()), None, 80, 24).unwrap();
+        s.close_all(Duration::from_secs(1)).await;
+        assert!(s.terminal(first).is_none(), "closed and removed");
+        assert_eq!(s.open(&ProjectId("p1".into()), None, 80, 24), Err(SHUTTING_DOWN.into()));
+        assert_eq!(log.spawns().len(), 1, "nothing started after the close");
+        assert!(s.terminals.lock().unwrap().is_empty());
     }
 }
