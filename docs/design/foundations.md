@@ -278,10 +278,14 @@ of what its principal may see plus the current sequence number, then the changes
 refused backlog means a fresh snapshot, never a guessed repair. Plugin hosts subscribe the same way within their
 grants.
 
-**Wire (ADR 0007):** Rust `serde` types are the source of truth; TS types are generated (`specta` or `ts-rs`),
-committed and guarded by a bytes test. One WebSocket per client view:
-- request `{ id, method, params }` → `{ id, ok, result | error }`; every request is answered, a refusal included, each
-  with a deadline;
+**Wire (ADR 0007):** Rust `serde` types in `protocol/` are the source of truth; TS types are generated with `ts-rs`
+into `sdk/src/protocol.gen.ts`, committed and guarded by a bytes test, beside the generated method → capability
+table (`protocol/capabilities.md`). No 64-bit integer goes on the wire (a test refuses `bigint` in the TS). One
+WebSocket per client view:
+- the first frame is `hello { token, protocol }`, answered by `welcome { protocol, principal }` or one `error` and a
+  close; a client gets 10 s to say it;
+- request `{ id, method, params }` → `response { id, result }` or `error { id, error: { code, message } }`; every
+  request is answered, a refusal included (`refused`, `badParams`, `unknownMethod`, `failed`), each with a deadline;
 - event `{ topic, seq, data }`;
 - binary frame `[terminal id, chunk number, bytes]`, terminal output only.
 

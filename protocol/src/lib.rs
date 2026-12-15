@@ -1,0 +1,35 @@
+//! The agentloft protocol: the one source of truth for everything the daemon, the clients, plugin hosts and
+//! `aloft` say to each other (ADR 0007). Rust types here; the TS side is generated from them
+//! (`cargo run -p agentloft-protocol --bin gen`) and committed, and a test fails when the committed copy
+//! differs from what these types produce.
+//!
+//! Every method is a [`Method`] impl. The trait has no default for [`Method::CAPABILITY`] or
+//! [`Method::target`], so a method that does not say what it requires does not compile (foundations §2,
+//! "One enforcement point"):
+//!
+//! ```compile_fail,E0046
+//! use agentloft_protocol::{Method, Target};
+//! struct Sneaky;
+//! impl Method for Sneaky {
+//!     const NAME: &'static str = "sneaky.call";
+//!     const DOC: &'static str = "No capability declared.";
+//!     type Params = ();
+//!     type Result = ();
+//!     fn target(_: &()) -> Target { Target::None }
+//! }
+//! ```
+
+mod capability;
+mod envelope;
+pub mod generate;
+mod method;
+mod methods;
+
+pub use capability::{Capability, Target};
+pub use envelope::{ClientMessage, ErrorCode, PrincipalKind, ServerMessage, WireError};
+pub use method::{Method, MethodInfo};
+pub use methods::*;
+
+/// The protocol version a `hello` carries; a client and a daemon with different versions are told so in the
+/// `welcome` (foundations §6, "Versions").
+pub const PROTOCOL_VERSION: u32 = 1;

@@ -1,0 +1,95 @@
+// Step 1's end-to-end check (foundations §8): one method runs from the Rust types through the generated TS to
+// a typed call against the real daemon binary, and is refused for the wrong principal.
+
+import { after, before, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+
+import { Client, ProtocolError } from '../src/client.ts'
+
+const root = join(import.meta.dirname, '..', '..')
+let daemon: ChildProcess
+let url = ''
+
+before(async () => {
+  execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon'], { cwd: root, stdio: 'inherit' })
+  const dir = mkdtempSync(join(tmpdir(), 'agentloft-skeleton-'))
+  const principals = join(dir, 'principals.json')
+  writeFileSync(
+    principals,
+    JSON.stringify({
+      tokens: {
+        owner: { kind: 'owner' },
+        reader: { kind: 'guest', project: 'p1', write: false },
+        writer: { kind: 'guest', project: 'p1', write: true },
+      },
+      projects: { p1: 'Demo' },
+    }),
+  )
+  // --exit-with-stdin: the daemon exits when this runner's end of the pipe closes, even if the runner is
+  // killed before `after` runs, so no daemon outlives the test.
+  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--principals', principals, '--exit-with-stdin'], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  const line = await new Promise<string>((resolve, reject) => {
+    const lines = createInterface({ input: daemon.stdout! })
+    lines.once('line', resolve)
+    daemon.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening`)))
+  })
+  assert.match(line, /^listening 127\.0\.0\.1:\d+$/)
+  url = `ws://${line.slice('listening '.length)}`
+})
+
+after(() => {
+  daemon?.stdin?.end()
+  daemon?.kill()
+})
+
+describe('the protocol skeleton', () => {
+  it('serves the owner: ping and rename', async () => {
+    const client = await Client.connect(url, 'owner')
+    assert.deepEqual(client.principal, { kind: 'owner' })
+    assert.deepEqual(await client.call('system.ping', {}), { protocol: 1 })
+    assert.deepEqual(await client.call('project.rename', { project: 'p1', name: '  Renamed  ' }), {
+      project: 'p1',
+      name: 'Renamed',
+    })
+    client.close()
+  })
+
+  it('refuses a rename from a guest, read or write, but lets it ping', async () => {
+    for (const token of ['reader', 'writer']) {
+      const client = await Client.connect(url, token)
+      assert.equal(client.principal.kind, 'guest')
+      assert.deepEqual(await client.call('system.ping', {}), { protocol: 1 })
+      await assert.rejects(client.call('project.rename', { project: 'p1', name: 'Mine now' }), (e: unknown) => {
+        assert.ok(e instanceof ProtocolError)
+        assert.equal(e.code, 'refused')
+        return true
+      })
+      client.close()
+    }
+  })
+
+  it('refuses an unknown token at hello', async () => {
+    await assert.rejects(Client.connect(url, 'nobody'), (e: unknown) => {
+      assert.ok(e instanceof ProtocolError)
+      assert.equal(e.code, 'unauthenticated')
+      return true
+    })
+  })
+
+  it('answers bad params and unknown methods with an error, not silence', async () => {
+    const client = await Client.connect(url, 'owner')
+    // Cast past the types on purpose: this is what an untyped or hostile client can send.
+    const untyped = client as unknown as { call(method: string, params: unknown): Promise<unknown> }
+    await assert.rejects(untyped.call('project.rename', { name: 3 }), { code: 'badParams' })
+    await assert.rejects(untyped.call('project.delete', {}), { code: 'unknownMethod' })
+    await assert.rejects(client.call('project.rename', { project: 'nope', name: 'x' }), { code: 'failed' })
+    client.close()
+  })
+})
