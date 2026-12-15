@@ -116,20 +116,19 @@ impl Live {
         });
     }
 
-    /// Sends `terminal.exit` to the viewers, once.
+    /// Sends `terminal.exit` to the viewers, once. The sends happen under the viewers' lock: `finish_close` announces
+    /// too (this returns at once when the exit was announced already), so by the time it removes the terminal every
+    /// viewer's event is queued. Sent later, an event would resolve its terminal to nothing and be dropped.
     fn announce_exit(&self, code: Option<i32>) {
-        let outboxes: Vec<Outbox> = {
-            let mut inner = self.lock();
-            if inner.exited.is_some() {
-                return;
-            }
-            inner.exited = Some(code);
-            // A viewer not started yet is told by `start`, after its snapshot.
-            inner.viewers.values().filter(|v| v.started).map(|v| v.outbox.clone()).collect()
-        };
+        let mut inner = self.lock();
+        if inner.exited.is_some() {
+            return;
+        }
+        inner.exited = Some(code);
         let data = TerminalExitData { terminal: self.id, code };
-        for outbox in outboxes {
-            outbox.send_event::<TerminalExit>(&data);
+        // A viewer not started yet is told by `start`, after its snapshot.
+        for viewer in inner.viewers.values().filter(|v| v.started) {
+            viewer.outbox.send_event::<TerminalExit>(&data);
         }
     }
 
@@ -218,7 +217,7 @@ impl Live {
     ) {
         // The snapshot is queued under the viewers' lock, so an exit announced at any moment reaches this viewer once,
         // after its snapshot: from `announce_exit` if it comes later, from here if it came first.
-        let (resyncs, first, exited) = {
+        let (resyncs, first) = {
             let mut inner = self.lock();
             let exited = inner.exited;
             let Some(v) = inner.viewers.get_mut(&connection).filter(|v| v.generation == generation) else {
@@ -230,11 +229,12 @@ impl Live {
                 Err(SendError::Closed) => return,
                 Err(SendError::Full) => Some(Behind::Full),
             };
-            (v.resyncs.clone(), first, exited)
+            // Under the lock, as in `announce_exit`: before the terminal can be removed.
+            if let Some(code) = exited {
+                outbox.send_event::<TerminalExit>(&TerminalExitData { terminal: self.id, code });
+            }
+            (v.resyncs.clone(), first)
         };
-        if let Some(code) = exited {
-            outbox.send_event::<TerminalExit>(&TerminalExitData { terminal: self.id, code });
-        }
         let live = self.clone();
         let task = tokio::spawn(async move { live.forward(connection, outbox, sub, first, resyncs).await });
         let mut inner = self.lock();
@@ -430,8 +430,13 @@ impl Live {
             _ => None,
         };
         self.announce_exit(code);
-        terminals.lock().expect("terminals lock").remove(&self.id);
-        let viewers = std::mem::take(&mut self.lock().viewers);
+        // Removed under the viewers' lock, with the viewers: a viewer starting now either is told the exit while the
+        // terminal is still there, or finds itself gone.
+        let viewers = {
+            let mut inner = self.lock();
+            terminals.lock().expect("terminals lock").remove(&self.id);
+            std::mem::take(&mut inner.viewers)
+        };
         drop(viewers);
     }
 }
@@ -531,6 +536,14 @@ pub(crate) mod testing {
         pub async fn next(&mut self) -> Got {
             let msg = tokio::time::timeout(Duration::from_secs(5), self.rx.recv()).await.expect("something within 5 s");
             got(msg.expect("the outbox is open"))
+        }
+
+        /// The next message, if one comes within `ms`.
+        pub async fn within(&mut self, ms: u64) -> Option<Got> {
+            match tokio::time::timeout(Duration::from_millis(ms), self.rx.recv()).await {
+                Ok(Some(msg)) => Some(got(msg)),
+                _ => None,
+            }
         }
 
         /// Skips until `pred` holds.
