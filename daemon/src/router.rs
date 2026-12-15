@@ -275,6 +275,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_terminal_is_refused_even_for_the_owner() {
+        let s = state();
+        let c = caller(&s, Principal::Owner);
+        let r = router();
+        for (method, params) in [
+            ("terminal.attach", json!({"terminal": 99, "cols": 80, "rows": 24})),
+            ("terminal.input", json!({"terminal": 99, "data": "x"})),
+            ("terminal.close", json!({"terminal": 99})),
+        ] {
+            assert_eq!(r.dispatch(&s, &c, method, params).unwrap_err().code, ErrorCode::Refused, "{method}");
+        }
+    }
+
+    #[test]
     fn an_unknown_project_and_a_foreign_one_answer_identically() {
         let s = state();
         let r = router();

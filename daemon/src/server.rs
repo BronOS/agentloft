@@ -146,10 +146,16 @@ async fn connection<S: Resolve + Send + Sync + 'static>(
                 break;
             }
         };
-        if outbox.send_text(&reply).is_ok() {
+        // Work a handler left for after its response (an attach's snapshot frame) runs only when the request
+        // succeeded and its response is queued; an error reply drops it.
+        let succeeded = matches!(reply, ServerMessage::Response { .. });
+        let queued = outbox.send_text(&reply).is_ok();
+        if queued && succeeded {
             caller.run_after_response();
         } else {
             caller.drop_after_response();
+        }
+        if !queued {
             break;
         }
     }

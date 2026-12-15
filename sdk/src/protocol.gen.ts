@@ -98,7 +98,7 @@ export type Methods = {
   "terminal.open": { params: TerminalOpenParams; result: TerminalOpenResult };
   /** Close a terminal: its process group is killed. Requires `terminal.manage`. */
   "terminal.close": { params: TerminalCloseParams; result: Empty };
-  /** Watch a terminal: a snapshot frame, then its output frames and events. Again resyncs. Requires `terminal.read`. */
+  /** Watch a terminal: a snapshot frame, then its output frames and events. Attaching again resyncs. Requires `terminal.read`. */
   "terminal.attach": { params: TerminalAttachParams; result: TerminalAttachResult };
   /** Stop watching a terminal. Requires `terminal.read`. */
   "terminal.detach": { params: TerminalDetachParams; result: Empty };

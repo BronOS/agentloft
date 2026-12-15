@@ -53,7 +53,7 @@ pub fn capability_table() -> String {
         writeln!(out, "| `{}` | `{}` | {} |", m.name, m.capability.name(), m.doc).unwrap();
     }
     out.push_str(
-        "\n# Event → capability\n\n\
+        "\n## Events\n\n\
          A connection receives an event only if its principal holds the capability on the event's target.\n\n\
          | Event | Capability | What it says |\n|---|---|---|\n",
     );

@@ -145,7 +145,8 @@ pub struct TerminalAttach;
 
 impl Method for TerminalAttach {
     const NAME: &'static str = "terminal.attach";
-    const DOC: &'static str = "Watch a terminal: a snapshot frame, then its output frames and events. Again resyncs.";
+    const DOC: &'static str =
+        "Watch a terminal: a snapshot frame, then its output frames and events. Attaching again resyncs.";
     const CAPABILITY: Capability = Capability::TerminalRead;
     type Params = TerminalAttachParams;
     type Result = TerminalAttachResult;
