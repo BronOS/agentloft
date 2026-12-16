@@ -82,3 +82,37 @@ test('when the shown tab closes elsewhere, the next one is shown with the keys',
   await page.keyboard.press('Enter')
   await expect(page.getByRole('main').locator('.xterm')).toContainText('moved-42')
 })
+
+test('a shell that exits closes its tab whatever its status (the default), and the next tab takes the keys; a failed command stays', async ({ page }) => {
+  const owner = await daemon.owner()
+  const project = (await owner.call('state.sync', {})).projects[0]!.id
+  const open = async (title: string, argv?: string[]) =>
+    (
+      await owner.call('terminal.open', {
+        project,
+        launch: argv ? { kind: 'command', argv } : { kind: 'shell' },
+        title,
+        cols: 100,
+        rows: 30,
+      })
+    ).terminal
+  const shell = await open('b1')
+  const next = await open('b2')
+  const failed = await open('b3', ['sh', '-c', 'echo broke; exit 3'])
+  await signIn(page, daemon)
+
+  await page.goto(`${daemon.url}/p/${project}/t/${shell}`)
+  const keys = page.getByRole('main').locator('textarea.xterm-helper-textarea')
+  await page.getByRole('main').locator('.xterm').click()
+  await expect(keys).toBeFocused()
+  await page.keyboard.type('false; exit')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(new RegExp(`/t/${next}$`))
+  await expect(keys).toBeFocused()
+
+  // The failed command keeps its tab, to show what went wrong.
+  await page.goto(`${daemon.url}/p/${project}/t/${failed}`)
+  await expect(page.getByRole('main', { name: 'b3' })).toBeVisible()
+  await expect(page.getByText(/exited|ended/i).first()).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Tabs' }).locator('.vt .lbl', { hasText: 'b3' })).toHaveCount(1)
+})
