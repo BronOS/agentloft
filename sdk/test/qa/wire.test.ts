@@ -245,6 +245,8 @@ describe('the child environment and folder', { timeout: 60_000 }, () => {
     })
     try {
       const owner = await connect(e.url, e.tokens.owner)
+      // Each program here may exit before the attach below; with the default, a clean exit would close its tab first.
+      await owner.call('settings.set', { key: 'closeOnExit', value: 'never' })
       const out = async (argv: string[]): Promise<string> => {
         const t = await open(owner, e.projects.p1, argv)
         const got = collect(owner, t)
