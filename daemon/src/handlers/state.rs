@@ -57,4 +57,24 @@ mod tests {
         list.tabs.clear();
         assert!(g.caller.outbox.send_event::<TabsChanged>(&list), "its tab went away: a change");
     }
+
+    /// The reviewer's case end to end: a guest who sees one tab syncs, then the owner opens another tab; the list the
+    /// daemon emits, projected for the guest, equals the one it synced, so nothing is sent.
+    #[tokio::test]
+    async fn a_guest_of_one_tab_is_sent_nothing_when_another_tab_opens_after_its_sync() {
+        let f = fake(&["p1"], FakeScript::default());
+        let r = crate::router();
+        let o = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        let first = o.call(&r, &f.state, "terminal.open", open.clone()).unwrap();
+        let first = agentloft_protocol::TerminalId(first["terminal"].as_u64().unwrap() as u32);
+        let only = crate::access::Scope::Only([first].into());
+        let id = f.mem.seed_guest(&agentloft_protocol::ProjectId("p1".into()), "One tab", only, [50; 32]);
+        let who = crate::access::Identity::Guest { id };
+        let mut g = Conn::new(&f.state, who.clone(), 2);
+        f.fanout.add(who, g.caller.outbox.clone());
+        g.call(&r, &f.state, "state.sync", json!({})).unwrap();
+        o.call(&r, &f.state, "terminal.open", open).unwrap();
+        assert!(g.within(300).await.is_none(), "an unchanged list is not sent");
+    }
 }
