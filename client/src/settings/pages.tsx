@@ -1,6 +1,6 @@
 // Appearance, Keyboard and Projects.
 
-import type { ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { ProjectColor, ProjectInfo, SettingChange } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
@@ -63,6 +63,12 @@ export function FontRow({ id, saved, fonts, save }: { id: string; saved: string;
       </select>
     </Row>
   )
+}
+
+// TODO(closeOnExit): read and set it typed once the protocol has the setting; until then it is read loosely and
+// counts as on (the default) when the daemon does not send it.
+function closeOnExit(s: object): boolean {
+  return (s as { closeOnExit?: boolean }).closeOnExit ?? true
 }
 
 export function Appearance() {
@@ -132,6 +138,17 @@ export function Appearance() {
         </Row>
         <Row id={`${id}-tc`} label="Cursor blinks">
           <Switch id={`${id}-tc`} checked={s.cursorBlink} onChange={(e) => set({ key: 'cursorBlink', value: e.target.checked })} />
+        </Row>
+        <Row
+          id={`${id}-ce`}
+          label="Close a tab when its program exits"
+          help="Off: the tab stays, with the program's last output and Run again."
+        >
+          <Switch
+            id={`${id}-ce`}
+            checked={closeOnExit(s)}
+            onChange={(e) => set({ key: 'closeOnExit', value: e.target.checked } as unknown as SettingChange)}
+          />
         </Row>
       </Group>
     </>
