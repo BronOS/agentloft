@@ -73,6 +73,8 @@ pub struct Live {
     pub id: TerminalId,
     pub project: ProjectId,
     pub terminal: Arc<Terminal>,
+    /// Which run of its tab this is: 1 for the first process since the daemon started, one more for each "Run again".
+    pub run: u32,
     inner: Mutex<Inner>,
     /// Signalled when a viewer's snapshot is queued or a viewer goes: a close waits for the ones being built.
     started: tokio::sync::Notify,
@@ -164,7 +166,11 @@ fn snapshot_frame(id: TerminalId, s: &Snapshot) -> Vec<u8> {
 
 impl Live {
     pub fn new(id: TerminalId, project: ProjectId, terminal: Arc<Terminal>) -> Live {
-        Live { id, project, terminal, inner: Mutex::default(), started: tokio::sync::Notify::new() }
+        Live::of_run(id, project, terminal, 1)
+    }
+
+    pub fn of_run(id: TerminalId, project: ProjectId, terminal: Arc<Terminal>, run: u32) -> Live {
+        Live { id, project, terminal, run, inner: Mutex::default(), started: tokio::sync::Notify::new() }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -173,14 +179,28 @@ impl Live {
 
     /// Watches for the program's exit and tells the viewers. The terminal stays attachable until it is closed.
     pub fn watch_exit(self: &Arc<Self>) {
+        self.watch_exit_then(|| {});
+    }
+
+    /// [`Live::watch_exit`], then `then` (outside every lock), once the exit is announced.
+    pub fn watch_exit_then(self: &Arc<Self>, then: impl FnOnce() + Send + 'static) {
         let live = self.clone();
         let mut exit = self.terminal.on_exit();
         tokio::spawn(async move {
             if let Ok(code) = exit.wait_for(Option::is_some).await {
                 let code = code.expect("waited for some");
                 live.announce_exit(code);
+                then();
             }
         });
+    }
+
+    /// Every viewer stops watching this run, without an event: their tasks end. For "Run again", whose new run the
+    /// clients attach to when they see its number.
+    pub fn drop_viewers(&self) {
+        let viewers = std::mem::take(&mut self.lock().viewers);
+        self.started.notify_waiters();
+        drop(viewers);
     }
 
     /// Sends `terminal.exit` to the viewers, once. The sends happen under the viewers' lock: `finish_close` announces

@@ -38,7 +38,14 @@ pub struct FakeScript {
     /// Exit with this status once the output above is produced (`Some(None)`: as if by a signal). `None`: run until
     /// killed.
     pub exit: Option<Option<i32>>,
+    /// The spawn fails: a program that cannot start.
+    pub fail_spawn: bool,
+    /// The hangup is ignored: only the kill after [`FAKE_HANGUP_GRACE`] ends the program.
+    pub ignore_hangup: bool,
 }
+
+/// How long a program that ignores the hangup lives on after it, before the kill ends it.
+pub const FAKE_HANGUP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// What every fake program of a backend saw.
 #[derive(Debug, Default)]
@@ -79,6 +86,9 @@ impl FakeBackend {
 
 impl PtyBackend for FakeBackend {
     fn spawn(&self, spec: &SpawnSpec) -> io::Result<Box<dyn PtyProcess>> {
+        if self.script.fail_spawn {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such program"));
+        }
         lock(&self.log.spawns).push(spec.clone());
         let pipe = Arc::new(Pipe::default());
         let life = Arc::new(Life::default());
@@ -96,6 +106,7 @@ impl PtyBackend for FakeBackend {
             log: self.log.clone(),
             echo: self.script.echo,
             stall_writes: self.script.stall_writes,
+            ignore_hangup: self.script.ignore_hangup,
         }))
     }
 }
@@ -134,6 +145,7 @@ struct FakeProcess {
     log: Arc<FakeLog>,
     echo: bool,
     stall_writes: bool,
+    ignore_hangup: bool,
 }
 
 impl PtyProcess for FakeProcess {
@@ -158,7 +170,12 @@ impl PtyProcess for FakeProcess {
     }
 
     fn killer(&mut self) -> Killer {
-        Arc::new(FakeKill { log: self.log.clone(), life: self.life.clone(), pipe: self.pipe.clone() })
+        Arc::new(FakeKill {
+            log: self.log.clone(),
+            life: self.life.clone(),
+            pipe: self.pipe.clone(),
+            ignore_hangup: self.ignore_hangup,
+        })
     }
 
     fn waiter(&mut self) -> Waiter {
@@ -171,6 +188,7 @@ struct FakeKill {
     log: Arc<FakeLog>,
     life: Arc<Life>,
     pipe: Arc<Pipe>,
+    ignore_hangup: bool,
 }
 
 impl Kill for FakeKill {
@@ -180,12 +198,19 @@ impl Kill for FakeKill {
             return Ok(());
         }
         self.log.kills.fetch_add(1, Ordering::SeqCst);
-        self.life.exit(None);
-        self.pipe.close();
+        if !self.ignore_hangup {
+            self.life.exit(None);
+            self.pipe.close();
+        }
         Ok(())
     }
 
-    fn finish(&self, _leader_gone: bool) -> io::Result<()> {
+    fn finish(&self, leader_gone: bool) -> io::Result<()> {
+        if self.ignore_hangup && !leader_gone {
+            thread::sleep(FAKE_HANGUP_GRACE);
+            self.life.exit(None);
+            self.pipe.close();
+        }
         Ok(())
     }
 }

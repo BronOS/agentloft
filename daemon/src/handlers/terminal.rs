@@ -37,9 +37,12 @@ fn limited(retry_ms: u32) -> HandlerError {
     HandlerError::from(e)
 }
 
-/// The terminal the router resolved; gone only if it was removed in between.
+/// The terminal the router resolved: a running (or exited) one; a tab with no process is "not running", and one
+/// removed in between is closed.
 fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerError> {
-    state.terminal(id).ok_or_else(|| HandlerError::failed("terminal closed"))
+    state
+        .terminal(id)
+        .ok_or_else(|| HandlerError::failed(if state.is_dormant(id) { "not running" } else { "terminal closed" }))
 }
 
 pub fn register(r: &mut Router<State>) {
@@ -54,8 +57,13 @@ pub fn register(r: &mut Router<State>) {
         Ok(TerminalOpenResult { terminal })
     });
     r.add::<TerminalClose>(|state: &State, _, p| {
+        if let Some(closed) = state.close_dormant(p.terminal) {
+            closed?;
+            return Ok(Empty {});
+        }
         let live = live(state, p.terminal)?;
         if live.close() {
+            state.agent_tokens.forget(p.terminal);
             let terminals = state.terminals.clone();
             let records = state.records.clone();
             tokio::spawn(async move {
@@ -66,7 +74,10 @@ pub fn register(r: &mut Router<State>) {
         }
         Ok(Empty {})
     });
-    r.add::<TerminalRestart>(|_, _, _| Err(HandlerError::failed("not built yet")));
+    r.add::<TerminalRestart>(|state: &State, _, p| {
+        let (run, record) = state.restart(p.terminal)?;
+        Ok(crate::ports::fake::tab_info(&record, None, (run, agentloft_protocol::TabState::Running)))
+    });
     r.add::<TerminalRename>(|_, _, _| Err(HandlerError::failed("not built yet")));
     r.add::<TerminalAttach>(|state: &State, caller, p| {
         let viewport = size(p.cols, p.rows)?;
@@ -508,5 +519,224 @@ mod tests {
         let rest = a.until_bytes(b"two").await;
         let outputs = rest.iter().filter(|g| matches!(g, Got::Output { .. })).count();
         assert_eq!(outputs, 1, "one forwarder, not two: {rest:?}");
+    }
+
+    // ---- lifecycle: Run again, tabs with no process, spawns, tokens -------------------------------------------------
+
+    use agentloft_protocol::TerminalId;
+
+    use crate::access::Identity;
+    use crate::ports::{AgentTokens, Launch, TabState, Terminals as _};
+    use crate::state::{Fake, fake, fake_with};
+
+    fn p1() -> agentloft_protocol::ProjectId {
+        agentloft_protocol::ProjectId("p1".into())
+    }
+
+    fn cat() -> Launch {
+        Launch::Command { argv: vec!["cat".into()] }
+    }
+
+    /// The events the domain sends, as (topic, data), from a local shell's outbox added to the fanout.
+    fn recorder(f: &Fake) -> impl Fn() -> Vec<(String, Value)> {
+        let (outbox, _) = crate::ports::fake::recording_outbox(f.mem.clone());
+        f.fanout.add(Identity::LocalShell, outbox.clone());
+        move || {
+            outbox
+                .queued_text()
+                .iter()
+                .map(|t| serde_json::from_str::<Value>(t).unwrap())
+                .map(|v| (v["topic"].as_str().unwrap_or_default().to_string(), v["data"].clone()))
+                .collect()
+        }
+    }
+
+    fn restart(c: &Conn, r: &crate::router::Router<State>, f: &Fake, id: TerminalId) -> Result<Value, WireError> {
+        c.call(r, &f.state, "terminal.restart", json!({"terminal": id.0}))
+    }
+
+    async fn until_exited(f: &Fake, id: TerminalId) {
+        for _ in 0..500 {
+            if matches!(f.state.live_status().status(id).1, TabState::Exited { .. }) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("terminal {} never exited", id.0);
+    }
+
+    #[tokio::test]
+    async fn restart_runs_a_stopped_command_and_bumps_run() {
+        let f = fake(&["p1"], echo());
+        let id = f.state.records.create_terminal(&p1(), cat(), None, &owner()).unwrap().id;
+        f.state.restore().await;
+        assert_eq!(f.state.live_status().status(id), (1, TabState::Stopped));
+        let events = recorder(&f);
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let info = restart(&c, &r, &f, id).unwrap();
+        assert_eq!((info["run"].clone(), info["state"]["kind"].clone()), (json!(2), json!("running")));
+        assert_eq!(f.log.spawns().len(), 1);
+        assert_eq!(f.log.spawns()[0].argv, Some(vec!["cat".to_string()]));
+        assert_eq!(f.state.live_status().status(id), (2, TabState::Running));
+        let changed: Vec<Value> =
+            events().into_iter().filter(|(t, _)| t == "terminal.changed").map(|(_, d)| d).collect();
+        assert!(changed.iter().any(|d| d["run"] == 2 && d["state"]["kind"] == "running"), "{changed:?}");
+        failed(restart(&c, &r, &f, id).unwrap_err(), "the tab is still running");
+        assert_eq!(f.log.spawns().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn restart_replaces_the_run_and_drops_old_viewers() {
+        let f =
+            fake(&["p1"], FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 90, "rows": 20});
+        let id = TerminalId(c.call(&r, &f.state, "terminal.open", open).unwrap()["terminal"].as_u64().unwrap() as u32);
+        let viewer = Conn::new(&f.state, owner(), 2);
+        viewer.call(&r, &f.state, "terminal.attach", json!({"terminal": id.0, "cols": 90, "rows": 20})).unwrap();
+        until_exited(&f, id).await;
+        assert_eq!(f.state.live_status().status(id), (1, TabState::Exited { code: Some(3) }));
+        let old = f.state.terminal(id).unwrap();
+        assert!(old.resyncs(viewer.id()).is_some(), "attached to the first run");
+        let info = restart(&c, &r, &f, id).unwrap();
+        assert_eq!(info["run"], 2);
+        let new = f.state.terminal(id).unwrap();
+        assert!(!Arc::ptr_eq(&old, &new), "a new run in the registry");
+        assert_eq!(new.run, 2);
+        assert_eq!(old.resyncs(viewer.id()), None, "the old run's viewers are dropped");
+        assert_eq!(new.resyncs(viewer.id()), None, "they attach again to the new run themselves");
+        assert_eq!(f.log.spawns().len(), 2);
+        assert_eq!((f.log.spawns()[1].cols, f.log.spawns()[1].rows), (90, 20), "at the earlier run's size");
+    }
+
+    #[tokio::test]
+    async fn a_dormant_tab_is_not_attachable() {
+        let f = fake(&["p1"], echo());
+        let id = f.state.records.create_terminal(&p1(), cat(), None, &owner()).unwrap().id;
+        f.state.restore().await;
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        for method in ["terminal.attach", "terminal.viewport"] {
+            let err = c.call(&r, &f.state, method, json!({"terminal": id.0, "cols": 80, "rows": 24})).unwrap_err();
+            failed(err, "not running");
+        }
+        assert_eq!(c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap(), json!({}));
+        assert!(f.state.model.terminal_records().is_empty(), "closing it removes the record");
+        assert!(!f.state.is_dormant(id));
+    }
+
+    #[tokio::test]
+    async fn a_failed_spawn_leaves_no_tab() {
+        let f = fake(&["p1"], FakeScript { fail_spawn: true, ..FakeScript::default() });
+        let events = recorder(&f);
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["nope"]}, "cols": 80, "rows": 24});
+        assert_eq!(c.call(&r, &f.state, "terminal.open", open).unwrap_err().code, ErrorCode::Failed);
+        assert!(f.state.model.terminal_records().is_empty(), "the record is gone");
+        for (topic, data) in events() {
+            if topic == "tabs.changed" {
+                assert_eq!(data["tabs"], json!([]), "no tab list names it");
+            }
+            assert_ne!(topic, "terminal.changed", "never announced");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_argv_reaches_the_backend_as_given() {
+        let f = fake(&["p1"], echo());
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        for argv in [json!(["sh", "-c", "x;y"]), json!(["printf", "a b"])] {
+            let open = json!({"project": "p1", "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24});
+            c.call(&r, &f.state, "terminal.open", open).unwrap();
+        }
+        let spawns = f.log.spawns();
+        assert_eq!(
+            spawns[0].argv,
+            Some(vec!["sh".into(), "-c".into(), "x;y".into()]),
+            "three args, no shell around them"
+        );
+        assert_eq!(spawns[1].argv, Some(vec!["printf".into(), "a b".into()]), "an argument with a space stays one");
+    }
+
+    #[tokio::test]
+    async fn close_project_returns_without_waiting() {
+        let f = fake(&["p1", "p2"], FakeScript { ignore_hangup: true, ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        for project in ["p1", "p1", "p2"] {
+            let open = json!({"project": project, "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+            c.call(&r, &f.state, "terminal.open", open).unwrap();
+        }
+        let started = std::time::Instant::now();
+        f.state.close_project(&p1());
+        assert!(started.elapsed() < std::time::Duration::from_millis(500), "took {:?}", started.elapsed());
+        assert!(f.state.terminal(TerminalId(1)).is_none() && f.state.terminal(TerminalId(2)).is_none(), "gone at once");
+        assert!(f.state.terminal(TerminalId(3)).is_some(), "another project's terminal stays");
+        assert_eq!(f.log.kills(), 2, "both hung up");
+    }
+
+    #[derive(Default)]
+    struct Tokens {
+        log: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl AgentTokens for Tokens {
+        fn mint(&self, terminal: TerminalId) -> String {
+            self.log.lock().unwrap().push(format!("mint {}", terminal.0));
+            format!("token-{}", terminal.0)
+        }
+
+        fn forget(&self, terminal: TerminalId) {
+            self.log.lock().unwrap().push(format!("forget {}", terminal.0));
+        }
+    }
+
+    #[tokio::test]
+    async fn every_run_gets_an_agent_token_and_loses_it_when_it_ends() {
+        let tokens = Arc::new(Tokens::default());
+        let t = tokens.clone();
+        let f = fake_with(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() }, move |p| {
+            p.agent_tokens = t;
+        });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        let env = f.log.spawns()[0].env.clone();
+        assert!(env.contains(&("AGENTLOFT_TOKEN".to_string(), "token-1".to_string())), "{env:?}");
+        until_exited(&f, TerminalId(1)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        restart(&c, &r, &f, TerminalId(1)).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        c.call(&r, &f.state, "terminal.close", json!({"terminal": 1})).unwrap();
+        let log = tokens.log.lock().unwrap().clone();
+        assert_eq!(log, ["mint 1", "forget 1", "mint 1", "forget 1", "forget 1"], "open, exit, Run again, exit, close");
+    }
+
+    #[tokio::test]
+    async fn an_exit_is_announced_as_terminal_changed() {
+        let f = fake(&["p1"], FakeScript { exit: Some(Some(7)), ..FakeScript::default() });
+        let events = recorder(&f);
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["false"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        for _ in 0..100 {
+            let exited = events()
+                .into_iter()
+                .any(|(t, d)| t == "terminal.changed" && d["state"] == json!({"kind": "exited", "code": 7}));
+            if exited {
+                assert_eq!(f.state.model.terminal_records().len(), 1, "the tab stays");
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no terminal.changed with the exit: {:?}", events());
     }
 }

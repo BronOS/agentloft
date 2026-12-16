@@ -5,6 +5,7 @@
 //! reconnects attaches to the same terminal again.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,12 +16,19 @@ use tokio::sync::Semaphore;
 use crate::access::{Grant, Identity, Lookup, Resolve, Resolved};
 use crate::ports::{
     AccessStore, AgentTokens, Clock, Fanout, Launch, LiveStatus, Model, Projects, Records, Revoke, SettingsStore,
-    TabState, Terminals as TerminalsPort,
+    TabState, TerminalRecord, Terminals as TerminalsPort,
 };
 use crate::router::ConnectionId;
 use crate::server::Connections;
 use crate::terminal::{Grid, PtyBackend, SpawnSpec, Terminal};
 use crate::viewers::{AttachBucket, Live};
+
+/// The size a tab's process starts at when no viewer gave one (a restored shell): the first person to type or press
+/// Fit sizes it.
+pub const RESTORED_SIZE: (u16, u16) = (80, 24);
+
+/// How many restored shells start at once.
+pub const RESTORE_AT_ONCE: usize = 4;
 
 /// What `terminal.open` answers once the daemon has begun to exit.
 pub const SHUTTING_DOWN: &str = "the daemon is shutting down";
@@ -101,6 +109,10 @@ pub struct State {
     shutting_down: AtomicBool,
     /// What the terminal side keeps per connection, dropped when it disconnects.
     connections: Mutex<HashMap<ConnectionId, PerConnection>>,
+    /// The tabs with no process.
+    dormant: DormantMap,
+    /// One "Run again" at a time, so two never start two processes for one tab.
+    restarting: Mutex<()>,
 }
 
 /// A connection's attach tokens and snapshot build slot.
@@ -115,14 +127,35 @@ impl PerConnection {
     }
 }
 
-/// The running terminals' states, for the model's tabs.
-struct LiveRegistry(Terminals);
+/// A tab with no process: a command not run again since the daemon started, or a tab whose project folder is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Dormant {
+    /// The run its last process had (1 when none ran since the daemon started).
+    run: u32,
+    /// `Stopped` or `FolderMissing`.
+    state: TabState,
+}
+
+type DormantMap = Arc<Mutex<HashMap<TerminalId, Dormant>>>;
+
+/// The terminals' states, for the model's tabs: the registry's runs, then the dormant tabs.
+struct LiveRegistry {
+    terminals: Terminals,
+    dormant: DormantMap,
+}
 
 impl LiveStatus for LiveRegistry {
     fn status(&self, id: TerminalId) -> (u32, TabState) {
-        let live = self.0.lock().expect("terminals lock").get(&id).cloned();
-        match live.and_then(|l| l.exited()) {
-            Some(code) => (1, TabState::Exited { code }),
+        let live = self.terminals.lock().expect("terminals lock").get(&id).cloned();
+        if let Some(live) = live {
+            return match live.exited() {
+                Some(code) => (live.run, TabState::Exited { code }),
+                None => (live.run, TabState::Running),
+            };
+        }
+        match self.dormant.lock().expect("dormant lock").get(&id) {
+            Some(d) => (d.run, d.state.clone()),
+            // Created and not registered yet: an open in progress.
             None => (1, TabState::Running),
         }
     }
@@ -157,6 +190,8 @@ impl State {
             spawner,
             shutting_down: AtomicBool::new(false),
             connections: Mutex::default(),
+            dormant: DormantMap::default(),
+            restarting: Mutex::default(),
         }
     }
 
@@ -177,7 +212,7 @@ impl State {
 
     /// What the running terminals are doing, for the model.
     pub fn live_status(&self) -> Arc<dyn LiveStatus> {
-        Arc::new(LiveRegistry(self.terminals.clone()))
+        Arc::new(LiveRegistry { terminals: self.terminals.clone(), dormant: self.dormant.clone() })
     }
 
     /// Starts `launch` in the project's folder as a new tab, registers it, and announces it. Must run inside the
@@ -199,36 +234,138 @@ impl State {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(SHUTTING_DOWN.into());
         }
+        if self.spawner.backend.is_none() {
+            return Err("no pty backend in this build".into());
+        }
+        let record = self.records.create_terminal(project, launch, title, by).map_err(|e| format!("{e:?}"))?;
+        let id = record.id;
+        // No tab is left that never ran: a failed start removes the record it was given.
+        let started =
+            self.spawn(id, project, &record.launch, dir, (cols, rows), 1).and_then(|live| self.register(live));
+        if let Err(e) = started {
+            let _ = self.records.remove_terminal(id);
+            return Err(e);
+        }
+        self.records.opened(id);
+        Ok(id)
+    }
+
+    /// Starts a process for tab `id`, with its agent token, as run `run`. Not registered yet.
+    pub(crate) fn spawn(
+        &self,
+        id: TerminalId,
+        project: &ProjectId,
+        launch: &Launch,
+        dir: PathBuf,
+        (cols, rows): (u16, u16),
+        run: u32,
+    ) -> Result<Arc<Live>, String> {
         let backend = self.spawner.backend.as_ref().ok_or("no pty backend in this build")?;
-        let argv = match &launch {
+        // Never through a shell: a command's argv reaches the program as given.
+        let argv = match launch {
             Launch::Shell => None,
             Launch::Command { argv } => Some(argv.clone()),
         };
-        let record = self.records.create_terminal(project, launch, title, by).map_err(|e| format!("{e:?}"))?;
-        let id = record.id;
-        let spec = SpawnSpec { argv, cwd: dir, cols, rows, env: self.spawner.env.clone() };
-        let terminal = match Terminal::spawn(backend.as_ref(), (self.spawner.grid)(cols, rows), spec) {
-            Ok(t) => t,
+        let mut env = self.spawner.env.clone();
+        let token = self.agent_tokens.mint(id);
+        if !token.is_empty() {
+            env.push(("AGENTLOFT_TOKEN".into(), token));
+        }
+        let spec = SpawnSpec { argv, cwd: dir, cols, rows, env };
+        match Terminal::spawn(backend.as_ref(), (self.spawner.grid)(cols, rows), spec) {
+            Ok(terminal) => Ok(Arc::new(Live::of_run(id, project.clone(), terminal, run))),
             Err(e) => {
-                let _ = self.records.remove_terminal(id);
-                return Err(format!("cannot start: {e}"));
+                self.agent_tokens.forget(id);
+                Err(format!("cannot start: {e}"))
             }
-        };
-        let live = Arc::new(Live::new(id, project.clone(), terminal));
+        }
+    }
+
+    /// Puts a started run in the registry (in place of an earlier run of its tab) and watches for its exit, which
+    /// forgets its agent token and announces the tab's new state.
+    pub(crate) fn register(&self, live: Arc<Live>) -> Result<(), String> {
         {
-            // Checked again under the lock `close_all` sets it under: a terminal is either in its list or not started.
+            // Checked under the lock `close_all` sets it under: a terminal is either in its list or not started.
             let mut terminals = self.terminals.lock().expect("terminals lock");
             if self.shutting_down.load(Ordering::SeqCst) {
                 drop(terminals);
                 live.close();
-                let _ = self.records.remove_terminal(id);
+                self.agent_tokens.forget(live.id);
                 return Err(SHUTTING_DOWN.into());
             }
-            terminals.insert(id, live.clone());
+            terminals.insert(live.id, live.clone());
         }
-        live.watch_exit();
-        self.records.opened(id);
-        Ok(id)
+        self.dormant.lock().expect("dormant lock").remove(&live.id);
+        let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
+        let run = Arc::downgrade(&live);
+        live.watch_exit_then(move || {
+            let id = match run.upgrade() {
+                Some(live) => live.id,
+                None => return,
+            };
+            // Only while this run is the tab's current one: a closed tab forgot its token already, and a newer run
+            // holds a token of its own.
+            let current = terminals
+                .lock()
+                .expect("terminals lock")
+                .get(&id)
+                .is_some_and(|l| std::ptr::eq(l.as_ref(), run.as_ptr()));
+            if current {
+                tokens.forget(id);
+                records.changed(id);
+            }
+        });
+        Ok(())
+    }
+
+    /// "Run again": starts the tab's command (or shell) again under the same id, once it has exited, is stopped, or
+    /// its folder is back. The earlier run's leftovers are killed and its viewers dropped; clients attach to the new
+    /// run when they see its number.
+    pub fn restart(&self, id: TerminalId) -> Result<(u32, TerminalRecord), String> {
+        let _one = self.restarting.lock().expect("restart lock");
+        let record = self.model.terminal_records().into_iter().find(|r| r.id == id).ok_or("terminal closed")?;
+        let old = self.terminal(id);
+        let dormant = self.dormant.lock().expect("dormant lock").get(&id).cloned();
+        let run = match (&old, &dormant) {
+            (Some(live), _) if live.exited().is_none() => return Err("the tab is still running".into()),
+            (Some(live), _) => live.run,
+            (None, Some(d)) => d.run,
+            (None, None) => return Err("the tab is still opening".into()),
+        };
+        let dir = self.model.project(&record.project).map(|p| p.folder).ok_or("terminal closed")?;
+        if !dir.is_dir() {
+            return Err(format!("the project's folder {} is not a directory", dir.display()));
+        }
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(SHUTTING_DOWN.into());
+        }
+        let size = old.as_ref().map_or(RESTORED_SIZE, |l| l.terminal.size());
+        let next = run.wrapping_add(1).max(1);
+        let live = self.spawn(id, &record.project, &record.launch, dir, size, next)?;
+        if let Some(old) = &old {
+            // What the earlier run left in its group goes; its viewers stop (no event: the tab is not closing).
+            old.close();
+            old.drop_viewers();
+        }
+        self.register(live)?;
+        self.records.changed(id);
+        Ok((next, record))
+    }
+
+    /// Whether tab `id` has no process (stopped, or its folder missing).
+    pub fn is_dormant(&self, id: TerminalId) -> bool {
+        self.dormant.lock().expect("dormant lock").contains_key(&id)
+    }
+
+    /// Closes a tab with no process: its entry goes, and its record.
+    pub fn close_dormant(&self, id: TerminalId) -> Option<Result<(), String>> {
+        self.dormant.lock().expect("dormant lock").remove(&id)?;
+        Some(self.records.remove_terminal(id).map_err(|e| format!("{e:?}")))
+    }
+
+    /// Marks tab `id` as having no process.
+    pub(crate) fn set_dormant(&self, id: TerminalId, run: u32, state: TabState) {
+        self.dormant.lock().expect("dormant lock").insert(id, Dormant { run, state });
     }
 
     pub fn terminal(&self, id: TerminalId) -> Option<Arc<Live>> {
@@ -282,6 +419,34 @@ impl Connections for State {
     }
 }
 
+impl TerminalsPort for State {
+    /// Kills the project's terminals and takes them out of the registry at once (nothing resolves to them from here),
+    /// forgets their agent tokens and drops its dormant tabs; the waits for the programs run on their own, each at
+    /// most `CLOSE_WAIT`. Never blocks: handlers are synchronous.
+    fn close_project(&self, project: &ProjectId) {
+        let closing: Vec<Arc<Live>> = {
+            let mut terminals = self.terminals.lock().expect("terminals lock");
+            let ids: Vec<TerminalId> = terminals.values().filter(|l| &l.project == project).map(|l| l.id).collect();
+            ids.iter().filter_map(|id| terminals.remove(id)).collect()
+        };
+        let dormant: Vec<TerminalId> =
+            self.model.terminal_records().into_iter().filter(|r| &r.project == project).map(|r| r.id).collect();
+        {
+            let mut map = self.dormant.lock().expect("dormant lock");
+            for id in dormant {
+                map.remove(&id);
+            }
+        }
+        let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
+        for live in closing {
+            self.agent_tokens.forget(live.id);
+            live.close();
+            let terminals = self.terminals.clone();
+            tokio::spawn(async move { live.finish_close(&terminals, deadline).await });
+        }
+    }
+}
+
 /// A state for tests: an in-memory model with the projects named (folder `/`) and one guest of each, `g1` of the
 /// first and so on, scope all; fake terminals (programs that echo their input); events to a recording fanout.
 #[cfg(test)]
@@ -294,6 +459,16 @@ pub(crate) struct Fake {
 
 #[cfg(test)]
 pub(crate) fn fake(projects: &[&str], script: crate::terminal::fake::FakeScript) -> Fake {
+    fake_with(projects, script, |_| {})
+}
+
+/// [`fake`], with some of its ports replaced.
+#[cfg(test)]
+pub(crate) fn fake_with(
+    projects: &[&str],
+    script: crate::terminal::fake::FakeScript,
+    adjust: impl FnOnce(&mut Ports),
+) -> Fake {
     use crate::access::Scope;
     use crate::ports::fake::{MemModel, RecordingFanout};
     use crate::terminal::fake::{FakeBackend, ReplayGrid};
@@ -310,7 +485,9 @@ pub(crate) fn fake(projects: &[&str], script: crate::terminal::fake::FakeScript)
         mem.seed_guest(&ProjectId(p.to_string()), "Guest", Scope::All, [n as u8 + 1; 32]);
     }
     let fanout = Arc::new(RecordingFanout::default());
-    let state = Arc::new(State::new(spawner, Ports::mem(mem.clone(), fanout.clone())));
+    let mut ports = Ports::mem(mem.clone(), fanout.clone());
+    adjust(&mut ports);
+    let state = Arc::new(State::new(spawner, ports));
     mem.wire(fanout.clone(), state.live_status());
     Fake { state, log, mem, fanout }
 }
