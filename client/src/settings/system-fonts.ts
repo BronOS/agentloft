@@ -7,11 +7,8 @@ import type { Session } from '../session/session.ts'
 /** Still asking, the families, or why they could not be listed. */
 export type Fonts = { state: 'loading' } | { state: 'ready'; families: string[] } | { state: 'failed' }
 
-// TODO(system.fonts): call the typed method once the protocol has it; until then the call goes through untyped.
-type Untyped = (method: string, params: object) => Promise<{ families: string[] }>
-
 export function listFonts(session: Pick<Session, 'call'>): Promise<string[]> {
-  return (session.call as unknown as Untyped)('system.fonts', {}).then((r) => r.families)
+  return session.call('system.fonts', {}).then((r) => r.families)
 }
 
 /** Asks once connected (the page may open before the connection does), and again after a reconnect that follows

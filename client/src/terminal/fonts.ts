@@ -6,7 +6,8 @@ const FALLBACK = 'ui-monospace, Menlo, Monaco, monospace'
 /** A font name as a CSS family list, with the fallbacks after it. */
 export function fontFamily(name: string): string {
   const clean = name.trim()
-  // No control characters: the list goes into a CSS font shorthand.
+  // Always quoted (a family such as "0xProto Nerd Font" is not a valid bare name), and no control characters: the
+  // list goes into a CSS font shorthand.
   if (!clean || clean.length > 100 || /\p{Cc}/u.test(clean)) return FALLBACK
   return `"${clean.replace(/["\\]/g, '\\$&')}", ${FALLBACK}`
 }
