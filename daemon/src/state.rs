@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agentloft_protocol::{ProjectId, Target, TerminalId};
+use tokio::sync::Semaphore;
 
 use crate::access::{Grant, Identity, Lookup, Resolve, Resolved};
 use crate::ports::{
@@ -98,6 +99,8 @@ pub struct State {
     spawner: Spawner,
     /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running.
     shutting_down: AtomicBool,
+    /// Each connection's one snapshot build at a time (a 1-permit semaphore), dropped when it disconnects.
+    snapshot_slots: Mutex<HashMap<ConnectionId, Arc<Semaphore>>>,
 }
 
 /// The running terminals' states, for the model's tabs.
@@ -141,7 +144,14 @@ impl State {
             terminals: Terminals::default(),
             spawner,
             shutting_down: AtomicBool::new(false),
+            snapshot_slots: Mutex::default(),
         }
+    }
+
+    /// The connection's snapshot build slot: its snapshots are built one at a time, in order.
+    pub fn snapshot_slot(&self, connection: ConnectionId) -> Arc<Semaphore> {
+        let mut slots = self.snapshot_slots.lock().expect("snapshot slots lock");
+        slots.entry(connection).or_insert_with(|| Arc::new(Semaphore::new(1))).clone()
     }
 
     /// What the running terminals are doing, for the model.
@@ -247,6 +257,7 @@ impl Connections for State {
         for live in self.all() {
             live.detach(connection);
         }
+        self.snapshot_slots.lock().expect("snapshot slots lock").remove(&connection);
     }
 }
 

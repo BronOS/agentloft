@@ -91,6 +91,11 @@ pub trait Grid: Send {
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8>;
     /// Bytes that, written to a fresh xterm.js of the same size, redraw this state.
     fn snapshot(&self) -> Vec<u8>;
+    /// This state, to be encoded later (off the lock the output is fed under). A grid that describes itself as a
+    /// [`snapshot::Model`] gives that, so the encoding can drop scrollback to stay within a budget.
+    fn capture(&self) -> Capture {
+        Capture::Bytes(self.snapshot())
+    }
     fn resize(&mut self, cols: u16, rows: u16);
     /// `(cols, rows)`.
     fn size(&self) -> (u16, u16);
@@ -106,6 +111,33 @@ pub struct Snapshot {
     pub cols: u16,
     pub rows: u16,
     pub bytes: Vec<u8>,
+}
+
+/// A grid's state, taken under the terminal's lock and encoded after it.
+pub enum Capture {
+    Model(Box<snapshot::Model>),
+    /// Already encoded (a grid with no model, as tests' replay grid): sent as it is.
+    Bytes(Vec<u8>),
+}
+
+/// A snapshot not encoded yet: its chunk and size are fixed (a viewer is told them at once), its bytes are built
+/// later, off the runtime.
+pub struct Pending {
+    pub chunk: u32,
+    pub cols: u16,
+    pub rows: u16,
+    capture: Capture,
+}
+
+impl Pending {
+    /// The snapshot, within `max` bytes when the grid gave a model (see [`snapshot::encode_within`]).
+    pub fn build(self, max: usize) -> Snapshot {
+        let bytes = match self.capture {
+            Capture::Model(model) => snapshot::encode_within(&model, max),
+            Capture::Bytes(bytes) => bytes,
+        };
+        Snapshot { chunk: self.chunk, cols: self.cols, rows: self.rows, bytes }
+    }
 }
 
 /// What a subscription yields, in the order the terminal saw it.
@@ -215,20 +247,26 @@ impl Terminal {
         Ok(terminal)
     }
 
-    /// The current snapshot and a subscription to everything after it, taken under one lock: no chunk is lost or
-    /// doubled between the two.
+    /// The current snapshot (within [`snapshot::BUDGET`]) and a subscription to everything after it.
     pub fn subscribe(&self) -> (Snapshot, Subscription) {
+        let (pending, subscription) = self.subscribe_pending();
+        (pending.build(snapshot::BUDGET), subscription)
+    }
+
+    /// The grid's state and a subscription to everything after it, taken under one lock: no chunk is lost or doubled
+    /// between the two. Encoding the state is left to the caller, outside the lock.
+    pub fn subscribe_pending(&self) -> (Pending, Subscription) {
         let (tx, rx) = mpsc::channel(SUBSCRIPTION_CAPACITY);
         let lagged = Arc::new(AtomicBool::new(false));
         let mut state = lock(&self.state);
         // A silent terminal publishes nothing, so dropped subscriptions are let go here too.
         state.subscribers.retain(|s| !s.tx.is_closed());
         let (cols, rows) = state.grid.size();
-        let snapshot = Snapshot { chunk: state.chunk, cols, rows, bytes: state.grid.snapshot() };
+        let pending = Pending { chunk: state.chunk, cols, rows, capture: state.grid.capture() };
         if !state.ended {
             state.subscribers.push(Subscriber { tx, lagged: lagged.clone() });
         }
-        (snapshot, Subscription { rx, lagged })
+        (pending, Subscription { rx, lagged })
     }
 
     /// Queues `data` for the program and returns at once. `WouldBlock` when [`INPUT_QUEUE_BYTES`] are already queued

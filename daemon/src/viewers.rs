@@ -19,13 +19,15 @@ use agentloft_protocol::frames::{Frame, encode};
 use agentloft_protocol::{
     ProjectId, TerminalAttachResult, TerminalExit, TerminalExitData, TerminalId, TerminalSize, TerminalSizeData,
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use crate::outbox::{Outbox, SendError};
 use crate::router::{Caller, ConnectionId, HandlerError};
 use crate::state::Terminals;
-use crate::terminal::{Next, Snapshot, Subscription, Terminal};
+use crate::terminal::snapshot::BUDGET;
+use crate::terminal::{Next, Pending, Snapshot, Subscription, Terminal};
 
 /// The attaches a connection may make at once, and how often it earns one more: a person flipping tabs never runs
 /// out, a loop re-attaching for snapshots does.
@@ -143,6 +145,17 @@ fn open_to(inner: &Inner, connection: ConnectionId) -> Result<(), HandlerError> 
     Ok(())
 }
 
+/// Builds a snapshot within the budget on a blocking thread, holding the connection's build slot until it is done.
+async fn build(pending: Pending, permit: OwnedSemaphorePermit) -> Option<Snapshot> {
+    tokio::task::spawn_blocking(move || {
+        let snapshot = pending.build(BUDGET);
+        drop(permit);
+        snapshot
+    })
+    .await
+    .ok()
+}
+
 fn snapshot_frame(id: TerminalId, s: &Snapshot) -> Vec<u8> {
     encode(&Frame::Snapshot { terminal: id, chunk: s.chunk, cols: s.cols, rows: s.rows, bytes: &s.bytes })
 }
@@ -213,34 +226,34 @@ impl Live {
         TerminalSizeData { terminal: self.id, cols, rows, owner: owner.map(|c| c.0) }
     }
 
-    /// Sends `terminal.size` (the current size and owner) to every viewer.
+    /// Sends `terminal.size` (the current size and owner) to every viewer, under the viewers' lock: an owner change
+    /// and a resize's event reach each viewer in the order they happened.
     fn broadcast_size(&self) {
-        let (outboxes, owner): (Vec<Outbox>, _) = {
-            let inner = self.lock();
-            // A viewer not started yet is told by `start`, after its snapshot, if the owner moved since its attach.
-            (inner.viewers.values().filter(|v| v.started).map(|v| v.outbox.clone()).collect(), inner.owner)
-        };
-        let data = self.size_data(owner);
-        for outbox in outboxes {
-            outbox.send_event::<TerminalSize>(&data);
+        let inner = self.lock();
+        let data = self.size_data(inner.owner);
+        // A viewer not started yet is told by its snapshot's queueing, if the owner moved since its attach.
+        for viewer in inner.viewers.values().filter(|v| v.started) {
+            viewer.outbox.send_event::<TerminalSize>(&data);
         }
     }
 
-    /// Makes `caller` a viewer (again: a fresh snapshot). The snapshot frame is queued right after the response.
+    /// Makes `caller` a viewer (again: a fresh snapshot). The answer names the snapshot's chunk and size; the snapshot
+    /// frame follows it, built off the runtime once `slot` (the connection's one snapshot build at a time) is free.
     pub fn attach(
         self: &Arc<Self>,
         caller: &Caller,
         viewport: (u16, u16),
+        slot: Arc<Semaphore>,
     ) -> Result<TerminalAttachResult, HandlerError> {
-        let (snapshot, subscription, resizes, owner, generation) = {
+        let (pending, subscription, resizes, owner, generation) = {
             let mut inner = self.lock();
             if inner.closing {
                 return Err(HandlerError::failed("terminal closed"));
             }
             // Under this lock, which every resize holds, so the resize count matches the subscription's start.
-            let (snapshot, subscription) = self.terminal.subscribe();
+            let (pending, subscription) = self.terminal.subscribe_pending();
             let generation = inner.viewers.get(&caller.connection).map_or(0, |v| v.generation.wrapping_add(1));
-            // Replacing the viewer drops the earlier one, which stops its forwarder.
+            // Replacing the viewer drops the earlier one, which stops its task.
             let viewer = Viewer {
                 outbox: caller.outbox.clone(),
                 viewport,
@@ -250,86 +263,126 @@ impl Live {
                 started: false,
             };
             inner.viewers.insert(caller.connection, viewer);
-            (snapshot, subscription, inner.resizes, inner.owner, generation)
+            (pending, subscription, inner.resizes, inner.owner, generation)
         };
         let result = TerminalAttachResult {
-            cols: snapshot.cols,
-            rows: snapshot.rows,
-            chunk: snapshot.chunk,
+            cols: pending.cols,
+            rows: pending.rows,
+            chunk: pending.chunk,
             owner: owner.map(|c| c.0),
         };
         let live = self.clone();
         let (connection, outbox) = (caller.connection, caller.outbox.clone());
         caller.after_response(move || {
-            live.start(connection, generation, outbox, snapshot, (subscription, resizes), owner)
+            let run = live.clone().run(connection, generation, outbox, pending, (subscription, resizes), owner, slot);
+            let task = tokio::spawn(run);
+            let mut inner = live.lock();
+            match inner.viewers.get_mut(&connection) {
+                Some(v) if v.generation == generation => v.forwarder = Some(task.abort_handle()),
+                _ => task.abort(),
+            }
         });
         Ok(result)
     }
 
-    /// Queues the snapshot frame and starts forwarding the subscription to this viewer.
-    fn start(
+    /// Whether this attachment of `connection` is still the current one.
+    fn current(inner: &Inner, connection: ConnectionId, generation: u32) -> bool {
+        inner.viewers.get(&connection).is_some_and(|v| v.generation == generation)
+    }
+
+    /// A viewer's task: its snapshot built and queued, then its subscription forwarded.
+    #[allow(clippy::too_many_arguments)]
+    async fn run(
         self: Arc<Self>,
         connection: ConnectionId,
         generation: u32,
         outbox: Outbox,
-        snapshot: Snapshot,
+        pending: Pending,
         sub: (Subscription, u32),
         owner_at_attach: Option<ConnectionId>,
+        slot: Arc<Semaphore>,
     ) {
-        // The snapshot is queued under the viewers' lock, so an exit announced at any moment reaches this viewer once,
-        // after its snapshot: from `announce_exit` if it comes later, from here if it came first.
-        let (resyncs, first) = {
-            let mut inner = self.lock();
-            let exited = inner.exited;
-            let Some(v) = inner.viewers.get_mut(&connection).filter(|v| v.generation == generation) else {
-                return; // detached or attached again in between
-            };
-            v.started = true;
-            let first = match outbox.send_binary(snapshot_frame(self.id, &snapshot)) {
-                Ok(()) => None,
-                Err(SendError::Closed) => return,
-                Err(SendError::Full) => Some(Behind::Full),
-            };
-            let resyncs = v.resyncs.clone();
-            // Under the lock, as in `announce_exit`: before the terminal can be removed.
-            if let Some(code) = exited {
-                outbox.send_event::<TerminalExit>(&TerminalExitData { terminal: self.id, code });
-            }
-            // An owner change alone since the attach answered was not sent to this viewer (not started then); a
-            // resize since then reaches it through the subscription, naming the owner.
-            if inner.owner != owner_at_attach && inner.resizes == sub.1 {
-                outbox.send_event::<TerminalSize>(&self.size_data(inner.owner));
-            }
-            (resyncs, first)
+        let Ok(permit) = slot.clone().acquire_owned().await else { return };
+        // Detached or attached again while it waited: nothing to build.
+        if !Live::current(&self.lock(), connection, generation) {
+            return;
+        }
+        let Some(snapshot) = build(pending, permit).await else { return };
+        let Some(resyncs) = self.queue_first(connection, generation, &outbox, &snapshot, sub.1, owner_at_attach).await
+        else {
+            return;
         };
-        let live = self.clone();
-        let task = tokio::spawn(async move { live.forward(connection, outbox, sub, first, resyncs).await });
-        let mut inner = self.lock();
-        match inner.viewers.get_mut(&connection) {
-            Some(v) if v.generation == generation => v.forwarder = Some(task.abort_handle()),
-            _ => task.abort(),
+        self.forward(connection, generation, outbox, sub, resyncs, slot).await;
+    }
+
+    /// Queues the attach's snapshot frame, the one the answer named: when the queue is full, the same frame once it
+    /// has room (alone, if it is larger than the room). Under the viewers' lock, so an exit announced at any moment
+    /// reaches this viewer once, after its snapshot: from `announce_exit` if it comes later, from here if it came
+    /// first. `None`: the connection closed, or this attachment was replaced.
+    async fn queue_first(
+        &self,
+        connection: ConnectionId,
+        generation: u32,
+        outbox: &Outbox,
+        snapshot: &Snapshot,
+        resizes_at_attach: u32,
+        owner_at_attach: Option<ConnectionId>,
+    ) -> Option<Arc<AtomicU32>> {
+        let frame = snapshot_frame(self.id, snapshot);
+        let mut room = outbox.limits().resume_below();
+        loop {
+            {
+                let mut inner = self.lock();
+                let (exited, owner, resizes) = (inner.exited, inner.owner, inner.resizes);
+                let v = inner.viewers.get_mut(&connection).filter(|v| v.generation == generation)?;
+                match outbox.send_binary(frame.clone()) {
+                    Ok(()) => {
+                        v.started = true;
+                        let resyncs = v.resyncs.clone();
+                        if let Some(code) = exited {
+                            outbox.send_event::<TerminalExit>(&TerminalExitData { terminal: self.id, code });
+                        }
+                        // An owner change alone since the attach answered was not sent to this viewer (not started
+                        // then); a resize since then reaches it through the subscription, naming the owner.
+                        if owner != owner_at_attach && resizes == resizes_at_attach {
+                            outbox.send_event::<TerminalSize>(&self.size_data(owner));
+                        }
+                        return Some(resyncs);
+                    }
+                    Err(SendError::Closed) => return None,
+                    Err(SendError::Full) => {}
+                }
+            }
+            if !outbox.wait_below(room).await {
+                return None;
+            }
+            room = 1;
         }
     }
 
-    /// A fresh snapshot and subscription, with the resize count they start from (taken under the viewers' lock,
+    /// A fresh capture and subscription, with the resize count they start from (taken under the viewers' lock,
     /// which every resize holds).
-    fn subscribe(&self) -> (Snapshot, Subscription, u32) {
+    fn subscribe(&self) -> (Pending, Subscription, u32) {
         let inner = self.lock();
-        let (snapshot, sub) = self.terminal.subscribe();
-        (snapshot, sub, inner.resizes)
+        let (pending, sub) = self.terminal.subscribe_pending();
+        (pending, sub, inner.resizes)
     }
 
-    /// The viewer's forwarding task: output frames and size events in the terminal's order, resyncs when behind.
+    /// The viewer's forwarding: output frames and size events in the terminal's order, resyncs when behind. Every
+    /// send happens under the viewers' lock, for this attachment only: a replaced one's task, however far it got
+    /// before its abort lands, queues nothing after the new attachment's snapshot.
     async fn forward(
         self: Arc<Self>,
         connection: ConnectionId,
+        generation: u32,
         outbox: Outbox,
         sub: (Subscription, u32),
-        mut behind: Option<Behind>,
         resyncs: Arc<AtomicU32>,
+        slot: Arc<Semaphore>,
     ) {
         // `seen`: the terminal's resize count as of the last item taken from `sub`.
         let (mut sub, mut seen) = sub;
+        let mut behind = None;
         loop {
             if let Some(why) = behind.take() {
                 resyncs.fetch_add(1, Ordering::SeqCst);
@@ -346,9 +399,17 @@ impl Live {
                     if !outbox.wait_below(room).await {
                         return;
                     }
-                    let (snapshot, fresh, at) = self.subscribe();
+                    let Ok(permit) = slot.clone().acquire_owned().await else { return };
+                    let (pending, fresh, at) = self.subscribe();
+                    let Some(snapshot) = build(pending, permit).await else { return };
+                    let inner = self.lock();
+                    if !Live::current(&inner, connection, generation) {
+                        return;
+                    }
                     match outbox.send_binary(snapshot_frame(self.id, &snapshot)) {
                         Ok(()) => {
+                            // The owner may have changed while this viewer missed events.
+                            outbox.send_event::<TerminalSize>(&self.size_data(inner.owner));
                             (sub, seen) = (fresh, at);
                             break;
                         }
@@ -356,12 +417,15 @@ impl Live {
                         Err(SendError::Full) => room = 1,
                     }
                 }
-                // The owner may have changed while this viewer missed events.
-                outbox.send_event::<TerminalSize>(&self.size_data(self.owner()));
             }
             match sub.next().await {
                 Next::Chunk { chunk, bytes } => {
-                    match outbox.send_binary(encode(&Frame::Output { terminal: self.id, chunk, bytes: &bytes })) {
+                    let frame = encode(&Frame::Output { terminal: self.id, chunk, bytes: &bytes });
+                    let inner = self.lock();
+                    if !Live::current(&inner, connection, generation) {
+                        return;
+                    }
+                    match outbox.send_binary(frame) {
                         Ok(()) => {}
                         Err(SendError::Full) => behind = Some(Behind::Full),
                         Err(SendError::Closed) => return,
@@ -370,11 +434,15 @@ impl Live {
                 Next::Resized { cols, rows } => {
                     seen = seen.wrapping_add(1);
                     // The latest resize names the owner now: an owner change sent on its own may have overtaken it in
-                    // this viewer's queue, and the last word must be right. An older one names its own moment's.
-                    let owner = {
-                        let inner = self.lock();
-                        if seen == inner.resizes { inner.owner } else { inner.owner_at(seen).unwrap_or(inner.owner) }
-                    };
+                    // this viewer's queue, and the last word must be right. An older one names its own moment's. Sent
+                    // under the lock an owner change is sent under, so the two reach the viewer in the order they
+                    // happened.
+                    let inner = self.lock();
+                    if !Live::current(&inner, connection, generation) {
+                        return;
+                    }
+                    let owner =
+                        if seen == inner.resizes { inner.owner } else { inner.owner_at(seen).unwrap_or(inner.owner) };
                     let data = TerminalSizeData { terminal: self.id, cols, rows, owner: owner.map(|c| c.0) };
                     outbox.send_event::<TerminalSize>(&data);
                 }
@@ -519,7 +587,7 @@ pub(crate) mod testing {
     use agentloft_protocol::frames::{Frame, decode};
     use futures_util::sink;
     use serde_json::Value;
-    use tokio::sync::mpsc;
+    use tokio::sync::{Semaphore, mpsc};
     use tokio_tungstenite::tungstenite::Message;
 
     use crate::access::Identity;
@@ -571,17 +639,35 @@ pub(crate) mod testing {
 
     impl Conn {
         pub fn new(state: &Arc<State>, who: Identity, id: u32) -> Conn {
-            let outbox = Outbox::new(who.clone(), state.clone(), Limits::default());
+            Conn::gated(state, who, id, Limits::default(), Arc::new(Semaphore::new(Semaphore::MAX_PERMITS))).0
+        }
+
+        /// A connection whose socket takes a message only for a permit of the returned gate (none at first): its
+        /// outbox fills up until the test adds permits.
+        pub fn stalled(state: &Arc<State>, who: Identity, id: u32, limits: Limits) -> (Conn, Arc<Semaphore>) {
+            Conn::gated(state, who, id, limits, Arc::new(Semaphore::new(0)))
+        }
+
+        fn gated(
+            state: &Arc<State>,
+            who: Identity,
+            id: u32,
+            limits: Limits,
+            gate: Arc<Semaphore>,
+        ) -> (Conn, Arc<Semaphore>) {
+            let outbox = Outbox::new(who.clone(), state.clone(), limits);
             let (tx, rx) = mpsc::unbounded_channel();
             let writer = outbox.clone();
+            let permits = gate.clone();
             tokio::spawn(async move {
-                let sink = sink::unfold(tx, |tx, msg: Message| async move {
+                let sink = sink::unfold((tx, permits), |(tx, permits), msg: Message| async move {
+                    permits.acquire().await.expect("the gate stays open").forget();
                     let _ = tx.send(msg);
-                    Ok::<_, String>(tx)
+                    Ok::<_, String>((tx, permits))
                 });
                 writer.drain(Box::pin(sink)).await
             });
-            Conn { caller: Caller::new(who, ConnectionId(id), outbox), rx }
+            (Conn { caller: Caller::new(who, ConnectionId(id), outbox), rx }, gate)
         }
 
         pub fn id(&self) -> ConnectionId {
@@ -1016,5 +1102,167 @@ mod bucket_tests {
             assert_eq!(b.take(later), Ok(()), "attach {}", i + 1);
         }
         assert_eq!(b.take(later), Err(200));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use agentloft_protocol::TerminalId;
+    use serde_json::{Value, json};
+
+    use super::testing::{Conn, Got};
+    use crate::outbox::Limits;
+    use crate::router::Router;
+    use crate::state::{State, fake_state, owner};
+    use crate::terminal::fake::FakeScript;
+
+    /// Project p1 with an echoing program open in it (terminal 1) at 80x24.
+    fn setup() -> (Arc<State>, Router<State>) {
+        let (state, _) = fake_state(&["p1"], FakeScript { echo: true, ..FakeScript::default() });
+        let r = crate::router();
+        let owner = Conn::new(&state, owner(), 99);
+        let opened = owner.call(
+            &r,
+            &state,
+            "terminal.open",
+            json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24}),
+        );
+        assert_eq!(opened.unwrap(), json!({"terminal": 1}));
+        (state, r)
+    }
+
+    fn attach(c: &Conn, r: &Router<State>, state: &State) -> Value {
+        c.call(r, state, "terminal.attach", json!({"terminal": 1, "cols": 80, "rows": 24})).unwrap()
+    }
+
+    fn input(c: &Conn, r: &Router<State>, state: &State, data: &str) {
+        c.call(r, state, "terminal.input", json!({"terminal": 1, "data": data})).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_connection_builds_one_snapshot_at_a_time_and_skips_a_replaced_one() {
+        let (state, r) = setup();
+        let mut c = Conn::new(&state, owner(), 1);
+        let busy = state.snapshot_slot(c.id()).try_acquire_owned().expect("the slot is free");
+        attach(&c, &r, &state);
+        assert_eq!(c.within(200).await, None, "no snapshot while the connection's slot is taken");
+        let again = attach(&c, &r, &state);
+        drop(busy);
+        let Got::Snapshot { chunk, .. } = c.until(|g| matches!(g, Got::Snapshot { .. })).await else { unreachable!() };
+        assert_eq!(serde_json::json!(chunk), again["chunk"], "the current attachment's snapshot");
+        assert_eq!(c.within(200).await, None, "the replaced attachment's snapshot was never built");
+    }
+
+    /// A first snapshot that finds the queue full waits for room and goes out as the one the attach answer named,
+    /// not as a fresh one at a later chunk.
+    #[tokio::test]
+    async fn a_first_snapshot_meeting_a_full_queue_keeps_the_answers_chunk() {
+        let (state, r) = setup();
+        let mut typist = Conn::new(&state, owner(), 1);
+        attach(&typist, &r, &state);
+        input(&typist, &r, &state, &"x".repeat(2000));
+        typist.until_bytes(&[b'x'; 2000]).await;
+        let limits = Limits { cap: 1024, ..Limits::default() };
+        let (mut slow, gate) = Conn::stalled(&state, owner(), 2, limits);
+        // Its first snapshot (2,000 bytes) goes alone into the empty queue and sticks in the socket.
+        attach(&slow, &r, &state);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let answer = attach(&slow, &r, &state);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Output after the answer: a snapshot built later would carry a later chunk.
+        input(&typist, &r, &state, "later");
+        typist.until_bytes(b"later").await;
+        gate.add_permits(1000);
+        // The first attachment's snapshot, then the second's: the one its answer named.
+        slow.until(|g| matches!(g, Got::Snapshot { .. })).await;
+        let Got::Snapshot { chunk, .. } = slow.until(|g| matches!(g, Got::Snapshot { .. })).await else {
+            unreachable!()
+        };
+        assert_eq!(json!(chunk), answer["chunk"], "the snapshot the answer named");
+    }
+
+    /// Re-attaching while output streams: after each answer, nothing of the earlier attachment arrives, and output
+    /// after each snapshot continues from its chunk.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_replaced_attachment_sends_nothing_after_the_new_snapshot() {
+        let (state, r) = setup();
+        let writer = Conn::new(&state, owner(), 1);
+        attach(&writer, &r, &state);
+        let mut viewer = Conn::new(&state, owner(), 2);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flood = tokio::spawn({
+            let (state, stop) = (state.clone(), stop.clone());
+            async move {
+                let r = crate::router();
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    input(&writer, &r, &state, "0123456789");
+                    tokio::task::yield_now().await;
+                }
+            }
+        });
+        for _ in 0..200 {
+            attach(&viewer, &r, &state);
+            tokio::task::yield_now().await;
+        }
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        flood.await.unwrap();
+        // Everything the viewer got, in order: after a snapshot, chunks count up from it.
+        let mut next = None;
+        while let Some(g) = viewer.within(300).await {
+            match g {
+                Got::Snapshot { chunk, .. } => next = Some(chunk.wrapping_add(1)),
+                Got::Output { chunk, .. } => {
+                    if let Some(want) = next {
+                        assert_eq!(chunk, want, "output continues from the last snapshot");
+                    }
+                    next = Some(chunk.wrapping_add(1));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The size owner resizing and then leaving, at the same moment, over and over: the last size event every viewer
+    /// gets names nobody.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_last_size_event_names_the_current_owner() {
+        let (state, r) = setup();
+        let mut viewer = Conn::new(&state, owner(), 2);
+        attach(&viewer, &r, &state);
+        let live = state.terminal(TerminalId(1)).unwrap();
+        for round in 0..200u16 {
+            let owner = Conn::new(&state, owner(), 10 + u32::from(round));
+            attach(&owner, &r, &state);
+            input(&owner, &r, &state, "k");
+            let (s1, s2) = (state.clone(), state.clone());
+            let owner = Arc::new(owner);
+            let o2 = owner.clone();
+            let resize = tokio::spawn(async move {
+                let r = crate::router();
+                let _ =
+                    o2.call(&r, &s1, "terminal.viewport", json!({"terminal": 1, "cols": 81 + round % 2, "rows": 24}));
+            });
+            let leave = tokio::spawn(async move {
+                let r = crate::router();
+                let _ = owner.call(&r, &s2, "terminal.detach", json!({"terminal": 1}));
+            });
+            resize.await.unwrap();
+            leave.await.unwrap();
+            assert_eq!(live.owner(), None);
+            let mut last = None;
+            while let Some(g) = viewer.within(50).await {
+                if let Got::Event { topic, data, .. } = g
+                    && topic == "terminal.size"
+                {
+                    last = Some(data);
+                }
+            }
+            if let Some(last) = last {
+                assert_eq!(last["owner"], Value::Null, "round {round}: {last}");
+            }
+        }
     }
 }

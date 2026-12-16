@@ -62,7 +62,7 @@ pub fn register(r: &mut Router<State>) {
     r.add::<TerminalRename>(|_, _, _| Err(HandlerError::failed("not built yet")));
     r.add::<TerminalAttach>(|state: &State, caller, p| {
         let viewport = size(p.cols, p.rows)?;
-        live(state, p.terminal)?.attach(caller, viewport)
+        live(state, p.terminal)?.attach(caller, viewport, state.snapshot_slot(caller.connection))
     });
     r.add::<TerminalDetach>(|state: &State, caller, p| {
         live(state, p.terminal)?.detach(caller.connection);
@@ -174,8 +174,8 @@ mod tests {
     #[tokio::test]
     async fn sides_over_the_cap_are_clamped() {
         let (state, log, r) = setup(echo());
-        let c = Conn::new(&state, Principal::Owner, 1);
-        let open = json!({"project": "p1", "argv": null, "cols": 1000, "rows": 201});
+        let c = Conn::new(&state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 1000, "rows": 201});
         c.call(&r, &state, "terminal.open", open).unwrap();
         let spawned = log.spawns().last().cloned().unwrap();
         assert_eq!((spawned.cols, spawned.rows), (500, 200), "opened at the cap");
@@ -295,7 +295,7 @@ mod tests {
         // `a` attaches, but its after-response work (the snapshot) has not run yet.
         let mut a = Conn::new(&state, owner(), 1);
         let live = state.terminal(agentloft_protocol::TerminalId(1)).unwrap();
-        assert_eq!(live.attach(&a.caller, (100, 30)).unwrap().owner, None);
+        assert_eq!(live.attach(&a.caller, (100, 30), state.snapshot_slot(a.id())).unwrap().owner, None);
         // `b` takes the size: the same size, so only the owner changes.
         b.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap();
         let to_b = b.next().await;

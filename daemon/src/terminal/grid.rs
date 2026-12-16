@@ -14,7 +14,7 @@ use super::queries::{self, Answering};
 use super::snapshot::{
     self, AltVariant, Cell, Charset, Color, Cursor, Event, Line, Model, Modes, Pen, Scanner, Screen, Width, attr,
 };
-use super::{Grid, MIN_COLS};
+use super::{Capture, Grid, MIN_COLS};
 
 /// The grid named `name` (`alacritty` or `vt100`), for tools that compare them.
 pub fn by_name(name: &str, cols: u16, rows: u16) -> Option<Box<dyn Grid>> {
@@ -344,6 +344,10 @@ impl Grid for AlacrittyGrid {
         snapshot::encode(&self.model())
     }
 
+    fn capture(&self) -> Capture {
+        Capture::Model(Box::new(self.model()))
+    }
+
     fn resize(&mut self, cols: u16, rows: u16) {
         let cols = cols.max(MIN_COLS);
         self.term.resize(size(cols, rows));
@@ -619,6 +623,10 @@ impl Grid for Vt100Grid {
 
     fn snapshot(&self) -> Vec<u8> {
         snapshot::encode(&self.model())
+    }
+
+    fn capture(&self) -> Capture {
+        Capture::Model(Box::new(self.model()))
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
