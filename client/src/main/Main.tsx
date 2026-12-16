@@ -256,7 +256,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               title="Reconnecting to agentloft…"
               actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}
             >
-              Typing is paused until it is back: keys typed now are not sent. The next try is in{' '}
+              {guest ? '' : 'Typing is paused until it is back: keys typed now are not sent. '}The next try is in{' '}
               <SecondsUntil key={view.status.at} at={view.status.at} /> s.
             </Notice>
           </div>
