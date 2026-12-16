@@ -65,8 +65,8 @@ function draw(c: Client, terminal: number, cols = 80, rows = 24) {
 describe('what clients draw', { timeout: 60_000 }, () => {
   it('three clients typing into one cat all see the same bytes in order', async () => {
     // Three owner connections: guests only watch.
-    const [a, b, w] = [await connect(d.url, 'owner'), await connect(d.url, 'owner'), await connect(d.url, 'owner')]
-    const t = (await a.call('terminal.open', { project: 'p1', launch: cat, cols: 80, rows: 24 })).terminal
+    const [a, b, w] = [await connect(d.url, d.tokens.owner), await connect(d.url, d.tokens.owner), await connect(d.url, d.tokens.owner)]
+    const t = (await a.call('terminal.open', { project: d.projects.p1, launch: cat, cols: 80, rows: 24 })).terminal
     const views = [a, b, w].map((c) => draw(c, t))
     for (const c of [a, b, w]) await c.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
     const typists = [a, b, w]
@@ -87,19 +87,19 @@ describe('what clients draw', { timeout: 60_000 }, () => {
   })
 
   it('a client that reconnects mid-flood draws what a client that stayed draws', async () => {
-    const stay = await connect(d.url, 'owner')
+    const stay = await connect(d.url, d.tokens.owner)
     const script = 'i=0; while [ $i -lt 3000 ]; do printf "\\033[3%dmline %d \\033[1m%s\\033[0m\\n" $((i%8)) $i "$(date +%N)"; i=$((i+1)); done; echo FLOOD-END; sleep 60'
     const launch: Launch = { kind: 'command', argv: ['/bin/sh', '-c', script] }
-    const t = (await stay.call('terminal.open', { project: 'p1', launch, cols: 80, rows: 24 })).terminal
+    const t = (await stay.call('terminal.open', { project: d.projects.p1, launch, cols: 80, rows: 24 })).terminal
     const stayed = draw(stay, t)
     await stay.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
-    let leaver = await connect(d.url, 'reader')
+    let leaver = await connect(d.url, d.tokens.reader)
     draw(leaver, t)
     await leaver.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
     await sleep(150)
     leaver.close()
     await sleep(100)
-    leaver = await connect(d.url, 'reader')
+    leaver = await connect(d.url, d.tokens.reader)
     const back = draw(leaver, t)
     await leaver.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
     await until('flood end in both', () => stayed.text().includes('FLOOD-END') && back.text().includes('FLOOD-END'), 30_000)
@@ -114,9 +114,9 @@ describe('what clients draw', { timeout: 60_000 }, () => {
   })
 
   it("puts the attach result's size in the snapshot frame's bytes 9-12", async () => {
-    const owner = await connect(d.url, 'owner')
-    const t = (await owner.call('terminal.open', { project: 'p1', launch: cat, cols: 97, rows: 31 })).terminal
-    const r = await Raw.connect(d.url, 'owner')
+    const owner = await connect(d.url, d.tokens.owner)
+    const t = (await owner.call('terminal.open', { project: d.projects.p1, launch: cat, cols: 97, rows: 31 })).terminal
+    const r = await Raw.connect(d.url, d.tokens.owner)
     const { msg } = await r.request('terminal.attach', { terminal: t, cols: 50, rows: 10 })
     const result = (msg as unknown as { result: { cols: number; rows: number } }).result
     await until('snapshot', () => r.log.some((m) => m.kind === 'binary'))

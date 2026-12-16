@@ -4,7 +4,7 @@
 
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { Client, ProtocolError } from '../../src/client.ts'
@@ -16,7 +16,7 @@ let d: Daemon
 
 before(async () => {
   buildDaemon()
-  d = await startDaemon({ projects: { p3: { name: 'No folder' } } })
+  d = await startDaemon()
 }, { timeout: 600_000 })
 
 after(() => d?.stop())
@@ -46,9 +46,9 @@ const cat: Launch = { kind: 'command', argv: ['cat'] }
 
 describe('grants (every principal, every method, own, foreign and unknown terminals)', { timeout: 60_000 }, () => {
   it('matches the grant table, and refuses a foreign terminal exactly as an unknown one', async () => {
-    const owner = await connect(d.url, 'owner')
-    const own = await open(owner, 'p1', ['cat'])
-    const foreign = await open(owner, 'p2', ['cat'])
+    const owner = await connect(d.url, d.tokens.owner)
+    const own = await open(owner, d.projects.p1, ['cat'])
+    const foreign = await open(owner, d.projects.p2, ['cat'])
     const unknown = 99_999
     // What each principal may do to a terminal of its own project (p1). Close is checked on its own below. Guests
     // only watch: they attach, report a viewport and detach, but never type or take the size.
@@ -66,7 +66,7 @@ describe('grants (every principal, every method, own, foreign and unknown termin
       detach: { terminal },
     })
     for (const [token, rights] of Object.entries(may)) {
-      const c = token === 'owner' ? owner : await connect(d.url, token)
+      const c = token === 'owner' ? owner : await connect(d.url, d.tokens[token as keyof Daemon['tokens']])
       const [mine, theirs] = token.startsWith('stranger') ? [foreign, own] : [own, foreign]
       for (const method of ['attach', 'viewport', 'input', 'fit', 'detach']) {
         const onOwn = await outcome(raw(c, `terminal.${method}`, params(mine)[method]))
@@ -83,7 +83,7 @@ describe('grants (every principal, every method, own, foreign and unknown termin
       }
       // No guest opens or closes a terminal, or changes its project; the owner may.
       if (token !== 'owner') {
-        const ownProject = token.startsWith('stranger') ? 'p2' : 'p1'
+        const ownProject = token.startsWith('stranger') ? d.projects.p2 : d.projects.p1
         const openOwn = await outcome(c.call('terminal.open', { project: ownProject, launch: cat, cols: 80, rows: 24 }))
         assert.equal(openOwn.ok ? 'ok' : openOwn.code, 'refused', `${token} open`)
         const updateOwn = await outcome(c.call('project.update', { project: ownProject, name: 'Mine now' }))
@@ -103,14 +103,19 @@ describe('grants (every principal, every method, own, foreign and unknown termin
   })
 
   it('refuses an unknown project, and a guest learns nothing from unknown against foreign', async () => {
-    const owner = await connect(d.url, 'owner')
+    const owner = await connect(d.url, d.tokens.owner)
     const unknownOpen = await outcome(owner.call('terminal.open', { project: 'nope', launch: cat, cols: 80, rows: 24 }))
     assert.equal(unknownOpen.ok ? 'ok' : unknownOpen.code, 'refused')
-    const noFolder = await outcome(owner.call('terminal.open', { project: 'p3', launch: cat, cols: 80, rows: 24 }))
-    assert.equal(noFolder.ok ? 'ok' : noFolder.code, 'failed', 'a project with no folder')
-    for (const token of ['reader', 'strangerR']) {
-      const c = await connect(d.url, token)
-      const foreignProject = token === 'strangerR' ? 'p1' : 'p2'
+    // A project is added only on a folder that exists; this one's folder is deleted after.
+    const gone = join(d.dir, 'gone')
+    mkdirSync(gone)
+    const p3 = (await owner.call('project.add', { folder: gone })).id
+    rmSync(gone, { recursive: true })
+    const noFolder = await outcome(owner.call('terminal.open', { project: p3, launch: cat, cols: 80, rows: 24 }))
+    assert.equal(noFolder.ok ? 'ok' : noFolder.code, 'failed', 'a project whose folder is gone')
+    for (const token of ['reader', 'strangerR'] as const) {
+      const c = await connect(d.url, d.tokens[token])
+      const foreignProject = token === 'strangerR' ? d.projects.p1 : d.projects.p2
       for (const [method, p] of [
         ['terminal.open', (project: string) => ({ project, launch: cat, cols: 80, rows: 24 })],
         ['project.update', (project: string) => ({ project, name: 'x' })],
@@ -134,7 +139,7 @@ describe('grants (every principal, every method, own, foreign and unknown termin
         .filter((l) => l && JSON.parse(l).event === 'refused').length
     }
     const before = refusals()
-    const c = await connect(d.url, 'reader')
+    const c = await connect(d.url, d.tokens.reader)
     await outcome(c.call('terminal.input', { terminal: 77_777, data: 'x' }))
     c.close()
     await until('access line', () => refusals() > before)
@@ -143,8 +148,8 @@ describe('grants (every principal, every method, own, foreign and unknown termin
 
 describe('handler rules over the wire', { timeout: 60_000 }, () => {
   it('answers attach first, bad sizes and oversized input', async () => {
-    const owner = await connect(d.url, 'owner')
-    const t = await open(owner, 'p1', ['cat'])
+    const owner = await connect(d.url, d.tokens.owner)
+    const t = await open(owner, d.projects.p1, ['cat'])
     for (const method of ['terminal.input', 'terminal.fit', 'terminal.viewport']) {
       const o = await outcome(raw(owner, method, { terminal: t, data: 'x', cols: 80, rows: 24 }))
       assert.deepEqual(o.ok ? 'ok' : [o.code, o.message], ['failed', 'failed: attach first'], method)
@@ -166,10 +171,10 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
   })
 
   it('never reuses a terminal id', async () => {
-    const owner = await connect(d.url, 'owner')
+    const owner = await connect(d.url, d.tokens.owner)
     const ids: number[] = []
     for (let i = 0; i < 3; i++) {
-      const t = await open(owner, 'p1', ['cat'])
+      const t = await open(owner, d.projects.p1, ['cat'])
       ids.push(t)
       await owner.call('terminal.close', { terminal: t })
       await sleep(100)
@@ -179,8 +184,8 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
   })
 
   it('reports a program exit to a late viewer, keeps it attachable, and refuses input to it', async () => {
-    const owner = await connect(d.url, 'owner')
-    const t = await open(owner, 'p1', ['/bin/sh', '-c', 'exit 3'])
+    const owner = await connect(d.url, d.tokens.owner)
+    const t = await open(owner, d.projects.p1, ['/bin/sh', '-c', 'exit 3'])
     await sleep(500)
     const exits: unknown[] = []
     owner.on('terminal.exit', (data) => exits.push(data))
@@ -195,11 +200,11 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
 
   it('tells every viewer, a guest included, when a terminal is closed; then it is unknown', async () => {
     // Ten rounds: the miss this guards against is a race, seen in about half of the rounds.
-    const owner = await connect(d.url, 'owner')
-    const reader = await connect(d.url, 'reader')
+    const owner = await connect(d.url, d.tokens.owner)
+    const reader = await connect(d.url, d.tokens.reader)
     const missed: string[] = []
     for (let round = 0; round < 10; round++) {
-      const t = await open(owner, 'p1', ['cat'])
+      const t = await open(owner, d.projects.p1, ['cat'])
       const seen = new Set<string>()
       const offA = owner.on('terminal.exit', (x) => x.terminal === t && seen.add('owner'))
       const offB = reader.on('terminal.exit', (x) => x.terminal === t && seen.add('reader'))
@@ -232,9 +237,9 @@ describe('the child environment and folder', { timeout: 60_000 }, () => {
       },
     })
     try {
-      const owner = await connect(e.url, 'owner')
+      const owner = await connect(e.url, e.tokens.owner)
       const out = async (argv: string[]): Promise<string> => {
-        const t = await open(owner, 'p1', argv)
+        const t = await open(owner, e.projects.p1, argv)
         const got = collect(owner, t)
         const exited = new Promise((r) => owner.on('terminal.exit', (x) => x.terminal === t && r(x)))
         await owner.call('terminal.attach', { terminal: t, cols: 200, rows: 50 })
@@ -251,7 +256,7 @@ describe('the child environment and folder', { timeout: 60_000 }, () => {
       const ctype = await out(['/bin/sh', '-c', 'locale | grep LC_CTYPE'])
       assert.match(ctype, /UTF-8/i, `with LANG=C the child gets a UTF-8 LC_CTYPE: ${ctype}`)
       const pwd = plain(await out(['/bin/pwd']))
-      assert.match(pwd, new RegExp(`^${e.dir}\\r?$`, 'm'), pwd)
+      assert.match(pwd, new RegExp(`^${e.folders.p1}\\r?$`, 'm'), pwd)
       owner.close()
     } finally {
       e.stop()
@@ -263,10 +268,10 @@ describe('the child environment and folder', { timeout: 60_000 }, () => {
 describe('the size owner, seen from inside the pty', { timeout: 60_000 }, () => {
   it('moves only on input or fit, stays when the owner leaves, and every viewer hears it', async () => {
     // a and b are two owner connections; c is a guest, who only watches.
-    const a = await connect(d.url, 'owner')
-    const b = await connect(d.url, 'owner')
-    const c = await connect(d.url, 'reader')
-    const t = await open(a, 'p1', ['/bin/sh', '-c', 'while :; do stty size; sleep 0.05; done'])
+    const a = await connect(d.url, d.tokens.owner)
+    const b = await connect(d.url, d.tokens.owner)
+    const c = await connect(d.url, d.tokens.reader)
+    const t = await open(a, d.projects.p1, ['/bin/sh', '-c', 'while :; do stty size; sleep 0.05; done'])
     const views = [a, b, c].map((x) => collect(x, t))
     const sizes: Record<string, TerminalSizeData[]> = { a: [], b: [], c: [] }
     for (const [k, x] of [
@@ -339,9 +344,9 @@ describe('the size owner, seen from inside the pty', { timeout: 60_000 }, () => 
   })
 
   it("never lets a guest's keys reach the program", async () => {
-    const owner = await connect(d.url, 'owner')
-    const reader = await connect(d.url, 'reader')
-    const t = await open(owner, 'p1', ['cat'])
+    const owner = await connect(d.url, d.tokens.owner)
+    const reader = await connect(d.url, d.tokens.reader)
+    const t = await open(owner, d.projects.p1, ['cat'])
     const seen = collect(owner, t)
     await owner.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
     await reader.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
@@ -360,10 +365,10 @@ describe('the size owner, seen from inside the pty', { timeout: 60_000 }, () => 
 
 describe('frame order on one connection', { timeout: 60_000 }, () => {
   it('queues the attach response before its snapshot, then numbers output from the snapshot on; events count from 1', async () => {
-    const owner = await connect(d.url, 'owner')
-    const t = await open(owner, 'p1', ['/bin/sh', '-c', 'seq 1 200000; sleep 1; stty cols 77; sleep 30'])
+    const owner = await connect(d.url, d.tokens.owner)
+    const t = await open(owner, d.projects.p1, ['/bin/sh', '-c', 'seq 1 200000; sleep 1; stty cols 77; sleep 30'])
     await sleep(150) // mid-flood
-    const r = await Raw.connect(d.url, 'owner')
+    const r = await Raw.connect(d.url, d.tokens.owner)
     const { at, msg } = await r.request('terminal.attach', { terminal: t, cols: 80, rows: 24 })
     assert.equal(msg.type, 'response')
     const result = (msg as unknown as { result: { chunk: number } }).result
@@ -394,7 +399,7 @@ describe('frame order on one connection', { timeout: 60_000 }, () => {
   })
 
   it('closes a connection that sends a binary frame', async () => {
-    const r = await Raw.connect(d.url, 'owner')
+    const r = await Raw.connect(d.url, d.tokens.owner)
     r.ws.send(new Uint8Array([1, 2, 3]))
     const closed = await Promise.race([r.closed, sleep(3000).then(() => null)])
     assert.ok(closed, 'closed within 3 s')

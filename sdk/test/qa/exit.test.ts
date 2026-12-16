@@ -23,13 +23,13 @@ function alive(pid: number): boolean {
 async function run(how: 'stdin' | 'SIGTERM' | 'SIGINT' | 'close'): Promise<void> {
   const d = await startDaemon()
   const pids = join(d.dir, `pids-${how}`)
-  const owner = await connect(d.url, 'owner')
+  const owner = await connect(d.url, d.tokens.owner)
   // Two terminals, each with a background job and a foreground one; every pid written down.
   for (let i = 0; i < 2; i++) {
     // The jobs ignore SIGHUP, so the pty's hangup alone cannot end them: only the daemon closing its terminals can.
     const script = `trap '' HUP; sleep 300 & echo $! >> ${pids}; echo $$ >> ${pids}; sleep 301 & echo $! >> ${pids}; wait`
     const launch: Launch = { kind: 'command', argv: ['/bin/sh', '-c', script] }
-    await owner.call('terminal.open', { project: 'p1', launch, cols: 80, rows: 24 })
+    await owner.call('terminal.open', { project: d.projects.p1, launch, cols: 80, rows: 24 })
   }
   await until('pids written', () => {
     try {
