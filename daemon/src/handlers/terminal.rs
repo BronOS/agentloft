@@ -1277,6 +1277,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_fit_on_an_exited_tab_reaches_the_other_viewers() {
+        let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
+        f.state.settings_store.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap(); // the exited view stays
+        let r = crate::router();
+        let mut a = Conn::new(&f.state, owner(), 1);
+        let mut b = Conn::new(&f.state, owner(), 2);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
+        a.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        a.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        b.call(&r, &f.state, "terminal.attach", attach(100, 30)).unwrap();
+        a.until(|g| matches!(g, Got::Snapshot { .. })).await;
+        b.until(|g| matches!(g, Got::Snapshot { .. })).await;
+        let fit = b.call(&r, &f.state, "terminal.fit", json!({"terminal": 1})).unwrap();
+        assert_eq!((fit["cols"].clone(), fit["rows"].clone()), (json!(100), json!(30)));
+        let resized =
+            |g: &Got| matches!(g, Got::Event { topic, data, .. } if topic == "terminal.size" && data["cols"] == 100);
+        let told = tokio::time::timeout(std::time::Duration::from_secs(2), a.until(resized)).await;
+        let Ok(Got::Event { data, .. }) = told else { panic!("the other viewer was never told the new size") };
+        assert_eq!(data, json!({"terminal": 1, "cols": 100, "rows": 30, "owner": 2}));
+    }
+
+    #[tokio::test]
     async fn run_again_during_a_close_starts_nothing() {
         let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
         f.state
