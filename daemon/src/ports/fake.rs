@@ -699,6 +699,10 @@ impl AccessStore for MemModel {
         Ok(record)
     }
 
+    fn invite_open(&self, hash: &[u8; 32], now: Time) -> bool {
+        self.read().invites.values().any(|(i, h)| h == hash && i.expires > now)
+    }
+
     fn redeem_invite(&self, hash: &[u8; 32], now: Time, guest_hash: [u8; 32]) -> Result<GuestRecord, Redeem> {
         let _emit = self.emitting();
         let guest = {
@@ -1381,6 +1385,34 @@ macro_rules! contract {
 
             /// A removed device's pending invites go with it; the guests who redeemed its invites end with it only
             /// if the owner decided so.
+            /// The redeem's read-only look: an open, unexpired invite's hash only; used, revoked, expired or
+            /// unknown never.
+            #[test]
+            fn invite_open_names_only_a_redeemable_invite() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let invite = |hash: u8| NewInvite {
+                    project: p.id.clone(),
+                    name: "Guest".into(),
+                    scope: Scope::All,
+                    expires: Time(10_000),
+                    hash: [hash; 32],
+                    by: Identity::LocalShell,
+                };
+                m.create_invite(invite(1)).unwrap();
+                let revoked = m.create_invite(invite(2)).unwrap();
+                assert!(m.invite_open(&[1; 32], Time(5_000)));
+                assert!(!m.invite_open(&[1; 32], Time(10_000)), "expired");
+                assert!(!m.invite_open(&[9; 32], Time(5_000)), "unknown");
+                m.end(&Ending::Invite(revoked.id), &mut |_| {}).unwrap();
+                assert!(!m.invite_open(&[2; 32], Time(5_000)), "revoked");
+                m.redeem_invite(&[1; 32], Time(5_000), [7; 32]).unwrap();
+                assert!(!m.invite_open(&[1; 32], Time(5_000)), "used");
+                m.create_invite(invite(3)).unwrap();
+                assert!(m.invite_open(&[3; 32], Time(5_000)), "one made after");
+            }
+
             /// An invite made by a device already removed (its call raced the removal) is refused, so no pending
             /// invite is left by a device that is gone.
             #[test]

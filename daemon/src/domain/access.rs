@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use agentloft_protocol::{DeviceId, GuestId, InviteId, ProjectId, TerminalId};
 use rusqlite::{OptionalExtension, params};
 
-use super::{SqlDomains, identity_json, name_ok, new_id, scope_name};
+use super::{Mem, SqlDomains, identity_json, name_ok, new_id, scope_name};
 use crate::access::{Identity, Scope};
 use crate::ports::{
     AccessStore, DeviceRecord, DomainError, Ended, Ending, GUESTS_END_WITH_THEIR_DEVICE, GuestRecord, InviteRecord,
@@ -106,11 +106,19 @@ impl AccessStore for SqlDomains {
                 )?;
                 Ok::<_, DomainError>(())
             })?;
-            m.invites.insert(record.id.clone(), record.clone());
+            let Mem { invites, invite_hashes, .. } = &mut *m;
+            invite_hashes.retain(|_, id| invites.contains_key(id));
+            invite_hashes.insert(invite.hash, record.id.clone());
+            invites.insert(record.id.clone(), record.clone());
             record
         };
         self.send_access();
         Ok(record)
+    }
+
+    fn invite_open(&self, hash: &[u8; 32], now: Time) -> bool {
+        let m = self.read();
+        m.invite_hashes.get(hash).and_then(|id| m.invites.get(id)).is_some_and(|i| i.expires > now)
     }
 
     fn redeem_invite(&self, hash: &[u8; 32], now: Time, guest_hash: [u8; 32]) -> Result<GuestRecord, Redeem> {

@@ -343,6 +343,7 @@ fn an_invite_s_maker_is_kept_across_a_restart() {
     };
     let d = SqlDomains::open(data.path(), clock()).unwrap();
     assert_eq!(d.guest_by_hash(&[2; 32]).unwrap().by, Some(phone.clone()));
+    assert!(d.invite_open(&[3; 32], Time(1)), "a pending invite is found by its hash after a restart");
     let Identity::Owner { device } = &phone else { unreachable!() };
     d.end(&Ending::Device(device.clone()), &mut |_| {}).unwrap();
     assert_eq!(d.redeem_invite(&[3; 32], Time(1), [4; 32]).unwrap_err(), crate::ports::Redeem::Unknown);

@@ -310,6 +310,9 @@ pub trait AccessStore: Send + Sync {
     fn guest_by_hash(&self, hash: &[u8; 32]) -> Option<GuestRecord>;
     fn add_device(&self, name: &str, hash: [u8; 32], trusted: bool) -> Result<DeviceRecord, DomainError>;
     fn create_invite(&self, invite: NewInvite) -> Result<InviteRecord, DomainError>;
+    /// Whether `hash` may be an open, unexpired invite's: a read-only look that takes no write or emit lock, so a
+    /// secret that matches nothing never waits on them. `true` is a hint `redeem_invite` settles; `false` is final.
+    fn invite_open(&self, hash: &[u8; 32], now: Time) -> bool;
     fn redeem_invite(&self, hash: &[u8; 32], now: Time, guest_hash: [u8; 32]) -> Result<GuestRecord, Redeem>;
     /// Under the model write lock: `close_first(ids)` (outbox closes only), mark the records ended, commit. Returns
     /// what ended. `ProjectGuests` also revokes the project's open invites in the same transaction, and `Device`

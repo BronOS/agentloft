@@ -40,8 +40,11 @@ const REDEEM_BURST: u32 = 10;
 const REDEEM_PER_SECOND: u32 = 1;
 /// How long a redeem's body may take to arrive; a client that withholds it is answered 408.
 const REDEEM_BODY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-/// How many redeems may be in progress at once; past that, 503 until one ends (each ends within the body wait).
+/// How many redeems may be in progress at once; past that, a redeem waits its turn for [`REDEEM_SLOT_WAIT`], then
+/// 503.
 pub const MAX_REDEEMS_AT_ONCE: usize = 8;
+/// How long a redeem waits for a slot: a body wait and a second, so every slot held when it came has been let go.
+const REDEEM_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The web client's build, embedded at compile time; empty when `client/dist` did not exist.
 #[derive(rust_embed::Embed)]
@@ -266,9 +269,10 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
     if declared.is_some_and(|n: usize| n > REDEEM_MAX_BYTES) {
         return empty(StatusCode::PAYLOAD_TOO_LARGE);
     }
-    // A few at once, each bounded by the body wait: clients that withhold their bodies hold no slot for long, and
-    // charge no failure.
-    let Ok(_slot) = front.redeeming.clone().try_acquire_owned() else {
+    // A few at once, each bounded by the body wait: clients that withhold their bodies hold a slot for that long at
+    // most, and charge no failure. A redeem waits its turn (the semaphore is first come, first served) for longer
+    // than one body wait, so the slots held when it came are all free before it gives up.
+    let Ok(Ok(_slot)) = tokio::time::timeout(REDEEM_SLOT_WAIT, front.redeeming.clone().acquire_owned()).await else {
         crate::audit::front_door_refused("redeem", "busy");
         return empty(StatusCode::SERVICE_UNAVAILABLE);
     };
@@ -280,11 +284,8 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
     let Ok(request) = serde_json::from_slice::<RedeemRequest>(&bytes) else {
         return empty(StatusCode::BAD_REQUEST);
     };
-    // Only a secret that matched nothing is charged; while too many have, every redeem waits.
-    if !front.redeem.lock().expect("redeem bucket").has_room(tokio::time::Instant::now()) {
-        crate::audit::front_door_refused("redeem", "rate");
-        return empty(StatusCode::TOO_MANY_REQUESTS);
-    }
+    // The secret is matched first: one that matches always redeems, however many misses came before it. Only a
+    // miss is charged, and while too many have missed, a miss is answered 429 instead of 404.
     let Ok(credential) = Secret::mint() else {
         return empty(StatusCode::INTERNAL_SERVER_ERROR);
     };
@@ -308,7 +309,12 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
             None => false,
         },
         RedeemKind::Invite => {
-            match front.access.redeem_invite(&crate::auth::hash(&request.secret), now, credential.hash()) {
+            // A read-only look first: a miss never waits on the store's write lock, or holds it from others.
+            let hash = crate::auth::hash(&request.secret);
+            if !front.access.invite_open(&hash, now) {
+                return missed(front);
+            }
+            match front.access.redeem_invite(&hash, now, credential.hash()) {
                 Ok(guest) => {
                     crate::audit::redeemed(&guest.id, &guest.name);
                     true
@@ -318,13 +324,24 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
         }
     };
     if !redeemed {
-        let _ = front.redeem.lock().expect("redeem bucket").take(tokio::time::Instant::now());
-        crate::audit::front_door_refused("redeem", "unknown secret");
-        return empty(StatusCode::NOT_FOUND);
+        return missed(front);
     }
     let body = serde_json::to_vec(&RedeemResponse { credential: credential.text().to_string() })
         .expect("the response always serialises");
     ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// A redeem whose secret matched nothing: charged to the bucket, and 404, or 429 while the bucket is empty.
+fn missed(front: &Front) -> Response {
+    let mut bucket = front.redeem.lock().expect("redeem bucket");
+    let now = tokio::time::Instant::now();
+    if !bucket.has_room(now) {
+        crate::audit::front_door_refused("redeem", "rate");
+        return empty(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let _ = bucket.take(now);
+    crate::audit::front_door_refused("redeem", "unknown secret");
+    empty(StatusCode::NOT_FOUND)
 }
 
 /// `GET /ws`: at most [`server::MAX_BEFORE_HELLO`] connections wait for their hello; past that, 503.
