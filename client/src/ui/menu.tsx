@@ -10,6 +10,8 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -104,23 +106,7 @@ export function Menu({
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const menu = menuRef.current
-    if (!menu) return
-    const list = items(menu)
-    const at = list.indexOf(document.activeElement as HTMLElement)
-    let next: number | null = null
-    if (e.key === 'ArrowDown') next = (at + 1) % list.length
-    else if (e.key === 'ArrowUp') next = (at - 1 + list.length) % list.length
-    else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = list.length - 1
-    else if (e.key === 'Escape') {
-      e.preventDefault()
-      close()
-    } else if (e.key === 'Tab') menu.hidePopover()
-    if (next !== null && list.length) {
-      e.preventDefault()
-      list[next]!.focus()
-    }
+    if (menuRef.current) menuKeys(menuRef.current, e, close)
   }
 
   return (
@@ -136,10 +122,7 @@ export function Menu({
         aria-label={label}
         data-place={where === 'down' ? undefined : where}
         onKeyDown={onKeyDown}
-        onPointerMove={(e) => {
-          const it = (e.target as HTMLElement).closest<HTMLElement>('.al-mi')
-          if (it && document.activeElement !== it) it.focus({ preventScroll: true })
-        }}
+        onPointerMove={focusUnderPointer}
         onClick={(e) => {
           const it = (e.target as HTMLElement).closest<HTMLElement>('.al-mi')
           if (it && !it.dataset.keep) close()
@@ -148,6 +131,95 @@ export function Menu({
         {open ? children : null}
       </div>
     </>
+  )
+}
+
+/** The keys inside an open menu: arrows, Home and End move; Esc closes it; Tab leaves it. */
+function menuKeys(menu: HTMLElement, e: KeyboardEvent<HTMLDivElement>, close: () => void): void {
+  const list = items(menu)
+    const at = list.indexOf(document.activeElement as HTMLElement)
+    let next: number | null = null
+    if (e.key === 'ArrowDown') next = (at + 1) % list.length
+    else if (e.key === 'ArrowUp') next = (at - 1 + list.length) % list.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = list.length - 1
+    else if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    } else if (e.key === 'Tab') menu.hidePopover()
+    if (next !== null && list.length) {
+      e.preventDefault()
+      list[next]!.focus()
+    }
+}
+
+/** A pointer over an item focuses it, so the keys and the pointer share one current item. */
+function focusUnderPointer(e: PointerEvent<HTMLDivElement>): void {
+  const it = (e.target as HTMLElement).closest<HTMLElement>('.al-mi')
+  if (it && document.activeElement !== it) it.focus({ preventScroll: true })
+}
+
+/** Where a context menu opens: the pointer's place, and what gets focus back when it closes. */
+export interface MenuAt {
+  x: number
+  y: number
+  back: HTMLElement | null
+}
+
+/** Where a `contextmenu` event asks for a menu: at the pointer, or under the element when it came from the keyboard. */
+export function menuAt(e: MouseEvent<HTMLElement>): MenuAt {
+  const el = e.currentTarget
+  if (e.clientX === 0 && e.clientY === 0) {
+    const r = el.getBoundingClientRect()
+    return { x: r.left + 8, y: r.bottom, back: el }
+  }
+  return { x: e.clientX, y: e.clientY, back: el }
+}
+
+/** The same menu as `Menu`, opened at a place (a right click) instead of from a trigger; first item focused. */
+export function ContextMenu({ at, label, onClose, children }: { at: MenuAt | null; label: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const closed = useRef(onClose)
+  useEffect(() => {
+    closed.current = onClose
+  })
+  useEffect(() => {
+    const menu = ref.current
+    if (!menu || !at) return
+    const onToggle = (e: Event) => {
+      if ((e as ToggleEvent).newState === 'closed') closed.current()
+    }
+    menu.addEventListener('toggle', onToggle)
+    menu.showPopover()
+    const m = menu.getBoundingClientRect()
+    const left = Math.max(8, Math.min(at.x, innerWidth - m.width - 8))
+    const top = Math.max(8, Math.min(at.y, innerHeight - m.height - 8))
+    Object.assign(menu.style, { position: 'fixed', inset: 'auto', margin: '0', left: `${left}px`, top: `${top}px` })
+    items(menu)[0]?.focus()
+    return () => menu.removeEventListener('toggle', onToggle)
+  }, [at])
+  const close = () => {
+    ref.current?.hidePopover()
+    at?.back?.focus()
+  }
+  if (!at) return null
+  return (
+    <div
+      ref={ref}
+      className="al-menu al-context"
+      popover="auto"
+      role="menu"
+      tabIndex={-1}
+      aria-label={label}
+      onKeyDown={(e) => menuKeys(e.currentTarget, e, close)}
+      onPointerMove={focusUnderPointer}
+      onClick={(e) => {
+        const it = (e.target as HTMLElement).closest<HTMLElement>('.al-mi')
+        if (it && !it.dataset.keep) close()
+      }}
+    >
+      {children}
+    </div>
   )
 }
 

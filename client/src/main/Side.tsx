@@ -5,8 +5,9 @@ import type { CSSProperties } from 'react'
 import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
 import { Icon, KindMark, Status } from '../ui/kit.tsx'
-import { Menu, MenuItem } from '../ui/menu.tsx'
+import { Menu, MenuItem, menuAt, type MenuAt } from '../ui/menu.tsx'
 import { toast } from '../ui/toast.tsx'
+import { TitleEditor } from './rename.tsx'
 import { initials, openProjects, shortPath, tabStatus } from './tabs.ts'
 
 export const projectColour = (p: ProjectInfo) => ({ '--c': `var(--al-project-${p.color})` }) as CSSProperties
@@ -215,6 +216,10 @@ export function TabList({
   fresh,
   onSelect,
   onClose,
+  editing = null,
+  onRename,
+  onRenamed,
+  onMenu,
 }: {
   tabs: readonly TabInfo[]
   current: TabInfo | null
@@ -222,12 +227,30 @@ export function TabList({
   onSelect: (t: TabInfo) => void
   /** Closes a tab (its x, or a middle click on the row); absent for a guest, who cannot. */
   onClose?: (t: TabInfo) => void
+  /** The tab whose title is being renamed in its row. */
+  editing?: number | null
+  /** Starts renaming a tab in its row (a double click); absent for a guest. */
+  onRename?: (t: TabInfo) => void
+  /** The rename in the row ended, saved or not. */
+  onRenamed?: (t: TabInfo) => void
+  /** Opens the tab's menu at a place (a right click, or the menu key); absent for a guest. */
+  onMenu?: (t: TabInfo, at: MenuAt) => void
 }) {
   return (
     <ul className="tabs" aria-label="Tabs">
       {tabs.length === 0 ? <li className="empty">No tabs yet</li> : null}
       {tabs.map((t) => {
         const st = tabStatus(t)
+        if (t.terminal === editing)
+          return (
+            <li key={t.terminal} className="vt-row">
+              <div className="vt editing" aria-current={t.terminal === current?.terminal ? 'true' : undefined}>
+                {st ? <Status st={st.st} label={st.label} /> : null}
+                <KindMark kind={t.kind} />
+                <TitleEditor tab={t} onDone={() => onRenamed?.(t)} />
+              </div>
+            </li>
+          )
         return (
           <li key={t.terminal} className="vt-row">
             <button
@@ -236,6 +259,15 @@ export function TabList({
               aria-current={t.terminal === current?.terminal ? 'true' : undefined}
               data-terminal={t.terminal}
               onClick={() => onSelect(t)}
+              onDoubleClick={onRename ? () => onRename(t) : undefined}
+              onContextMenu={
+                onMenu
+                  ? (e) => {
+                      e.preventDefault()
+                      onMenu(t, menuAt(e))
+                    }
+                  : undefined
+              }
               // A middle click closes the tab, as in a browser; its press would otherwise start autoscroll.
               onMouseDown={onClose ? (e) => e.button === 1 && e.preventDefault() : undefined}
               onAuxClick={

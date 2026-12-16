@@ -275,9 +275,11 @@ export function TerminalView({
       const c = ctl.current
       if (!c || terminal === null || wantsFocus !== terminal) return
       wantsFocus = null
-      // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener.
+      // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener. A field
+      // that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys).
       requestAnimationFrame(() => {
-        if (ctl.current === c) c.xterm.focus()
+        const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
+        if (ctl.current === c && !field) c.xterm.focus()
       })
     }
     check()
