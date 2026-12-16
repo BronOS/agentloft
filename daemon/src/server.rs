@@ -1,53 +1,72 @@
-//! The WebSocket listener: one connection per client view (foundations §1, §6). The first frame must be a
-//! `hello` whose token names an identity with a live grant; the identity is fixed for the connection's life, and its
-//! grant is looked up again on every request and event. Every request gets exactly one answer. After `welcome`, everything the daemon sends goes
-//! through the connection's [`Outbox`], drained by one writer task.
+//! The WebSocket connections: one per client view (foundations §1, §6), from the TCP front door (`http.rs`, after
+//! its Host and Origin checks) or the local socket (`aloft`, after its peer-uid check). The first frame must be a
+//! `hello` whose credential names an identity with a live grant (`auth::Credentials`); the identity is fixed for the
+//! connection's life, and its grant is looked up again on every request and event. Every request gets exactly one
+//! answer. After `welcome`, everything the daemon sends goes through the connection's [`Outbox`], drained by one
+//! writer task.
 //!
-//! Skeleton scope: loopback only (`lib.rs` refuses any other address), tokens from a file, no Host or Origin
-//! check yet. Those arrive with sign-in and devices in Step 3.1; until then this listener is for tests only.
+//! Each connection is pinged every 10 s and dropped after 25 s without a frame from the client, which detaches it
+//! and frees any terminal size it owned.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentloft_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WireError};
-
-use crate::access::{Identity, Lookup, principal_kind};
-use crate::ports::Fanout;
-use futures_util::{SinkExt, StreamExt};
-use tokio::net::{TcpListener, TcpStream};
+use agentloft_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WireError, close};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+use crate::access::{Identity, Lookup, principal_kind};
+use crate::auth::{Credentials, Transport};
 use crate::outbox::{Limits, Outbox};
+use crate::ports::{AccessStore, Clock, Fanout};
 use crate::router::{Caller, ConnectionId, Router};
 
 /// A client gets this long to say `hello` (every wait is bounded, foundations §6).
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
+/// At most this many connections may be waiting to say `hello` at once; more are refused before the upgrade.
+pub const MAX_BEFORE_HELLO: usize = 64;
 /// The largest message a client may send: `terminal.input` at its most (every byte a control character, escaped to six in
 /// JSON) and the envelope around it. A larger frame or message is refused before it is buffered, hello included.
 pub const MAX_CLIENT_MESSAGE: usize = 6 * crate::handlers::terminal::MAX_INPUT + 4 * 1024;
 
 /// After the close frame, how long the connection keeps reading for the client's answering close.
 const CLOSE_LINGER: Duration = Duration::from_secs(5);
+/// The server pings this often…
+pub const PING_EVERY: Duration = Duration::from_secs(10);
+/// …and a connection the client has sent nothing on (not even a pong) for this long is dropped.
+pub const SILENCE: Duration = Duration::from_secs(25);
+
+/// The WebSocket limits of every connection: one for its life, since they cannot change after the handshake, so
+/// before hello it is already the largest request's size (not the library's 64 MiB).
+pub fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default().max_message_size(Some(MAX_CLIENT_MESSAGE)).max_frame_size(Some(MAX_CLIENT_MESSAGE))
+}
 
 /// What the server tells the state about connections.
 pub trait Connections {
-    /// `connection` is gone: it watches nothing and owns no terminal's size any more.
+    /// `connection` is gone: it watches nothing and owns no terminal's size any more. Idempotent.
     fn disconnected(&self, connection: ConnectionId);
 }
 
-/// The open connections, by id, with who each is: the daemon's [`Fanout`], and how an exiting daemon closes each
-/// with a reason. Nothing is called under its lock: the outboxes are copied out first (the lock order in
-/// `crate::ports`).
+/// The open connections, by id, with who each is: the daemon's [`Fanout`], the revoke path's way to find an
+/// identity's connections, and how an exiting daemon closes each with a reason. Nothing is called under its lock:
+/// the outboxes are copied out first (the lock order in `crate::ports`).
 #[derive(Default)]
 pub struct Open(Mutex<HashMap<ConnectionId, (Identity, Outbox)>>);
 
 impl Open {
     fn insert(&self, id: ConnectionId, who: Identity, outbox: Outbox) {
         self.0.lock().expect("connections lock").insert(id, (who, outbox));
+    }
+
+    /// For tests elsewhere in the crate: a connection as the server would record it.
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&self, id: ConnectionId, who: Identity, outbox: Outbox) {
+        self.insert(id, who, outbox);
     }
 
     fn remove(&self, id: ConnectionId) {
@@ -61,6 +80,12 @@ impl Open {
     fn outboxes(&self, who: Option<&Identity>) -> Vec<Outbox> {
         let open = self.0.lock().expect("connections lock");
         open.values().filter(|(w, _)| who.is_none_or(|who| w == who)).map(|(_, o)| o.clone()).collect()
+    }
+
+    /// The connections of `who`, with their ids.
+    pub fn of_identity(&self, who: &Identity) -> Vec<(ConnectionId, Outbox)> {
+        let open = self.0.lock().expect("connections lock");
+        open.iter().filter(|(_, (w, _))| w == who).map(|(id, (_, o))| (*id, o.clone())).collect()
     }
 }
 
@@ -78,19 +103,98 @@ impl Fanout for Open {
     }
 }
 
+/// Connections per identity, so the access store hears when an identity's first connection opens and its last
+/// closes, in that order: the count changes and the call is made under one mutex (level 0 of the lock order), never
+/// with the open map's lock held.
+#[derive(Default)]
+struct Presence(Mutex<HashMap<Identity, u32>>);
+
+/// Only owner devices and guests have records that show online or offline.
+fn has_presence(who: &Identity) -> bool {
+    match who {
+        Identity::Owner { .. } | Identity::Guest { .. } => true,
+        Identity::LocalShell | Identity::Agent { .. } => false,
+    }
+}
+
+impl Presence {
+    fn opened(&self, who: &Identity, report: &dyn Fn(&Identity, bool)) {
+        if !has_presence(who) {
+            return;
+        }
+        let mut counts = self.0.lock().expect("presence lock");
+        let n = counts.entry(who.clone()).or_insert(0);
+        *n += 1;
+        if *n == 1 {
+            report(who, true);
+        }
+    }
+
+    fn closed(&self, who: &Identity, report: &dyn Fn(&Identity, bool)) {
+        if !has_presence(who) {
+            return;
+        }
+        let mut counts = self.0.lock().expect("presence lock");
+        let Some(n) = counts.get_mut(who) else { return };
+        *n -= 1;
+        if *n == 0 {
+            counts.remove(who);
+            report(who, false);
+        }
+    }
+}
+
+/// Everything a connection needs: the router and state, the credentials, the open connections, and where
+/// presence goes.
 pub struct Daemon<S> {
     pub router: Router<S>,
     pub state: Arc<S>,
-    /// Token → identity. The stand-in for devices and guest credentials until sign-in arrives.
-    pub tokens: HashMap<String, Identity>,
+    pub credentials: Arc<Credentials>,
     pub limits: Limits,
     /// The last connection id handed out; ids start at 1 and are never reused.
     last_connection: AtomicU32,
     open: Arc<Open>,
+    presence: Presence,
+    /// Where presence is reported; `None` in tests that do not watch it.
+    access: Option<(Arc<dyn AccessStore>, Arc<dyn Clock>)>,
+    /// Connections that have not said hello yet.
+    before_hello: Arc<AtomicUsize>,
+}
+
+/// A connection waiting for its hello, counted until dropped.
+pub struct BeforeHello(Arc<AtomicUsize>);
+
+impl Drop for BeforeHello {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl<S> Daemon<S> {
-    /// `open` is the same registry the state's fanout sends events through.
+    /// The daemon's own: credentials from the token file, the store and the agent tokens; presence to `access`.
+    pub fn with(
+        router: Router<S>,
+        state: Arc<S>,
+        credentials: Arc<Credentials>,
+        limits: Limits,
+        open: Arc<Open>,
+        access: Arc<dyn AccessStore>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Daemon {
+            router,
+            state,
+            credentials,
+            limits,
+            last_connection: AtomicU32::new(0),
+            open,
+            presence: Presence::default(),
+            access: Some((access, clock)),
+            before_hello: Arc::default(),
+        }
+    }
+
+    /// Fixed tokens on TCP (the principals file, and tests), no token file, no presence.
     pub fn new(
         router: Router<S>,
         state: Arc<S>,
@@ -98,7 +202,33 @@ impl<S> Daemon<S> {
         limits: Limits,
         open: Arc<Open>,
     ) -> Self {
-        Daemon { router, state, tokens, limits, last_connection: AtomicU32::new(0), open }
+        let model = Arc::new(crate::ports::fake::MemModel::new(crate::ports::Time(0)));
+        let unguessable = crate::auth::Secret::mint().expect("a test secret").hash();
+        let credentials = Credentials::new(unguessable, model, Arc::default()).with_seeded(tokens);
+        Daemon {
+            router,
+            state,
+            credentials: Arc::new(credentials),
+            limits,
+            last_connection: AtomicU32::new(0),
+            open,
+            presence: Presence::default(),
+            access: None,
+            before_hello: Arc::default(),
+        }
+    }
+
+    pub fn open(&self) -> &Arc<Open> {
+        &self.open
+    }
+
+    /// Counts a connection that has yet to say hello, or `None` when [`MAX_BEFORE_HELLO`] are already waiting.
+    pub fn before_hello(&self) -> Option<BeforeHello> {
+        let admitted = self
+            .before_hello
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_BEFORE_HELLO).then_some(n + 1))
+            .is_ok();
+        admitted.then(|| BeforeHello(self.before_hello.clone()))
     }
 
     /// Closes every connection after what is queued for it, with `code` and `reason`, and waits at most `wait` for
@@ -120,18 +250,59 @@ impl<S> Daemon<S> {
             .ok()
             .map(|n| ConnectionId(n + 1))
     }
+
+    fn report_presence(&self, who: &Identity, online: bool) {
+        if let Some((access, clock)) = &self.access {
+            access.presence(who, online, clock.now());
+        }
+    }
 }
 
-pub async fn serve<S: Lookup + Connections + 'static>(listener: TcpListener, daemon: Arc<Daemon<S>>) {
+/// Serves the local socket: every connection's peer must be this user, then it is a WebSocket like the TCP one,
+/// with no Host or Origin (no browser reaches a Unix socket).
+pub async fn serve_socket<S: Lookup + Connections + 'static>(
+    listener: tokio::net::UnixListener,
+    daemon: Arc<Daemon<S>>,
+) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
         };
-        // A response and an output frame often go out back to back; Nagle would hold the second for an ACK.
+        if !crate::auth::socket::peer_allowed(crate::auth::socket::peer_uid(&stream)) {
+            crate::audit::front_door_refused("socket", "another user");
+            continue;
+        }
+        let daemon = daemon.clone();
+        tokio::spawn(async move {
+            let Some(waiting) = daemon.before_hello() else { return };
+            let accepted = tokio::time::timeout(
+                HELLO_DEADLINE,
+                tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())),
+            )
+            .await;
+            let Ok(Ok(ws)) = accepted else { return };
+            let (tx, rx) = ws.split();
+            if let Err(e) = connection(tx, rx, Transport::Socket, &daemon, waiting).await {
+                eprintln!("connection ended: {e}");
+            }
+        });
+    }
+}
+
+/// A bare WebSocket on TCP with no HTTP front door: tests talk to the connection logic alone through it (and the
+/// daemon until the front door replaces it).
+pub async fn serve<S: Lookup + Connections + 'static>(listener: tokio::net::TcpListener, daemon: Arc<Daemon<S>>) {
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
         let _ = stream.set_nodelay(true);
         let daemon = daemon.clone();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, &daemon).await {
+            let Some(waiting) = daemon.before_hello() else { return };
+            let Ok(ws) = tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())).await else { return };
+            let (tx, rx) = ws.split();
+            if let Err(e) = connection(tx, rx, Transport::Tcp, &daemon, waiting).await {
                 eprintln!("connection ended: {e}");
             }
         });
@@ -146,30 +317,41 @@ fn error(id: Option<u32>, code: ErrorCode, message: impl Into<String>) -> Server
     ServerMessage::Error { id, error: WireError::new(code, message) }
 }
 
-async fn connection<S: Lookup + Connections + 'static>(
-    stream: TcpStream,
-    daemon: &Daemon<S>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // One limit for the connection's life: tokio-tungstenite cannot change it after the handshake, so before hello it
-    // is already the largest request's size (not the library's 64 MiB).
-    let config =
-        WebSocketConfig::default().max_message_size(Some(MAX_CLIENT_MESSAGE)).max_frame_size(Some(MAX_CLIENT_MESSAGE));
-    let ws = tokio_tungstenite::accept_async_with_config(stream, Some(config)).await?;
-    let (mut tx, mut rx) = ws.split();
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// One connection, from its first frame to its end, over any WebSocket: `tx` and `rx` are its two halves.
+pub async fn connection<S, Si, St, E>(
+    mut tx: Si,
+    mut rx: St,
+    transport: Transport,
+    daemon: &Daemon<S>,
+    waiting: BeforeHello,
+) -> Result<(), BoxError>
+where
+    S: Lookup + Connections + 'static,
+    Si: Sink<Message> + Unpin + Send + 'static,
+    Si::Error: std::fmt::Display + std::error::Error + Send + Sync + 'static,
+    St: Stream<Item = Result<Message, E>> + Unpin,
+    E: std::fmt::Display,
+{
     // The hello. Anything else first, an unknown credential or another protocol version: one error, then close.
     // `unauthenticated` means only that the credential named no one, so a client forgets it on that answer alone.
     let first = match tokio::time::timeout(HELLO_DEADLINE, rx.next()).await {
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<ClientMessage>(text.as_str()).ok(),
         _ => None,
     };
+    drop(waiting);
     let (who, grant) = match first {
         Some(ClientMessage::Hello { token, protocol }) if protocol == PROTOCOL_VERSION => {
             // The grant is asked for before the open map is touched (the lock order).
-            let found = daemon.tokens.get(&token).and_then(|who| Some((who.clone(), daemon.state.grant(who)?)));
+            let found = daemon
+                .credentials
+                .authenticate(&token, transport)
+                .and_then(|who| Some((who.clone(), daemon.state.grant(&who)?)));
             match found {
                 Some(found) => found,
                 None => {
+                    crate::audit::hello_failed(transport);
                     tx.send(frame(&error(None, ErrorCode::Unauthenticated, "unknown credential"))).await?;
                     return Ok(tx.close().await?);
                 }
@@ -190,27 +372,50 @@ async fn connection<S: Lookup + Connections + 'static>(
         return Ok(tx.close().await?);
     };
 
-    // From here on every frame goes through the outbox and its one writer.
+    // From here on every frame goes through the outbox and its one writer. The welcome is queued before the
+    // connection joins the open map, so no event can go out ahead of it; the writer starts after the grant is checked
+    // again, so a connection revoked meanwhile never sends its welcome.
     let outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
     let caller = Caller::new(who.clone(), id, outbox.clone());
-    let writer = tokio::spawn({
-        let outbox = outbox.clone();
-        async move { outbox.drain(tx).await }
-    });
     let welcome = ServerMessage::Welcome {
         protocol: PROTOCOL_VERSION,
         principal: principal_kind(&who, &grant),
         connection: id.0,
     };
     let _ = outbox.send_text(&welcome);
-    // Events reach this connection only from here on: registered before the welcome was queued, an event from
-    // another connection's write could go out ahead of it.
     daemon.open.insert(id, who.clone(), outbox.clone());
+    // A revoke that ran after the first grant check but before the insert closed nothing of this connection: it
+    // was not open yet. Asking again closes the gap.
+    if daemon.state.grant(&who).is_none() {
+        outbox.close(CloseCode::from(close::ACCESS_REMOVED), "access removed");
+    }
+    let writer = tokio::spawn({
+        let outbox = outbox.clone();
+        async move { outbox.drain(tx).await }
+    });
+    let live = !outbox.is_closed();
+    if live {
+        daemon.presence.opened(&who, &|w, online| daemon.report_presence(w, online));
+    }
 
+    let mut heard = tokio::time::Instant::now();
+    let mut ping = tokio::time::interval_at(heard + PING_EVERY, PING_EVERY);
+    // A connection closed before its writer started ends at the first turn: `closed()` is ready.
     loop {
         let msg = tokio::select! {
-            msg = rx.next() => msg,
+            msg = rx.next() => {
+                heard = tokio::time::Instant::now();
+                msg
+            }
             () = outbox.closed() => break,
+            _ = ping.tick() => {
+                outbox.send_ping();
+                continue;
+            }
+            () = tokio::time::sleep_until(heard + SILENCE) => {
+                outbox.close(CloseCode::Away, "no answer");
+                break;
+            }
         };
         let Some(msg) = msg else { break };
         let reply = match msg {
@@ -262,6 +467,10 @@ async fn connection<S: Lookup + Connections + 'static>(
     });
     let (ended, _) = tokio::join!(writer, linger);
     daemon.open.remove(id);
+    if live {
+        daemon.presence.closed(&who, &|w, online| daemon.report_presence(w, online));
+    }
+    crate::audit::connection_closed(id);
     match ended {
         Ok(ended) => eprintln!("connection {} ended: {ended:?}", id.0),
         Err(e) => eprintln!("connection {} writer failed: {e}", id.0),

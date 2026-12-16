@@ -1,1 +1,287 @@
-//! Sign-in: the local token file, pairing links, invites, and the credentials they turn into. Not built yet.
+//! Credentials and the front door (foundations §2, "Principals"; ADR 0012). Every credential the daemon mints is 32
+//! random bytes from the operating system, written as base64url; the daemon keeps only the SHA-256 of what a client
+//! presents, and looks a caller up by that hash. No type here prints a secret: [`Secret`]'s `Debug` is redacted, so
+//! a `{:?}` in a log line cannot leak one.
+
+pub mod end;
+pub mod front_door;
+pub mod pairing;
+pub mod socket;
+pub mod token_file;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use agentloft_protocol::{DeviceId, TerminalId};
+use rand::TryRngCore;
+use sha2::{Digest, Sha256};
+
+use crate::access::Identity;
+use crate::ports::AccessStore;
+
+/// How many random bytes a credential carries.
+pub const SECRET_BYTES: usize = 32;
+
+/// A freshly minted credential: the text handed out once (a link's fragment, a token file, a redeem answer) and the
+/// hash the daemon keeps. The text never goes to a log, the store or an event.
+pub struct Secret {
+    text: String,
+    hash: [u8; 32],
+}
+
+impl Secret {
+    /// 32 bytes from the operating system's generator. A generator that fails mints nothing: the caller refuses.
+    pub fn mint() -> Result<Secret, MintError> {
+        let mut bytes = [0u8; SECRET_BYTES];
+        rand::rngs::OsRng.try_fill_bytes(&mut bytes).map_err(|_| MintError)?;
+        let text = base64url(&bytes);
+        let hash = hash(&text);
+        Ok(Secret { text, hash })
+    }
+
+    /// The text to hand out, once.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The SHA-256 of the text, which is all the daemon keeps.
+    pub fn hash(&self) -> [u8; 32] {
+        self.hash
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+/// The operating system's generator failed; nothing was minted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MintError;
+
+impl std::fmt::Display for MintError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the system's random generator failed")
+    }
+}
+
+/// The hash a presented credential is looked up by. The text is hashed as given, never decoded, so a malformed
+/// credential simply matches nothing.
+pub fn hash(presented: &str) -> [u8; 32] {
+    Sha256::digest(presented.as_bytes()).into()
+}
+
+/// Base64url without padding (RFC 4648 §5): safe in a URL fragment, a JSON string and a file.
+fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..=chunk.len() {
+            out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// What the link-making handlers share with the front door: the waiting pairing secrets, and the port the daemon
+/// actually bound (links and the Host allowlist use it, never a configured number).
+#[derive(Default)]
+pub struct Links {
+    pub pairings: pairing::Pairings,
+    port: OnceLock<u16>,
+}
+
+impl Links {
+    /// Links for a daemon listening on `port`.
+    pub fn on(port: u16) -> Links {
+        let links = Links::default();
+        links.bound(port);
+        links
+    }
+
+    /// Records the bound port, once.
+    pub fn bound(&self, port: u16) {
+        let _ = self.port.set(port);
+    }
+
+    /// The bound port, or `None` before the daemon listens.
+    pub fn port(&self) -> Option<u16> {
+        self.port.get().copied()
+    }
+
+    /// `http://localhost:<port>`, or `None` before the daemon listens.
+    pub fn origin(&self) -> Option<String> {
+        self.port.get().map(|p| front_door::canonical_origin(*p))
+    }
+}
+
+/// Which listener a `hello` arrived on: the TCP front door (browsers, Tauri, tests) or the local socket (`aloft`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Tcp,
+    Socket,
+}
+
+/// The agent tokens of the terminals the daemon started (`AGENTLOFT_TOKEN` in each child's environment). Memory
+/// only: minted at every spawn, forgotten at exit, close and "Run again", gone at restart.
+#[derive(Default)]
+pub struct AgentTokens {
+    by_hash: Mutex<HashMap<[u8; 32], TerminalId>>,
+}
+
+impl AgentTokens {
+    pub fn terminal(&self, hash: &[u8; 32]) -> Option<TerminalId> {
+        self.by_hash.lock().expect("agent tokens lock").get(hash).copied()
+    }
+}
+
+impl crate::ports::AgentTokens for AgentTokens {
+    /// A fresh token for `terminal`; an earlier one of the same terminal stops working. A generator failure gives an
+    /// empty token, which names no one on any listener.
+    fn mint(&self, terminal: TerminalId) -> String {
+        let Ok(secret) = Secret::mint() else {
+            eprintln!("agent token for terminal {}: the system's random generator failed", terminal.0);
+            return String::new();
+        };
+        let mut map = self.by_hash.lock().expect("agent tokens lock");
+        map.retain(|_, t| *t != terminal);
+        map.insert(secret.hash(), terminal);
+        secret.text().to_string()
+    }
+
+    fn forget(&self, terminal: TerminalId) {
+        self.by_hash.lock().expect("agent tokens lock").retain(|_, t| *t != terminal);
+    }
+}
+
+/// Who a `hello`'s credential names, by listener. Fail closed: anything not matched below is nobody.
+///
+/// - **TCP:** the token file's token is the trusted device `local`; a paired browser's credential is its device; a
+///   redeemed invite's credential is its guest. An empty token or an agent's token names no one here.
+/// - **Socket:** no token is the local shell (the peer's uid was checked at accept); a terminal's token is that
+///   terminal's agent. Anything else, the token file's token included, names no one, and an unknown agent token
+///   never falls back to the local shell.
+pub struct Credentials {
+    local: [u8; 32],
+    access: Arc<dyn AccessStore>,
+    pub agents: Arc<AgentTokens>,
+    /// Tokens fixed at start by the principals file (until sign-in replaces it): hash → identity, TCP only.
+    seeded: HashMap<[u8; 32], Identity>,
+}
+
+impl Credentials {
+    /// `local` is the hash of the token file's token, which the daemon wrote at this start.
+    pub fn new(local: [u8; 32], access: Arc<dyn AccessStore>, agents: Arc<AgentTokens>) -> Credentials {
+        Credentials { local, access, agents, seeded: HashMap::new() }
+    }
+
+    /// Adds fixed tokens (the principals file's), recognised on TCP only.
+    pub fn with_seeded(mut self, tokens: impl IntoIterator<Item = (String, Identity)>) -> Credentials {
+        self.seeded.extend(tokens.into_iter().map(|(token, who)| (hash(&token), who)));
+        self
+    }
+
+    pub fn authenticate(&self, token: &str, transport: Transport) -> Option<Identity> {
+        match transport {
+            Transport::Tcp => {
+                if token.is_empty() {
+                    return None;
+                }
+                let h = hash(token);
+                if h == self.local {
+                    return Some(Identity::Owner { device: DeviceId::local() });
+                }
+                if let Some(who) = self.seeded.get(&h) {
+                    return Some(who.clone());
+                }
+                if let Some(device) = self.access.device_by_hash(&h) {
+                    return Some(Identity::Owner { device: device.id });
+                }
+                self.access.guest_by_hash(&h).map(|g| Identity::Guest { id: g.id })
+            }
+            Transport::Socket => {
+                if token.is_empty() {
+                    return Some(Identity::LocalShell);
+                }
+                self.agents.terminal(&hash(token)).map(|terminal| Identity::Agent { terminal })
+            }
+        }
+    }
+}
+
+/// A private temporary folder for tests, removed on drop. Tests never touch the person's real data folder.
+#[cfg(test)]
+pub(crate) mod testdir {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    pub struct TestDir(PathBuf);
+
+    impl TestDir {
+        /// A new folder at mode 0700 under the system's temp folder.
+        pub fn new() -> TestDir {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, Ordering::SeqCst);
+            let mut tag = [0u8; 4];
+            rand::fill(&mut tag);
+            let name =
+                format!("al-{}-{n}-{:02x}{:02x}{:02x}{:02x}", std::process::id(), tag[0], tag[1], tag[2], tag[3]);
+            // Canonical, so a test comparing paths is not fooled by macOS's /var -> /private/var link.
+            let base = std::env::temp_dir().canonicalize().expect("a temp folder");
+            let path = base.join(name);
+            std::fs::create_dir(&path).expect("a new test folder");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+            TestDir(path)
+        }
+
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64url_matches_the_rfc_vectors() {
+        // RFC 4648 §10, unpadded.
+        for (input, expected) in
+            [("", ""), ("f", "Zg"), ("fo", "Zm8"), ("foo", "Zm9v"), ("foob", "Zm9vYg"), ("fooba", "Zm9vYmE")]
+        {
+            assert_eq!(base64url(input.as_bytes()), expected, "{input:?}");
+        }
+        assert_eq!(base64url(&[0xfb, 0xff]), "-_8", "the URL-safe letters");
+    }
+
+    #[test]
+    fn a_secret_is_43_url_safe_characters_and_hashes_to_its_hash() {
+        let s = Secret::mint().unwrap();
+        assert_eq!(s.text().len(), 43);
+        assert!(s.text().bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'), "{}", s.text());
+        assert_eq!(hash(s.text()), s.hash());
+    }
+
+    #[test]
+    fn two_secrets_differ() {
+        assert_ne!(Secret::mint().unwrap().text(), Secret::mint().unwrap().text());
+    }
+
+    #[test]
+    fn debug_never_shows_the_secret() {
+        let s = Secret::mint().unwrap();
+        let shown = format!("{s:?}");
+        assert!(!shown.contains(s.text()), "{shown}");
+    }
+}

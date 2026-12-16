@@ -170,6 +170,17 @@ impl Outbox {
         self.push_text(text)
     }
 
+    /// Queues a keep-alive ping (empty, so it costs no queue room). A closed outbox ignores it.
+    pub(crate) fn send_ping(&self) {
+        let mut q = self.lock();
+        if q.closed {
+            return;
+        }
+        q.frames.push_back(Message::Ping(Default::default()));
+        drop(q);
+        self.inner.wake.notify_one();
+    }
+
     /// Who this connection is.
     pub fn identity(&self) -> &Identity {
         &self.inner.identity

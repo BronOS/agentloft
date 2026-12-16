@@ -28,7 +28,6 @@ pub mod terminal;
 pub mod viewers;
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -43,41 +42,64 @@ use crate::router::Router;
 use crate::state::{Ports, Spawner, State};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+/// The daemon's port when `--port` is not given.
+pub const DEFAULT_PORT: u16 = 7433;
+
 /// How long an exiting daemon waits for its connections to take their close frames.
 const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The command line: `agentloft-daemon --principals <file> [--listen 127.0.0.1:0] [--exit-with-stdin]`.
-/// - `--principals`: JSON until sign-in arrives, `{ "tokens": { "<token>": {"kind": "owner"} |
-///   {"kind": "guest", "project": "<id>", "scope": [<terminal id>, …]} }, "projects": { "<id>": {"name": "<name>",
-///   "dir": "<absolute folder>"} } }`. The owner token is the trusted `local` device. A guest without `scope` sees
-///   every tab of its project; guests only watch, so `"write": true` is refused. `dir` may be left out (no terminal
-///   can be opened in that project).
+/// The command line: `agentloft-daemon [--port 7433] [--principals <file>] [--exit-with-stdin]`.
+/// - `--port`: the loopback port, on `127.0.0.1` and `[::1]` both. A taken port stops the daemon (exit 2); it never
+///   moves to another. `0` picks a free one (tests: no harness binds 7433).
+/// - `--principals`: until the store arrives, a JSON seed of the in-memory model, `{ "tokens": { "<token>":
+///   {"kind": "owner"} | {"kind": "guest", "project": "<id>", "scope": [<terminal id>, …]} }, "projects": { "<id>":
+///   {"name": "<name>", "dir": "<absolute folder>"} } }`. The owner token is the trusted `local` device. A guest
+///   without `scope` sees every tab of its project; guests only watch, so `"write": true` is refused. `dir` may be
+///   left out (no terminal can be opened in that project). Its tokens work on TCP only.
 /// - `--exit-with-stdin`: exit when stdin closes, so a test runner that dies never leaves a daemon behind.
+/// - `--client-dir <folder>` (debug builds only): serve the web client from a folder instead of the embedded build.
 /// - `--outbox-cap-bytes <n>` (for tests, not shown in help): each connection's outbox cap.
 ///
-/// Prints `listening <addr>` on stdout once it accepts connections.
+/// The data folder (`agentloft_protocol::paths::data_dir`, `AGENTLOFT_DATA_DIR` in tests) holds the token file, the
+/// access log and the local socket. Prints `listening 127.0.0.1:<port>` on stdout once it accepts connections; the
+/// WebSocket is at `/ws`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    pub listen: SocketAddr,
-    pub principals: PathBuf,
+    pub port: u16,
+    pub principals: Option<PathBuf>,
     pub exit_with_stdin: bool,
     pub limits: Limits,
+    pub client_dir: Option<PathBuf>,
 }
 
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
-    let mut listen: SocketAddr = "127.0.0.1:0".parse().expect("a valid default address");
+    parse_args_for(args, cfg!(debug_assertions))
+}
+
+/// [`parse_args`] for a debug (`true`) or release build.
+fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result<Config, String> {
+    let mut port = DEFAULT_PORT;
     let mut principals = None;
     let mut exit_with_stdin = false;
     let mut limits = Limits::default();
+    let mut client_dir = None;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--listen" => {
-                let v = it.next().ok_or("--listen needs an address")?;
-                listen = v.parse().map_err(|_| format!("--listen: not an address: {v}"))?;
+            "--port" => {
+                let v = it.next().ok_or("--port needs a number")?;
+                port = v.parse().map_err(|_| format!("--port: not a port: {v}"))?;
             }
             "--principals" => principals = Some(PathBuf::from(it.next().ok_or("--principals needs a file")?)),
             "--exit-with-stdin" => exit_with_stdin = true,
+            "--client-dir" if debug => {
+                let dir = PathBuf::from(it.next().ok_or("--client-dir needs a folder")?);
+                if !dir.is_absolute() {
+                    return Err("--client-dir needs an absolute folder".into());
+                }
+                client_dir = Some(dir);
+            }
+            "--client-dir" => return Err("--client-dir is for debug builds only".into()),
             "--outbox-cap-bytes" => {
                 let v = it.next().ok_or("--outbox-cap-bytes needs a number")?;
                 limits.cap = v
@@ -86,14 +108,11 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, Stri
                     .filter(|n| *n > 0)
                     .ok_or(format!("--outbox-cap-bytes: not a positive number: {v}"))?;
             }
+            // `--listen` is gone: the daemon binds loopback only, on `--port`.
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    // No sign-in, Host or Origin checks exist yet: the skeleton never listens beyond loopback.
-    if !listen.ip().is_loopback() {
-        return Err(format!("{listen} is not a loopback address; the skeleton listens on loopback only"));
-    }
-    Ok(Config { listen, principals: principals.ok_or("--principals is required")?, exit_with_stdin, limits })
+    Ok(Config { port, principals, exit_with_stdin, limits, client_dir })
 }
 
 #[derive(Deserialize)]
@@ -170,15 +189,22 @@ pub fn load_principals(text: &str) -> Result<Principals, String> {
     Ok(Principals { tokens, model })
 }
 
-/// The daemon's router with every protocol method's handler; `run` refuses to start if one is missing.
+/// The daemon's router with every protocol method's handler, its links on port 7433 (tests; `run` uses
+/// [`router_with`] and the bound port).
 pub fn router() -> Router<State> {
+    router_with(Arc::new(auth::Links::on(DEFAULT_PORT)))
+}
+
+/// The daemon's router with every protocol method's handler; `run` refuses to start if one is missing. `links` holds
+/// the pairing secrets and the bound port, shared with the front door.
+pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     let mut r = Router::default();
     projects::register(&mut r);
     handlers::state::register(&mut r);
     handlers::terminal::register(&mut r);
     handlers::client::register(&mut r);
     handlers::settings::register(&mut r);
-    handlers::access::register(&mut r);
+    handlers::access::register(&mut r, links);
     r
 }
 
@@ -222,32 +248,82 @@ pub struct Fatal {
 }
 
 /// Runs the daemon until SIGTERM, SIGINT or (with `--exit-with-stdin`) stdin closing; then closes every terminal,
-/// waiting at most a couple of seconds, and returns. The caller exits the process.
-pub async fn run(config: Config, spawner: Spawner) -> Result<(), Fatal> {
+/// waiting at most a couple of seconds, and returns. The caller exits the process. `data` is the data folder.
+///
+/// The order matters: the data folder is checked first, then the port is bound, so a second daemon stops (exit 2)
+/// before it touches the first one's token file or socket.
+pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), Fatal> {
     let fatal = |code, message: String| Fatal { code, message };
-    let text = std::fs::read_to_string(&config.principals)
-        .map_err(|e| fatal(2, format!("{}: {e}", config.principals.display())))?;
-    let principals = load_principals(&text).map_err(|e| fatal(2, format!("{}: {e}", config.principals.display())))?;
+    auth::token_file::ensure_private_dir(&data).map_err(|e| fatal(2, e))?;
+    let socket_path = agentloft_protocol::paths::socket_path(&data).map_err(|e| fatal(2, e.to_string()))?;
+    let principals = match &config.principals {
+        Some(file) => {
+            let text = std::fs::read_to_string(file).map_err(|e| fatal(2, format!("{}: {e}", file.display())))?;
+            load_principals(&text).map_err(|e| fatal(2, format!("{}: {e}", file.display())))?
+        }
+        None => Principals {
+            tokens: HashMap::new(),
+            model: Arc::new(MemModel::new(ports::Clock::now(&ports::SystemClock))),
+        },
+    };
 
-    let router = router();
+    let links = Arc::new(auth::Links::default());
+    let router = router_with(links.clone());
     let missing = router.missing();
     if !missing.is_empty() {
         return Err(fatal(1, format!("no handler for {}", missing.join(", "))));
     }
 
+    // The port first: a taken one stops the daemon before it writes anything.
+    let loopback = auth::front_door::bind_loopback(config.port).map_err(|e| fatal(2, e))?;
+    links.bound(loopback.port);
+    let socket = auth::socket::bind(&socket_path).map_err(|e| fatal(2, e))?;
+    let local = auth::token_file::write(&data).map_err(|e| fatal(2, e))?;
+    audit::install(audit::AccessLog::open(&data).map_err(|e| fatal(2, e))?);
+
     let open = Arc::new(server::Open::default());
     let model = principals.model;
-    let state = Arc::new(State::new(spawner, Ports::mem(model.clone(), open.clone())));
+    let revoker = Arc::new(auth::end::Revoker::new(model.clone(), open.clone()));
+    let agents = Arc::new(auth::AgentTokens::default());
+    let mut ports = Ports::mem(model.clone(), open.clone());
+    ports.revoke = revoker.clone();
+    ports.agent_tokens = agents.clone();
+    let clock = ports.clock.clone();
+    let state = Arc::new(State::new(spawner, ports));
     model.wire(open.clone(), state.live_status());
+    let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
+    revoker.wire(connections);
 
-    let listener = tokio::net::TcpListener::bind(config.listen)
-        .await
-        .map_err(|e| fatal(1, format!("cannot listen on {}: {e}", config.listen)))?;
-    println!("listening {}", listener.local_addr().expect("a bound listener has an address"));
+    let credentials = Arc::new(auth::Credentials::new(local, model.clone(), agents).with_seeded(principals.tokens));
+    let daemon = Arc::new(server::Daemon::with(
+        router,
+        state.clone(),
+        credentials,
+        config.limits,
+        open,
+        model.clone(),
+        clock.clone(),
+    ));
+    let files = config.client_dir.clone().map_or(http::Files::Embedded, http::Files::Dir);
+    let front = Arc::new(http::Front::new(links, model, clock, files));
+    let app = http::app(daemon.clone(), front);
 
-    let daemon = Arc::new(server::Daemon::new(router, state.clone(), principals.tokens, config.limits, open));
+    let tcp = |l: std::net::TcpListener| -> Result<tokio::net::TcpListener, Fatal> {
+        l.set_nonblocking(true).map_err(|e| fatal(2, e.to_string()))?;
+        tokio::net::TcpListener::from_std(l).map_err(|e| fatal(2, e.to_string()))
+    };
+    let mut servers = tokio::task::JoinSet::new();
+    servers.spawn(http::serve(tcp(loopback.v4)?, app.clone()));
+    if let Some(v6) = loopback.v6 {
+        servers.spawn(http::serve(tcp(v6)?, app));
+    }
+    socket.set_nonblocking(true).map_err(|e| fatal(2, e.to_string()))?;
+    let socket = tokio::net::UnixListener::from_std(socket).map_err(|e| fatal(2, e.to_string()))?;
+    servers.spawn(server::serve_socket(socket, daemon.clone()));
+    println!("listening 127.0.0.1:{}", loopback.port);
+
     tokio::select! {
-        () = server::serve(listener, daemon.clone()) => {}
+        _ = servers.join_next() => eprintln!("agentloft-daemon: a listener stopped"),
         why = shutdown_signal(config.exit_with_stdin) => {
             // Terminals live until closed or the daemon exits: close every one, bounded, before exiting.
             eprintln!("agentloft-daemon: {why}; closing terminals");
@@ -256,6 +332,8 @@ pub async fn run(config: Config, spawner: Spawner) -> Result<(), Fatal> {
             daemon.close_connections(CloseCode::Away, "daemon exiting", CLOSE_CONNECTIONS_WAIT).await;
         }
     }
+    servers.abort_all();
+    let _ = std::fs::remove_file(&socket_path);
     Ok(())
 }
 
@@ -279,8 +357,20 @@ mod tests {
 
     #[test]
     fn only_loopback_is_accepted() {
-        assert!(parse_args(args(&["--principals", "p.json", "--listen", "0.0.0.0:0"])).is_err());
-        assert!(parse_args(args(&["--principals", "p.json", "--listen", "127.0.0.1:0"])).is_ok());
+        // There is no way to name an address: only a port, bound on the loopbacks.
+        assert!(parse_args(args(&["--listen", "0.0.0.0:0"])).is_err());
+        assert!(parse_args(args(&["--listen", "127.0.0.1:0"])).is_err());
+        assert_eq!(parse_args(args(&["--port", "0"])).unwrap().port, 0);
+        assert_eq!(parse_args(args(&[])).unwrap().port, DEFAULT_PORT);
+        assert!(parse_args(args(&["--port", "65536"])).is_err());
+    }
+
+    #[test]
+    fn client_dir_is_refused_in_a_release_build() {
+        assert!(parse_args_for(args(&["--client-dir", "/tmp/dist"]), false).is_err());
+        let debug = parse_args_for(args(&["--client-dir", "/tmp/dist"]), true).unwrap();
+        assert_eq!(debug.client_dir, Some(PathBuf::from("/tmp/dist")));
+        assert!(parse_args_for(args(&["--client-dir", "dist"]), true).is_err(), "relative");
     }
 
     #[test]

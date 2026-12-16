@@ -5,7 +5,7 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -23,11 +23,14 @@ import { compareTerminals } from './fidelity/compare.ts'
 const root = join(import.meta.dirname, '..', '..')
 let daemon: ChildProcess
 let url = ''
+let data = ''
 let dir = ''
 
 before(async () => {
   execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon'], { cwd: root, stdio: 'inherit' })
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'agentloft-terminal-')))
+  // Under /tmp: the system temp folder can make the daemon's socket path too long for a Unix socket.
+  data = mkdtempSync('/tmp/agentloft-data-')
   const principals = join(dir, 'principals.json')
   writeFileSync(
     principals,
@@ -41,19 +44,21 @@ before(async () => {
     }),
   )
   // --exit-with-stdin: the daemon exits (closing its terminals) when this runner's end of the pipe closes.
-  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--principals', principals, '--exit-with-stdin'], {
+  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--principals', principals, '--exit-with-stdin', '--port', '0'], {
     stdio: ['pipe', 'pipe', 'inherit'],
-    env: { ...process.env, HOME: dir },
+    // Its own data folder (token file, access log, socket), short enough for the socket path: never the person's.
+    env: { ...process.env, HOME: dir, AGENTLOFT_DATA_DIR: data },
   })
   const line = await new Promise<string>((resolve, reject) => {
     createInterface({ input: daemon.stdout! }).once('line', resolve)
     daemon.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening`)))
   })
-  url = `ws://${line.slice('listening '.length)}`
+  url = `ws://${line.slice('listening '.length)}/ws`
 }, { timeout: 600_000 })
 
 after(() => {
   daemon?.stdin?.end()
+  if (data) rmSync(data, { recursive: true, force: true })
 })
 
 /** A headless xterm.js set up as every client's: Unicode 11 widths, queries muted. */
