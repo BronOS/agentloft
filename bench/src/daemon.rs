@@ -1,5 +1,6 @@
-//! The daemon under test: started with a principals file of its own, held to a time limit and a memory cap by a
-//! watchdog, and stopped (stdin closed, then killed) when dropped.
+//! The daemon under test: started on a data folder of its own, held to a time limit and a memory cap by a watchdog,
+//! and stopped (stdin closed, then killed) when dropped. The bench signs in with the token file's token, the trusted
+//! owner device, and adds its project folder through `project.add`.
 
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -10,14 +11,13 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// The token the bench's connections present; the daemon's only principal.
-pub const TOKEN: &str = "bench";
-/// The bench's project, whose folder terminals start in.
-pub const PROJECT: &str = "bench";
-
 pub struct Daemon {
     pub pid: u32,
     pub addr: SocketAddr,
+    /// The token file's token, which every bench connection presents.
+    pub token: String,
+    /// The bench's project folder, where terminals start.
+    pub project_dir: PathBuf,
     child: Arc<Mutex<Child>>,
     stdin: Option<ChildStdin>,
     done: Arc<AtomicBool>,
@@ -27,21 +27,12 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// Starts `program` with a principals file in a fresh folder of its own, and waits for `listening <addr>`.
+    /// Starts `program` on a fresh data folder of its own, and waits for `listening <addr>`.
     pub fn start(program: &Path, time_limit: Duration, memory_cap_kb: u64) -> Result<Daemon, String> {
         let dir = std::env::temp_dir().join(format!("agentloft-bench-{}", std::process::id()));
         let project = dir.join("project");
         std::fs::create_dir_all(&project).map_err(|e| format!("{}: {e}", project.display()))?;
-        let principals = serde_json::json!({
-            "tokens": { TOKEN: { "kind": "owner" } },
-            "projects": { PROJECT: { "name": "bench", "dir": project } },
-        });
-        let file = dir.join("principals.json");
-        std::fs::write(&file, principals.to_string()).map_err(|e| format!("{}: {e}", file.display()))?;
-
         let mut child = Command::new(program)
-            .arg("--principals")
-            .arg(&file)
             // The daemon exits when its stdin closes: if the bench dies, the daemon goes with it.
             .arg("--exit-with-stdin")
             .args(["--port", "0"])
@@ -67,8 +58,17 @@ impl Daemon {
         let done = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(Mutex::new(None));
         watchdog(pid, child.clone(), done.clone(), stopped.clone(), time_limit, memory_cap_kb);
-        let mut daemon =
-            Daemon { pid, addr: "127.0.0.1:0".parse().expect("an address"), child, stdin, done, stopped, dir };
+        let mut daemon = Daemon {
+            pid,
+            addr: "127.0.0.1:0".parse().expect("an address"),
+            token: String::new(),
+            project_dir: project,
+            child,
+            stdin,
+            done,
+            stopped,
+            dir: dir.clone(),
+        };
 
         let line = rx
             .recv_timeout(Duration::from_secs(20))
@@ -79,6 +79,8 @@ impl Daemon {
             .strip_prefix("listening ")
             .and_then(|a| a.parse().ok())
             .ok_or_else(|| format!("the daemon said {line:?}, not \"listening <addr>\""))?;
+        let token_file = dir.join("data").join("local-token");
+        daemon.token = std::fs::read_to_string(&token_file).map_err(|e| format!("{}: {e}", token_file.display()))?;
         Ok(daemon)
     }
 

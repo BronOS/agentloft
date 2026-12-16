@@ -44,14 +44,27 @@ impl Drop for Reaper {
     }
 }
 
-fn start(dir: &Path, extra: &[&str], stderr: Stdio) -> (Child, String) {
-    let principals = dir.join("principals.json");
-    let projects = json!({"p1": {"name": "Exit", "dir": dir}});
-    std::fs::write(&principals, json!({"tokens": {"owner": {"kind": "owner"}}, "projects": projects}).to_string())
-        .unwrap();
+/// A daemon that said where it listens: its address, and the token file's token (the trusted owner device).
+struct Running {
+    addr: String,
+    token: String,
+    dir: PathBuf,
+}
+
+impl Running {
+    /// The project of the test's folder, added through `project.add` (adding it again answers the same project).
+    async fn project(&self) -> String {
+        let mut ws = hello(self).await;
+        let added = request(&mut ws, 1, "project.add", json!({"folder": self.dir})).await;
+        added["result"]["id"].as_str().unwrap_or_else(|| panic!("project.add: {added}")).to_string()
+    }
+}
+
+fn start(dir: &Path, extra: &[&str], stderr: Stdio) -> (Child, Running) {
+    let data = dir.join("data");
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
-        .args(["--principals", principals.to_str().unwrap(), "--exit-with-stdin", "--port", "0"])
-        .env("AGENTLOFT_DATA_DIR", dir.join("data"))
+        .args(["--exit-with-stdin", "--port", "0"])
+        .env("AGENTLOFT_DATA_DIR", &data)
         .args(extra)
         .env("HOME", dir)
         .stdin(Stdio::piped())
@@ -68,14 +81,15 @@ fn start(dir: &Path, extra: &[&str], stderr: Stdio) -> (Child, String) {
     });
     let line = rx.recv_timeout(Duration::from_secs(10)).expect("the daemon says where it listens");
     let addr = line.trim().strip_prefix("listening ").expect("listening <addr>").to_string();
-    (daemon, addr)
+    let token = std::fs::read_to_string(data.join("local-token")).expect("the token file");
+    (daemon, Running { addr, token, dir: dir.to_path_buf() })
 }
 
-async fn hello(addr: &str) -> Ws {
-    let connect = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"));
+async fn hello(d: &Running) -> Ws {
+    let connect = tokio_tungstenite::connect_async(format!("ws://{}/ws", d.addr));
     let (mut ws, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects").unwrap();
     ws.send(Message::text(
-        json!({"type": "hello", "token": "owner", "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
+        json!({"type": "hello", "token": d.token, "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
     ))
     .await
     .unwrap();
@@ -123,8 +137,9 @@ where
 }
 
 /// Opens a terminal whose shell starts two background sleeps and waits; returns the shell's and the sleeps' pids.
-async fn open_sleepers(addr: &str, dir: &Path) -> Vec<u32> {
-    let mut ws = hello(addr).await;
+async fn open_sleepers(d: &Running, dir: &Path) -> Vec<u32> {
+    let project = d.project().await;
+    let mut ws = hello(d).await;
     let pidfile = dir.join("pids");
     // The sleeps ignore SIGHUP, so the pty's hangup alone cannot end them: only the daemon closing its terminals can.
     let script = format!(
@@ -135,7 +150,7 @@ async fn open_sleepers(addr: &str, dir: &Path) -> Vec<u32> {
         &mut ws,
         1,
         "terminal.open",
-        json!({"project": "p1", "launch": {"kind": "command", "argv": ["sh", "-c", script]}, "cols": 80, "rows": 24}),
+        json!({"project": project, "launch": {"kind": "command", "argv": ["sh", "-c", script]}, "cols": 80, "rows": 24}),
     )
     .await;
     assert!(answer["result"]["terminal"].is_number(), "{answer}");
@@ -173,8 +188,8 @@ fn wait_gone(daemon: &mut Child, pids: &[u32]) {
 #[tokio::test]
 async fn closing_stdin_leaves_no_process_a_terminal_started() {
     let dir = TempDir::new("exit-stdin");
-    let (mut daemon, addr) = start(&dir.0, &[], Stdio::inherit());
-    let pids = open_sleepers(&addr, &dir.0).await;
+    let (mut daemon, d) = start(&dir.0, &[], Stdio::inherit());
+    let pids = open_sleepers(&d, &dir.0).await;
     let _reaper = Reaper(pids.clone());
     drop(daemon.stdin.take()); // stdin closes
     wait_gone(&mut daemon, &pids);
@@ -183,8 +198,8 @@ async fn closing_stdin_leaves_no_process_a_terminal_started() {
 #[tokio::test]
 async fn sigterm_leaves_no_process_a_terminal_started() {
     let dir = TempDir::new("exit-term");
-    let (mut daemon, addr) = start(&dir.0, &[], Stdio::inherit());
-    let pids = open_sleepers(&addr, &dir.0).await;
+    let (mut daemon, d) = start(&dir.0, &[], Stdio::inherit());
+    let pids = open_sleepers(&d, &dir.0).await;
     let _reaper = Reaper(pids.clone());
     Command::new("kill").args(["-TERM", &daemon.id().to_string()]).status().unwrap();
     wait_gone(&mut daemon, &pids);
@@ -194,7 +209,9 @@ async fn sigterm_leaves_no_process_a_terminal_started() {
 #[tokio::test]
 async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_line() {
     let dir = TempDir::new("outbox-cap");
-    let (mut daemon, addr) = start(&dir.0, &["--outbox-cap-bytes", "65536"], Stdio::piped());
+    let (mut daemon, d) = start(&dir.0, &["--outbox-cap-bytes", "65536"], Stdio::piped());
+    let addr = d.addr.clone();
+    let project = d.project().await;
     let (lines_tx, lines) = std::sync::mpsc::channel();
     let stderr = daemon.stderr.take().unwrap();
     std::thread::spawn(move || {
@@ -205,7 +222,7 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
         }
     });
 
-    let mut owner = hello(&addr).await;
+    let mut owner = hello(&d).await;
     // Far more output than the kernel's socket buffers between the daemon and this viewer can hold (on Linux they can
     // grow to megabytes, and a 2 MB flood never filled the outbox there), yet bounded: about 170 MB, cut short when the
     // terminal closes.
@@ -214,7 +231,7 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
         &mut owner,
         1,
         "terminal.open",
-        json!({"project": "p1", "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24}),
+        json!({"project": project, "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24}),
     )
     .await;
     let terminal = open["result"]["terminal"].as_u64().expect("opened");
@@ -227,7 +244,7 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
     };
     let (mut slow, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects");
     slow.send(Message::text(
-        json!({"type": "hello", "token": "owner", "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
+        json!({"type": "hello", "token": d.token, "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
     ))
     .await
     .unwrap();
@@ -256,6 +273,20 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
     drop(slow);
 }
 
+/// The principals file is gone: the daemon refuses the flag rather than ignoring it.
+#[test]
+fn principals_is_an_unknown_argument() {
+    let dir = TempDir::new("principals");
+    let out = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
+        .args(["--principals", "p.json", "--port", "0"])
+        .env("AGENTLOFT_DATA_DIR", dir.0.join("data"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown argument --principals"));
+}
+
 #[test]
 fn the_build_profile_flag_names_this_build() {
     let out = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon")).arg("--build-profile").output().unwrap();
@@ -268,13 +299,14 @@ fn the_build_profile_flag_names_this_build() {
 #[tokio::test]
 async fn an_exiting_daemon_tells_its_clients_why() {
     let dir = TempDir::new("exit-close");
-    let (mut daemon, addr) = start(&dir.0, &[], Stdio::inherit());
-    let mut ws = hello(&addr).await;
+    let (mut daemon, d) = start(&dir.0, &[], Stdio::inherit());
+    let project = d.project().await;
+    let mut ws = hello(&d).await;
     let open = request(
         &mut ws,
         1,
         "terminal.open",
-        json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24}),
+        json!({"project": project, "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24}),
     )
     .await;
     let terminal = open["result"]["terminal"].as_u64().expect("opened");

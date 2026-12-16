@@ -167,7 +167,7 @@ pub struct Credentials {
     local: [u8; 32],
     access: Arc<dyn AccessStore>,
     pub agents: Arc<AgentTokens>,
-    /// Tokens fixed at start by the principals file (until sign-in replaces it): hash → identity, TCP only.
+    /// Fixed tokens, for tests: hash → identity, TCP only.
     seeded: HashMap<[u8; 32], Identity>,
 }
 
@@ -177,7 +177,8 @@ impl Credentials {
         Credentials { local, access, agents, seeded: HashMap::new() }
     }
 
-    /// Adds fixed tokens (the principals file's), recognised on TCP only.
+    /// Adds fixed tokens, recognised on TCP only: tests name their callers with them.
+    #[cfg(test)]
     pub fn with_seeded(mut self, tokens: impl IntoIterator<Item = (String, Identity)>) -> Credentials {
         self.seeded.extend(tokens.into_iter().map(|(token, who)| (hash(&token), who)));
         self
