@@ -221,7 +221,16 @@ export function TerminalView({
 
   useEffect(() => {
     lookRef.current = wanted
-    ctl.current?.xterm.setLook(wanted)
+    const c = ctl.current
+    if (!c) return
+    // A new font or size changes how many cells fit: the terminal is offered the new count, as on a resize.
+    void c.xterm.setLook(wanted).then(() => {
+      if (ctl.current !== c) return
+      const m = c.xterm.measure()
+      if (!m) return
+      Object.assign(viewportHint, m)
+      c.visible.viewport(m.cols, m.rows)
+    })
   }, [wanted])
 
   const notice = tab

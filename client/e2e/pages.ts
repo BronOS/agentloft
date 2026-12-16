@@ -19,20 +19,35 @@ export async function joinAsGuest(context: BrowserContext, link: string) {
   return page
 }
 
-/** Counts the requests the page sends on its socket, by method, passing everything through to the daemon. */
+type Wire = { type?: string; id?: number; method?: string; topic?: string; result?: unknown; data?: unknown }
+type Size = { terminal?: number; cols: number; rows: number }
+
+/** Watches the page's socket, passing everything through to the daemon: the requests it sends, by method, and the
+ * size its shown terminal was last given (by an attach or a size event). */
 export async function watchSocket(page: Page) {
   const sent: string[] = []
+  const methods = new Map<number, string>()
+  let size: Size | null = null
   await page.routeWebSocket('**/ws', (ws) => {
     const server = ws.connectToServer()
     ws.onMessage((m) => {
       if (typeof m === 'string') {
-        const method = (JSON.parse(m) as { method?: string }).method
-        if (method) sent.push(method)
+        const msg = JSON.parse(m) as Wire
+        if (msg.method) sent.push(msg.method)
+        if (msg.method && msg.id !== undefined) methods.set(msg.id, msg.method)
       }
       server.send(m)
     })
+    server.onMessage((m) => {
+      if (typeof m === 'string') {
+        const msg = JSON.parse(m) as Wire
+        if (msg.type === 'response' && msg.id !== undefined && methods.get(msg.id) === 'terminal.attach') size = msg.result as Size
+        if (msg.type === 'event' && msg.topic === 'terminal.size') size = msg.data as Size
+      }
+      ws.send(m)
+    })
   })
-  return { count: (method: string) => sent.filter((m) => m === method).length }
+  return { count: (method: string) => sent.filter((m) => m === method).length, size: () => size }
 }
 
 /** Records CSP violations in the page, from the first script on. */
