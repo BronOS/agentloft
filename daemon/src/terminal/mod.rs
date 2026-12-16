@@ -36,6 +36,9 @@ pub const MAX_COLS: u16 = 500;
 pub const MAX_ROWS: u16 = 200;
 /// The most output one chunk gathers.
 const CHUNK_BYTES: usize = 64 * 1024;
+
+/// The most output digested under one hold of the terminal's lock (see [`Terminal::output`]).
+const FEED_SLICE: usize = 8 * 1024;
 /// How long a chunk gathers reads after its first, while output is streaming (the last chunk took several reads and
 /// is younger than this): a program writing many small pieces (a line at a time) makes a few chunks instead of
 /// thousands. A lone read goes out at once, so a keystroke's echo is never held, even when keys come fast.
@@ -211,7 +214,9 @@ impl State {
 
 /// A pty, its grid, and the subscriptions of its viewers.
 pub struct Terminal {
-    state: Mutex<State>,
+    /// Fair (`parking_lot`): the output thread, letting go of it between slices, hands it to a waiting attach or
+    /// resize instead of taking it straight back.
+    state: parking_lot::Mutex<State>,
     /// For resizes only: the kill and the wait are apart from it, so neither blocks the other.
     process: Mutex<Box<dyn PtyProcess>>,
     kill: Killer,
@@ -249,7 +254,7 @@ impl Terminal {
         let kill = process.killer();
         let waiter = process.waiter();
         let terminal = Arc::new(Terminal {
-            state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false, colours }),
+            state: parking_lot::Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false, colours }),
             process: Mutex::new(process),
             kill,
             finishing: Mutex::new(None),
@@ -280,7 +285,7 @@ impl Terminal {
     pub fn subscribe_pending(&self) -> (Pending, Subscription) {
         let (tx, rx) = mpsc::channel(SUBSCRIPTION_CAPACITY);
         let lagged = Arc::new(AtomicBool::new(false));
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         // A silent terminal publishes nothing, so dropped subscriptions are let go here too.
         state.subscribers.retain(|s| !s.tx.is_closed());
         let (cols, rows) = state.grid.size();
@@ -301,7 +306,7 @@ impl Terminal {
     /// place among the chunks.
     pub fn resize(&self, cols: u16, rows: u16) {
         let (cols, rows) = (cols.max(MIN_COLS), rows.max(1));
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         if state.grid.size() == (cols, rows) {
             return;
         }
@@ -315,7 +320,7 @@ impl Terminal {
 
     /// The colours the program's colour queries (OSC 10, 11, 12) are answered with from now on.
     pub fn set_colours(&self, colours: queries::Colours) {
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         state.colours = colours;
         state.grid.set_colours(colours);
     }
@@ -326,23 +331,23 @@ impl Terminal {
     }
 
     pub fn colours(&self) -> queries::Colours {
-        lock(&self.state).colours
+        self.state.lock().colours
     }
 
     pub fn size(&self) -> (u16, u16) {
-        lock(&self.state).grid.size()
+        self.state.lock().grid.size()
     }
 
     /// The output ended (the program exited, closed the pty, or the terminal was closed): no subscription carries
     /// anything from here, a resize included.
     pub fn output_ended(&self) -> bool {
-        lock(&self.state).ended
+        self.state.lock().ended
     }
 
     /// Subscriptions held.
     #[cfg(test)]
     fn subscribers(&self) -> usize {
-        lock(&self.state).subscribers.len()
+        self.state.lock().subscribers.len()
     }
 
     /// Bytes queued for the program, being written included.
@@ -381,7 +386,7 @@ impl Terminal {
     }
 
     fn end(&self) {
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         state.ended = true;
         state.subscribers.clear(); // dropping the senders: each subscription yields `Closed`
     }
@@ -431,12 +436,29 @@ impl Terminal {
         self.exit.send_replace(Some(code));
     }
 
+    /// The program's output, a slice at a time, each its own chunk, the terminal's lock let go in between: an attach, a
+    /// snapshot or a resize waits for one slice's digest at most, however costly the output is to digest.
     fn output(&self, bytes: &[u8]) {
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let mut n = rest.len().min(FEED_SLICE);
+            // Between characters (xterm.js loses one split across writes): back over its continuation bytes.
+            let mut back = 0;
+            while n < rest.len() && back < 3 && rest[n] & 0xC0 == 0x80 {
+                n -= 1;
+                back += 1;
+            }
+            self.output_slice(&rest[..n]);
+            rest = &rest[n..];
+        }
+    }
+
+    fn output_slice(&self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
         let replies = {
-            let mut state = lock(&self.state);
+            let mut state = self.state.lock();
             // A grid bug must not end this thread: the program would block on a full pty and never be reaped.
             let fed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.grid.feed(bytes)));
             let replies = fed.unwrap_or_else(|_| {
@@ -458,6 +480,8 @@ impl Terminal {
             if let Some(title) = state.grid.take_title() {
                 self.title.send_replace(Some(title));
             }
+            // Handed to whoever waits (an attach, a resize) rather than taken straight back for the next slice.
+            parking_lot::MutexGuard::unlock_fair(state);
             replies
         };
         if !replies.is_empty() {

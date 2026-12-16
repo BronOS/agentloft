@@ -23,6 +23,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "libc",
+ "parking_lot",
  "portable-pty",
  "proptest",
  "rand 0.9.5",

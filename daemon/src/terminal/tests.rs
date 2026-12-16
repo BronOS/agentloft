@@ -391,3 +391,76 @@ fn a_model_grid_is_built_within_the_budget() {
     assert_eq!(built.bytes, super::snapshot::encode_within(&model, whole.len() / 2));
     assert!(built.bytes.len() <= whole.len() / 2, "trimmed to the budget");
 }
+
+/// A grid whose digest costs time in proportion to the output: 1 ms per 512 bytes.
+struct CostlyGrid(ReplayGrid);
+
+impl Grid for CostlyGrid {
+    fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        std::thread::sleep(Duration::from_micros(bytes.len() as u64 * 1000 / 512));
+        self.0.feed(bytes)
+    }
+    fn snapshot(&mut self) -> Vec<u8> {
+        self.0.snapshot()
+    }
+    fn resize(&mut self, cols: u16, rows: u16) {
+        self.0.resize(cols, rows);
+    }
+    fn size(&self) -> (u16, u16) {
+        self.0.size()
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+}
+
+/// Output is digested a bounded slice at a time, the terminal's lock let go in between: whatever comes in one read
+/// (up to 64 KB), a resize or an attach waits for one slice at most.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_digest_lets_go_of_the_terminal_between_slices() {
+    let output: Vec<Vec<u8>> = (0..4).map(|_| "é".repeat(32 * 1024).into_bytes()).collect(); // 256 KB
+    let total: usize = output.iter().map(Vec::len).sum();
+    let backend = FakeBackend::new(FakeScript { output, ..FakeScript::default() });
+    let grid = Box::new(CostlyGrid(ReplayGrid::new(80, 24)));
+    let terminal = Terminal::spawn(&backend, grid, spec()).expect("spawn");
+    let probe = terminal.clone();
+    let worst = tokio::task::spawn_blocking(move || {
+        let mut worst = Duration::ZERO;
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            let started = Instant::now();
+            let (snapshot, _sub) = probe.subscribe();
+            worst = worst.max(started.elapsed());
+            if snapshot.bytes.len() == total {
+                return worst;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("the output was never all digested");
+    })
+    .await
+    .unwrap();
+    assert!(worst < Duration::from_millis(50), "a subscribe waited {worst:?}");
+}
+
+/// A slice is a chunk of its own, cut between characters only (xterm.js loses a character split across writes).
+#[tokio::test]
+async fn slices_are_cut_between_characters() {
+    let piece = "aé€😀".repeat(8 * 1024).into_bytes(); // 80 KB, characters of 1 to 4 bytes
+    let script = FakeScript { output: vec![piece.clone()], wait_for_input: true, ..FakeScript::default() };
+    let (terminal, _backend) = start(script);
+    let (_, mut sub) = terminal.subscribe();
+    terminal.write(b"go").expect("write");
+    let mut seen = Vec::new();
+    while seen.len() < piece.len() {
+        match next(&mut sub).await {
+            Next::Chunk { bytes, .. } => {
+                assert!(bytes.len() <= FEED_SLICE, "a chunk of {} bytes", bytes.len());
+                assert!(std::str::from_utf8(&bytes).is_ok(), "a chunk cut inside a character");
+                seen.extend_from_slice(&bytes);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(seen, piece);
+}

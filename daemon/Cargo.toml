@@ -12,6 +12,7 @@ axum = { version = "0.8", features = ["ws"] }
 bytes = "1.12.2"
 futures-util = "0.3.34"
 libc = "0.2.191"
+parking_lot = "0.12.5"
 portable-pty = "0.9.0"
 rand = "0.9"
 rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
