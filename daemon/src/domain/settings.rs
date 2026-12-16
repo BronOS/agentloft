@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use agentloft_protocol::{MenuEntry, MenuScope, Scheme, SettingChange, Settings, SettingsChanged, Theme};
+use agentloft_protocol::{CloseOnExit, MenuEntry, MenuScope, Scheme, SettingChange, Settings, SettingsChanged, Theme};
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, name_ok};
@@ -36,7 +36,7 @@ pub fn defaults() -> Settings {
         ],
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
-        close_on_exit: true,
+        close_on_exit: CloseOnExit::Success,
     }
 }
 
@@ -274,7 +274,7 @@ mod tests {
             let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
             d.set(SettingChange::Theme(Theme::Sage)).unwrap();
             d.set(SettingChange::TermSize(16)).unwrap();
-            d.set(SettingChange::CloseOnExit(false)).unwrap();
+            d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
             d.set(SettingChange::NewTabMenu(vec![entry(
                 "vim",
                 "Vim",
@@ -300,21 +300,28 @@ mod tests {
         );
     }
 
-    /// A store saved before a setting existed has no row for it: the setting reads as its default, the rest as saved.
+    /// A store saved before closeOnExit existed has no row for it, and the try-out stored it as a bool: both read as
+    /// the default, and the other settings as saved.
     #[test]
-    fn a_store_from_before_close_on_exit_closes_tabs_on_exit() {
-        let data = tempfile::tempdir().unwrap();
-        let clock = Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))));
-        {
-            let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
-            d.set(SettingChange::CloseOnExit(false)).unwrap();
-            d.set(SettingChange::TermSize(16)).unwrap();
-            d.store().write(|tx| tx.execute("DELETE FROM settings WHERE key = 'closeOnExit'", [])).unwrap();
+    fn a_missing_or_old_close_on_exit_reads_as_the_default() {
+        for old in [None, Some("true"), Some("false"), Some("\"sometimes\"")] {
+            let data = tempfile::tempdir().unwrap();
+            let clock = Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))));
+            {
+                let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
+                d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
+                d.set(SettingChange::TermSize(16)).unwrap();
+                d.store()
+                    .write(|tx| match old {
+                        None => tx.execute("DELETE FROM settings WHERE key = 'closeOnExit'", []),
+                        Some(v) => tx.execute("UPDATE settings SET value_json = ?1 WHERE key = 'closeOnExit'", [v]),
+                    })
+                    .unwrap();
+            }
+            let d = SqlDomains::open(data.path(), clock).unwrap();
+            let s = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
+            assert_eq!((s.close_on_exit, s.term_size), (CloseOnExit::Success, 16), "{old:?}");
         }
-        let d = SqlDomains::open(data.path(), clock).unwrap();
-        let s = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
-        assert!(s.close_on_exit);
-        assert_eq!(s.term_size, 16);
     }
 
     #[test]

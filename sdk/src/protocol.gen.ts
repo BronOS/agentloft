@@ -176,6 +176,8 @@ export type Theme = "hearth" | "sage";
 
 export type Scheme = "system" | "light" | "dark";
 
+export type CloseOnExit = "always" | "success" | "never";
+
 export type MenuScope = "all" | { "project": ProjectId };
 
 export type MenuEntry = { 
@@ -198,12 +200,12 @@ newTabDefault: string,
  */
 switchToOpened: boolean, 
 /**
- * Whether a tab closes when its program exits, whatever the exit; off keeps the exited tab with Run again. Tabs
- * restored as stopped after a daemon restart are not closed.
+ * When a tab closes as its program exits; a tab not closed keeps its exited view with Run again. Tabs restored as
+ * stopped after a daemon restart are not closed.
  */
-closeOnExit: boolean, };
+closeOnExit: CloseOnExit, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": boolean };
+export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit };
 
 export type ScopeKind = "all" | "only";
 

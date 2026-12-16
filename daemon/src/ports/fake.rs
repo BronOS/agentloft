@@ -57,7 +57,7 @@ pub fn default_settings() -> Settings {
         ],
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
-        close_on_exit: true,
+        close_on_exit: agentloft_protocol::CloseOnExit::Success,
     }
 }
 
@@ -1021,16 +1021,24 @@ macro_rules! contract {
                 assert_eq!(ids, ["shell", "claude", "codex"]);
                 assert_eq!(s.new_tab_default, "shell");
                 assert!(s.switch_to_opened);
-                assert!(s.close_on_exit, "a tab closes when its program exits, unless the person turns it off");
+                assert_eq!(
+                    s.close_on_exit,
+                    agentloft_protocol::CloseOnExit::Success,
+                    "a failed program stays to be read"
+                );
             }
 
             #[test]
-            fn closing_a_tab_on_exit_can_be_turned_off() {
-                use agentloft_protocol::SettingChange::CloseOnExit;
+            fn close_on_exit_takes_each_of_its_choices() {
+                use agentloft_protocol::CloseOnExit::{Always, Never, Success};
                 let m = $make;
-                assert!(!m.set(CloseOnExit(false)).unwrap().close_on_exit);
-                assert!(!settings_of(&m).close_on_exit);
-                assert!(m.set(CloseOnExit(true)).unwrap().close_on_exit);
+                for choice in [Always, Never, Success] {
+                    assert_eq!(
+                        m.set(agentloft_protocol::SettingChange::CloseOnExit(choice)).unwrap().close_on_exit,
+                        choice
+                    );
+                    assert_eq!(settings_of(&m).close_on_exit, choice);
+                }
             }
 
             #[test]

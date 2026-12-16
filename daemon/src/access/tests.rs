@@ -235,7 +235,7 @@ fn full_snapshot() -> StateSnapshot {
             }],
             new_tab_default: "e".into(),
             switch_to_opened: true,
-            close_on_exit: true,
+            close_on_exit: agentloft_protocol::CloseOnExit::Success,
         }),
         access: Some(AccessInfo::default()),
         recent: Some(vec![FOLDER.into()]),
