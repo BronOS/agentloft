@@ -23,11 +23,13 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use crate::access::Identity;
 use crate::outbox::{Outbox, SendError};
 use crate::router::{Caller, ConnectionId, HandlerError};
 use crate::state::Terminals;
 use crate::terminal::queries::Colours;
 use crate::terminal::snapshot::BUDGET;
+use crate::terminal::titles::TitleFilter;
 use crate::terminal::{Next, Pending, Snapshot, Subscription, Terminal};
 
 /// The attaches a connection may make at once, and how often it earns one more: a person flipping tabs never runs
@@ -163,6 +165,15 @@ async fn build(pending: Pending, permit: OwnedSemaphorePermit) -> Option<Snapsho
     })
     .await
     .ok()
+}
+
+/// A guest's snapshot: its bytes through the guest's title filter, which carries what a cut sequence left on to the
+/// output that follows.
+fn without_titles(titles: &mut Option<TitleFilter>, snapshot: Snapshot) -> Snapshot {
+    match titles {
+        Some(titles) => Snapshot { bytes: titles.filter(&snapshot.bytes), ..snapshot },
+        None => snapshot,
+    }
 }
 
 fn snapshot_frame(id: TerminalId, s: &Snapshot) -> Vec<u8> {
@@ -315,8 +326,11 @@ impl Live {
         };
         let live = self.clone();
         let (connection, outbox) = (caller.connection, caller.outbox.clone());
+        // A guest never sees a program's title or folder (v1 invariant), on the wire either.
+        let titles = matches!(caller.identity, Identity::Guest { .. }).then(TitleFilter::default);
         caller.after_response(move || {
-            let run = live.clone().run(connection, generation, outbox, pending, (subscription, resizes), owner, slot);
+            let sub = (subscription, resizes);
+            let run = live.clone().run(connection, generation, outbox, pending, sub, owner, slot, titles);
             let task = tokio::spawn(run);
             let mut inner = live.lock();
             match inner.viewers.get_mut(&connection) {
@@ -343,6 +357,7 @@ impl Live {
         sub: (Subscription, u32),
         owner_at_attach: Option<ConnectionId>,
         slot: Arc<Semaphore>,
+        mut titles: Option<TitleFilter>,
     ) {
         let Ok(permit) = slot.clone().acquire_owned().await else { return };
         // Detached or attached again while it waited: nothing to build.
@@ -350,11 +365,12 @@ impl Live {
             return;
         }
         let Some(snapshot) = build(pending, permit).await else { return };
+        let snapshot = without_titles(&mut titles, snapshot);
         let Some(resyncs) = self.queue_first(connection, generation, &outbox, &snapshot, sub.1, owner_at_attach).await
         else {
             return;
         };
-        self.forward(connection, generation, outbox, sub, resyncs, slot).await;
+        self.forward(connection, generation, outbox, sub, resyncs, slot, titles).await;
     }
 
     /// Queues the attach's snapshot frame, the one the answer named: when the queue is full, the same frame once it
@@ -414,6 +430,7 @@ impl Live {
     /// The viewer's forwarding: output frames and size events in the terminal's order, resyncs when behind. Every
     /// send happens under the viewers' lock, for this attachment only: a replaced one's task, however far it got
     /// before its abort lands, queues nothing after the new attachment's snapshot.
+    #[allow(clippy::too_many_arguments)]
     async fn forward(
         self: Arc<Self>,
         connection: ConnectionId,
@@ -422,6 +439,7 @@ impl Live {
         sub: (Subscription, u32),
         resyncs: Arc<AtomicU32>,
         slot: Arc<Semaphore>,
+        mut titles: Option<TitleFilter>,
     ) {
         // `seen`: the terminal's resize count as of the last item taken from `sub`.
         let (mut sub, mut seen) = sub;
@@ -445,6 +463,9 @@ impl Live {
                     let Ok(permit) = slot.clone().acquire_owned().await else { return };
                     let (pending, fresh, at) = self.subscribe();
                     let Some(snapshot) = build(pending, permit).await else { return };
+                    // A fresh start: whatever the filter held belonged to the frames this snapshot replaces.
+                    titles = titles.map(|_| TitleFilter::default());
+                    let snapshot = without_titles(&mut titles, snapshot);
                     let inner = self.lock();
                     if !Live::current(&inner, connection, generation) {
                         return;
@@ -463,6 +484,10 @@ impl Live {
             }
             match sub.next().await {
                 Next::Chunk { chunk, bytes } => {
+                    let bytes = match titles.as_mut() {
+                        Some(titles) => bytes::Bytes::from(titles.filter(&bytes)),
+                        None => bytes,
+                    };
                     let frame = encode(&Frame::Output { terminal: self.id, chunk, bytes: &bytes });
                     let inner = self.lock();
                     if !Live::current(&inner, connection, generation) {
@@ -1385,6 +1410,58 @@ mod tests {
                 assert_eq!(last["owner"], Value::Null, "round {round}: {last}");
             }
         }
+    }
+
+    /// Every terminal byte a viewer received: its snapshots' and its output frames'.
+    fn terminal_bytes(seen: &[Got]) -> Vec<u8> {
+        seen.iter()
+            .flat_map(|g| match g {
+                Got::Output { bytes, .. } | Got::Snapshot { bytes, .. } => bytes.clone(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn has(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// A guest's stream carries no program title or working folder (OSC 0, 1, 2, 7): not in its snapshot, not in its
+    /// output, not when a title is cut by its attach. The owner's stream keeps them.
+    #[tokio::test]
+    async fn a_guest_never_receives_a_program_title() {
+        // The real grid: its snapshot carries the start of a sequence cut at its end, as a guest's attach can cut one.
+        let state =
+            crate::state::fake_with(&["p1"], FakeScript { echo: true, ..FakeScript::default() }, |_, spawner| {
+                spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
+            })
+            .state;
+        let r = crate::router();
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24});
+        Conn::new(&state, owner(), 99).call(&r, &state, "terminal.open", open).unwrap();
+        let mut o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        input(&o, &r, &state, "\x1b]0;/Users/owner/leak\x07one\x1b]7;file://host/Users/own");
+        let mut owner_seen = o.until_bytes(b"/Users/own").await;
+        let mut g = Conn::new(&state, guest(1), 2);
+        attach(&g, &r, &state);
+        let snapshot = g.until(|got| matches!(got, Got::Snapshot { .. })).await;
+        input(&o, &r, &state, "er/secret\x07two\x1b]2;again\x1b\\three");
+        let mut seen = vec![snapshot];
+        seen.extend(g.until_bytes(b"three").await);
+        let guest = terminal_bytes(&seen);
+        owner_seen.extend(o.until_bytes(b"three").await);
+        let owner = terminal_bytes(&owner_seen);
+        for leak in [&b"leak"[..], b"/Users", b"secret", b"again", b"\x1b]0;", b"\x1b]7;", b"\x1b]2;"] {
+            assert!(
+                !has(&guest, leak),
+                "the guest got {:?}: {:?}",
+                String::from_utf8_lossy(leak),
+                String::from_utf8_lossy(&guest)
+            );
+        }
+        assert!(has(&guest, b"one") && has(&guest, b"two"), "{:?}", String::from_utf8_lossy(&guest));
+        assert!(has(&owner, b"\x1b]7;") && has(&owner, b"secret") && has(&owner, b"again"), "the owner keeps them");
     }
 
     #[tokio::test]
