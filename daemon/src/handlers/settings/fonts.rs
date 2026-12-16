@@ -21,6 +21,9 @@ const MAX_TABLES: u16 = 128;
 const MAX_TABLE: u32 = 16 << 20;
 /// A face is monospace when it has all of these and they are equally wide (an icon font has none of them).
 const PROBE: [char; 6] = ['i', 'M', 'W', '0', '.', ' '];
+/// The suffix of a Nerd Font whose letters are monospace but whose icons are not: prompts drawn with them misalign in
+/// a terminal, and Nerd Fonts says Propo is not for terminals.
+const PROPORTIONAL_ICONS: &str = "Propo";
 
 /// What one scan found, and whether it looked everywhere before its deadline.
 #[derive(Debug, PartialEq)]
@@ -165,7 +168,7 @@ fn face_family(file: &File, at: u64) -> Option<String> {
     if !monospace(&face) {
         return None;
     }
-    family(&face).filter(|f| !f.is_empty() && !f.starts_with('.'))
+    family(&face).filter(|f| !f.is_empty() && !f.starts_with('.') && !f.ends_with(PROPORTIONAL_ICONS))
 }
 
 /// Every probe glyph present, and all of them the same width.

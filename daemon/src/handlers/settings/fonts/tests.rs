@@ -192,6 +192,16 @@ fn the_typographic_family_is_preferred_and_hidden_families_are_not_listed() {
     assert_eq!(scan(&[dir.path().into()], soon()), ["Fixture Mono"]);
 }
 
+/// A Nerd Font's Propo family has monospace letters and proportional icons: not for a terminal, so not listed.
+#[test]
+fn a_nerd_font_propo_family_is_not_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "Hack.ttf", face(&mono("Fixture Nerd Font"), 0));
+    put(dir.path(), "HackMono.ttf", face(&mono("Fixture Nerd Font Mono"), 0));
+    put(dir.path(), "HackPropo.ttf", face(&mono("Fixture Nerd Font Propo"), 0));
+    assert_eq!(scan(&[dir.path().into()], soon()), ["Fixture Nerd Font", "Fixture Nerd Font Mono"]);
+}
+
 #[test]
 fn a_damaged_file_is_skipped() {
     let dir = tempfile::tempdir().unwrap();
