@@ -1,0 +1,20 @@
+import { defineConfig, devices } from '@playwright/test'
+
+// Each spec file starts its own daemon (e2e/fixture.ts) on throwaway data. `pnpm e2e` builds the client, then the
+// daemon that embeds it, then runs these.
+export default defineConfig({
+  testDir: 'e2e',
+  testMatch: '*.spec.ts',
+  workers: 1,
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  forbidOnly: !!process.env.CI,
+  retries: 0,
+  reporter: process.env.CI ? [['list'], ['github']] : 'list',
+  use: { trace: 'retain-on-failure' },
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    // WebKit runs the CSP check only: the rest is the same code.
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: 'csp.spec.ts' },
+  ],
+})

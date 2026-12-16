@@ -3,14 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The web client the daemon serves (foundations §1): React, built to a static dist/ the daemon embeds.",
+  "description": "The web client the daemon serves (foundations \u00a71): React, built to a static dist/ the daemon embeds.",
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint --deny-warnings src theme test",
+    "lint": "oxlint --deny-warnings src theme test e2e",
     "test": "vite build --logLevel warn && vitest run",
-    "e2e": "playwright test"
+    "e2e": "vite build --logLevel warn && cargo build -q -p agentloft-daemon -p aloft && playwright test"
   },
   "dependencies": {
     "@agentloft/sdk": "workspace:*",

@@ -1,0 +1,205 @@
+// A real daemon for end-to-end tests, on throwaway data: its own data folder and HOME under /tmp, /bin/sh as the
+// shell, and stdin held open so it exits with the test runner. It serves the client build embedded in the binary
+// (never --client-dir). The owner signs in the way a person does: `aloft open --print` prints a one-time link, which
+// only this daemon's socket in the temp data folder can answer.
+
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { Client } from '@agentloft/sdk/client.ts'
+import type { AccessInviteParams, InviteExpiry, ProjectId, ScopeKind, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const BIN = process.env.AGENTLOFT_BIN_DIR ?? join(ROOT, 'target', 'debug')
+/** Every wait here is bounded. */
+const START_MS = 15_000
+const STOP_MS = 5_000
+
+export type InviteOpts = {
+  project: ProjectId
+  name?: string
+  scope?: ScopeKind
+  tabs?: TerminalId[]
+  expires?: InviteExpiry
+}
+
+export type Seeded = { project: ProjectId; other: ProjectId; tabs: TerminalId[] }
+
+export type Daemon = {
+  /** The canonical origin, `http://localhost:<port>`; the same across restarts, so stored credentials still apply. */
+  url: string
+  /** The data folder; HOME is its `home` subfolder. */
+  dataDir: string
+  /** HOME for the daemon's shells: a place for test projects. */
+  home: string
+  /** A fresh one-time owner sign-in link, from `aloft open --print`. */
+  ownerLink(): Promise<string>
+  /** An owner connection over the sdk, signed in with a fresh link. Closed by stop(). */
+  owner(): Promise<Client>
+  /** Adds two projects under HOME and opens `tabs` shell tabs, titled t1, t2, …, in the first. */
+  seed(tabs: number): Promise<Seeded>
+  /** A one-time guest link, made by the owner. */
+  invite(opts: InviteOpts): Promise<string>
+  /** Stops the daemon and starts it again on the same data and port. */
+  restart(): Promise<void>
+  /** Stops the daemon and removes its data. */
+  stop(): Promise<void>
+}
+
+/** Runs one of the workspace's binaries with the daemon's environment; rejects on a non-zero exit or a timeout. */
+function run(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(join(BIN, bin), args, { env, timeout: START_MS }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`${bin} ${args.join(' ')}: ${err.message}\n${stderr}`))
+      else resolve(stdout)
+    })
+  })
+}
+
+function launch(env: NodeJS.ProcessEnv, port: number): Promise<{ child: ChildProcess; port: number }> {
+  const child = spawn(join(BIN, 'agentloft-daemon'), ['--exit-with-stdin', '--port', String(port)], {
+    env,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      reject(new Error(`the daemon did not listen within ${START_MS} ms`))
+    }, START_MS)
+    child.once('error', (e) => {
+      clearTimeout(timer)
+      reject(e)
+    })
+    child.once('exit', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`the daemon exited (${code}) before listening`))
+    })
+    const lines = createInterface({ input: child.stdout! })
+    lines.on('line', (line) => {
+      const m = /^listening 127\.0\.0\.1:(\d+)$/.exec(line)
+      if (!m) return
+      clearTimeout(timer)
+      child.removeAllListeners('exit')
+      resolve({ child, port: Number(m[1]) })
+    })
+  })
+}
+
+function exited(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      resolve()
+    }, STOP_MS)
+    child.once('exit', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+    // Closing stdin is the daemon's signal to exit (--exit-with-stdin).
+    child.stdin?.end()
+  })
+}
+
+/** The secret from a link's fragment. */
+export function secretOf(link: string): string {
+  return new URL(link).hash.slice(1)
+}
+
+export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daemon> {
+  // Under /tmp, not the macOS temp folder: the socket path must stay short.
+  const dataDir = opts.dataDir ?? mkdtempSync('/tmp/al-e2e-')
+  const home = join(dataDir, 'home')
+  mkdirSync(home, { recursive: true })
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    LANG: 'en_US.UTF-8',
+    TERM: 'xterm-256color',
+    AGENTLOFT_DATA_DIR: dataDir,
+    HOME: home,
+    SHELL: '/bin/sh',
+  }
+  let { child, port } = await launch(env, 0)
+  const url = `http://localhost:${port}`
+  const clients: Client[] = []
+  const folder = (name: string) => {
+    mkdirSync(join(home, name), { recursive: true })
+    return join(home, name)
+  }
+
+  const ownerLink = async () => {
+    const out = await run('aloft', ['open', '--print'], env)
+    const link = out.trim().split('\n').find((l) => l.startsWith('http'))
+    if (!link) throw new Error(`aloft open --print printed no link: ${out}`)
+    // The link is on the daemon's origin; the canonical name is what the browser keeps credentials under.
+    const at = new URL(link)
+    return `${url}${at.pathname}${at.hash}`
+  }
+
+  const redeem = async (kind: 'pair' | 'invite', secret: string) => {
+    const res = await fetch(`${url}/auth/redeem`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: url },
+      body: JSON.stringify({ kind, secret }),
+      signal: AbortSignal.timeout(START_MS),
+    })
+    if (!res.ok) throw new Error(`redeem ${kind}: ${res.status}`)
+    return ((await res.json()) as { credential: string }).credential
+  }
+
+  const owner = async () => {
+    const credential = await redeem('pair', secretOf(await ownerLink()))
+    const client = await Client.connect(`ws://localhost:${port}/ws`, credential)
+    clients.push(client)
+    return client
+  }
+
+  return {
+    url,
+    dataDir,
+    home,
+    ownerLink,
+    owner,
+    async seed(n) {
+      const client = await owner()
+      const project = (await client.call('project.add', { folder: folder('harbor') })).id
+      const other = (await client.call('project.add', { folder: folder('tidepool') })).id
+      const tabs: TerminalId[] = []
+      for (let i = 1; i <= n; i++) {
+        const opened = await client.call('terminal.open', {
+          project,
+          launch: { kind: 'shell' },
+          title: `t${i}`,
+          cols: 100,
+          rows: 30,
+        })
+        tabs.push(opened.terminal)
+      }
+      return { project, other, tabs }
+    },
+    async invite(o) {
+      const client = await owner()
+      const params: AccessInviteParams = {
+        project: o.project,
+        name: o.name ?? 'Guest',
+        scope: o.scope ?? 'all',
+        tabs: o.tabs ?? [],
+        expires: o.expires ?? 'hour',
+      }
+      const made = await client.call('access.invite', params)
+      return `${url}/join#${secretOf(made.link)}`
+    },
+    async restart() {
+      for (const c of clients.splice(0)) c.close()
+      await exited(child)
+      ;({ child } = await launch(env, port))
+    },
+    async stop() {
+      for (const c of clients.splice(0)) c.close()
+      await exited(child)
+      if (!opts.dataDir) rmSync(dataDir, { recursive: true, force: true })
+    },
+  }
+}
