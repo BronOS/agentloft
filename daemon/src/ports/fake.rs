@@ -57,6 +57,7 @@ pub fn default_settings() -> Settings {
         ],
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
+        close_on_exit: true,
     }
 }
 
@@ -554,6 +555,7 @@ impl SettingsStore for MemModel {
                     s.new_tab_default = id;
                 }
                 SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
+                SettingChange::CloseOnExit(v) => s.close_on_exit = v,
             }
             // The default names the shell or an entry in the menu; if its entry went, the shell.
             if s.new_tab_default != SHELL && !s.new_tab_menu.iter().any(|e| e.id == s.new_tab_default) {
@@ -1019,6 +1021,16 @@ macro_rules! contract {
                 assert_eq!(ids, ["shell", "claude", "codex"]);
                 assert_eq!(s.new_tab_default, "shell");
                 assert!(s.switch_to_opened);
+                assert!(s.close_on_exit, "a tab closes when its program exits, unless the person turns it off");
+            }
+
+            #[test]
+            fn closing_a_tab_on_exit_can_be_turned_off() {
+                use agentloft_protocol::SettingChange::CloseOnExit;
+                let m = $make;
+                assert!(!m.set(CloseOnExit(false)).unwrap().close_on_exit);
+                assert!(!settings_of(&m).close_on_exit);
+                assert!(m.set(CloseOnExit(true)).unwrap().close_on_exit);
             }
 
             #[test]

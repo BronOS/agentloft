@@ -196,9 +196,14 @@ newTabDefault: string,
 /**
  * Whether a tab the person opens takes the keyboard (tabs that others open never do).
  */
-switchToOpened: boolean, };
+switchToOpened: boolean, 
+/**
+ * Whether a tab closes when its program exits, whatever the exit; off keeps the exited tab with Run again. Tabs
+ * restored as stopped after a daemon restart are not closed.
+ */
+closeOnExit: boolean, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean };
+export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": boolean };
 
 export type ScopeKind = "all" | "only";
 

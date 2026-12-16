@@ -36,6 +36,7 @@ pub fn defaults() -> Settings {
         ],
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
+        close_on_exit: true,
     }
 }
 
@@ -53,6 +54,7 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("newTabMenu", v(&s.new_tab_menu)),
         ("newTabDefault", v(&s.new_tab_default)),
         ("switchToOpened", v(&s.switch_to_opened)),
+        ("closeOnExit", v(&s.close_on_exit)),
     ]
 }
 
@@ -102,6 +104,7 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::NewTabMenu(v) => s.new_tab_menu = v,
         SettingChange::NewTabDefault(v) => s.new_tab_default = v,
         SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
+        SettingChange::CloseOnExit(v) => s.close_on_exit = v,
     }
 }
 
@@ -157,7 +160,8 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::Theme(_)
         | SettingChange::Scheme(_)
         | SettingChange::CursorBlink(_)
-        | SettingChange::SwitchToOpened(_) => Ok(()),
+        | SettingChange::SwitchToOpened(_)
+        | SettingChange::CloseOnExit(_) => Ok(()),
     }
 }
 
@@ -270,6 +274,7 @@ mod tests {
             let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
             d.set(SettingChange::Theme(Theme::Sage)).unwrap();
             d.set(SettingChange::TermSize(16)).unwrap();
+            d.set(SettingChange::CloseOnExit(false)).unwrap();
             d.set(SettingChange::NewTabMenu(vec![entry(
                 "vim",
                 "Vim",
@@ -293,6 +298,23 @@ mod tests {
             Settings { scheme: Scheme::System, ..before },
             "an unreadable value falls back to its default"
         );
+    }
+
+    /// A store saved before a setting existed has no row for it: the setting reads as its default, the rest as saved.
+    #[test]
+    fn a_store_from_before_close_on_exit_closes_tabs_on_exit() {
+        let data = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))));
+        {
+            let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
+            d.set(SettingChange::CloseOnExit(false)).unwrap();
+            d.set(SettingChange::TermSize(16)).unwrap();
+            d.store().write(|tx| tx.execute("DELETE FROM settings WHERE key = 'closeOnExit'", [])).unwrap();
+        }
+        let d = SqlDomains::open(data.path(), clock).unwrap();
+        let s = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
+        assert!(s.close_on_exit);
+        assert_eq!(s.term_size, 16);
     }
 
     #[test]

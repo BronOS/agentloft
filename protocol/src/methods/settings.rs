@@ -57,6 +57,9 @@ pub struct Settings {
     pub new_tab_default: String,
     /// Whether a tab the person opens takes the keyboard (tabs that others open never do).
     pub switch_to_opened: bool,
+    /// Whether a tab closes when its program exits, whatever the exit; off keeps the exited tab with Run again. Tabs
+    /// restored as stopped after a daemon restart are not closed.
+    pub close_on_exit: bool,
 }
 
 /// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
@@ -71,6 +74,7 @@ pub enum SettingChange {
     NewTabMenu(Vec<MenuEntry>),
     NewTabDefault(String),
     SwitchToOpened(bool),
+    CloseOnExit(bool),
 }
 
 pub struct SettingsSet;
