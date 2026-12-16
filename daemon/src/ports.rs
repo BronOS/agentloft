@@ -346,9 +346,10 @@ impl Clock for SystemClock {
 
 /// The tokens `aloft` uses from inside a terminal the daemon started. Memory only.
 pub trait AgentTokens: Send + Sync {
-    /// `AGENTLOFT_TOKEN` for the child's environment.
-    fn mint(&self, terminal: TerminalId) -> String;
-    fn forget(&self, terminal: TerminalId);
+    /// `AGENTLOFT_TOKEN` for the child's environment: run `run` of tab `terminal`.
+    fn mint(&self, terminal: TerminalId, run: u32) -> String;
+    /// Forgets that run's token only: a later run of the tab keeps its own.
+    fn forget(&self, terminal: TerminalId, run: u32);
 }
 
 #[cfg(test)]

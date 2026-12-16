@@ -695,13 +695,13 @@ mod tests {
     }
 
     impl AgentTokens for Tokens {
-        fn mint(&self, terminal: TerminalId) -> String {
-            self.log.lock().unwrap().push(format!("mint {}", terminal.0));
+        fn mint(&self, terminal: TerminalId, run: u32) -> String {
+            self.log.lock().unwrap().push(format!("mint {}/{run}", terminal.0));
             format!("token-{}", terminal.0)
         }
 
-        fn forget(&self, terminal: TerminalId) {
-            self.log.lock().unwrap().push(format!("forget {}", terminal.0));
+        fn forget(&self, terminal: TerminalId, run: u32) {
+            self.log.lock().unwrap().push(format!("forget {}/{run}", terminal.0));
         }
     }
 
@@ -729,7 +729,8 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         c.call(&r, &f.state, "terminal.close", json!({"terminal": 1})).unwrap();
         let log = tokens.log.lock().unwrap().clone();
-        assert_eq!(log, ["mint 1", "forget 1", "mint 1", "forget 1", "forget 1"], "open, exit, Run again, exit, close");
+        let runs = ["mint 1/1", "forget 1/1", "mint 1/2", "forget 1/2", "forget 1/2"];
+        assert_eq!(log, runs, "open, exit, Run again, exit, close");
     }
 
     #[tokio::test]
@@ -1054,7 +1055,7 @@ mod tests {
     }
 
     impl AgentTokens for MidStart {
-        fn mint(&self, terminal: TerminalId) -> String {
+        fn mint(&self, terminal: TerminalId, _: u32) -> String {
             let step = self.step.lock().unwrap().take();
             if let Some(step) = step {
                 step();
@@ -1062,7 +1063,7 @@ mod tests {
             format!("token-{}", terminal.0)
         }
 
-        fn forget(&self, _: TerminalId) {}
+        fn forget(&self, _: TerminalId, _: u32) {}
     }
 
     fn mid_start(script: FakeScript) -> (Fake, Arc<MidStart>) {

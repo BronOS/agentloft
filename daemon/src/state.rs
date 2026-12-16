@@ -340,7 +340,7 @@ impl State {
             Launch::Command { argv } => Some(argv.clone()),
         };
         let mut env = self.spawner.env.clone();
-        let token = self.agent_tokens.mint(id);
+        let token = self.agent_tokens.mint(id, run);
         if !token.is_empty() {
             env.push(("AGENTLOFT_TOKEN".into(), token));
         }
@@ -348,7 +348,7 @@ impl State {
         match Terminal::spawn_coloured(backend.as_ref(), (self.spawner.grid)(cols, rows), spec, colours) {
             Ok(terminal) => Ok(Arc::new(Live::of_run(id, project.clone(), terminal, run))),
             Err(e) => {
-                self.agent_tokens.forget(id);
+                self.agent_tokens.forget(id, run);
                 Err(format!("cannot start: {e}"))
             }
         }
@@ -363,7 +363,7 @@ impl State {
             if self.shutting_down.load(Ordering::SeqCst) {
                 drop(terminals);
                 live.close();
-                self.agent_tokens.forget(live.id);
+                self.agent_tokens.forget(live.id, live.run);
                 self.stragglers.lock().expect("stragglers lock").push(live);
                 return Err(SHUTTING_DOWN.into());
             }
@@ -375,7 +375,7 @@ impl State {
             if ended {
                 drop(terminals);
                 live.close();
-                self.agent_tokens.forget(live.id);
+                self.agent_tokens.forget(live.id, live.run);
                 return Err(CLOSED.into());
             }
             terminals.insert(live.id, live.clone());
@@ -390,6 +390,8 @@ impl State {
         live.watch_exit_then(move || {
             let Some(live) = run.upgrade() else { return };
             let id = live.id;
+            // This run's token, whether or not a newer run holds the tab by now: that one has its own.
+            tokens.forget(id, live.run);
             // The setting and the tab's kind, before the terminals lock: the model's reads take it under their own.
             let wanted = {
                 let snapshot = model.snapshot(status.as_ref(), &mut || 0);
@@ -401,8 +403,7 @@ impl State {
                     _ => false,
                 }
             };
-            // Only while this run is the tab's current one: a closed tab forgot its token already, and a newer run
-            // holds a token of its own. Read under the lock `close_all` sets its flag under: a run killed by the
+            // Only while this run is the tab's current one. Read under the lock `close_all` sets its flag under: a run killed by the
             // daemon's exit keeps its tab, to be restored. The close is claimed there too, so a Run again from now
             // on starts nothing, and a person's close that claimed it first is left to finish.
             let (current, close) = {
@@ -417,7 +418,6 @@ impl State {
             if !current {
                 return;
             }
-            tokens.forget(id);
             if !(close && close_tab(live, &terminals, &records, tokens.as_ref())) {
                 records.changed(id);
             }
@@ -598,7 +598,7 @@ fn close_tab(live: Arc<Live>, terminals: &Terminals, records: &Arc<dyn Records>,
     if !live.close() {
         return false;
     }
-    tokens.forget(live.id);
+    tokens.forget(live.id, live.run);
     let (terminals, records) = (terminals.clone(), records.clone());
     let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
     tokio::spawn(async move {
@@ -647,7 +647,7 @@ impl TerminalsPort for State {
         self.dormant.lock().expect("dormant lock").retain(|_, d| &d.project != project);
         let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
         for live in closing {
-            self.agent_tokens.forget(live.id);
+            self.agent_tokens.forget(live.id, live.run);
             live.close();
             let terminals = self.terminals.clone();
             tokio::spawn(async move { live.finish_close(&terminals, deadline).await });
