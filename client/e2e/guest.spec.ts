@@ -26,7 +26,9 @@ test('typing shows the read-only notice; no + menu; no other project; no setting
 
   // Settings is the owner's: a guest who goes there finds the sign-in page, not settings.
   await guest.goto(`${daemon.url}/settings`)
+  await expect(guest.getByText('Sign in to agentloft')).toBeVisible()
   await expect(guest.getByRole('heading', { name: 'Appearance' })).toHaveCount(0)
+  await expect(guest.getByRole('link', { name: 'Devices and guests' })).toHaveCount(0)
 })
 
 test('an "only these tabs" guest sees just those tabs', async ({ context }) => {

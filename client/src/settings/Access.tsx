@@ -9,6 +9,9 @@ import { toast } from '../ui/toast.tsx'
 import { InviteDialog } from './InviteDialog.tsx'
 import { Group, Head, Row } from './parts.tsx'
 
+/** The device id of this Mac, the holder of the local token file. */
+export const LOCAL_DEVICE = 'local'
+
 export function when(iso: string | null): string {
   if (!iso) return 'never'
   const d = new Date(iso)
@@ -48,8 +51,9 @@ function DeviceRow({ d, me }: { d: DeviceInfo; me: string | null }) {
         </b>
         <small>{self ? 'this browser' : d.online ? 'connected now' : `seen ${when(d.lastSeen)}`}</small>
       </div>
-      {d.trusted ? (
-        // This Mac holds the local token file: the daemon refuses to remove it, so nothing offers to.
+      {d.id === LOCAL_DEVICE ? (
+        // This Mac holds the local token file: the daemon refuses to remove it, so nothing offers to. Another
+        // trusted device can still be removed.
         <small className="hint">Always has access</small>
       ) : (
         <button type="button" className="al-small al-danger" onClick={() => void remove()}>

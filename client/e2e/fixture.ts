@@ -36,7 +36,7 @@ export type Daemon = {
   home: string
   /** A fresh one-time owner sign-in link, from `aloft open --print`. */
   ownerLink(): Promise<string>
-  /** An owner connection over the sdk, signed in with a fresh link. Closed by stop(). */
+  /** The owner's connection over the sdk, signed in once per daemon run with a fresh link. Closed by stop(). */
   owner(): Promise<Client>
   /** Adds two projects under HOME and opens `tabs` shell tabs, titled t1, t2, …, in the first. */
   seed(tabs: number): Promise<Seeded>
@@ -149,11 +149,18 @@ export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daem
     return ((await res.json()) as { credential: string }).credential
   }
 
-  const owner = async () => {
-    const credential = await redeem('pair', secretOf(await ownerLink()))
-    const client = await Client.connect(`ws://localhost:${port}/ws`, credential)
-    clients.push(client)
-    return client
+  // One owner connection per run of the daemon: each new one would pair another device (a row on the Devices page)
+  // and spend a redeem from the daemon's rate limit.
+  let ownerClient: Promise<Client> | null = null
+  const owner = () => {
+    ownerClient ??= (async () => {
+      const credential = await redeem('pair', secretOf(await ownerLink()))
+      const client = await Client.connect(`ws://localhost:${port}/ws`, credential)
+      clients.push(client)
+      return client
+    })()
+    ownerClient.catch(() => (ownerClient = null))
+    return ownerClient
   }
 
   return {
@@ -193,6 +200,7 @@ export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daem
     },
     async restart() {
       for (const c of clients.splice(0)) c.close()
+      ownerClient = null
       await exited(child)
       ;({ child } = await launch(env, port))
     },
