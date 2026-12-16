@@ -63,24 +63,28 @@ describe('redeeming a link', () => {
     expect(order).toEqual(['replace /open'])
   })
 
-  it('a refusal keeps no key and says which', async () => {
-    for (const [error, reason] of [['used', 'used'], ['expired', 'expired'], ['nope', 'unknown']] as const) {
+  it('a refusal keeps no key; unknown, used and expired are one 404 with no body', async () => {
+    for (const [status, reason] of [[404, 'spent'], [429, 'limited'], [403, 'refused'], [400, 'refused']] as const) {
       const { here, history, order } = page(`#${SECRET}`)
       const keys = memoryStorage()
-      const r = await redeemLink('pair', { here, history, keys, fetchFn: reply(410, { error }, order) })
+      const fetchFn = vi.fn(async () => {
+        order.push('fetch')
+        return new Response(null, { status })
+      }) as unknown as typeof fetch
+      const r = await redeemLink('pair', { here, history, keys, fetchFn })
       expect(r).toEqual({ ok: false, reason })
       expect(keys.length).toBe(0)
+      expect(order).toEqual(['replace /open', 'fetch'])
     }
   })
 
-  it('used and expired read differently', () => {
-    render(<LinkFailed kind="pair" reason="used" />)
-    expect(screen.getByText('This sign-in link was already used')).toBeTruthy()
+  it('a spent link says so, for a sign-in link and an invite', () => {
+    render(<LinkFailed kind="pair" reason="spent" />)
+    expect(screen.getByText('This sign-in link has expired or was already used')).toBeTruthy()
+    expect(screen.getByText('$ aloft open')).toBeTruthy()
     cleanup()
-    render(<LinkFailed kind="pair" reason="expired" />)
-    expect(screen.getByText('This sign-in link has expired')).toBeTruthy()
-    cleanup()
-    render(<LinkFailed kind="invite" reason="used" />)
-    expect(screen.getByText('This invite was already used')).toBeTruthy()
+    render(<LinkFailed kind="invite" reason="spent" />)
+    expect(screen.getByText('This invite has expired or was already used')).toBeTruthy()
+    expect(screen.queryByText('$ aloft open')).toBeNull()
   })
 })

@@ -95,6 +95,23 @@ describe('connect and sync', () => {
     s.stop()
   })
 
+  it('a close before welcome is a failed connect at once, retried after the first backoff step', async () => {
+    StubSocket.hello = () => {
+      const sock = StubSocket.opened.at(-1)!
+      queueMicrotask(() => sock.serverClose(1011, 'restarting'))
+      return null
+    }
+    const s = start()
+    const t0 = Date.now()
+    await until(() => s.view.status.kind === 'reconnecting')
+    expect(Date.now() - t0).toBeLessThan(1000)
+    StubSocket.hello = null
+    await until(() => StubSocket.opened.length === 2)
+    StubSocket.opened[1]!.serve((r) => ({ type: 'response', id: r.id, result: r.method === 'state.sync' ? snapshot() : {} }))
+    await until(() => s.view.status.kind === 'live')
+    s.stop()
+  })
+
   it('backoff doubles from 0.5 s to a 5 s cap', () => {
     expect([1, 2, 3, 4, 5, 9].map(backoffMs)).toEqual([500, 1000, 2000, 4000, 5000, 5000])
   })

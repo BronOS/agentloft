@@ -8,7 +8,7 @@
 //   the daemon's own client; a flag in `sessionStorage` stops a second reload, which shows a notice instead.
 // - anything else: reconnect, after 0.5 s doubling to 5 s.
 
-import { Client, ProtocolError } from '@agentloft/sdk/client.ts'
+import { Client, ClosedBeforeWelcome, ProtocolError } from '@agentloft/sdk/client.ts'
 import {
   CLOSE_ACCESS_REMOVED,
   type ClientAppearanceParams,
@@ -147,7 +147,8 @@ export class Session {
       try {
         client = await connect(url, token)
       } catch (e) {
-        if (e instanceof ProtocolError && e.code === 'unauthenticated') {
+        const dead = e instanceof ClosedBeforeWelcome && e.closeCode === CLOSE_ACCESS_REMOVED
+        if (dead || (e instanceof ProtocolError && e.code === 'unauthenticated')) {
           forgetCredential(role, keys)
           return this.#end()
         }

@@ -56,27 +56,29 @@ export function Redeeming() {
   )
 }
 
-const FAILED: Record<RedeemKind, Record<Exclude<Redeemed, { ok: true }>['reason'], [string, string]>> = {
+type Refused = Exclude<Redeemed, { ok: true }>['reason']
+
+const FAILED: Record<RedeemKind, Record<Refused, [string, string]>> = {
   pair: {
-    used: [
-      'This sign-in link was already used',
-      'Each link signs in one browser, once, so a copied link is no use to anyone else. Run aloft open again for a new one.',
+    spent: [
+      'This sign-in link has expired or was already used',
+      'Each link signs in one browser, once, within 2 minutes, so a copied link is no use to anyone else. Run aloft open again for a new one.',
     ],
-    expired: ['This sign-in link has expired', 'A sign-in link works for 2 minutes. Run aloft open again for a new one.'],
     missing: ['This sign-in link is incomplete', 'Open the whole link that aloft open printed, or run it again.'],
-    unknown: ['This sign-in link does not work', 'Run aloft open again for a new one.'],
+    limited: ['Too many tries', 'Wait a minute, then run aloft open again.'],
+    refused: ['This sign-in link does not work', 'Run aloft open again for a new one.'],
     unreachable: ['agentloft is not answering', 'Check that it is running on this Mac, then run aloft open again.'],
   },
   invite: {
-    used: ['This invite was already used', 'An invite lets one browser in, once. Ask the person who shared it for a new link.'],
-    expired: ['This invite has expired', 'Ask the person who shared it for a new link.'],
+    spent: ['This invite has expired or was already used', 'An invite lets one browser in, once. Ask the person who shared it for a new link.'],
     missing: ['This invite link is incomplete', 'Open the whole link you were sent.'],
-    unknown: ['This invite does not work', 'It may have been revoked. Ask the person who shared it for a new link.'],
+    limited: ['Too many tries', 'Wait a minute, then open the link again.'],
+    refused: ['This invite does not work', 'Ask the person who shared it for a new link.'],
     unreachable: ['agentloft is not answering', 'The computer that shared this link may be off. Try again later.'],
   },
 }
 
-export function LinkFailed({ kind, reason }: { kind: RedeemKind; reason: Exclude<Redeemed, { ok: true }>['reason'] }) {
+export function LinkFailed({ kind, reason }: { kind: RedeemKind; reason: Refused }) {
   const [title, text] = FAILED[kind][reason]
   return (
     <Page>
