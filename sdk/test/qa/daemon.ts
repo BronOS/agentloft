@@ -3,7 +3,7 @@
 // typed client hides on purpose (the order of text and binary frames, event sequence numbers).
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -51,7 +51,7 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
   // Under /tmp: the system temp folder can make the daemon's socket path too long for a Unix socket.
   const data = mkdtempSync('/tmp/agentloft-qa-data-')
   const env = {
-    ...(options.env ?? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: dir, LANG: 'en_US.UTF-8' }),
+    ...(options.env ?? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: dir, LANG: 'en_US.UTF-8', SHELL: '/bin/sh' }),
     AGENTLOFT_DATA_DIR: data,
   }
   const proc = spawn(
@@ -61,7 +61,18 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
   )
   const stderr: string[] = []
   createInterface({ input: proc.stderr! }).on('line', (l) => stderr.push(l))
-  const exited = new Promise<number | null>((r) => proc.once('exit', (code) => r(code)))
+  // Its folders go once it has exited (it closes its terminals first), however it ended.
+  const exited = new Promise<number | null>((r) =>
+    proc.once('exit', (code) => {
+      // A program its terminals started may still be writing there: a folder left behind is no failure.
+      for (const folder of [data, dir]) {
+        try {
+          rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
+        } catch {}
+      }
+      r(code)
+    }),
+  )
   const line = await new Promise<string>((resolve, reject) => {
     createInterface({ input: proc.stdout! }).once('line', resolve)
     proc.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening: ${stderr.join('\n')}`)))
