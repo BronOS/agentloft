@@ -1,0 +1,205 @@
+//! The real daemon binary on a data folder of its own, and the clients the access tests need: a WebSocket that keeps
+//! every frame it saw, a raw HTTP POST (so the Origin is exactly what the test writes), and the local socket.
+
+#![allow(dead_code)]
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::Message;
+
+pub const WAIT: Duration = Duration::from_secs(10);
+
+/// A folder under /tmp (short enough for the socket path), removed on drop.
+pub struct Folder(pub PathBuf);
+
+impl Folder {
+    pub fn new(tag: &str) -> Folder {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = PathBuf::from(format!("/tmp/agentloft-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Folder(dir.canonicalize().unwrap())
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The daemon, stopped (stdin closed, then killed) when dropped. Its stderr is kept.
+pub struct Daemon {
+    child: Child,
+    pub port: u16,
+    pub data: PathBuf,
+    pub token: String,
+    pub stderr: Arc<Mutex<String>>,
+}
+
+impl Daemon {
+    pub fn start(dir: &Path) -> Daemon {
+        let data = dir.join("data");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
+            .args(["--exit-with-stdin", "--port", "0"])
+            .env("AGENTLOFT_DATA_DIR", &data)
+            .env("HOME", dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = Arc::new(Mutex::new(String::new()));
+        let pipe = child.stderr.take().unwrap();
+        let keep = stderr.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                let mut s = keep.lock().unwrap();
+                s.push_str(&line);
+                s.push('\n');
+            }
+        });
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = BufReader::new(stdout).read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        let line = rx.recv_timeout(WAIT).expect("the daemon says where it listens");
+        let port = line.trim().rsplit_once(':').expect("listening <addr>").1.parse().unwrap();
+        let token = std::fs::read_to_string(data.join("local-token")).expect("the token file");
+        Daemon { child, port, data, token, stderr }
+    }
+
+    pub fn origin(&self) -> String {
+        format!("http://localhost:{}", self.port)
+    }
+
+    /// Closes stdin and waits (bounded) for the daemon to exit.
+    pub fn stop(&mut self) {
+        drop(self.child.stdin.take());
+        let deadline = std::time::Instant::now() + WAIT;
+        while self.child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub type Tcp = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+pub type Unix = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
+
+/// A WebSocket that records every text frame it receives, and its close code.
+pub struct Ws<S> {
+    pub ws: tokio_tungstenite::WebSocketStream<S>,
+    pub seen: Vec<String>,
+    pub closed: Option<u16>,
+    next_id: u32,
+}
+
+impl<S> Ws<S>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    fn new(ws: tokio_tungstenite::WebSocketStream<S>) -> Ws<S> {
+        Ws { ws, seen: Vec::new(), closed: None, next_id: 1 }
+    }
+
+    /// The next text frame, or `None` once the socket closed (its code in `closed`).
+    pub async fn next_text(&mut self) -> Option<Value> {
+        loop {
+            let msg = tokio::time::timeout(WAIT, self.ws.next()).await.expect("a frame within 10 s");
+            match msg {
+                Some(Ok(Message::Text(t))) => {
+                    self.seen.push(t.as_str().to_string());
+                    return Some(serde_json::from_str(t.as_str()).unwrap());
+                }
+                Some(Ok(Message::Close(frame))) => {
+                    self.closed = Some(frame.map_or(1005, |f| u16::from(f.code)));
+                    return None;
+                }
+                Some(Ok(_)) => continue,
+                Some(Err(_)) | None => return None,
+            }
+        }
+    }
+
+    pub async fn hello(&mut self, token: &str) -> Value {
+        let hello = json!({"type": "hello", "token": token, "protocol": agentloft_protocol::PROTOCOL_VERSION});
+        self.ws.send(Message::text(hello.to_string())).await.unwrap();
+        self.next_text().await.expect("an answer to hello")
+    }
+
+    /// A request; returns the whole answer (`result` or `error`), keeping the frames before it.
+    pub async fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        let req = json!({"type": "request", "id": id, "method": method, "params": params});
+        self.ws.send(Message::text(req.to_string())).await.unwrap();
+        loop {
+            let v = self.next_text().await.unwrap_or_else(|| panic!("closed before answering {method}"));
+            if v["id"] == id {
+                return v;
+            }
+        }
+    }
+
+    /// Reads what arrives for `wait`, without failing when nothing does.
+    pub async fn drain(&mut self, wait: Duration) {
+        let _ = tokio::time::timeout(wait, async { while self.next_text().await.is_some() {} }).await;
+    }
+}
+
+pub async fn tcp(d: &Daemon) -> Ws<tokio::net::TcpStream> {
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", d.port)).await.unwrap();
+    let url = format!("ws://localhost:{}/ws", d.port);
+    Ws::new(tokio_tungstenite::client_async(url, stream).await.unwrap().0)
+}
+
+pub async fn unix(d: &Daemon) -> Ws<tokio::net::UnixStream> {
+    let stream = tokio::net::UnixStream::connect(d.data.join("run/aloft.sock")).await.unwrap();
+    Ws::new(tokio_tungstenite::client_async("ws://localhost/ws", stream).await.unwrap().0)
+}
+
+/// `POST /auth/redeem` from our own origin: the status and the body.
+pub async fn redeem(d: &Daemon, kind: &str, secret: &str) -> (u16, Vec<u8>) {
+    let body = json!({"kind": kind, "secret": secret}).to_string();
+    let head = format!(
+        "POST /auth/redeem HTTP/1.1\r\nHost: localhost:{p}\r\nOrigin: http://localhost:{p}\r\nContent-Type: \
+         application/json\r\nUser-Agent: Mozilla/5.0 Firefox/140.0\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len(),
+        p = d.port
+    );
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", d.port)).await.unwrap();
+    s.write_all(head.as_bytes()).await.unwrap();
+    s.write_all(body.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(WAIT, s.read_to_end(&mut out)).await;
+    let split = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let status = String::from_utf8_lossy(&out[..split]).split(' ').nth(1).unwrap().parse().unwrap();
+    (status, out[split..].to_vec())
+}
+
+/// The credential from a 200 redeem.
+pub fn credential(answer: &(u16, Vec<u8>)) -> String {
+    assert_eq!(answer.0, 200, "redeem: {}", String::from_utf8_lossy(&answer.1));
+    serde_json::from_slice::<Value>(&answer.1).unwrap()["credential"].as_str().unwrap().to_string()
+}
+
+/// The secret in a link's fragment.
+pub fn secret(link: &str) -> String {
+    link.rsplit_once('#').expect("a link with a fragment").1.to_string()
+}
