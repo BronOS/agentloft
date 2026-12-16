@@ -16,7 +16,8 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(tag: &str) -> TempDir {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("agentloft-{tag}-{}-{nanos}", std::process::id()));
+        // Under /tmp, not the system temp folder: the daemon's socket path in it must stay under 104 bytes.
+        let dir = PathBuf::from("/tmp").join(format!("agentloft-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir.canonicalize().unwrap())
     }
@@ -49,7 +50,8 @@ fn start(dir: &Path, extra: &[&str], stderr: Stdio) -> (Child, String) {
     std::fs::write(&principals, json!({"tokens": {"owner": {"kind": "owner"}}, "projects": projects}).to_string())
         .unwrap();
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
-        .args(["--principals", principals.to_str().unwrap(), "--exit-with-stdin"])
+        .args(["--principals", principals.to_str().unwrap(), "--exit-with-stdin", "--port", "0"])
+        .env("AGENTLOFT_DATA_DIR", dir.join("data"))
         .args(extra)
         .env("HOME", dir)
         .stdin(Stdio::piped())
@@ -70,7 +72,7 @@ fn start(dir: &Path, extra: &[&str], stderr: Stdio) -> (Child, String) {
 }
 
 async fn hello(addr: &str) -> Ws {
-    let connect = tokio_tungstenite::connect_async(format!("ws://{addr}"));
+    let connect = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"));
     let (mut ws, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects").unwrap();
     ws.send(Message::text(
         json!({"type": "hello", "token": "owner", "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
@@ -221,7 +223,7 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
     socket.set_recv_buffer_size(16 * 1024).unwrap();
     let connect = async {
         let stream = socket.connect(addr.parse().unwrap()).await.unwrap();
-        tokio_tungstenite::client_async(format!("ws://{addr}"), stream).await.unwrap()
+        tokio_tungstenite::client_async(format!("ws://{addr}/ws"), stream).await.unwrap()
     };
     let (mut slow, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects");
     slow.send(Message::text(

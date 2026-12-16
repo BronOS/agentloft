@@ -44,6 +44,9 @@ impl Daemon {
             .arg(&file)
             // The daemon exits when its stdin closes: if the bench dies, the daemon goes with it.
             .arg("--exit-with-stdin")
+            .args(["--port", "0"])
+            // Its own data folder (token file, access log, socket): never the person's.
+            .env("AGENTLOFT_DATA_DIR", dir.join("data"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

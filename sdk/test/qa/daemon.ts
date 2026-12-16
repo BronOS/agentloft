@@ -21,6 +21,8 @@ export function buildDaemon(): void {
 export interface Daemon {
   url: string
   dir: string
+  /** The data folder: the token file, `access.log` and the socket. */
+  data: string
   proc: ChildProcess
   stderr: string[]
   exited: Promise<number | null>
@@ -50,10 +52,15 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
       projects: { p1: { name: 'One', dir }, p2: { name: 'Two', dir }, ...(options.projects ?? {}) },
     }),
   )
-  const env = options.env ?? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: dir, LANG: 'en_US.UTF-8' }
+  // Under /tmp: the system temp folder can make the daemon's socket path too long for a Unix socket.
+  const data = mkdtempSync('/tmp/agentloft-qa-data-')
+  const env = {
+    ...(options.env ?? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: dir, LANG: 'en_US.UTF-8' }),
+    AGENTLOFT_DATA_DIR: data,
+  }
   const proc = spawn(
     process.env['QA_DAEMON_BIN'] ?? join(root, 'target', 'debug', 'agentloft-daemon'),
-    ['--principals', principals, '--exit-with-stdin', ...(options.args ?? [])],
+    ['--principals', principals, '--exit-with-stdin', '--port', '0', ...(options.args ?? [])],
     { stdio: ['pipe', 'pipe', 'pipe'], env },
   )
   const stderr: string[] = []
@@ -64,8 +71,9 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
     proc.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening: ${stderr.join('\n')}`)))
   })
   return {
-    url: `ws://${line.slice('listening '.length)}`,
+    url: `ws://${line.slice('listening '.length)}/ws`,
     dir,
+    data,
     proc,
     stderr,
     exited,

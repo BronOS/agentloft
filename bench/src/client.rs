@@ -55,7 +55,7 @@ impl Client {
         // Nagle off: a key is one small frame, and waiting to batch it would be measured as latency.
         let (ws, _) = tokio::time::timeout(
             ANSWER_DEADLINE,
-            tokio_tungstenite::connect_async_with_config(format!("ws://{addr}"), None, true),
+            tokio_tungstenite::connect_async_with_config(format!("ws://{addr}/ws"), None, true),
         )
         .await
         .map_err(|_| "connecting timed out".to_string())?

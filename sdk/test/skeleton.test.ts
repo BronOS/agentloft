@@ -4,7 +4,7 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -15,10 +15,13 @@ import { PROTOCOL_VERSION } from '../src/protocol.gen.ts'
 const root = join(import.meta.dirname, '..', '..')
 let daemon: ChildProcess
 let url = ''
+let data = ''
 
 before(async () => {
   execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon'], { cwd: root, stdio: 'inherit' })
   const dir = mkdtempSync(join(tmpdir(), 'agentloft-skeleton-'))
+  // Under /tmp: the system temp folder can make the daemon's socket path too long for a Unix socket.
+  data = mkdtempSync('/tmp/agentloft-data-')
   const principals = join(dir, 'principals.json')
   writeFileSync(
     principals,
@@ -32,8 +35,10 @@ before(async () => {
   )
   // --exit-with-stdin: the daemon exits when this runner's end of the pipe closes, even if the runner is
   // killed before `after` runs, so no daemon outlives the test.
-  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--principals', principals, '--exit-with-stdin'], {
+  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--principals', principals, '--exit-with-stdin', '--port', '0'], {
     stdio: ['pipe', 'pipe', 'inherit'],
+    // Its own data folder (token file, access log, socket), short enough for the socket path: never the person's.
+    env: { ...process.env, AGENTLOFT_DATA_DIR: data },
   })
   const line = await new Promise<string>((resolve, reject) => {
     const lines = createInterface({ input: daemon.stdout! })
@@ -41,12 +46,13 @@ before(async () => {
     daemon.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening`)))
   })
   assert.match(line, /^listening 127\.0\.0\.1:\d+$/)
-  url = `ws://${line.slice('listening '.length)}`
+  url = `ws://${line.slice('listening '.length)}/ws`
 })
 
 after(() => {
   daemon?.stdin?.end()
   daemon?.kill()
+  if (data) rmSync(data, { recursive: true, force: true })
 })
 
 describe('the protocol skeleton', () => {

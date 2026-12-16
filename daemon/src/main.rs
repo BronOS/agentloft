@@ -11,11 +11,16 @@ async fn main() {
         eprintln!("agentloft-daemon: {e}");
         std::process::exit(2);
     });
+    // The one place the data folder is resolved: `AGENTLOFT_DATA_DIR`, else the platform's folder.
+    let data = agentloft_protocol::paths::data_dir().unwrap_or_else(|e| {
+        eprintln!("agentloft-daemon: {e}");
+        std::process::exit(2);
+    });
     let spawner = agentloft_daemon::spawner(
         std::sync::Arc::new(agentloft_daemon::terminal::pty::PortablePtyBackend::new()),
         std::sync::Arc::new(agentloft_daemon::terminal::default_grid),
     );
-    if let Err(fatal) = agentloft_daemon::run(config, spawner).await {
+    if let Err(fatal) = agentloft_daemon::run(config, data, spawner).await {
         eprintln!("agentloft-daemon: {}", fatal.message);
         std::process::exit(fatal.code);
     }

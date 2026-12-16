@@ -4,6 +4,8 @@
 
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { Client, ProtocolError } from '../../src/client.ts'
 import { nextChunk } from '../../src/frames.ts'
@@ -123,12 +125,19 @@ describe('grants (every principal, every method, own, foreign and unknown termin
     owner.close()
   })
 
-  it('logs every refusal to stderr (the skeleton access log)', async () => {
-    const before = d.stderr.filter((l) => l.startsWith('access: refused')).length
+  it('logs every refusal to the access log', async () => {
+    const refusals = () => {
+      const log = join(d.data, 'access.log')
+      if (!existsSync(log)) return 0
+      return readFileSync(log, 'utf8')
+        .split('\n')
+        .filter((l) => l && JSON.parse(l).event === 'refused').length
+    }
+    const before = refusals()
     const c = await connect(d.url, 'reader')
     await outcome(c.call('terminal.input', { terminal: 77_777, data: 'x' }))
     c.close()
-    await until('access line', () => d.stderr.filter((l) => l.startsWith('access: refused')).length > before)
+    await until('access line', () => refusals() > before)
   })
 })
 
