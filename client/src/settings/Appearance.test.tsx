@@ -15,6 +15,7 @@ const settings: Settings = {
   newTabMenu: [{ id: 'e1', label: 'Shell', launch: { kind: 'shell' }, scope: 'all' }],
   newTabDefault: 'e1',
   switchToOpened: true,
+  closeOnExit: 'success',
 }
 
 const menu = () => screen.getByRole('combobox', { name: 'When a program exits' }) as HTMLSelectElement
@@ -34,7 +35,7 @@ describe('When a program exits', () => {
   })
 
   it('shows the saved choice', () => {
-    renderInApp(<Appearance />, { settings: { ...settings, closeOnExit: 'always' } as Settings })
+    renderInApp(<Appearance />, { settings: { ...settings, closeOnExit: 'always' } })
     expect(menu().value).toBe('always')
   })
 })

@@ -1,6 +1,6 @@
 // Appearance, Keyboard and Projects.
 
-import type { ProjectColor, ProjectInfo, SettingChange } from '@agentloft/sdk/protocol.gen.ts'
+import type { CloseOnExit, ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
@@ -65,20 +65,12 @@ export function FontRow({ id, saved, fonts, save }: { id: string; saved: string;
   )
 }
 
-type OnExit = 'always' | 'success' | 'never'
-
-const ON_EXIT_HELP: Record<OnExit, string> = {
+const ON_EXIT_HELP: Record<CloseOnExit, string> = {
   always: 'A tab closes when its program ends, however it ended.',
   success: 'A shell closes on Ctrl+D or exit; a command that failed stays to show its error.',
   never: "The tab stays, with the program's last output and Run again.",
 }
 
-// TODO(closeOnExit): read and set it typed once the protocol has the setting; until then it is read loosely, and
-// anything else counts as the default.
-function closeOnExit(s: object): OnExit {
-  const v = (s as { closeOnExit?: unknown }).closeOnExit
-  return v === 'always' || v === 'never' ? v : 'success'
-}
 
 export function Appearance() {
   const { model, session } = useApp()
@@ -148,11 +140,11 @@ export function Appearance() {
         <Row id={`${id}-tc`} label="Cursor blinks">
           <Switch id={`${id}-tc`} checked={s.cursorBlink} onChange={(e) => set({ key: 'cursorBlink', value: e.target.checked })} />
         </Row>
-        <Row id={`${id}-ce`} label="When a program exits" help={ON_EXIT_HELP[closeOnExit(s)]}>
+        <Row id={`${id}-ce`} label="When a program exits" help={ON_EXIT_HELP[s.closeOnExit]}>
           <select
             id={`${id}-ce`}
-            value={closeOnExit(s)}
-            onChange={(e) => set({ key: 'closeOnExit', value: e.target.value } as unknown as SettingChange)}
+            value={s.closeOnExit}
+            onChange={(e) => set({ key: 'closeOnExit', value: e.target.value as CloseOnExit })}
           >
             <option value="always">Close the tab</option>
             <option value="success">Close it if it succeeded</option>
