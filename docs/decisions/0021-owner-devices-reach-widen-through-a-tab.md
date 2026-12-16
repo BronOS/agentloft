@@ -19,8 +19,9 @@ Kept lines past half the rotation limit move to `access.log.1`, and the rotation
 earlier line about the device's own pairing can be pushed out. From a tab it can also simply edit or delete
 `access.log`. The log is a record for the person, not a tamper-proof one.
 
-In Step 3.1 this exposes nothing new. Every device is a browser on this Mac, paired by someone who already runs as
-the user there, and could run the same commands at a prompt.
+In Step 3.1 this exposes nothing new. Every device is a browser on this Mac, and any owner device can already run
+commands as the person's user, so widening from a tab adds nothing it lacks. (A pairing link redeems in any browser on
+loopback, whatever its OS user, so a paired device may be another account's browser on this Mac.)
 
 ## Decision
 Record that "trusted device only" is not a boundary while owner devices can run commands as the user. 3.1 keeps the
