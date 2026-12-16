@@ -30,6 +30,10 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 const READ_QUEUE: usize = 256;
 /// The narrowest a terminal gets: a wide character takes two columns, and a grid of one cannot place it.
 pub const MIN_COLS: u16 = 2;
+/// The widest and the tallest a terminal gets; a larger size asked for is cut to these. They bound a snapshot's
+/// screen, which a viewer always gets whole.
+pub const MAX_COLS: u16 = 500;
+pub const MAX_ROWS: u16 = 200;
 /// The most output one chunk gathers.
 const CHUNK_BYTES: usize = 64 * 1024;
 /// How long a chunk gathers reads after its first, while output is streaming (the last chunk took several reads and

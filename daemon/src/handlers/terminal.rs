@@ -10,9 +10,10 @@ use agentloft_protocol::{
 
 use crate::router::{HandlerError, Router};
 use crate::state::State;
+use crate::terminal::{MAX_COLS, MAX_ROWS};
 use crate::viewers::Live;
 
-/// The largest terminal side accepted, in cells.
+/// The largest terminal side accepted, in cells; past [`MAX_COLS`] or [`MAX_ROWS`] it is cut to them.
 pub const MAX_SIDE: u16 = 1000;
 /// The most input one `terminal.input` carries, in bytes.
 pub const MAX_INPUT: usize = 64 * 1024;
@@ -22,7 +23,7 @@ pub const CLOSE_WAIT: Duration = Duration::from_secs(2);
 fn size(cols: u16, rows: u16) -> Result<(u16, u16), HandlerError> {
     let ok = |n: u16| (1..=MAX_SIDE).contains(&n);
     if ok(cols) && ok(rows) {
-        Ok((cols, rows))
+        Ok((cols.min(MAX_COLS), rows.min(MAX_ROWS)))
     } else {
         Err(HandlerError::bad_params(format!("cols and rows are 1 to {MAX_SIDE}, not {cols}x{rows}")))
     }
@@ -168,6 +169,25 @@ mod tests {
         assert!(c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": fits})).is_ok());
         let empty = json!({"project": "p1", "launch": {"kind": "command", "argv": []}, "cols": 80, "rows": 24});
         assert_eq!(c.call(&r, &state, "terminal.open", empty).unwrap_err().code, ErrorCode::BadParams);
+    }
+
+    #[tokio::test]
+    async fn sides_over_the_cap_are_clamped() {
+        let (state, log, r) = setup(echo());
+        let c = Conn::new(&state, Principal::Owner, 1);
+        let open = json!({"project": "p1", "argv": null, "cols": 1000, "rows": 201});
+        c.call(&r, &state, "terminal.open", open).unwrap();
+        let spawned = log.spawns().last().cloned().unwrap();
+        assert_eq!((spawned.cols, spawned.rows), (500, 200), "opened at the cap");
+        // Terminal 1 is 100x30: a viewport over the cap, taken by a keystroke, sizes it to the cap.
+        c.call(&r, &state, "terminal.attach", attach(501, 1000)).unwrap();
+        c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap();
+        assert_eq!(state.terminal(agentloft_protocol::TerminalId(1)).unwrap().terminal.size(), (500, 200));
+        c.call(&r, &state, "terminal.viewport", attach(1000, 199)).unwrap();
+        assert_eq!(
+            c.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap(),
+            json!({"cols": 500, "rows": 199})
+        );
     }
 
     #[tokio::test]
