@@ -2,7 +2,7 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveClient, Session } from '../session/session.ts'
-import { focusTerminal, openedHere, TerminalView, viewportHint } from './TerminalView.tsx'
+import { focusTerminal, inputPieces, INPUT_MAX, openedHere, TerminalView, viewportHint } from './TerminalView.tsx'
 import { fakeClient } from './visible.test.ts'
 
 // xterm.js needs a real canvas and layout; the view's logic is tested around a stand-in.
@@ -61,13 +61,25 @@ const tab = (over: Partial<TabInfo> = {}): TabInfo => ({
 
 const look = { theme: 'hearth', scheme: 'light' } as const
 
-function view(t: TabInfo, owner = true, connection = 7) {
+function view(t: TabInfo, owner = true, connection = 7, before?: (f: ReturnType<typeof fakeClient>) => void) {
   const f = fakeClient(connection)
+  before?.(f)
   const session = fakeSession(f.client)
   const props = { session, owner, look, settings: null, folder: '/code/harbor' }
   const r = render(<TerminalView {...props} tab={t} />)
   return { f, rerender: (n: TabInfo) => r.rerender(<TerminalView {...props} tab={n} />) }
 }
+
+/** A promise the test settles. */
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+const answerOf = (m: string) => Promise.resolve(m === 'terminal.attach' ? { cols: 80, rows: 24, chunk: 0, owner: null } : {})
 
 function attachSize(f: ReturnType<typeof view>['f']) {
   const a = f.calls.find((c) => c.method === 'terminal.attach')!.params as { cols: number; rows: number }
@@ -211,6 +223,67 @@ describe('TerminalView', () => {
     expect(inputs()).toEqual([{ terminal: 4, data: 'ls' }])
     keys.send('\r')
     expect(inputs()).toEqual([{ terminal: 4, data: 'ls' }, { terminal: 4, data: '\r' }])
+  })
+
+  it('keys typed right after Run again wait for the new run, not the old one the daemon let go', async () => {
+    const { f, rerender } = view(tab({ terminal: 3, run: 1 }))
+    await act(async () => {})
+    const inputs = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => c.params)
+    vi.useFakeTimers()
+    try {
+      rerender(tab({ terminal: 3, run: 2 }))
+      keys.send('make\r')
+      await act(async () => {})
+      expect(inputs()).toEqual([])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(f.attaches()).toEqual([3, 3])
+    expect(inputs()).toEqual([{ terminal: 3, data: 'make\r' }])
+  })
+
+  it("keys held for the new tab survive the previous tab's late attach answer", async () => {
+    const late = deferred()
+    const { f, rerender } = view(tab({ terminal: 3 }), true, 7, (fc) =>
+      fc.answerWith((m, p) => ((p as { terminal?: number }).terminal === 3 && m === 'terminal.attach' ? late.promise.then(() => answerOf(m)) : answerOf(m))),
+    )
+    const inputs = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => c.params)
+    vi.useFakeTimers()
+    try {
+      rerender(tab({ terminal: 4, title: 'zsh' }))
+      keys.send('ab')
+      // Tab 3's attach answers now, while the switch to 4 still waits.
+      late.resolve()
+      await act(async () => {})
+      expect(inputs()).toEqual([])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(inputs()).toEqual([{ terminal: 4, data: 'ab' }])
+  })
+
+  it('a paste over the daemon limit goes in pieces of at most 64 KiB of UTF-8, in order', async () => {
+    const { f } = view(tab({ terminal: 3 }))
+    await act(async () => {})
+    const paste = 'a'.repeat(70_000) + 'ж'.repeat(40_000) + '🙂'.repeat(20_000)
+    keys.send(paste)
+    const sent = f.calls.filter((c) => c.method === 'terminal.input').map((c) => (c.params as { data: string }).data)
+    expect(sent.length).toBeGreaterThan(1)
+    expect(sent.join('')).toBe(paste)
+    for (const piece of sent) expect(new TextEncoder().encode(piece).length).toBeLessThanOrEqual(INPUT_MAX)
+  })
+
+  it('inputPieces never splits a character', () => {
+    expect(inputPieces('ab', 1)).toEqual(['a', 'b'])
+    expect(inputPieces('aжb', 2)).toEqual(['a', 'ж', 'b'])
+    expect(inputPieces('🙂🙂', 5)).toEqual(['🙂', '🙂'])
+    expect(inputPieces('short')).toEqual(['short'])
   })
 
   it('a terminal asked to take the focus gets it once it is shown', async () => {

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { terminalTheme, palette, type Look } from '../look.ts'
 import type { Session } from '../session/session.ts'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
-import { VisibleTerminal } from './visible.ts'
+import { VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
 
 /** The last viewport measured from a laid-out pane, for a new terminal's first size (`terminal.open` needs one before
@@ -15,8 +15,8 @@ export const viewportHint = { cols: 100, rows: 30 }
 // Keys go to the terminal a person picks or opens (a click in the tab list, the finder, New tab, Run again), so
 // typing goes straight there. The request waits until that terminal is the one shown.
 let wantsFocus: number | null = null
-/** Keys held for a terminal while it is being attached, at most. */
-const HELD_MAX = 65_536
+/** Keys held for a terminal while it is being attached, at most (UTF-16 units): a paste fits; they go in pieces. */
+const HELD_MAX = 1_048_576
 const focusListeners = new Set<() => void>()
 
 /** Puts keyboard focus in `terminal` as soon as it is shown (at once if it already is). */
@@ -27,6 +27,32 @@ export function focusTerminal(terminal: number): void {
 
 /** Terminals this page opened and has not shown yet: opening a tab is the gesture that sizes it, so its first attach
  * here takes the size (as `terminal.fit`), once the pane has a real size to give. */
+const sameRun = (a: Target | null, b: Target | null) => a !== null && b !== null && a.terminal === b.terminal && a.run === b.run
+
+/** The daemon's limit on one `terminal.input`, in UTF-8 bytes. */
+export const INPUT_MAX = 65_536
+
+/** Splits input into pieces of at most `max` UTF-8 bytes, never inside a character. */
+export function inputPieces(data: string, max = INPUT_MAX): string[] {
+  if (data.length * 3 <= max) return [data]
+  const pieces: string[] = []
+  let piece = ''
+  let bytes = 0
+  for (const ch of data) {
+    const cp = ch.codePointAt(0)!
+    const n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+    if (bytes + n > max) {
+      pieces.push(piece)
+      piece = ''
+      bytes = 0
+    }
+    piece += ch
+    bytes += n
+  }
+  if (piece) pieces.push(piece)
+  return pieces
+}
+
 export const openedHere = new Set<number>()
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
@@ -162,12 +188,18 @@ export function TerminalView({
       if (m) Object.assign(viewportHint, m)
       return m
     }
-    /** The terminal this connection has attached; input before that is refused, so it is held until then. */
-    let attached: number | null = null
-    let held: { terminal: number; data: string[]; length: number } | null = null
-    const send = (terminal: number, data: string) => void session.call('terminal.input', { terminal, data }).catch(() => {})
+    /** The run of a terminal this connection has attached; input before that is refused, so it is held until then.
+     * A new run (Run again) is a new attach: the daemon let the old run's viewers go. */
+    let attached: Target | null = null
+    let held: { target: Target; data: string[]; length: number } | null = null
+    const send = (terminal: number, data: string) => {
+      // The daemon takes at most 64 KiB of input at a time; a paste can be more. The pieces go in order: the daemon
+      // handles a connection's requests one after another.
+      for (const piece of inputPieces(data))
+        session.call('terminal.input', { terminal, data: piece }).catch((e: unknown) => console.warn('terminal.input', e))
+    }
     const takeSize = () => {
-      const terminal = attached
+      const terminal = attached?.terminal ?? null
       if (terminal === null || !openedHere.has(terminal) || !measured()) return
       openedHere.delete(terminal)
       session.call('terminal.fit', { terminal }).catch(() => {})
@@ -190,12 +222,15 @@ export function TerminalView({
       },
       viewport: () => measured() ?? { ...viewportHint },
       onError: (_, e) => setTrouble(e instanceof Error ? e.message : String(e)),
-      onAttached: (terminal) => {
-        attached = terminal
+      onAttached: (target) => {
+        attached = target
         if (owner) takeSize()
-        // Keys typed while this terminal was being attached, in order, as one input.
-        if (held?.terminal === terminal && held.data.length) send(terminal, held.data.join(''))
-        held = null
+        // Keys typed while this run was being attached, in order. Keys held for another tab (typed after a switch
+        // away from this one) stay held for it.
+        if (held && sameRun(held.target, target)) {
+          if (held.data.length) send(target.terminal, held.data.join(''))
+          held = null
+        }
       },
     })
     ctl.current = { xterm, visible, measured }
@@ -204,10 +239,10 @@ export function TerminalView({
       xterm.onInput((data) => {
         // The tab on screen, not the stream: during a switch's wait the old stream is still attached, and keys typed
         // then belong to the new tab. Until the new tab is attached, they wait (up to 64 kB).
-        const terminal = visible.target?.terminal
-        if (terminal === undefined) return
-        if (attached === terminal && visible.stream?.terminal === terminal) return send(terminal, data)
-        if (held?.terminal !== terminal) held = { terminal, data: [], length: 0 }
+        const target = visible.target
+        if (!target) return
+        if (sameRun(attached, target) && visible.stream?.terminal === target.terminal) return send(target.terminal, data)
+        if (!held || !sameRun(held.target, target)) held = { target, data: [], length: 0 }
         if (held.length + data.length > HELD_MAX) return
         held.data.push(data)
         held.length += data.length
