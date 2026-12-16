@@ -240,6 +240,9 @@ pub struct Model {
     pub tabs: Option<Vec<u16>>,
 }
 
+/// The most combining marks a cell carries into a snapshot; the grid keeps any number, and past a few no font
+/// draws them apart anyway. It bounds a cell's bytes, and so a screen's.
+pub const MAX_COMBINING: usize = 16;
 /// The most bytes a snapshot sent to a viewer should take.
 pub const BUDGET: usize = 8 << 20;
 

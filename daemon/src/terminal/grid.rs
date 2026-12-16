@@ -412,7 +412,10 @@ fn cell(c: &AlCell) -> Cell {
     } else {
         Width::Narrow
     };
-    let combining = c.zerowidth().filter(|z| !z.is_empty()).map(|z| z.iter().collect::<String>().into_boxed_str());
+    let combining = c
+        .zerowidth()
+        .filter(|z| !z.is_empty())
+        .map(|z| z.iter().take(snapshot::MAX_COMBINING).collect::<String>().into_boxed_str());
     // alacritty marks where a tab started with a '\t' (for copying); xterm.js leaves those cells as they were.
     let ch = if c.c == '\t' { ' ' } else { c.c };
     Cell { ch, combining, width, pen: pen(c) }
@@ -662,7 +665,7 @@ fn vt100_line(s: &vt100::Screen, row: u16, cols: u16) -> Line {
 fn vt100_cell(c: &vt100::Cell) -> Cell {
     let mut chars = c.contents().chars();
     let ch = chars.next().unwrap_or(' ');
-    let rest: String = chars.collect();
+    let rest: String = chars.take(snapshot::MAX_COMBINING).collect();
     let width = if c.is_wide_continuation() {
         Width::Spacer
     } else if c.is_wide() {

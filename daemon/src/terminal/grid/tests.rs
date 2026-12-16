@@ -115,3 +115,21 @@ fn a_snapshot_sets_the_cursor_blink_either_way() {
         assert!(has(&*grid, "\x1b[?12h") && !has(&*grid, "\x1b[?12l"));
     }
 }
+
+/// A character with more combining marks than a cell keeps: the first ones, up to the cap.
+#[test]
+fn a_cell_keeps_at_most_the_capped_combining_marks() {
+    let acute = char::from_u32(0x301).expect("a combining acute accent");
+    let mut text = String::from("a");
+    text.extend(std::iter::repeat_n(acute, 100));
+    let first = |m: crate::terminal::snapshot::Model| {
+        let history = m.normal.lines.len() - m.rows as usize;
+        m.normal.lines[history].cells[0].combining.clone().unwrap_or_default().chars().count()
+    };
+    let mut alacritty = AlacrittyGrid::new(20, 4);
+    alacritty.feed(text.as_bytes());
+    assert_eq!(first(alacritty.model()), crate::terminal::snapshot::MAX_COMBINING);
+    let mut vt100 = Vt100Grid::new(20, 4);
+    vt100.feed(text.as_bytes());
+    assert!(first(vt100.model()) <= crate::terminal::snapshot::MAX_COMBINING);
+}
