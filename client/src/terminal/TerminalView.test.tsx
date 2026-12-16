@@ -2,7 +2,7 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveClient, Session } from '../session/session.ts'
-import { TerminalView } from './TerminalView.tsx'
+import { openedHere, TerminalView, viewportHint } from './TerminalView.tsx'
 import { fakeClient } from './visible.test.ts'
 
 // xterm.js needs a real canvas and layout; the view's logic is tested around a stand-in.
@@ -62,6 +62,11 @@ function view(t: TabInfo, owner = true, connection = 7) {
   const props = { session, owner, look, settings: null, folder: '/code/harbor' }
   const r = render(<TerminalView {...props} tab={t} />)
   return { f, rerender: (n: TabInfo) => r.rerender(<TerminalView {...props} tab={n} />) }
+}
+
+function attachSize(f: ReturnType<typeof view>['f']) {
+  const a = f.calls.find((c) => c.method === 'terminal.attach')!.params as { cols: number; rows: number }
+  return { cols: a.cols, rows: a.rows }
 }
 
 describe('TerminalView', () => {
@@ -130,5 +135,52 @@ describe('TerminalView', () => {
     fireEvent.keyDown(pane, { key: 'a' })
     expect(screen.getByText('Read only')).toBeTruthy()
     expect(f.calls.filter((c) => c.method === 'terminal.input')).toEqual([])
+  })
+
+  describe('sizing', () => {
+    let size = { w: 0, h: 0 }
+    beforeEach(() => {
+      size = { w: 0, h: 0 }
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => size.w)
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => size.h)
+      Object.assign(viewportHint, { cols: 100, rows: 30 })
+      openedHere.clear()
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    it('a pane with no size yet is not measured: the attach offers the last good size, and keeps it', async () => {
+      const { f } = view(tab())
+      await act(async () => {})
+      expect(attachSize(f)).toEqual({ cols: 100, rows: 30 })
+      expect(viewportHint).toEqual({ cols: 100, rows: 30 })
+    })
+
+    it('a laid-out pane is measured', async () => {
+      size = { w: 800, h: 600 }
+      const { f } = view(tab())
+      await act(async () => {})
+      expect(attachSize(f)).toEqual({ cols: 90, rows: 30 })
+      expect(viewportHint).toEqual({ cols: 90, rows: 30 })
+    })
+
+    it('a tab this page opened takes the size on its first attach; another tab does not', async () => {
+      size = { w: 800, h: 600 }
+      openedHere.add(3)
+      const { f, rerender } = view(tab())
+      await act(async () => {})
+      expect(f.calls.filter((c) => c.method === 'terminal.fit').map((c) => c.params)).toEqual([{ terminal: 3 }])
+      expect(openedHere.has(3)).toBe(false)
+      rerender(tab({ run: 2 }))
+      await act(async () => {})
+      expect(f.calls.filter((c) => c.method === 'terminal.fit')).toHaveLength(1)
+    })
+
+    it('a guest never takes the size', async () => {
+      size = { w: 800, h: 600 }
+      openedHere.add(3)
+      const { f } = view(tab(), false)
+      await act(async () => {})
+      expect(f.calls.filter((c) => c.method === 'terminal.fit')).toEqual([])
+    })
   })
 })

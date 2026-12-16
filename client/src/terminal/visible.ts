@@ -18,6 +18,8 @@ export interface VisibleOptions {
   retryMs?: number
   /** An attach that failed (after its one retry on `limited`). */
   onError?: (terminal: number, error: unknown) => void
+  /** An attach that worked, for the shown terminal. */
+  onAttached?: (terminal: number) => void
 }
 
 export class VisibleTerminal {
@@ -93,8 +95,13 @@ export class VisibleTerminal {
     })
     this.#stream = stream
     this.attaches++
-    stream.attach().catch((e: unknown) => {
-      if (!stream.disposed) this.#opts.onError?.(target.terminal, e)
-    })
+    stream.attach().then(
+      () => {
+        if (!stream.disposed) this.#opts.onAttached?.(target.terminal)
+      },
+      (e: unknown) => {
+        if (!stream.disposed) this.#opts.onError?.(target.terminal, e)
+      },
+    )
   }
 }
