@@ -47,6 +47,7 @@ pub fn families() -> Vec<String> {
 
 /// Starts the scan on its own thread, once, so the first `system.fonts` finds the answer kept instead of holding up
 /// its connection while the folders are read.
+#[cfg_attr(test, allow(dead_code))]
 pub fn warm() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
