@@ -20,6 +20,8 @@ struct Received {
     /// Text frames after the close frame (there must be none).
     after_close: Vec<String>,
     closed: Option<u16>,
+    /// When the close frame was read.
+    closed_at: Option<tokio::time::Instant>,
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -87,10 +89,12 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
                 let req = json!({"type": "request", "id": id, "method": method, "params": {}});
                 last_sent.store(id, Ordering::SeqCst);
                 if sink.send(Message::text(req.to_string())).await.is_err() {
-                    break;
+                    // The socket is closed: only the daemon closes it.
+                    return true;
                 }
                 tokio::task::yield_now().await;
             }
+            false
         })
     };
     let reader = tokio::spawn({
@@ -111,7 +115,10 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
                             answered.fetch_add(1, Ordering::SeqCst);
                         }
                     }
-                    Some(Ok(Message::Close(frame))) => got.closed = Some(frame.map_or(1005, |f| u16::from(f.code))),
+                    Some(Ok(Message::Close(frame))) => {
+                        got.closed = Some(frame.map_or(1005, |f| u16::from(f.code)));
+                        got.closed_at = Some(tokio::time::Instant::now());
+                    }
                     Some(Ok(_)) => {}
                     Some(Err(_)) | None => break,
                 }
@@ -132,27 +139,41 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
+    let in_flight = last_sent.load(Ordering::SeqCst).saturating_sub(answered.load(Ordering::SeqCst));
     let removed = owner.call("access.removeGuest", json!({"guest": guest_id})).await;
     // Every id above this one was written after the owner was told the guest is gone.
     let sent_at_removal = last_sent.load(Ordering::SeqCst);
+    let removed_at = tokio::time::Instant::now();
     removed_now.store(true, Ordering::SeqCst);
     assert!(removed.get("result").is_some(), "{removed}");
 
     // Keep flooding a little past the removal, then stop.
     tokio::time::sleep(Duration::from_millis(300)).await;
     stop.store(true, Ordering::SeqCst);
-    let _ = tokio::time::timeout(WAIT, writer).await;
+    let stopped_by_close = matches!(tokio::time::timeout(WAIT, writer).await, Ok(Ok(true)));
     let got = tokio::time::timeout(WAIT * 2, reader).await.expect("the reader ends").unwrap();
 
+    let written_after = last_sent.load(Ordering::SeqCst).saturating_sub(sent_at_removal);
+    let closed_first = got.closed_at.is_some_and(|at| at <= removed_at);
+    let closed_under_writer = stopped_by_close && written_after == 0;
     eprintln!(
-        "flood: {} answers, closed {:?}, last id written at removal {}, last written {}",
+        "flood: {} answers, {in_flight} in flight when the removal was asked, closed {:?} {}, last id written at \
+         removal {sent_at_removal}, {written_after} written after it{}",
         got.answered.len(),
         got.closed,
-        sent_at_removal,
-        last_sent.load(Ordering::SeqCst)
+        if closed_first { "before the owner's answer" } else { "after the owner's answer" },
+        if closed_under_writer { ", the writer stopped on the closed socket before the answer" } else { "" },
     );
-    let written_after = last_sent.load(Ordering::SeqCst).saturating_sub(sent_at_removal);
-    assert!(written_after >= 1, "the flood went on after the removal (positive control for the check below)");
+    // Positive control for the check below: the guest was still sending when it was removed. Either a request went
+    // out after the owner's answer, or there was nothing to send it on: the daemon closes the guest's sockets before
+    // it answers the owner, so the writer may have stopped on that close first (seen by its failed send, or by the
+    // reader's close coming first; under load the reader can note the close late, so both are taken).
+    assert!(
+        written_after >= 1 || closed_first || closed_under_writer,
+        "the flood went on after the removal, or the socket was closed before the owner's answer: {written_after} \
+         written after it, writer stopped by the close {stopped_by_close}, closed at {:?}, answer at {removed_at:?}",
+        got.closed_at
+    );
     assert!(
         got.answered.len() >= 10,
         "the flood was answered before the removal (positive control): {} answers",
