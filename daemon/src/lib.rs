@@ -27,17 +27,12 @@ pub mod store;
 pub mod terminal;
 pub mod viewers;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agentloft_protocol::{DeviceId, ProjectId, TerminalId};
-use serde::Deserialize;
 use tokio::io::AsyncReadExt;
 
-use crate::access::{Identity, Scope};
 use crate::outbox::Limits;
-use crate::ports::fake::MemModel;
 use crate::router::Router;
 use crate::state::{Ports, Spawner, State};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -48,25 +43,20 @@ pub const DEFAULT_PORT: u16 = 7433;
 /// How long an exiting daemon waits for its connections to take their close frames.
 const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The command line: `agentloft-daemon [--port 7433] [--principals <file>] [--exit-with-stdin]`.
+/// The command line: `agentloft-daemon [--port 7433] [--exit-with-stdin]`.
 /// - `--port`: the loopback port, on `127.0.0.1` and `[::1]` both. A taken port stops the daemon (exit 2); it never
 ///   moves to another. `0` picks a free one (tests: no harness binds 7433).
-/// - `--principals`: until the store arrives, a JSON seed of the in-memory model, `{ "tokens": { "<token>":
-///   {"kind": "owner"} | {"kind": "guest", "project": "<id>", "scope": [<terminal id>, …]} }, "projects": { "<id>":
-///   {"name": "<name>", "dir": "<absolute folder>"} } }`. The owner token is the trusted `local` device. A guest
-///   without `scope` sees every tab of its project; guests only watch, so `"write": true` is refused. `dir` may be
-///   left out (no terminal can be opened in that project). Its tokens work on TCP only.
 /// - `--exit-with-stdin`: exit when stdin closes, so a test runner that dies never leaves a daemon behind.
 /// - `--client-dir <folder>` (debug builds only): serve the web client from a folder instead of the embedded build.
 /// - `--outbox-cap-bytes <n>` (for tests, not shown in help): each connection's outbox cap.
 ///
-/// The data folder (`agentloft_protocol::paths::data_dir`, `AGENTLOFT_DATA_DIR` in tests) holds the token file, the
-/// access log and the local socket. Prints `listening 127.0.0.1:<port>` on stdout once it accepts connections; the
+/// The data folder (`agentloft_protocol::paths::data_dir`, `AGENTLOFT_DATA_DIR` in tests) holds the store, the token
+/// file, the access log and the local socket. A client signs in from the token file (this Mac), a pairing link or an
+/// invite; nothing is configured on the command line. Prints `listening 127.0.0.1:<port>` on stdout once it accepts connections; the
 /// WebSocket is at `/ws`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub port: u16,
-    pub principals: Option<PathBuf>,
     pub exit_with_stdin: bool,
     pub limits: Limits,
     pub client_dir: Option<PathBuf>,
@@ -79,7 +69,6 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, Stri
 /// [`parse_args`] for a debug (`true`) or release build.
 fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result<Config, String> {
     let mut port = DEFAULT_PORT;
-    let mut principals = None;
     let mut exit_with_stdin = false;
     let mut limits = Limits::default();
     let mut client_dir = None;
@@ -90,7 +79,6 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
                 let v = it.next().ok_or("--port needs a number")?;
                 port = v.parse().map_err(|_| format!("--port: not a port: {v}"))?;
             }
-            "--principals" => principals = Some(PathBuf::from(it.next().ok_or("--principals needs a file")?)),
             "--exit-with-stdin" => exit_with_stdin = true,
             "--client-dir" if debug => {
                 let dir = PathBuf::from(it.next().ok_or("--client-dir needs a folder")?);
@@ -112,81 +100,7 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(Config { port, principals, exit_with_stdin, limits, client_dir })
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-enum PrincipalSpec {
-    Owner,
-    Guest {
-        project: String,
-        #[serde(default)]
-        write: bool,
-        #[serde(default)]
-        scope: Option<Vec<u32>>,
-    },
-}
-
-#[derive(Deserialize)]
-struct ProjectSpec {
-    name: String,
-    #[serde(default)]
-    dir: Option<PathBuf>,
-}
-
-#[derive(Deserialize)]
-struct PrincipalsFile {
-    tokens: HashMap<String, PrincipalSpec>,
-    #[serde(default)]
-    projects: HashMap<String, ProjectSpec>,
-}
-
-/// The principals file, read into a model: the projects, the guests, and each token's identity.
-pub struct Principals {
-    pub tokens: HashMap<String, Identity>,
-    pub model: Arc<MemModel>,
-}
-
-pub fn load_principals(text: &str) -> Result<Principals, String> {
-    let file: PrincipalsFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let model = Arc::new(MemModel::new(ports::Clock::now(&ports::SystemClock)));
-    // Sorted, so ids and colours do not depend on the file's key order.
-    let mut projects: Vec<_> = file.projects.into_iter().collect();
-    projects.sort_by(|a, b| a.0.cmp(&b.0));
-    for (id, spec) in projects {
-        if let Some(dir) = &spec.dir
-            && !dir.is_absolute()
-        {
-            return Err(format!("project {id}: dir {} is not an absolute path", dir.display()));
-        }
-        // No folder: an empty path, which is not a directory, so nothing opens there.
-        model.seed_project(&id, &spec.name, spec.dir.unwrap_or_default());
-    }
-    let mut entries: Vec<_> = file.tokens.into_iter().collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut tokens = HashMap::new();
-    for (n, (token, spec)) in entries.into_iter().enumerate() {
-        let who = match spec {
-            PrincipalSpec::Owner => Identity::Owner { device: DeviceId::local() },
-            PrincipalSpec::Guest { write: true, .. } => {
-                return Err(format!("token {n}: guests only watch; \"write\": true is refused"));
-            }
-            PrincipalSpec::Guest { project, scope, write: false } => {
-                let scope = match scope {
-                    None => Scope::All,
-                    Some(ids) => Scope::Only(ids.into_iter().map(TerminalId).collect()),
-                };
-                // The hash is never looked up here: tokens map straight to identities.
-                let mut hash = [0u8; 32];
-                hash[..8].copy_from_slice(&(n as u64).to_be_bytes());
-                let id = model.seed_guest(&ProjectId(project), "Guest", scope, hash);
-                Identity::Guest { id }
-            }
-        };
-        tokens.insert(token, who);
-    }
-    Ok(Principals { tokens, model })
+    Ok(Config { port, exit_with_stdin, limits, client_dir })
 }
 
 /// The daemon's router with every protocol method's handler, its links on port 7433 (tests; `run` uses
@@ -254,19 +168,8 @@ pub struct Fatal {
 /// before it touches the first one's token file or socket.
 pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), Fatal> {
     let fatal = |code, message: String| Fatal { code, message };
-    auth::token_file::ensure_private_dir(&data).map_err(|e| fatal(2, e))?;
     let socket_path = agentloft_protocol::paths::socket_path(&data).map_err(|e| fatal(2, e.to_string()))?;
-    let principals = match &config.principals {
-        Some(file) => {
-            let text = std::fs::read_to_string(file).map_err(|e| fatal(2, format!("{}: {e}", file.display())))?;
-            load_principals(&text).map_err(|e| fatal(2, format!("{}: {e}", file.display())))?
-        }
-        None => Principals {
-            tokens: HashMap::new(),
-            model: Arc::new(MemModel::new(ports::Clock::now(&ports::SystemClock))),
-        },
-    };
-
+    auth::token_file::ensure_private_dir(&data).map_err(|e| fatal(2, e))?;
     let links = Arc::new(auth::Links::default());
     let router = router_with(links.clone());
     let missing = router.missing();
@@ -274,38 +177,51 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         return Err(fatal(1, format!("no handler for {}", missing.join(", "))));
     }
 
-    // The port first: a taken one stops the daemon before it writes anything.
+    // The port first, then the store's lock: a second daemon stops at one of them, before it touches the first one's
+    // socket or token file.
     let loopback = auth::front_door::bind_loopback(config.port).map_err(|e| fatal(2, e))?;
     links.bound(loopback.port);
+    let clock: Arc<dyn ports::Clock> = Arc::new(ports::SystemClock);
+    let domains = Arc::new(domain::SqlDomains::open(&data, clock.clone()).map_err(|e| match e {
+        store::StoreError::Locked => fatal(2, format!("another agentloft is using {}", data.display())),
+        other => fatal(2, format!("the store in {}: {other}", data.display())),
+    })?);
     let socket = auth::socket::bind(&socket_path).map_err(|e| fatal(2, e))?;
     let local = auth::token_file::write(&data).map_err(|e| fatal(2, e))?;
     audit::install(audit::AccessLog::open(&data).map_err(|e| fatal(2, e))?);
 
     let open = Arc::new(server::Open::default());
-    let model = principals.model;
-    let revoker = Arc::new(auth::end::Revoker::new(model.clone(), open.clone()));
+    let revoker = Arc::new(auth::end::Revoker::new(domains.clone(), open.clone()));
     let agents = Arc::new(auth::AgentTokens::default());
-    let mut ports = Ports::mem(model.clone(), open.clone());
-    ports.revoke = revoker.clone();
-    ports.agent_tokens = agents.clone();
-    let clock = ports.clock.clone();
+    let ports = Ports {
+        model: domains.clone(),
+        records: domains.clone(),
+        access: domains.clone(),
+        revoke: revoker.clone(),
+        terminals_port: Arc::new(ports::fake::NotBuilt),
+        project_store: domains.clone(),
+        settings_store: domains.clone(),
+        fanout: open.clone(),
+        agent_tokens: agents.clone(),
+        clock: clock.clone(),
+    };
     let state = Arc::new(State::new(spawner, ports));
-    model.wire(open.clone(), state.live_status());
+    domains.wire(open.clone(), state.live_status());
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);
 
-    let credentials = Arc::new(auth::Credentials::new(local, model.clone(), agents).with_seeded(principals.tokens));
+    let credentials = Arc::new(auth::Credentials::new(local, domains.clone(), agents));
     let daemon = Arc::new(server::Daemon::with(
         router,
         state.clone(),
         credentials,
         config.limits,
         open,
-        model.clone(),
+        domains.clone(),
         clock.clone(),
     ));
     let files = config.client_dir.clone().map_or(http::Files::Embedded, http::Files::Dir);
-    let front = Arc::new(http::Front::new(links, model, clock, files));
+    let front = Arc::new(http::Front::new(links, domains, clock, files));
     let app = http::app(daemon.clone(), front);
 
     let tcp = |l: std::net::TcpListener| -> Result<tokio::net::TcpListener, Fatal> {
@@ -347,12 +263,17 @@ mod tests {
 
     #[test]
     fn the_outbox_cap_flag_sets_the_cap_only() {
-        let config = parse_args(args(&["--principals", "p.json", "--outbox-cap-bytes", "65536"])).unwrap();
+        let config = parse_args(args(&["--outbox-cap-bytes", "65536"])).unwrap();
         assert_eq!(config.limits.cap, 65536);
         assert_eq!(config.limits.headroom, Limits::default().headroom);
-        assert_eq!(parse_args(args(&["--principals", "p.json"])).unwrap().limits, Limits::default());
-        assert!(parse_args(args(&["--principals", "p.json", "--outbox-cap-bytes", "0"])).is_err());
-        assert!(parse_args(args(&["--principals", "p.json", "--outbox-cap-bytes", "lots"])).is_err());
+        assert_eq!(parse_args(args(&[])).unwrap().limits, Limits::default());
+        assert!(parse_args(args(&["--outbox-cap-bytes", "0"])).is_err());
+        assert!(parse_args(args(&["--outbox-cap-bytes", "lots"])).is_err());
+    }
+
+    #[test]
+    fn principals_are_gone() {
+        assert!(parse_args(args(&["--principals", "p.json"])).unwrap_err().contains("unknown argument"));
     }
 
     #[test]
@@ -365,50 +286,85 @@ mod tests {
         assert!(parse_args(args(&["--port", "65536"])).is_err());
     }
 
+    fn no_terminals() -> Spawner {
+        Spawner {
+            backend: None,
+            grid: Arc::new(|c, r| Box::new(terminal::fake::ReplayGrid::new(c, r))),
+            env: Vec::new(),
+        }
+    }
+
+    /// Runs the daemon expecting it to refuse to start; returns its exit code and message.
+    async fn refused(port: u16, data: &std::path::Path) -> (i32, String) {
+        let config = parse_args(args(&["--port", &port.to_string()])).unwrap();
+        let run = run(config, data.to_path_buf(), no_terminals());
+        let fatal = tokio::time::timeout(std::time::Duration::from_secs(10), run)
+            .await
+            .expect("refuses at once")
+            .expect_err("refuses to start");
+        (fatal.code, fatal.message)
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_refuses_to_start() {
+        let dir = auth::testdir::TestDir::new();
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        let (code, message) = refused(port, dir.path()).await;
+        assert_eq!(code, 2);
+        assert!(message.contains(&port.to_string()), "{message}");
+        assert!(!dir.path().join(auth::token_file::FILE_NAME).exists(), "nothing written before the port");
+    }
+
+    #[tokio::test]
+    async fn a_squatted_v6_loopback_refuses_to_start() {
+        let dir = auth::testdir::TestDir::new();
+        let Ok(held) = std::net::TcpListener::bind("[::1]:0") else {
+            eprintln!("no IPv6 loopback here: nothing can squat it");
+            return;
+        };
+        let port = held.local_addr().unwrap().port();
+        let (code, message) = refused(port, dir.path()).await;
+        assert_eq!(code, 2);
+        assert!(message.contains("::1"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_loose_data_folder_refuses_to_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = auth::testdir::TestDir::new();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o750)).unwrap();
+        let (code, message) = refused(0, &data).await;
+        assert_eq!((code, message.contains("0750")), (2, true), "{message}");
+
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        let (code, message) = refused(0, &link).await;
+        assert_eq!(code, 2, "a symlinked data folder: {message}");
+        // Another owner needs a second user; `token_file`'s own tests check the owner rule.
+    }
+
+    #[tokio::test]
+    async fn a_socket_path_over_104_bytes_refuses_to_start() {
+        let dir = auth::testdir::TestDir::new();
+        let data = dir.path().join("d".repeat(100));
+        let (code, message) = refused(0, &data).await;
+        assert_eq!(code, 2);
+        assert!(message.contains("longer than 103 bytes"), "{message}");
+        assert!(!data.exists(), "refused before anything is created");
+    }
+
     #[test]
     fn client_dir_is_refused_in_a_release_build() {
         assert!(parse_args_for(args(&["--client-dir", "/tmp/dist"]), false).is_err());
         let debug = parse_args_for(args(&["--client-dir", "/tmp/dist"]), true).unwrap();
         assert_eq!(debug.client_dir, Some(PathBuf::from("/tmp/dist")));
         assert!(parse_args_for(args(&["--client-dir", "dist"]), true).is_err(), "relative");
-    }
-
-    #[test]
-    fn projects_have_a_name_and_an_optional_absolute_folder() {
-        use crate::access::Grant;
-        use crate::ports::Model;
-        let p = load_principals(
-            r#"{"tokens": {"o": {"kind": "owner"}, "g": {"kind": "guest", "project": "p1"},
-                           "s": {"kind": "guest", "project": "p1", "scope": [2]}},
-                "projects": {"p1": {"name": "One", "dir": "/tmp/one"}, "p2": {"name": "Two"}}}"#,
-        )
-        .unwrap();
-        let one = p.model.project(&ProjectId("p1".into())).unwrap();
-        assert_eq!((one.name.as_str(), one.folder.to_str().unwrap()), ("One", "/tmp/one"));
-        assert_eq!(p.model.project(&ProjectId("p2".into())).unwrap().folder, PathBuf::new());
-        assert_eq!(p.tokens["o"], Identity::Owner { device: DeviceId::local() });
-        assert_eq!(p.model.grant(&p.tokens["o"]), Some(Grant::Owner { trusted: true }));
-        assert_eq!(
-            p.model.grant(&p.tokens["g"]),
-            Some(Grant::Guest { project: ProjectId("p1".into()), scope: Scope::All })
-        );
-        let only = Scope::Only([TerminalId(2)].into_iter().collect());
-        assert_eq!(p.model.grant(&p.tokens["s"]), Some(Grant::Guest { project: ProjectId("p1".into()), scope: only }));
-        let relative = load_principals(r#"{"tokens": {}, "projects": {"p1": {"name": "One", "dir": "one"}}}"#);
-        assert!(relative.err().unwrap().contains("not an absolute path"));
-        // The old bare-name form is refused rather than read as a project without a folder.
-        assert!(load_principals(r#"{"tokens": {}, "projects": {"p1": "One"}}"#).is_err());
-    }
-
-    /// Guests only watch: a principals file with a typing guest stops the daemon rather than starting a weaker one.
-    #[test]
-    fn a_write_guest_is_refused() {
-        let file = r#"{"tokens": {"w": {"kind": "guest", "project": "p1", "write": true}},
-                       "projects": {"p1": {"name": "One", "dir": "/tmp"}}}"#;
-        assert!(load_principals(file).err().unwrap().contains("guests only watch"));
-        let read = r#"{"tokens": {"r": {"kind": "guest", "project": "p1", "write": false}},
-                       "projects": {"p1": {"name": "One", "dir": "/tmp"}}}"#;
-        assert!(load_principals(read).is_ok(), "write: false is accepted, so old files that say it still load");
     }
 
     #[test]

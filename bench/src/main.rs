@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::client::{Client, Received};
-use crate::daemon::{Daemon, PROJECT, TOKEN};
+use crate::daemon::Daemon;
 use crate::stats::{EchoModel, key, ms, percentile};
 
 const USAGE: &str = "usage: agentloft-bench [--daemon <path>] [--only rss,echo,flood] [--rss-budget-mb <n>] \
@@ -202,11 +202,14 @@ fn verdict(pass: bool) -> &'static str {
     if pass { "pass" } else { "FAIL" }
 }
 
-async fn open(client: &mut Client, argv: &[&str]) -> Result<u32, String> {
+/// Opens `argv` in the bench's project (added first; adding it again answers the same project).
+async fn open(client: &mut Client, daemon: &Daemon, argv: &[&str]) -> Result<u32, String> {
+    let added = client.call("project.add", json!({"folder": daemon.project_dir})).await?;
+    let project = added.get("id").and_then(Value::as_str).ok_or(format!("project.add answered {added}"))?;
     let opened = client
         .call(
             "terminal.open",
-            json!({"project": PROJECT, "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24}),
+            json!({"project": project, "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24}),
         )
         .await?;
     opened.get("terminal").and_then(Value::as_u64).map(|t| t as u32).ok_or(format!("terminal.open answered {opened}"))
@@ -226,9 +229,9 @@ async fn attach(client: &mut Client, terminal: u32) -> Result<(), String> {
 }
 
 async fn idle_rss(daemon: &Daemon, o: &Options) -> Outcome {
-    let mut client = Client::connect(daemon.addr, TOKEN).await?;
+    let mut client = Client::connect(daemon.addr, &daemon.token).await?;
     // A plain shell, not the login shell: the person's own startup files would change the number.
-    let terminal = open(&mut client, &["/bin/sh"]).await?;
+    let terminal = open(&mut client, daemon, &["/bin/sh"]).await?;
     attach(&mut client, terminal).await?;
     tokio::time::sleep(SETTLE).await;
     let mb = daemon.rss_kb()? as f64 / 1024.0;
@@ -267,8 +270,8 @@ async fn receive_until(
 }
 
 async fn echo(daemon: &Daemon, o: &Options) -> Outcome {
-    let mut client = Client::connect(daemon.addr, TOKEN).await?;
-    let terminal = open(&mut client, &["/bin/cat"]).await?;
+    let mut client = Client::connect(daemon.addr, &daemon.token).await?;
+    let terminal = open(&mut client, daemon, &["/bin/cat"]).await?;
     attach(&mut client, terminal).await?;
     let mut model = EchoModel::default();
     let mut seen = Vec::new();
@@ -325,10 +328,10 @@ async fn echo(daemon: &Daemon, o: &Options) -> Outcome {
 }
 
 async fn flood(daemon: &Daemon, o: &Options) -> Outcome {
-    let mut viewer = Client::connect(daemon.addr, TOKEN).await?;
-    let mut pinger = Client::connect(daemon.addr, TOKEN).await?;
+    let mut viewer = Client::connect(daemon.addr, &daemon.token).await?;
+    let mut pinger = Client::connect(daemon.addr, &daemon.token).await?;
     // The flood waits for a line, so it starts only once the viewer is attached.
-    let terminal = open(&mut viewer, &["/bin/sh", "-c", FLOOD]).await?;
+    let terminal = open(&mut viewer, daemon, &["/bin/sh", "-c", FLOOD]).await?;
     attach(&mut viewer, terminal).await?;
     viewer.call("terminal.input", json!({"terminal": terminal, "data": "\r"})).await?;
     // The echoed newline is 2 bytes: past that, the flood is flowing.

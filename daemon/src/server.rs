@@ -194,7 +194,8 @@ impl<S> Daemon<S> {
         }
     }
 
-    /// Fixed tokens on TCP (the principals file, and tests), no token file, no presence.
+    /// For tests: fixed tokens on TCP, no token file, no presence.
+    #[cfg(test)]
     pub fn new(
         router: Router<S>,
         state: Arc<S>,
@@ -289,8 +290,8 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
     }
 }
 
-/// A bare WebSocket on TCP with no HTTP front door: tests talk to the connection logic alone through it (and the
-/// daemon until the front door replaces it).
+/// For tests: a bare WebSocket on TCP with no HTTP front door, so a test talks to the connection logic alone.
+#[cfg(test)]
 pub async fn serve<S: Lookup + Connections + 'static>(listener: tokio::net::TcpListener, daemon: Arc<Daemon<S>>) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -403,11 +404,13 @@ where
     // A connection closed before its writer started ends at the first turn: `closed()` is ready.
     loop {
         let msg = tokio::select! {
+            // A closed outbox ends the loop before another request is read: no call runs after the close.
+            biased;
+            () = outbox.closed() => break,
             msg = rx.next() => {
                 heard = tokio::time::Instant::now();
                 msg
             }
-            () = outbox.closed() => break,
             _ = ping.tick() => {
                 outbox.send_ping();
                 continue;
@@ -477,3 +480,6 @@ where
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

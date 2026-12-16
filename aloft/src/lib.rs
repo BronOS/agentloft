@@ -1,0 +1,120 @@
+//! `aloft`: the agentloft command line. It talks to the daemon over the socket at
+//! `agentloft_protocol::paths::socket_path`, as the local shell (no token) or, inside a terminal the daemon started,
+//! as that terminal's agent (`AGENTLOFT_TOKEN`). The daemon decides what either may do; `aloft` holds no rights.
+//!
+//! `aloft open [--print]`: asks the daemon for a one-time sign-in link (`access.pairLink`) and prints it. On macOS it
+//! also opens it in the default browser, unless `--print`; elsewhere it only prints, since an opener would put the
+//! secret in a process's arguments, where other users of the machine can read it.
+
+use std::path::Path;
+use std::time::Duration;
+
+use agentloft_protocol::{ClientMessage, PROTOCOL_VERSION};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
+
+/// Every wait on the daemon is bounded.
+const ANSWER_WAIT: Duration = Duration::from_secs(10);
+
+/// Opens a link in the browser. Faked in tests.
+pub trait Opener {
+    fn open(&self, link: &str) -> Result<(), String>;
+}
+
+/// macOS's `open`, which hands the link to the default browser.
+pub struct SystemOpener;
+
+impl Opener for SystemOpener {
+    fn open(&self, link: &str) -> Result<(), String> {
+        let status = std::process::Command::new("/usr/bin/open").arg(link).status().map_err(|e| e.to_string())?;
+        if status.success() { Ok(()) } else { Err(format!("open exited with {status}")) }
+    }
+}
+
+/// Whether `aloft open` opens the link here: on macOS, unless `--print`.
+pub fn opens(print_only: bool) -> bool {
+    cfg!(target_os = "macos") && !print_only
+}
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
+
+/// A connection to the daemon on `socket`, past `hello`.
+pub async fn connect(socket: &Path, token: &str) -> Result<Ws, String> {
+    let stream = tokio::net::UnixStream::connect(socket)
+        .await
+        .map_err(|e| format!("the daemon is not running ({}: {e})", socket.display()))?;
+    // On the socket the URL is only a formality: no Host or Origin is checked there.
+    let (mut ws, _) = tokio::time::timeout(ANSWER_WAIT, tokio_tungstenite::client_async("ws://localhost/ws", stream))
+        .await
+        .map_err(|_| "the daemon did not answer".to_string())?
+        .map_err(|e| format!("connecting to the daemon: {e}"))?;
+    let hello = ClientMessage::Hello { token: token.to_string(), protocol: PROTOCOL_VERSION };
+    send(&mut ws, &serde_json::to_value(&hello).expect("hello serialises")).await?;
+    let first = next(&mut ws).await?;
+    match first["type"].as_str() {
+        Some("welcome") => Ok(ws),
+        _ => Err(describe(&first)),
+    }
+}
+
+async fn send(ws: &mut Ws, msg: &Value) -> Result<(), String> {
+    ws.send(Message::text(msg.to_string())).await.map_err(|e| format!("talking to the daemon: {e}"))
+}
+
+async fn next(ws: &mut Ws) -> Result<Value, String> {
+    loop {
+        let msg = tokio::time::timeout(ANSWER_WAIT, ws.next())
+            .await
+            .map_err(|_| "the daemon did not answer".to_string())?
+            .ok_or("the daemon closed the connection")?
+            .map_err(|e| format!("talking to the daemon: {e}"))?;
+        match msg {
+            Message::Text(t) => return serde_json::from_str(t.as_str()).map_err(|e| e.to_string()),
+            Message::Close(_) => return Err("the daemon closed the connection".into()),
+            _ => continue,
+        }
+    }
+}
+
+fn describe(answer: &Value) -> String {
+    match (answer["error"]["code"].as_str(), answer["error"]["message"].as_str()) {
+        (Some("unauthenticated"), _) => "the daemon does not know this caller (AGENTLOFT_TOKEN?)".into(),
+        (Some(code), Some(message)) => format!("{code}: {message}"),
+        _ => format!("unexpected answer: {answer}"),
+    }
+}
+
+/// One request; its result, or the daemon's error in words.
+pub async fn call(ws: &mut Ws, method: &str, params: Value) -> Result<Value, String> {
+    send(ws, &json!({"type": "request", "id": 1, "method": method, "params": params})).await?;
+    loop {
+        let answer = next(ws).await?;
+        if answer["id"] != 1 {
+            continue;
+        }
+        return match answer.get("result") {
+            Some(result) if answer["type"] == "response" => Ok(result.clone()),
+            _ => Err(describe(&answer)),
+        };
+    }
+}
+
+/// `aloft open`: the link is printed (through `print`), then opened when `opens(print_only)`.
+pub async fn open(
+    socket: &Path,
+    token: &str,
+    print_only: bool,
+    opener: &dyn Opener,
+    print: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let mut ws = connect(socket, token).await?;
+    let result = call(&mut ws, "access.pairLink", json!({})).await?;
+    let _ = ws.close(None).await;
+    let link = result["link"].as_str().ok_or("the daemon sent no link")?;
+    print(link);
+    if opens(print_only) {
+        opener.open(link)?;
+    }
+    Ok(())
+}

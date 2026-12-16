@@ -56,14 +56,19 @@ impl Drop for Daemon {
     }
 }
 
-fn start(dir: &Path) -> (Daemon, String) {
-    let principals = dir.join("principals.json");
-    let projects = json!({"p1": {"name": "Hangup", "dir": dir}});
-    std::fs::write(&principals, json!({"tokens": {"owner": {"kind": "owner"}}, "projects": projects}).to_string())
-        .unwrap();
+/// A daemon that said where it listens: its address, the token file's token (the trusted owner device) and the
+/// test's folder.
+struct Running {
+    addr: String,
+    token: String,
+    dir: PathBuf,
+}
+
+fn start(dir: &Path) -> (Daemon, Running) {
+    let data = dir.join("data");
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
-        .args(["--principals", principals.to_str().unwrap(), "--exit-with-stdin", "--port", "0"])
-        .env("AGENTLOFT_DATA_DIR", dir.join("data"))
+        .args(["--exit-with-stdin", "--port", "0"])
+        .env("AGENTLOFT_DATA_DIR", &data)
         .env("HOME", dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -79,19 +84,23 @@ fn start(dir: &Path) -> (Daemon, String) {
     });
     let line = rx.recv_timeout(Duration::from_secs(10)).expect("the daemon says where it listens");
     let addr = line.trim().strip_prefix("listening ").expect("listening <addr>").to_string();
-    (Daemon(daemon), addr)
+    let token = std::fs::read_to_string(data.join("local-token")).expect("the token file");
+    (Daemon(daemon), Running { addr, token, dir: dir.to_path_buf() })
 }
 
-async fn hello(addr: &str) -> Ws {
-    let connect = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"));
+/// Connects as the owner and adds the test's folder as a project; returns the socket and the project's id.
+async fn hello(d: &Running) -> (Ws, String) {
+    let connect = tokio_tungstenite::connect_async(format!("ws://{}/ws", d.addr));
     let (mut ws, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects").unwrap();
     ws.send(Message::text(
-        json!({"type": "hello", "token": "owner", "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
+        json!({"type": "hello", "token": d.token, "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
     ))
     .await
     .unwrap();
     tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect("a welcome").unwrap().unwrap();
-    ws
+    let added = request(&mut ws, 900, "project.add", json!({"folder": d.dir}), &mut Vec::new()).await;
+    let project = added["result"]["id"].as_str().unwrap_or_else(|| panic!("project.add: {added}")).to_string();
+    (ws, project)
 }
 
 /// Sends a request and returns its answer; events seen on the way are pushed to `events`.
@@ -142,14 +151,13 @@ async fn exit_event(
 
 /// Opens a shell that ignores SIGHUP, starts a sleep that does too, then lets go of the terminal: no process holds
 /// the pty any more, but both keep running. Returns the terminal id and the two pids.
-async fn open_detached(ws: &mut Ws, dir: &Path, events: &mut Vec<(Value, Instant)>) -> (u64, Vec<u32>) {
+async fn open_detached(ws: &mut Ws, project: &str, dir: &Path, events: &mut Vec<(Value, Instant)>) -> (u64, Vec<u32>) {
     let pidfile = dir.join("pids");
     let script = format!(
         "trap '' HUP; exec </dev/null >/dev/null 2>&1; sleep 300 & echo $! > {0}; echo $$ >> {0}; wait",
         pidfile.display()
     );
-    let open =
-        json!({"project": "p1", "launch": {"kind": "command", "argv": ["sh", "-c", script]}, "cols": 80, "rows": 24});
+    let open = json!({"project": project, "launch": {"kind": "command", "argv": ["sh", "-c", script]}, "cols": 80, "rows": 24});
     let answer = request(ws, 1, "terminal.open", open, events).await;
     let terminal = answer["result"]["terminal"].as_u64().expect("opened");
     let attach = json!({"terminal": terminal, "cols": 80, "rows": 24});
@@ -189,10 +197,10 @@ fn gone_within(pids: &[u32], limit: Duration) -> Result<(), Vec<u32>> {
 #[tokio::test]
 async fn a_program_that_let_go_of_its_terminal_ends_on_close() {
     let dir = TempDir::new("hup-close");
-    let (_daemon, addr) = start(&dir.0);
-    let mut ws = hello(&addr).await;
+    let (_daemon, d) = start(&dir.0);
+    let (mut ws, project) = hello(&d).await;
     let mut events = Vec::new();
-    let (terminal, pids) = open_detached(&mut ws, &dir.0, &mut events).await;
+    let (terminal, pids) = open_detached(&mut ws, &project, &dir.0, &mut events).await;
     let _reaper = Reaper(pids.clone());
     request(&mut ws, 3, "terminal.close", json!({"terminal": terminal}), &mut events).await;
     assert!(exit_event(&mut ws, terminal, &mut events, Duration::from_secs(5)).await.is_some(), "terminal.exit sent");
@@ -202,10 +210,10 @@ async fn a_program_that_let_go_of_its_terminal_ends_on_close() {
 #[tokio::test]
 async fn a_program_that_let_go_of_its_terminal_ends_with_the_daemon() {
     let dir = TempDir::new("hup-exit");
-    let (mut daemon, addr) = start(&dir.0);
-    let mut ws = hello(&addr).await;
+    let (mut daemon, d) = start(&dir.0);
+    let (mut ws, project) = hello(&d).await;
     let mut events = Vec::new();
-    let (_, pids) = open_detached(&mut ws, &dir.0, &mut events).await;
+    let (_, pids) = open_detached(&mut ws, &project, &dir.0, &mut events).await;
     let _reaper = Reaper(pids.clone());
     drop(daemon.0.stdin.take());
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -219,10 +227,10 @@ async fn a_program_that_let_go_of_its_terminal_ends_with_the_daemon() {
 #[tokio::test]
 async fn closing_a_program_that_exits_on_hangup_takes_no_grace_period() {
     let dir = TempDir::new("grace");
-    let (_daemon, addr) = start(&dir.0);
-    let mut ws = hello(&addr).await;
+    let (_daemon, d) = start(&dir.0);
+    let (mut ws, project) = hello(&d).await;
     let mut events = Vec::new();
-    let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24});
+    let open = json!({"project": project, "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24});
     let terminal =
         request(&mut ws, 1, "terminal.open", open, &mut events).await["result"]["terminal"].as_u64().unwrap();
     request(&mut ws, 2, "terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24}), &mut events).await;

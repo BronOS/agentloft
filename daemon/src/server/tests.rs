@@ -1,0 +1,258 @@
+//! The connection logic over an in-memory pipe (so time can be paused) or the real local socket, against a small state
+//! whose grant a test controls.
+
+use std::sync::Mutex;
+use std::sync::atomic::AtomicU32;
+
+use agentloft_protocol::{DeviceId, Target};
+use serde_json::{Value, json};
+use tokio::io::DuplexStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::protocol::Role;
+
+use super::*;
+use crate::access::{Grant, Resolve, Resolved};
+
+/// A state whose grant is `Some(owner)` for the first `grants` asks, then `None`; it records disconnects.
+struct Scripted {
+    grants: AtomicU32,
+    asked: AtomicU32,
+    disconnected: Mutex<Vec<ConnectionId>>,
+}
+
+impl Scripted {
+    fn new(grants: u32) -> Arc<Scripted> {
+        Arc::new(Scripted { grants: AtomicU32::new(grants), asked: AtomicU32::new(0), disconnected: Mutex::default() })
+    }
+}
+
+impl Resolve for Scripted {
+    fn resolve(&self, _: &Target) -> Option<Resolved> {
+        Some(Resolved::None)
+    }
+}
+
+impl Lookup for Scripted {
+    fn grant(&self, _: &Identity) -> Option<Grant> {
+        let n = self.asked.fetch_add(1, Ordering::SeqCst);
+        (n < self.grants.load(Ordering::SeqCst)).then_some(Grant::Owner { trusted: true })
+    }
+}
+
+impl Connections for Scripted {
+    fn disconnected(&self, connection: ConnectionId) {
+        self.disconnected.lock().unwrap().push(connection);
+    }
+}
+
+fn owner() -> Identity {
+    Identity::Owner { device: DeviceId::local() }
+}
+
+fn daemon(state: Arc<Scripted>) -> Arc<Daemon<Scripted>> {
+    let tokens = HashMap::from([("owner".to_string(), owner())]);
+    Arc::new(Daemon::new(Router::default(), state, tokens, Limits::default(), Arc::default()))
+}
+
+type Pipe = WebSocketStream<DuplexStream>;
+
+/// A connection over an in-memory pipe, served on a task; returns the client's end.
+async fn pipe(daemon: &Arc<Daemon<Scripted>>, transport: Transport) -> Pipe {
+    let (client, server) = tokio::io::duplex(1 << 20);
+    let server = WebSocketStream::from_raw_socket(server, Role::Server, Some(ws_config())).await;
+    let waiting = daemon.before_hello().expect("room before hello");
+    let daemon = daemon.clone();
+    tokio::spawn(async move {
+        let (tx, rx) = server.split();
+        let _ = connection(tx, rx, transport, &daemon, waiting).await;
+    });
+    WebSocketStream::from_raw_socket(client, Role::Client, None).await
+}
+
+async fn say_hello<S>(ws: &mut WebSocketStream<S>, token: &str, protocol: u32)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let hello = json!({"type": "hello", "token": token, "protocol": protocol}).to_string();
+    ws.send(Message::text(hello)).await.unwrap();
+}
+
+/// Every frame up to and including the close, as text or `close <code>`; pings are answered by the library.
+async fn frames<S>(ws: &mut WebSocketStream<S>) -> Vec<String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut out = Vec::new();
+    while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(60), ws.next()).await {
+        match msg {
+            Ok(Message::Text(t)) => out.push(t.as_str().to_string()),
+            Ok(Message::Close(frame)) => {
+                out.push(format!("close {}", frame.map_or(0, |f| u16::from(f.code))));
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+/// A revoke that runs between the hello's grant check and the connection joining the open map closes nothing (the
+/// connection is not open yet): the second check closes it with 4403, before its welcome goes out.
+#[tokio::test]
+async fn a_hello_racing_a_revoke_is_closed_with_4403() {
+    // One grant: the hello's check passes, the check after the insert finds the access ended.
+    let state = Scripted::new(1);
+    let d = daemon(state.clone());
+    let mut ws = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
+    let got = frames(&mut ws).await;
+    assert_eq!(got, vec![format!("close {}", close::ACCESS_REMOVED)], "no welcome, only the 4403");
+}
+
+/// The server pings every 10 s; a client that answers nothing for 25 s is dropped and detached (which frees any
+/// terminal size it owned), while one that answers stays.
+#[tokio::test(start_paused = true)]
+async fn a_silent_connection_is_dropped_and_its_size_freed() {
+    let state = Scripted::new(u32::MAX);
+    let d = daemon(state.clone());
+    let mut silent = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut silent, "owner", PROTOCOL_VERSION).await;
+    let mut live = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut live, "owner", PROTOCOL_VERSION).await;
+
+    // The live client reads (which answers each ping); the silent one is not polled at all.
+    let reader = tokio::spawn(async move {
+        let mut pings = 0;
+        while let Some(Ok(msg)) = live.next().await {
+            if matches!(msg, Message::Ping(_)) {
+                pings += 1;
+                if pings == 4 {
+                    return (pings, live);
+                }
+            }
+        }
+        (pings, live)
+    });
+    tokio::time::sleep(SILENCE + Duration::from_secs(1)).await;
+    assert_eq!(*state.disconnected.lock().unwrap(), vec![ConnectionId(1)], "the silent one is detached");
+    let got = frames(&mut silent).await;
+    assert_eq!(got.last().map(String::as_str), Some("close 1001"), "{got:?}");
+    let (pings, _live) = reader.await.unwrap();
+    assert_eq!(pings, 4, "the server kept pinging the live one");
+    assert_eq!(state.disconnected.lock().unwrap().len(), 1, "and kept it");
+}
+
+#[tokio::test]
+async fn another_protocol_is_protocol_mismatch() {
+    let d = daemon(Scripted::new(u32::MAX));
+    for token in ["owner", "nobody"] {
+        let mut ws = pipe(&d, Transport::Tcp).await;
+        say_hello(&mut ws, token, PROTOCOL_VERSION + 1).await;
+        let got = frames(&mut ws).await;
+        let first: Value = serde_json::from_str(&got[0]).unwrap();
+        assert_eq!(first["error"]["code"], "protocolMismatch", "{token}: the key-keeping answer");
+    }
+    let mut ws = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut ws, "nobody", PROTOCOL_VERSION).await;
+    let first: Value = serde_json::from_str(&frames(&mut ws).await[0]).unwrap();
+    assert_eq!(first["error"]["code"], "unauthenticated");
+}
+
+/// At most [`MAX_BEFORE_HELLO`] connections wait for their hello; one more is refused, and room comes back as they
+/// finish.
+#[tokio::test]
+async fn connections_before_hello_are_capped() {
+    let d = daemon(Scripted::new(u32::MAX));
+    let held: Vec<_> = (0..MAX_BEFORE_HELLO).map(|_| d.before_hello().expect("room")).collect();
+    assert!(d.before_hello().is_none(), "the 65th waits for nothing: refused");
+    drop(held);
+    assert!(d.before_hello().is_some());
+}
+
+/// Presence is reported on an identity's first open and last close only, in order: a close and an open racing a
+/// thousand times always leave the last report matching the count.
+#[test]
+fn presence_is_called_on_first_open_and_last_close_in_order() {
+    let presence = Arc::new(Presence::default());
+    let reports = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let who = owner();
+    let report = {
+        let reports = reports.clone();
+        move |_: &Identity, online: bool| reports.lock().unwrap().push(online)
+    };
+    presence.opened(&who, &report);
+    for _ in 0..1000 {
+        let (p1, p2) = (presence.clone(), presence.clone());
+        let (w1, w2) = (who.clone(), who.clone());
+        let (r1, r2) = (report.clone(), report.clone());
+        let open = std::thread::spawn(move || p1.opened(&w1, &r1));
+        let close = std::thread::spawn(move || p2.closed(&w2, &r2));
+        open.join().unwrap();
+        close.join().unwrap();
+    }
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.first(), Some(&true));
+    assert!(reports.windows(2).all(|w| w[0] != w[1]), "online and offline alternate: {reports:?}");
+    assert_eq!(reports.last(), Some(&true), "one connection is still open");
+    // The local shell and agents have no presence.
+    let quiet = Presence::default();
+    quiet.opened(&Identity::LocalShell, &|_: &Identity, _: bool| panic!("no presence for the local shell"));
+}
+
+/// On the local socket: no token is the local shell, a token the agents table knows is that agent, and anything else
+/// (the token file's included) gets `unauthenticated`, as an error frame before the close.
+#[tokio::test]
+async fn the_socket_names_the_shell_and_agents_and_answers_anyone_else_before_closing() {
+    use crate::ports::AgentTokens as _;
+    let dir = crate::auth::testdir::TestDir::new();
+    let path = dir.path().join("run/aloft.sock");
+    let listener = crate::auth::socket::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let listener = tokio::net::UnixListener::from_std(listener).unwrap();
+
+    let model = Arc::new(crate::ports::fake::MemModel::new(crate::ports::Time(0)));
+    let agents = Arc::new(crate::auth::AgentTokens::default());
+    let local = crate::auth::Secret::mint().unwrap();
+    let credentials = Credentials::new(local.hash(), model.clone(), agents.clone());
+    let agent = agents.mint(agentloft_protocol::TerminalId(7));
+    let state = Scripted::new(u32::MAX);
+    let d = Arc::new(Daemon { credentials: Arc::new(credentials), ..Arc::into_inner(daemon(state)).unwrap() });
+    tokio::spawn(serve_socket(listener, d));
+
+    let connect = || async {
+        let stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+        tokio_tungstenite::client_async("ws://localhost/", stream).await.unwrap().0
+    };
+    let mut shell = connect().await;
+    say_hello(&mut shell, "", PROTOCOL_VERSION).await;
+    let first: Value = serde_json::from_str(&frames_until_text(&mut shell).await).unwrap();
+    assert_eq!(first["type"], "welcome", "{first}");
+
+    let mut agent_ws = connect().await;
+    say_hello(&mut agent_ws, &agent, PROTOCOL_VERSION).await;
+    let first: Value = serde_json::from_str(&frames_until_text(&mut agent_ws).await).unwrap();
+    assert_eq!(first["type"], "welcome", "{first}");
+
+    for token in [local.text(), "owner", "made-up"] {
+        let mut ws = connect().await;
+        say_hello(&mut ws, token, PROTOCOL_VERSION).await;
+        let got = frames(&mut ws).await;
+        let first: Value = serde_json::from_str(&got[0]).unwrap();
+        assert_eq!(first["error"]["code"], "unauthenticated", "{got:?}");
+        assert_eq!(got.len(), 2, "the error, then the close: {got:?}");
+        assert!(got[1].starts_with("close"), "{got:?}");
+    }
+}
+
+async fn frames_until_text<S>(ws: &mut WebSocketStream<S>) -> String
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), ws.next()).await.unwrap().unwrap().unwrap() {
+            Message::Text(t) => return t.as_str().to_string(),
+            _ => continue,
+        }
+    }
+}
