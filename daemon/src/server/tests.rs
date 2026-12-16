@@ -256,3 +256,39 @@ where
         }
     }
 }
+
+/// One credential cannot multiply its connections (each with its own outbox and buckets): past its identity's most,
+/// a `hello` is answered `limited` with a retry time and closed, and a closed connection frees its place.
+#[tokio::test]
+async fn an_identity_s_connections_are_capped() {
+    let d = daemon(Scripted::new(u32::MAX));
+    let most = max_connections(&owner());
+    let mut open = Vec::new();
+    for _ in 0..most {
+        let mut ws = pipe(&d, Transport::Tcp).await;
+        say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
+        let welcome = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.unwrap().unwrap().unwrap();
+        assert!(welcome.to_text().unwrap().contains("\"welcome\""), "{welcome:?}");
+        open.push(ws);
+    }
+    assert_eq!(d.per_identity.count(&owner()), most);
+    let mut over = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut over, "owner", PROTOCOL_VERSION).await;
+    let got = frames(&mut over).await;
+    let error: Value = serde_json::from_str(&got[0]).unwrap();
+    assert_eq!((error["error"]["code"].as_str(), error["error"]["retryMs"].as_u64()), (Some("limited"), Some(5000)));
+    assert_eq!(got[1..], ["close 0".to_string()], "then closed, as every refused hello is");
+    assert_eq!(d.per_identity.count(&owner()), most, "the refused one was never counted");
+
+    let mut first = open.remove(0);
+    first.close(None).await.unwrap();
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while d.per_identity.count(&owner()) == most {
+        assert!(tokio::time::Instant::now() < until, "the closed connection was uncounted");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let mut again = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut again, "owner", PROTOCOL_VERSION).await;
+    let welcome = tokio::time::timeout(Duration::from_secs(10), again.next()).await.unwrap().unwrap().unwrap();
+    assert!(welcome.to_text().unwrap().contains("\"welcome\""), "a freed place is taken again");
+}

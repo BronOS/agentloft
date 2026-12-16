@@ -29,6 +29,18 @@ use crate::router::{Caller, ConnectionId, Router};
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 /// At most this many connections may be waiting to say `hello` at once; more are refused before the upgrade.
 pub const MAX_BEFORE_HELLO: usize = 64;
+/// How long a client refused for having too many connections is told to wait.
+const RETRY_CONNECTION_MS: u32 = 5_000;
+
+/// How many connections one identity may have open at once; a `hello` past it is answered `limited` and closed. A
+/// guest has a few (a browser tab or two), an owner more (several devices' tabs, the desktop app), so one credential
+/// cannot multiply its outboxes and buckets.
+pub fn max_connections(who: &Identity) -> u32 {
+    match who {
+        Identity::Guest { .. } | Identity::Agent { .. } => 8,
+        Identity::Owner { .. } | Identity::LocalShell => 32,
+    }
+}
 /// The largest message a client may send: `terminal.input` at its most (every byte a control character, escaped to six in
 /// JSON) and the envelope around it. A larger frame or message is refused before it is buffered, hello included.
 pub const MAX_CLIENT_MESSAGE: usize = 6 * crate::handlers::terminal::MAX_INPUT + 4 * 1024;
@@ -144,6 +156,52 @@ impl Presence {
     }
 }
 
+/// Open connections counted per identity, so [`max_connections`] holds.
+#[derive(Default)]
+struct PerIdentity(Arc<Mutex<HashMap<Identity, u32>>>);
+
+/// One of an identity's open connections, counted until dropped.
+struct Admitted {
+    counts: Arc<Mutex<HashMap<Identity, u32>>>,
+    who: Identity,
+}
+
+impl PerIdentity {
+    /// Counts one more connection of `who`, or `None` when it already has its most.
+    fn admit(&self, who: &Identity) -> Option<Admitted> {
+        let mut counts = self.0.lock().expect("per-identity lock");
+        let n = counts.entry(who.clone()).or_insert(0);
+        if *n >= max_connections(who) {
+            return None;
+        }
+        *n += 1;
+        Some(Admitted { counts: self.0.clone(), who: who.clone() })
+    }
+
+    #[cfg(test)]
+    fn count(&self, who: &Identity) -> u32 {
+        self.0.lock().expect("per-identity lock").get(who).copied().unwrap_or(0)
+    }
+}
+
+impl Drop for Admitted {
+    fn drop(&mut self) {
+        let last = {
+            let mut counts = self.counts.lock().expect("per-identity lock");
+            let n = counts.get_mut(&self.who).expect("an admitted identity is counted");
+            *n -= 1;
+            let last = *n == 0;
+            if last {
+                counts.remove(&self.who);
+            }
+            last
+        };
+        if last {
+            crate::audit::last_connection_closed(&self.who);
+        }
+    }
+}
+
 /// Everything a connection needs: the router and state, the credentials, the open connections, and where
 /// presence goes.
 pub struct Daemon<S> {
@@ -155,6 +213,7 @@ pub struct Daemon<S> {
     last_connection: AtomicU32,
     open: Arc<Open>,
     presence: Presence,
+    per_identity: PerIdentity,
     /// Where presence is reported; `None` in tests that do not watch it.
     access: Option<(Arc<dyn AccessStore>, Arc<dyn Clock>)>,
     /// Connections that have not said hello yet.
@@ -189,6 +248,7 @@ impl<S> Daemon<S> {
             last_connection: AtomicU32::new(0),
             open,
             presence: Presence::default(),
+            per_identity: PerIdentity::default(),
             access: Some((access, clock)),
             before_hello: Arc::default(),
         }
@@ -214,6 +274,7 @@ impl<S> Daemon<S> {
             last_connection: AtomicU32::new(0),
             open,
             presence: Presence::default(),
+            per_identity: PerIdentity::default(),
             access: None,
             before_hello: Arc::default(),
         }
@@ -368,6 +429,13 @@ where
             return Ok(tx.close().await?);
         }
     };
+    let Some(admitted) = daemon.per_identity.admit(&who) else {
+        crate::audit::too_many_connections(&who);
+        let mut e = WireError::new(ErrorCode::Limited, "too many connections with this credential");
+        e.retry_ms = Some(RETRY_CONNECTION_MS);
+        tx.send(frame(&ServerMessage::Error { id: None, error: e })).await?;
+        return Ok(tx.close().await?);
+    };
     let Some(id) = daemon.mint_connection() else {
         tx.send(frame(&error(None, ErrorCode::Failed, "no connection ids left; restart the daemon"))).await?;
         return Ok(tx.close().await?);
@@ -474,7 +542,7 @@ where
     if live {
         daemon.presence.closed(&who, &|w, online| daemon.report_presence(w, online));
     }
-    crate::audit::connection_closed(id);
+    drop(admitted);
     match ended {
         Ok(ended) => eprintln!("connection {} ended: {ended:?}", id.0),
         Err(e) => eprintln!("connection {} writer failed: {e}", id.0),
