@@ -7,8 +7,8 @@ afterEach(cleanup)
 
 const access = {
   devices: [
-    { id: 'local', name: 'Studio Mac', trusted: true, online: true, lastSeen: null },
-    { id: 'd1', name: 'Chrome', trusted: false, online: true, lastSeen: null },
+    { id: 'local', name: 'Studio Mac', trusted: true, online: true, lastSeen: null, pairedAt: '2026-12-01T10:00:00Z' },
+    { id: 'd1', name: 'Chrome', trusted: false, online: true, lastSeen: null, pairedAt: '2026-12-10T12:00:00Z' },
     { id: 'd2', name: 'Laptop', trusted: false, online: false, lastSeen: '2026-12-14T18:00:00Z' },
     { id: 'd3', name: 'agentloft app', trusted: true, online: false, lastSeen: null },
   ],
@@ -29,6 +29,15 @@ describe('Devices', () => {
     expect(within(row('agentloft app')).getByRole('button', { name: 'Remove agentloft app' })).toBeTruthy()
   })
 
+  it("a paired device says the day it was paired, as this browser counts days; this Mac was never paired", () => {
+    renderInApp(<Access />, { access })
+    const day = new Date('2026-12-10T12:00:00Z').toLocaleDateString('en-CA')
+    expect(row('Chrome').textContent).toContain(`this browser · paired ${day}`)
+    expect(row('Studio Mac').textContent).not.toContain('paired')
+    // A device listed by an older daemon, without the day, shows none.
+    expect(row('Laptop').textContent).not.toContain('paired')
+  })
+
   it("every row's button is named by its row for a screen reader", () => {
     renderInApp(<Access />, { access })
     const names = screen.getAllByRole('button', { name: /^(Remove|Sign out)/ }).map((b) => b.getAttribute('aria-label'))
@@ -39,7 +48,7 @@ describe('Devices', () => {
     renderInApp(<Access />, { access })
     expect(within(row('Studio Mac')).getByText('where agentloft runs')).toBeTruthy()
     expect(within(row('Studio Mac')).queryByText(/^seen /)).toBeNull()
-    expect(within(row('Chrome')).getByText('this browser')).toBeTruthy()
+    expect(within(row('Chrome')).getByText(/^this browser/)).toBeTruthy()
   })
 })
 
