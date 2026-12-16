@@ -4,9 +4,10 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use std::sync::Mutex;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 
-use super::{Scan, remember};
+use super::{Kept, Scan, answer};
 
 /// The families a scan of `dirs` finds, after checking it looked everywhere.
 fn scan(dirs: &[std::path::PathBuf], deadline: Instant) -> Vec<String> {
@@ -223,27 +224,86 @@ fn the_scan_stops_at_its_deadline() {
     assert_eq!(super::scan(&[dir.path().into()], Instant::now()), Scan { families: vec![], complete: false });
 }
 
-/// A scan cut short is answered but not kept: the next call scans again, and only a complete answer is kept.
-#[test]
-fn only_a_complete_scan_is_kept() {
-    let kept = Mutex::new(None);
-    let scans = std::cell::Cell::new(0);
-    let answer = |families: &[&str], complete| {
-        scans.set(scans.get() + 1);
-        Scan { families: families.iter().map(|f| f.to_string()).collect(), complete }
+/// A scan the test drives: it hands over each family sent on its channel, and ends (complete or not) when the
+/// channel sends `None` with the answer.
+/// A family found, or the end of the scan and whether it looked everywhere.
+type Step = Result<String, bool>;
+/// A scan, as `answer` takes it.
+type Scanner = Box<dyn FnOnce(&mut dyn FnMut(String)) -> bool + Send>;
+
+fn driven(scans: &Arc<Mutex<u32>>) -> (mpsc::Sender<Step>, Scanner) {
+    let (tx, rx) = mpsc::channel::<Step>();
+    let scans = scans.clone();
+    let scan = move |found: &mut dyn FnMut(String)| {
+        *scans.lock().unwrap() += 1;
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)).expect("the test drives the scan") {
+                Ok(family) => found(family),
+                Err(complete) => return complete,
+            }
+        }
     };
-    assert_eq!(remember(&kept, || answer(&["Menlo"], false)), ["Menlo"]);
-    assert_eq!(remember(&kept, || answer(&["Menlo", "MesloLGS NF"], true)), ["Menlo", "MesloLGS NF"]);
-    assert_eq!(remember(&kept, || answer(&["never asked"], true)), ["Menlo", "MesloLGS NF"]);
-    assert_eq!(scans.get(), 2);
+    (tx, Box::new(scan))
+}
+
+/// Waits (at most 10 s) until `kept` holds no running scan.
+fn settled(kept: &Arc<Mutex<Kept>>) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while kept.lock().unwrap().scanning {
+        assert!(Instant::now() < until, "the scan ended");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A call never waits for the folders: it answers what was found so far while a scan runs, starts no second scan,
+/// keeps what a scan cut short found and scans again on the next call, and stops scanning once one looked everywhere.
+#[test]
+fn a_call_answers_at_once_and_a_short_scan_is_tried_again() {
+    let kept = Arc::new(Mutex::new(Kept::default()));
+    let scans = Arc::new(Mutex::new(0));
+    let (first, scan) = driven(&scans);
+    let started = Instant::now();
+    assert_eq!(answer(&kept, scan), Vec::<String>::new(), "nothing found yet, and no waiting for it");
+    first.send(Ok("Menlo".into())).unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while kept.lock().unwrap().found.is_empty() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (unused, second_scan) = driven(&scans);
+    assert_eq!(answer(&kept, second_scan), ["Menlo"], "what was found so far, while the scan runs");
+    assert!(started.elapsed() < Duration::from_secs(1), "neither call waited for the scan");
+    drop(unused);
+    first.send(Err(false)).unwrap();
+    settled(&kept);
+    assert_eq!(*scans.lock().unwrap(), 1, "no second scan while one ran");
+
+    let (again, scan) = driven(&scans);
+    assert_eq!(answer(&kept, scan), ["Menlo"], "a short scan's families are kept, and the next call scans again");
+    again.send(Ok("MesloLGS NF".into())).unwrap();
+    again.send(Err(true)).unwrap();
+    settled(&kept);
+    assert_eq!(*scans.lock().unwrap(), 2);
+    let (never, scan) = driven(&scans);
+    assert_eq!(answer(&kept, scan), ["Menlo", "MesloLGS NF"]);
+    drop(never);
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(*scans.lock().unwrap(), 2, "a complete list is not scanned again");
 }
 
 /// Prints what this machine has: `cargo test -p agentloft-daemon --lib this_machines_fonts -- --ignored --nocapture`.
 #[test]
 #[ignore = "reads this machine's font folders"]
 fn this_machines_fonts() {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let started = Instant::now();
-    let found = super::families();
-    println!("{} families in {} ms:\n{}", found.len(), started.elapsed().as_millis(), found.join("\n"));
-    assert!(!found.is_empty());
+    let found = super::scan(&super::folders(home.as_deref()), started + super::SCAN_LIMIT);
+    let ms = started.elapsed().as_millis();
+    println!(
+        "{} families in {ms} ms (complete: {}):\n{}",
+        found.families.len(),
+        found.complete,
+        found.families.join("\n")
+    );
+    assert!(!found.families.is_empty());
 }
