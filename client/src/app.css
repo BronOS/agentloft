@@ -14,7 +14,7 @@ body { margin: 0; overflow: hidden; }
 
 /* ── The main window ── */
 .window {
-  --gap: 8px; position: relative; height: calc(100dvh - var(--al-top, 0px)); margin-top: var(--al-top, 0px); display: grid; background: var(--al-bg-bar);
+  --gap: 8px; --head-h: 36px; position: relative; height: calc(100dvh - var(--al-top, 0px)); margin-top: var(--al-top, 0px); display: grid; background: var(--al-bg-bar);
   grid-template-columns: 58px 268px minmax(0, 1fr); grid-template-rows: var(--al-bar-h) minmax(0, 1fr);
 }
 .window[data-left='closed'] { grid-template-columns: 58px 0 minmax(0, 1fr); }
@@ -44,7 +44,9 @@ body { margin: 0; overflow: hidden; }
 /* A long folder gives way first (cut with an ellipsis); the project's name keeps its room. */
 .proj-btn .path { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; font-size: var(--al-text-s); color: var(--al-fg-subtle); white-space: nowrap; }
 .proj-btn:is(:hover, [aria-expanded='true']) .path { color: var(--al-fg-muted); }
-.newtab { display: flex; align-items: center; gap: 8px; height: 32px; margin: 8px 10px 6px; padding: 0 10px; justify-content: flex-start; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 1px 2px var(--al-shadow); }
+/* The New tab button lines up with the terminal's header across the window: its edges on the card's top border and
+   the header's bottom line (the header plus the card's 1px border), so their middles are one line. */
+.newtab { flex: none; display: flex; align-items: center; gap: 8px; height: calc(var(--head-h) + 1px); margin: 0 10px 6px; padding: 0 10px; justify-content: flex-start; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 1px 2px var(--al-shadow); }
 .newtab .key { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-weight: 400; }
 .newtab[aria-expanded='true'] { border-color: var(--al-accent); box-shadow: 0 0 0 3px var(--al-accent-soft); }
 .cap { display: flex; align-items: center; gap: 6px; padding: 8px 12px 4px; font-size: var(--al-text-s); font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--al-fg-subtle); }
@@ -82,7 +84,7 @@ body { margin: 0; overflow: hidden; }
 
 .card { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-shadow: 0 1px 2px var(--al-shadow); }
 .centre { grid-column: 3; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; position: relative; }
-.ch { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); font-weight: 600; min-width: 0; }
+.ch { flex: none; height: var(--head-h); display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); font-weight: 600; min-width: 0; }
 .ch .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch .meta { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch .sp { flex: 1; }
