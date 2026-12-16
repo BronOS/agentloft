@@ -137,6 +137,54 @@ pub struct State {
 struct Ended {
     tabs: std::collections::HashSet<TerminalId>,
     projects: std::collections::HashSet<ProjectId>,
+    /// The tab closes claimed and not yet committed (or failed): a second close waits for the first one's outcome.
+    closing: HashMap<TerminalId, Arc<Closing>>,
+}
+
+impl Ended {
+    /// Claims tab `id`'s close; false if a close or a removal claimed it first.
+    fn claim(&mut self, id: TerminalId) -> bool {
+        let claimed = self.tabs.insert(id);
+        if claimed {
+            self.closing.insert(id, Arc::default());
+        }
+        claimed
+    }
+}
+
+/// A claimed close's outcome: whether its delete committed, once it did or failed.
+#[derive(Default)]
+struct Closing {
+    committed: Mutex<Option<bool>>,
+    settled: std::sync::Condvar,
+}
+
+/// How long a close waits for another close of the same tab to commit or fail: a store write, so well within this.
+const CLOSING_WAIT: Duration = Duration::from_secs(10);
+
+/// Ends tab `id`'s claimed close: `committed`, or failed (the claim is let go, so a later close tries again). Whoever
+/// waits for it hears the outcome.
+/// Settles a committed close when dropped: after the tab is torn down, however that ends.
+struct SettleOnDrop<'a>(&'a Mutex<Ended>, TerminalId);
+
+impl Drop for SettleOnDrop<'_> {
+    fn drop(&mut self) {
+        settle(self.0, self.1, true);
+    }
+}
+
+fn settle(ended: &Mutex<Ended>, id: TerminalId, committed: bool) {
+    let closing = {
+        let mut ended = ended.lock().expect("ended lock");
+        if !committed {
+            ended.tabs.remove(&id);
+        }
+        ended.closing.remove(&id)
+    };
+    if let Some(closing) = closing {
+        *closing.committed.lock().expect("closing lock") = Some(committed);
+        closing.settled.notify_all();
+    }
 }
 
 /// A connection's attach tokens and snapshot build slot.
@@ -412,7 +460,7 @@ impl State {
                 let close = current
                     && wanted
                     && !shutting_down.load(Ordering::SeqCst)
-                    && ended.lock().expect("ended lock").tabs.insert(id);
+                    && ended.lock().expect("ended lock").claim(id);
                 (current, close)
             };
             if !current {
@@ -422,13 +470,15 @@ impl State {
                 // Committed before the tab goes: a failed delete keeps the exited view, as "never" would.
                 match records.delete_terminal(id) {
                     Ok(()) => {
-                        if close_tab(live, &terminals, &records, tokens.as_ref()) {
+                        let closed = close_tab(live, &terminals, &records, tokens.as_ref());
+                        settle(&ended, id, true);
+                        if closed {
                             return;
                         }
                     }
                     Err(e) => {
                         eprintln!("terminal {}: its program exited; closing the tab: {e:?}", id.0);
-                        ended.lock().expect("ended lock").tabs.remove(&id);
+                        settle(&ended, id, false);
                     }
                 }
             }
@@ -514,33 +564,63 @@ impl State {
 
     /// `terminal.close`: claims the tab (from then on no run of it registers, so a Run again or a restore that is
     /// starting one ends it instead), commits its removal, then closes its run (see [`close_tab`]) or drops a tab with
-    /// no process.
+    /// no process. A close another one claimed first (a second click, or "close when the program exits") answers that
+    /// one's outcome: ok once it committed; if it failed, this close tries in its turn and answers for itself.
     pub fn close(&self, id: TerminalId) -> Result<(), crate::router::HandlerError> {
-        let (run, dormant) = {
-            let terminals = self.terminals.lock().expect("terminals lock");
-            let run = terminals.get(&id).cloned();
-            let dormant = self.dormant.lock().expect("dormant lock").contains_key(&id);
-            if run.is_none() && !dormant {
-                return Err(CLOSED.into());
+        for _ in 0..3 {
+            let (run, dormant, other) = {
+                let terminals = self.terminals.lock().expect("terminals lock");
+                let run = terminals.get(&id).cloned();
+                let dormant = self.dormant.lock().expect("dormant lock").contains_key(&id);
+                if run.is_none() && !dormant {
+                    return Err(CLOSED.into());
+                }
+                let mut ended = self.ended.lock().expect("ended lock");
+                let other = if ended.claim(id) { None } else { Some(ended.closing.get(&id).cloned()) };
+                (run, dormant, other)
+            };
+            match other {
+                None => return self.close_claimed(id, run, dormant),
+                // Committed already, or claimed by a removal of its project: closed.
+                Some(None) => return Ok(()),
+                Some(Some(closing)) => {
+                    let committed = closing.committed.lock().expect("closing lock");
+                    let (committed, _) = closing
+                        .settled
+                        .wait_timeout_while(committed, CLOSING_WAIT, |c| c.is_none())
+                        .expect("closing lock");
+                    match *committed {
+                        Some(true) => return Ok(()),
+                        Some(false) => continue, // that close failed and let go: this one tries
+                        None => break,
+                    }
+                }
             }
-            if !self.ended.lock().expect("ended lock").tabs.insert(id) {
-                return Ok(()); // closing already
-            }
-            (run, dormant)
-        };
+        }
+        Err("the tab is still closing".into())
+    }
+
+    /// The rest of [`State::close`], once it claimed tab `id`.
+    fn close_claimed(
+        &self,
+        id: TerminalId,
+        run: Option<Arc<Live>>,
+        dormant: bool,
+    ) -> Result<(), crate::router::HandlerError> {
         // Committed before anything is torn down: a failed delete leaves the tab as it was, and answers why.
         let committed = match run {
             Some(_) => self.records.delete_terminal(id),
             None => self.records.remove_terminal(id),
         };
         if let Err(e) = committed {
-            self.ended.lock().expect("ended lock").tabs.remove(&id);
+            settle(&self.ended, id, false);
             // The store's own words, as every other failed write answers them.
             return Err(match e {
                 crate::ports::DomainError::NotFound => CLOSED.into(),
                 e => e.into(),
             });
         }
+        let _settle = SettleOnDrop(&self.ended, id);
         match run {
             Some(run) => {
                 close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref());
@@ -757,6 +837,29 @@ mod tests {
 
     fn shell(s: &State, project: &ProjectId) -> Result<TerminalId, String> {
         s.open(project, Launch::Shell, None, &owner(), 80, 24)
+    }
+
+    /// A close that finds another close of the tab mid-commit (the program exited and "close when it exits" claimed
+    /// it) answers that one's outcome: it waits; if that close failed, it closes the tab itself; if that one committed,
+    /// it answers ok. Never ok for a tab that stays.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_close_behind_another_answers_its_outcome() {
+        let (s, _) = fake_state(&["p1"], FakeScript::default());
+        let (failed, committed) = (shell(&s, &p1()).unwrap(), shell(&s, &p1()).unwrap());
+        for (id, first_commits) in [(failed, false), (committed, true)] {
+            assert!(s.ended.lock().unwrap().claim(id), "the first close claims tab {id:?}");
+            let second = tokio::task::spawn_blocking({
+                let s = s.clone();
+                move || s.close(id)
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!second.is_finished(), "the second close waits for the first one's outcome");
+            settle(&s.ended, id, first_commits);
+            let answer = second.await.unwrap();
+            assert!(answer.is_ok(), "the second close of tab {id:?}: {:?}", answer.err().map(|e| format!("{e:?}")));
+        }
+        let records: Vec<TerminalId> = s.model.terminal_records().iter().map(|r| r.id).collect();
+        assert!(!records.contains(&failed), "the second close closed the tab the first one failed to");
     }
 
     #[tokio::test]
