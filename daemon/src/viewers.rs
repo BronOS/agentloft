@@ -74,6 +74,8 @@ pub struct Live {
     pub project: ProjectId,
     pub terminal: Arc<Terminal>,
     inner: Mutex<Inner>,
+    /// Signalled when a viewer's snapshot is queued or a viewer goes: a close waits for the ones being built.
+    started: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -162,7 +164,7 @@ fn snapshot_frame(id: TerminalId, s: &Snapshot) -> Vec<u8> {
 
 impl Live {
     pub fn new(id: TerminalId, project: ProjectId, terminal: Arc<Terminal>) -> Live {
-        Live { id, project, terminal, inner: Mutex::default() }
+        Live { id, project, terminal, inner: Mutex::default(), started: tokio::sync::Notify::new() }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -338,6 +340,7 @@ impl Live {
                 match outbox.send_binary(frame.clone()) {
                     Ok(()) => {
                         v.started = true;
+                        self.started.notify_waiters();
                         let resyncs = v.resyncs.clone();
                         if let Some(code) = exited {
                             outbox.send_event::<TerminalExit>(&TerminalExitData { terminal: self.id, code });
@@ -475,6 +478,7 @@ impl Live {
         let lost_owner = {
             let mut inner = self.lock();
             let removed = inner.viewers.remove(&connection);
+            self.started.notify_waiters();
             let was_owner = inner.owner == Some(connection);
             if was_owner {
                 inner.owner = None;
@@ -565,6 +569,19 @@ impl Live {
             _ => None,
         };
         self.announce_exit(code);
+        // A viewer whose snapshot is still being built is told the exit right after its snapshot: wait for that
+        // (until the same deadline), or it would find itself gone and get neither.
+        loop {
+            let started = self.started.notified();
+            tokio::pin!(started);
+            started.as_mut().enable();
+            if self.lock().viewers.values().all(|v| v.started) {
+                break;
+            }
+            if tokio::time::timeout_at(deadline, started).await.is_err() {
+                break;
+            }
+        }
         // Removed under the viewers' lock, with the viewers: a viewer starting now either is told the exit while the
         // terminal is still there, or finds itself gone.
         let viewers = {
