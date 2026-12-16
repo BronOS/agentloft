@@ -128,8 +128,6 @@ test('a guest never learns a command’s argv: not from the tab list, the header
   await expect.poll(async () => (await list.locator('.vt .lbl').allTextContents()).length).toBeGreaterThanOrEqual(4)
   await list.getByRole('listitem').last().getByRole('button').first().click()
   await expect(screen(guest)).toContainText('started')
-  // The header names the tab's kind: this one is a command, not a shell.
-  await expect.soft(guest.getByRole('main').locator('.ch .meta')).not.toHaveText('shell')
   const where = {
     'window title': await guest.title(),
     'tab list': (await list.textContent()) ?? '',
@@ -140,4 +138,23 @@ test('a guest never learns a command’s argv: not from the tab list, the header
     expect(text.includes('qa-argv-secret-7'), `the guest's ${place} shows the argv: ${text}`).toBe(false)
   }
   expect((await pageText(guest)).includes('qa-argv-secret-7'), 'the argv is nowhere in the guest page').toBe(false)
+})
+
+test('a guest’s card header does not call a command tab a shell', async ({ context }) => {
+  const client = await daemon.owner()
+  const opened = await client.call('terminal.open', {
+    project: seeded.project,
+    launch: { kind: 'command', argv: ['sh', '-c', 'echo kind-check; sleep 600'] },
+    title: 'kind-check',
+    cols: 100,
+    rows: 30,
+  })
+  const guest = await joinAsGuest(context, await daemon.invite({ project: seeded.project, name: 'Kim' }))
+  await guest.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 'kind-check', exact: true }).click()
+  await expect(screen(guest)).toContainText('kind-check')
+  await expect(guest.getByRole('main', { name: 'kind-check' }).locator('.ch .meta')).not.toHaveText('shell')
+  // Positive control: a shell tab's header does say shell.
+  await guest.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 't1', exact: true }).click()
+  await expect(guest.getByRole('main', { name: 't1' }).locator('.ch .meta')).toHaveText('shell')
+  await client.call('terminal.close', { terminal: opened.terminal })
 })

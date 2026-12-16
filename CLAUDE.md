@@ -43,10 +43,10 @@ clickable mock-ups, the design system, the v1 findings), and every Step 3 screen
   (builds the client, then the daemon embedding it, then Playwright in Chromium and WebKit; once:
   `pnpm -C client exec playwright install chromium webkit`). Build the client before a release daemon: without
   `client/dist` the daemon serves a "how to build" page.
-- Try it: `cargo run -p agentloft-daemon` (port 7433, the real data folder), then `cargo run -p aloft -- open` prints a
-  one-time link and opens it (`--print` only prints). For a throwaway run, set `AGENTLOFT_DATA_DIR` to a new folder
-  under `/tmp` (mode 0700; the socket path must stay short), `HOME` inside it and `--port` to a free port. Never run
-  `claude` or `codex` in a tab of a test daemon.
+- Try it: `cargo run -p agentloft-daemon --bin agentloft-daemon` (port 7433, the real data folder), then
+  `cargo run -p aloft -- open` prints a one-time link and opens it (`--print` only prints). For a throwaway run, set
+  `AGENTLOFT_DATA_DIR` to a new folder under `/tmp` (mode 0700; the socket path must stay short), `HOME` inside it and
+  `--port` to a free port. Never run `claude` or `codex` in a tab of a test daemon.
 - `cargo build --release -p agentloft-daemon -p agentloft-bench && target/release/agentloft-bench`: the bench. One
   line per measure; exit 1 is a failed gate, 2 a bench that could not run. The defaults are CI's budgets (memory < 50
   MB, echo p99 < 50 ms, flood ping reported); on a person's machine add `--echo-p99-ms 10 --flood-ping-p99-ms 50`.

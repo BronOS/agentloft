@@ -61,16 +61,23 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
     let guest_id = welcome["principal"]["guest"].as_str().unwrap().to_string();
     let (mut sink, mut stream) = ws.split();
 
-    // The flood: requests back to back, up to 64 in flight (the halves share one socket behind a lock, so an
-    // unbounded writer would starve this test's own reader), each id noted once it is written.
+    // The flood: requests back to back. Until the removal at most 64 are in flight (the halves share one socket
+    // behind a lock, so an unbounded writer would starve this test's own reader before anything is answered); after
+    // it, no limit, so requests keep coming while nothing is answered. Each id is noted before it is written, so an
+    // id above the one noted at the removal was written after it.
     let last_sent = Arc::new(AtomicU32::new(0));
     let answered = Arc::new(AtomicU32::new(0));
+    let removed_now = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let writer = {
-        let (last_sent, answered, stop) = (last_sent.clone(), answered.clone(), stop.clone());
+        let (last_sent, answered, removed_now, stop) =
+            (last_sent.clone(), answered.clone(), removed_now.clone(), stop.clone());
         tokio::spawn(async move {
             for id in 1..=200_000u32 {
-                while id > answered.load(Ordering::SeqCst) + 64 && !stop.load(Ordering::SeqCst) {
+                while id > answered.load(Ordering::SeqCst) + 64
+                    && !removed_now.load(Ordering::SeqCst)
+                    && !stop.load(Ordering::SeqCst)
+                {
                     tokio::task::yield_now().await;
                 }
                 if stop.load(Ordering::SeqCst) {
@@ -78,10 +85,11 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
                 }
                 let method = if id % 2 == 0 { "state.sync" } else { "system.ping" };
                 let req = json!({"type": "request", "id": id, "method": method, "params": {}});
+                last_sent.store(id, Ordering::SeqCst);
                 if sink.send(Message::text(req.to_string())).await.is_err() {
                     break;
                 }
-                last_sent.store(id, Ordering::SeqCst);
+                tokio::task::yield_now().await;
             }
         })
     };
@@ -127,6 +135,7 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
     let removed = owner.call("access.removeGuest", json!({"guest": guest_id})).await;
     // Every id above this one was written after the owner was told the guest is gone.
     let sent_at_removal = last_sent.load(Ordering::SeqCst);
+    removed_now.store(true, Ordering::SeqCst);
     assert!(removed.get("result").is_some(), "{removed}");
 
     // Keep flooding a little past the removal, then stop.
@@ -142,6 +151,8 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
         sent_at_removal,
         last_sent.load(Ordering::SeqCst)
     );
+    let written_after = last_sent.load(Ordering::SeqCst).saturating_sub(sent_at_removal);
+    assert!(written_after >= 1, "the flood went on after the removal (positive control for the check below)");
     assert!(
         got.answered.len() >= 10,
         "the flood was answered before the removal (positive control): {} answers",

@@ -15,7 +15,7 @@ Needs Rust (stable), Node 26 and pnpm 12.
 ```sh
 pnpm install                       # once
 pnpm -C client build               # the web client; the daemon embeds it at compile time
-cargo run --release -p agentloft-daemon
+cargo run --release -p agentloft-daemon --bin agentloft-daemon
 ```
 
 The daemon listens on `http://localhost:7433`, loopback only, and keeps its data in the platform's data folder
@@ -32,15 +32,16 @@ once, for two minutes, in one browser. From there:
   tab menu, or "Command…", which runs a command line as words, never through a shell.
 - **Restart:** stop the daemon (Ctrl+C) and start it again: projects, tabs and settings are back. Shells start fresh;
   commands come back stopped, with "Run again". A browser that was signed in stays signed in.
-- **Guests:** Share (or Settings › Devices and guests › Invite…) makes a one-time link for a guest, who watches the
-  project's tabs, or only the ones you pick, and cannot type. Open it in another window of the same browser to try
-  it. Remove ends the guest's window at once.
+- **Guests:** Share (or Settings › Devices and guests › Invite…) makes a one-time link for a guest, who watches
+  the project's tabs, or only the ones you pick, and cannot type. Open it in another window of the same browser to
+  try it. Remove ends the guest's window at once.
 
 To try it without touching your real data, give it a throwaway data folder (mode 0700, short path) and a free port:
 
 ```sh
-mkdir -m 700 /tmp/al-try && AGENTLOFT_DATA_DIR=/tmp/al-try cargo run -p agentloft-daemon -- --port 7450
-AGENTLOFT_DATA_DIR=/tmp/al-try cargo run -p aloft -- open
+mkdir -m 700 /tmp/al-try
+AGENTLOFT_DATA_DIR=/tmp/al-try cargo run -p agentloft-daemon --bin agentloft-daemon -- --port 7450
+AGENTLOFT_DATA_DIR=/tmp/al-try cargo run -p aloft -- open     # in another terminal
 ```
 
 Tests and the bench: see `CLAUDE.md` (Commands).

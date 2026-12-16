@@ -72,15 +72,26 @@ test('This Mac: the Trusted chip on the name line, the same row height, "where a
   const mac = page.locator('.dev-row').filter({ hasText: 'This Mac' })
   const browserRow = page.locator('.dev-row').filter({ hasText: 'this browser' })
   await expect(mac).toBeVisible()
+  await expect(browserRow).toBeVisible()
+  // The geometry first: the chip's middle on the name's middle (the name's own text, wherever the chip is put).
+  const middles = await mac.evaluate((row) => {
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+    let name: Text | null = null
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent?.includes('This Mac')) name = n as Text
+    const chip = [...row.querySelectorAll('.al-chip')].find((c) => c.textContent?.includes('Trusted'))
+    if (!name || !chip) return null
+    const range = document.createRange()
+    range.selectNodeContents(name)
+    const a = range.getBoundingClientRect()
+    const b = chip.getBoundingClientRect()
+    return { name: a.top + a.height / 2, chip: b.top + b.height / 2 }
+  })
+  expect(middles, 'This Mac has a name and a Trusted chip').not.toBeNull()
+  expect(Math.abs(middles!.chip - middles!.name), 'the chip is centred on the name line').toBeLessThanOrEqual(2)
+  const [macBox, browserBox] = [(await mac.boundingBox())!, (await browserRow.boundingBox())!]
+  expect(Math.abs(macBox.height - browserBox.height), 'This Mac’s row is as tall as the others').toBeLessThanOrEqual(1)
   await expect(mac).not.toContainText('seen never')
   await expect(mac).toContainText('where agentloft runs')
-  const [macBox, browserBox] = [(await mac.boundingBox())!, (await browserRow.boundingBox())!]
-  expect(Math.abs(macBox.height - browserBox.height)).toBeLessThanOrEqual(1)
-  const chip = mac.getByText('Trusted')
-  const chipBox = (await chip.boundingBox())!
-  const name = mac.getByText('This Mac', { exact: true })
-  const nameBox = (await name.boundingBox())!
-  expect(Math.abs(chipBox.y + chipBox.height / 2 - (nameBox.y + nameBox.height / 2))).toBeLessThanOrEqual(2)
 })
 
 // A paired browser's name carries the day it was paired. Next to it the page shows times in the browser's own zone;
