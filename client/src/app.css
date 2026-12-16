@@ -14,7 +14,7 @@ body { margin: 0; overflow: hidden; }
 
 /* ── The main window ── */
 .window {
-  --gap: 8px; position: relative; height: 100dvh; display: grid; background: var(--al-bg-bar);
+  --gap: 8px; position: relative; height: calc(100dvh - var(--al-top, 0px)); margin-top: var(--al-top, 0px); display: grid; background: var(--al-bg-bar);
   grid-template-columns: 58px 268px minmax(0, 1fr); grid-template-rows: var(--al-bar-h) minmax(0, 1fr);
 }
 .window[data-left='closed'] { grid-template-columns: 58px 0 minmax(0, 1fr); }
@@ -112,6 +112,11 @@ body { margin: 0; overflow: hidden; }
 .argv { display: flex; flex-wrap: wrap; gap: 6px; min-height: 26px; align-items: center; }
 .argv code { font: 12px var(--al-font-mono); padding: 2px 6px; border-radius: var(--al-radius-s); background: var(--al-surface-2); border: 1px solid var(--al-border); white-space: pre; }
 
+/* The bar that says the daemon now serves a newer client. It takes the top of the page; the window moves down. */
+:root:has(.update-bar) { --al-top: 34px; }
+.update-bar { position: fixed; inset: 0 0 auto; z-index: 40; height: var(--al-top); display: flex; align-items: center; justify-content: center; gap: 12px;
+  background: var(--al-accent-soft); color: var(--al-fg); border-bottom: 1px solid var(--al-border); font-size: var(--al-text-s); }
+
 /* The guest view: no rail, no + menu, no settings */
 .window[data-guest] { grid-template-columns: 0 240px minmax(0, 1fr); }
 .window[data-guest] .rail { display: none; }
@@ -143,7 +148,7 @@ body { margin: 0; overflow: hidden; }
 .slot[hidden] { display: none; }
 
 /* ── Settings ── */
-.settings { height: 100dvh; display: grid; grid-template-columns: 252px minmax(0, 1fr); background: var(--al-bg); }
+.settings { height: calc(100dvh - var(--al-top, 0px)); margin-top: var(--al-top, 0px); display: grid; grid-template-columns: 252px minmax(0, 1fr); background: var(--al-bg); }
 .nav { display: flex; flex-direction: column; min-height: 0; background: var(--al-bg-bar); border-right: 1px solid var(--al-border); }
 .nav-top { height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 16px; }
 .back { margin: 2px 10px 8px; justify-content: flex-start; gap: 8px; height: 30px; display: flex; align-items: center; }

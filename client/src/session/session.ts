@@ -32,12 +32,14 @@ export type Status =
 export interface View {
   readonly status: Status
   readonly model: Model | null
+  /** A reconnect found a daemon serving another client build than the one this page loaded: a reload brings it. */
+  readonly updated: boolean
 }
 
 /** The part of the sdk client a session uses (tests pass the real one over a stub WebSocket). */
 export type LiveClient = Pick<
   Client,
-  'connection' | 'principal' | 'closed' | 'call' | 'on' | 'onFrame' | 'onResync' | 'sync' | 'close'
+  'connection' | 'principal' | 'client' | 'closed' | 'call' | 'on' | 'onFrame' | 'onResync' | 'sync' | 'close'
 >
 
 export interface SessionDeps {
@@ -70,7 +72,9 @@ export function backoffMs(attempt: number): number {
 export class Session {
   readonly role: Role
   #deps: SessionDeps
-  #view: View = { status: { kind: 'connecting' }, model: null }
+  #view: View = { status: { kind: 'connecting' }, model: null, updated: false }
+  /** The client build the first welcome named: the one this page was loaded from. */
+  #build: string | null = null
   #listeners = new Set<() => void>()
   #clientListeners = new Set<(client: LiveClient | null) => void>()
   #client: LiveClient | null = null
@@ -184,7 +188,8 @@ export class Session {
     client.onResync(() => void this.#sync(client).catch(() => {}))
     await this.#sync(client)
     this.#client = client
-    this.#set({ status: { kind: 'live' } })
+    this.#build ??= client.client
+    this.#set({ status: { kind: 'live' }, updated: this.#view.updated || client.client !== this.#build })
     this.#sendAppearance()
     for (const listener of this.#clientListeners) listener(client)
   }

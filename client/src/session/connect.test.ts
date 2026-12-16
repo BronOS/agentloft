@@ -22,6 +22,9 @@ const tab = (terminal: number, title: string): TabInfo => ({
   run: 1,
   state: { kind: 'running' },
 })
+/** The nth socket answers sync with an empty snapshot and everything else with {}. */
+const serve = (n: number) =>
+  StubSocket.opened[n]!.serve((r) => ({ type: 'response', id: r.id, result: r.method === 'state.sync' ? snapshot() : {} }))
 const event = (seq: number, data: TabInfo): ServerMessage => ({ type: 'event', topic: 'terminal.changed', seq, data })
 
 function start() {
@@ -92,6 +95,29 @@ describe('connect and sync', () => {
     await until(() => s.view.status.kind === 'live')
     expect(StubSocket.opened[1]!.requests.map((r) => r.method)).toEqual(['state.sync', 'client.appearance'])
     expect(clients).toEqual([7, null, 7])
+    s.stop()
+  })
+
+  it('a reconnect to a daemon serving another client build marks the page updated; the same build does not', async () => {
+    const builds = ['a', 'a', 'b']
+    StubSocket.hello = () => ({
+      type: 'welcome',
+      protocol: 2,
+      principal: { kind: 'owner', device: 'd1', trusted: false },
+      connection: 7,
+      client: builds[StubSocket.opened.length - 1]!,
+    })
+    const s = start()
+    for (const n of [0, 1, 2]) {
+      await until(() => StubSocket.opened.length === n + 1)
+      serve(n)
+      await until(() => s.view.status.kind === 'live')
+      expect(s.view.updated, `after welcome ${n + 1} (${builds[n]})`).toBe(n === 2)
+      if (n < 2) {
+        StubSocket.opened[n]!.serverClose(1006)
+        await until(() => s.view.status.kind === 'reconnecting')
+      }
+    }
     s.stop()
   })
 
