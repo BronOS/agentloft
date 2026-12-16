@@ -1,8 +1,8 @@
 //! `state.sync`: the caller's snapshot and where its event stream stands (ADR 0019).
 
-use agentloft_protocol::{ErrorCode, StateSync, WireError};
+use agentloft_protocol::{ErrorCode, StateSync, TabsChanged, TabsChangedData, WireError};
 
-use crate::access::{principal_kind, view_snapshot};
+use crate::access::{Grant, principal_kind, view_snapshot};
 use crate::router::{HandlerError, Router};
 use crate::state::State;
 
@@ -14,8 +14,67 @@ pub fn register(r: &mut Router<State>) {
         let live = state.live_status();
         // Under the model's emit mutex: no event is both in the snapshot and after its seq.
         let full = state.model.snapshot(live.as_ref(), &mut || caller.outbox.seq());
+        // A guest's tab list as of the snapshot, so a list that has not changed for it is not sent again.
+        if let Grant::Guest { project, .. } = &grant {
+            let tabs = full.tabs.iter().filter(|t| &t.project == project).cloned().collect();
+            caller.outbox.seed::<TabsChanged>(full.seq, &TabsChangedData { project: project.clone(), tabs });
+        }
         let mut seen = view_snapshot(&grant, &full);
         seen.me = principal_kind(&caller.identity, &grant);
         Ok(seen)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use agentloft_protocol::{TabsChanged, TabsChangedData};
+    use serde_json::json;
+
+    use crate::state::{fake, guest, owner};
+    use crate::terminal::fake::FakeScript;
+    use crate::viewers::testing::Conn;
+
+    /// After `state.sync`, a guest is not sent its tab list again until that list changes for it: the snapshot
+    /// counts as the last list sent.
+    #[tokio::test]
+    async fn a_guest_s_synced_tab_list_is_not_restated_unchanged() {
+        let f = fake(&["p1"], FakeScript::default());
+        let r = crate::router();
+        let o = Conn::new(&f.state, owner(), 1);
+        o.call(
+            &r,
+            &f.state,
+            "terminal.open",
+            json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
+        )
+        .unwrap();
+        let g = Conn::new(&f.state, guest(1), 2);
+        g.call(&r, &f.state, "state.sync", json!({})).unwrap();
+        let live = f.state.live_status();
+        let tabs = f.state.model.snapshot(live.as_ref(), &mut || 0).tabs;
+        let mut list = TabsChangedData { project: agentloft_protocol::ProjectId("p1".into()), tabs };
+        assert!(!g.caller.outbox.send_event::<TabsChanged>(&list), "the list it synced");
+        list.tabs.clear();
+        assert!(g.caller.outbox.send_event::<TabsChanged>(&list), "its tab went away: a change");
+    }
+
+    /// The reviewer's case end to end: a guest who sees one tab syncs, then the owner opens another tab; the list the
+    /// daemon emits, projected for the guest, equals the one it synced, so nothing is sent.
+    #[tokio::test]
+    async fn a_guest_of_one_tab_is_sent_nothing_when_another_tab_opens_after_its_sync() {
+        let f = fake(&["p1"], FakeScript::default());
+        let r = crate::router();
+        let o = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        let first = o.call(&r, &f.state, "terminal.open", open.clone()).unwrap();
+        let first = agentloft_protocol::TerminalId(first["terminal"].as_u64().unwrap() as u32);
+        let only = crate::access::Scope::Only([first].into());
+        let id = f.mem.seed_guest(&agentloft_protocol::ProjectId("p1".into()), "One tab", only, [50; 32]);
+        let who = crate::access::Identity::Guest { id };
+        let mut g = Conn::new(&f.state, who.clone(), 2);
+        f.fanout.add(who, g.caller.outbox.clone());
+        g.call(&r, &f.state, "state.sync", json!({})).unwrap();
+        o.call(&r, &f.state, "terminal.open", open).unwrap();
+        assert!(g.within(300).await.is_none(), "an unchanged list is not sent");
+    }
 }

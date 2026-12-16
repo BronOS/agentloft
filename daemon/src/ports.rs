@@ -310,10 +310,14 @@ pub trait AccessStore: Send + Sync {
     fn guest_by_hash(&self, hash: &[u8; 32]) -> Option<GuestRecord>;
     fn add_device(&self, name: &str, hash: [u8; 32], trusted: bool) -> Result<DeviceRecord, DomainError>;
     fn create_invite(&self, invite: NewInvite) -> Result<InviteRecord, DomainError>;
+    /// Whether `hash` may be an open, unexpired invite's: a read-only look that takes no write or emit lock, so a
+    /// secret that matches nothing never waits on them. `true` is a hint `redeem_invite` settles; `false` is final.
+    fn invite_open(&self, hash: &[u8; 32], now: Time) -> bool;
     fn redeem_invite(&self, hash: &[u8; 32], now: Time, guest_hash: [u8; 32]) -> Result<GuestRecord, Redeem>;
     /// Under the model write lock: `close_first(ids)` (outbox closes only), mark the records ended, commit. Returns
-    /// the identities ended. `ProjectGuests` also revokes the project's open invites in the same transaction.
-    fn end(&self, what: &Ending, close_first: &mut dyn FnMut(&[Identity])) -> Result<Vec<Identity>, DomainError>;
+    /// what ended. `ProjectGuests` also revokes the project's open invites in the same transaction, and `Device`
+    /// the invites the device left pending.
+    fn end(&self, what: &Ending, close_first: &mut dyn FnMut(&[Identity])) -> Result<Ended, DomainError>;
     /// An identity's first connection opened (`online`) or its last closed. Emits `access.changed` on a flip.
     fn presence(&self, who: &Identity, online: bool, now: Time);
 }
@@ -321,7 +325,16 @@ pub trait AccessStore: Send + Sync {
 /// The one revoke path: [`AccessStore::end`] with a closer that closes the identities' connections (4403), then,
 /// with the lock released, each connection is disconnected.
 pub trait Revoke: Send + Sync {
-    fn end(&self, what: Ending) -> Result<(), DomainError>;
+    /// Ends `what`; answers the invites revoked along with it (a removed device's pending ones), for the access log.
+    fn end(&self, what: Ending) -> Result<Vec<InviteId>, DomainError>;
+}
+
+/// What an [`AccessStore::end`] ended: the identities whose access ended, and the invites revoked along with a
+/// removed device.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ended {
+    pub identities: Vec<Identity>,
+    pub invites: Vec<InviteId>,
 }
 
 /// What a terminal is doing, from the terminal side.

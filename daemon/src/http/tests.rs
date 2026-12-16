@@ -434,8 +434,8 @@ async fn redeem_limits_size_type_and_rate() {
     assert_eq!(send(live.addr, &head("application/json"), b"{\"kind\":\"pair\"}").await.status, 400);
 }
 
-/// Clients that open redeems and withhold their bodies hold a slot for the body wait at most and charge nothing,
-/// and redeems that succeed are never charged: a person's link works however busy others keep the door.
+/// Clients that open redeems and withhold their bodies hold no slot and charge nothing, and redeems that succeed
+/// are never charged: a person's link works however busy others keep the door.
 #[tokio::test]
 async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -454,7 +454,9 @@ async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let now = || crate::ports::Clock::now(&crate::ports::SystemClock).0;
     let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
-    assert_eq!(redeem(&live, "pair", secret.text()).await.status, 503, "every slot is held, for now");
+    let asked = tokio::time::Instant::now();
+    assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a withheld body holds no slot");
+    assert!(asked.elapsed() < REDEEM_BODY_WAIT, "it did not wait for theirs: {:?}", asked.elapsed());
     let mut answers = Vec::new();
     for mut s in held {
         let mut buf = Vec::new();
@@ -462,12 +464,80 @@ async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
         answers.push(String::from_utf8_lossy(&buf).lines().next().unwrap_or_default().to_string());
     }
     let timed_out = answers.iter().filter(|a| a.contains(" 408 ")).count();
-    assert_eq!(timed_out, MAX_REDEEMS_AT_ONCE, "{answers:?}");
+    assert_eq!(timed_out, MAX_REDEEMS_AT_ONCE + 4, "{answers:?}");
+    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
     assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "the withheld bodies charged nothing");
     for _ in 0..REDEEM_BURST + 4 {
         let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
         assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a redeem that succeeds is not charged");
     }
+}
+
+/// Clients that send redeems and withhold their bodies, one after another and three times as many as there are
+/// slots, never keep a real redeem out: a withheld body holds no slot.
+#[tokio::test]
+async fn redeems_kept_withheld_in_a_loop_never_keep_a_real_one_out() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let live = start(None).await;
+    let (addr, p) = (live.addr, live.port);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut loops = Vec::new();
+    for _ in 0..3 * MAX_REDEEMS_AT_ONCE {
+        let stop = stop.clone();
+        loops.push(tokio::spawn(async move {
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok(mut s) = TcpStream::connect(addr).await else { break };
+                let head = format!(
+                    "POST /auth/redeem HTTP/1.1\r\nHost: localhost:{p}\r\nOrigin: http://localhost:{p}\r\n\
+                     Content-Type: application/json\r\nContent-Length: 60\r\nConnection: close\r\n\r\n"
+                );
+                if s.write_all(head.as_bytes()).await.is_err() {
+                    break;
+                }
+                let mut buf = Vec::new();
+                let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut buf)).await;
+            }
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let now = || crate::ports::Clock::now(&crate::ports::SystemClock).0;
+    for _ in 0..3 {
+        let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+        let asked = tokio::time::Instant::now();
+        assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a real redeem gets a slot");
+        assert!(asked.elapsed() < REDEEM_BODY_WAIT, "it did not wait for theirs: {:?}", asked.elapsed());
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    for l in loops {
+        let _ = tokio::time::timeout(Duration::from_secs(10), l).await;
+    }
+}
+
+/// A secret that matches redeems even while misses have emptied the bucket: the bucket gates only misses.
+#[tokio::test]
+async fn a_matching_secret_redeems_while_misses_have_emptied_the_bucket() {
+    let live = start(None).await;
+    let mut statuses = Vec::new();
+    for _ in 0..REDEEM_BURST + 4 {
+        statuses.push(redeem(&live, "invite", "not-a-secret").await.status);
+    }
+    assert_eq!(statuses.last(), Some(&429), "the misses emptied it: {statuses:?}");
+    let now = || crate::ports::Clock::now(&crate::ports::SystemClock).0;
+    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+    assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a pairing link");
+    let invite = crate::auth::Secret::mint().unwrap();
+    live.mem
+        .create_invite(crate::ports::NewInvite {
+            project: agentloft_protocol::ProjectId("p1".into()),
+            name: "Ann".into(),
+            scope: crate::access::Scope::All,
+            hash: invite.hash(),
+            expires: crate::ports::Time(now() + 60_000),
+            by: crate::access::Identity::LocalShell,
+        })
+        .unwrap();
+    assert_eq!(redeem(&live, "invite", invite.text()).await.status, 200, "an invite link");
+    assert_eq!(redeem(&live, "invite", invite.text()).await.status, 429, "used now: a miss, and the bucket is empty");
 }
 
 #[tokio::test]

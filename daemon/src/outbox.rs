@@ -205,6 +205,26 @@ impl Outbox {
     /// withholds it (an unknown target included), or the connection is closing. Choosing which connections to offer
     /// an event to (a terminal's viewers) is the caller's; whether and what may go out is decided here, before the
     /// queue lock is taken.
+    /// Records a list the caller already holds from a snapshot taken at event `seq` `at`, as if its event had been
+    /// sent, so an unchanged restatement after `state.sync` is not sent either. Kept only while no event has gone out
+    /// since that snapshot: a later one already carries a newer list.
+    pub fn seed<E: Visible>(&self, at: u32, data: &E::Data) {
+        let Some(grant @ Grant::Guest { .. }) = self.inner.lookup.grant(&self.inner.identity) else {
+            return;
+        };
+        let Some(data) = E::view(&grant, data) else {
+            return;
+        };
+        let Some(key) = E::restates(&data) else {
+            return;
+        };
+        let data = serde_json::to_value(&data).expect("event data always serialises");
+        let mut q = self.lock();
+        if q.seq == at {
+            q.restated.insert((E::TOPIC, key), data);
+        }
+    }
+
     pub fn send_event<E: Visible>(&self, data: &E::Data) -> bool {
         let Some(grant) = self.inner.lookup.grant(&self.inner.identity) else {
             return false;
@@ -531,6 +551,16 @@ mod tests {
         assert_eq!(to_guest, [true, false, false, true], "only the first list and its own tab's rename");
         assert!(lists.iter().all(|l| owner.send_event::<TabsChanged>(l)), "the owner sees every change");
         assert_eq!(guest.seq(), 2, "a skipped list takes no seq");
+
+        // A list the guest already has from `state.sync` is not sent again; one seeded after a later event is not
+        // kept, since that event carried a newer list.
+        let synced = Outbox::new(Identity::Guest { id: GuestId("g2".into()) }, Arc::new(OnlyOne), small());
+        synced.seed::<TabsChanged>(0, &lists[0]);
+        assert!(!synced.send_event::<TabsChanged>(&lists[1]), "unchanged since the snapshot");
+        assert!(synced.send_event::<TabsChanged>(&lists[3]), "its own tab renamed");
+        synced.seed::<TabsChanged>(0, &lists[0]);
+        assert!(!synced.send_event::<TabsChanged>(&lists[3]), "a stale seed does not replace the newer list");
+        assert!(synced.send_event::<TabsChanged>(&lists[0]), "the name back is a change");
     }
 
     /// A socket that takes nothing, ever.

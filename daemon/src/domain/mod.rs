@@ -142,6 +142,9 @@ pub(crate) struct Mem {
     guest_hashes: HashMap<[u8; 32], GuestId>,
     /// Open invites (not used, not revoked; expired ones included).
     invites: BTreeMap<InviteId, InviteRecord>,
+    /// Each open invite by its secret's hash, for the redeem's read-only check. It may still name invites closed
+    /// since (dropped at the next invite made): a hit is only a hint, which `redeem_invite` settles.
+    invite_hashes: HashMap<[u8; 32], InviteId>,
     /// Identities with at least one open connection.
     online: BTreeSet<Identity>,
 }
@@ -332,6 +335,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
         device_hashes: HashMap::new(),
         guests: BTreeMap::new(),
         guest_hashes: HashMap::new(),
+        invite_hashes: HashMap::new(),
         invites: BTreeMap::new(),
         online: BTreeSet::new(),
     };
@@ -438,7 +442,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
     }
 
     let mut stmt = c.prepare(
-        "SELECT id, project_id, name, scope, tabs_json, expires_at, created_by FROM invites
+        "SELECT id, project_id, name, scope, tabs_json, expires_at, created_by, token_hash FROM invites
          WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY expires_at",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -450,16 +454,20 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
             r.get::<_, String>(4)?,
             r.get::<_, i64>(5)?,
             r.get::<_, Option<String>>(6)?,
+            r.get::<_, Vec<u8>>(7)?,
         ))
     })?;
     for row in rows {
-        let (id, project, name, scope, tabs, expires, by) = row?;
+        let (id, project, name, scope, tabs, expires, by, hash) = row?;
         let scope = if scope == "all" {
             Scope::All
         } else {
             Scope::Only(serde_json::from_str::<BTreeSet<TerminalId>>(&tabs).unwrap_or_default())
         };
         let id = InviteId(id);
+        if let Some(hash) = hash_from(hash) {
+            m.invite_hashes.insert(hash, id.clone());
+        }
         let by = by.as_deref().and_then(identity_from);
         let invite =
             InviteRecord { id: id.clone(), project: ProjectId(project), name, scope, expires: Time(expires), by };
