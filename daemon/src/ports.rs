@@ -33,8 +33,8 @@ pub mod fake;
 use std::path::PathBuf;
 
 use agentloft_protocol::{
-    DeviceId, GuestId, InviteId, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings, StateSnapshot, Target,
-    TerminalId,
+    DeviceId, GuestId, InviteId, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo,
+    TabKind, Target, TerminalId,
 };
 
 pub use agentloft_protocol::{Launch, TabState};
@@ -121,6 +121,41 @@ pub struct TerminalRecord {
 }
 
 /// A person's rename. An empty title clears it.
+/// A tab's title: the person's, else the program's (`program`), else what it runs.
+pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
+    if let Some(t) = record.title.as_ref().filter(|t| !t.is_empty()) {
+        return t.clone();
+    }
+    if let Some(t) = program.filter(|t| !t.is_empty()) {
+        return t.clone();
+    }
+    match &record.launch {
+        Launch::Shell => "Shell".into(),
+        Launch::Command { argv } => {
+            let first = argv.first().map(String::as_str).unwrap_or("command");
+            first.rsplit('/').next().unwrap_or(first).to_string()
+        }
+    }
+}
+
+/// A tab as the owner sees it, from its record, the program's title and the terminal side's `(run, state)`; a
+/// guest's is projected from it (`access::Visible`).
+pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state): (u32, TabState)) -> TabInfo {
+    let (kind, argv) = match &record.launch {
+        Launch::Shell => (TabKind::Shell, None),
+        Launch::Command { argv } => (TabKind::Command, Some(argv.clone())),
+    };
+    TabInfo {
+        terminal: record.id,
+        project: record.project.clone(),
+        title: tab_title(record, program),
+        kind,
+        argv,
+        run,
+        state,
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalChange {
     pub title: Option<String>,

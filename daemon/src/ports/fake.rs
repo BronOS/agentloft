@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use agentloft_protocol::{
     AccessChanged, AccessInfo, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, MenuEntry, MenuScope,
     PrincipalKind, ProjectChanged, ProjectColor, ProjectId, ProjectRemoved, ProjectRemovedData, ScopeKind,
-    SettingChange, Settings, SettingsChanged, StateSnapshot, TabInfo, TabKind, TabsChanged, TabsChangedData, Target,
-    TerminalChanged, TerminalId, Theme,
+    SettingChange, Settings, SettingsChanged, StateSnapshot, TabsChanged, TabsChangedData, Target, TerminalChanged,
+    TerminalId, Theme,
 };
 
 use super::*;
@@ -44,39 +44,6 @@ pub fn default_settings() -> Settings {
         }],
         new_tab_default: "shell".into(),
         switch_to_opened: true,
-    }
-}
-
-/// A tab's title: the person's, else the program's, else what it runs.
-pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
-    if let Some(t) = record.title.as_ref().filter(|t| !t.is_empty()) {
-        return t.clone();
-    }
-    if let Some(t) = program.filter(|t| !t.is_empty()) {
-        return t.clone();
-    }
-    match &record.launch {
-        Launch::Shell => "Shell".into(),
-        Launch::Command { argv } => {
-            let first = argv.first().map(String::as_str).unwrap_or("command");
-            first.rsplit('/').next().unwrap_or(first).to_string()
-        }
-    }
-}
-
-pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state): (u32, TabState)) -> TabInfo {
-    let (kind, argv) = match &record.launch {
-        Launch::Shell => (TabKind::Shell, None),
-        Launch::Command { argv } => (TabKind::Command, Some(argv.clone())),
-    };
-    TabInfo {
-        terminal: record.id,
-        project: record.project.clone(),
-        title: tab_title(record, program),
-        kind,
-        argv,
-        run,
-        state,
     }
 }
 
