@@ -79,6 +79,10 @@ pub struct Live {
     inner: Mutex<Inner>,
     /// Signalled when a viewer's snapshot is queued or a viewer goes: a close waits for the ones being built.
     started: tokio::sync::Notify,
+    /// The exit status as [`Inner::exited`] has it, set at the same moment, for readers that must not wait on the
+    /// viewers' lock: `state.sync` reads every tab's state, and a viewer can hold that lock while it waits for a
+    /// terminal digesting output.
+    exit: std::sync::OnceLock<Option<i32>>,
 }
 
 #[derive(Default)]
@@ -171,7 +175,15 @@ impl Live {
     }
 
     pub fn of_run(id: TerminalId, project: ProjectId, terminal: Arc<Terminal>, run: u32) -> Live {
-        Live { id, project, terminal, run, inner: Mutex::default(), started: tokio::sync::Notify::new() }
+        Live {
+            id,
+            project,
+            terminal,
+            run,
+            inner: Mutex::default(),
+            started: tokio::sync::Notify::new(),
+            exit: std::sync::OnceLock::new(),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -213,6 +225,7 @@ impl Live {
             return;
         }
         inner.exited = Some(code);
+        let _ = self.exit.set(code);
         let data = TerminalExitData { terminal: self.id, code };
         // A viewer not started yet is told by `start`, after its snapshot.
         for viewer in inner.viewers.values().filter(|v| v.started) {
@@ -226,7 +239,7 @@ impl Live {
 
     /// The program's exit status once its exit was announced (`Some(None)`: killed by a signal or unknown).
     pub fn exited(&self) -> Option<Option<i32>> {
-        self.lock().exited
+        self.exit.get().copied()
     }
 
     pub fn typed(&self) -> bool {

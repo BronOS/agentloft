@@ -1319,6 +1319,60 @@ mod tests {
         assert_eq!(data, json!({"terminal": 1, "cols": 100, "rows": 30, "owner": 2}));
     }
 
+    // ---- a tab digesting output holds up nobody else ----------------------------------------------------------------
+
+    /// A grid that takes its time over output holding `!`: a tab digesting hostile output, under its terminal's lock.
+    struct SlowGrid(crate::terminal::fake::ReplayGrid);
+
+    /// How long a [`SlowGrid`] digests a `!`.
+    const DIGEST: std::time::Duration = std::time::Duration::from_millis(1500);
+
+    impl crate::terminal::Grid for SlowGrid {
+        fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+            if bytes.contains(&b'!') {
+                std::thread::sleep(DIGEST);
+            }
+            self.0.feed(bytes)
+        }
+        fn snapshot(&mut self) -> Vec<u8> {
+            self.0.snapshot()
+        }
+        fn resize(&mut self, cols: u16, rows: u16) {
+            self.0.resize(cols, rows);
+        }
+        fn size(&self) -> (u16, u16) {
+            self.0.size()
+        }
+        fn reset(&mut self) {
+            self.0.reset();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_viewer_waiting_on_a_digesting_tab_never_holds_up_state_sync() {
+        let f = fake_with(&["p1"], echo(), |_, spawner| {
+            spawner.grid = Arc::new(|c, r| Box::new(SlowGrid(crate::terminal::fake::ReplayGrid::new(c, r))));
+        });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        c.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        c.call(&r, &f.state, "terminal.input", json!({"terminal": 1, "data": "!"})).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await; // the digest has begun
+        // Another viewer attaches meanwhile, and waits for the terminal (handlers block, so on a thread of its own).
+        let state = f.state.clone();
+        let attaching = tokio::task::spawn_blocking(move || {
+            Conn::new(&state, owner(), 2).call(&crate::router(), &state, "terminal.attach", attach(80, 24)).map(drop)
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let started = std::time::Instant::now();
+        c.call(&r, &f.state, "state.sync", json!({})).unwrap();
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_millis(50), "state.sync took {took:?}");
+        attaching.await.unwrap().unwrap();
+    }
+
     #[tokio::test]
     async fn run_again_during_a_close_starts_nothing() {
         let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
