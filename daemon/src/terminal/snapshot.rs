@@ -240,12 +240,41 @@ pub struct Model {
     pub tabs: Option<Vec<u16>>,
 }
 
+/// The most bytes a snapshot sent to a viewer should take.
+pub const BUDGET: usize = 8 << 20;
+
+/// [`encode`] within `max` bytes, dropping what matters least first: the oldest scrollback lines (keeping half as
+/// many each time, down to none), then, behind the alternate screen, the normal screen's rows. A screen that alone
+/// is over `max` (only a program setting every attribute on every cell gets there) is sent as it is.
+pub fn encode_within(model: &Model, max: usize) -> Vec<u8> {
+    let history = model.normal.lines.len().saturating_sub(usize::from(model.rows));
+    let mut keep = history;
+    let mut bytes = encode_from(model, 0);
+    while bytes.len() > max && keep > 0 {
+        keep /= 2;
+        bytes = encode_from(model, history - keep);
+    }
+    if bytes.len() > max && model.alt.is_some() {
+        bytes = encode_from(model, model.normal.lines.len());
+    }
+    if bytes.len() > max {
+        eprintln!("terminal: a snapshot of {} bytes is over its budget of {max} with no scrollback left", bytes.len());
+    }
+    bytes
+}
+
 /// The bytes that redraw `model` in a fresh xterm.js of `model.cols` x `model.rows`.
 pub fn encode(model: &Model) -> Vec<u8> {
+    encode_from(model, 0)
+}
+
+/// [`encode`] of the normal screen's lines from `first` on (the ones before it dropped).
+fn encode_from(model: &Model, first: usize) -> Vec<u8> {
     let mut e = Encoder { out: Vec::with_capacity(64 * 1024), pen: Pen::default(), charsets: Default::default() };
-    e.lines(&model.normal.lines);
-    let active = match &model.alt {
-        None => &model.normal,
+    let normal_lines = &model.normal.lines[first.min(model.normal.lines.len())..];
+    e.lines(normal_lines);
+    let (active, active_lines) = match &model.alt {
+        None => (&model.normal, normal_lines),
         Some((variant, alt)) => {
             // The normal screen's state behind the alternate one; `?1049h` saves the cursor itself.
             let normal = &model.normal;
@@ -260,7 +289,7 @@ pub fn encode(model: &Model) -> Vec<u8> {
             e.reset_pen();
             e.cup(0, 0);
             e.lines(&alt.lines);
-            alt
+            (alt, &alt.lines[..])
         }
     };
     if let Some(stops) = &model.tabs {
@@ -278,8 +307,8 @@ pub fn encode(model: &Model) -> Vec<u8> {
     }
     let top = if model.modes.origin { active.region.map_or(0, |(t, _)| t) } else { 0 };
     let cursor = &active.cursor;
-    let history = active.lines.len().saturating_sub(model.rows as usize);
-    let line = active.lines.get(history + cursor.row as usize);
+    let history = active_lines.len().saturating_sub(model.rows as usize);
+    let line = active_lines.get(history + cursor.row as usize);
     // xterm.js leaves the cursor past the last column after writing there, whether or not autowrap is on (the
     // modes, autowrap among them, are set after this).
     match line.filter(|_| cursor.pending_wrap) {

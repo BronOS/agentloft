@@ -115,3 +115,78 @@ fn queries_and_fixups_are_events() {
     );
     assert!(scan_all(&mut s, b"\x1b[?u\x1b[>q\x1b[>0q\x1b]10;#fff\x07").is_empty(), "not answered, not a query");
 }
+
+/// A 500x200 grid where every cell has a new RGB foreground and background, fed `lines` lines.
+fn colourful(lines: usize) -> crate::terminal::grid::AlacrittyGrid {
+    use crate::terminal::Grid;
+    let (cols, rows) = (500u16, 200u16);
+    let mut g = crate::terminal::grid::AlacrittyGrid::new(cols, rows);
+    let mut n: u32 = 0;
+    for i in 0..lines {
+        // Between lines, not after the last: `lines` lines fill the screen and scroll `lines - rows` into the history.
+        let mut s = String::from(if i > 0 { "\r\n" } else { "" });
+        for _ in 0..cols {
+            n = n.wrapping_add(7919);
+            let (a, b, c) = ((n % 251) as u8, ((n / 251) % 251) as u8, ((n / 63001) % 251) as u8);
+            s.push_str(&format!("\x1b[38;2;{a};{b};{c};48;2;{c};{a};{b}mx"));
+        }
+        g.feed(s.as_bytes());
+    }
+    g
+}
+
+/// `model` without its oldest `n` lines of the normal screen.
+fn without_oldest(model: &Model, n: usize) -> Model {
+    let mut m = model.clone();
+    m.normal.lines.drain(..n);
+    m
+}
+
+fn history(model: &Model) -> usize {
+    model.normal.lines.len() - model.rows as usize
+}
+
+#[test]
+fn worst_case_500x200_full_scrollback_is_under_8_mib() {
+    let model = colourful(SCROLLBACK_LINES + 300).model();
+    assert_eq!(history(&model), SCROLLBACK_LINES, "a full scrollback");
+    assert!(encode(&model).len() > BUDGET, "the case needs trimming");
+    let bytes = encode_within(&model, BUDGET);
+    assert!(bytes.len() <= BUDGET, "{} bytes", bytes.len());
+    // Only scrollback went: the result is the model with some of its oldest lines dropped, the screen whole.
+    let h = history(&model);
+    let halvings = std::iter::successors(Some(h), |&k| (k > 0).then_some(k / 2));
+    let kept = halvings.into_iter().find(|&k| encode(&without_oldest(&model, h - k)) == bytes);
+    assert!(kept.is_some(), "the snapshot is the model minus its oldest scrollback lines");
+}
+
+#[test]
+fn a_trimmed_snapshot_equals_encode_of_the_trimmed_model() {
+    let model = colourful(260).model();
+    assert_eq!(history(&model), 60);
+    // A budget the screen and 20 lines fit, but not 30: halving keeps 60, 30, then 15 lines.
+    let per_line = |n: usize| encode(&without_oldest(&model, history(&model) - n)).len();
+    let max = (per_line(20) + per_line(30)) / 2;
+    assert_eq!(encode_within(&model, max), encode(&without_oldest(&model, 45)));
+    // Under the budget, nothing is dropped.
+    assert_eq!(encode_within(&model, usize::MAX), encode(&model));
+}
+
+#[test]
+fn behind_the_alternate_screen_the_normal_screen_goes_last() {
+    use crate::terminal::Grid;
+    let mut g = colourful(220);
+    g.feed(b"\x1b[?1049hon the alt screen");
+    let model = g.model();
+    let no_history = encode(&without_oldest(&model, history(&model)));
+    let alone = encode(&without_oldest(&model, model.normal.lines.len()));
+    assert!(alone.len() < no_history.len());
+    let max = (alone.len() + no_history.len()) / 2;
+    assert_eq!(encode_within(&model, max), alone, "the normal screen's rows dropped, the alt screen whole");
+}
+
+#[test]
+fn a_screen_over_the_budget_is_sent_whole() {
+    let model = colourful(200).model();
+    assert_eq!(encode_within(&model, 10), encode(&model), "no history to drop: the screen as it is");
+}
