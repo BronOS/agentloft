@@ -17,17 +17,24 @@ const settings: Settings = {
   switchToOpened: true,
 }
 
-describe('Close a tab when its program exits', () => {
-  it('is on when the daemon does not say, and sends the change', async () => {
+const menu = () => screen.getByRole('combobox', { name: 'When a program exits' }) as HTMLSelectElement
+
+describe('When a program exits', () => {
+  it('offers three choices, "if it succeeded" by default, and sends the one picked', async () => {
     const { calls } = renderInApp(<Appearance />, { settings })
-    const toggle = screen.getByRole('switch', { name: 'Close a tab when its program exits' }) as HTMLInputElement
-    expect(toggle.checked).toBe(true)
-    await act(async () => fireEvent.click(toggle))
-    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'closeOnExit', value: false } })
+    expect([...menu().options].map((o) => [o.value, o.textContent])).toEqual([
+      ['always', 'Close the tab'],
+      ['success', 'Close it if it succeeded'],
+      ['never', 'Keep the tab'],
+    ])
+    expect(menu().value).toBe('success')
+    expect(screen.getByText('A shell closes on Ctrl+D or exit; a command that failed stays to show its error.')).toBeTruthy()
+    await act(async () => fireEvent.change(menu(), { target: { value: 'never' } }))
+    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'closeOnExit', value: 'never' } })
   })
 
-  it('shows off when it is off', () => {
-    renderInApp(<Appearance />, { settings: { ...settings, closeOnExit: false } as Settings })
-    expect((screen.getByRole('switch', { name: 'Close a tab when its program exits' }) as HTMLInputElement).checked).toBe(false)
+  it('shows the saved choice', () => {
+    renderInApp(<Appearance />, { settings: { ...settings, closeOnExit: 'always' } as Settings })
+    expect(menu().value).toBe('always')
   })
 })

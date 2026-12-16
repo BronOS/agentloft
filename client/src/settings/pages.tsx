@@ -65,10 +65,19 @@ export function FontRow({ id, saved, fonts, save }: { id: string; saved: string;
   )
 }
 
-// TODO(closeOnExit): read and set it typed once the protocol has the setting; until then it is read loosely and
-// counts as on (the default) when the daemon does not send it.
-function closeOnExit(s: object): boolean {
-  return (s as { closeOnExit?: boolean }).closeOnExit ?? true
+type OnExit = 'always' | 'success' | 'never'
+
+const ON_EXIT_HELP: Record<OnExit, string> = {
+  always: 'A tab closes when its program ends, however it ended.',
+  success: 'A shell closes on Ctrl+D or exit; a command that failed stays to show its error.',
+  never: "The tab stays, with the program's last output and Run again.",
+}
+
+// TODO(closeOnExit): read and set it typed once the protocol has the setting; until then it is read loosely, and
+// anything else counts as the default.
+function closeOnExit(s: object): OnExit {
+  const v = (s as { closeOnExit?: unknown }).closeOnExit
+  return v === 'always' || v === 'never' ? v : 'success'
 }
 
 export function Appearance() {
@@ -139,16 +148,16 @@ export function Appearance() {
         <Row id={`${id}-tc`} label="Cursor blinks">
           <Switch id={`${id}-tc`} checked={s.cursorBlink} onChange={(e) => set({ key: 'cursorBlink', value: e.target.checked })} />
         </Row>
-        <Row
-          id={`${id}-ce`}
-          label="Close a tab when its program exits"
-          help="Off: the tab stays, with the program's last output and Run again."
-        >
-          <Switch
+        <Row id={`${id}-ce`} label="When a program exits" help={ON_EXIT_HELP[closeOnExit(s)]}>
+          <select
             id={`${id}-ce`}
-            checked={closeOnExit(s)}
-            onChange={(e) => set({ key: 'closeOnExit', value: e.target.checked } as unknown as SettingChange)}
-          />
+            value={closeOnExit(s)}
+            onChange={(e) => set({ key: 'closeOnExit', value: e.target.value } as unknown as SettingChange)}
+          >
+            <option value="always">Close the tab</option>
+            <option value="success">Close it if it succeeded</option>
+            <option value="never">Keep the tab</option>
+          </select>
         </Row>
       </Group>
     </>
