@@ -39,9 +39,10 @@ body { margin: 0; overflow: hidden; }
 .proj-btn { flex: 1; display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 8px; padding: 0 8px; border: 0; background: none; border-radius: var(--al-radius-m); font-weight: 650; font-size: var(--al-text-l); justify-content: flex-start; min-width: 0; }
 .proj-btn:hover, .proj-btn[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
 .proj-btn:disabled { opacity: 1; cursor: default; background: none; }
-.proj-btn .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-btn .name { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pd { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
-.proj-btn .path { margin-left: auto; font-weight: 400; font-size: var(--al-text-s); color: var(--al-fg-subtle); white-space: nowrap; }
+/* A long folder gives way first (cut with an ellipsis); the project's name keeps its room. */
+.proj-btn .path { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; font-size: var(--al-text-s); color: var(--al-fg-subtle); white-space: nowrap; }
 .proj-btn:is(:hover, [aria-expanded='true']) .path { color: var(--al-fg-muted); }
 .newtab { display: flex; align-items: center; gap: 8px; height: 32px; margin: 8px 10px 6px; padding: 0 10px; justify-content: flex-start; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 1px 2px var(--al-shadow); }
 .newtab .key { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-weight: 400; }

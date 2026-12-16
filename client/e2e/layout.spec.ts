@@ -38,6 +38,20 @@ for (const scale of [1, 2]) {
       const folder = await line(page, '.proj-btn .path')
       expect(Math.abs(name.middle - crumb.middle)).toBeLessThanOrEqual(1)
       expect(Math.abs(folder.baseline - crumb.baseline)).toBeLessThanOrEqual(1)
+
+      // The test's folder is long (a temporary home): it is cut inside the panel, and the name stays whole.
+      const side = (await page.locator('.side').boundingBox())!
+      for (const part of ['.proj-btn .name', '.proj-btn .path']) {
+        const r = await page.locator(part).evaluate((el) => {
+          const b = el.getBoundingClientRect()
+          // A cut name ends in an ellipsis: its text is wider than its box.
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          return { right: b.right, cut: range.getBoundingClientRect().width > b.width + 0.5 }
+        })
+        expect(r.right, part).toBeLessThanOrEqual(side.x + side.width)
+        if (part.endsWith('.name')) expect(r.cut, 'the name is cut').toBe(false)
+      }
     })
   })
 }
