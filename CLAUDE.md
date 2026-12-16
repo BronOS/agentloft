@@ -15,8 +15,10 @@ the v1 findings), and every Step 3 screen follows it.
 
 - `protocol/`: the Rust protocol types, the one source of truth (ADR 0007). A method is a `Method` impl plus a line in
   `registry!` (`protocol/src/methods/mod.rs`).
-- `daemon/`: the daemon. `access.rs` is the one grant rule, `router.rs` the one enforcement point, `server.rs` the
-  WebSocket listener (skeleton: loopback only, tokens from `--principals`).
+- `daemon/`: the daemon. `access.rs` is the one grant rule, `router.rs` the one enforcement point, `http.rs` the TCP
+  front door (loopback only: the client's files, `/auth/redeem`, `/ws`), `server.rs` the WebSocket connections, from
+  there or from `aloft`'s local socket. The store under the data folder (`AGENTLOFT_DATA_DIR` in tests) keeps only
+  credential hashes; this Mac's credential is the `local-token` file there.
 - `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts`, and in `sdk/src/xterm/` the terminal pieces the
   web client and `desktop/` share.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
