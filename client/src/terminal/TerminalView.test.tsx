@@ -2,8 +2,9 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveClient, Session } from '../session/session.ts'
-import { focusTerminal, inputPieces, INPUT_MAX, openedHere, TerminalView, viewportHint } from './TerminalView.tsx'
+import { focusTerminal, inputPieces, INPUT_MAX, openedHere, PATIENCE_MS, TerminalView, viewportHint } from './TerminalView.tsx'
 import { fakeClient } from './visible.test.ts'
+import { ProtocolError } from '@agentloft/sdk/client.ts'
 
 // xterm.js needs a real canvas and layout; the view's logic is tested around a stand-in.
 const keys = vi.hoisted(() => ({ send: (_data: string) => {}, focus: 0 }))
@@ -273,10 +274,152 @@ describe('TerminalView', () => {
     await act(async () => {})
     const paste = 'a'.repeat(70_000) + 'ж'.repeat(40_000) + '🙂'.repeat(20_000)
     keys.send(paste)
+    const sent = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => (c.params as { data: string }).data)
+    // One piece at a time: the next goes once the last is answered.
+    expect(sent()).toHaveLength(1)
+    await act(async () => {})
+    expect(sent().length).toBeGreaterThan(1)
+    expect(sent().join('')).toBe(paste)
+    for (const piece of sent()) expect(new TextEncoder().encode(piece).length).toBeLessThanOrEqual(INPUT_MAX)
+  })
+
+  it('a piece refused while the program catches up is sent again: a long paste to a slow reader arrives whole', async () => {
+    let n = 0
+    const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
+      fc.answerWith((m) =>
+        m === 'terminal.input' && ++n === 2 ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m),
+      ),
+    )
+    await act(async () => {})
+    const accepted = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => (c.params as { data: string }).data)
+    const paste = 'x'.repeat(4 * INPUT_MAX) + '\r'
+    vi.useFakeTimers()
+    try {
+      keys.send(paste)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    // The refused second piece was tried again; the program got all of it, in order, once each.
+    const sent = accepted()
+    expect(sent.slice(0, 1).concat(sent.slice(2)).join('')).toBe(paste)
+    expect(sent[1]).toBe(sent[2])
+    expect(screen.queryByText(/cut short/)).toBeNull()
+  })
+
+  it('a long paste the program stops reading is cut short at the refused piece, with a word, never with a gap', async () => {
+    let n = 0
+    const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
+      fc.answerWith((m) =>
+        m === 'terminal.input' && ++n >= 2 ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m),
+      ),
+    )
+    await act(async () => {})
+    const sent = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => (c.params as { data: string }).data)
+    vi.useFakeTimers()
+    try {
+      keys.send('x'.repeat(4 * INPUT_MAX))
+      keys.send('\r')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PATIENCE_MS + 500)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    // From here the program reads again.
+    n = -1_000
+    // The first piece went; the second was refused until patience ran out, and nothing after it went: not the rest,
+    // not the Enter.
+    expect(new Set(sent().slice(1))).toEqual(new Set(['x'.repeat(INPUT_MAX)]))
+    expect(screen.getByText('Paste cut short: the program is not reading its input')).toBeTruthy()
+    // Typing again goes through and takes the word away.
+    await act(async () => keys.send('q'))
+    expect(sent().at(-1)).toBe('q')
+    expect(screen.queryByText(/cut short/)).toBeNull()
+  })
+
+  it("keys typed at a tab that never attached do not run there when the person comes back to it", async () => {
+    const slow = deferred()
+    const { f, rerender } = view(tab({ terminal: 3 }), true, 7, (fc) =>
+      fc.answerWith((m, p) => ((p as { terminal?: number }).terminal === 4 && m === 'terminal.attach' ? slow.promise.then(() => answerOf(m)) : answerOf(m))),
+    )
+    await act(async () => {})
+    const inputs = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => c.params)
+    vi.useFakeTimers()
+    try {
+      rerender(tab({ terminal: 4, title: 'deploy' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+      keys.send('make deploy\r')
+      // They give up on 4 and go back to 3, then return to 4, whose attach finally answers.
+      rerender(tab({ terminal: 3 }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+      rerender(tab({ terminal: 4, title: 'deploy' }))
+      slow.resolve()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(inputs()).toEqual([])
+  })
+
+  it('keys typed at a tab whose attach failed never run there later', async () => {
+    let failing = true
+    const { f, rerender } = view(tab({ terminal: 3 }), true, 7, (fc) =>
+      fc.answerWith((m, p) =>
+        (p as { terminal?: number }).terminal === 4 && m === 'terminal.attach' && failing
+          ? Promise.reject(new ProtocolError('failed', 'no such terminal'))
+          : answerOf(m),
+      ),
+    )
+    await act(async () => {})
+    const inputs = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => c.params)
+    vi.useFakeTimers()
+    try {
+      rerender(tab({ terminal: 4, title: 'deploy' }))
+      keys.send('make deploy\r')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+      // The person goes to 3 and back to 4, which attaches now.
+      failing = false
+      rerender(tab({ terminal: 3 }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+      rerender(tab({ terminal: 4, title: 'deploy' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(f.attaches()).toEqual([3, 4, 3, 4])
+    expect(inputs()).toEqual([])
+  })
+
+  it('a paste too big to hold while the tab attaches is cut with a word, and an Enter after it is not sent alone', async () => {
+    const slow = deferred()
+    const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
+      fc.answerWith((m) => (m === 'terminal.attach' ? slow.promise.then(() => answerOf(m)) : answerOf(m))),
+    )
+    await act(async () => {})
+    keys.send('echo ')
+    await act(async () => keys.send('y'.repeat(1_048_576)))
+    keys.send('\r')
+    expect(screen.getByText('Paste cut short: too much was typed before the tab was ready')).toBeTruthy()
+    slow.resolve()
+    await act(async () => {})
+    await act(async () => {})
     const sent = f.calls.filter((c) => c.method === 'terminal.input').map((c) => (c.params as { data: string }).data)
-    expect(sent.length).toBeGreaterThan(1)
-    expect(sent.join('')).toBe(paste)
-    for (const piece of sent) expect(new TextEncoder().encode(piece).length).toBeLessThanOrEqual(INPUT_MAX)
+    expect(sent).toEqual(['echo '])
   })
 
   it('inputPieces never splits a character', () => {

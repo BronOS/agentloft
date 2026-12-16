@@ -54,6 +54,19 @@ export function inputPieces(data: string, max = INPUT_MAX): string[] {
   return pieces
 }
 
+const utf8 = new TextEncoder()
+/** How long a piece the program's full queue refuses is tried again before the rest is given up, and how often. */
+export const PATIENCE_MS = 3_000
+const RETRY_MS = 100
+/** The daemon's refusal of input that would overfill the program's queue. */
+const full = (e: unknown) => e instanceof Error && e.message.includes('not reading its input')
+
+/** What the person is told when input stops at a refused piece. */
+export function cutShort(e: unknown, paste: boolean): string {
+  const reason = e instanceof Error ? e.message.replace(/^\w+: /, '') : String(e)
+  return `${paste ? 'Paste' : 'Typing'} cut short: ${reason}`
+}
+
 export const openedHere = new Set<number>()
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
@@ -79,6 +92,9 @@ export interface NoticeInput {
   connection: number | null
   typed: boolean
   trouble: string | null
+  /** Input that stopped short (a paste the program would not read), and why; it stays until the person types again. */
+  cut: string | null
+  dismissCut: () => void
   folder: string | null
   hostName: string
   run: () => void
@@ -97,6 +113,13 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
       ]
     : []
   if (n.trouble) return { tone: 'warn', title: 'This terminal cannot be shown right now', text: n.trouble, actions: [] }
+  if (n.cut)
+    return {
+      tone: 'warn',
+      title: n.cut,
+      text: 'What came after that point was not sent.',
+      actions: [{ label: 'OK', ghost: true, onClick: n.dismissCut }],
+    }
   switch (tab.state.kind) {
     case 'stopped':
       return {
@@ -162,9 +185,15 @@ export function TerminalView({
 }) {
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
-  const ctl = useRef<{ xterm: Xterm; visible: VisibleTerminal; measured: () => { cols: number; rows: number } | undefined } | null>(null)
+  const ctl = useRef<{
+    xterm: Xterm
+    visible: VisibleTerminal
+    measured: () => { cols: number; rows: number } | undefined
+    show: (target: Target | null) => void
+  } | null>(null)
   const [size, setSize] = useState<Size | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
+  const [cut, setCut] = useState<{ terminal: number; text: string } | null>(null)
   /** The terminal a guest tried to type into; the notice shows while that terminal is shown. */
   const [typedOn, setTypedOn] = useState<number | null>(null)
   const [connection, setConnection] = useState<number | null>(session.client?.connection ?? null)
@@ -192,15 +221,57 @@ export function TerminalView({
     /** The run of a terminal this connection has attached; input before that is refused, so it is held until then.
      * A new run (Run again) is a new attach: the daemon let the old run's viewers go. */
     let attached: Target | null = null
-    let held: { target: Target; data: string[]; length: number } | null = null
+    let held: { target: Target; data: string[]; length: number; full: boolean } | null = null
     /** A connection to the daemon is up. Keys typed while it is not are dropped, never held: the terminal they were
      * typed at may be gone when it comes back (a stopped daemon restores a shell as a new one, run 1 again). */
     let live = session.client !== null
+    /** Input waiting to go, in pieces of at most 64 KiB (the daemon's limit). One piece is in flight at a time. A piece
+     * refused because the program's queue is full is tried again while the program is reading, only slower than the
+     * page sends; refused for {@link PATIENCE_MS} in a row, it stops everything after it: the program gets the
+     * start of a long paste, never a start and an end with a gap. Keys typed meanwhile join the last piece, so
+     * typing during a round trip costs no extra requests. */
+    const queue: { terminal: number; data: string; bytes: number; refused?: number }[] = []
+    let sending = false
+    let gone = false
+    const pump = () => {
+      const next = sending ? undefined : queue.shift()
+      if (!next) return
+      sending = true
+      session.call('terminal.input', { terminal: next.terminal, data: next.data }).then(
+        () => {
+          sending = false
+          pump()
+        },
+        (e: unknown) => {
+          if (gone) return
+          if (live && full(e) && Date.now() - (next.refused ??= Date.now()) < PATIENCE_MS) {
+            setTimeout(() => {
+              sending = false
+              if (gone || !live) return
+              queue.unshift(next)
+              pump()
+            }, RETRY_MS)
+            return
+          }
+          sending = false
+          const dropped = queue.length
+          for (let i = queue.length - 1; i >= 0; i--) if (queue[i]!.terminal === next.terminal) queue.splice(i, 1)
+          // A lost connection says so itself (the reconnecting notice): keys typed then are not sent anyway.
+          if (live) setCut({ terminal: next.terminal, text: cutShort(e, dropped > 0 || next.bytes > 1) })
+          pump()
+        },
+      )
+    }
     const send = (terminal: number, data: string) => {
-      // The daemon takes at most 64 KiB of input at a time; a paste can be more. The pieces go in order: the daemon
-      // handles a connection's requests one after another.
-      for (const piece of inputPieces(data))
-        session.call('terminal.input', { terminal, data: piece }).catch((e: unknown) => console.warn('terminal.input', e))
+      for (const piece of inputPieces(data)) {
+        const bytes = utf8.encode(piece).length
+        const last = queue.at(-1)
+        if (last && last.terminal === terminal && last.bytes + bytes <= INPUT_MAX) {
+          last.data += piece
+          last.bytes += bytes
+        } else queue.push({ terminal, data: piece, bytes })
+      }
+      pump()
     }
     const takeSize = () => {
       const terminal = attached?.terminal ?? null
@@ -225,7 +296,11 @@ export function TerminalView({
         },
       },
       viewport: () => measured() ?? { ...viewportHint },
-      onError: (_, e) => setTrouble(e instanceof Error ? e.message : String(e)),
+      onError: (terminal, e) => {
+        // Keys typed at a tab whose attach failed never run there later.
+        if (held?.target.terminal === terminal) held = null
+        setTrouble(e instanceof Error ? e.message : String(e))
+      },
       onAttached: (target) => {
         attached = target
         if (owner) takeSize()
@@ -237,17 +312,31 @@ export function TerminalView({
         }
       },
     })
-    ctl.current = { xterm, visible, measured }
+    const show = (target: Target | null) => {
+      // Keys held for a tab that never attached are dropped when the person leaves it: they never run there later.
+      if (held && !sameRun(held.target, target)) held = null
+      visible.show(target)
+    }
+    ctl.current = { xterm, visible, measured, show }
     const offs: (() => void)[] = []
     if (owner) {
       xterm.onInput((data) => {
         // The tab on screen, not the stream: during a switch's wait the old stream is still attached, and keys typed
-        // then belong to the new tab. Until the new tab is attached, they wait (up to 64 kB).
+        // then belong to the new tab. Until the new tab is attached, they wait (up to 1 Mi characters); leaving the tab
+        // first, or its attach failing, drops them.
         const target = visible.target
         if (!target || !live) return
+        setCut(null)
         if (sameRun(attached, target) && visible.stream?.terminal === target.terminal) return send(target.terminal, data)
-        if (!held || !sameRun(held.target, target)) held = { target, data: [], length: 0 }
-        if (held.length + data.length > HELD_MAX) return
+        if (!held || !sameRun(held.target, target)) held = { target, data: [], length: 0, full: false }
+        if (held.full) return
+        if (held.length + data.length > HELD_MAX) {
+          // What was held is sent; this and whatever is typed after it is not, so an Enter never runs without the
+          // paste before it.
+          held.full = true
+          setCut({ terminal: target.terminal, text: 'Paste cut short: too much was typed before the tab was ready' })
+          return
+        }
         held.data.push(data)
         held.length += data.length
       })
@@ -278,7 +367,10 @@ export function TerminalView({
         // A new connection has attached nothing yet; a lost one drops what was held for it.
         attached = null
         live = c !== null
-        if (!c) held = null
+        if (!c) {
+          held = null
+          queue.length = 0
+        }
         setConnection(c?.connection ?? null)
         visible.setClient(c)
       }),
@@ -296,6 +388,7 @@ export function TerminalView({
     })
     ro.observe(pane)
     return () => {
+      gone = true
       clearTimeout(timer)
       ro.disconnect()
       for (const off of offs) off()
@@ -308,7 +401,7 @@ export function TerminalView({
   const terminal = tab && attachable(tab) ? tab.terminal : null
   const run = tab?.run ?? 0
   useEffect(() => {
-    ctl.current?.visible.show(terminal === null ? null : { terminal, run })
+    ctl.current?.show(terminal === null ? null : { terminal, run })
   }, [terminal, run])
 
   useEffect(() => {
@@ -348,6 +441,11 @@ export function TerminalView({
         connection,
         typed: typedOn !== null && typedOn === terminal,
         trouble,
+        cut: cut !== null && cut.terminal === terminal ? cut.text : null,
+        dismissCut: () => {
+          setCut(null)
+          focusTerminal(tab.terminal)
+        },
         folder,
         hostName,
         run: () => {
