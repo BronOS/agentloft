@@ -1319,6 +1319,140 @@ mod tests {
         assert_eq!(data, json!({"terminal": 1, "cols": 100, "rows": 30, "owner": 2}));
     }
 
+    // ---- a tab digesting output holds up nobody else ----------------------------------------------------------------
+
+    /// A grid that takes its time over output holding `!`: a tab digesting hostile output, under its terminal's lock.
+    struct SlowGrid(crate::terminal::fake::ReplayGrid);
+
+    /// How long a [`SlowGrid`] digests a `!`.
+    const DIGEST: std::time::Duration = std::time::Duration::from_millis(1500);
+
+    impl crate::terminal::Grid for SlowGrid {
+        fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+            if bytes.contains(&b'!') {
+                std::thread::sleep(DIGEST);
+            }
+            self.0.feed(bytes)
+        }
+        fn snapshot(&mut self) -> Vec<u8> {
+            self.0.snapshot()
+        }
+        fn resize(&mut self, cols: u16, rows: u16) {
+            self.0.resize(cols, rows);
+        }
+        fn size(&self) -> (u16, u16) {
+            self.0.size()
+        }
+        fn reset(&mut self) {
+            self.0.reset();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_viewer_waiting_on_a_digesting_tab_never_holds_up_state_sync() {
+        let f = fake_with(&["p1"], echo(), |_, spawner| {
+            spawner.grid = Arc::new(|c, r| Box::new(SlowGrid(crate::terminal::fake::ReplayGrid::new(c, r))));
+        });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        c.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        c.call(&r, &f.state, "terminal.input", json!({"terminal": 1, "data": "!"})).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await; // the digest has begun
+        // Another viewer attaches meanwhile, and waits for the terminal (handlers block, so on a thread of its own).
+        let state = f.state.clone();
+        let attaching = tokio::task::spawn_blocking(move || {
+            Conn::new(&state, owner(), 2).call(&crate::router(), &state, "terminal.attach", attach(80, 24)).map(drop)
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let started = std::time::Instant::now();
+        c.call(&r, &f.state, "state.sync", json!({})).unwrap();
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_millis(50), "state.sync took {took:?}");
+        attaching.await.unwrap().unwrap();
+    }
+
+    /// The security review's attack: `cat` of 782 KB (1,300 coloured lines of 499 characters, then 8,192 switches to
+    /// the alternate screen and back) in a 500x200 tab, on the real grid, while a guest attaches to it again and again
+    /// and the owner types into it and presses Fit. Nobody waits on the digest: `state.sync` for another client stays
+    /// under 50 ms, a key under 100 ms, and an attach or a Fit (which wait for the terminal under the tab's viewers
+    /// lock) under 50 ms. Those bounds hold for an optimised build (`cargo test --release`); a debug build digests and
+    /// captures several times slower (an attach's capture of this tab takes about 250 ms there), so there the terminal's
+    /// waits get twenty times as long, still far from the seconds they were.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn hostile_output_holds_up_no_request() {
+        let mut evil = b"\x1b[31m".to_vec();
+        for _ in 0..1300 {
+            evil.extend(std::iter::repeat_n(b'x', 499));
+            evil.extend(b"\r\n");
+        }
+        evil.extend(b"\x1b[?1049h\x1b[?1049l".repeat(8192));
+        let script = FakeScript { output: vec![evil], ..FakeScript::default() };
+        let f = fake_with(&["p1"], script, |_, spawner| {
+            spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
+        });
+        let r = crate::router();
+        let owner_c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 500, "rows": 200});
+        owner_c.call(&r, &f.state, "terminal.open", open).unwrap();
+        owner_c.call(&r, &f.state, "terminal.attach", attach(500, 200)).unwrap();
+        let live = f.state.terminal(TerminalId(1)).unwrap();
+        let digesting = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        // Each request on a thread of its own (handlers block), timed; each loop runs until the digest is done.
+        let timed = |name: &'static str,
+                     every: u64,
+                     who: Identity,
+                     connection: u32,
+                     call: fn(&Conn, &crate::router::Router<State>, &State)| {
+            let (state, digesting) = (f.state.clone(), digesting.clone());
+            tokio::task::spawn_blocking(move || {
+                let (r, c) = (crate::router(), Conn::new(&state, who, connection));
+                let (mut worst, mut n) = (std::time::Duration::ZERO, 0);
+                while digesting.load(std::sync::atomic::Ordering::SeqCst) {
+                    let started = std::time::Instant::now();
+                    call(&c, &r, &state);
+                    worst = worst.max(started.elapsed());
+                    n += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(every));
+                }
+                (name, worst, n)
+            })
+        };
+        let loops = [
+            timed("state.sync", 20, owner(), 2, |c, r, s| {
+                c.call(r, s, "state.sync", json!({})).unwrap();
+            }),
+            timed("a key", 30, owner(), 1, |c, r, s| {
+                c.call(r, s, "terminal.input", json!({"terminal": 1, "data": "k"})).unwrap();
+            }),
+            timed("a Fit", 50, owner(), 1, |c, r, s| {
+                c.call(r, s, "terminal.fit", json!({"terminal": 1})).unwrap();
+            }),
+            timed("a guest's attach", 250, guest(1), 3, |c, r, s| {
+                c.call(r, s, "terminal.attach", attach(500, 200)).unwrap();
+            }),
+        ];
+        // Digested once the chunks stop coming: 782 KB is a hundred slices or more.
+        let (mut last, mut still, started) = (0, 0, std::time::Instant::now());
+        while still < 20 && started.elapsed() < std::time::Duration::from_secs(120) {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            let (pending, _) = live.terminal.subscribe_pending();
+            (last, still) = if pending.chunk == last { (last, still + 1) } else { (pending.chunk, 0) };
+        }
+        digesting.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(last >= 96, "the output was digested in {last} chunks");
+        let digest = started.elapsed();
+        for l in loops {
+            let (name, worst, n) = l.await.unwrap();
+            eprintln!("{name}: worst {worst:?} over {n} during a digest of {digest:?}");
+            let bound = if name == "a key" { 100 } else { 50 };
+            let slower = if cfg!(debug_assertions) && name != "state.sync" { 20 } else { 1 };
+            let bound = std::time::Duration::from_millis(bound * slower);
+            assert!(n > 1 && worst < bound, "{name}: worst {worst:?} over {n}");
+        }
+    }
+
     #[tokio::test]
     async fn run_again_during_a_close_starts_nothing() {
         let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });

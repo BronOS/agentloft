@@ -60,7 +60,7 @@ fn run() -> Result<(), String> {
     let mut out = io::BufWriter::new(io::stdout().lock());
     let mut next = cuts.into_iter().peekable();
     let mut pos = 0usize;
-    let emit = |grid: &dyn Grid, at: usize, out: &mut dyn Write| -> io::Result<()> {
+    let emit = |grid: &mut dyn Grid, at: usize, out: &mut dyn Write| -> io::Result<()> {
         let snapshot = grid.snapshot();
         let (cols, rows) = grid.size();
         out.write_all(&(at as u32).to_be_bytes())?;
@@ -75,7 +75,7 @@ fn run() -> Result<(), String> {
             Record::Output(chunk) => {
                 // Everything at `pos` is done (the resizes there included): its snapshots first.
                 while let Some(&k) = next.peek().filter(|&&k| k <= pos) {
-                    emit(grid.as_ref(), k.max(pos), &mut out).map_err(|e| e.to_string())?;
+                    emit(grid.as_mut(), k.max(pos), &mut out).map_err(|e| e.to_string())?;
                     next.next();
                 }
                 let end = pos + chunk.len();
@@ -83,7 +83,7 @@ fn run() -> Result<(), String> {
                 while let Some(&k) = next.peek().filter(|&&k| k < end) {
                     grid.feed(&chunk[fed - pos..k - pos]);
                     fed = k;
-                    emit(grid.as_ref(), k, &mut out).map_err(|e| e.to_string())?;
+                    emit(grid.as_mut(), k, &mut out).map_err(|e| e.to_string())?;
                     next.next();
                 }
                 grid.feed(&chunk[fed - pos..]);
@@ -93,7 +93,7 @@ fn run() -> Result<(), String> {
     }
     for k in next {
         if k <= pos {
-            emit(grid.as_ref(), k, &mut out).map_err(|e| e.to_string())?;
+            emit(grid.as_mut(), k, &mut out).map_err(|e| e.to_string())?;
         }
     }
     out.flush().map_err(|e| e.to_string())

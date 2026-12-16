@@ -108,11 +108,11 @@ fn a_snapshot_sets_the_cursor_blink_either_way() {
     let grids: [Box<dyn Fn() -> Box<dyn Grid>>; 2] =
         [Box::new(|| Box::new(AlacrittyGrid::new(20, 3))), Box::new(|| Box::new(Vt100Grid::new(20, 3)))];
     for make in grids {
-        let has = |g: &dyn Grid, s: &str| g.snapshot().windows(s.len()).any(|w| w == s.as_bytes());
+        let has = |g: &mut dyn Grid, s: &str| g.snapshot().windows(s.len()).any(|w| w == s.as_bytes());
         let mut grid = make();
-        assert!(has(&*grid, "\x1b[?12l") && !has(&*grid, "\x1b[?12h"));
+        assert!(has(&mut *grid, "\x1b[?12l") && !has(&mut *grid, "\x1b[?12h"));
         grid.feed(b"\x1b[?12h");
-        assert!(has(&*grid, "\x1b[?12h") && !has(&*grid, "\x1b[?12l"));
+        assert!(has(&mut *grid, "\x1b[?12h") && !has(&mut *grid, "\x1b[?12l"));
     }
 }
 
@@ -132,4 +132,99 @@ fn a_cell_keeps_at_most_the_capped_combining_marks() {
     let mut vt100 = Vt100Grid::new(20, 4);
     vt100.feed(text.as_bytes());
     assert!(first(vt100.model()) <= crate::terminal::snapshot::MAX_COMBINING);
+}
+
+/// A normal screen with a full scrollback, a saved cursor and the cursor elsewhere, on a 120x30 tab.
+fn busy_normal() -> Vec<u8> {
+    let mut bytes = b"\x1b[33m".to_vec();
+    for i in 0..400 {
+        bytes.extend(format!("line {i} {}\r\n", "y".repeat(i % 150)).as_bytes());
+    }
+    bytes.extend(b"\x1b[5;7H\x1b7\x1b[12;40Hhere\x1b[1m");
+    bytes
+}
+
+/// What a snapshot redraws behind the alternate screen is the normal screen as it was when the alternate one was
+/// entered: the same as a grid that never switched, cut (not reflowed) to a size it took since.
+#[test]
+fn the_normal_screen_behind_the_alternate_one_is_as_it_was() {
+    for enter in ["\x1b[?1049h", "\x1b[?47h", "\x1b[?1047h"] {
+        for resize in [None, Some((90, 20)), Some((150, 40))] {
+            let mut switched = AlacrittyGrid::new(120, 30);
+            switched.feed(&busy_normal());
+            switched.feed(enter.as_bytes());
+            switched.feed(b"\x1b[2J\x1b[Hon the alt screen\x1b7");
+            let mut never = AlacrittyGrid::new(120, 30);
+            never.feed(&busy_normal());
+            let mut expected = never.model().normal;
+            if let Some((cols, rows)) = resize {
+                switched.resize(cols, rows);
+                switched.feed(b" more");
+                super::fit(&mut expected, cols, rows);
+            }
+            let model = switched.model();
+            assert!(model.alt.is_some(), "{enter:?} {resize:?}: the alternate screen shows");
+            assert_eq!(model.normal, expected, "{enter:?} {resize:?}");
+            // Read out once, then kept: a second snapshot and the way back agree.
+            assert_eq!(switched.model().normal, expected, "{enter:?} {resize:?}: again");
+        }
+    }
+}
+
+/// A switch to the alternate screen copies neither the screen nor its scrollback: a program switching thousands of
+/// times (16 bytes a pair) costs next to nothing, whatever the tab's size and scrollback.
+#[test]
+fn a_switch_to_the_alternate_screen_costs_no_copy() {
+    let mut fill = b"\x1b[31m".to_vec();
+    for _ in 0..1300 {
+        fill.extend(std::iter::repeat_n(b'x', 499));
+        fill.extend(b"\r\n");
+    }
+    let mut grid = AlacrittyGrid::new(500, 200);
+    grid.feed(&fill);
+    let started = std::time::Instant::now();
+    grid.feed(&b"\x1b[?1049h\x1b[?1049l".repeat(256));
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_millis(500), "256 switch pairs took {took:?}");
+}
+
+/// Combining marks are capped as they arrive, not only in a snapshot: marks piled onto one cell, over many reads and
+/// over cells left and come back to, hold at most [`MAX_COMBINING`] each, so they cost neither memory nor attach time.
+#[test]
+fn combining_marks_are_capped_as_they_arrive() {
+    use crate::terminal::snapshot::MAX_COMBINING;
+    let acute = char::from_u32(0x301).expect("a combining acute accent");
+    let marks: String = std::iter::repeat_n(acute, 4000).collect(); // 8 KB: one slice
+    let mut grid = AlacrittyGrid::new(20, 4);
+    grid.feed(b"ab");
+    for _ in 0..64 {
+        grid.feed(marks.as_bytes()); // onto b
+        grid.feed(b"\x1b[D");
+        grid.feed(marks.as_bytes()); // onto a
+        grid.feed(b"\x1b[C");
+    }
+    let held = |grid: &AlacrittyGrid, col: usize| {
+        let line = alacritty_terminal::index::Line(0);
+        grid.term.grid()[line][alacritty_terminal::index::Column(col)].zerowidth().map_or(0, <[char]>::len)
+    };
+    assert_eq!((held(&grid, 0), held(&grid, 1)), (MAX_COMBINING, MAX_COMBINING));
+}
+
+/// The cap keeps what else a cell holds: its marks, underline colour and link come out as from a cell that got only
+/// the capped number of marks.
+#[test]
+fn a_capped_cell_keeps_its_link_and_underline_colour() {
+    use crate::terminal::snapshot::MAX_COMBINING;
+    let acute = char::from_u32(0x301).expect("a combining acute accent");
+    let cell = |n: usize| {
+        let mut grid = AlacrittyGrid::new(20, 4);
+        grid.feed(b"\x1b]8;id=x;https://example.com\x1b\\\x1b[4;58;5;3mx");
+        grid.feed(std::iter::repeat_n(acute, n).collect::<String>().as_bytes());
+        grid.feed(b"\x1b[0m\x1b]8;;\x1b\\");
+        let c = grid.term.grid()[alacritty_terminal::index::Line(0)][alacritty_terminal::index::Column(0)].clone();
+        (c.zerowidth().map(<[char]>::to_vec), c.underline_color(), c.hyperlink(), grid.model())
+    };
+    let (capped, exact) = (cell(100), cell(MAX_COMBINING));
+    assert!(capped.2.is_some() && capped.1.is_some(), "the cell has a link and an underline colour");
+    assert_eq!(capped, exact);
 }

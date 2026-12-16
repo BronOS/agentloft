@@ -23,6 +23,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "libc",
+ "parking_lot",
  "portable-pty",
  "proptest",
  "rand 0.9.5",
@@ -36,6 +37,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "ttf-parser",
+ "unicode-width",
  "vt100",
 ]
 

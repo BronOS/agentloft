@@ -387,7 +387,7 @@ impl Grid for ReplayGrid {
         Vec::new()
     }
 
-    fn snapshot(&self) -> Vec<u8> {
+    fn snapshot(&mut self) -> Vec<u8> {
         self.stream.iter().copied().collect()
     }
 
