@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { forwardInput } from '../src/input.ts'
+import { forwardInput } from '../../sdk/src/xterm/input.ts'
 
 function fakeTerm() {
   const handlers: Record<string, (d: string) => void> = {}

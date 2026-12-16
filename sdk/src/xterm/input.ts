@@ -7,11 +7,18 @@
 // bytes 128-255, which would reach the program as two UTF-8 bytes each and be read as other input (a click at column
 // 100 in vim could type a key). Such a report is dropped; SGR mouse reports have no limit.
 
-import type { IDisposable, Terminal } from '@xterm/xterm'
+/** The part of xterm.js's `Terminal` this needs. Structural, so the SDK needs no xterm.js dependency of its own. */
+export interface Disposable {
+  dispose(): void
+}
+export interface InputSource {
+  onData(listener: (data: string) => void): Disposable
+  onBinary(listener: (data: string) => void): Disposable
+}
 
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 
-export function forwardInput(term: Pick<Terminal, 'onData' | 'onBinary'>, send: (data: string) => void): IDisposable {
+export function forwardInput(term: InputSource, send: (data: string) => void): Disposable {
   const subs = [
     term.onData((data) => {
       if (!FOCUS_REPORTS.has(data)) send(data)

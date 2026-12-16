@@ -5,10 +5,12 @@ IME, dead keys, Cmd shortcuts kept in the app, Ctrl keys reaching the shell, and
 app: its own Cargo project outside the workspace (Tauri's Linux dependencies stay out of CI), macOS only.
 
 - `src/`: the page (Vite, TypeScript), a static build bundled into the app. `main.ts` wires xterm.js 6 (exact pin,
-  `addon-unicode11`, WebGL with a DOM fallback), `keys.ts` the Cmd shortcuts, `latency.ts` the per-key timing,
-  `daemon.ts` the daemon transport over the sdk client (`@agentloft/sdk` is a Vite alias to `../sdk/src`), `stub.ts`
-  a local echo used when no daemon is set, `viewport.ts` what fits the window, `selftest.ts` the page's own state
-  report. xterm.js's own answers to terminal queries are muted with the sdk's `muteQueries` (the daemon answers).
+  `addon-unicode11`, WebGL with a DOM fallback), `latency.ts` the per-key timing, `daemon.ts` the daemon transport
+  over the sdk client (`@agentloft/sdk` is a Vite alias to `../sdk/src`), `stub.ts` a local echo used when no daemon
+  is set, `selftest.ts` the page's own state report. The terminal pieces shared with the web client live in the sdk's
+  `xterm/`: `apply.ts` (snapshots and resizes through xterm's write queue), `keys.ts` the Cmd shortcuts, `input.ts`
+  what goes to the program, `viewport.ts` what fits the window. xterm.js's own answers to terminal queries are muted
+  with the sdk's `muteQueries` (the daemon answers).
 - `src-tauri/`: the shell. It reads the settings below from its environment and lets the page write its test files.
 - `driver/`: the key driver, its own `.app`, which types real OS key events into the window.
 - `scripts/`: `with-daemon.sh` (runs a command against a fresh daemon), `stats.mjs` (percentiles from a samples

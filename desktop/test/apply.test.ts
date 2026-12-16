@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import headless from '@xterm/headless'
-import { applyResize, applySnapshot, type Writable } from '../src/apply.ts'
+import { applyResize, applySnapshot, type Writable } from '../../sdk/src/xterm/apply.ts'
 
 const { Terminal } = headless
 const enc = new TextEncoder()
