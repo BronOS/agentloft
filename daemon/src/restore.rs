@@ -42,7 +42,7 @@ impl State {
                     let (state, gate) = (self.clone(), gate.clone());
                     starting.push(tokio::spawn(async move {
                         let _turn = gate.acquire_owned().await.expect("the gate stays open");
-                        let id = record.id;
+                        let (id, project) = (record.id, record.project.clone());
                         let spawned = {
                             let state = state.clone();
                             tokio::task::spawn_blocking(move || {
@@ -61,14 +61,14 @@ impl State {
                         let started = spawned.and_then(|live| state.register(live));
                         if let Err(e) = &started {
                             eprintln!("restore: terminal {} did not start: {e}", id.0);
-                            state.set_dormant(id, 1, TabState::Stopped);
+                            state.set_dormant(id, &project, 1, TabState::Stopped);
                         }
                         started.is_ok()
                     }));
                     continue;
                 }
             };
-            self.set_dormant(record.id, 1, dormant);
+            self.set_dormant(record.id, &record.project, 1, dormant);
         }
         for task in starting {
             match task.await {

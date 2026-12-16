@@ -85,8 +85,6 @@ pub struct Live {
 struct Inner {
     viewers: HashMap<ConnectionId, Viewer>,
     owner: Option<ConnectionId>,
-    /// The size owner whose colours the terminal answers with (it keeps them after that owner left).
-    coloured_by: Option<ConnectionId>,
     /// A person typed here (owner or write guest). Sticky for the terminal's life.
     typed: bool,
     /// The program's exit status, once `terminal.exit` went out.
@@ -220,16 +218,6 @@ impl Live {
         for viewer in inner.viewers.values().filter(|v| v.started) {
             viewer.outbox.send_event::<TerminalExit>(&data);
         }
-    }
-
-    /// Whether `connection`, the size owner, should give the terminal its colours: once per time it takes the size.
-    pub fn take_colours(&self, connection: ConnectionId) -> bool {
-        let mut inner = self.lock();
-        if inner.owner != Some(connection) || inner.coloured_by == Some(connection) {
-            return false;
-        }
-        inner.coloured_by = Some(connection);
-        true
     }
 
     pub fn owner(&self) -> Option<ConnectionId> {
@@ -566,7 +554,7 @@ impl Live {
         // been a person's gesture.
         self.take_size(connection)?;
         if let Some(colours) = colours
-            && self.take_colours(connection)
+            && self.terminal.colours() != colours
         {
             self.terminal.set_colours(colours);
         }
@@ -600,6 +588,11 @@ impl Live {
             self.broadcast_size();
         }
         Ok(())
+    }
+
+    /// A close has started.
+    pub fn is_closing(&self) -> bool {
+        self.lock().closing
     }
 
     /// Starts closing: kills the process group. Returns `false` if it was already closing.
@@ -641,7 +634,11 @@ impl Live {
         // terminal is still there, or finds itself gone.
         let viewers = {
             let mut inner = self.lock();
-            terminals.lock().expect("terminals lock").remove(&self.id);
+            let mut terminals = terminals.lock().expect("terminals lock");
+            // Only this run: a newer one under the same id is not closing.
+            if terminals.get(&self.id).is_some_and(|l| std::ptr::eq(l.as_ref(), self)) {
+                terminals.remove(&self.id);
+            }
             std::mem::take(&mut inner.viewers)
         };
         drop(viewers);

@@ -76,15 +76,14 @@ pub fn register(r: &mut Router<State>) {
         Ok(Empty {})
     });
     r.add::<TerminalRestart>(|state: &State, caller, p| {
-        let (run, record) = state.restart(p.terminal, state.appearance(caller.connection))?;
-        Ok(crate::ports::fake::tab_info(&record, None, (run, agentloft_protocol::TabState::Running)))
+        state.restart(p.terminal, state.appearance(caller.connection))?;
+        state.tab(p.terminal).ok_or_else(|| HandlerError::failed("terminal closed"))
     });
     r.add::<TerminalRename>(|state: &State, _, p| {
         // The store keeps the person's title; the program's stays beside it, in memory.
         let change = crate::ports::TerminalChange { title: Some(p.title) };
-        let record = state.records.update_terminal(p.terminal, change)?;
-        let program = state.program_title(p.terminal);
-        Ok(crate::ports::fake::tab_info(&record, program.as_ref(), state.live_status().status(p.terminal)))
+        state.records.update_terminal(p.terminal, change)?;
+        state.tab(p.terminal).ok_or_else(|| HandlerError::failed("terminal closed"))
     });
     r.add::<TerminalAttach>(|state: &State, caller, p| {
         let viewport = size(p.cols, p.rows)?;
@@ -959,5 +958,99 @@ mod tests {
         let refused = g.call(&r, &state, "terminal.rename", json!({"terminal": 1, "title": "mine"})).unwrap_err();
         assert_ne!(refused.code, ErrorCode::Failed, "refused by the grant, not by the handler: {refused:?}");
         assert_eq!(state.model.terminal_records()[0].title, None);
+    }
+
+    #[tokio::test]
+    async fn run_again_during_a_close_starts_nothing() {
+        let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        let closing = f.state.terminal(TerminalId(1)).unwrap();
+        // The close has started; its end (the removal) has not run yet.
+        assert!(closing.close());
+        failed(restart(&c, &r, &f, TerminalId(1)).unwrap_err(), "terminal closed");
+        assert_eq!(f.log.spawns().len(), 1, "no second process");
+        let terminals = f.state.terminals.clone();
+        closing.finish_close(&terminals, tokio::time::Instant::now() + std::time::Duration::from_secs(1)).await;
+        assert!(f.state.terminal(TerminalId(1)).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_close_ending_after_run_again_leaves_the_new_run() {
+        let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        let old = f.state.terminal(TerminalId(1)).unwrap();
+        restart(&c, &r, &f, TerminalId(1)).unwrap();
+        // The earlier run's close ends late: it must not take the new run out of the registry.
+        let terminals = f.state.terminals.clone();
+        old.finish_close(&terminals, tokio::time::Instant::now() + std::time::Duration::from_secs(1)).await;
+        assert_eq!(f.state.terminal(TerminalId(1)).map(|l| l.run), Some(2));
+    }
+
+    #[tokio::test]
+    async fn the_agent_token_reaches_a_real_program() {
+        let tokens = Arc::new(Tokens::default());
+        let t = tokens.clone();
+        let f = fake_with(&["p1"], FakeScript::default(), move |p, spawner| {
+            p.agent_tokens = t;
+            spawner.backend = Some(Arc::new(crate::terminal::pty::PortablePtyBackend));
+            spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
+        });
+        let r = crate::router();
+        let mut c = Conn::new(&f.state, owner(), 1);
+        let argv = json!(["/bin/sh", "-c", "echo \"tok=$AGENTLOFT_TOKEN.\"; exec /bin/sleep 5"]);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        c.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        let mut seen = String::new();
+        let found = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                match c.next().await {
+                    Got::Output { bytes, .. } | Got::Snapshot { bytes, .. } => {
+                        seen.push_str(&String::from_utf8_lossy(&bytes))
+                    }
+                    _ => {}
+                }
+                if seen.contains("tok=token-1.") {
+                    return;
+                }
+            }
+        })
+        .await;
+        let closing = f.state.terminal(TerminalId(1)).unwrap();
+        closing.close();
+        assert!(found.is_ok(), "the program printed {seen:?}");
+    }
+
+    #[tokio::test]
+    async fn an_owner_back_with_new_colours_gives_them() {
+        let f = answering(echo());
+        let r = crate::router();
+        let a = Conn::new(&f.state, owner(), 1);
+        let b = Conn::new(&f.state, owner(), 2);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        a.call(&r, &f.state, "terminal.open", open).unwrap();
+        for c in [&a, &b] {
+            c.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        }
+        a.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        type_query(&a, &r, &f);
+        until_answered(&f, "1010/2020/3030", 1).await;
+        // `b` reported no colours: it takes the size, the tab keeps `a`'s.
+        type_query(&b, &r, &f);
+        until_answered(&f, "1010/2020/3030", 2).await;
+        // `a` changed its theme while `b` owned the size, then types again.
+        b.call(&r, &f.state, "terminal.detach", json!({"terminal": 1})).unwrap();
+        f.state
+            .set_appearance(a.id(), crate::terminal::queries::Colours::parse("#ffffff", "#708090", "#ffffff").unwrap());
+        type_query(&a, &r, &f);
+        until_answered(&f, "7070/8080/9090", 1).await;
     }
 }

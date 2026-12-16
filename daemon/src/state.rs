@@ -16,7 +16,7 @@ use tokio::sync::Semaphore;
 use crate::access::{Grant, Identity, Lookup, Resolve, Resolved};
 use crate::ports::{
     AccessStore, AgentTokens, Clock, Fanout, Launch, LiveStatus, Model, Projects, Records, Revoke, SettingsStore,
-    TabState, TerminalRecord, Terminals as TerminalsPort,
+    TabState, Terminals as TerminalsPort,
 };
 use crate::router::ConnectionId;
 use crate::server::Connections;
@@ -113,12 +113,14 @@ pub struct State {
     shutting_down: AtomicBool,
     /// What the terminal side keeps per connection, dropped when it disconnects.
     connections: Mutex<HashMap<ConnectionId, PerConnection>>,
-    /// The tabs with no process.
+    /// The tabs with no process. A leaf lock: nothing is taken under it (the model's status reads take it under the
+    /// model's locks).
     dormant: DormantMap,
-    /// One "Run again" at a time, so two never start two processes for one tab.
+    /// One "Run again" at a time, so two never start two processes for one tab. Taken before any other lock, by
+    /// `restart` only, and held across its spawn and `Records::changed`.
     restarting: Mutex<()>,
     /// Runs started while the daemon began to exit, so never registered: killed at once, and waited for by
-    /// `close_all` as the registered ones are.
+    /// `close_all` as the registered ones are. A leaf lock.
     stragglers: Mutex<Vec<Arc<Live>>>,
 }
 
@@ -143,6 +145,7 @@ impl PerConnection {
 /// A tab with no process: a command not run again since the daemon started, or a tab whose project folder is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Dormant {
+    project: ProjectId,
     /// The run its last process had (1 when none ran since the daemon started).
     run: u32,
     /// `Stopped` or `FolderMissing`.
@@ -224,7 +227,6 @@ impl State {
         self.per_connection(connection, |c| c.appearance = Some(colours));
         for live in self.all() {
             if live.owner() == Some(connection) {
-                live.take_colours(connection);
                 live.terminal.set_colours(colours);
             }
         }
@@ -234,7 +236,8 @@ impl State {
     /// them when the owner leaves.
     pub fn colours_follow_owner(&self, live: &Live, connection: ConnectionId) {
         if let Some(colours) = self.appearance(connection)
-            && live.take_colours(connection)
+            && live.owner() == Some(connection)
+            && live.terminal.colours() != colours
         {
             live.terminal.set_colours(colours);
         }
@@ -400,12 +403,13 @@ impl State {
     /// "Run again": starts the tab's command (or shell) again under the same id, once it has exited, is stopped, or
     /// its folder is back. The earlier run's leftovers are killed and its viewers dropped; clients attach to the new
     /// run when they see its number.
-    pub fn restart(&self, id: TerminalId, colours: Option<Colours>) -> Result<(u32, TerminalRecord), String> {
+    pub fn restart(&self, id: TerminalId, colours: Option<Colours>) -> Result<u32, String> {
         let _one = self.restarting.lock().expect("restart lock");
         let record = self.model.terminal_records().into_iter().find(|r| r.id == id).ok_or("terminal closed")?;
         let old = self.terminal(id);
         let dormant = self.dormant.lock().expect("dormant lock").get(&id).cloned();
         let run = match (&old, &dormant) {
+            (Some(live), _) if live.is_closing() => return Err("terminal closed".into()),
             (Some(live), _) if live.exited().is_none() => return Err("the tab is still running".into()),
             (Some(live), _) => live.run,
             (None, Some(d)) => d.run,
@@ -430,12 +434,13 @@ impl State {
         }
         self.register(live)?;
         self.records.changed(id);
-        Ok((next, record))
+        Ok(next)
     }
 
-    /// The title the running program last set, if any.
-    pub fn program_title(&self, id: TerminalId) -> Option<String> {
-        self.terminal(id).and_then(|l| l.terminal.on_title().borrow().clone())
+    /// Tab `id` as the model shows it (the same as its `terminal.changed`), for an answer.
+    pub fn tab(&self, id: TerminalId) -> Option<agentloft_protocol::TabInfo> {
+        let status = self.live_status();
+        self.model.snapshot(status.as_ref(), &mut || 0).tabs.into_iter().find(|t| t.terminal == id)
     }
 
     /// Whether tab `id` has no process (stopped, or its folder missing).
@@ -450,8 +455,8 @@ impl State {
     }
 
     /// Marks tab `id` as having no process.
-    pub(crate) fn set_dormant(&self, id: TerminalId, run: u32, state: TabState) {
-        self.dormant.lock().expect("dormant lock").insert(id, Dormant { run, state });
+    pub(crate) fn set_dormant(&self, id: TerminalId, project: &ProjectId, run: u32, state: TabState) {
+        self.dormant.lock().expect("dormant lock").insert(id, Dormant { project: project.clone(), run, state });
     }
 
     pub fn terminal(&self, id: TerminalId) -> Option<Arc<Live>> {
@@ -528,14 +533,8 @@ impl TerminalsPort for State {
             let ids: Vec<TerminalId> = terminals.values().filter(|l| &l.project == project).map(|l| l.id).collect();
             ids.iter().filter_map(|id| terminals.remove(id)).collect()
         };
-        let dormant: Vec<TerminalId> =
-            self.model.terminal_records().into_iter().filter(|r| &r.project == project).map(|r| r.id).collect();
-        {
-            let mut map = self.dormant.lock().expect("dormant lock");
-            for id in dormant {
-                map.remove(&id);
-            }
-        }
+        // From the entries themselves: the project's records may be gone already.
+        self.dormant.lock().expect("dormant lock").retain(|_, d| &d.project != project);
         let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
         for live in closing {
             self.agent_tokens.forget(live.id);
