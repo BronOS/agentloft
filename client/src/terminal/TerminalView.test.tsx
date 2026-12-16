@@ -2,7 +2,7 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveClient, Session } from '../session/session.ts'
-import { focusTerminal, inputPieces, INPUT_MAX, openedHere, PATIENCE_MS, TerminalView, viewportHint } from './TerminalView.tsx'
+import { focusTerminal, inputPieces, INPUT_MAX, oneKey, openedHere, PATIENCE_MS, TerminalView, viewportHint } from './TerminalView.tsx'
 import { fakeClient } from './visible.test.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 
@@ -457,6 +457,34 @@ describe('TerminalView', () => {
     expect(screen.queryByText(/cut short/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy()
   })
+
+  it('one key is one character or the escape sequence a key sends; anything more arrived as a paste', () => {
+    for (const key of ['a', 'é', 'ж', '🙂', '\r', '\x1b', '\x1b[A', '\x1bOP', '\x1b[15~', '\x1b[1;5C', '\x1bb']) expect(oneKey(key), JSON.stringify(key)).toBe(true)
+    for (const paste of ['ab', 'éé', 'ls\r', '\x1b[200~x\x1b[201~', '\x1b[A\x1b[A']) expect(oneKey(paste), JSON.stringify(paste)).toBe(false)
+  })
+
+  for (const [what, typed, word] of [
+    ['one key of two bytes', ['é'], 'Typing cut short'],
+    ['keys typed one at a time', ['l', 's', '\r'], 'Typing cut short'],
+    ['a paste of two characters', ['ab'], 'Paste cut short'],
+  ] as const)
+    it(`${what}, refused by a program that will not read, is called '${word}'`, async () => {
+      const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
+        fc.answerWith((m) => (m === 'terminal.input' ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m))),
+      )
+      await act(async () => {})
+      vi.useFakeTimers()
+      try {
+        for (const k of typed) keys.send(k)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(PATIENCE_MS + 500)
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+      expect(f.calls.some((c) => c.method === 'terminal.input')).toBe(true)
+      expect(screen.getByText(`${word}: the program is not reading its input`)).toBeTruthy()
+    })
 
   it('inputPieces never splits a character', () => {
     expect(inputPieces('ab', 1)).toEqual(['a', 'b'])
