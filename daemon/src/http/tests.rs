@@ -509,7 +509,11 @@ async fn a_pairing_link_signs_in_a_device_once() {
     assert_eq!(welcome["type"], "welcome", "{welcome}");
     let device = live.mem.device_by_hash(&crate::auth::hash(&credential)).expect("the paired device");
     assert!(!device.trusted);
-    assert!(device.name.starts_with("Safari, paired "), "{}", device.name);
+    assert_eq!(device.name, "Safari", "the browser's family, no day: the daemon's day is not the browser's");
+    let listed =
+        crate::ports::Model::snapshot(live.mem.as_ref(), &crate::domain::AllRunning, &mut || 0).access.unwrap();
+    let row = listed.devices.iter().find(|d| d.id == device.id).unwrap();
+    assert_eq!(row.paired_at.as_deref(), Some(device.created.rfc3339().as_str()), "the list carries when");
 
     // A paired browser may not pair another.
     let (mut browser, _) = hello(&live, &credential).await;

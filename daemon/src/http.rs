@@ -293,8 +293,7 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
         RedeemKind::Pair => match front.links.pairings.redeem(&request.secret, now.0) {
             Some(by) => {
                 let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
-                let date = now.rfc3339();
-                let name = device_name(ua, date.get(..10).unwrap_or(&date));
+                let name = device_name(ua);
                 match front.access.add_device(&name, credential.hash(), false) {
                     Ok(device) => {
                         crate::audit::widened(&by, &device.id);

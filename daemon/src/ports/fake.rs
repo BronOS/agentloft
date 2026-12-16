@@ -110,6 +110,7 @@ impl Mem {
                     trusted: d.trusted,
                     online: self.online.contains(&Identity::Owner { device: d.id.clone() }),
                     last_seen: d.last_seen.map(Time::rfc3339),
+                    paired_at: Some(d.created.rfc3339()),
                 })
                 .collect(),
             guests: self
