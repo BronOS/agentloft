@@ -79,7 +79,13 @@ pub fn register(r: &mut Router<State>) {
         let (run, record) = state.restart(p.terminal, state.appearance(caller.connection))?;
         Ok(crate::ports::fake::tab_info(&record, None, (run, agentloft_protocol::TabState::Running)))
     });
-    r.add::<TerminalRename>(|_, _, _| Err(HandlerError::failed("not built yet")));
+    r.add::<TerminalRename>(|state: &State, _, p| {
+        // The store keeps the person's title; the program's stays beside it, in memory.
+        let change = crate::ports::TerminalChange { title: Some(p.title) };
+        let record = state.records.update_terminal(p.terminal, change)?;
+        let program = state.program_title(p.terminal);
+        Ok(crate::ports::fake::tab_info(&record, program.as_ref(), state.live_status().status(p.terminal)))
+    });
     r.add::<TerminalAttach>(|state: &State, caller, p| {
         let viewport = size(p.cols, p.rows)?;
         let live = live(state, p.terminal)?;
@@ -935,5 +941,23 @@ mod tests {
         assert!(!calls.iter().any(|c| c == "update_terminal"), "never the stored record: {calls:?}");
         let record = crate::ports::Model::terminal_records(spy.inner.as_ref()).into_iter().next().unwrap();
         assert_eq!(record.title, None, "the stored title is the person's, untouched");
+    }
+
+    // ---- rename -----------------------------------------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn a_rename_is_stored_and_an_empty_one_goes_back_to_the_default() {
+        let (state, _, r) = setup(echo());
+        let c = Conn::new(&state, owner(), 1);
+        let info = c.call(&r, &state, "terminal.rename", json!({"terminal": 1, "title": "build"})).unwrap();
+        assert_eq!((info["title"].clone(), info["run"].clone()), (json!("build"), json!(1)));
+        assert_eq!(state.model.terminal_records()[0].title.as_deref(), Some("build"));
+        let info = c.call(&r, &state, "terminal.rename", json!({"terminal": 1, "title": "  "})).unwrap();
+        assert_ne!(info["title"], json!("build"));
+        assert_eq!(state.model.terminal_records()[0].title, None);
+        let g = Conn::new(&state, guest(1), 2);
+        let refused = g.call(&r, &state, "terminal.rename", json!({"terminal": 1, "title": "mine"})).unwrap_err();
+        assert_ne!(refused.code, ErrorCode::Failed, "refused by the grant, not by the handler: {refused:?}");
+        assert_eq!(state.model.terminal_records()[0].title, None);
     }
 }

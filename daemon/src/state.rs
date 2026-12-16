@@ -428,6 +428,11 @@ impl State {
         Ok((next, record))
     }
 
+    /// The title the running program last set, if any.
+    pub fn program_title(&self, id: TerminalId) -> Option<String> {
+        self.terminal(id).and_then(|l| l.terminal.on_title().borrow().clone())
+    }
+
     /// Whether tab `id` has no process (stopped, or its folder missing).
     pub fn is_dormant(&self, id: TerminalId) -> bool {
         self.dormant.lock().expect("dormant lock").contains_key(&id)

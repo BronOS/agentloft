@@ -1188,7 +1188,8 @@ mod tests {
     use super::testing::{Conn, Got};
     use crate::outbox::Limits;
     use crate::router::Router;
-    use crate::state::{State, fake_state, owner};
+    use crate::server::Connections;
+    use crate::state::{State, fake_state, guest, owner};
     use crate::terminal::fake::FakeScript;
 
     /// Project p1 with an echoing program open in it (terminal 1) at 80x24.
@@ -1366,5 +1367,47 @@ mod tests {
                 assert_eq!(last["owner"], Value::Null, "round {round}: {last}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_guest_viewport_never_resizes() {
+        let (state, log) = fake_state(&["p1"], FakeScript { echo: true, ..FakeScript::default() });
+        let r = crate::router();
+        let opener = Conn::new(&state, owner(), 99);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        opener.call(&r, &state, "terminal.open", open).unwrap();
+        let g = Conn::new(&state, guest(1), 1);
+        g.call(&r, &state, "terminal.attach", json!({"terminal": 1, "cols": 50, "rows": 10})).unwrap();
+        for (cols, rows) in [(60, 20), (200, 60), (20, 5)] {
+            let _ = g.call(&r, &state, "terminal.viewport", json!({"terminal": 1, "cols": cols, "rows": rows}));
+            let _ = g.call(&r, &state, "terminal.fit", json!({"terminal": 1}));
+            let _ = g.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"}));
+        }
+        let live = state.terminal(TerminalId(1)).unwrap();
+        assert_eq!(live.terminal.size(), (80, 24), "the opener's size stays");
+        assert_eq!(live.owner(), None, "a guest never owns the size");
+        assert!(log.resizes().is_empty(), "{:?}", log.resizes());
+        assert!(log.writes().is_empty(), "nothing typed");
+    }
+
+    #[tokio::test]
+    async fn a_terminal_outlives_all_its_viewers_and_reattaches() {
+        let (state, r) = setup();
+        let mut a = Conn::new(&state, owner(), 1);
+        attach(&a, &r, &state);
+        input(&a, &r, &state, "kept");
+        a.until(|g| matches!(g, Got::Output { bytes, .. } if bytes == b"kept")).await;
+        a.call(&r, &state, "terminal.detach", json!({"terminal": 1})).unwrap();
+        state.disconnected(a.id());
+        let live = state.terminal(TerminalId(1)).expect("still there with no viewer");
+        assert_eq!(live.exited(), None, "still running");
+        // Later, from another connection: the snapshot has what was written while it was watched.
+        let mut b = Conn::new(&state, owner(), 2);
+        attach(&b, &r, &state);
+        let snapshot = b.until(|g| matches!(g, Got::Snapshot { .. })).await;
+        let Got::Snapshot { bytes, .. } = snapshot else { unreachable!() };
+        assert!(String::from_utf8_lossy(&bytes).contains("kept"), "{:?}", String::from_utf8_lossy(&bytes));
+        input(&b, &r, &state, "more");
+        b.until(|g| matches!(g, Got::Output { bytes, .. } if bytes == b"more")).await;
     }
 }
