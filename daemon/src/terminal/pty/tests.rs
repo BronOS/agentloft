@@ -156,7 +156,7 @@ async fn the_exit_is_reported_once_what_ignored_the_hangup_is_killed() {
     terminal.close();
     let mut exit = terminal.on_exit();
     tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("the shell exits").expect("open");
-    assert!(!process_alive(job), "the job is gone when the exit is reported");
+    assert!(!process_alive(job), "the job is gone when the exit is reported (ps: {:?})", process_stat(job));
 }
 
 /// Kills what a failed test left running.
@@ -173,11 +173,17 @@ impl Drop for KillOnDrop {
     }
 }
 
-/// Whether `pid` runs (a zombie, which is already dead, does not count).
+/// Whether `pid` runs: a zombie is already dead, and on macOS a process marked `E` (trying to exit: a SIGKILL was
+/// acted on, the teardown is still going, which takes longer on a loaded machine) runs nothing more either.
 fn process_alive(pid: i32) -> bool {
+    let stat = process_stat(pid);
+    !stat.is_empty() && !stat.starts_with('Z') && !stat.contains('E')
+}
+
+/// `ps`'s state letters for `pid` (empty when it is gone).
+fn process_stat(pid: i32) -> String {
     let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().expect("ps");
-    let stat = String::from_utf8_lossy(&out.stdout);
-    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 #[tokio::test]
