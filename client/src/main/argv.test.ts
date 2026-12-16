@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { splitArgv } from './argv.ts'
+import { commandLine, splitArgv } from './argv.ts'
 
 const argv = (line: string) => {
   const r = splitArgv(line)
@@ -29,5 +29,15 @@ describe('Command… is split into argv, never run through a shell', () => {
     expect(splitArgv("echo 'open")).toEqual({ ok: false, error: 'A single quote is not closed.' })
     expect(splitArgv('echo \\')).toEqual({ ok: false, error: 'The line ends with a backslash.' })
     expect(splitArgv('   ')).toEqual({ ok: false, error: 'Type a command.' })
+  })
+})
+
+describe('commandLine', () => {
+  it('quotes words as a shell needs them, and reads back the same', () => {
+    expect(commandLine(['sh', '-c', 'echo hi; sleep 600'])).toBe("sh -c 'echo hi; sleep 600'")
+    expect(commandLine(['git', 'log', '-p'])).toBe('git log -p')
+    expect(commandLine(['echo', "it's", ''])).toBe("echo 'it'\\''s' ''")
+    const words = ['sh', '-c', "printf '%s' \"$HOME\"", 'a b']
+    expect(splitArgv(commandLine(words))).toEqual({ ok: true, argv: words })
   })
 })

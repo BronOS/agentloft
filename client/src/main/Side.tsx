@@ -9,6 +9,7 @@ import { Menu, MenuItem, menuAt, type MenuAt } from '../ui/menu.tsx'
 import { toast } from '../ui/toast.tsx'
 import { TitleEditor } from './rename.tsx'
 import { initials, openProjects, shortPath, tabStatus } from './tabs.ts'
+import { commandLine } from './argv.ts'
 
 export const projectColour = (p: ProjectInfo) => ({ '--c': `var(--al-project-${p.color})` }) as CSSProperties
 
@@ -163,7 +164,7 @@ export function entriesFor(menu: readonly MenuEntry[], project: string): MenuEnt
 }
 
 export function launchHint(l: Launch): string {
-  return l.kind === 'shell' ? 'login shell' : l.argv.join(' ')
+  return l.kind === 'shell' ? 'login shell' : commandLine(l.argv)
 }
 
 export function PlusMenu({

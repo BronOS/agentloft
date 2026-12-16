@@ -162,7 +162,7 @@ body { margin: 0; overflow: hidden; }
 .nav a { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; }
 .nav a:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
 .nav a[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); font-weight: 500; }
-.settings .main { overflow-y: auto; min-height: 0; }
+.settings .main { overflow-y: auto; min-height: 0; scrollbar-gutter: stable; } /* the page holds still when its scrollbar comes or goes */
 .content { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; }
 .phead { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
 .phead h1 { font-size: var(--al-text-xl); }

@@ -1,7 +1,10 @@
 // Settings: a menu of pages on the left, search across every setting on top, Back to the project (Esc).
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { navigate } from '../router.ts'
+import { useApp } from '../context.ts'
+import { projectColour } from '../main/Side.tsx'
+import { selection } from '../main/tabs.ts'
+import { lastMainRoute, navigate } from '../router.ts'
 import { Icon } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Toasts } from '../ui/toast.tsx'
@@ -37,6 +40,10 @@ export const PAGES: { id: string; label: string; icon: IconName; render: () => R
 
 export function Settings({ section }: { section: string | undefined }) {
   const page = PAGES.find((p) => p.id === section) ?? PAGES[0]!
+  const { model } = useApp()
+  // Back to where the main window was: the project (and tab) Settings was opened from.
+  const back = lastMainRoute()
+  const from = selection(model, back).project
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
   const hits = useMemo(() => {
@@ -53,12 +60,12 @@ export function Settings({ section }: { section: string | undefined }) {
         e.preventDefault()
         search.current?.focus()
       } else if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement && e.target.value)) {
-        navigate({ page: 'main' })
+        navigate(back)
       }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [page])
+  }, [page, back])
 
   return (
     <div className="settings">
@@ -66,9 +73,16 @@ export function Settings({ section }: { section: string | undefined }) {
         <div className="nav-top">
           <b>Settings</b>
         </div>
-        <button type="button" className="back al-ghost" onClick={() => navigate({ page: 'main' })}>
+        <button type="button" className="back al-ghost" onClick={() => navigate(back)}>
           <Icon name="back" />
-          Back to projects
+          {from ? (
+            <>
+              <span className="pd" style={projectColour(from)} />
+              Back to {from.name}
+            </>
+          ) : (
+            'Back to projects'
+          )}
           <kbd>Esc</kbd>
         </button>
         <div className="search">

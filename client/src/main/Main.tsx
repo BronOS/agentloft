@@ -14,6 +14,7 @@ import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hi
 import { TitleEditor } from './rename.tsx'
 import { PlusMenu, ProjectButton, projectColour, Rail, TabList } from './Side.tsx'
 import { guestSelection, programName, selection, tabStatus } from './tabs.ts'
+import { commandLine } from './argv.ts'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -280,7 +281,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
                   {tab.title}
                 </span>
               )}
-              <span className="meta">{tab.argv ? tab.argv.join(' ') : tab.kind}</span>
+              <span className="meta">{tab.argv ? commandLine(tab.argv) : tab.kind}</span>
               <span className="sp" />
               {guest ? null : <TabActions tab={tab} onRename={() => setRenaming(tab)} onClose={() => closeTab(tab)} />}
             </div>

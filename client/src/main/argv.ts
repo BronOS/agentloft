@@ -63,3 +63,14 @@ export function splitArgv(line: string): Split {
   if (argv.length === 0) return { ok: false, error: 'Type a command.' }
   return { ok: true, argv }
 }
+
+/** Quotes a word back into the line it came from, so it reads as a shell (and `splitArgv`) would need it. */
+export function quoteWord(w: string): string {
+  return w !== '' && /^[\w@%+=:,./~-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`
+}
+
+/** A command as a person would type it: `sh -c 'echo hi; sleep 600'`, not its words run together. */
+export function commandLine(argv: readonly string[]): string {
+  return argv.map(quoteWord).join(' ')
+}
+
