@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import type { Launch } from '../../src/protocol.gen.ts'
 import { buildDaemon, connect, sleep, startDaemon, until } from './daemon.ts'
 
 before(buildDaemon, { timeout: 600_000 })
@@ -27,7 +28,8 @@ async function run(how: 'stdin' | 'SIGTERM' | 'SIGINT' | 'close'): Promise<void>
   for (let i = 0; i < 2; i++) {
     // The jobs ignore SIGHUP, so the pty's hangup alone cannot end them: only the daemon closing its terminals can.
     const script = `trap '' HUP; sleep 300 & echo $! >> ${pids}; echo $$ >> ${pids}; sleep 301 & echo $! >> ${pids}; wait`
-    await owner.call('terminal.open', { project: 'p1', argv: ['/bin/sh', '-c', script], cols: 80, rows: 24 })
+    const launch: Launch = { kind: 'command', argv: ['/bin/sh', '-c', script] }
+    await owner.call('terminal.open', { project: 'p1', launch, cols: 80, rows: 24 })
   }
   await until('pids written', () => {
     try {

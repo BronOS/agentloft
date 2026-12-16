@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 
 import { BAD_FRAME, Client } from '../src/client.ts'
+import { PROTOCOL_VERSION, type ServerMessage } from '../src/protocol.gen.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
@@ -52,7 +53,12 @@ describe('the client on a bad frame', { timeout: 10_000 }, () => {
       frames(socket, (opcode, payload) => {
         if (opcode === 1) {
           // The hello: welcome, then a binary frame too short to be a frame.
-          const welcome = { type: 'welcome', protocol: 1, principal: 'owner', connection: 7 }
+          const welcome: ServerMessage = {
+            type: 'welcome',
+            protocol: PROTOCOL_VERSION,
+            principal: { kind: 'owner', device: 'local', trusted: true },
+            connection: 7,
+          }
           socket.write(frame(1, new TextEncoder().encode(JSON.stringify(welcome))))
           socket.write(frame(2, new Uint8Array([0, 1, 2])))
         } else if (opcode === 8) {
