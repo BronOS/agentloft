@@ -392,12 +392,15 @@ fn a_model_grid_is_built_within_the_budget() {
     assert!(built.bytes.len() <= whole.len() / 2, "trimmed to the budget");
 }
 
-/// A grid whose digest costs time in proportion to the output: 1 ms per 512 bytes.
-struct CostlyGrid(ReplayGrid);
+/// A grid whose digest costs time in proportion to the output (1 ms per 64 bytes: a slice takes 128 ms, far longer
+/// than a busy machine keeps a thread waiting for a core), and counts the bytes it digested, each feed's once it is
+/// done.
+struct CostlyGrid(ReplayGrid, Arc<std::sync::atomic::AtomicUsize>);
 
 impl Grid for CostlyGrid {
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
-        std::thread::sleep(Duration::from_micros(bytes.len() as u64 * 1000 / 512));
+        std::thread::sleep(Duration::from_micros(bytes.len() as u64 * 1000 / 64));
+        self.1.fetch_add(bytes.len(), std::sync::atomic::Ordering::SeqCst);
         self.0.feed(bytes)
     }
     fn snapshot(&mut self) -> Vec<u8> {
@@ -415,24 +418,33 @@ impl Grid for CostlyGrid {
 }
 
 /// Output is digested a bounded slice at a time, the terminal's lock let go in between: whatever comes in one read
-/// (up to 64 KB), a resize or an attach waits for one slice at most.
+/// (up to 64 KB), an attach waits for the slice being digested at most, and is not passed over for the next one.
+/// Counted, not timed (a loaded machine stretches any wait): while one subscribe waits, at most two slices' bytes are
+/// digested: the one under way, and one more if the probe is descheduled between taking its count and asking for the
+/// lock (a slice outlasts that). Without slices a whole read (64 KB) goes by. The longest wait is printed.
+/// (`unlock_fair` itself is not told apart here: parking_lot's plain unlock also hands the lock over now and then.)
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_digest_lets_go_of_the_terminal_between_slices() {
-    let output: Vec<Vec<u8>> = (0..4).map(|_| "é".repeat(32 * 1024).into_bytes()).collect(); // 256 KB
+    let output: Vec<Vec<u8>> = (0..4).map(|_| "é".repeat(16 * 1024).into_bytes()).collect(); // 128 KB
     let total: usize = output.iter().map(Vec::len).sum();
     let backend = FakeBackend::new(FakeScript { output, ..FakeScript::default() });
-    let grid = Box::new(CostlyGrid(ReplayGrid::new(80, 24)));
+    let digested = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let grid = Box::new(CostlyGrid(ReplayGrid::new(80, 24), digested.clone()));
     let terminal = Terminal::spawn(&backend, grid, spec()).expect("spawn");
     let probe = terminal.clone();
-    let worst = tokio::task::spawn_blocking(move || {
-        let mut worst = Duration::ZERO;
+    let (most, worst, probes) = tokio::task::spawn_blocking(move || {
+        let (mut most, mut worst, mut probes) = (0, Duration::ZERO, 0);
         let deadline = Instant::now() + WAIT;
         while Instant::now() < deadline {
-            let started = Instant::now();
+            let (before, started) = (digested.load(std::sync::atomic::Ordering::SeqCst), Instant::now());
             let (snapshot, _sub) = probe.subscribe();
             worst = worst.max(started.elapsed());
+            // The snapshot replays every byte digested when the subscribe got the terminal: the count at that moment,
+            // not later, when a descheduled probe would count slices it never waited for.
+            most = most.max(snapshot.bytes.len() - before);
+            probes += 1;
             if snapshot.bytes.len() == total {
-                return worst;
+                return (most, worst, probes);
             }
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -440,7 +452,9 @@ async fn a_long_digest_lets_go_of_the_terminal_between_slices() {
     })
     .await
     .unwrap();
-    assert!(worst < Duration::from_millis(50), "a subscribe waited {worst:?}");
+    eprintln!("a subscribe waited {worst:?} at most, while {most} bytes were digested ({probes} subscribes)");
+    assert!(probes > 5, "the subscribes ran during the digest: {probes}");
+    assert!(most <= 2 * FEED_SLICE, "{most} bytes digested while a subscribe waited (a slice is {FEED_SLICE})");
 }
 
 /// A slice is a chunk of its own, cut between characters only (xterm.js loses a character split across writes).
