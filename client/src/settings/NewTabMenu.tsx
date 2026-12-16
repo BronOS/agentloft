@@ -37,7 +37,8 @@ function EntryDialog({
 }) {
   const { model } = useApp()
   const id = useId()
-  const [kind, setKind] = useState<Launch['kind']>(entry?.launch.kind ?? 'command')
+  // A new entry is a command; the built-in shell entry keeps its kind, and only its name changes.
+  const kind: Launch['kind'] = entry?.launch.kind ?? 'command'
   const [label, setLabel] = useState(entry?.label ?? '')
   const [line, setLine] = useState(entry?.launch.kind === 'command' ? entry.launch.argv.map(quoteWord).join(' ') : '')
   const [scope, setScope] = useState(entry === null || entry.scope === 'all' ? 'all' : entry.scope.project)
@@ -55,11 +56,11 @@ function EntryDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title={entry ? `Edit “${entry.label}”` : 'Add to the New tab menu'}
+      title={entry ? (kind === 'shell' ? `Rename “${entry.label}”` : `Edit “${entry.label}”`) : 'Add a command to the New tab menu'}
       width={500}
       foot={
         <>
-          {onRemove ? (
+          {onRemove && kind === 'command' ? (
             <button type="button" className="al-danger al-start" onClick={onRemove}>
               Remove
             </button>
@@ -75,21 +76,9 @@ function EntryDialog({
     >
       <form id={`${id}-f`} onSubmit={submit} className="entry-form">
         <div className="al-field">
-          <span className="al-label" id={`${id}-kl`}>
-            Kind
-          </span>
-          <fieldset className="al-seg" aria-labelledby={`${id}-kl`} style={{ justifySelf: 'start' }}>
-            {(['shell', 'command'] as const).map((k) => (
-              <label key={k}>
-                <input type="radio" name={`${id}-k`} checked={kind === k} onChange={() => setKind(k)} />
-                {k === 'shell' ? 'Shell' : 'Command'}
-              </label>
-            ))}
-          </fieldset>
-        </div>
-        <div className="al-field">
           <label htmlFor={`${id}-l`}>Name in the menu</label>
           <input id={`${id}-l`} value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} />
+          {kind === 'shell' ? <span className="al-help">Your login shell, in the project's folder.</span> : null}
         </div>
         {kind === 'command' ? (
           <div className="al-field">
@@ -115,17 +104,19 @@ function EntryDialog({
             ) : null}
           </div>
         ) : null}
-        <div className="al-field">
-          <label htmlFor={`${id}-s`}>In</label>
-          <select id={`${id}-s`} value={scope} onChange={(e) => setScope(e.target.value)}>
-            <option value="all">All projects</option>
-            {model.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} only
-              </option>
-            ))}
-          </select>
-        </div>
+        {kind === 'command' ? (
+          <div className="al-field">
+            <label htmlFor={`${id}-s`}>In</label>
+            <select id={`${id}-s`} value={scope} onChange={(e) => setScope(e.target.value)}>
+              <option value="all">All projects</option>
+              {model.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} only
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
       </form>
     </Dialog>
   )
