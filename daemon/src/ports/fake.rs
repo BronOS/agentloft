@@ -288,9 +288,10 @@ impl Model for MemModel {
                 .get(id)
                 .filter(|g| m.project(&g.project).is_some())
                 .map(|g| Grant::Guest { project: g.project.clone(), scope: g.scope.clone() }),
-            Identity::Agent { terminal } => {
-                m.terminal(*terminal).map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() })
-            }
+            Identity::Agent { terminal } => m
+                .terminal(*terminal)
+                .filter(|t| m.project(&t.project).is_some())
+                .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
         }
     }
 
@@ -360,7 +361,11 @@ impl Records for MemModel {
         }
         let id = TerminalId(next(&mut m.last_terminal)?);
         let record = TerminalRecord { id, project: project.clone(), launch, title, opened_by: by.clone() };
-        m.terminals.push(record.clone());
+        // After the project's last tab and before the next project's first, as the store reads them back.
+        let rank = |p: &ProjectId| m.projects.iter().position(|q| &q.id == p);
+        let mine = rank(project);
+        let at = m.terminals.iter().position(|t| rank(&t.project) > mine).unwrap_or(m.terminals.len());
+        m.terminals.insert(at, record.clone());
         Ok(record)
     }
 
@@ -394,13 +399,27 @@ impl Records for MemModel {
 
     fn remove_terminal(&self, id: TerminalId) -> Result<(), DomainError> {
         let _emit = self.emitting();
-        let project = {
+        let (project, scopes_changed) = {
             let mut m = self.write();
             let at = m.terminals.iter().position(|t| t.id == id).ok_or(DomainError::NotFound)?;
             m.program_titles.remove(&id);
-            m.terminals.remove(at).project
+            let mut scopes_changed = false;
+            for g in m.guests.values_mut() {
+                if let Scope::Only(ids) = &mut g.scope {
+                    scopes_changed |= ids.remove(&id);
+                }
+            }
+            for (i, _) in m.invites.values_mut() {
+                if let Scope::Only(ids) = &mut i.scope {
+                    scopes_changed |= ids.remove(&id);
+                }
+            }
+            (m.terminals.remove(at).project, scopes_changed)
         };
         self.send_tabs(&project);
+        if scopes_changed {
+            self.send_access();
+        }
         Ok(())
     }
 
@@ -427,15 +446,22 @@ impl Projects for MemModel {
         if !folder.is_absolute() {
             return Err(DomainError::Invalid("the folder is not an absolute path".into()));
         }
+        let folder = std::fs::canonicalize(&folder)
+            .map_err(|e| DomainError::Invalid(format!("cannot open {}: {e}", folder.display())))?;
+        if !folder.is_dir() {
+            return Err(DomainError::Invalid(format!("{} is not a folder", folder.display())));
+        }
         let _emit = self.emitting();
         let record = {
             let mut m = self.write();
+            if m.projects.iter().any(|p| p.folder == folder && m.retired.contains(&p.id)) {
+                return Err(DomainError::Invalid("this folder's project is being removed; try again".into()));
+            }
             let shown = folder.to_string_lossy().into_owned();
             m.recent.retain(|f| f != &shown);
             m.recent.insert(0, shown);
             m.recent.truncate(RECENT);
-            let retired = m.retired.clone();
-            if let Some(p) = m.projects.iter_mut().find(|p| p.folder == folder && !retired.contains(&p.id)) {
+            if let Some(p) = m.projects.iter_mut().find(|p| p.folder == folder) {
                 p.open = true;
                 p.clone()
             } else {
@@ -487,7 +513,7 @@ impl Projects for MemModel {
 
     fn remove(&self, id: &ProjectId) -> Result<(), DomainError> {
         let _emit = self.emitting();
-        {
+        let menu_changed = {
             let mut m = self.write();
             let at = m.projects.iter().position(|p| &p.id == id).ok_or(DomainError::NotFound)?;
             m.projects.remove(at);
@@ -497,11 +523,32 @@ impl Projects for MemModel {
             for t in gone {
                 m.program_titles.remove(&t);
             }
+            // Its guests and invites go with it.
+            let guests: Vec<_> = m.guests.values().filter(|g| &g.project == id).map(|g| g.id.clone()).collect();
+            for g in guests {
+                m.guests.remove(&g);
+                m.guest_hashes.retain(|_, x| x != &g);
+                m.online.remove(&Identity::Guest { id: g });
+            }
+            m.invites.retain(|_, (i, _)| &i.project != id);
             let mut settings = m.settings();
+            let before = settings.new_tab_menu.len();
             settings.new_tab_menu.retain(|e| e.scope != MenuScope::Project(id.clone()));
+            let menu_changed = settings.new_tab_menu.len() != before;
+            if settings.new_tab_default != SHELL
+                && !settings.new_tab_menu.iter().any(|e| e.id == settings.new_tab_default)
+            {
+                settings.new_tab_default = SHELL.into();
+            }
             m.settings = Some(settings);
-        }
+            menu_changed
+        };
         self.send::<ProjectRemoved>(&ProjectRemovedData { project: id.clone() });
+        self.send_access();
+        if menu_changed {
+            let settings = self.read().settings();
+            self.send::<SettingsChanged>(&settings);
+        }
         Ok(())
     }
 }
@@ -628,11 +675,16 @@ impl AccessStore for MemModel {
         let _emit = self.emitting();
         let guest = {
             let mut m = self.write();
+            if m.guest_hashes.contains_key(&guest_hash) {
+                return Err(Redeem::Unknown);
+            }
             let id = m.invites.iter().find(|(_, (_, h))| h == hash).map(|(id, _)| id.clone()).ok_or(Redeem::Unknown)?;
-            let (invite, _) = m.invites.remove(&id).ok_or(Redeem::Unknown)?;
+            // Expired, or its project being removed: refused, and the invite stays (to be revoked or to expire).
+            let (invite, _) = m.invites.get(&id).ok_or(Redeem::Unknown)?;
             if invite.expires <= now || m.project(&invite.project).is_none() {
                 return Err(Redeem::Unknown);
             }
+            let (invite, _) = m.invites.remove(&id).ok_or(Redeem::Unknown)?;
             let n = next(&mut m.last_guest).map_err(|_| Redeem::Unknown)?;
             let guest = GuestRecord {
                 id: GuestId(format!("g{n}")),
@@ -1119,6 +1171,132 @@ macro_rules! contract {
                     Some(Time(1_000).rfc3339().as_str()),
                     "written at most once a minute"
                 );
+            }
+
+            /// A model wired to a recording fanout, and a reader of the topics it sent.
+            fn recorded<M: Model + 'static>(
+                m: Arc<M>,
+                wire: impl FnOnce(Arc<RecordingFanout>),
+            ) -> impl Fn() -> Vec<String> {
+                let fanout = Arc::new(RecordingFanout::default());
+                let (outbox, events) = $crate::ports::fake::recording_outbox(m);
+                fanout.add(Identity::LocalShell, outbox);
+                wire(fanout);
+                move || events().into_iter().map(|(_, topic, _)| topic).collect()
+            }
+
+            fn invite(project: &ProjectId, scope: Scope, hash: u8, expires: i64) -> NewInvite {
+                NewInvite {
+                    project: project.clone(),
+                    name: "Ann".into(),
+                    scope,
+                    hash: [hash; 32],
+                    expires: Time(expires),
+                }
+            }
+
+            #[test]
+            fn an_agent_of_a_retired_project_has_no_grant() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let t = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap();
+                let agent = Identity::Agent { terminal: t.id };
+                assert_eq!(m.grant(&agent), Some(Grant::Agent { terminal: t.id, project: p.id.clone() }));
+                m.retire(&p.id).unwrap();
+                assert_eq!(m.grant(&agent), None);
+            }
+
+            #[test]
+            fn removing_a_project_takes_its_menu_entries_guests_and_invites_and_says_so() {
+                use agentloft_protocol::SettingChange::{NewTabDefault, NewTabMenu};
+                let root = tempfile::tempdir().unwrap();
+                let m = Arc::new($make);
+                let p = m.add(folder(&root, "a")).unwrap();
+                let mut here = entry("here", Launch::Shell);
+                here.scope = agentloft_protocol::MenuScope::Project(p.id.clone());
+                m.set(NewTabMenu(vec![entry("shell", Launch::Shell), here])).unwrap();
+                m.set(NewTabDefault("here".into())).unwrap();
+                m.create_invite(invite(&p.id, Scope::All, 1, 10_000)).unwrap();
+                m.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap();
+                m.create_invite(invite(&p.id, Scope::All, 3, 10_000)).unwrap();
+                let topics = recorded(m.clone(), |f| m.wire(f, Arc::new(Running)));
+
+                m.remove(&p.id).unwrap();
+                let s = settings_of(m.as_ref());
+                assert_eq!(s.new_tab_menu.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["shell"]);
+                assert_eq!(s.new_tab_default, "shell", "the default's entry went with the project");
+                let access = m.snapshot(&Running, &mut || 0).access.unwrap();
+                assert!(access.guests.is_empty() && access.invites.is_empty(), "{access:?}");
+                assert_eq!(m.guest_by_hash(&[2; 32]), None);
+                let topics = topics();
+                for topic in ["project.removed", "access.changed", "settings.changed"] {
+                    assert!(topics.iter().any(|t| t == topic), "{topic} in {topics:?}");
+                }
+            }
+
+            #[test]
+            fn a_failed_redeem_keeps_the_invite() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let i = m.create_invite(invite(&p.id, Scope::All, 1, 10_000)).unwrap();
+                assert_eq!(m.redeem_invite(&[1; 32], Time(20_000), [2; 32]).unwrap_err(), Redeem::Unknown, "expired");
+                let invites = m.snapshot(&Running, &mut || 0).access.unwrap().invites;
+                assert_eq!(invites.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), vec![i.id.clone()]);
+                assert_eq!(m.end(&Ending::Invite(i.id), &mut |_| {}).unwrap(), vec![], "it can still be revoked");
+            }
+
+            #[test]
+            fn removing_a_tab_takes_it_out_of_every_only_scope_and_says_so() {
+                let root = tempfile::tempdir().unwrap();
+                let m = Arc::new($make);
+                let p = m.add(folder(&root, "a")).unwrap();
+                let one = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+                let two = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+                let both = Scope::Only([one, two].into_iter().collect());
+                m.create_invite(invite(&p.id, both.clone(), 1, 10_000)).unwrap();
+                m.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap();
+                m.create_invite(invite(&p.id, both, 3, 10_000)).unwrap();
+                let topics = recorded(m.clone(), |f| m.wire(f, Arc::new(Running)));
+
+                m.remove_terminal(one).unwrap();
+                let access = m.snapshot(&Running, &mut || 0).access.unwrap();
+                assert_eq!(access.guests[0].tabs, vec![two]);
+                assert_eq!(access.invites[0].tabs, vec![two]);
+                assert!(topics().iter().any(|t| t == "access.changed"), "{:?}", topics());
+                let guest = m.guest_by_hash(&[2; 32]).unwrap();
+                assert_eq!(guest.scope, Scope::Only([two].into_iter().collect()));
+            }
+
+            #[test]
+            fn a_project_s_folder_is_a_real_folder_by_its_canonical_path() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let a = folder(&root, "a");
+                let p = m.add(a.join("..").join("a")).unwrap();
+                assert_eq!(p.folder, std::fs::canonicalize(&a).unwrap());
+                assert_eq!(m.add(a.clone()).unwrap().id, p.id, "the same folder, named another way");
+                let file = root.path().join("file");
+                std::fs::write(&file, b"").unwrap();
+                assert!(matches!(m.add(file), Err(DomainError::Invalid(_))), "a file is not a folder");
+                assert!(matches!(m.add(root.path().join("missing")), Err(DomainError::Invalid(_))));
+                m.retire(&p.id).unwrap();
+                assert!(matches!(m.add(a), Err(DomainError::Invalid(_))), "its project is being removed");
+            }
+
+            #[test]
+            fn a_new_tab_goes_after_its_project_s_last_tab() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let q = m.add(folder(&root, "b")).unwrap();
+                let by = Identity::LocalShell;
+                let one = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap().id;
+                let two = m.create_terminal(&q.id, Launch::Shell, None, &by).unwrap().id;
+                let three = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap().id;
+                let order: Vec<_> = m.terminal_records().iter().map(|t| t.id).collect();
+                assert_eq!(order, vec![one, three, two]);
             }
 
             #[test]
