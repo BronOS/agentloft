@@ -286,7 +286,7 @@ impl Grid for PanickingGrid {
         assert!(!bytes.contains(&b'!'), "a grid bug");
         self.0.feed(bytes)
     }
-    fn snapshot(&self) -> Vec<u8> {
+    fn snapshot(&mut self) -> Vec<u8> {
         self.0.snapshot()
     }
     fn resize(&mut self, cols: u16, rows: u16) {

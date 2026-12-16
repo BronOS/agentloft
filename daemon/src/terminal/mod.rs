@@ -90,10 +90,10 @@ pub trait Grid: Send {
     /// never do).
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8>;
     /// Bytes that, written to a fresh xterm.js of the same size, redraw this state.
-    fn snapshot(&self) -> Vec<u8>;
+    fn snapshot(&mut self) -> Vec<u8>;
     /// This state, to be encoded later (off the lock the output is fed under). A grid that describes itself as a
     /// [`snapshot::Model`] gives that, so the encoding can drop scrollback to stay within a budget.
-    fn capture(&self) -> Capture {
+    fn capture(&mut self) -> Capture {
         Capture::Bytes(self.snapshot())
     }
     fn resize(&mut self, cols: u16, rows: u16);

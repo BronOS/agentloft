@@ -29,14 +29,23 @@ pub fn by_name(name: &str, cols: u16, rows: u16) -> Option<Box<dyn Grid>> {
 struct Silent;
 impl EventListener for Silent {}
 
+/// The normal screen while the alternate one shows.
+enum Normal {
+    /// In alacritty's hidden grid, read out only when a snapshot or a resize needs it: a switch to the alternate screen
+    /// costs no copy of the screen and its scrollback (a program can switch thousands of times a second). `saved` is
+    /// its saved cursor as it was just before the switch, which the switch overwrites.
+    Hidden { saved: Cursor },
+    /// Read out, and cut to every size since (alacritty reflows the hidden grid; xterm.js does not).
+    Kept(Screen),
+}
+
 /// `alacritty_terminal` behind [`Grid`].
 pub struct AlacrittyGrid {
     term: Term<Silent>,
     parser: Processor,
     scanner: Scanner,
-    /// The normal screen as it was when the alternate one was entered (alacritty keeps it, but privately). Nothing
-    /// writes to it while the alternate screen is active.
-    normal: Option<Screen>,
+    /// The normal screen while the alternate one shows. Nothing writes to it meanwhile.
+    normal: Option<Normal>,
     /// The start of a character the last feed cut, held back: vte 0.15 skips the byte after a character split
     /// across two `advance` calls.
     pending: Vec<u8>,
@@ -137,12 +146,32 @@ impl AlacrittyGrid {
         Screen { lines, cursor: cursor(&g.cursor), saved, region }
     }
 
+    /// Reads the hidden normal screen out of alacritty, once: alacritty shows its inactive grid only by swapping it
+    /// in. While the alternate screen shows, the hidden grid's saved cursor is its cursor (each switch sets one to
+    /// the other), so the swap back, which does the same, changes nothing there; the alternate grid, which that swap
+    /// clears, is put back whole.
+    fn keep_normal(&mut self) {
+        let Some(Normal::Hidden { saved }) = &self.normal else { return };
+        let saved = saved.clone();
+        if !self.term.mode().contains(TermMode::ALT_SCREEN) {
+            self.normal = None;
+            return;
+        }
+        let alt = self.term.grid().clone();
+        self.term.swap_alt();
+        let screen = Screen { saved, ..self.screen(None) };
+        self.term.swap_alt();
+        *self.term.grid_mut() = alt;
+        self.normal = Some(Normal::Kept(screen));
+    }
+
     /// Everything a snapshot redraws.
-    pub fn model(&self) -> Model {
+    pub fn model(&mut self) -> Model {
+        self.keep_normal();
         let (cols, rows) = self.size();
         let alt_active = self.term.mode().contains(TermMode::ALT_SCREEN);
         let (normal, alt) = match (&self.normal, alt_active) {
-            (Some(normal), true) => {
+            (Some(Normal::Kept(normal)), true) => {
                 let variant = self.scanner.alt.unwrap_or(AltVariant::SaveCursor);
                 let normal = Screen { region: self.scanner.normal_region, ..normal.clone() };
                 (normal, Some((variant, self.screen(self.scanner.alt_region))))
@@ -273,9 +302,15 @@ impl Grid for AlacrittyGrid {
             match event {
                 None => self.apply(&bytes[pos..end]),
                 Some(Event::AltEnter(variant)) => {
-                    // Keep the normal screen as it is just before the byte that switches away from it.
+                    // The normal screen stays as it is just before the byte that switches away from it; only its saved
+                    // cursor, which the switch overwrites, is read now.
                     self.apply(&bytes[pos..end - 1]);
-                    self.normal = Some(self.screen(None));
+                    if !self.term.mode().contains(TermMode::ALT_SCREEN) {
+                        let g = self.term.grid();
+                        let mut saved = cursor(&g.saved_cursor);
+                        saved.row = self.saved_row(i32::from(saved.row)) as u16;
+                        self.normal = Some(Normal::Hidden { saved });
+                    }
                     let kept = self.term.grid().saved_cursor.clone();
                     let history = self.term.history_size();
                     self.apply(&bytes[end - 1..end]);
@@ -351,16 +386,18 @@ impl Grid for AlacrittyGrid {
         replies
     }
 
-    fn snapshot(&self) -> Vec<u8> {
+    fn snapshot(&mut self) -> Vec<u8> {
         snapshot::encode(&self.model())
     }
 
-    fn capture(&self) -> Capture {
+    fn capture(&mut self) -> Capture {
         Capture::Model(Box::new(self.model()))
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
         let cols = cols.max(MIN_COLS);
+        // Read out before alacritty reflows it: the kept copy is cut instead, as xterm.js does.
+        self.keep_normal();
         self.term.resize(size(cols, rows));
         if let Some(tabs) = &mut self.tabs {
             // As alacritty and xterm.js do: the stops kept, new columns get the default ones.
@@ -369,7 +406,7 @@ impl Grid for AlacrittyGrid {
             tabs.extend(defaults);
         }
         self.scanner.resize(rows);
-        if let Some(normal) = &mut self.normal {
+        if let Some(Normal::Kept(normal)) = &mut self.normal {
             // alacritty reflows the hidden normal screen; the kept copy is only cut to the new size.
             fit(normal, cols, rows);
         }
@@ -646,11 +683,11 @@ impl Grid for Vt100Grid {
         replies
     }
 
-    fn snapshot(&self) -> Vec<u8> {
+    fn snapshot(&mut self) -> Vec<u8> {
         snapshot::encode(&self.model())
     }
 
-    fn capture(&self) -> Capture {
+    fn capture(&mut self) -> Capture {
         Capture::Model(Box::new(self.model()))
     }
 
