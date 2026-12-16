@@ -333,6 +333,12 @@ impl Terminal {
         lock(&self.state).grid.size()
     }
 
+    /// The output ended (the program exited, closed the pty, or the terminal was closed): no subscription carries
+    /// anything from here, a resize included.
+    pub fn output_ended(&self) -> bool {
+        lock(&self.state).ended
+    }
+
     /// Subscriptions held.
     #[cfg(test)]
     fn subscribers(&self) -> usize {

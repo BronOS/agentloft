@@ -262,12 +262,20 @@ pub trait Records: Send + Sync {
     /// After the spawn and the registration: emits `tabs.changed`, then `terminal.changed`.
     fn opened(&self, id: TerminalId);
     fn update_terminal(&self, id: TerminalId, change: TerminalChange) -> Result<TerminalRecord, DomainError>;
-    /// Always emits `tabs.changed`.
+    /// [`Records::delete_terminal`], then [`Records::forget_terminal`].
     fn remove_terminal(&self, id: TerminalId) -> Result<(), DomainError>;
+    /// The first half of a removal: commits it, and emits nothing. Memory keeps the tab, so it still resolves (its
+    /// viewers can be told its program's exit) until [`Records::forget_terminal`].
+    fn delete_terminal(&self, id: TerminalId) -> Result<(), DomainError>;
+    /// The second half: drops the tab from memory and emits `tabs.changed`. An unknown id is ignored.
+    fn forget_terminal(&self, id: TerminalId);
     /// After an exit, a "Run again" or any state change: emits `terminal.changed`.
     fn changed(&self, id: TerminalId);
     /// The program's own title: memory and `terminal.changed`, never committed. An unknown id is ignored.
     fn set_program_title(&self, id: TerminalId, title: String);
+    /// The program's title goes, for a new run (Run again) that has set none yet: memory only, no event (the run's
+    /// own `terminal.changed` follows).
+    fn clear_program_title(&self, id: TerminalId);
 }
 
 pub trait Projects: Send + Sync {
@@ -346,9 +354,10 @@ impl Clock for SystemClock {
 
 /// The tokens `aloft` uses from inside a terminal the daemon started. Memory only.
 pub trait AgentTokens: Send + Sync {
-    /// `AGENTLOFT_TOKEN` for the child's environment.
-    fn mint(&self, terminal: TerminalId) -> String;
-    fn forget(&self, terminal: TerminalId);
+    /// `AGENTLOFT_TOKEN` for the child's environment: run `run` of tab `terminal`.
+    fn mint(&self, terminal: TerminalId, run: u32) -> String;
+    /// Forgets that run's token only: a later run of the tab keeps its own.
+    fn forget(&self, terminal: TerminalId, run: u32);
 }
 
 #[cfg(test)]

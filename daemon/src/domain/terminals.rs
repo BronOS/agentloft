@@ -103,34 +103,41 @@ impl Records for SqlDomains {
         Ok(record)
     }
 
-    fn remove_terminal(&self, id: TerminalId) -> Result<(), DomainError> {
+    fn delete_terminal(&self, id: TerminalId) -> Result<(), DomainError> {
+        let m = self.write();
+        if !m.terminals.iter().any(|t| t.id == id) {
+            eprintln!("domain: delete: no terminal {}", id.0);
+            return Err(DomainError::NotFound);
+        }
+        // Open invites that list it lose it (their list is a column); the tab and the guests' rows for it go with it
+        // (ON DELETE CASCADE).
+        let invites: Vec<(String, String)> = m
+            .invites
+            .values()
+            .filter_map(|i| match &i.scope {
+                Scope::Only(ids) if ids.contains(&id) => {
+                    let rest: Vec<_> = ids.iter().filter(|t| **t != id).collect();
+                    Some((i.id.0.clone(), serde_json::to_string(&rest).ok()?))
+                }
+                _ => None,
+            })
+            .collect();
+        self.store.transact(|tx| {
+            tx.execute("DELETE FROM terminals WHERE id = ?1", [id.0])?;
+            for (invite, tabs) in &invites {
+                tx.execute("UPDATE invites SET tabs_json = ?1 WHERE id = ?2", params![tabs, invite])?;
+            }
+            Ok::<_, DomainError>(())
+        })
+    }
+
+    fn forget_terminal(&self, id: TerminalId) {
         let _emit = self.emitting();
         let (project, scopes_changed) = {
             let mut m = self.write();
             let Some(at) = m.terminals.iter().position(|t| t.id == id) else {
-                eprintln!("domain: remove: no terminal {}", id.0);
-                return Err(DomainError::NotFound);
+                return;
             };
-            // Open invites that list it lose it (their list is a column); the tab and the guests' rows for it go
-            // with it (ON DELETE CASCADE).
-            let invites: Vec<(String, String)> = m
-                .invites
-                .values()
-                .filter_map(|i| match &i.scope {
-                    Scope::Only(ids) if ids.contains(&id) => {
-                        let rest: Vec<_> = ids.iter().filter(|t| **t != id).collect();
-                        Some((i.id.0.clone(), serde_json::to_string(&rest).ok()?))
-                    }
-                    _ => None,
-                })
-                .collect();
-            self.store.transact(|tx| {
-                tx.execute("DELETE FROM terminals WHERE id = ?1", [id.0])?;
-                for (invite, tabs) in &invites {
-                    tx.execute("UPDATE invites SET tabs_json = ?1 WHERE id = ?2", params![tabs, invite])?;
-                }
-                Ok::<_, DomainError>(())
-            })?;
             m.program_titles.remove(&id);
             let mut scopes_changed = false;
             for g in m.guests.values_mut() {
@@ -149,6 +156,11 @@ impl Records for SqlDomains {
         if scopes_changed {
             self.send_access();
         }
+    }
+
+    fn remove_terminal(&self, id: TerminalId) -> Result<(), DomainError> {
+        self.delete_terminal(id)?;
+        self.forget_terminal(id);
         Ok(())
     }
 
@@ -170,6 +182,10 @@ impl Records for SqlDomains {
             m.program_titles.insert(id, title);
         }
         self.send_tab(id);
+    }
+
+    fn clear_program_title(&self, id: TerminalId) {
+        self.write().program_titles.remove(&id);
     }
 }
 

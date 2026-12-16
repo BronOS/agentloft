@@ -117,7 +117,7 @@ mod tests {
         let device = crate::auth::Secret::mint().unwrap();
         model.add_device("Safari, paired 2026-12-15", device.hash(), false).unwrap();
         let agents = Arc::new(crate::auth::AgentTokens::default());
-        let agent = agents.mint(agentloft_protocol::TerminalId(3));
+        let agent = agents.mint(agentloft_protocol::TerminalId(3), 1);
         let local = crate::auth::Secret::mint().unwrap();
         let credentials = crate::auth::Credentials::new(local.hash(), model, agents);
         Fixture { credentials, local, device, agent }
@@ -155,7 +155,19 @@ mod tests {
     fn a_forgotten_agent_token_names_no_one() {
         use crate::ports::AgentTokens as _;
         let f = fixture();
-        f.credentials.agents.forget(agentloft_protocol::TerminalId(3));
+        f.credentials.agents.forget(agentloft_protocol::TerminalId(3), 1);
         assert_eq!(f.credentials.authenticate(&f.agent, Socket), None);
+    }
+
+    #[test]
+    fn forgetting_an_earlier_run_keeps_the_next_runs_token() {
+        use crate::ports::AgentTokens as _;
+        let f = fixture();
+        let next = f.credentials.agents.mint(agentloft_protocol::TerminalId(3), 2);
+        assert_eq!(f.credentials.authenticate(&f.agent, Socket), None, "the earlier run's stops working");
+        // The earlier run's exit, handled after the Run again minted.
+        f.credentials.agents.forget(agentloft_protocol::TerminalId(3), 1);
+        let agent = Some(Identity::Agent { terminal: agentloft_protocol::TerminalId(3) });
+        assert_eq!(f.credentials.authenticate(&next, Socket), agent);
     }
 }

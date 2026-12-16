@@ -497,6 +497,14 @@ impl Live {
         if inner.owners.len() > OWNER_LOG {
             inner.owners.pop_front();
         }
+        // Once the output ended (an exited tab), no viewer's forwarding is left to carry the resize: told here, under
+        // the lock an owner change is sent under.
+        if self.terminal.output_ended() {
+            let data = self.size_data(inner.owner);
+            for viewer in inner.viewers.values().filter(|v| v.started) {
+                viewer.outbox.send_event::<TerminalSize>(&data);
+            }
+        }
         true
     }
 

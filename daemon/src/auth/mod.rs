@@ -128,31 +128,32 @@ pub enum Transport {
 /// only: minted at every spawn, forgotten at exit, close and "Run again", gone at restart.
 #[derive(Default)]
 pub struct AgentTokens {
-    by_hash: Mutex<HashMap<[u8; 32], TerminalId>>,
+    /// Each token's tab and run.
+    by_hash: Mutex<HashMap<[u8; 32], (TerminalId, u32)>>,
 }
 
 impl AgentTokens {
     pub fn terminal(&self, hash: &[u8; 32]) -> Option<TerminalId> {
-        self.by_hash.lock().expect("agent tokens lock").get(hash).copied()
+        self.by_hash.lock().expect("agent tokens lock").get(hash).map(|(t, _)| *t)
     }
 }
 
 impl crate::ports::AgentTokens for AgentTokens {
-    /// A fresh token for `terminal`; an earlier one of the same terminal stops working. A generator failure gives an
-    /// empty token, which names no one on any listener.
-    fn mint(&self, terminal: TerminalId) -> String {
+    /// A fresh token for run `run` of `terminal`; an earlier run's stops working. A generator failure gives an empty
+    /// token, which names no one on any listener.
+    fn mint(&self, terminal: TerminalId, run: u32) -> String {
         let Ok(secret) = Secret::mint() else {
             eprintln!("agent token for terminal {}: the system's random generator failed", terminal.0);
             return String::new();
         };
         let mut map = self.by_hash.lock().expect("agent tokens lock");
-        map.retain(|_, t| *t != terminal);
-        map.insert(secret.hash(), terminal);
+        map.retain(|_, (t, _)| *t != terminal);
+        map.insert(secret.hash(), (terminal, run));
         secret.text().to_string()
     }
 
-    fn forget(&self, terminal: TerminalId) {
-        self.by_hash.lock().expect("agent tokens lock").retain(|_, t| *t != terminal);
+    fn forget(&self, terminal: TerminalId, run: u32) {
+        self.by_hash.lock().expect("agent tokens lock").retain(|_, t| *t != (terminal, run));
     }
 }
 

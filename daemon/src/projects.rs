@@ -70,15 +70,18 @@ fn check(folder: &Path) -> Result<(), HandlerError> {
 }
 
 /// `project.remove`, in its order: retire the project (from now on nothing new lands in it), end its guests and
-/// revoke its invites through the one revoke path, kill its terminals, then delete its rows.
+/// revoke its invites through the one revoke path, delete its rows, then kill its terminals.
 fn remove(state: &State, project: &ProjectId) -> Result<(), HandlerError> {
     state.project_store.retire(project)?;
+    // Before the delete, which takes the guests out of memory: after it nothing would close their connections. So a
+    // delete that fails leaves them ended, which fails closed.
     if let Err(e) = state.revoke.end(Ending::ProjectGuests(project.clone())) {
         // The rows go below either way, and with them every grant of the project's guests.
         eprintln!("project.remove: ending the guests of {}: {e:?}", project.0);
     }
-    crate::ports::Terminals::close_project(state, project);
     state.project_store.remove(project)?;
+    // Only once the delete is committed: a failed one leaves every tab as it was.
+    crate::ports::Terminals::close_project(state, project);
     Ok(())
 }
 

@@ -134,6 +134,7 @@ fn a_failed_commit_changes_neither_memory_nor_clients() {
         d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).map(drop),
         d.update_terminal(t, TerminalChange { title: Some("x".into()) }).map(drop),
         d.remove_terminal(t),
+        d.delete_terminal(t),
         d.set(SettingChange::Theme(Theme::Sage)).map(drop),
         d.add_device("Phone", [3; 32], false).map(drop),
         d.create_invite(NewInvite {

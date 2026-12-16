@@ -37,6 +37,9 @@ pub const RESTORE_AT_ONCE: usize = 4;
 /// What `terminal.open` answers once the daemon has begun to exit.
 pub const SHUTTING_DOWN: &str = "the daemon is shutting down";
 
+/// What a start answers whose tab was closed, or whose project was removed, while it started.
+pub const CLOSED: &str = "terminal closed";
+
 /// Makes a grid of a size.
 pub type GridFactory = Arc<dyn Fn(u16, u16) -> Box<dyn Grid> + Send + Sync>;
 
@@ -123,6 +126,17 @@ pub struct State {
     /// Runs started while the daemon began to exit, so never registered: killed at once, and waited for by
     /// `close_all` as the registered ones are. A leaf lock.
     stragglers: Mutex<Vec<Arc<Live>>>,
+    /// The tabs and projects a close or a removal has claimed: no run of theirs registers from then on, so a run
+    /// that was starting meanwhile ends instead (close always wins). Changed and read under the terminals lock.
+    ended: Arc<Mutex<Ended>>,
+}
+
+/// What [`State::ended`] holds. Ids are never reused while the daemon runs, so nothing is ever taken out, but for a
+/// close whose commit failed.
+#[derive(Default)]
+struct Ended {
+    tabs: std::collections::HashSet<TerminalId>,
+    projects: std::collections::HashSet<ProjectId>,
 }
 
 /// A connection's attach tokens and snapshot build slot.
@@ -210,6 +224,7 @@ impl State {
             dormant: DormantMap::default(),
             restarting: Mutex::default(),
             stragglers: Mutex::default(),
+            ended: Arc::default(),
         }
     }
 
@@ -325,7 +340,7 @@ impl State {
             Launch::Command { argv } => Some(argv.clone()),
         };
         let mut env = self.spawner.env.clone();
-        let token = self.agent_tokens.mint(id);
+        let token = self.agent_tokens.mint(id, run);
         if !token.is_empty() {
             env.push(("AGENTLOFT_TOKEN".into(), token));
         }
@@ -333,7 +348,7 @@ impl State {
         match Terminal::spawn_coloured(backend.as_ref(), (self.spawner.grid)(cols, rows), spec, colours) {
             Ok(terminal) => Ok(Arc::new(Live::of_run(id, project.clone(), terminal, run))),
             Err(e) => {
-                self.agent_tokens.forget(id);
+                self.agent_tokens.forget(id, run);
                 Err(format!("cannot start: {e}"))
             }
         }
@@ -348,20 +363,35 @@ impl State {
             if self.shutting_down.load(Ordering::SeqCst) {
                 drop(terminals);
                 live.close();
-                self.agent_tokens.forget(live.id);
+                self.agent_tokens.forget(live.id, live.run);
                 self.stragglers.lock().expect("stragglers lock").push(live);
                 return Err(SHUTTING_DOWN.into());
             }
+            // Its tab closed or its project removed while it started: it ends here, and nothing is left running.
+            let ended = {
+                let ended = self.ended.lock().expect("ended lock");
+                ended.tabs.contains(&live.id) || ended.projects.contains(&live.project)
+            };
+            if ended {
+                drop(terminals);
+                live.close();
+                self.agent_tokens.forget(live.id, live.run);
+                return Err(CLOSED.into());
+            }
             terminals.insert(live.id, live.clone());
+            // Under the terminals lock: a close finds the tab running or dormant, never neither.
+            self.dormant.lock().expect("dormant lock").remove(&live.id);
         }
-        self.dormant.lock().expect("dormant lock").remove(&live.id);
         self.watch_titles(&live);
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
         let (shutting_down, model, status) = (self.shutting_down.clone(), self.model.clone(), self.live_status());
+        let ended = self.ended.clone();
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
             let Some(live) = run.upgrade() else { return };
             let id = live.id;
+            // This run's token, whether or not a newer run holds the tab by now: that one has its own.
+            tokens.forget(id, live.run);
             // The setting and the tab's kind, before the terminals lock: the model's reads take it under their own.
             let wanted = {
                 let snapshot = model.snapshot(status.as_ref(), &mut || 0);
@@ -373,22 +403,36 @@ impl State {
                     _ => false,
                 }
             };
-            // Only while this run is the tab's current one: a closed tab forgot its token already, and a newer run
-            // holds a token of its own. Read under the lock `close_all` sets its flag under: a run killed by the
-            // daemon's exit keeps its tab, to be restored.
+            // Only while this run is the tab's current one. Read under the lock `close_all` sets its flag under: a run killed by the
+            // daemon's exit keeps its tab, to be restored. The close is claimed there too, so a Run again from now
+            // on starts nothing, and a person's close that claimed it first is left to finish.
             let (current, close) = {
                 let terminals = terminals.lock().expect("terminals lock");
                 let current = terminals.get(&id).is_some_and(|l| Arc::ptr_eq(l, &live));
-                let close = current && wanted && !shutting_down.load(Ordering::SeqCst);
+                let close = current
+                    && wanted
+                    && !shutting_down.load(Ordering::SeqCst)
+                    && ended.lock().expect("ended lock").tabs.insert(id);
                 (current, close)
             };
             if !current {
                 return;
             }
-            tokens.forget(id);
-            if !(close && close_tab(live, &terminals, &records, tokens.as_ref())) {
-                records.changed(id);
+            if close {
+                // Committed before the tab goes: a failed delete keeps the exited view, as "never" would.
+                match records.delete_terminal(id) {
+                    Ok(()) => {
+                        if close_tab(live, &terminals, &records, tokens.as_ref()) {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("terminal {}: its program exited; closing the tab: {e:?}", id.0);
+                        ended.lock().expect("ended lock").tabs.remove(&id);
+                    }
+                }
             }
+            records.changed(id);
         });
         Ok(())
     }
@@ -443,12 +487,16 @@ impl State {
         let colours = colours.or_else(|| old.as_ref().map(|l| l.terminal.colours())).unwrap_or_default();
         let next = run.wrapping_add(1).max(1);
         let live = self.spawn(id, &record.project, &record.launch, dir, (size, colours), next)?;
+        // The earlier program's title goes before the new run's title watcher starts, so it never wipes the new one.
+        self.records.clear_program_title(id);
+        // Refused, and the new run killed, if the tab was closed or its project removed meanwhile: that close
+        // finishes the earlier run.
+        self.register(live)?;
         if let Some(old) = &old {
             // What the earlier run left in its group goes; its viewers stop (no event: the tab is not closing).
             old.close();
             old.drop_viewers();
         }
-        self.register(live)?;
         self.records.changed(id);
         Ok(next)
     }
@@ -464,10 +512,45 @@ impl State {
         self.dormant.lock().expect("dormant lock").contains_key(&id)
     }
 
-    /// Closes a tab with no process: its entry goes, and its record.
-    pub fn close_dormant(&self, id: TerminalId) -> Option<Result<(), String>> {
-        self.dormant.lock().expect("dormant lock").remove(&id)?;
-        Some(self.records.remove_terminal(id).map_err(|e| format!("{e:?}")))
+    /// `terminal.close`: claims the tab (from then on no run of it registers, so a Run again or a restore that is
+    /// starting one ends it instead), commits its removal, then closes its run (see [`close_tab`]) or drops a tab with
+    /// no process.
+    pub fn close(&self, id: TerminalId) -> Result<(), crate::router::HandlerError> {
+        let (run, dormant) = {
+            let terminals = self.terminals.lock().expect("terminals lock");
+            let run = terminals.get(&id).cloned();
+            let dormant = self.dormant.lock().expect("dormant lock").contains_key(&id);
+            if run.is_none() && !dormant {
+                return Err(CLOSED.into());
+            }
+            if !self.ended.lock().expect("ended lock").tabs.insert(id) {
+                return Ok(()); // closing already
+            }
+            (run, dormant)
+        };
+        // Committed before anything is torn down: a failed delete leaves the tab as it was, and answers why.
+        let committed = match run {
+            Some(_) => self.records.delete_terminal(id),
+            None => self.records.remove_terminal(id),
+        };
+        if let Err(e) = committed {
+            self.ended.lock().expect("ended lock").tabs.remove(&id);
+            // The store's own words, as every other failed write answers them.
+            return Err(match e {
+                crate::ports::DomainError::NotFound => CLOSED.into(),
+                e => e.into(),
+            });
+        }
+        match run {
+            Some(run) => {
+                close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref());
+            }
+            None => {
+                debug_assert!(dormant);
+                self.dormant.lock().expect("dormant lock").remove(&id);
+            }
+        }
+        Ok(())
     }
 
     /// Marks tab `id` as having no process.
@@ -481,11 +564,6 @@ impl State {
 
     fn all(&self) -> Vec<Arc<Live>> {
         self.terminals.lock().expect("terminals lock").values().cloned().collect()
-    }
-
-    /// Closes a running tab: see [`close_tab`].
-    pub fn close_tab(&self, live: Arc<Live>) -> bool {
-        close_tab(live, &self.terminals, &self.records, self.agent_tokens.as_ref())
     }
 
     /// Closes every terminal (daemon exit): kills each process group, waits at most `wait` for them all, tells the
@@ -534,21 +612,21 @@ pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i3
     }
 }
 
-/// Closes a running tab, for `terminal.close` and for a run that ends whose tab [`closes_on_exit`]:
-/// kills its process group and forgets its agent token; once the program is gone (at most
-/// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) the viewers get `terminal.exit`, then the tab is removed.
+/// Closes a running tab whose removal is committed, for `terminal.close` and for a run that ends whose tab
+/// [`closes_on_exit`]: kills its process group and forgets its agent token; once the program is gone (at most
+/// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) the viewers get `terminal.exit`, then the tab leaves memory.
 /// `false` if a close had begun already.
 fn close_tab(live: Arc<Live>, terminals: &Terminals, records: &Arc<dyn Records>, tokens: &dyn AgentTokens) -> bool {
     if !live.close() {
         return false;
     }
-    tokens.forget(live.id);
+    tokens.forget(live.id, live.run);
     let (terminals, records) = (terminals.clone(), records.clone());
     let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
     tokio::spawn(async move {
         live.finish_close(&terminals, deadline).await;
         // After the exit went out: until now the terminal resolved, so its viewers got the event.
-        let _ = records.remove_terminal(live.id);
+        records.forget_terminal(live.id);
     });
     true
 }
@@ -582,6 +660,8 @@ impl TerminalsPort for State {
     fn close_project(&self, project: &ProjectId) {
         let closing: Vec<Arc<Live>> = {
             let mut terminals = self.terminals.lock().expect("terminals lock");
+            // A run of the project still starting ends when it registers.
+            self.ended.lock().expect("ended lock").projects.insert(project.clone());
             let ids: Vec<TerminalId> = terminals.values().filter(|l| &l.project == project).map(|l| l.id).collect();
             ids.iter().filter_map(|id| terminals.remove(id)).collect()
         };
@@ -589,7 +669,7 @@ impl TerminalsPort for State {
         self.dormant.lock().expect("dormant lock").retain(|_, d| &d.project != project);
         let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
         for live in closing {
-            self.agent_tokens.forget(live.id);
+            self.agent_tokens.forget(live.id, live.run);
             live.close();
             let terminals = self.terminals.clone();
             tokio::spawn(async move { live.finish_close(&terminals, deadline).await });
