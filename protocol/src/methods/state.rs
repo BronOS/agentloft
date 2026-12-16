@@ -1,0 +1,43 @@
+//! `state.sync`: everything the caller may see, at once, and where its event stream stands (ADR 0019). A client
+//! applies only events whose `seq` is greater than the snapshot's, for the topics the snapshot covers, and calls
+//! `state.sync` again on a gap or a reconnect.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::{AccessInfo, ProjectInfo, Settings, TabInfo};
+use crate::capability::{Capability, Target};
+use crate::envelope::PrincipalKind;
+use crate::method::Method;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StateSnapshot {
+    /// This connection's event `seq` when the snapshot was taken: events at or below it are already in it.
+    pub seq: u32,
+    pub me: PrincipalKind,
+    pub projects: Vec<ProjectInfo>,
+    /// Every visible tab, each project's in its order.
+    pub tabs: Vec<TabInfo>,
+    /// `null` for a caller who may not read settings.
+    pub settings: Option<Settings>,
+    /// `null` for a caller who may not read access.
+    pub access: Option<AccessInfo>,
+    /// The owner's recently opened folders, newest first, at most 10; `null` for a guest. No event carries it.
+    pub recent: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct StateSyncParams {}
+
+pub struct StateSync;
+
+impl Method for StateSync {
+    const NAME: &'static str = "state.sync";
+    const DOC: &'static str = "Everything the caller may see, plus this connection's event seq at that moment.";
+    const CAPABILITY: Capability = Capability::Connected;
+    type Params = StateSyncParams;
+    type Result = StateSnapshot;
+    fn target(_: &StateSyncParams) -> Target {
+        Target::None
+    }
+}

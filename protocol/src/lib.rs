@@ -33,12 +33,15 @@
 //! ```
 
 mod capability;
+pub mod close;
 mod envelope;
 mod event;
 pub mod frames;
 pub mod generate;
 mod method;
 mod methods;
+pub mod paths;
+pub mod routes;
 
 pub use capability::{Capability, Target};
 pub use envelope::{ClientMessage, ErrorCode, PrincipalKind, ServerMessage, WireError};
@@ -46,6 +49,6 @@ pub use event::{Event, EventInfo};
 pub use method::{Method, MethodInfo};
 pub use methods::*;
 
-/// The protocol version a `hello` carries; a client and a daemon with different versions are told so in the
-/// `welcome` (foundations §6, "Versions").
-pub const PROTOCOL_VERSION: u32 = 1;
+/// The protocol version a `hello` carries; a `hello` with another version is answered `protocolMismatch` and closed
+/// (foundations §6, "Versions").
+pub const PROTOCOL_VERSION: u32 = 2;

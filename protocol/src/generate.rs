@@ -60,6 +60,15 @@ pub fn capability_table() -> String {
     for e in all_events() {
         writeln!(out, "| `{}` | `{}` | {} |", e.topic, e.capability.name(), e.doc).unwrap();
     }
+    out.push_str(
+        "\n## HTTP routes\n\n\
+         Every route the daemon serves. `static` is public code with no data (ADR 0020), `redeem` is authenticated by\n\
+         the one-time secret in its body, `socket` by the credential in `hello`.\n\n\
+         | Route | Auth | What it serves |\n|---|---|---|\n",
+    );
+    for r in crate::routes::ROUTES {
+        writeln!(out, "| `{} {}` | `{}` | {} |", r.method.name(), r.path, r.auth.name(), r.doc).unwrap();
+    }
     out
 }
 

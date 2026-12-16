@@ -9,27 +9,68 @@ use crate::methods::{ProjectId, TerminalId};
 /// variant without a decision for every principal kind does not compile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Capability {
-    /// Any authenticated caller: liveness and version checks that reveal nothing.
+    /// Any authenticated caller: liveness, the caller's own snapshot (filtered), its own appearance report.
     Connected,
-    /// Change a project's own record (its name). The owner's alone: a guest never edits the project record.
+    /// See a project: its name and colour, its tab list. A guest, its own project only, never the folder.
+    ProjectRead,
+    /// Add or remove projects. The owner's.
+    ProjectManage,
+    /// Change a project's own record (name, colour, open). The owner's alone: a guest never edits the project record.
     ProjectEdit,
-    /// Open a terminal in a project, or close one.
+    /// Open a terminal in a project, close, rename or restart one.
     TerminalManage,
     /// Watch a terminal: attach, detach, report a viewport, and receive its frames and events.
     TerminalRead,
     /// A person's gestures on a terminal: its input, and "fit to this screen".
     TerminalWrite,
+    /// Read the owner's settings.
+    SettingsRead,
+    /// Change the owner's settings.
+    SettingsEdit,
+    /// See devices, guests and invites.
+    AccessRead,
+    /// Invite a guest who can watch.
+    AccessInvite,
+    /// Narrow access: remove a guest or a device, revoke an invite.
+    AccessNarrow,
+    /// Widen access: pair a device. Only the trusted device and the local shell.
+    AccessWiden,
 }
 
 impl Capability {
+    /// Every capability, for exhaustive tests.
+    pub const ALL: [Capability; 13] = [
+        Capability::Connected,
+        Capability::ProjectRead,
+        Capability::ProjectManage,
+        Capability::ProjectEdit,
+        Capability::TerminalManage,
+        Capability::TerminalRead,
+        Capability::TerminalWrite,
+        Capability::SettingsRead,
+        Capability::SettingsEdit,
+        Capability::AccessRead,
+        Capability::AccessInvite,
+        Capability::AccessNarrow,
+        Capability::AccessWiden,
+    ];
+
     /// The name used in the generated capability table and in `access.log`.
     pub fn name(self) -> &'static str {
         match self {
             Capability::Connected => "connected",
+            Capability::ProjectRead => "project.read",
+            Capability::ProjectManage => "project.manage",
             Capability::ProjectEdit => "project.edit",
             Capability::TerminalManage => "terminal.manage",
             Capability::TerminalRead => "terminal.read",
             Capability::TerminalWrite => "terminal.write",
+            Capability::SettingsRead => "settings.read",
+            Capability::SettingsEdit => "settings.edit",
+            Capability::AccessRead => "access.read",
+            Capability::AccessInvite => "access.invite",
+            Capability::AccessNarrow => "access.narrow",
+            Capability::AccessWiden => "access.widen",
         }
     }
 }

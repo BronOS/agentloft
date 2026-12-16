@@ -1,0 +1,121 @@
+//! Every HTTP route the daemon serves, declared once with how it is authenticated (ADR 0012: one table for every
+//! transport; ADR 0020: static files are the one pre-auth route class). The daemon's HTTP router is compared with
+//! this list in a test, and the generated capability table lists it.
+//!
+//! A route that does not say how it is authenticated does not compile:
+//!
+//! ```compile_fail,E0063
+//! use agentloft_protocol::routes::{HttpMethod, Route};
+//! const OPEN: Route = Route { method: HttpMethod::Get, path: "/secret", doc: "No auth declared." };
+//! ```
+
+/// How a route's caller is authenticated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Auth {
+    /// Public code with no data: the web client's files. The one class served before any principal (ADR 0020).
+    Static,
+    /// Authenticated by the one-time secret in its body (a pairing link or an invite), with an exact Origin.
+    Redeem,
+    /// The WebSocket: the principal comes from the credential in its first frame, `hello`.
+    Socket,
+}
+
+impl Auth {
+    pub fn name(self) -> &'static str {
+        match self {
+            Auth::Static => "static",
+            Auth::Redeem => "redeem",
+            Auth::Socket => "socket",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpMethod {
+    Get,
+    Post,
+}
+
+impl HttpMethod {
+    pub fn name(self) -> &'static str {
+        match self {
+            HttpMethod::Get => "GET",
+            HttpMethod::Post => "POST",
+        }
+    }
+}
+
+/// One route. Paths use axum 0.8's syntax (`/p/{*rest}`), so the daemon's router compares as strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Route {
+    pub method: HttpMethod,
+    pub path: &'static str,
+    pub auth: Auth,
+    pub doc: &'static str,
+}
+
+const fn page(path: &'static str, doc: &'static str) -> Route {
+    Route { method: HttpMethod::Get, path, auth: Auth::Static, doc }
+}
+
+/// Every route, in the order the table lists them. `/guest` is the guest view, which reads only the guest's
+/// credential; every other app route reads only the owner's.
+pub const ROUTES: &[Route] = &[
+    page("/", "The web client (owner)."),
+    page("/p/{*rest}", "The web client at a project or tab (owner)."),
+    page("/settings", "The web client's settings (owner)."),
+    page("/settings/{*rest}", "A settings page (owner)."),
+    page("/guest", "The guest view."),
+    page("/guest/{*rest}", "The guest view at a tab."),
+    page("/open", "Redeems a pairing link from its fragment (the page; the secret never reaches the server here)."),
+    page("/join", "Redeems an invite from its fragment (the page; the secret never reaches the server here)."),
+    page("/assets/{*rest}", "The client's hashed, immutable files."),
+    page("/boot.js", "Sets the theme before the first paint."),
+    page("/theme/{*rest}", "The component stylesheet and theme files."),
+    Route {
+        method: HttpMethod::Post,
+        path: "/auth/redeem",
+        auth: Auth::Redeem,
+        doc: "Exchanges a one-time secret (pairing or invite) for a credential.",
+    },
+    Route { method: HttpMethod::Get, path: "/ws", auth: Auth::Socket, doc: "The WebSocket; `hello` authenticates." },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ADR 0020: before a principal, only static files and the redeem route are served; everything with data sits
+    /// behind `hello`.
+    #[test]
+    fn only_static_and_redeem_routes_are_pre_auth() {
+        for r in ROUTES {
+            match r.auth {
+                Auth::Static => assert_eq!(r.method, HttpMethod::Get, "{}: static files are GET only", r.path),
+                Auth::Redeem => assert_eq!((r.method, r.path), (HttpMethod::Post, "/auth/redeem")),
+                Auth::Socket => assert_eq!((r.method, r.path), (HttpMethod::Get, "/ws")),
+            }
+        }
+        assert_eq!(ROUTES.iter().filter(|r| r.auth == Auth::Redeem).count(), 1);
+        assert_eq!(ROUTES.iter().filter(|r| r.auth == Auth::Socket).count(), 1);
+    }
+
+    /// A secret travels only in a fragment or a POST body, never in a path: no route captures a segment after
+    /// `/open` or `/join`.
+    #[test]
+    fn no_route_takes_a_secret_in_its_path() {
+        for r in ROUTES {
+            assert!(!r.path.starts_with("/open/") && !r.path.starts_with("/join/"), "{}", r.path);
+            assert!(!r.path.starts_with("/auth/") || r.path == "/auth/redeem", "{}", r.path);
+        }
+    }
+
+    #[test]
+    fn routes_are_unique() {
+        let mut seen: Vec<_> = ROUTES.iter().map(|r| (r.method, r.path)).collect();
+        let n = seen.len();
+        seen.sort_by_key(|(m, p)| (m.name(), *p));
+        seen.dedup();
+        assert_eq!(n, seen.len());
+    }
+}
