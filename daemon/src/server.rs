@@ -64,6 +64,8 @@ pub fn ws_config() -> WebSocketConfig {
 pub trait Connections {
     /// `connection` is gone: it watches nothing and owns no terminal's size any more. Idempotent.
     fn disconnected(&self, connection: ConnectionId);
+    /// A connection was welcomed as `grant`; its outbox has the welcome and no event yet. Nothing to do by default.
+    fn welcomed(&self, _grant: &crate::access::Grant, _outbox: &Outbox) {}
 }
 
 /// The open connections, by id, with who each is: the daemon's [`Fanout`], the revoke path's way to find an
@@ -474,6 +476,8 @@ where
         client: crate::http::client_build().to_string(),
     };
     let _ = outbox.send_text(&welcome);
+    // Before any event can reach it (a guest's tab list as of now counts as sent).
+    daemon.state.welcomed(&grant, &outbox);
     daemon.open.insert(id, who.clone(), outbox.clone());
     // A revoke that ran after the first grant check but before the insert closed nothing of this connection: it
     // was not open yet. Asking again closes the gap.

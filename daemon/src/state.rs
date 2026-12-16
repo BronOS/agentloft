@@ -731,6 +731,16 @@ impl Connections for State {
         }
         self.connections.lock().expect("connections lock").remove(&connection);
     }
+
+    /// A guest starts with its tab list as of now recorded as sent: a client that never calls `state.sync` is not
+    /// told of a change outside its view either.
+    fn welcomed(&self, grant: &Grant, outbox: &crate::outbox::Outbox) {
+        if matches!(grant, Grant::Guest { .. }) {
+            let live = self.live_status();
+            let full = self.model.snapshot(live.as_ref(), &mut || outbox.seq());
+            crate::handlers::state::seed_tab_list(grant, &full, outbox);
+        }
+    }
 }
 
 impl TerminalsPort for State {

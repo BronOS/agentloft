@@ -1,8 +1,9 @@
 //! `state.sync`: the caller's snapshot and where its event stream stands (ADR 0019).
 
-use agentloft_protocol::{ErrorCode, StateSync, TabsChanged, TabsChangedData, WireError};
+use agentloft_protocol::{ErrorCode, StateSnapshot, StateSync, TabsChanged, TabsChangedData, WireError};
 
 use crate::access::{Grant, principal_kind, view_snapshot};
+use crate::outbox::Outbox;
 use crate::router::{HandlerError, Router};
 use crate::state::State;
 
@@ -14,15 +15,21 @@ pub fn register(r: &mut Router<State>) {
         let live = state.live_status();
         // Under the model's emit mutex: no event is both in the snapshot and after its seq.
         let full = state.model.snapshot(live.as_ref(), &mut || caller.outbox.seq());
-        // A guest's tab list as of the snapshot, so a list that has not changed for it is not sent again.
-        if let Grant::Guest { project, .. } = &grant {
-            let tabs = full.tabs.iter().filter(|t| &t.project == project).cloned().collect();
-            caller.outbox.seed::<TabsChanged>(full.seq, &TabsChangedData { project: project.clone(), tabs });
-        }
+        seed_tab_list(&grant, &full, &caller.outbox);
         let mut seen = view_snapshot(&grant, &full);
         seen.me = principal_kind(&caller.identity, &grant);
         Ok(seen)
     });
+}
+
+/// A guest's tab list as of `full`, taken at the outbox's seq, recorded as already sent: a list that has not changed
+/// for the guest is not sent again. At `hello` and at every `state.sync`, so a client that never syncs learns
+/// nothing from a change outside its view either.
+pub(crate) fn seed_tab_list(grant: &Grant, full: &StateSnapshot, outbox: &Outbox) {
+    if let Grant::Guest { project, .. } = grant {
+        let tabs = full.tabs.iter().filter(|t| &t.project == project).cloned().collect();
+        outbox.seed::<TabsChanged>(full.seq, &TabsChangedData { project: project.clone(), tabs });
+    }
 }
 
 #[cfg(test)]
