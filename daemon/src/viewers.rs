@@ -26,6 +26,7 @@ use tokio::time::Instant;
 use crate::outbox::{Outbox, SendError};
 use crate::router::{Caller, ConnectionId, HandlerError};
 use crate::state::Terminals;
+use crate::terminal::queries::Colours;
 use crate::terminal::snapshot::BUDGET;
 use crate::terminal::{Next, Pending, Snapshot, Subscription, Terminal};
 
@@ -84,6 +85,8 @@ pub struct Live {
 struct Inner {
     viewers: HashMap<ConnectionId, Viewer>,
     owner: Option<ConnectionId>,
+    /// The size owner whose colours the terminal answers with (it keeps them after that owner left).
+    coloured_by: Option<ConnectionId>,
     /// A person typed here (owner or write guest). Sticky for the terminal's life.
     typed: bool,
     /// The program's exit status, once `terminal.exit` went out.
@@ -217,6 +220,16 @@ impl Live {
         for viewer in inner.viewers.values().filter(|v| v.started) {
             viewer.outbox.send_event::<TerminalExit>(&data);
         }
+    }
+
+    /// Whether `connection`, the size owner, should give the terminal its colours: once per time it takes the size.
+    pub fn take_colours(&self, connection: ConnectionId) -> bool {
+        let mut inner = self.lock();
+        if inner.owner != Some(connection) || inner.coloured_by == Some(connection) {
+            return false;
+        }
+        inner.coloured_by = Some(connection);
+        true
     }
 
     pub fn owner(&self) -> Option<ConnectionId> {
@@ -531,6 +544,17 @@ impl Live {
 
     /// A person's keys: the size taken, then the keys written to the program and the terminal marked typed.
     pub fn input(&self, connection: ConnectionId, data: &[u8]) -> Result<(), HandlerError> {
+        self.input_coloured(connection, data, None)
+    }
+
+    /// [`Live::input`] by a connection that reported `colours`: a typist who takes the size gives the terminal its
+    /// colours before the keys reach the program, so an answer to a query they cause uses them.
+    pub fn input_coloured(
+        &self,
+        connection: ConnectionId,
+        data: &[u8],
+        colours: Option<Colours>,
+    ) -> Result<(), HandlerError> {
         {
             let inner = self.lock();
             open_to(&inner, connection)?;
@@ -541,6 +565,11 @@ impl Live {
         // The size first, so the program's echo is drawn at the typist's size; a write the program refuses has still
         // been a person's gesture.
         self.take_size(connection)?;
+        if let Some(colours) = colours
+            && self.take_colours(connection)
+        {
+            self.terminal.set_colours(colours);
+        }
         self.terminal.write(data).map_err(|e| match e.kind() {
             io::ErrorKind::WouldBlock => HandlerError::failed("the program is not reading its input"),
             _ => HandlerError::failed("terminal exited"),

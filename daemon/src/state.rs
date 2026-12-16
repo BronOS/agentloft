@@ -20,6 +20,7 @@ use crate::ports::{
 };
 use crate::router::ConnectionId;
 use crate::server::Connections;
+use crate::terminal::queries::Colours;
 use crate::terminal::{Grid, PtyBackend, SpawnSpec, Terminal};
 use crate::viewers::{AttachBucket, Live};
 
@@ -119,11 +120,17 @@ pub struct State {
 struct PerConnection {
     slot: Arc<Semaphore>,
     attaches: AttachBucket,
+    /// The client's terminal colours, once it reported them.
+    appearance: Option<Colours>,
 }
 
 impl PerConnection {
     fn new() -> PerConnection {
-        PerConnection { slot: Arc::new(Semaphore::new(1)), attaches: AttachBucket::new(tokio::time::Instant::now()) }
+        PerConnection {
+            slot: Arc::new(Semaphore::new(1)),
+            attaches: AttachBucket::new(tokio::time::Instant::now()),
+            appearance: None,
+        }
     }
 }
 
@@ -200,6 +207,32 @@ impl State {
         f(all.entry(connection).or_insert_with(PerConnection::new))
     }
 
+    /// The terminal colours the connection reported, if it did.
+    pub fn appearance(&self, connection: ConnectionId) -> Option<Colours> {
+        self.connections.lock().expect("connections lock").get(&connection).and_then(|c| c.appearance)
+    }
+
+    /// Keeps the connection's terminal colours (until it disconnects) and gives them to every tab it owns the size of.
+    pub fn set_appearance(&self, connection: ConnectionId, colours: Colours) {
+        self.per_connection(connection, |c| c.appearance = Some(colours));
+        for live in self.all() {
+            if live.owner() == Some(connection) {
+                live.take_colours(connection);
+                live.terminal.set_colours(colours);
+            }
+        }
+    }
+
+    /// After a gesture by `connection`: a new size owner gives the tab its colours, if it reported them. The tab keeps
+    /// them when the owner leaves.
+    pub fn colours_follow_owner(&self, live: &Live, connection: ConnectionId) {
+        if let Some(colours) = self.appearance(connection)
+            && live.take_colours(connection)
+        {
+            live.terminal.set_colours(colours);
+        }
+    }
+
     /// The connection's snapshot build slot: its snapshots are built one at a time, in order.
     pub fn snapshot_slot(&self, connection: ConnectionId) -> Arc<Semaphore> {
         self.per_connection(connection, |c| c.slot.clone())
@@ -226,6 +259,19 @@ impl State {
         cols: u16,
         rows: u16,
     ) -> Result<TerminalId, String> {
+        self.open_coloured(project, launch, title, by, (cols, rows), Colours::default())
+    }
+
+    /// [`State::open`], with the opener's colours for the program's colour queries.
+    pub fn open_coloured(
+        &self,
+        project: &ProjectId,
+        launch: Launch,
+        title: Option<String>,
+        by: &Identity,
+        (cols, rows): (u16, u16),
+        colours: Colours,
+    ) -> Result<TerminalId, String> {
         let dir = self.model.project(project).ok_or("no such project")?.folder;
         // Checked here: the pty would start the program in the home folder instead.
         if !dir.is_dir() {
@@ -240,8 +286,9 @@ impl State {
         let record = self.records.create_terminal(project, launch, title, by).map_err(|e| format!("{e:?}"))?;
         let id = record.id;
         // No tab is left that never ran: a failed start removes the record it was given.
-        let started =
-            self.spawn(id, project, &record.launch, dir, (cols, rows), 1).and_then(|live| self.register(live));
+        let started = self
+            .spawn(id, project, &record.launch, dir, ((cols, rows), colours), 1)
+            .and_then(|live| self.register(live));
         if let Err(e) = started {
             let _ = self.records.remove_terminal(id);
             return Err(e);
@@ -257,7 +304,7 @@ impl State {
         project: &ProjectId,
         launch: &Launch,
         dir: PathBuf,
-        (cols, rows): (u16, u16),
+        ((cols, rows), colours): ((u16, u16), Colours),
         run: u32,
     ) -> Result<Arc<Live>, String> {
         let backend = self.spawner.backend.as_ref().ok_or("no pty backend in this build")?;
@@ -272,7 +319,7 @@ impl State {
             env.push(("AGENTLOFT_TOKEN".into(), token));
         }
         let spec = SpawnSpec { argv, cwd: dir, cols, rows, env };
-        match Terminal::spawn(backend.as_ref(), (self.spawner.grid)(cols, rows), spec) {
+        match Terminal::spawn_coloured(backend.as_ref(), (self.spawner.grid)(cols, rows), spec, colours) {
             Ok(terminal) => Ok(Arc::new(Live::of_run(id, project.clone(), terminal, run))),
             Err(e) => {
                 self.agent_tokens.forget(id);
@@ -321,7 +368,7 @@ impl State {
     /// "Run again": starts the tab's command (or shell) again under the same id, once it has exited, is stopped, or
     /// its folder is back. The earlier run's leftovers are killed and its viewers dropped; clients attach to the new
     /// run when they see its number.
-    pub fn restart(&self, id: TerminalId) -> Result<(u32, TerminalRecord), String> {
+    pub fn restart(&self, id: TerminalId, colours: Option<Colours>) -> Result<(u32, TerminalRecord), String> {
         let _one = self.restarting.lock().expect("restart lock");
         let record = self.model.terminal_records().into_iter().find(|r| r.id == id).ok_or("terminal closed")?;
         let old = self.terminal(id);
@@ -340,8 +387,10 @@ impl State {
             return Err(SHUTTING_DOWN.into());
         }
         let size = old.as_ref().map_or(RESTORED_SIZE, |l| l.terminal.size());
+        // The restarting client's colours, else the earlier run's.
+        let colours = colours.or_else(|| old.as_ref().map(|l| l.terminal.colours())).unwrap_or_default();
         let next = run.wrapping_add(1).max(1);
-        let live = self.spawn(id, &record.project, &record.launch, dir, size, next)?;
+        let live = self.spawn(id, &record.project, &record.launch, dir, (size, colours), next)?;
         if let Some(old) = &old {
             // What the earlier run left in its group goes; its viewers stop (no event: the tab is not closing).
             old.close();
@@ -459,7 +508,7 @@ pub(crate) struct Fake {
 
 #[cfg(test)]
 pub(crate) fn fake(projects: &[&str], script: crate::terminal::fake::FakeScript) -> Fake {
-    fake_with(projects, script, |_| {})
+    fake_with(projects, script, |_, _| {})
 }
 
 /// [`fake`], with some of its ports replaced.
@@ -467,14 +516,14 @@ pub(crate) fn fake(projects: &[&str], script: crate::terminal::fake::FakeScript)
 pub(crate) fn fake_with(
     projects: &[&str],
     script: crate::terminal::fake::FakeScript,
-    adjust: impl FnOnce(&mut Ports),
+    adjust: impl FnOnce(&mut Ports, &mut Spawner),
 ) -> Fake {
     use crate::access::Scope;
     use crate::ports::fake::{MemModel, RecordingFanout};
     use crate::terminal::fake::{FakeBackend, ReplayGrid};
     let backend = FakeBackend::new(script);
     let log = backend.log.clone();
-    let spawner = Spawner {
+    let mut spawner = Spawner {
         backend: Some(Arc::new(backend)),
         grid: Arc::new(|c, r| Box::new(ReplayGrid::new(c, r))),
         env: Vec::new(),
@@ -486,7 +535,7 @@ pub(crate) fn fake_with(
     }
     let fanout = Arc::new(RecordingFanout::default());
     let mut ports = Ports::mem(mem.clone(), fanout.clone());
-    adjust(&mut ports);
+    adjust(&mut ports, &mut spawner);
     let state = Arc::new(State::new(spawner, ports));
     mem.wire(fanout.clone(), state.live_status());
     Fake { state, log, mem, fanout }

@@ -99,8 +99,10 @@ pub trait Grid: Send {
     fn resize(&mut self, cols: u16, rows: u16);
     /// `(cols, rows)`.
     fn size(&self) -> (u16, u16);
-    /// Forgets everything but the size: a fresh start after a feed failed.
+    /// Forgets everything but the size (and the colours): a fresh start after a feed failed.
     fn reset(&mut self);
+    /// The colours the program's colour queries are answered with. A grid that answers no queries ignores them.
+    fn set_colours(&mut self, _colours: queries::Colours) {}
 }
 
 /// The grid's state at a chunk: a viewer writes `bytes` to a fresh terminal of `cols` x `rows`, then applies the chunks
@@ -185,6 +187,8 @@ struct State {
     subscribers: Vec<Subscriber>,
     /// The output ended or the terminal was closed: no subscriber is kept.
     ended: bool,
+    /// What the grid answers colour queries with.
+    colours: queries::Colours,
 }
 
 impl State {
@@ -217,7 +221,18 @@ pub struct Terminal {
 
 impl Terminal {
     /// Starts `spec` on a pty from `backend`, with `grid` mirroring its output.
-    pub fn spawn(backend: &dyn PtyBackend, mut grid: Box<dyn Grid>, spec: SpawnSpec) -> io::Result<Arc<Terminal>> {
+    pub fn spawn(backend: &dyn PtyBackend, grid: Box<dyn Grid>, spec: SpawnSpec) -> io::Result<Arc<Terminal>> {
+        Terminal::spawn_coloured(backend, grid, spec, queries::Colours::default())
+    }
+
+    /// [`Terminal::spawn`], with the program's colour queries answered with `colours` from its first byte.
+    pub fn spawn_coloured(
+        backend: &dyn PtyBackend,
+        mut grid: Box<dyn Grid>,
+        spec: SpawnSpec,
+        colours: queries::Colours,
+    ) -> io::Result<Arc<Terminal>> {
+        grid.set_colours(colours);
         let spec = SpawnSpec { cols: spec.cols.max(MIN_COLS), rows: spec.rows.max(1), ..spec };
         if grid.size() != (spec.cols, spec.rows) {
             grid.resize(spec.cols, spec.rows);
@@ -228,7 +243,7 @@ impl Terminal {
         let kill = process.killer();
         let waiter = process.waiter();
         let terminal = Arc::new(Terminal {
-            state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false }),
+            state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false, colours }),
             process: Mutex::new(process),
             kill,
             finishing: Mutex::new(None),
@@ -289,6 +304,17 @@ impl Terminal {
             eprintln!("terminal: pty resize failed: {e}");
         }
         state.publish(Next::Resized { cols, rows });
+    }
+
+    /// The colours the program's colour queries (OSC 10, 11, 12) are answered with from now on.
+    pub fn set_colours(&self, colours: queries::Colours) {
+        let mut state = lock(&self.state);
+        state.colours = colours;
+        state.grid.set_colours(colours);
+    }
+
+    pub fn colours(&self) -> queries::Colours {
+        lock(&self.state).colours
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -400,6 +426,8 @@ impl Terminal {
                     eprintln!("terminal: the grid failed on the program's output; it starts again from a blank screen");
                 }
                 state.grid.reset();
+                let colours = state.colours;
+                state.grid.set_colours(colours);
                 // Every viewer holds the old state: each one lags, so it attaches again for the fresh snapshot.
                 for s in state.subscribers.drain(..) {
                     s.lagged.store(true, Ordering::Release);

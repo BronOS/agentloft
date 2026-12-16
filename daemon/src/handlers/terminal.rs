@@ -53,7 +53,8 @@ pub fn register(r: &mut Router<State>) {
         {
             return Err(HandlerError::bad_params("a command's argv names a program"));
         }
-        let terminal = state.open(&p.project, p.launch, p.title, &caller.identity, cols, rows)?;
+        let colours = state.appearance(caller.connection).unwrap_or_default();
+        let terminal = state.open_coloured(&p.project, p.launch, p.title, &caller.identity, (cols, rows), colours)?;
         Ok(TerminalOpenResult { terminal })
     });
     r.add::<TerminalClose>(|state: &State, _, p| {
@@ -74,8 +75,8 @@ pub fn register(r: &mut Router<State>) {
         }
         Ok(Empty {})
     });
-    r.add::<TerminalRestart>(|state: &State, _, p| {
-        let (run, record) = state.restart(p.terminal)?;
+    r.add::<TerminalRestart>(|state: &State, caller, p| {
+        let (run, record) = state.restart(p.terminal, state.appearance(caller.connection))?;
         Ok(crate::ports::fake::tab_info(&record, None, (run, agentloft_protocol::TabState::Running)))
     });
     r.add::<TerminalRename>(|_, _, _| Err(HandlerError::failed("not built yet")));
@@ -98,11 +99,14 @@ pub fn register(r: &mut Router<State>) {
         if p.data.len() > MAX_INPUT {
             return Err(HandlerError::bad_params(format!("input is at most {MAX_INPUT} bytes")));
         }
-        live(state, p.terminal)?.input(caller.connection, p.data.as_bytes())?;
+        let colours = state.appearance(caller.connection);
+        live(state, p.terminal)?.input_coloured(caller.connection, p.data.as_bytes(), colours)?;
         Ok(Empty {})
     });
     r.add::<TerminalFit>(|state: &State, caller, p| {
-        let (cols, rows) = live(state, p.terminal)?.fit(caller.connection)?;
+        let live = live(state, p.terminal)?;
+        let (cols, rows) = live.fit(caller.connection)?;
+        state.colours_follow_owner(&live, caller.connection);
         Ok(TerminalFitResult { cols, rows })
     });
 }
@@ -699,7 +703,7 @@ mod tests {
     async fn every_run_gets_an_agent_token_and_loses_it_when_it_ends() {
         let tokens = Arc::new(Tokens::default());
         let t = tokens.clone();
-        let f = fake_with(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() }, move |p| {
+        let f = fake_with(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() }, move |p, _| {
             p.agent_tokens = t;
         });
         let r = crate::router();
@@ -738,5 +742,105 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("no terminal.changed with the exit: {:?}", events());
+    }
+
+    // ---- colours: the program's colour queries answer the tab's colours ---------------------------------------------
+
+    const OSC_11: &[u8] = b"\x1b]11;?\x07";
+
+    /// A state whose terminals have a real grid, which answers queries.
+    fn answering(script: FakeScript) -> Fake {
+        fake_with(&["p1"], script, |_, spawner| {
+            spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
+        })
+    }
+
+    fn appearance(bg: &str) -> Value {
+        json!({"termFg": "#ffffff", "termBg": bg, "cursor": "#ffffff"})
+    }
+
+    fn answered(f: &Fake, rgb: &str) -> usize {
+        let written = String::from_utf8_lossy(&f.log.writes()).into_owned();
+        written.matches(&format!("\x1b]11;rgb:{rgb}\x07")).count()
+    }
+
+    /// Waits until the program got `n` answers naming `rgb` as the background.
+    async fn until_answered(f: &Fake, rgb: &str, n: usize) {
+        for _ in 0..500 {
+            if answered(f, rgb) >= n {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no answer {rgb} x{n}; the program got {:?}", String::from_utf8_lossy(&f.log.writes()));
+    }
+
+    fn type_query(c: &Conn, r: &crate::router::Router<State>, f: &Fake) {
+        let data = String::from_utf8(OSC_11.to_vec()).unwrap();
+        c.call(r, &f.state, "terminal.input", json!({"terminal": 1, "data": data})).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_new_tab_answers_its_openers_background() {
+        let f = answering(FakeScript { output: vec![OSC_11.to_vec()], ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        c.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_answered(&f, "1010/2020/3030", 1).await;
+        assert_eq!(answered(&f, "0000/0000/0000"), 0, "the query at the program's first byte already had them");
+    }
+
+    #[tokio::test]
+    async fn no_owner_answers_the_constants() {
+        let f = answering(FakeScript { output: vec![OSC_11.to_vec()], ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        c.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        // A restored shell: no client opened it, nobody owns its size.
+        f.state.records.create_terminal(&p1(), Launch::Shell, None, &owner()).unwrap();
+        f.state.restore().await;
+        until_answered(&f, "0000/0000/0000", 1).await;
+        assert_eq!(answered(&f, "1010/2020/3030"), 0);
+    }
+
+    #[tokio::test]
+    async fn osc_11_answers_the_owners_background() {
+        let f = answering(echo());
+        let r = crate::router();
+        let opener = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        opener.call(&r, &f.state, "terminal.open", open).unwrap();
+        let b = Conn::new(&f.state, owner(), 2);
+        b.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        b.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        // Typing takes the size, and the colours with it, before the keys reach the program.
+        type_query(&b, &r, &f);
+        until_answered(&f, "1010/2020/3030", 1).await;
+        // The owner leaves; a typist who reported no colours takes the size: the tab keeps the last ones.
+        b.call(&r, &f.state, "terminal.detach", json!({"terminal": 1})).unwrap();
+        opener.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        type_query(&opener, &r, &f);
+        until_answered(&f, "1010/2020/3030", 2).await;
+        // The owner reports colours: they apply at once.
+        opener.call(&r, &f.state, "client.appearance", appearance("#405060")).unwrap();
+        type_query(&opener, &r, &f);
+        until_answered(&f, "4040/5050/6060", 1).await;
+        assert_eq!(answered(&f, "0000/0000/0000"), 0);
+    }
+
+    #[tokio::test]
+    async fn an_appearance_is_checked_and_ends_with_its_connection() {
+        let f = fake(&["p1"], echo());
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let err = c.call(&r, &f.state, "client.appearance", appearance("red")).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadParams);
+        assert_eq!(f.state.appearance(c.id()), None);
+        c.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        assert!(f.state.appearance(c.id()).is_some());
+        f.state.disconnected(c.id());
+        assert_eq!(f.state.appearance(c.id()), None, "dropped with the connection");
     }
 }
