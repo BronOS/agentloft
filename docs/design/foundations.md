@@ -120,7 +120,9 @@ is read from the request; a method without a declaration does not compile. Dispa
 call, so a revoke applies to the next message. Every event type declares who may see it, filtered at each
 connection's single outgoing sink. The one table covers every transport (ADR 0012): methods, events, a view's
 messages to its plugin backend, and every HTTP route (the proxy, SDK bundles, plugin files, transfers), each declared
-in Rust and compile-checked; nothing is hand-checked. Unknown or missing means refuse.
+in Rust and compile-checked; nothing is hand-checked. Unknown or missing means refuse. Each route declares how it is
+authenticated; the web client's static files, which carry no data, are the one class served before a principal, and
+a pairing link or invite is redeemed by its one-time secret in a POST body (ADR 0020).
 
 **Guest visibility of plugins** is a static closure (ADR 0015): a guest sees a plugin's views only when every plugin
 linked to it through services, in either direction (manifests and the project's provider picks), is visible to that
@@ -275,17 +277,20 @@ installed plugins and their grants, devices, guests, settings, plugin key-value 
 `AGENTLOFT_DATA_DIR` overrides the folder; tests always set it.
 
 **One change model:** every write goes through a typed domain (`layout`, `terminals`, `agents`, `plugins`, `access`,
-`rooms`, `settings`), which commits and emits a change with a sequence number. A client view's `hello` gets a snapshot
-of what its principal may see plus the current sequence number, then the changes in order. A gap, a reconnect or a
-refused backlog means a fresh snapshot, never a guessed repair. Plugin hosts subscribe the same way within their
-grants.
+`rooms`, `settings`), which commits and emits a change. Each connection numbers the events it is sent (`seq`, from 1,
+no gaps, after the grant check), so a gap means something was missed for every principal (ADR 0019). A client view
+calls `state.sync` for a snapshot of what its principal may see plus its connection's current `seq`, taken so no
+change is both in the snapshot and after that `seq`; it then applies the changes after it, in order. A gap, a
+reconnect or a refused backlog means a fresh snapshot, never a guessed repair. Plugin hosts subscribe the same way
+within their grants.
 
 **Wire (ADR 0007):** Rust `serde` types in `protocol/` are the source of truth; TS types are generated with `ts-rs`
 into `sdk/src/protocol.gen.ts`, committed and guarded by a bytes test, beside the generated method → capability
 table (`protocol/capabilities.md`). No 64-bit integer goes on the wire (a test refuses `bigint` in the TS). One
 WebSocket per client view:
 - the first frame is `hello { token, protocol }`, answered by `welcome { protocol, principal }` or one `error` and a
-  close; a client gets 10 s to say it;
+  close (`unauthenticated` only for a credential that names no one, `protocolMismatch` for another version); a client
+  gets 10 s to say it;
 - request `{ id, method, params }` → `response { id, result }` or `error { id, error: { code, message } }`; every
   request is answered, a refusal included (`refused`, `badParams`, `unknownMethod`, `failed`), each with a deadline;
 - event `{ topic, seq, data }`;
