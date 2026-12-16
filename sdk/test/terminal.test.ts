@@ -4,7 +4,7 @@
 
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,13 +15,13 @@ import type { Terminal } from '@xterm/headless'
 import unicode11 from '@xterm/addon-unicode11'
 
 import { Client, ProtocolError } from '../src/client.ts'
+import { bin } from './bins.ts'
 import { nextChunk, type Frame } from '../src/frames.ts'
 import { muteQueries } from '../src/mute-queries.ts'
 import type { TerminalSizeData } from '../src/protocol.gen.ts'
 import { compareTerminals } from './fidelity/compare.ts'
 import { addProject, guestToken, ownerToken } from './sign-in.ts'
 
-const root = join(import.meta.dirname, '..', '..')
 let daemon: ChildProcess
 let url = ''
 let data = ''
@@ -31,12 +31,11 @@ const tokens = { owner: '', reader: '', stranger: '' }
 let p1 = ''
 
 before(async () => {
-  execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon'], { cwd: root, stdio: 'inherit' })
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'agentloft-terminal-')))
   // Under /tmp: the system temp folder can make the daemon's socket path too long for a Unix socket.
   data = mkdtempSync('/tmp/agentloft-data-')
   // --exit-with-stdin: the daemon exits (closing its terminals) when this runner's end of the pipe closes.
-  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--exit-with-stdin', '--port', '0'], {
+  daemon = spawn(bin('agentloft-daemon'), ['--exit-with-stdin', '--port', '0'], {
     stdio: ['pipe', 'pipe', 'inherit'],
     // Its own data folder (token file, access log, socket), short enough for the socket path: never the person's.
     env: { ...process.env, HOME: dir, AGENTLOFT_DATA_DIR: data },

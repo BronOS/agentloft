@@ -3,17 +3,17 @@
 
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { Client, ProtocolError } from '../src/client.ts'
+import { bin } from './bins.ts'
 import { PROTOCOL_VERSION, type ProjectInfo } from '../src/protocol.gen.ts'
 import { guestToken, ownerToken } from './sign-in.ts'
 
-const root = join(import.meta.dirname, '..', '..')
 let daemon: ChildProcess
 let url = ''
 let data = ''
@@ -22,13 +22,12 @@ let reader = ''
 let project: ProjectInfo
 
 before(async () => {
-  execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon'], { cwd: root, stdio: 'inherit' })
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agentloft-skeleton-')))
   // Under /tmp: the system temp folder can make the daemon's socket path too long for a Unix socket.
   data = mkdtempSync('/tmp/agentloft-data-')
   // --exit-with-stdin: the daemon exits when this runner's end of the pipe closes, even if the runner is
   // killed before `after` runs, so no daemon outlives the test.
-  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--exit-with-stdin', '--port', '0'], {
+  daemon = spawn(bin('agentloft-daemon'), ['--exit-with-stdin', '--port', '0'], {
     stdio: ['pipe', 'pipe', 'inherit'],
     // Its own data folder (token file, access log, socket), short enough for the socket path: never the person's.
     env: { ...process.env, AGENTLOFT_DATA_DIR: data },

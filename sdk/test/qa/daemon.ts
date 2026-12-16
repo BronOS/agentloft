@@ -2,7 +2,7 @@
 // stderr kept (the access log and the resync lines are part of what is checked), and a raw WebSocket for checks the
 // typed client hides on purpose (the order of text and binary frames, event sequence numbers).
 
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,12 +11,13 @@ import { createInterface } from 'node:readline'
 import { Client } from '../../src/client.ts'
 import { decodeFrame, type Frame } from '../../src/frames.ts'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../src/protocol.gen.ts'
+import { bin } from '../bins.ts'
 import { addProject, guestToken, ownerToken } from '../sign-in.ts'
 
 export const root = join(import.meta.dirname, '..', '..', '..')
 
 export function buildDaemon(): void {
-  execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon'], { cwd: root, stdio: 'inherit' })
+  bin('agentloft-daemon')
 }
 
 export interface Daemon {
@@ -54,7 +55,7 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
     AGENTLOFT_DATA_DIR: data,
   }
   const proc = spawn(
-    process.env['QA_DAEMON_BIN'] ?? join(root, 'target', 'debug', 'agentloft-daemon'),
+    process.env['QA_DAEMON_BIN'] ?? bin('agentloft-daemon'),
     ['--exit-with-stdin', '--port', '0', ...(options.args ?? [])],
     { stdio: ['pipe', 'pipe', 'pipe'], env },
   )
