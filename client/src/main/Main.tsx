@@ -44,14 +44,20 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     navigate(guest ? { page: 'guest', ...(terminal === undefined ? {} : { terminal }) } : { page: 'main', ...(p ? { project: p } : {}), ...(terminal === undefined ? {} : { terminal }) })
   }
 
+  /** A tab this page just opened and switched to, and the tab the person was on: if the new tab closes by itself
+   * before the person goes anywhere else (a command that exits at once), the view goes back there. */
+  const cameFrom = useRef<{ opened: number; from: number } | null>(null)
+
   const openTab = (launch: Launch, title?: string) => {
     if (!project) return
+    const from = tab?.terminal
     session
       .call('terminal.open', { project: project.id, launch, ...(title ? { title } : {}), cols: viewportHint.cols, rows: viewportHint.rows })
       .then(({ terminal }) => {
         openedHere.add(terminal)
         setFresh(terminal)
         if (model.settings?.switchToOpened ?? true) {
+          cameFrom.current = from === undefined ? null : { opened: terminal, from }
           go(project.id, terminal)
           focusTerminal(terminal)
         }
@@ -61,6 +67,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
 
   /** A tab picked by a person (the tab list, the finder): shown, with the keys going to it. */
   const pick = (projectId: string, terminal: number) => {
+    cameFrom.current = null
     go(projectId, terminal)
     focusTerminal(terminal)
   }
@@ -96,10 +103,14 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   useEffect(() => {
     const { project: then, tabs: was, shown } = before.current
     before.current = { project: project?.id, tabs, shown: tab?.terminal }
+    // The person moved on from the tab just opened: its closing no longer means going back.
+    if (cameFrom.current && tab && tab.terminal !== cameFrom.current.opened && shown === cameFrom.current.opened && tabs.some((t) => t.terminal === shown))
+      cameFrom.current = null
     if (project && then === project.id && shown !== undefined && !tabs.some((t) => t.terminal === shown)) {
       const at = was.findIndex((t) => t.terminal === shown)
       const still = (t: TabInfo) => tabs.some((x) => x.terminal === t.terminal)
-      const next = was.slice(at + 1).find(still) ?? was.slice(0, Math.max(at, 0)).toReversed().find(still)
+      const back = cameFrom.current?.opened === shown ? tabs.find((t) => t.terminal === cameFrom.current?.from) : undefined
+      const next = back ?? was.slice(at + 1).find(still) ?? was.slice(0, Math.max(at, 0)).toReversed().find(still)
       if (next) pick(project.id, next.terminal)
     }
   })
@@ -245,7 +256,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               title="Reconnecting to agentloft…"
               actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}
             >
-              The connection dropped. The terminals keep running; the next try is in <SecondsUntil key={view.status.at} at={view.status.at} /> s.
+              Typing is paused until it is back: keys typed now are not sent. The next try is in{' '}
+              <SecondsUntil key={view.status.at} at={view.status.at} /> s.
             </Notice>
           </div>
         ) : null}

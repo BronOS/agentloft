@@ -40,7 +40,9 @@ export function InviteDialog({
   const [expires, setExpires] = useState<InviteExpiry>('hour')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [made, setMade] = useState<AccessInviteResult | null>(null)
+  /** The link made, with the name and tabs it was made for: closing the dialog while it is being made resets the
+   * form, and the link that arrives later still says whose it is. */
+  const [made, setMade] = useState<(AccessInviteResult & { name: string; what: string }) | null>(null)
   const [copied, setCopied] = useState(false)
 
   const close = () => {
@@ -55,6 +57,7 @@ export function InviteDialog({
     onClose()
   }
   const chosen = tabs.filter((t) => checked.has(t.terminal))
+  const what = scope === 'all' ? 'all tabs, and new ones' : chosen.map((t) => t.title).join(', ')
   const canCreate = name.trim() !== '' && (scope === 'all' || chosen.length > 0) && !busy
 
   const create = async (e: FormEvent) => {
@@ -62,16 +65,17 @@ export function InviteDialog({
     if (!canCreate) return
     setBusy(true)
     setError(null)
+    const forName = name.trim()
+    const forWhat = what
     try {
-      setMade(
-        await session.call('access.invite', {
-          project: project.id,
-          name: name.trim(),
-          scope,
-          tabs: scope === 'only' ? chosen.map((t) => t.terminal) : [],
-          expires,
-        }),
-      )
+      const result = await session.call('access.invite', {
+        project: project.id,
+        name: forName,
+        scope,
+        tabs: scope === 'only' ? chosen.map((t) => t.terminal) : [],
+        expires,
+      })
+      setMade({ ...result, name: forName, what: forWhat })
     } catch (err) {
       setError(why(err))
     } finally {
@@ -89,8 +93,6 @@ export function InviteDialog({
       })
       .catch((err: unknown) => setError(why(err)))
   }
-
-  const what = scope === 'all' ? 'all tabs, and new ones' : chosen.map((t) => t.title).join(', ')
 
   return (
     <Dialog
@@ -122,8 +124,8 @@ export function InviteDialog({
     >
       {made ? (
         <>
-          <Notice tone="ok" title={`Link for ${name.trim()}`}>
-            Works once, until {until(made.expiresAt)}. Watch only: {what}. It is shown only now: copy it before you close
+          <Notice tone="ok" title={`Link for ${made.name}`}>
+            Works once, until {until(made.expiresAt)}. Watch only: {made.what}. It is shown only now: copy it before you close
             this.
           </Notice>
           <div className="link">
