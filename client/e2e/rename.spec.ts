@@ -24,6 +24,28 @@ const row = (page: Page, title: string) => list(page).getByRole('button', { name
 const labels = (page: Page) => list(page).locator('.vt .lbl')
 const keys = (page: Page) => page.getByRole('main').locator('textarea.xterm-helper-textarea')
 
+/** After a rename ends the keys are in the terminal, and no tab row is focused or shows a focus ring. */
+async function keysInTerminal(page: Page) {
+  await expect(keys(page)).toBeFocused()
+  await page.waitForTimeout(150) // a late focus change would show here
+  const where = await page.evaluate(() => ({
+    inTerminal: !!document.activeElement?.closest('main .xterm'),
+    ring: [...document.querySelectorAll('.tabs .vt')].some((r) => r.matches(':focus-visible, :focus')),
+  }))
+  expect(where).toEqual({ inTerminal: true, ring: false })
+}
+
+/** A double click as a person makes it: two presses about 150 ms apart, the second counted as the second click. */
+async function doubleClick(page: Page, target: ReturnType<Page['locator']>) {
+  const b = (await target.boundingBox())!
+  await page.mouse.move(b.x + 30, b.y + b.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+}
+
 test('a double click renames a tab in its row: Enter saves, Esc cancels, leaving the field saves, empty goes back', async ({ page }) => {
   const { project, terminals } = await shells('r1', 'r2')
   await signIn(page, daemon)
@@ -31,7 +53,7 @@ test('a double click renames a tab in its row: Enter saves, Esc cancels, leaving
   await expect(page.getByRole('main').locator('.xterm')).toBeVisible()
 
   // Enter saves; the keys go back to the terminal.
-  await row(page, 'r1').dblclick()
+  await doubleClick(page, row(page, 'r1'))
   const field = list(page).getByRole('textbox', { name: 'Rename r1' })
   await expect(field).toBeFocused()
   await expect(field).toHaveValue('r1')
@@ -39,7 +61,7 @@ test('a double click renames a tab in its row: Enter saves, Esc cancels, leaving
   await page.keyboard.press('Enter')
   await expect(row(page, 'build')).toBeVisible()
   await expect(page.getByRole('main').locator('.ch .title')).toHaveText('build')
-  await expect(keys(page)).toBeFocused()
+  await keysInTerminal(page)
 
   // Esc cancels.
   await row(page, 'build').dblclick()
@@ -48,12 +70,22 @@ test('a double click renames a tab in its row: Enter saves, Esc cancels, leaving
   await expect(list(page).getByRole('textbox')).toHaveCount(0)
   await expect(row(page, 'build')).toBeVisible()
   await expect(labels(page)).not.toContainText(['nope'])
+  await keysInTerminal(page)
+
+  // Renaming a tab that is not on screen: the keys go back to the one that is.
+  await doubleClick(page, row(page, 'r2'))
+  await page.keyboard.press('End')
+  await page.keyboard.type('-side')
+  await page.keyboard.press('Enter')
+  await expect(row(page, 'r2-side')).toBeVisible()
+  await keysInTerminal(page)
 
   // Leaving the field saves.
   await row(page, 'build').dblclick()
   await page.keyboard.type('tests')
   await page.getByRole('main').locator('.xterm').click()
   await expect(row(page, 'tests')).toBeVisible()
+  await keysInTerminal(page)
 
   // Empty goes back to the program's title.
   await row(page, 'tests').dblclick()
@@ -92,13 +124,24 @@ test('a right click on a tab row opens its menu: Rename…, Fit to this screen, 
   await expect(menu).toBeHidden()
   await expect(row(page, 'm2')).toBeFocused()
 
-  // Rename… opens the rename dialog for that tab.
+  // Rename… opens the rename dialog for that tab; Enter renames, and the keys go to the terminal, not the row.
   await row(page, 'm2').click({ button: 'right' })
   await menu.getByRole('menuitem', { name: 'Rename…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Rename tab' })
-  await dialog.getByLabel('Tab name').fill('m2b')
-  await dialog.getByRole('button', { name: 'Rename' }).click()
+  await expect(dialog.getByLabel('Tab name')).toBeFocused()
+  await page.keyboard.press('End')
+  await page.keyboard.type('b')
+  await page.keyboard.press('Enter')
   await expect(row(page, 'm2b')).toBeVisible()
+  await keysInTerminal(page)
+
+  // The same from the … menu, and Esc in the dialog: the keys go back to the terminal too.
+  await page.getByRole('button', { name: 'Tab actions' }).click()
+  await page.getByRole('menuitem', { name: 'Rename…' }).click()
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await keysInTerminal(page)
 
   // Close tab closes it (a shell: no confirm).
   await row(page, 'm2b').click({ button: 'right' })

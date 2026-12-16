@@ -82,10 +82,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       .catch((e: unknown) => toast(`The tab did not close: ${why(e)}`, { error: true }))
   }
   /** A command still running asks first; a shell, or a program that has ended, closes at once. */
-  /** A rename in place ended: the keys go back to the terminal on screen. */
-  const renamed = (t: TabInfo) => {
+  /** A rename in place ended: the keys go back to the terminal on screen, whichever tab was renamed. */
+  const renamed = () => {
     setEditing(null)
-    if (t.terminal === tab?.terminal) focusTerminal(t.terminal)
+    if (tab) focusTerminal(tab.terminal)
   }
   const closeTab = (t: TabInfo) => (t.kind === 'command' && t.state.kind === 'running' ? setConfirming(t) : closeNow(t))
 
@@ -274,7 +274,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               {st ? <Status st={st.st} label={st.label} /> : null}
               <KindMark kind={tab.kind} />
               {editing?.in === 'head' && editing.terminal === tab.terminal ? (
-                <TitleEditor tab={tab} onDone={() => renamed(tab)} />
+                <TitleEditor tab={tab} onDone={renamed} />
               ) : (
                 <span className="title" onDoubleClick={guest ? undefined : () => setEditing({ terminal: tab.terminal, in: 'head' })}>
                   {tab.title}
@@ -315,7 +315,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
             }}
           />
           <CommandDialog open={command} onClose={() => setCommand(false)} onRun={(argv) => openTab({ kind: 'command', argv }, argv.join(' '))} />
-          <RenameDialog tab={renaming} onClose={() => setRenaming(null)} />
+          <RenameDialog
+            tab={renaming}
+            onClose={() => {
+              // The dialog gives focus back to what opened it (a tab's row or its … button); the keys belong in the
+              // terminal, as after a rename in place.
+              setRenaming(null)
+              if (tab) focusTerminal(tab.terminal)
+            }}
+          />
           <ContextMenu at={menuFor?.at ?? null} label={menuFor ? `${menuFor.tab.title} actions` : 'Tab actions'} onClose={() => setMenuFor(null)}>
             {menuFor ? <TabMenuItems tab={menuFor.tab} onRename={() => setRenaming(menuFor.tab)} onClose={() => closeTab(menuFor.tab)} /> : null}
           </ContextMenu>
