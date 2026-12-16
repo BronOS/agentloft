@@ -36,3 +36,18 @@ describe('Devices', () => {
     expect(within(row('Chrome')).getByText('this browser')).toBeTruthy()
   })
 })
+
+describe('Guests', () => {
+  it('a closed project with a pending invite is listed, and the invite can be revoked', async () => {
+    const projects = [
+      { id: 'p1', name: 'harbor', color: 'blue' as const, open: true, folder: '/tmp/harbor' },
+      { id: 'p2', name: 'tidepool', color: 'green' as const, open: false, folder: '/tmp/tidepool' },
+    ]
+    const invites = [{ id: 'i1', project: 'p2', name: 'Dana', scope: 'all' as const, tabs: [], expiresAt: '2026-12-20T10:00:00Z' }]
+    const { calls } = renderInApp(<Access />, { projects, access: { ...access, invites } })
+    expect(screen.getByText('Guests in tidepool')).toBeTruthy()
+    await act(async () => fireEvent.click(within(row('Link for Dana')).getByRole('button', { name: /Revoke/ })))
+    expect(calls).toContainEqual({ method: 'access.revokeInvite', params: { invite: 'i1' } })
+  })
+})
+
