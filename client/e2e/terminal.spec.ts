@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test'
 import { startDaemon, type Daemon, type Seeded } from './fixture.ts'
 import { signIn, watchSocket } from './pages.ts'
 
+// xterm draws with WebGL, which leaves no text to read: these tests turn WebGL off, so it falls back to its DOM
+// renderer, and the shell's output is text in the page.
+test.use({ launchOptions: { args: ['--disable-webgl', '--disable-webgl2'] } })
+
 let daemon: Daemon
 let seeded: Seeded
 test.beforeAll(async () => {

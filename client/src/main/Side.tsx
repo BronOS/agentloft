@@ -22,11 +22,12 @@ export function Rail({ current, onOpenFolder }: { current: ProjectInfo | null; o
           className="av"
           style={projectColour(p)}
           aria-current={p.id === current?.id ? 'true' : undefined}
-          aria-label={p.name}
           title={p.name}
           onClick={() => navigate({ page: 'main', project: p.id })}
         >
-          {initials(p.name)}
+          {/* The name is what a screen reader says; the initials are only its picture. */}
+          <span aria-hidden="true">{initials(p.name)}</span>
+          <span className="al-sr">{p.name}</span>
         </button>
       ))}
       <button type="button" className="rbtn" title="Open a project…" aria-label="Open a project" onClick={onOpenFolder}>

@@ -21,7 +21,7 @@ test('no CSP violation on any page', async ({ context, page }) => {
   await expect(page.getByRole('main').locator('.xterm')).toBeVisible()
   for (const section of ['appearance', 'keyboard', 'new-tab', 'access', 'projects']) {
     await page.goto(`${daemon.url}/settings/${section}`)
-    await expect(page.getByRole('navigation').first()).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   }
   await page.goto(`${daemon.url}/settings/access`)
   await page.getByRole('button', { name: 'Invite…' }).first().click()

@@ -39,6 +39,8 @@ async function boot(): Promise<void> {
     const result = await pending
     if (!result.ok) {
       root.render(<LinkFailed kind={kind} reason={result.reason} />)
+      // A new link opened in this tab changes only the fragment, which loads nothing: start over with it.
+      addEventListener('hashchange', () => location.reload(), { once: true })
       return
     }
     start(kind === 'pair' ? 'owner' : 'guest')

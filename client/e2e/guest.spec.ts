@@ -17,7 +17,7 @@ test('typing shows the read-only notice; no + menu; no other project; no setting
 
   await terminal.click()
   await guest.keyboard.type('ls')
-  await expect(guest.getByText('Read only')).toBeVisible()
+  await expect(guest.getByText('Read only', { exact: true })).toBeVisible()
   await expect(guest.getByText(/lets you watch, not type/)).toBeVisible()
 
   await expect(guest.getByRole('button', { name: 'New tab' })).toHaveCount(0)
