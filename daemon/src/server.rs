@@ -404,11 +404,13 @@ where
     // A connection closed before its writer started ends at the first turn: `closed()` is ready.
     loop {
         let msg = tokio::select! {
+            // A closed outbox ends the loop before another request is read: no call runs after the close.
+            biased;
+            () = outbox.closed() => break,
             msg = rx.next() => {
                 heard = tokio::time::Instant::now();
                 msg
             }
-            () = outbox.closed() => break,
             _ = ping.tick() => {
                 outbox.send_ping();
                 continue;

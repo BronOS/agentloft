@@ -40,6 +40,11 @@ pub(crate) struct Live {
 }
 
 pub(crate) async fn start(files: Option<&[(&str, &str)]>) -> Live {
+    start_with(files, Arc::new(crate::ports::SystemClock)).await
+}
+
+/// [`start`], with the front door's clock (what a redeem is checked against) given.
+pub(crate) async fn start_with(files: Option<&[(&str, &str)]>, front_clock: Arc<dyn Clock>) -> Live {
     let dir = files.map(|files| {
         let dir = TestDir::new();
         for (path, body) in files {
@@ -87,7 +92,7 @@ pub(crate) async fn start(files: Option<&[(&str, &str)]>) -> Live {
         mem.clone(),
         clock.clone(),
     ));
-    let front = Arc::new(Front::new(links.clone(), mem.clone(), clock, files));
+    let front = Arc::new(Front::new(links.clone(), mem.clone(), front_clock, files));
     tokio::spawn(serve(listener, app(daemon, front)));
     Live { addr, port: addr.port(), mem, links, local: local.text().to_string(), state, _dir: dir }
 }
@@ -514,4 +519,37 @@ async fn an_upgrade_from_another_origin_is_refused_and_one_without_an_origin_pro
     assert_eq!(welcome["type"], "welcome");
     let (_ws, nobody) = hello(&live, "").await;
     assert_eq!(nobody["error"]["code"], "unauthenticated", "an empty token on TCP names no one");
+}
+
+/// Invites a guest to `p1`; returns the invite's id and its secret.
+async fn invite(owner: &mut Ws, id: u32) -> (String, String) {
+    let params = json!({"project": "p1", "name": "Dana", "scope": "all", "tabs": [], "expires": "hour"});
+    let answer = call(owner, id, "access.invite", params).await;
+    let link = answer["result"]["link"].as_str().unwrap_or_else(|| panic!("{answer}")).to_string();
+    (answer["result"]["invite"].as_str().unwrap().to_string(), link.rsplit_once('#').unwrap().1.to_string())
+}
+
+/// An invite that is unknown, used, expired or revoked answers the same bytes: the answer tells nothing.
+#[tokio::test]
+async fn invite_failures_answer_the_same_bytes() {
+    let now = crate::ports::Clock::now(&crate::ports::SystemClock);
+    let clock = Arc::new(crate::ports::fake::FixedClock(std::sync::Mutex::new(now)));
+    let live = start_with(None, clock.clone()).await;
+    let (mut owner, _) = hello(&live, &live.local).await;
+    let (_, used) = invite(&mut owner, 1).await;
+    let (_, expired) = invite(&mut owner, 2).await;
+    let (revoked_id, revoked) = invite(&mut owner, 3).await;
+    assert_eq!(redeem(&live, "invite", &used).await.status, 200);
+    let revoke = call(&mut owner, 4, "access.revokeInvite", json!({"invite": revoked_id})).await;
+    assert!(revoke.get("result").is_some(), "{revoke}");
+
+    let unknown_answer = redeem(&live, "invite", "never-minted").await;
+    let used_answer = redeem(&live, "invite", &used).await;
+    let revoked_answer = redeem(&live, "invite", &revoked).await;
+    *clock.0.lock().unwrap() = now.plus_ms(2 * 60 * 60 * 1000);
+    let expired_answer = redeem(&live, "invite", &expired).await;
+    assert_eq!(unknown_answer.status, 404);
+    for (what, answer) in [("used", used_answer), ("revoked", revoked_answer), ("expired", expired_answer)] {
+        assert_eq!(answer.bytes, unknown_answer.bytes, "{what}");
+    }
 }
