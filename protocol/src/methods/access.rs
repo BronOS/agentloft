@@ -192,6 +192,39 @@ impl Method for AccessPairLink {
     }
 }
 
+// ---- POST /auth/redeem ---------------------------------------------------------------------------------------
+
+/// Which one-time secret is redeemed: a pairing link's (`aloft open`) or an invite's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RedeemKind {
+    Pair,
+    Invite,
+}
+
+/// The body of `POST /auth/redeem` (`Content-Type: application/json`, at most 1 KiB): the secret from a link's
+/// fragment. This route is not a protocol method: it runs before any principal exists (ADR 0020), and its errors are
+/// HTTP statuses with an empty body:
+/// - `400`: the body is not this JSON;
+/// - `403`: the `Host` or `Origin` is not the daemon's own;
+/// - `404`: the secret is unknown, used, expired or revoked (the same bytes for each);
+/// - `413`: the body is over 1 KiB;
+/// - `415`: the body is not `application/json`;
+/// - `429`: too many redeem attempts for now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RedeemRequest {
+    pub kind: RedeemKind,
+    pub secret: String,
+}
+
+/// `200` from `POST /auth/redeem`: the credential the client keeps (in `localStorage`, under its role's key) and
+/// sends in `hello`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RedeemResponse {
+    pub credential: String,
+}
+
 // ---- events -------------------------------------------------------------------------------------------------
 
 pub struct AccessChanged;

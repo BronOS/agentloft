@@ -60,5 +60,5 @@ the one-time secret in its body, `socket` by the credential in `hello`.
 | `GET /assets/{*rest}` | `static` | The client's hashed, immutable files. |
 | `GET /boot.js` | `static` | Sets the theme before the first paint. |
 | `GET /theme/{*rest}` | `static` | The component stylesheet and theme files. |
-| `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential. |
+| `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

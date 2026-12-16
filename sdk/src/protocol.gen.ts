@@ -260,6 +260,12 @@ link: string,
  */
 expiresAt: string, };
 
+export type RedeemKind = "pair" | "invite";
+
+export type RedeemRequest = { kind: RedeemKind, secret: string, };
+
+export type RedeemResponse = { credential: string, };
+
 export type PrincipalKind = { "kind": "owner", device: DeviceId, trusted: boolean, } | { "kind": "guest", guest: GuestId, project: ProjectId, } | { "kind": "localShell" } | { "kind": "agent", terminal: TerminalId, };
 
 export type ErrorCode = "notHello" | "unauthenticated" | "protocolMismatch" | "badMessage" | "unknownMethod" | "badParams" | "refused" | "limited" | "failed";

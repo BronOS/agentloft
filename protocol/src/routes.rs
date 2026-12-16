@@ -76,7 +76,7 @@ pub const ROUTES: &[Route] = &[
         method: HttpMethod::Post,
         path: "/auth/redeem",
         auth: Auth::Redeem,
-        doc: "Exchanges a one-time secret (pairing or invite) for a credential.",
+        doc: "Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`).",
     },
     Route { method: HttpMethod::Get, path: "/ws", auth: Auth::Socket, doc: "The WebSocket; `hello` authenticates." },
 ];
