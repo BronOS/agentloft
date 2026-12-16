@@ -29,6 +29,8 @@ use crate::auth::{Links, Secret, Transport};
 use crate::ports::{AccessStore, Clock};
 use crate::server::{self, Connections, Daemon};
 
+/// The socket's route.
+const SOCKET_PATH: &str = "/ws";
 /// The largest redeem body: `{"kind":"invite","secret":"<43 characters>"}` with room to spare.
 pub const REDEEM_MAX_BYTES: usize = 1024;
 /// One bucket for the redeems whose secret matched nothing: 10 at once, then 1 a second. A redeem that succeeds is
@@ -387,18 +389,25 @@ async fn front_door(
     next: Next,
 ) -> Response {
     let headers = req.headers();
+    // Two Hosts or two Origins: which one a check reads would decide what passes. Refused, whatever the route.
+    let duplicate = [header::HOST, header::ORIGIN].into_iter().any(|h| headers.get_all(h).iter().nth(1).is_some());
     let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
-    let upgrade = text(header::UPGRADE).is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+    let path = req.uri().path().to_string();
+    // The socket's route is an upgrade whatever its headers say; any other GET is a page, so an alias Host is sent
+    // to the canonical one even when the request asks to upgrade.
     let kind = match *req.method() {
-        Method::GET | Method::HEAD if upgrade => Kind::Upgrade,
+        Method::GET | Method::HEAD if path == SOCKET_PATH => Kind::Upgrade,
         Method::GET | Method::HEAD => Kind::Static,
         // A POST, and any other method (which no route takes), must prove our Origin.
         _ => Kind::Post,
     };
-    let path = req.uri().path().to_string();
     let path_and_query = req.uri().path_and_query().map_or("/", |p| p.as_str());
     let decision = front_door::decide(kind, text(header::HOST), text(header::ORIGIN), path_and_query, front.port());
     let mut response = match decision {
+        _ if duplicate => {
+            crate::audit::front_door_refused("any", "duplicate header");
+            empty(StatusCode::BAD_REQUEST)
+        }
         Decision::Pass => next.run(req).await,
         Decision::Redirect(location) => match HeaderValue::try_from(location) {
             Ok(location) => (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, location)]).into_response(),

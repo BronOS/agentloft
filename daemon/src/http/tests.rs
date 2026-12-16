@@ -356,12 +356,34 @@ async fn an_alias_host_is_redirected_and_a_foreign_one_refused() {
         let raw = send(live.addr, &format!("GET /open?x=1 HTTP/1.1\r\nHost: {alias}:{p}"), b"").await;
         assert_eq!(raw.status, 308, "{alias}");
         assert_eq!(raw.header("location"), Some(format!("http://localhost:{p}/open?x=1").as_str()));
+        // Asking to upgrade does not make a page's request an upgrade: it is redirected all the same.
+        let head = format!("GET /open HTTP/1.1\r\nHost: {alias}:{p}\r\nUpgrade: websocket\r\nConnection: Upgrade");
+        assert_eq!(send(live.addr, &head, b"").await.status, 308, "{alias}, asking to upgrade");
     }
     for host in [format!("evil.example:{p}"), format!("localhost:{}", p.wrapping_add(1)), "localhost".into()] {
         let raw = send(live.addr, &format!("GET / HTTP/1.1\r\nHost: {host}"), b"").await;
         assert_eq!(raw.status, 403, "{host}");
         assert!(raw.body.is_empty());
     }
+}
+
+/// A request naming two Hosts or two Origins is refused: no check gets to pick which it reads.
+#[tokio::test]
+async fn a_duplicate_host_or_origin_is_refused() {
+    let live = start(Some(CLIENT)).await;
+    let p = live.port;
+    let ours = format!("http://localhost:{p}");
+    let twice_host = format!("GET / HTTP/1.1\r\nHost: localhost:{p}\r\nHost: evil.example");
+    assert_eq!(send(live.addr, &twice_host, b"").await.status, 400);
+    let twice_origin = format!(
+        "POST /auth/redeem HTTP/1.1\r\nHost: localhost:{p}\r\nOrigin: {ours}\r\nOrigin: http://evil.example\r\n\
+         Content-Type: application/json"
+    );
+    let raw = send(live.addr, &twice_origin, br#"{"kind":"pair","secret":"x"}"#).await;
+    assert_eq!(raw.status, 400);
+    assert!(raw.body.is_empty());
+    assert_eq!(raw.header("x-frame-options"), Some("DENY"), "with the security headers, as every response");
+    assert_eq!(send(live.addr, &get(&live, "/"), b"").await.status, 200, "one of each is served");
 }
 
 #[tokio::test]
