@@ -12,7 +12,7 @@ import { Menu, MenuItem } from '../ui/menu.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
 import { CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
 import { PlusMenu, ProjectButton, projectColour, Rail, TabList } from './Side.tsx'
-import { selection, tabStatus } from './tabs.ts'
+import { guestSelection, selection, tabStatus } from './tabs.ts'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -20,7 +20,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   const app = useApp()
   const { session, model, guest, look } = app
   const view = useSyncExternalStore(session.subscribe, session.getView)
-  const { project, tab } = selection(model, route)
+  // A guest sees the one project shared with it, whether or not the host has it open.
+  const { project, tab } = guest ? guestSelection(model, route.terminal) : selection(model, route)
   const tabs = project ? (model.tabs[project.id] ?? []) : []
   const [left, setLeft] = useState(true)
   const [drawer, setDrawer] = useState(false)

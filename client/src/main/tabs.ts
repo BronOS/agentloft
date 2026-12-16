@@ -44,3 +44,10 @@ export function shortPath(folder: string | null): string {
   if (!folder) return ''
   return folder.replace(/^\/(Users|home)\/[^/]+/, '~')
 }
+
+export function guestSelection(m: Model, terminal: number | undefined): { project: ProjectInfo | null; tab: TabInfo | null } {
+  const project = m.projects[0] ?? null
+  if (!project) return { project: null, tab: null }
+  const tabs = m.tabs[project.id] ?? []
+  return { project, tab: tabs.find((t) => t.terminal === terminal) ?? tabs[0] ?? null }
+}

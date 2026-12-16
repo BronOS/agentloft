@@ -1,3 +1,138 @@
+// Settings: a menu of pages on the left, search across every setting on top, Back to the project (Esc).
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { navigate } from '../router.ts'
+import { Icon } from '../ui/kit.tsx'
+import type { IconName } from '../ui/icons.ts'
+import { Toasts } from '../ui/toast.tsx'
+import { Access } from './Access.tsx'
+import { NewTabMenu } from './NewTabMenu.tsx'
+import { Appearance, Keyboard, Projects } from './pages.tsx'
+
+export const PAGES: { id: string; label: string; icon: IconName; render: () => ReactNode; finds: string[] }[] = [
+  {
+    id: 'appearance',
+    label: 'Appearance',
+    icon: 'palette',
+    render: () => <Appearance />,
+    finds: ['Theme', 'Light or dark', 'Font', 'Size', 'Cursor blinks'],
+  },
+  { id: 'keyboard', label: 'Keyboard', icon: 'keyboard', render: () => <Keyboard />, finds: ['Keyboard shortcuts'] },
+  {
+    id: 'new-tab',
+    label: 'New tab menu',
+    icon: 'plus',
+    render: () => <NewTabMenu />,
+    finds: ['New tab menu entries', 'New tab starts', 'Switch to a tab I open'],
+  },
+  {
+    id: 'access',
+    label: 'Devices and guests',
+    icon: 'users',
+    render: () => <Access />,
+    finds: ['Your devices', 'Guests', 'Invite a guest', 'Open agentloft in a browser on this Mac'],
+  },
+  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project'] },
+]
+
 export function Settings({ section }: { section: string | undefined }) {
-  return <main className="al-page">Settings: {section ?? 'appearance'}</main>
+  const page = PAGES.find((p) => p.id === section) ?? PAGES[0]!
+  const [query, setQuery] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  const hits = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    return PAGES.flatMap((p) => [p.label, ...p.finds].filter((f) => f.toLowerCase().includes(q)).map((f) => ({ page: p, what: f })))
+  }, [query])
+
+  useEffect(() => {
+    document.title = `${page.label} — Settings — agentloft`
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        search.current?.focus()
+      } else if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement && e.target.value)) {
+        navigate({ page: 'main' })
+      }
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [page])
+
+  return (
+    <div className="settings">
+      <aside className="nav" aria-label="Settings">
+        <div className="nav-top">
+          <b>Settings</b>
+        </div>
+        <button type="button" className="back al-ghost" onClick={() => navigate({ page: 'main' })}>
+          <Icon name="back" />
+          Back to projects
+          <kbd>Esc</kbd>
+        </button>
+        <div className="search">
+          <Icon name="search" />
+          <input
+            ref={search}
+            type="search"
+            placeholder="Search all settings"
+            aria-label="Search all settings"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <ul className="nav-list">
+          {PAGES.map((p) => (
+            <li key={p.id}>
+              <a
+                href={`/settings/${p.id}`}
+                aria-current={p.id === page.id ? 'page' : undefined}
+                onClick={(e) => {
+                  e.preventDefault()
+                  setQuery('')
+                  navigate({ page: 'settings', section: p.id })
+                }}
+              >
+                <Icon name={p.icon} />
+                {p.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <main className="main">
+        <div className="content">
+          {query.trim() ? (
+            <>
+              <div className="phead">
+                <h1>Results for “{query.trim()}”</h1>
+              </div>
+              {hits.length === 0 ? <p className="al-subtle">No setting matches.</p> : null}
+              <ul className="al-set-card results">
+                {hits.map((h) => (
+                  <li key={`${h.page.id}/${h.what}`}>
+                    <a
+                      href={`/settings/${h.page.id}`}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        setQuery('')
+                        navigate({ page: 'settings', section: h.page.id })
+                      }}
+                    >
+                      {h.what}
+                      <span className="al-subtle">{h.page.label}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            page.render()
+          )}
+        </div>
+      </main>
+      <Toasts />
+    </div>
+  )
 }
