@@ -33,8 +33,10 @@ body { margin: 0; overflow: hidden; }
 .rbtn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--al-fg-muted); }
 .rbtn:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
 
-.side { grid-column: 2; grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; padding: 6px 0 var(--gap); }
-.proj-btn { display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 8px; padding: 0 8px; border: 0; background: none; border-radius: var(--al-radius-m); font-weight: 650; font-size: var(--al-text-l); justify-content: flex-start; min-width: 0; }
+.side { grid-column: 2; grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; padding: 0 0 var(--gap); }
+/* The panel's head is the window's top bar on the left: the same height as .bar, its line centred on the same middle. */
+.side-head { flex: none; height: var(--al-bar-h); display: flex; align-items: center; min-width: 0; }
+.proj-btn { flex: 1; display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 8px; padding: 0 8px; border: 0; background: none; border-radius: var(--al-radius-m); font-weight: 650; font-size: var(--al-text-l); justify-content: flex-start; min-width: 0; }
 .proj-btn:hover, .proj-btn[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
 .proj-btn:disabled { opacity: 1; cursor: default; background: none; }
 .proj-btn .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -112,7 +114,6 @@ body { margin: 0; overflow: hidden; }
 /* The guest view: no rail, no + menu, no settings */
 .window[data-guest] { grid-template-columns: 0 240px minmax(0, 1fr); }
 .window[data-guest] .rail { display: none; }
-.window[data-guest] .side { padding-top: var(--al-bar-h); }
 
 /* Narrow: a phone or a small browser window. One column; the tabs are a drawer. */
 .drawerbtn { display: none; }

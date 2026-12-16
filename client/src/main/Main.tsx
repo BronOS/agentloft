@@ -142,7 +142,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       <aside className="side" aria-label="Tabs">
         {project ? (
           <>
-            <ProjectButton project={project} onOpenFolder={() => setOpening(true)} onShare={() => setSharing(true)} />
+            <div className="side-head">
+              <ProjectButton project={project} onOpenFolder={() => setOpening(true)} onShare={() => setSharing(true)} />
+            </div>
             {guest ? null : <PlusMenu project={project} onOpen={openTab} onCommand={() => setCommand(true)} />}
             <div className="cap">
               <span>Tabs</span>
@@ -162,7 +164,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
           {project ? (
             <>
               <span className="pd" style={projectColour(project)} />
-              {project.name}
+              <span className="crumb-p">{project.name}</span>
               {tab ? (
                 <>
                   <Icon name="chevr" />

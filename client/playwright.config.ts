@@ -14,7 +14,7 @@ export default defineConfig({
   use: { trace: 'retain-on-failure' },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    // WebKit runs the CSP check only: the rest is the same code.
-    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: 'csp.spec.ts' },
+    // WebKit runs the CSP check and the layout check; the rest is the same code.
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: ['csp.spec.ts', 'layout.spec.ts'] },
   ],
 })
