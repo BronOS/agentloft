@@ -262,8 +262,13 @@ pub trait Records: Send + Sync {
     /// After the spawn and the registration: emits `tabs.changed`, then `terminal.changed`.
     fn opened(&self, id: TerminalId);
     fn update_terminal(&self, id: TerminalId, change: TerminalChange) -> Result<TerminalRecord, DomainError>;
-    /// Always emits `tabs.changed`.
+    /// [`Records::delete_terminal`], then [`Records::forget_terminal`].
     fn remove_terminal(&self, id: TerminalId) -> Result<(), DomainError>;
+    /// The first half of a removal: commits it, and emits nothing. Memory keeps the tab, so it still resolves (its
+    /// viewers can be told its program's exit) until [`Records::forget_terminal`].
+    fn delete_terminal(&self, id: TerminalId) -> Result<(), DomainError>;
+    /// The second half: drops the tab from memory and emits `tabs.changed`. An unknown id is ignored.
+    fn forget_terminal(&self, id: TerminalId);
     /// After an exit, a "Run again" or any state change: emits `terminal.changed`.
     fn changed(&self, id: TerminalId);
     /// The program's own title: memory and `terminal.changed`, never committed. An unknown id is ignored.

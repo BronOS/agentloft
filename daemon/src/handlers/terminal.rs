@@ -967,6 +967,14 @@ mod tests {
             self.log("remove_terminal".into());
             self.inner.remove_terminal(id)
         }
+        fn delete_terminal(&self, id: TerminalId) -> Result<(), crate::ports::DomainError> {
+            self.log("delete_terminal".into());
+            self.inner.delete_terminal(id)
+        }
+        fn forget_terminal(&self, id: TerminalId) {
+            self.log("forget_terminal".into());
+            self.inner.forget_terminal(id)
+        }
         fn changed(&self, id: TerminalId) {
             self.log("changed".into());
             self.inner.changed(id)
@@ -1142,6 +1150,110 @@ mod tests {
         failed(restart(&c, &r, &f, id).unwrap_err(), "terminal closed");
         nothing_left(&f, id).await;
         assert_eq!((f.log.spawns().len(), f.log.kills()), (1, 1), "the program started was killed");
+    }
+
+    // ---- a failed delete changes nothing ---------------------------------------------------------------------------
+
+    /// A state over a real store (SQLite in memory) whose commits a test can make fail, with one project on a
+    /// temporary folder.
+    fn over_sqlite(
+        script: FakeScript,
+    ) -> (Fake, Arc<crate::domain::SqlDomains>, agentloft_protocol::ProjectId, tempfile::TempDir) {
+        let d = Arc::new(crate::domain::SqlDomains::memory(Arc::new(crate::ports::SystemClock)).unwrap());
+        let ports = d.clone();
+        let f = fake_with(&[], script, move |p, _| {
+            p.model = ports.clone();
+            p.records = ports.clone();
+            p.project_store = ports.clone();
+            p.settings_store = ports;
+        });
+        let root = tempfile::tempdir().unwrap();
+        let project = crate::ports::Projects::add(d.as_ref(), root.path().to_path_buf()).unwrap().id;
+        (f, d, project, root)
+    }
+
+    fn open_in(c: &Conn, r: &crate::router::Router<State>, f: &Fake, project: &str, launch: Value) -> TerminalId {
+        let open = json!({"project": project, "launch": launch, "cols": 80, "rows": 24});
+        let id = c.call(r, &f.state, "terminal.open", open).unwrap()["terminal"].as_u64().unwrap();
+        TerminalId(u32::try_from(id).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_close_whose_delete_fails_leaves_the_tab_running() {
+        let (f, d, p, _root) = over_sqlite(echo());
+        let r = crate::router();
+        let c = Conn::new(&f.state, Identity::LocalShell, 1);
+        let id = open_in(&c, &r, &f, &p.0, json!({"kind": "shell"}));
+        d.store().fail_commits(true);
+        let e = c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Failed, "the person sees the error: {}", e.message);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!((f.log.kills(), f.state.live_status().status(id)), (0, (1, TabState::Running)), "still running");
+        assert!(f.state.terminal(id).is_some_and(|l| !l.is_closing()));
+        assert!(f.state.model.terminal_records().iter().any(|t| t.id == id), "the tab is still there");
+        d.store().fail_commits(false);
+        c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap();
+        nothing_left(&f, id).await;
+        assert_eq!(f.log.kills(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_stopped_tab_whose_delete_fails_stays_stopped() {
+        let (f, d, p, _root) = over_sqlite(echo());
+        let id = f.state.records.create_terminal(&p, cat(), None, &owner()).unwrap().id;
+        f.state.restore().await;
+        let r = crate::router();
+        let c = Conn::new(&f.state, Identity::LocalShell, 1);
+        d.store().fail_commits(true);
+        let e = c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Failed, "{}", e.message);
+        assert_eq!(f.state.live_status().status(id), (1, TabState::Stopped));
+        assert!(f.state.model.terminal_records().iter().any(|t| t.id == id));
+        d.store().fail_commits(false);
+        c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap();
+        nothing_left(&f, id).await;
+    }
+
+    #[tokio::test]
+    async fn a_project_removal_whose_delete_fails_leaves_its_tabs() {
+        let (f, d, p, _root) = over_sqlite(echo());
+        let stopped = f.state.records.create_terminal(&p, cat(), None, &owner()).unwrap().id;
+        f.state.restore().await;
+        let r = crate::router();
+        let c = Conn::new(&f.state, Identity::LocalShell, 1);
+        let running = open_in(&c, &r, &f, &p.0, json!({"kind": "shell"}));
+        d.store().fail_commits(true);
+        let e = c.call(&r, &f.state, "project.remove", json!({"project": p.0})).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Failed, "{}", e.message);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(f.log.kills(), 0, "nothing was killed");
+        assert_eq!(f.state.live_status().status(running), (1, TabState::Running));
+        assert!(f.state.terminal(running).is_some_and(|l| !l.is_closing()));
+        assert_eq!(f.state.live_status().status(stopped), (1, TabState::Stopped));
+        assert!(f.state.model.project(&p).is_some(), "the project is back");
+        d.store().fail_commits(false);
+        c.call(&r, &f.state, "project.remove", json!({"project": p.0})).unwrap();
+        nothing_left(&f, running).await;
+        assert_eq!(f.log.kills(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_exit_whose_delete_fails_keeps_the_exited_tab() {
+        let script = FakeScript { output: vec![b"bye".to_vec()], wait_for_input: true, exit: Some(Some(0)), ..echo() };
+        let (f, d, p, _root) = over_sqlite(script);
+        let r = crate::router();
+        let mut c = Conn::new(&f.state, Identity::LocalShell, 1);
+        let id = open_in(&c, &r, &f, &p.0, json!({"kind": "command", "argv": ["make"]}));
+        c.call(&r, &f.state, "terminal.attach", json!({"terminal": id.0, "cols": 80, "rows": 24})).unwrap();
+        d.store().fail_commits(true); // the close-on-exit's delete fails
+        c.call(&r, &f.state, "terminal.input", json!({"terminal": id.0, "data": "exit\r"})).unwrap();
+        c.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(f.state.live_status().status(id), (1, TabState::Exited { code: Some(0) }), "the exited view stays");
+        assert!(f.state.model.terminal_records().iter().any(|t| t.id == id));
+        d.store().fail_commits(false);
+        c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap();
+        nothing_left(&f, id).await;
     }
 
     #[tokio::test]

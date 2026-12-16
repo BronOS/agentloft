@@ -393,15 +393,24 @@ impl Records for MemModel {
     }
 
     fn remove_terminal(&self, id: TerminalId) -> Result<(), DomainError> {
+        self.delete_terminal(id)?;
+        self.forget_terminal(id);
+        Ok(())
+    }
+
+    fn delete_terminal(&self, id: TerminalId) -> Result<(), DomainError> {
+        self.read().terminal(id).map(drop).ok_or(DomainError::NotFound)
+    }
+
+    fn forget_terminal(&self, id: TerminalId) {
         let _emit = self.emitting();
         let project = {
             let mut m = self.write();
-            let at = m.terminals.iter().position(|t| t.id == id).ok_or(DomainError::NotFound)?;
+            let Some(at) = m.terminals.iter().position(|t| t.id == id) else { return };
             m.program_titles.remove(&id);
             m.terminals.remove(at).project
         };
         self.send_tabs(&project);
-        Ok(())
     }
 
     fn changed(&self, id: TerminalId) {
@@ -865,6 +874,22 @@ macro_rules! contract {
                 assert_eq!(again.id, p.id, "a folder already added is its project");
                 let q = m.add(folder(&root, "b")).unwrap();
                 assert_ne!(q.id, p.id);
+            }
+
+            #[test]
+            fn a_deleted_tab_resolves_until_it_is_forgotten() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let t = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+                let tab = Some(Resolved::Terminal { id: t, project: p.id.clone() });
+                m.delete_terminal(t).unwrap();
+                assert_eq!(m.resolve(&Target::Terminal(t)), tab, "its viewers can still be told its exit");
+                m.forget_terminal(t);
+                assert_eq!(m.resolve(&Target::Terminal(t)), None);
+                assert!(m.terminal_records().is_empty());
+                m.forget_terminal(t); // an unknown id is ignored
+                assert_eq!(m.delete_terminal(t), Err(DomainError::NotFound));
             }
 
             #[test]

@@ -418,9 +418,21 @@ impl State {
             if !current {
                 return;
             }
-            if !(close && close_tab(live, &terminals, &records, tokens.as_ref())) {
-                records.changed(id);
+            if close {
+                // Committed before the tab goes: a failed delete keeps the exited view, as "never" would.
+                match records.delete_terminal(id) {
+                    Ok(()) => {
+                        if close_tab(live, &terminals, &records, tokens.as_ref()) {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("terminal {}: its program exited; closing the tab: {e:?}", id.0);
+                        ended.lock().expect("ended lock").tabs.remove(&id);
+                    }
+                }
             }
+            records.changed(id);
         });
         Ok(())
     }
@@ -499,7 +511,8 @@ impl State {
     }
 
     /// `terminal.close`: claims the tab (from then on no run of it registers, so a Run again or a restore that is
-    /// starting one ends it instead), then closes its run (see [`close_tab`]), or removes a tab with no process.
+    /// starting one ends it instead), commits its removal, then closes its run (see [`close_tab`]) or drops a tab with
+    /// no process.
     pub fn close(&self, id: TerminalId) -> Result<(), String> {
         let (run, dormant) = {
             let terminals = self.terminals.lock().expect("terminals lock");
@@ -513,16 +526,24 @@ impl State {
             }
             (run, dormant)
         };
-        if let Some(run) = run {
-            self.close_tab(run);
-            return Ok(());
-        }
-        debug_assert!(dormant);
-        if let Err(e) = self.records.remove_terminal(id) {
+        // Committed before anything is torn down: a failed delete leaves the tab as it was, and answers why.
+        let committed = match run {
+            Some(_) => self.records.delete_terminal(id),
+            None => self.records.remove_terminal(id),
+        };
+        if let Err(e) = committed {
             self.ended.lock().expect("ended lock").tabs.remove(&id);
             return Err(format!("{e:?}"));
         }
-        self.dormant.lock().expect("dormant lock").remove(&id);
+        match run {
+            Some(run) => {
+                close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref());
+            }
+            None => {
+                debug_assert!(dormant);
+                self.dormant.lock().expect("dormant lock").remove(&id);
+            }
+        }
         Ok(())
     }
 
@@ -537,11 +558,6 @@ impl State {
 
     fn all(&self) -> Vec<Arc<Live>> {
         self.terminals.lock().expect("terminals lock").values().cloned().collect()
-    }
-
-    /// Closes a running tab: see [`close_tab`].
-    pub fn close_tab(&self, live: Arc<Live>) -> bool {
-        close_tab(live, &self.terminals, &self.records, self.agent_tokens.as_ref())
     }
 
     /// Closes every terminal (daemon exit): kills each process group, waits at most `wait` for them all, tells the
@@ -590,9 +606,9 @@ pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i3
     }
 }
 
-/// Closes a running tab, for `terminal.close` and for a run that ends whose tab [`closes_on_exit`]:
-/// kills its process group and forgets its agent token; once the program is gone (at most
-/// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) the viewers get `terminal.exit`, then the tab is removed.
+/// Closes a running tab whose removal is committed, for `terminal.close` and for a run that ends whose tab
+/// [`closes_on_exit`]: kills its process group and forgets its agent token; once the program is gone (at most
+/// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) the viewers get `terminal.exit`, then the tab leaves memory.
 /// `false` if a close had begun already.
 fn close_tab(live: Arc<Live>, terminals: &Terminals, records: &Arc<dyn Records>, tokens: &dyn AgentTokens) -> bool {
     if !live.close() {
@@ -604,7 +620,7 @@ fn close_tab(live: Arc<Live>, terminals: &Terminals, records: &Arc<dyn Records>,
     tokio::spawn(async move {
         live.finish_close(&terminals, deadline).await;
         // After the exit went out: until now the terminal resolved, so its viewers got the event.
-        let _ = records.remove_terminal(live.id);
+        records.forget_terminal(live.id);
     });
     true
 }
