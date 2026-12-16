@@ -92,6 +92,8 @@ test('a daemon restart: same projects, tabs, ids, order and settings; shells fre
   // The open page carries on, still signed in: the same tab, a fresh shell (the old screen is gone).
   await expect(page.getByRole('main', { name: 't1' })).toBeVisible({ timeout: 20_000 })
   await expect(page.getByText('Sign in to agentloft')).toHaveCount(0)
+  // Keys typed while the page is still reconnecting are dropped (R1): type once it is back.
+  await expect(page.getByText('Reconnecting to agentloft…')).toBeHidden({ timeout: 20_000 })
   await typeLine(page, 'echo after-restart-$((6*7))')
   await expect(screen(page)).toContainText('after-restart-42')
   await expect(screen(page)).not.toContainText('before-restart-42')
