@@ -25,7 +25,7 @@ pub use system::*;
 pub use terminal::*;
 
 /// A project's id, minted by the daemon.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct ProjectId(pub String);
 
 /// A terminal's id, minted by the daemon from a counter in its store: stable across daemon restarts and never reused

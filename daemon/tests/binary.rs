@@ -72,7 +72,11 @@ fn start(dir: &Path, extra: &[&str], stderr: Stdio) -> (Child, String) {
 async fn hello(addr: &str) -> Ws {
     let connect = tokio_tungstenite::connect_async(format!("ws://{addr}"));
     let (mut ws, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects").unwrap();
-    ws.send(Message::text(json!({"type": "hello", "token": "owner", "protocol": 1}).to_string())).await.unwrap();
+    ws.send(Message::text(
+        json!({"type": "hello", "token": "owner", "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
+    ))
+    .await
+    .unwrap();
     welcome(&mut ws).await;
     ws
 }
@@ -129,7 +133,7 @@ async fn open_sleepers(addr: &str, dir: &Path) -> Vec<u32> {
         &mut ws,
         1,
         "terminal.open",
-        json!({"project": "p1", "argv": ["sh", "-c", script], "cols": 80, "rows": 24}),
+        json!({"project": "p1", "launch": {"kind": "command", "argv": ["sh", "-c", script]}, "cols": 80, "rows": 24}),
     )
     .await;
     assert!(answer["result"]["terminal"].is_number(), "{answer}");
@@ -204,8 +208,13 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
     // grow to megabytes, and a 2 MB flood never filled the outbox there), yet bounded: about 170 MB, cut short when the
     // terminal closes.
     let argv = json!(["sh", "-c", "read go; seq 1 20000000; sleep 300"]);
-    let open =
-        request(&mut owner, 1, "terminal.open", json!({"project": "p1", "argv": argv, "cols": 80, "rows": 24})).await;
+    let open = request(
+        &mut owner,
+        1,
+        "terminal.open",
+        json!({"project": "p1", "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24}),
+    )
+    .await;
     let terminal = open["result"]["terminal"].as_u64().expect("opened");
     // A viewer whose socket takes little and that never reads after attaching.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
@@ -215,7 +224,11 @@ async fn a_viewer_that_stops_reading_is_resynced_under_the_cap_from_the_command_
         tokio_tungstenite::client_async(format!("ws://{addr}"), stream).await.unwrap()
     };
     let (mut slow, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects");
-    slow.send(Message::text(json!({"type": "hello", "token": "owner", "protocol": 1}).to_string())).await.unwrap();
+    slow.send(Message::text(
+        json!({"type": "hello", "token": "owner", "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
+    ))
+    .await
+    .unwrap();
     welcome(&mut slow).await;
     let attached =
         request(&mut slow, 1, "terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
@@ -255,8 +268,13 @@ async fn an_exiting_daemon_tells_its_clients_why() {
     let dir = TempDir::new("exit-close");
     let (mut daemon, addr) = start(&dir.0, &[], Stdio::inherit());
     let mut ws = hello(&addr).await;
-    let open =
-        request(&mut ws, 1, "terminal.open", json!({"project": "p1", "argv": ["cat"], "cols": 80, "rows": 24})).await;
+    let open = request(
+        &mut ws,
+        1,
+        "terminal.open",
+        json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24}),
+    )
+    .await;
     let terminal = open["result"]["terminal"].as_u64().expect("opened");
     let attached = request(&mut ws, 2, "terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
     assert!(attached["result"].is_object(), "{attached}");

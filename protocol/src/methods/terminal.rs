@@ -237,7 +237,9 @@ pub enum TabKind {
 pub enum TabState {
     Running,
     /// The program ended; `code` is `null` when it was killed by a signal or its status is unknown.
-    Exited { code: Option<i32> },
+    Exited {
+        code: Option<i32>,
+    },
     /// Not started since the daemon started: a command waits for "Run again".
     Stopped,
     /// The project's folder is gone, so nothing can start here.
@@ -261,7 +263,7 @@ pub struct TabInfo {
 
 // ---- events ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TerminalSizeData {
     pub terminal: TerminalId,
     pub cols: u16,
@@ -282,7 +284,7 @@ impl Event for TerminalSize {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TerminalExitData {
     pub terminal: TerminalId,
     /// The exit code, or `null` when the process was killed by a signal or its status is unknown.
@@ -300,7 +302,6 @@ impl Event for TerminalExit {
         Target::Terminal(data.terminal)
     }
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TabsChangedData {

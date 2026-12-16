@@ -36,7 +36,11 @@ pub struct PathTooLong(pub PathBuf);
 
 impl std::fmt::Display for PathTooLong {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the socket path {} is longer than {SOCKET_PATH_MAX} bytes; use a shorter data folder", self.0.display())
+        write!(
+            f,
+            "the socket path {} is longer than {SOCKET_PATH_MAX} bytes; use a shorter data folder",
+            self.0.display()
+        )
     }
 }
 

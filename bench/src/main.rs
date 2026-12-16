@@ -203,8 +203,12 @@ fn verdict(pass: bool) -> &'static str {
 }
 
 async fn open(client: &mut Client, argv: &[&str]) -> Result<u32, String> {
-    let opened =
-        client.call("terminal.open", json!({"project": PROJECT, "argv": argv, "cols": 80, "rows": 24})).await?;
+    let opened = client
+        .call(
+            "terminal.open",
+            json!({"project": PROJECT, "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24}),
+        )
+        .await?;
     opened.get("terminal").and_then(Value::as_u64).map(|t| t as u32).ok_or(format!("terminal.open answered {opened}"))
 }
 

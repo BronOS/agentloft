@@ -147,6 +147,11 @@ impl Live {
         self.lock().owner
     }
 
+    /// The program's exit status once its exit was announced (`Some(None)`: killed by a signal or unknown).
+    pub fn exited(&self) -> Option<Option<i32>> {
+        self.lock().exited
+    }
+
     pub fn typed(&self) -> bool {
         self.lock().typed
     }
@@ -476,7 +481,7 @@ pub(crate) mod testing {
     use tokio::sync::mpsc;
     use tokio_tungstenite::tungstenite::Message;
 
-    use crate::access::Principal;
+    use crate::access::Identity;
     use crate::outbox::{Limits, Outbox};
     use crate::router::{Caller, ConnectionId, Router};
     use crate::state::State;
@@ -524,7 +529,7 @@ pub(crate) mod testing {
     }
 
     impl Conn {
-        pub fn new(state: &Arc<State>, who: Principal, id: u32) -> Conn {
+        pub fn new(state: &Arc<State>, who: Identity, id: u32) -> Conn {
             let outbox = Outbox::new(who.clone(), state.clone(), Limits::default());
             let (tx, rx) = mpsc::unbounded_channel();
             let writer = outbox.clone();
@@ -605,7 +610,7 @@ mod socket_tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use agentloft_protocol::{ProjectId, TerminalId};
+    use agentloft_protocol::TerminalId;
     use futures_util::{SinkExt, StreamExt};
     use serde_json::{Value, json};
     use tokio::net::{TcpSocket, TcpStream};
@@ -613,11 +618,10 @@ mod socket_tests {
     use tokio_tungstenite::tungstenite::Message;
 
     use super::testing::{Got, got};
-    use crate::access::Principal;
     use crate::outbox::Limits;
     use crate::router::ConnectionId;
-    use crate::server::{Daemon, serve};
-    use crate::state::{State, fake_state};
+    use crate::server::{Daemon, Open, serve};
+    use crate::state::{State, fake_state, guest, owner};
     use crate::terminal::fake::FakeScript;
 
     type Ws = WebSocketStream<TcpStream>;
@@ -625,11 +629,11 @@ mod socket_tests {
     async fn start(script: FakeScript, limits: Limits) -> (SocketAddr, Arc<State>) {
         let (state, _) = fake_state(&["p1", "p2"], script);
         let tokens = HashMap::from([
-            ("owner".to_string(), Principal::Owner),
-            ("reader".to_string(), Principal::Guest { project: ProjectId("p1".into()), write: false }),
-            ("stranger".to_string(), Principal::Guest { project: ProjectId("p2".into()), write: true }),
+            ("owner".to_string(), owner()),
+            ("reader".to_string(), guest(1)),
+            ("stranger".to_string(), guest(2)),
         ]);
-        let daemon = Arc::new(Daemon::new(crate::router(), state.clone(), tokens, limits));
+        let daemon = Arc::new(Daemon::new(crate::router(), state.clone(), tokens, limits, Arc::new(Open::default())));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(serve(listener, daemon));
@@ -642,7 +646,11 @@ mod socket_tests {
         socket.set_recv_buffer_size(16 * 1024).unwrap();
         let stream = socket.connect(addr).await.unwrap();
         let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://{addr}"), stream).await.unwrap();
-        ws.send(Message::text(json!({"type": "hello", "token": token, "protocol": 1}).to_string())).await.unwrap();
+        ws.send(Message::text(
+            json!({"type": "hello", "token": token, "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
+        ))
+        .await
+        .unwrap();
         let Got::Text(welcome) = recv(&mut ws).await else { panic!("no welcome") };
         assert_eq!(welcome["type"], "welcome");
         (ws, welcome["connection"].as_u64().unwrap() as u32)
@@ -671,8 +679,13 @@ mod socket_tests {
     }
 
     async fn open(ws: &mut Ws) -> u32 {
-        let (answer, _) =
-            call(ws, 1, "terminal.open", json!({"project": "p1", "argv": ["cat"], "cols": 80, "rows": 24})).await;
+        let (answer, _) = call(
+            ws,
+            1,
+            "terminal.open",
+            json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24}),
+        )
+        .await;
         answer["result"]["terminal"].as_u64().unwrap() as u32
     }
 
@@ -732,7 +745,8 @@ mod socket_tests {
         let stream = TcpStream::connect(addr).await.unwrap();
         let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://{addr}"), stream).await.unwrap();
         // A valid hello, padded past the limit: read whole, it would be welcomed.
-        let hello = json!({"type": "hello", "token": "owner", "protocol": 1}).to_string();
+        let hello =
+            json!({"type": "hello", "token": "owner", "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string();
         let padded = format!("{hello}{}", " ".repeat(crate::server::MAX_CLIENT_MESSAGE));
         let _ = ws.send(Message::text(padded)).await;
         // The connection ends with no welcome, whatever comes before the end.

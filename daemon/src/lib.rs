@@ -1,18 +1,29 @@
-//! agentloftd: the daemon (foundations §1). Step 1 skeleton grown for terminals: a loopback WebSocket listener that
-//! authenticates a connection from a token, dispatches the protocol's methods through the one grant check, and
-//! answers through the connection's capped outbox.
+//! agentloftd: the daemon (foundations §1): a loopback WebSocket listener that authenticates a connection from a
+//! token, dispatches the protocol's methods through the one grant check, and answers through the connection's capped
+//! outbox. Every module of the daemon core is declared here, and [`router`] registers every handler file.
 //!
 //! The daemon is a library with a thin `main.rs`, so tests and tools can build it in process.
 
 pub mod access;
+pub mod audit;
+pub mod auth;
+pub mod domain;
 pub mod handlers {
+    pub mod access;
+    pub mod client;
+    pub mod settings;
+    pub mod state;
     pub mod terminal;
 }
+pub mod http;
 pub mod outbox;
+pub mod ports;
 pub mod projects;
+pub mod restore;
 pub mod router;
 pub mod server;
 pub mod state;
+pub mod store;
 pub mod terminal;
 pub mod viewers;
 
@@ -21,23 +32,26 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agentloft_protocol::ProjectId;
+use agentloft_protocol::{DeviceId, ProjectId, TerminalId};
 use serde::Deserialize;
 use tokio::io::AsyncReadExt;
 
-use crate::access::Principal;
+use crate::access::{Identity, Scope};
 use crate::outbox::Limits;
+use crate::ports::fake::MemModel;
 use crate::router::Router;
-use crate::state::{Project, Spawner, State};
+use crate::state::{Ports, Spawner, State};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 /// How long an exiting daemon waits for its connections to take their close frames.
 const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The command line: `agentloft-daemon --principals <file> [--listen 127.0.0.1:0] [--exit-with-stdin]`.
-/// - `--principals`: skeleton-only JSON, `{ "tokens": { "<token>": {"kind": "owner"} |
-///   {"kind": "guest", "project": "<id>", "write": false} }, "projects": { "<id>": {"name": "<name>",
-///   "dir": "<absolute folder>"} } }`; `dir` may be left out (no terminal can be opened in that project).
+/// - `--principals`: JSON until sign-in arrives, `{ "tokens": { "<token>": {"kind": "owner"} |
+///   {"kind": "guest", "project": "<id>", "scope": [<terminal id>, …]} }, "projects": { "<id>": {"name": "<name>",
+///   "dir": "<absolute folder>"} } }`. The owner token is the trusted `local` device. A guest without `scope` sees
+///   every tab of its project; guests only watch, so `"write": true` is refused. `dir` may be left out (no terminal
+///   can be opened in that project).
 /// - `--exit-with-stdin`: exit when stdin closes, so a test runner that dies never leaves a daemon behind.
 /// - `--outbox-cap-bytes <n>` (for tests, not shown in help): each connection's outbox cap.
 ///
@@ -83,10 +97,16 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, Stri
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum PrincipalSpec {
     Owner,
-    Guest { project: String, write: bool },
+    Guest {
+        project: String,
+        #[serde(default)]
+        write: bool,
+        #[serde(default)]
+        scope: Option<Vec<u32>>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -103,43 +123,62 @@ struct PrincipalsFile {
     projects: HashMap<String, ProjectSpec>,
 }
 
-/// The principals file, read: tokens and the projects they may name.
-#[derive(Debug)]
+/// The principals file, read into a model: the projects, the guests, and each token's identity.
 pub struct Principals {
-    pub tokens: HashMap<String, Principal>,
-    pub projects: HashMap<ProjectId, Project>,
+    pub tokens: HashMap<String, Identity>,
+    pub model: Arc<MemModel>,
 }
 
 pub fn load_principals(text: &str) -> Result<Principals, String> {
     let file: PrincipalsFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let mut projects = HashMap::new();
-    for (id, spec) in file.projects {
+    let model = Arc::new(MemModel::new(ports::Clock::now(&ports::SystemClock)));
+    // Sorted, so ids and colours do not depend on the file's key order.
+    let mut projects: Vec<_> = file.projects.into_iter().collect();
+    projects.sort_by(|a, b| a.0.cmp(&b.0));
+    for (id, spec) in projects {
         if let Some(dir) = &spec.dir
             && !dir.is_absolute()
         {
             return Err(format!("project {id}: dir {} is not an absolute path", dir.display()));
         }
-        projects.insert(ProjectId(id), Project { name: spec.name, dir: spec.dir });
+        // No folder: an empty path, which is not a directory, so nothing opens there.
+        model.seed_project(&id, &spec.name, spec.dir.unwrap_or_default());
     }
-    let tokens = file
-        .tokens
-        .into_iter()
-        .map(|(token, spec)| {
-            let who = match spec {
-                PrincipalSpec::Owner => Principal::Owner,
-                PrincipalSpec::Guest { project, write } => Principal::Guest { project: ProjectId(project), write },
-            };
-            (token, who)
-        })
-        .collect();
-    Ok(Principals { tokens, projects })
+    let mut entries: Vec<_> = file.tokens.into_iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut tokens = HashMap::new();
+    for (n, (token, spec)) in entries.into_iter().enumerate() {
+        let who = match spec {
+            PrincipalSpec::Owner => Identity::Owner { device: DeviceId::local() },
+            PrincipalSpec::Guest { write: true, .. } => {
+                return Err(format!("token {n}: guests only watch; \"write\": true is refused"));
+            }
+            PrincipalSpec::Guest { project, scope, write: false } => {
+                let scope = match scope {
+                    None => Scope::All,
+                    Some(ids) => Scope::Only(ids.into_iter().map(TerminalId).collect()),
+                };
+                // The hash is never looked up here: tokens map straight to identities.
+                let mut hash = [0u8; 32];
+                hash[..8].copy_from_slice(&(n as u64).to_be_bytes());
+                let id = model.seed_guest(&ProjectId(project), "Guest", scope, hash);
+                Identity::Guest { id }
+            }
+        };
+        tokens.insert(token, who);
+    }
+    Ok(Principals { tokens, model })
 }
 
 /// The daemon's router with every protocol method's handler; `run` refuses to start if one is missing.
 pub fn router() -> Router<State> {
     let mut r = Router::default();
     projects::register(&mut r);
+    handlers::state::register(&mut r);
     handlers::terminal::register(&mut r);
+    handlers::client::register(&mut r);
+    handlers::settings::register(&mut r);
+    handlers::access::register(&mut r);
     r
 }
 
@@ -196,16 +235,17 @@ pub async fn run(config: Config, spawner: Spawner) -> Result<(), Fatal> {
         return Err(fatal(1, format!("no handler for {}", missing.join(", "))));
     }
 
-    let state = State::new(spawner);
-    *state.projects.lock().expect("projects lock") = principals.projects;
-    let state = Arc::new(state);
+    let open = Arc::new(server::Open::default());
+    let model = principals.model;
+    let state = Arc::new(State::new(spawner, Ports::mem(model.clone(), open.clone())));
+    model.wire(open.clone(), state.live_status());
 
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .map_err(|e| fatal(1, format!("cannot listen on {}: {e}", config.listen)))?;
     println!("listening {}", listener.local_addr().expect("a bound listener has an address"));
 
-    let daemon = Arc::new(server::Daemon::new(router, state.clone(), principals.tokens, config.limits));
+    let daemon = Arc::new(server::Daemon::new(router, state.clone(), principals.tokens, config.limits, open));
     tokio::select! {
         () = server::serve(listener, daemon.clone()) => {}
         why = shutdown_signal(config.exit_with_stdin) => {
@@ -245,18 +285,40 @@ mod tests {
 
     #[test]
     fn projects_have_a_name_and_an_optional_absolute_folder() {
+        use crate::access::Grant;
+        use crate::ports::Model;
         let p = load_principals(
-            r#"{"tokens": {"o": {"kind": "owner"}, "g": {"kind": "guest", "project": "p1", "write": true}},
+            r#"{"tokens": {"o": {"kind": "owner"}, "g": {"kind": "guest", "project": "p1"},
+                           "s": {"kind": "guest", "project": "p1", "scope": [2]}},
                 "projects": {"p1": {"name": "One", "dir": "/tmp/one"}, "p2": {"name": "Two"}}}"#,
         )
         .unwrap();
-        assert_eq!(p.projects[&ProjectId("p1".into())], Project { name: "One".into(), dir: Some("/tmp/one".into()) });
-        assert_eq!(p.projects[&ProjectId("p2".into())], Project { name: "Two".into(), dir: None });
-        assert_eq!(p.tokens["g"], Principal::Guest { project: ProjectId("p1".into()), write: true });
+        let one = p.model.project(&ProjectId("p1".into())).unwrap();
+        assert_eq!((one.name.as_str(), one.folder.to_str().unwrap()), ("One", "/tmp/one"));
+        assert_eq!(p.model.project(&ProjectId("p2".into())).unwrap().folder, PathBuf::new());
+        assert_eq!(p.tokens["o"], Identity::Owner { device: DeviceId::local() });
+        assert_eq!(p.model.grant(&p.tokens["o"]), Some(Grant::Owner { trusted: true }));
+        assert_eq!(
+            p.model.grant(&p.tokens["g"]),
+            Some(Grant::Guest { project: ProjectId("p1".into()), scope: Scope::All })
+        );
+        let only = Scope::Only([TerminalId(2)].into_iter().collect());
+        assert_eq!(p.model.grant(&p.tokens["s"]), Some(Grant::Guest { project: ProjectId("p1".into()), scope: only }));
         let relative = load_principals(r#"{"tokens": {}, "projects": {"p1": {"name": "One", "dir": "one"}}}"#);
-        assert!(relative.unwrap_err().contains("not an absolute path"));
+        assert!(relative.err().unwrap().contains("not an absolute path"));
         // The old bare-name form is refused rather than read as a project without a folder.
         assert!(load_principals(r#"{"tokens": {}, "projects": {"p1": "One"}}"#).is_err());
+    }
+
+    /// Guests only watch: a principals file with a typing guest stops the daemon rather than starting a weaker one.
+    #[test]
+    fn a_write_guest_is_refused() {
+        let file = r#"{"tokens": {"w": {"kind": "guest", "project": "p1", "write": true}},
+                       "projects": {"p1": {"name": "One", "dir": "/tmp"}}}"#;
+        assert!(load_principals(file).err().unwrap().contains("guests only watch"));
+        let read = r#"{"tokens": {"r": {"kind": "guest", "project": "p1", "write": false}},
+                       "projects": {"p1": {"name": "One", "dir": "/tmp"}}}"#;
+        assert!(load_principals(read).is_ok(), "write: false is accepted, so old files that say it still load");
     }
 
     #[test]
