@@ -59,9 +59,14 @@ impl State {
                             .unwrap_or_else(|e| Err(format!("the start failed: {e}")))
                         };
                         let started = spawned.and_then(|live| state.register(live));
-                        if let Err(e) = &started {
-                            eprintln!("restore: terminal {} did not start: {e}", id.0);
-                            state.set_dormant(id, &project, 1, TabState::Stopped);
+                        match &started {
+                            // Its project was removed meanwhile: there is no tab left to show.
+                            Err(e) if e == crate::state::CLOSED => {}
+                            Err(e) => {
+                                eprintln!("restore: terminal {} did not start: {e}", id.0);
+                                state.set_dormant(id, &project, 1, TabState::Stopped);
+                            }
+                            Ok(()) => {}
                         }
                         started.is_ok()
                     }));
