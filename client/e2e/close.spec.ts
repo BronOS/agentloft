@@ -116,3 +116,32 @@ test('a shell that exits closes its tab whatever its status (the default), and t
   await expect(page.getByText(/exited|ended/i).first()).toBeVisible()
   await expect(page.getByRole('list', { name: 'Tabs' }).locator('.vt .lbl', { hasText: 'b3' })).toHaveCount(1)
 })
+
+test('a command that ends at once closes its tab, and the view goes back to the tab the person was on', async ({ page }) => {
+  const owner = await daemon.owner()
+  const project = (await owner.call('state.sync', {})).projects[0]!.id
+  const open = async (title: string) =>
+    (await owner.call('terminal.open', { project, launch: { kind: 'shell' }, title, cols: 100, rows: 30 })).terminal
+  const first = await open('q1')
+  await open('q2')
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${project}/t/${first}`)
+  await expect(page.getByRole('main', { name: 'q1' })).toBeVisible()
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Command…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New tab: command' })
+  await dialog.getByLabel('Command').fill('true')
+  // The tabs the view shows, in order: the new tab is on screen only for a moment.
+  const shown: string[] = []
+  page.on('framenavigated', (f) => shown.push(/\/t\/(\d+)$/.exec(f.url())?.[1] ?? f.url()))
+  await dialog.getByRole('button', { name: 'Start' }).click()
+  // The view moves to the new tab; the tab closes (it succeeded, the default closes it), and the view goes back to
+  // q1, not to the tab above the new one.
+  await expect.poll(() => shown.length, { message: 'the view went to the new tab and on' }).toBeGreaterThanOrEqual(2)
+  await page.waitForTimeout(500)
+  expect(shown.slice(1)).toEqual([String(first)])
+  await expect(page).toHaveURL(new RegExp(`/t/${first}$`))
+  await expect(page.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 'true', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('main', { name: 'q1' })).toBeVisible()
+  await expect(page.getByRole('main').locator('textarea.xterm-helper-textarea')).toBeFocused()
+})
