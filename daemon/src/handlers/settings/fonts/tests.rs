@@ -4,7 +4,16 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::scan;
+use std::sync::Mutex;
+
+use super::{Scan, remember};
+
+/// The families a scan of `dirs` finds, after checking it looked everywhere.
+fn scan(dirs: &[std::path::PathBuf], deadline: Instant) -> Vec<String> {
+    let found = super::scan(dirs, deadline);
+    assert!(found.complete, "the scan finished before its deadline");
+    found.families
+}
 
 /// The printable ASCII characters, glyphs 1 to 95 (glyph 0 is the missing glyph).
 const ASCII: std::ops::RangeInclusive<u32> = 0x20..=0x7e;
@@ -201,7 +210,22 @@ fn a_damaged_file_is_skipped() {
 fn the_scan_stops_at_its_deadline() {
     let dir = tempfile::tempdir().unwrap();
     put(dir.path(), "Mono.ttf", face(&mono("Fixture Mono"), 0));
-    assert!(scan(&[dir.path().into()], Instant::now()).is_empty());
+    assert_eq!(super::scan(&[dir.path().into()], Instant::now()), Scan { families: vec![], complete: false });
+}
+
+/// A scan cut short is answered but not kept: the next call scans again, and only a complete answer is kept.
+#[test]
+fn only_a_complete_scan_is_kept() {
+    let kept = Mutex::new(None);
+    let scans = std::cell::Cell::new(0);
+    let answer = |families: &[&str], complete| {
+        scans.set(scans.get() + 1);
+        Scan { families: families.iter().map(|f| f.to_string()).collect(), complete }
+    };
+    assert_eq!(remember(&kept, || answer(&["Menlo"], false)), ["Menlo"]);
+    assert_eq!(remember(&kept, || answer(&["Menlo", "MesloLGS NF"], true)), ["Menlo", "MesloLGS NF"]);
+    assert_eq!(remember(&kept, || answer(&["never asked"], true)), ["Menlo", "MesloLGS NF"]);
+    assert_eq!(scans.get(), 2);
 }
 
 /// Prints what this machine has: `cargo test -p agentloft-daemon --lib this_machines_fonts -- --ignored --nocapture`.

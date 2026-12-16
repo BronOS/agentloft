@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use ttf_parser::{Face, RawFaceTables, name_id};
@@ -22,16 +22,50 @@ const MAX_TABLE: u32 = 16 << 20;
 /// A face is monospace when it has all of these and they are equally wide (an icon font has none of them).
 const PROBE: [char; 6] = ['i', 'M', 'W', '0', '.', ' '];
 
-/// The families, scanned on the first call and kept.
-pub fn families() -> &'static [String] {
-    static FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
-    FAMILIES.get_or_init(|| {
+/// What one scan found, and whether it looked everywhere before its deadline.
+#[derive(Debug, PartialEq)]
+pub(super) struct Scan {
+    pub families: Vec<String>,
+    pub complete: bool,
+}
+
+/// The families: the kept answer, or a scan now (waiting for one already running).
+pub fn families() -> Vec<String> {
+    static KEPT: Mutex<Option<Vec<String>>> = Mutex::new(None);
+    remember(&KEPT, || {
         let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
         let started = Instant::now();
         let found = scan(&folders(home.as_deref()), started + SCAN_LIMIT);
-        eprintln!("agentloft: {} monospace font families in {} ms", found.len(), started.elapsed().as_millis());
+        eprintln!(
+            "agentloft: {} monospace font families in {} ms",
+            found.families.len(),
+            started.elapsed().as_millis()
+        );
         found
     })
+}
+
+/// Starts the scan on its own thread, once, so the first `system.fonts` finds the answer kept instead of holding up
+/// its connection while the folders are read.
+pub fn warm() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new().name("font scan".into()).spawn(families);
+    });
+}
+
+/// The answer kept in `kept`, else `scan`'s; only a complete scan is kept, so one cut short by a slow disk is
+/// tried again on the next call instead of leaving the list short until the daemon restarts.
+pub(super) fn remember(kept: &Mutex<Option<Vec<String>>>, scan: impl FnOnce() -> Scan) -> Vec<String> {
+    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(families) = &*kept {
+        return families.clone();
+    }
+    let found = scan();
+    if found.complete {
+        *kept = Some(found.families.clone());
+    }
+    found.families
 }
 
 /// The font folders of macOS and Linux, the person's own included.
@@ -47,16 +81,17 @@ fn folders(home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// The monospace families in the font files under `dirs`, sorted and each once. A folder or file that cannot be read
-/// is skipped; past `deadline` the scan stops with what it has.
-pub(super) fn scan(dirs: &[PathBuf], deadline: Instant) -> Vec<String> {
+/// is skipped; past `deadline` the scan stops with what it has, not complete.
+pub(super) fn scan(dirs: &[PathBuf], deadline: Instant) -> Scan {
     let mut found = BTreeSet::new();
     for dir in dirs {
         walk(dir, 0, deadline, &mut found);
     }
-    if Instant::now() >= deadline {
+    let complete = Instant::now() < deadline;
+    if !complete {
         eprintln!("agentloft: the font scan stopped at its time limit; the list may be short");
     }
-    found.into_iter().collect()
+    Scan { families: found.into_iter().collect(), complete }
 }
 
 fn walk(dir: &Path, depth: usize, deadline: Instant, found: &mut BTreeSet<String>) {

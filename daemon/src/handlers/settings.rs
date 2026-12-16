@@ -10,7 +10,11 @@ use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
     r.add::<SettingsSet>(|state: &State, _, change| Ok::<_, HandlerError>(state.settings_store.set(change)?));
-    r.add::<SystemFonts>(|_, _, _| Ok(SystemFontsResult { families: fonts::families().to_vec() }));
+    r.add::<SystemFonts>(|_, _, _| Ok(SystemFontsResult { families: fonts::families() }));
+    // The daemon builds its router at start: the font list is read then, off the connections. Tests read only the
+    // fixture folders they make.
+    #[cfg(not(test))]
+    fonts::warm();
 }
 
 #[cfg(test)]
