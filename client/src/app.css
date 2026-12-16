@@ -196,6 +196,12 @@ body { margin: 0; overflow: hidden; }
 .dev-row + .dev-row { border-top: 1px solid var(--al-border); }
 .dev-row .t { flex: 1; display: grid; gap: 2px; min-width: 0; }
 .dev-row small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+/* A device's name and its Trusted chip share one line, centred; the chip fits inside the name's line height, so a
+   trusted device's row is as tall as the others. */
+.dev-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dev-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-name .al-chip { flex: none; height: 18px; padding: 0 7px; gap: 4px; line-height: 1; }
+.dev-name .al-chip svg { width: 12px; height: 12px; }
 .proj-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
 .proj-row + .proj-row { border-top: 1px solid var(--al-border); }
 .proj-row .t { flex: 1; display: grid; gap: 2px; min-width: 0; }

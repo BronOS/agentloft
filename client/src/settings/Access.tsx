@@ -40,16 +40,18 @@ function DeviceRow({ d, me }: { d: DeviceInfo; me: string | null }) {
         <Icon name="window" />
       </span>
       <div className="t">
-        <b>
-          {d.name}
+        <b className="dev-name">
+          <span className="nm">{d.name}</span>
           {d.trusted ? (
-            <span className="al-chip" style={{ marginLeft: 8 }}>
+            <span className="al-chip">
               <Icon name="shield" />
               Trusted
             </span>
           ) : null}
         </b>
-        <small>{self ? 'this browser' : d.online ? 'connected now' : `seen ${when(d.lastSeen)}`}</small>
+        <small>
+          {d.id === LOCAL_DEVICE ? 'where agentloft runs' : self ? 'this browser' : d.online ? 'connected now' : `seen ${when(d.lastSeen)}`}
+        </small>
       </div>
       {d.id === LOCAL_DEVICE ? (
         // This Mac holds the local token file: the daemon refuses to remove it, so nothing offers to. Another

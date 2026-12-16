@@ -28,4 +28,11 @@ describe('Devices', () => {
     // Trusted is not the same as this Mac: another trusted device can be removed.
     expect(within(row('agentloft app')).getByRole('button', { name: 'Remove' })).toBeTruthy()
   })
+
+  it('this Mac says where agentloft runs, not when it was seen', () => {
+    renderInApp(<Access />, { access })
+    expect(within(row('Studio Mac')).getByText('where agentloft runs')).toBeTruthy()
+    expect(within(row('Studio Mac')).queryByText(/^seen /)).toBeNull()
+    expect(within(row('Chrome')).getByText('this browser')).toBeTruthy()
+  })
 })
