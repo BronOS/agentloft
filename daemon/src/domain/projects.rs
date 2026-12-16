@@ -10,7 +10,7 @@ use agentloft_protocol::{
 };
 use rusqlite::params;
 
-use super::{Mem, RECENT, SqlDomains, color_name, name_ok, new_id, settings};
+use super::{RECENT, SqlDomains, color_name, name_ok, new_id, settings};
 use crate::access::Identity;
 use crate::ports::{DomainError, ProjectChange, ProjectRecord, Projects};
 
@@ -23,17 +23,15 @@ fn next_color(projects: &[ProjectRecord]) -> ProjectColor {
         .unwrap_or(ProjectColor::ALL[projects.len() % ProjectColor::ALL.len()])
 }
 
-/// The project already on `folder`: the same canonical path, or the same file (a case-insensitive file system names
-/// one folder several ways).
-fn known(m: &Mem, folder: &std::path::Path) -> Option<ProjectId> {
-    if let Some(p) = m.projects.iter().find(|p| p.folder == folder) {
-        return Some(p.id.clone());
-    }
+/// The project on the same file as `folder` (a case-insensitive file system names one folder several ways), by
+/// device and inode. Run outside the model lock: it stats every project's folder, and a slow mount must not hold up
+/// `grant` and `resolve`.
+fn same_file(folder: &std::path::Path, projects: &[(ProjectId, PathBuf)]) -> Option<ProjectId> {
     let meta = std::fs::metadata(folder).ok()?;
-    m.projects
+    projects
         .iter()
-        .find(|p| std::fs::metadata(&p.folder).is_ok_and(|o| o.dev() == meta.dev() && o.ino() == meta.ino()))
-        .map(|p| p.id.clone())
+        .find(|(_, f)| std::fs::metadata(f).is_ok_and(|o| o.dev() == meta.dev() && o.ino() == meta.ino()))
+        .map(|(id, _)| id.clone())
 }
 
 impl Projects for SqlDomains {
@@ -48,10 +46,19 @@ impl Projects for SqlDomains {
         }
         let shown = folder.to_string_lossy().into_owned();
         let now = self.now();
+        let projects: Vec<(ProjectId, PathBuf)> =
+            self.read().projects.iter().map(|p| (p.id.clone(), p.folder.clone())).collect();
+        let same = same_file(&folder, &projects);
         let _emit = self.emitting();
         let record = {
             let mut m = self.write();
-            let existing = known(&m, &folder);
+            // The same path, else the same file found above if that project is still there.
+            let existing = m
+                .projects
+                .iter()
+                .find(|p| p.folder == folder)
+                .map(|p| p.id.clone())
+                .or(same.filter(|id| m.projects.iter().any(|p| &p.id == id)));
             if let Some(id) = &existing
                 && m.retired.contains(id)
             {
@@ -160,13 +167,18 @@ impl Projects for SqlDomains {
             let menu_changed = s.new_tab_menu.len() != m.settings.new_tab_menu.len();
             settings::keep_default(&mut s);
             // Its terminals, tabs, guests, the guests' tabs and its invites go with it (ON DELETE CASCADE).
-            self.store.transact(|tx| {
+            let deleted = self.store.transact(|tx| {
                 tx.execute("DELETE FROM projects WHERE id = ?1", [&id.0])?;
                 if menu_changed {
                     settings::save(tx, &s)?;
                 }
                 Ok::<_, DomainError>(())
-            })?;
+            });
+            if let Err(e) = deleted {
+                // Nothing was deleted: the project comes back, so the person can see it and remove it again.
+                m.retired.remove(id);
+                return Err(e);
+            }
             m.projects.retain(|p| &p.id != id);
             m.retired.remove(id);
             let gone: Vec<_> = m.terminals.iter().filter(|t| &t.project == id).map(|t| t.id).collect();

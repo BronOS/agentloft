@@ -111,9 +111,24 @@ impl Records for SqlDomains {
                 eprintln!("domain: remove: no terminal {}", id.0);
                 return Err(DomainError::NotFound);
             };
-            // The tab and the guests' rows for it go with it (ON DELETE CASCADE).
+            // Open invites that list it lose it (their list is a column); the tab and the guests' rows for it go
+            // with it (ON DELETE CASCADE).
+            let invites: Vec<(String, String)> = m
+                .invites
+                .values()
+                .filter_map(|i| match &i.scope {
+                    Scope::Only(ids) if ids.contains(&id) => {
+                        let rest: Vec<_> = ids.iter().filter(|t| **t != id).collect();
+                        Some((i.id.0.clone(), serde_json::to_string(&rest).ok()?))
+                    }
+                    _ => None,
+                })
+                .collect();
             self.store.transact(|tx| {
                 tx.execute("DELETE FROM terminals WHERE id = ?1", [id.0])?;
+                for (invite, tabs) in &invites {
+                    tx.execute("UPDATE invites SET tabs_json = ?1 WHERE id = ?2", params![tabs, invite])?;
+                }
                 Ok::<_, DomainError>(())
             })?;
             m.program_titles.remove(&id);

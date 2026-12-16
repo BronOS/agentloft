@@ -153,9 +153,17 @@ fn a_failed_commit_changes_neither_memory_nor_clients() {
     assert_eq!(d.snapshot(&AllRunning, &mut || 0), before.0, "memory changed");
     assert_eq!(events(&o).len(), before.1, "a client was told of a write that did not happen");
 
+    // A remove that fails after the project was retired brings it back, so it can be removed again.
+    d.retire(&p).unwrap();
+    assert!(matches!(d.remove(&p), Err(DomainError::Store(_))));
+    assert_eq!(d.snapshot(&AllRunning, &mut || 0), before.0, "the project is back as it was");
+    assert_eq!(d.resolve(&Target::Project(p.clone())), Some(Resolved::Project(p.clone())));
+
     d.store().fail_commits(false);
+    d.retire(&p).unwrap();
+    d.remove(&p).expect("removed on the second try");
     d.set(SettingChange::Theme(Theme::Sage)).unwrap();
-    assert_eq!(events(&o).len(), before.1 + 1);
+    assert_eq!(events(&o).len(), before.1 + 3, "project.removed, access.changed, then the setting");
 }
 
 /// Offers an event to its outboxes with a pause between them on every other event, so two broadcasts that overlap
@@ -266,6 +274,10 @@ async fn every_domain_survives_a_reopen() {
         d.create_invite(invite([1; 32], Scope::Only([t1, t3].into()))).unwrap();
         d.redeem_invite(&[1; 32], Time(1_500_000), [2; 32]).unwrap();
         d.create_invite(invite([3; 32], Scope::All)).unwrap();
+        // An open invite for chosen tabs, one of which is closed before the restart.
+        let t4 = d.create_terminal(&a, Launch::Shell, None, &by).unwrap().id;
+        d.create_invite(invite([5; 32], Scope::Only([t1, t4].into()))).unwrap();
+        d.remove_terminal(t4).unwrap();
         let revoked = d.create_invite(invite([4; 32], Scope::All)).unwrap();
         d.end(&Ending::Invite(revoked.id), &mut |_| {}).unwrap();
         d.presence(&Identity::Owner { device: phone.id.clone() }, true, Time(1_600_000));
@@ -289,7 +301,9 @@ async fn every_domain_survives_a_reopen() {
     assert_eq!(after.projects.len(), 2);
     assert_eq!(after.tabs.len(), 3);
     let access = after.access.unwrap();
-    assert_eq!((access.devices.len(), access.guests.len(), access.invites.len()), (2, 1, 1));
+    assert_eq!((access.devices.len(), access.guests.len(), access.invites.len()), (2, 1, 2));
+    let only = access.invites.iter().find(|i| i.scope == agentloft_protocol::ScopeKind::Only).unwrap();
+    assert_eq!(only.tabs, vec![TerminalId(1)], "the closed tab is gone from the invite after the restart");
     assert_eq!(access.guests[0].tabs.len(), 2);
     assert!(access.devices.iter().any(|d| d.last_seen.is_some()));
     assert_eq!(after.settings.unwrap().new_tab_default, "top");
