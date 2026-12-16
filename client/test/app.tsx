@@ -16,7 +16,7 @@ export function tab(terminal: number, title: string, over: Partial<TabInfo> = {}
 
 export function renderInApp(
   ui: ReactNode,
-  opts: { tabs?: TabInfo[]; access?: StateSnapshot['access']; guest?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
+  opts: { tabs?: TabInfo[]; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; guest?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
 ) {
   const calls: Call[] = []
   const session = {
@@ -30,7 +30,7 @@ export function renderInApp(
     subscribe: () => () => {},
     getView: () => ({ status: { kind: 'live' }, model: null }),
   } as unknown as Session
-  const model = fromSnapshot(snapshot({ tabs: opts.tabs ?? [], access: opts.access ?? null }))
+  const model = fromSnapshot(snapshot({ tabs: opts.tabs ?? [], access: opts.access ?? null, settings: opts.settings ?? null }))
   const r = render(
     <App.Provider value={{ session, model, look: { theme: 'hearth', scheme: 'light' }, guest: opts.guest ?? false }}>{ui}</App.Provider>,
   )

@@ -1,6 +1,6 @@
 // Appearance, Keyboard and Projects.
 
-import type { ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { CloseOnExit, ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
@@ -64,6 +64,13 @@ export function FontRow({ id, saved, fonts, save }: { id: string; saved: string;
     </Row>
   )
 }
+
+const ON_EXIT_HELP: Record<CloseOnExit, string> = {
+  always: 'A tab closes when its program ends, however it ended.',
+  success: 'A shell closes on Ctrl+D or exit; a command that failed stays to show its error.',
+  never: "The tab stays, with the program's last output and Run again.",
+}
+
 
 export function Appearance() {
   const { model, session } = useApp()
@@ -132,6 +139,17 @@ export function Appearance() {
         </Row>
         <Row id={`${id}-tc`} label="Cursor blinks">
           <Switch id={`${id}-tc`} checked={s.cursorBlink} onChange={(e) => set({ key: 'cursorBlink', value: e.target.checked })} />
+        </Row>
+        <Row id={`${id}-ce`} label="When a program exits" help={ON_EXIT_HELP[s.closeOnExit]}>
+          <select
+            id={`${id}-ce`}
+            value={s.closeOnExit}
+            onChange={(e) => set({ key: 'closeOnExit', value: e.target.value as CloseOnExit })}
+          >
+            <option value="always">Close the tab</option>
+            <option value="success">Close it if it succeeded</option>
+            <option value="never">Keep the tab</option>
+          </select>
         </Row>
       </Group>
     </>

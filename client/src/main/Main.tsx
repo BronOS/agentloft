@@ -2,7 +2,7 @@
 // view is the same window with less: no rail, no + menu, no settings, the project button disabled.
 
 import type { Launch, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
@@ -78,6 +78,20 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   }
   /** A command still running asks first; a shell, or a program that has ended, closes at once. */
   const closeTab = (t: TabInfo) => (t.kind === 'command' && t.state.kind === 'running' ? setConfirming(t) : closeNow(t))
+
+  // The tab on screen went away without a close from here (its program exited and the tab closes then, or another
+  // window closed it): the next tab below, else above, is shown, with the keys going to it, as after a close here.
+  const before = useRef({ project: project?.id, tabs, shown: tab?.terminal })
+  useEffect(() => {
+    const { project: then, tabs: was, shown } = before.current
+    before.current = { project: project?.id, tabs, shown: tab?.terminal }
+    if (project && then === project.id && shown !== undefined && !tabs.some((t) => t.terminal === shown)) {
+      const at = was.findIndex((t) => t.terminal === shown)
+      const still = (t: TabInfo) => tabs.some((x) => x.terminal === t.terminal)
+      const next = was.slice(at + 1).find(still) ?? was.slice(0, Math.max(at, 0)).toReversed().find(still)
+      if (next) pick(project.id, next.terminal)
+    }
+  })
 
   const step = (by: number) => {
     if (!tabs.length) return

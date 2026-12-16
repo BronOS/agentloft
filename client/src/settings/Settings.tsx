@@ -15,7 +15,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: () => R
     label: 'Appearance',
     icon: 'palette',
     render: () => <Appearance />,
-    finds: ['Theme', 'Light or dark', 'Font', 'Size', 'Cursor blinks'],
+    finds: ['Theme', 'Light or dark', 'Font', 'Size', 'Cursor blinks', 'When a program exits'],
   },
   { id: 'keyboard', label: 'Keyboard', icon: 'keyboard', render: () => <Keyboard />, finds: ['Keyboard shortcuts'] },
   {
