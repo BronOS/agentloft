@@ -1096,35 +1096,52 @@ mod socket_tests {
 
         // The slow viewer reads again: everything still queued (a fresh snapshot among it, larger than the cap, so it
         // waited for an empty queue), until nothing more comes. Every run of output is contiguous from its snapshot.
-        let mut expect = None;
-        let mut snapshots = 0;
-        let mut drawn = Vec::new();
-        let mut take = |g: Got, drawn: &mut Vec<u8>| match g {
-            Got::Snapshot { chunk, bytes, .. } => {
-                snapshots += 1;
-                expect = Some(chunk.wrapping_add(1));
-                *drawn = bytes;
-            }
-            Got::Output { chunk, bytes, .. } => {
-                if let Some(e) = expect {
-                    assert_eq!(chunk, e, "contiguous after the snapshot");
+        #[derive(Default)]
+        struct Drawn {
+            /// The chunk the next output frame must carry.
+            expect: Option<u32>,
+            snapshots: usize,
+            bytes: Vec<u8>,
+        }
+        impl Drawn {
+            fn take(&mut self, g: Got) {
+                match g {
+                    Got::Snapshot { chunk, bytes, .. } => {
+                        self.snapshots += 1;
+                        self.expect = Some(chunk.wrapping_add(1));
+                        self.bytes = bytes;
+                    }
+                    Got::Output { chunk, bytes, .. } => {
+                        if let Some(e) = self.expect {
+                            assert_eq!(chunk, e, "contiguous after the snapshot");
+                        }
+                        self.expect = Some(chunk.wrapping_add(1));
+                        self.bytes.extend(bytes);
+                    }
+                    _ => {}
                 }
-                expect = Some(chunk.wrapping_add(1));
-                drawn.extend(bytes);
             }
-            _ => {}
-        };
-        while let Ok(msg) = tokio::time::timeout(Duration::from_millis(300), slow.next()).await {
-            take(got(msg.unwrap().unwrap()), &mut drawn);
+        }
+        let mut drawn = Drawn::default();
+        // Caught up once it has drawn the terminal's latest chunk and nothing is queued for it. Silence is not that:
+        // its fresh snapshot waits for an empty queue and is built after, which a slow runner can take longer than
+        // any pause to do. With the latest chunk drawn, no resync can be pending: one follows only a frame it lost.
+        let latest = live.terminal.subscribe_pending().0.chunk;
+        while !(drawn.expect == Some(latest.wrapping_add(1))
+            && live.queued_binary(ConnectionId(slow_id)) == Some((0, 0)))
+        {
+            let msg = tokio::time::timeout(Duration::from_secs(20), slow.next()).await;
+            let msg = msg.unwrap_or_else(|_| panic!("the slow viewer never caught up: {:?} of {latest}", drawn.expect));
+            drawn.take(got(msg.unwrap().unwrap()));
         }
         // Caught up, it stays in step: new output arrives live, with no further resync.
         let caught_up = live.resyncs(ConnectionId(slow_id)).unwrap();
         let req = json!({"type": "request", "id": 999, "method": "terminal.input", "params": {"terminal": t, "data": "tail"}});
         tx.send(Message::text(req.to_string())).await.unwrap();
-        while !drawn.ends_with(b"tail") {
-            take(recv(&mut slow).await, &mut drawn);
+        while !drawn.bytes.ends_with(b"tail") {
+            drawn.take(recv(&mut slow).await);
         }
-        assert!(snapshots >= 1, "a fresh snapshot after falling behind");
+        assert!(drawn.snapshots >= 1, "a fresh snapshot after falling behind");
         assert_eq!(live.resyncs(ConnectionId(slow_id)), Some(caught_up), "no resync once it has caught up");
     }
 
