@@ -211,10 +211,7 @@ mod tests {
     fn a_new_install_has_the_mock_up_s_defaults() {
         let s = domains().snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
         assert_eq!((s.theme, s.scheme), (Theme::Hearth, Scheme::System));
-        assert_eq!(
-            (s.term_font.as_str(), s.term_size, s.cursor_blink, s.switch_to_opened),
-            ("Menlo", 13, false, true)
-        );
+        assert_eq!((s.term_font.as_str(), s.term_size, s.cursor_blink, s.switch_to_opened), ("Menlo", 13, false, true));
         let ids: Vec<_> = s.new_tab_menu.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, ["shell", "claude", "codex"]);
         assert_eq!(s.new_tab_menu[1].launch, Launch::Command { argv: vec!["claude".into()] });
