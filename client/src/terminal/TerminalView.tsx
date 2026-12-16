@@ -193,6 +193,9 @@ export function TerminalView({
      * A new run (Run again) is a new attach: the daemon let the old run's viewers go. */
     let attached: Target | null = null
     let held: { target: Target; data: string[]; length: number } | null = null
+    /** A connection to the daemon is up. Keys typed while it is not are dropped, never held: the terminal they were
+     * typed at may be gone when it comes back (a stopped daemon restores a shell as a new one, run 1 again). */
+    let live = session.client !== null
     const send = (terminal: number, data: string) => {
       // The daemon takes at most 64 KiB of input at a time; a paste can be more. The pieces go in order: the daemon
       // handles a connection's requests one after another.
@@ -241,7 +244,7 @@ export function TerminalView({
         // The tab on screen, not the stream: during a switch's wait the old stream is still attached, and keys typed
         // then belong to the new tab. Until the new tab is attached, they wait (up to 64 kB).
         const target = visible.target
-        if (!target) return
+        if (!target || !live) return
         if (sameRun(attached, target) && visible.stream?.terminal === target.terminal) return send(target.terminal, data)
         if (!held || !sameRun(held.target, target)) held = { target, data: [], length: 0 }
         if (held.length + data.length > HELD_MAX) return
@@ -272,8 +275,10 @@ export function TerminalView({
     offs.push(() => pane.removeEventListener('mousedown', focus))
     offs.push(
       session.onClient((c) => {
-        // A new connection has attached nothing yet.
+        // A new connection has attached nothing yet; a lost one drops what was held for it.
         attached = null
+        live = c !== null
+        if (!c) held = null
         setConnection(c?.connection ?? null)
         visible.setClient(c)
       }),
