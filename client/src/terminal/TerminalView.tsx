@@ -61,6 +61,15 @@ const RETRY_MS = 100
 /** The daemon's refusal of input that would overfill the program's queue. */
 const full = (e: unknown) => e instanceof Error && e.message.includes('not reading its input')
 
+/** One key's worth of input: a character (of any length in UTF-8), or the escape sequence a key sends (an arrow, a
+ * function key, Alt with a key). A paste is more: it arrives as one piece of input, not one call per key. */
+export function oneKey(data: string): boolean {
+  let n = 0
+  for (const _ of data) if (++n > 1) break
+  if (n === 1) return true
+  return data.startsWith('\x1b') && data.length <= 8 && !data.includes('\x1b', 1)
+}
+
 /** What the person is told when input stops at a refused piece. */
 export function cutShort(e: unknown, paste: boolean): string {
   const reason = e instanceof Error ? e.message.replace(/^\w+: /, '') : String(e)
@@ -230,7 +239,7 @@ export function TerminalView({
      * page sends; refused for {@link PATIENCE_MS} in a row, it stops everything after it: the program gets the
      * start of a long paste, never a start and an end with a gap. Keys typed meanwhile join the last piece, so
      * typing during a round trip costs no extra requests. */
-    const queue: { terminal: number; data: string; bytes: number; refused?: number }[] = []
+    const queue: { terminal: number; data: string; bytes: number; paste: boolean; refused?: number }[] = []
     let sending = false
     let gone = false
     /** Counts connections: an answer or a retry from an earlier one never touches the queue of a later one. */
@@ -260,24 +269,30 @@ export function TerminalView({
           }
           sending = false
           // Nothing after a refused piece goes to that terminal: the program never gets input with a gap in it.
-          const dropped = queue.length
-          for (let i = queue.length - 1; i >= 0; i--) if (queue[i]!.terminal === next.terminal) queue.splice(i, 1)
+          let paste = next.paste
+          for (let i = queue.length - 1; i >= 0; i--)
+            if (queue[i]!.terminal === next.terminal) {
+              paste ||= queue[i]!.paste
+              queue.splice(i, 1)
+            }
           // Only a program that will not read is worth a word; other refusals (the program has ended) the tab's own
-          // notice already explains.
-          if (full(e)) setCut({ terminal: next.terminal, text: cutShort(e, dropped > 0 || next.bytes > 1) })
+          // notice already explains. It says paste only when a paste was cut, not keys typed one at a time.
+          if (full(e)) setCut({ terminal: next.terminal, text: cutShort(e, paste) })
           else console.warn('terminal.input', e)
           pump()
         },
       )
     }
-    const send = (terminal: number, data: string) => {
+    /** `paste`: more than one key's worth arrived at once (by default, judged from `data` itself). */
+    const send = (terminal: number, data: string, paste = !oneKey(data)) => {
       for (const piece of inputPieces(data)) {
         const bytes = utf8.encode(piece).length
         const last = queue.at(-1)
         if (last && last.terminal === terminal && last.bytes + bytes <= INPUT_MAX) {
           last.data += piece
           last.bytes += bytes
-        } else queue.push({ terminal, data: piece, bytes })
+          last.paste ||= paste
+        } else queue.push({ terminal, data: piece, bytes, paste })
       }
       pump()
     }
@@ -315,7 +330,7 @@ export function TerminalView({
         // Keys typed while this run was being attached, in order. Keys held for another tab (typed after a switch
         // away from this one) stay held for it.
         if (held && sameRun(held.target, target)) {
-          if (held.data.length) send(target.terminal, held.data.join(''))
+          if (held.data.length) send(target.terminal, held.data.join(''), !held.data.every(oneKey))
           held = null
         }
       },

@@ -9,7 +9,14 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => daemon?.stop())
 // Headless Chromium hides scrollbars; a person's browser shows them, and that is when the page shifted.
-test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+// Chromium may draw overlay scrollbars, which take no room (as macOS does with no mouse attached); turned off, it draws
+// the classic kind a Mac with a mouse shows.
+test.use({
+  launchOptions: {
+    ignoreDefaultArgs: ['--hide-scrollbars'],
+    args: ['--disable-features=OverlayScrollbar,OverlayScrollbars,FluentOverlayScrollbar'],
+  },
+})
 
 test('Devices and guests holds still when its scrollbar comes or goes', async ({ page }) => {
   await signIn(page, daemon)
