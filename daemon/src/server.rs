@@ -63,6 +63,12 @@ impl Open {
         self.0.lock().expect("connections lock").insert(id, (who, outbox));
     }
 
+    /// For tests elsewhere in the crate: a connection as the server would record it.
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&self, id: ConnectionId, who: Identity, outbox: Outbox) {
+        self.insert(id, who, outbox);
+    }
+
     fn remove(&self, id: ConnectionId) {
         self.0.lock().expect("connections lock").remove(&id);
     }
@@ -394,7 +400,8 @@ where
 
     let mut heard = tokio::time::Instant::now();
     let mut ping = tokio::time::interval_at(heard + PING_EVERY, PING_EVERY);
-    while live {
+    // A connection closed before its writer started ends at the first turn: `closed()` is ready.
+    loop {
         let msg = tokio::select! {
             msg = rx.next() => {
                 heard = tokio::time::Instant::now();

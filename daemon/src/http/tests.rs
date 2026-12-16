@@ -1,0 +1,517 @@
+//! The front door end to end: a real listener on `127.0.0.1:0`, raw HTTP/1.1 requests (so the Host and Origin are
+//! exactly what a test writes), and WebSocket clients through the upgrade.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use agentloft_protocol::routes::{HttpMethod, ROUTES};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+use super::*;
+use crate::auth::end::Revoker;
+use crate::auth::testdir::TestDir;
+use crate::auth::{AgentTokens, Credentials};
+use crate::outbox::Limits;
+use crate::ports::fake::MemModel;
+use crate::server::Open;
+use crate::state::{Ports, Spawner, State};
+use crate::terminal::fake::{FakeBackend, FakeScript, ReplayGrid};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A daemon on a fresh port: the state over an in-memory model with project `p1`, the real revoker and credentials.
+pub(crate) struct Live {
+    pub addr: SocketAddr,
+    pub port: u16,
+    pub mem: Arc<MemModel>,
+    pub links: Arc<Links>,
+    /// The token file's token: the trusted device `local`.
+    pub local: String,
+    #[allow(dead_code)]
+    pub state: Arc<State>,
+    _dir: Option<TestDir>,
+}
+
+pub(crate) async fn start(files: Option<&[(&str, &str)]>) -> Live {
+    let dir = files.map(|files| {
+        let dir = TestDir::new();
+        for (path, body) in files {
+            let file = dir.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, body).unwrap();
+        }
+        dir
+    });
+    let files = match &dir {
+        Some(d) => Files::Dir(d.path().to_path_buf()),
+        None => Files::Dir(std::path::PathBuf::from("/nonexistent/agentloft-client")),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let links = Arc::new(Links::on(addr.port()));
+
+    let mem = Arc::new(MemModel::default());
+    mem.seed_project("p1", "p1", "/".into());
+    let open = Arc::new(Open::default());
+    let revoker = Arc::new(Revoker::new(mem.clone(), open.clone()));
+    let agents = Arc::new(AgentTokens::default());
+    let mut ports = Ports::mem(mem.clone(), open.clone());
+    ports.revoke = revoker.clone();
+    ports.agent_tokens = agents.clone();
+    let spawner = Spawner {
+        backend: Some(Arc::new(FakeBackend::new(FakeScript::default()))),
+        grid: Arc::new(|c, r| Box::new(ReplayGrid::new(c, r))),
+        env: Vec::new(),
+    };
+    let state = Arc::new(State::new(spawner, ports));
+    mem.wire(open.clone(), state.live_status());
+    let weak: std::sync::Weak<dyn Connections + Send + Sync> = Arc::downgrade(&state) as _;
+    revoker.wire(weak);
+
+    let local = Secret::mint().unwrap();
+    let credentials = Arc::new(Credentials::new(local.hash(), mem.clone(), agents));
+    let clock: Arc<dyn Clock> = Arc::new(crate::ports::SystemClock);
+    let daemon = Arc::new(Daemon::with(
+        crate::router_with(links.clone()),
+        state.clone(),
+        credentials,
+        Limits::default(),
+        open,
+        mem.clone(),
+        clock.clone(),
+    ));
+    let front = Arc::new(Front::new(links.clone(), mem.clone(), clock, files));
+    tokio::spawn(serve(listener, app(daemon, front)));
+    Live { addr, port: addr.port(), mem, links, local: local.text().to_string(), state, _dir: dir }
+}
+
+/// A raw response: status, headers (names lower-cased) and body.
+#[derive(Debug)]
+pub(crate) struct Raw {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// The whole response without its `date` header, for byte comparisons.
+    pub bytes: Vec<u8>,
+}
+
+impl Raw {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// Sends `head` (request line and headers, without the blank line) and `body`; the connection closes after.
+pub(crate) async fn send(addr: SocketAddr, head: &str, body: &[u8]) -> Raw {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let mut req = format!("{head}\r\nConnection: close\r\n");
+    if !body.is_empty() || head.starts_with("POST") {
+        req.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).await.unwrap();
+    stream.write_all(body).await.unwrap();
+    let mut out = Vec::new();
+    // A server that answers before reading the body may reset the connection after its response: keep what came.
+    let read = async {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = stream.read(&mut buf).await {
+            out.extend_from_slice(&buf[..n]);
+        }
+    };
+    tokio::time::timeout(WAIT, read).await.expect("a response");
+    let split = out.windows(4).position(|w| w == b"\r\n\r\n").expect("a header block") + 4;
+    let head = String::from_utf8(out[..split].to_vec()).unwrap();
+    let mut lines = head.split("\r\n");
+    let status = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+    let headers: Vec<(String, String)> = lines
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (n, v) = l.split_once(':').unwrap();
+            (n.trim().to_ascii_lowercase(), v.trim().to_string())
+        })
+        .collect();
+    let without_date: String =
+        head.split("\r\n").filter(|l| !l.to_ascii_lowercase().starts_with("date:")).collect::<Vec<_>>().join("\r\n");
+    let mut bytes = without_date.into_bytes();
+    bytes.extend_from_slice(&out[split..]);
+    Raw { status, headers, body: out[split..].to_vec(), bytes }
+}
+
+fn get(live: &Live, path: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nHost: localhost:{}", live.port)
+}
+
+pub(crate) async fn redeem_with(live: &Live, kind: &str, secret: &str, origin: Option<&str>) -> Raw {
+    let body = json!({"kind": kind, "secret": secret}).to_string();
+    let mut head =
+        format!("POST /auth/redeem HTTP/1.1\r\nHost: localhost:{}\r\nContent-Type: application/json", live.port);
+    if let Some(o) = origin {
+        head.push_str(&format!("\r\nOrigin: {o}"));
+    }
+    head.push_str("\r\nUser-Agent: Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15");
+    send(live.addr, &head, body.as_bytes()).await
+}
+
+pub(crate) async fn redeem(live: &Live, kind: &str, secret: &str) -> Raw {
+    redeem_with(live, kind, secret, Some(&format!("http://localhost:{}", live.port))).await
+}
+
+pub(crate) type Ws = WebSocketStream<TcpStream>;
+
+/// Opens `/ws` with our Host (and `origin`, when given) and says hello with `token`; returns the socket and the first
+/// frame's JSON.
+pub(crate) async fn hello_with(live: &Live, token: &str, origin: Option<&str>) -> (Ws, Value) {
+    let mut req = format!("ws://localhost:{}/ws", live.port).into_client_request().unwrap();
+    if let Some(o) = origin {
+        req.headers_mut().insert("origin", o.parse().unwrap());
+    }
+    let stream = TcpStream::connect(live.addr).await.unwrap();
+    let (mut ws, _) = tokio_tungstenite::client_async(req, stream).await.unwrap();
+    let hello = json!({"type": "hello", "token": token, "protocol": agentloft_protocol::PROTOCOL_VERSION});
+    ws.send(Message::text(hello.to_string())).await.unwrap();
+    let first = next_text(&mut ws).await;
+    (ws, first)
+}
+
+pub(crate) async fn hello(live: &Live, token: &str) -> (Ws, Value) {
+    hello_with(live, token, None).await
+}
+
+pub(crate) async fn next_text(ws: &mut Ws) -> Value {
+    loop {
+        let msg = tokio::time::timeout(WAIT, ws.next()).await.expect("a frame").expect("open").unwrap();
+        match msg {
+            Message::Text(t) => return serde_json::from_str(t.as_str()).unwrap(),
+            Message::Ping(_) | Message::Pong(_) => continue,
+            other => panic!("expected text, got {other:?}"),
+        }
+    }
+}
+
+/// A request on `ws`; returns the response's `result` or the error.
+pub(crate) async fn call(ws: &mut Ws, id: u32, method: &str, params: Value) -> Value {
+    let req = json!({"type": "request", "id": id, "method": method, "params": params});
+    ws.send(Message::text(req.to_string())).await.unwrap();
+    loop {
+        let v = next_text(ws).await;
+        if v["id"] == id {
+            return v;
+        }
+    }
+}
+
+/// The close frame's code, skipping anything before it; `None` when the socket ended without one.
+pub(crate) async fn close_code(ws: &mut Ws) -> Option<u16> {
+    loop {
+        match tokio::time::timeout(WAIT, ws.next()).await.expect("the socket ends") {
+            Some(Ok(Message::Close(frame))) => return frame.map(|f| u16::from(f.code)),
+            Some(Ok(_)) => continue,
+            _ => return None,
+        }
+    }
+}
+
+fn path_of(route: &str) -> String {
+    match route {
+        "/assets/{*rest}" => "/assets/app.js".into(),
+        "/theme/{*rest}" => "/theme/dark.css".into(),
+        p => p.replace("{*rest}", "x"),
+    }
+}
+
+const CLIENT: &[(&str, &str)] = &[
+    ("index.html", "<!doctype html><title>agentloft</title>"),
+    ("boot.js", "/* boot */"),
+    ("assets/app.js", "/* app */"),
+    ("theme/dark.css", "/* dark */"),
+];
+
+/// Every declared route is served (none answers 404 or 405), and nothing else is.
+#[tokio::test]
+async fn served_routes_equal_declared_routes() {
+    let live = start(Some(CLIENT)).await;
+    for route in ROUTES {
+        let path = path_of(route.path);
+        let origin = format!("\r\nOrigin: http://localhost:{}", live.port);
+        let raw = match route.method {
+            HttpMethod::Get => send(live.addr, &get(&live, &path), b"").await,
+            HttpMethod::Post => {
+                let head = format!("POST {path} HTTP/1.1\r\nHost: localhost:{}{origin}", live.port);
+                send(live.addr, &format!("{head}\r\nContent-Type: application/json"), b"{}").await
+            }
+        };
+        assert!(![404, 405].contains(&raw.status), "{} {path}: {}", route.method.name(), raw.status);
+    }
+    for undeclared in ["/nope", "/auth/other", "/ws/x", "/assets", "/boot.js/x", "/index.html"] {
+        assert_eq!(send(live.addr, &get(&live, undeclared), b"").await.status, 404, "{undeclared}");
+    }
+    let raw = send(live.addr, &get(&live, "/assets/app.js"), b"").await;
+    assert_eq!(raw.body, b"/* app */");
+    assert_eq!(raw.header("content-type"), Some("text/javascript; charset=utf-8"));
+}
+
+#[tokio::test]
+async fn without_client_dist_the_how_to_build_page_is_served() {
+    let live = start(None).await;
+    let raw = send(live.addr, &get(&live, "/"), b"").await;
+    assert_eq!(raw.status, 200);
+    assert!(String::from_utf8_lossy(&raw.body).contains("pnpm -C client build"));
+    assert_eq!(send(live.addr, &get(&live, "/boot.js"), b"").await.status, 404);
+}
+
+#[tokio::test]
+async fn files_outside_the_client_are_never_served() {
+    let live = start(Some(CLIENT)).await;
+    for path in ["/assets/../index.html", "/assets/%2e%2e/index.html", "/assets/.hidden", "/theme/..%2fboot.js"] {
+        let raw = send(live.addr, &get(&live, path), b"").await;
+        assert_ne!(raw.status, 200, "{path}");
+    }
+}
+
+/// Successes, refusals, redirects and misses all carry the headers; none sets a cookie or a CORS header.
+async fn every_kind_of_response(live: &Live) -> Vec<(String, Raw)> {
+    let p = live.port;
+    let ours = format!("http://localhost:{p}");
+    let mut out = Vec::new();
+    for path in ["/", "/open", "/join", "/guest", "/settings/x", "/boot.js", "/assets/app.js", "/theme/dark.css", "/x"]
+    {
+        out.push((format!("GET {path}"), send(live.addr, &get(live, path), b"").await));
+    }
+    let foreign = format!("GET / HTTP/1.1\r\nHost: evil.example:{p}");
+    out.push(("foreign host".into(), send(live.addr, &foreign, b"").await));
+    let alias = format!("GET /open HTTP/1.1\r\nHost: 127.0.0.1:{p}");
+    out.push(("alias".into(), send(live.addr, &alias, b"").await));
+    out.push(("redeem unknown".into(), redeem(live, "pair", "nope").await));
+    out.push(("redeem no origin".into(), redeem_with(live, "pair", "nope", None).await));
+    let text =
+        format!("POST /auth/redeem HTTP/1.1\r\nHost: localhost:{p}\r\nOrigin: {ours}\r\nContent-Type: text/plain");
+    out.push(("redeem text".into(), send(live.addr, &text, b"x").await));
+    let upgrade = format!(
+        "GET /ws HTTP/1.1\r\nHost: localhost:{p}\r\nOrigin: http://evil.example\r\nUpgrade: websocket\r\n\
+         Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
+    );
+    out.push(("foreign upgrade".into(), send(live.addr, &upgrade, b"").await));
+    out
+}
+
+#[tokio::test]
+async fn every_response_has_the_security_headers() {
+    let live = start(Some(CLIENT)).await;
+    for (what, raw) in every_kind_of_response(&live).await {
+        let csp = raw.header("content-security-policy").unwrap_or_else(|| panic!("{what}: no CSP"));
+        assert!(csp.contains("frame-ancestors 'none'") && csp.contains("script-src 'self';"), "{what}: {csp}");
+        assert!(!csp.contains("script-src 'self' 'unsafe-inline'"), "{what}: inline scripts");
+        assert_eq!(raw.header("referrer-policy"), Some("no-referrer"), "{what}");
+        assert_eq!(raw.header("x-content-type-options"), Some("nosniff"), "{what}");
+        assert!(raw.header("cache-control").is_some(), "{what}: no cache-control");
+    }
+    let cache = |path: &'static str| {
+        let live = &live;
+        async move { send(live.addr, &get(live, path), b"").await.header("cache-control").map(str::to_string) }
+    };
+    assert_eq!(cache("/open").await.as_deref(), Some("no-store"));
+    assert_eq!(cache("/join").await.as_deref(), Some("no-store"));
+    assert_eq!(cache("/boot.js").await.as_deref(), Some("no-cache"));
+    assert_eq!(cache("/theme/dark.css").await.as_deref(), Some("no-cache"));
+    assert_eq!(cache("/assets/app.js").await.as_deref(), Some("public, max-age=31536000, immutable"));
+    assert_eq!(redeem(&live, "pair", "nope").await.header("cache-control"), Some("no-store"));
+}
+
+#[tokio::test]
+async fn no_response_sets_a_cookie_or_cors() {
+    let live = start(Some(CLIENT)).await;
+    let (secret, _) = live
+        .links
+        .pairings
+        .mint(crate::ports::Clock::now(&crate::ports::SystemClock).0, &crate::access::Identity::LocalShell)
+        .unwrap();
+    let mut all = every_kind_of_response(&live).await;
+    all.push(("redeem ok".into(), redeem(&live, "pair", secret.text()).await));
+    assert_eq!(all.last().unwrap().1.status, 200);
+    for (what, raw) in all {
+        for (name, _) in &raw.headers {
+            assert!(name != "set-cookie" && !name.starts_with("access-control-"), "{what}: {name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_alias_host_is_redirected_and_a_foreign_one_refused() {
+    let live = start(Some(CLIENT)).await;
+    let p = live.port;
+    for alias in ["127.0.0.1", "[::1]"] {
+        let raw = send(live.addr, &format!("GET /open?x=1 HTTP/1.1\r\nHost: {alias}:{p}"), b"").await;
+        assert_eq!(raw.status, 308, "{alias}");
+        assert_eq!(raw.header("location"), Some(format!("http://localhost:{p}/open?x=1").as_str()));
+    }
+    for host in [format!("evil.example:{p}"), format!("localhost:{}", p.wrapping_add(1)), "localhost".into()] {
+        let raw = send(live.addr, &format!("GET / HTTP/1.1\r\nHost: {host}"), b"").await;
+        assert_eq!(raw.status, 403, "{host}");
+        assert!(raw.body.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn redeem_without_or_with_a_foreign_origin_is_refused() {
+    let live = start(None).await;
+    let now = crate::ports::Clock::now(&crate::ports::SystemClock).0;
+    let (secret, _) = live.links.pairings.mint(now, &crate::access::Identity::LocalShell).unwrap();
+    let p = live.port;
+    for origin in
+        [None, Some("http://evil.example".to_string()), Some(format!("http://127.0.0.1:{p}")), Some("null".into())]
+    {
+        let raw = redeem_with(&live, "pair", secret.text(), origin.as_deref()).await;
+        assert_eq!(raw.status, 403, "{origin:?}");
+        assert!(raw.body.is_empty());
+    }
+    // None of those used the secret up.
+    let raw = redeem(&live, "pair", secret.text()).await;
+    assert_eq!(raw.status, 200);
+    let credential = serde_json::from_slice::<Value>(&raw.body).unwrap()["credential"].as_str().unwrap().to_string();
+    assert_eq!(credential.len(), 43);
+}
+
+#[tokio::test]
+async fn redeem_limits_size_type_and_rate() {
+    let live = start(None).await;
+    let p = live.port;
+    let head = |ct: &str| {
+        format!(
+            "POST /auth/redeem HTTP/1.1\r\nHost: localhost:{p}\r\nOrigin: http://localhost:{p}\r\nContent-Type: {ct}"
+        )
+    };
+    let big = format!(r#"{{"kind":"pair","secret":"{}"}}"#, "a".repeat(REDEEM_MAX_BYTES));
+    assert_eq!(send(live.addr, &head("application/json"), big.as_bytes()).await.status, 413);
+    assert_eq!(send(live.addr, &head("text/plain"), b"{}").await.status, 415);
+    assert_eq!(send(live.addr, &head("application/x-www-form-urlencoded"), b"a=b").await.status, 415);
+    let mut statuses = Vec::new();
+    for _ in 0..14 {
+        let raw = redeem(&live, "pair", "not-a-secret").await;
+        if raw.status == 429 {
+            assert!(raw.body.is_empty(), "a 429 says nothing");
+        }
+        statuses.push(raw.status);
+    }
+    assert!(statuses[..10].iter().all(|s| *s == 404), "{statuses:?}");
+    assert!(statuses.contains(&429), "{statuses:?}");
+    // Bad JSON is a 400, once the bucket has room again.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(send(live.addr, &head("application/json"), b"{\"kind\":\"pair\"}").await.status, 400);
+}
+
+#[tokio::test]
+async fn no_route_takes_a_secret_in_the_path() {
+    let live = start(Some(CLIENT)).await;
+    let now = crate::ports::Clock::now(&crate::ports::SystemClock).0;
+    let (secret, _) = live.links.pairings.mint(now, &crate::access::Identity::LocalShell).unwrap();
+    for path in
+        [format!("/open/{}", secret.text()), format!("/join/{}", secret.text()), format!("/open?{}", secret.text())]
+    {
+        let raw = send(live.addr, &get(&live, &path), b"").await;
+        assert!(raw.status == 404 || raw.body == b"<!doctype html><title>agentloft</title>", "{path}: {}", raw.status);
+    }
+    assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "still unused");
+}
+
+/// Pairing end to end: the trusted device asks for a link, a browser redeems it once, and its credential is an owner
+/// device at hello. A second redeem is byte-equal to an unknown secret's.
+#[tokio::test]
+async fn a_pairing_link_signs_in_a_device_once() {
+    let live = start(None).await;
+    let (mut owner, welcome) = hello(&live, &live.local).await;
+    assert_eq!(welcome["type"], "welcome", "{welcome}");
+    let link = call(&mut owner, 1, "access.pairLink", json!({})).await;
+    let link = link["result"]["link"].as_str().unwrap().to_string();
+    let prefix = format!("http://localhost:{}/open#", live.port);
+    assert!(link.starts_with(&prefix), "{link}");
+    let secret = &link[prefix.len()..];
+
+    let first = redeem(&live, "pair", secret).await;
+    assert_eq!(first.status, 200);
+    let credential = serde_json::from_slice::<Value>(&first.body).unwrap()["credential"].as_str().unwrap().to_string();
+    let again = redeem(&live, "pair", secret).await;
+    let unknown = redeem(&live, "pair", "never-minted").await;
+    assert_eq!(again.status, 404);
+    assert_eq!(again.bytes, unknown.bytes, "used and unknown answer the same bytes");
+
+    let (_ws, welcome) = hello(&live, &credential).await;
+    assert_eq!(welcome["type"], "welcome", "{welcome}");
+    let device = live.mem.device_by_hash(&crate::auth::hash(&credential)).expect("the paired device");
+    assert!(!device.trusted);
+    assert!(device.name.starts_with("Safari, paired "), "{}", device.name);
+
+    // A paired browser may not pair another.
+    let (mut browser, _) = hello(&live, &credential).await;
+    let refused = call(&mut browser, 1, "access.pairLink", json!({})).await;
+    assert_eq!(refused["error"]["code"], "refused", "{refused}");
+}
+
+/// An invite end to end, then its removal: the guest's socket gets 4403, and its credential at a new hello gets
+/// `unauthenticated` (an error frame, then the close).
+#[tokio::test]
+async fn an_invite_makes_a_guest_and_removing_it_closes_the_guest_with_4403() {
+    let live = start(None).await;
+    let (mut owner, _) = hello(&live, &live.local).await;
+    let invite = call(
+        &mut owner,
+        1,
+        "access.invite",
+        json!({"project": "p1", "name": "Dana", "scope": "all", "tabs": [], "expires": "hour"}),
+    )
+    .await;
+    let link = invite["result"]["link"].as_str().unwrap_or_else(|| panic!("{invite}")).to_string();
+    let secret = link.rsplit_once('#').unwrap().1;
+    let raw = redeem(&live, "invite", secret).await;
+    assert_eq!(raw.status, 200);
+    let credential = serde_json::from_slice::<Value>(&raw.body).unwrap()["credential"].as_str().unwrap().to_string();
+    assert_eq!(redeem(&live, "invite", secret).await.status, 404, "an invite works once");
+
+    let (mut guest, welcome) = hello(&live, &credential).await;
+    assert_eq!(welcome["type"], "welcome", "{welcome}");
+    assert_eq!(welcome["principal"]["kind"], "guest", "{welcome}");
+    let guest_record = live.mem.guest_by_hash(&crate::auth::hash(&credential)).unwrap();
+    assert_eq!(guest_record.name, "Dana");
+    let id = guest_record.id;
+
+    let removed = call(&mut owner, 2, "access.removeGuest", json!({"guest": id.0})).await;
+    assert!(removed.get("result").is_some(), "{removed}");
+    assert_eq!(close_code(&mut guest).await, Some(agentloft_protocol::close::ACCESS_REMOVED));
+
+    let (mut again, first) = hello(&live, &credential).await;
+    assert_eq!(first["type"], "error", "{first}");
+    assert_eq!(first["error"]["code"], "unauthenticated", "{first}");
+    assert!(matches!(close_code(&mut again).await, None | Some(1000)), "then the socket closes, not with 4403");
+}
+
+#[tokio::test]
+async fn the_trusted_device_cannot_be_removed() {
+    let live = start(None).await;
+    let (mut owner, _) = hello(&live, &live.local).await;
+    let answer = call(&mut owner, 1, "access.removeDevice", json!({"device": "local"})).await;
+    assert_eq!(answer["error"]["code"], "badParams", "{answer}");
+}
+
+#[tokio::test]
+async fn an_upgrade_from_another_origin_is_refused_and_one_without_an_origin_proves_itself_at_hello() {
+    let live = start(None).await;
+    for origin in ["http://evil.example", "http://localhost:3000"] {
+        let mut req = format!("ws://localhost:{}/ws", live.port).into_client_request().unwrap();
+        req.headers_mut().insert("origin", origin.parse().unwrap());
+        let stream = TcpStream::connect(live.addr).await.unwrap();
+        let err = tokio_tungstenite::client_async(req, stream).await.expect_err(origin);
+        assert!(err.to_string().contains("403"), "{origin}: {err}");
+    }
+    let ours = format!("http://localhost:{}", live.port);
+    let (_ws, welcome) = hello_with(&live, &live.local, Some(&ours)).await;
+    assert_eq!(welcome["type"], "welcome");
+    let (_ws, nobody) = hello(&live, "").await;
+    assert_eq!(nobody["error"]["code"], "unauthenticated", "an empty token on TCP names no one");
+}

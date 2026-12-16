@@ -1,2 +1,357 @@
-//! The HTTP side: the web client's static files, the redeem route and the WebSocket upgrade, exactly the routes in
-//! `agentloft_protocol::routes::ROUTES`. Not built yet.
+//! The TCP front door (foundations §2, "Front door"; ADR 0020): the web client's static files, `POST /auth/redeem`
+//! and the `/ws` upgrade, exactly the routes in `agentloft_protocol::routes::ROUTES`. Every request and upgrade
+//! passes [`front_door`] first (Host allowlist, exact Origin on a POST and on a browser's upgrade, the canonical
+//! origin for pages), and every response, refusals and redirects included, carries the security headers. No route
+//! sets a cookie or a CORS header.
+
+use std::borrow::Cow;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use agentloft_protocol::routes::{Auth, HttpMethod, ROUTES};
+use agentloft_protocol::{RedeemKind, RedeemRequest, RedeemResponse};
+use axum::body::Body;
+use axum::extract::Request;
+use axum::extract::ws::{self, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{MethodRouter, get, post};
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+use crate::access::Lookup;
+use crate::auth::front_door::{self, Bucket, Decision, Kind};
+use crate::auth::pairing::device_name;
+use crate::auth::{Links, Secret, Transport};
+use crate::ports::{AccessStore, Clock};
+use crate::server::{self, Connections, Daemon};
+
+/// The largest redeem body: `{"kind":"invite","secret":"<43 characters>"}` with room to spare.
+pub const REDEEM_MAX_BYTES: usize = 1024;
+/// One bucket for every redeem: 10 at once, then 1 a second. It never locks anyone out, and its 429 says nothing
+/// about the secret.
+const REDEEM_BURST: u32 = 10;
+const REDEEM_PER_SECOND: u32 = 1;
+
+/// The web client's build, embedded at compile time; empty when `client/dist` did not exist.
+#[derive(rust_embed::Embed)]
+#[folder = "../client/dist"]
+#[allow_missing = true]
+struct Embedded;
+
+/// Where the client's files come from.
+#[derive(Debug, Clone)]
+pub enum Files {
+    /// The build embedded in the binary (the daemon's own).
+    Embedded,
+    /// A folder read at each request: `--client-dir`, debug builds only, and tests.
+    Dir(PathBuf),
+}
+
+impl Files {
+    /// The file at `path` (relative, `/`-separated). Only plain names: no `..`, no hidden names, no `%`, no `\`.
+    fn get(&self, path: &str) -> Option<Cow<'static, [u8]>> {
+        let plain = !path.is_empty()
+            && path.split('/').all(|seg| !seg.is_empty() && !seg.starts_with('.') && !seg.contains(['\\', '%', '\0']));
+        if !plain {
+            return None;
+        }
+        match self {
+            Files::Embedded => Embedded::get(path).map(|f| f.data),
+            Files::Dir(dir) => {
+                let file = dir.join(path);
+                // Symlinks out of the folder are not followed.
+                let meta = std::fs::symlink_metadata(&file).ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                std::fs::read(file).ok().map(Cow::Owned)
+            }
+        }
+    }
+}
+
+/// Shown when there is no client build, so a daemon built without Node still says what to do.
+const HOW_TO_BUILD: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>agentloft</title>\
+</head><body><h1>The web client was not built</h1><p>Run <code>pnpm -C client build</code>, then rebuild the daemon.\
+</p></body></html>";
+
+fn content_type(path: &str) -> &'static str {
+    let ext = path.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    match ext {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "wasm" => "application/wasm",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// What the front door needs besides the daemon.
+pub struct Front {
+    pub links: Arc<Links>,
+    pub access: Arc<dyn AccessStore>,
+    pub clock: Arc<dyn Clock>,
+    pub files: Files,
+    redeem: Mutex<Bucket>,
+}
+
+impl Front {
+    pub fn new(links: Arc<Links>, access: Arc<dyn AccessStore>, clock: Arc<dyn Clock>, files: Files) -> Front {
+        Front { links, access, clock, files, redeem: Mutex::new(Bucket::new(REDEEM_BURST, REDEEM_PER_SECOND)) }
+    }
+
+    fn port(&self) -> u16 {
+        self.links.port().expect("the front door runs only once the port is bound")
+    }
+}
+
+fn empty(status: StatusCode) -> Response {
+    status.into_response()
+}
+
+/// The axum app: one handler per declared route, the front door around all of them, 404 for anything else.
+pub fn app<S: Lookup + Connections + 'static>(daemon: Arc<Daemon<S>>, front: Arc<Front>) -> axum::Router {
+    let mut app = axum::Router::new();
+    for route in ROUTES {
+        app = app.route(route.path, handler(route.method, route.auth, route.path, &daemon, &front));
+    }
+    app.fallback(|| async { empty(StatusCode::NOT_FOUND) }).layer(middleware::from_fn_with_state(front, front_door))
+}
+
+/// The handler of one declared route. A route added to the protocol without a handler here stops the daemon at
+/// start, like a method without one.
+fn handler<S: Lookup + Connections + 'static>(
+    method: HttpMethod,
+    auth: Auth,
+    path: &'static str,
+    daemon: &Arc<Daemon<S>>,
+    front: &Arc<Front>,
+) -> MethodRouter {
+    let front = front.clone();
+    match (method, auth, path) {
+        (HttpMethod::Get, Auth::Static, "/boot.js" | "/assets/{*rest}" | "/theme/{*rest}") => {
+            get(move |req: Request| async move { file(&front, req.uri().path()) })
+        }
+        (HttpMethod::Get, Auth::Static, _) => get(move || async move { page(&front) }),
+        (HttpMethod::Post, Auth::Redeem, "/auth/redeem") => {
+            post(move |headers: HeaderMap, body: Body| async move { redeem(&front, &headers, body).await })
+        }
+        (HttpMethod::Get, Auth::Socket, "/ws") => {
+            let daemon = daemon.clone();
+            get(move |upgrade: WebSocketUpgrade| async move { socket(daemon, upgrade) })
+        }
+        _ => panic!("no HTTP handler for {} {path}", method.name()),
+    }
+}
+
+/// Every app route serves the one page; the client reads its route (and a link's fragment) itself.
+fn page(front: &Front) -> Response {
+    match front.files.get("index.html") {
+        Some(html) => ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html.into_owned()).into_response(),
+        None => ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], HOW_TO_BUILD).into_response(),
+    }
+}
+
+fn file(front: &Front, path: &str) -> Response {
+    let rel = path.trim_start_matches('/');
+    match front.files.get(rel) {
+        Some(bytes) => ([(header::CONTENT_TYPE, content_type(rel))], bytes.into_owned()).into_response(),
+        None => empty(StatusCode::NOT_FOUND),
+    }
+}
+
+/// `application/json`, with or without parameters.
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
+}
+
+/// `POST /auth/redeem`: a one-time secret for a credential. Every failure is a bare status; an unknown, used,
+/// expired or revoked secret is one 404.
+async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
+    if !is_json(headers) {
+        return empty(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let declared = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+    if declared.is_some_and(|n: usize| n > REDEEM_MAX_BYTES) {
+        return empty(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    if front.redeem.lock().expect("redeem bucket").take(tokio::time::Instant::now()).is_err() {
+        crate::audit::front_door_refused("redeem", "rate");
+        return empty(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let Ok(bytes) = axum::body::to_bytes(body, REDEEM_MAX_BYTES).await else {
+        return empty(StatusCode::PAYLOAD_TOO_LARGE);
+    };
+    let Ok(request) = serde_json::from_slice::<RedeemRequest>(&bytes) else {
+        return empty(StatusCode::BAD_REQUEST);
+    };
+    let Ok(credential) = Secret::mint() else {
+        return empty(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    let now = front.clock.now();
+    let redeemed = match request.kind {
+        RedeemKind::Pair => match front.links.pairings.redeem(&request.secret, now.0) {
+            Some(by) => {
+                let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
+                let date = now.rfc3339();
+                let name = device_name(ua, date.get(..10).unwrap_or(&date));
+                match front.access.add_device(&name, credential.hash(), false) {
+                    Ok(device) => {
+                        crate::audit::widened(&by, &device.id);
+                        true
+                    }
+                    Err(e) => {
+                        eprintln!("redeem: the device could not be stored: {e:?}");
+                        return empty(StatusCode::INTERNAL_SERVER_ERROR);
+                    }
+                }
+            }
+            None => false,
+        },
+        RedeemKind::Invite => {
+            match front.access.redeem_invite(&crate::auth::hash(&request.secret), now, credential.hash()) {
+                Ok(guest) => {
+                    crate::audit::redeemed(&guest.id, &guest.name);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+    };
+    if !redeemed {
+        crate::audit::front_door_refused("redeem", "unknown secret");
+        return empty(StatusCode::NOT_FOUND);
+    }
+    let body = serde_json::to_vec(&RedeemResponse { credential: credential.text().to_string() })
+        .expect("the response always serialises");
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// `GET /ws`: at most [`server::MAX_BEFORE_HELLO`] connections wait for their hello; past that, 503.
+fn socket<S: Lookup + Connections + 'static>(daemon: Arc<Daemon<S>>, upgrade: WebSocketUpgrade) -> Response {
+    let Some(waiting) = daemon.before_hello() else {
+        return empty(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    upgrade.max_message_size(server::MAX_CLIENT_MESSAGE).max_frame_size(server::MAX_CLIENT_MESSAGE).on_upgrade(
+        move |ws: WebSocket| async move {
+            let (tx, rx) = ws.split();
+            let tx = tx.with(|m: Message| std::future::ready(Ok::<_, axum::Error>(to_axum(m))));
+            let rx = rx.map(|m| m.map(from_axum));
+            if let Err(e) = server::connection(tx, rx, Transport::Tcp, &daemon, waiting).await {
+                eprintln!("connection ended: {e}");
+            }
+        },
+    )
+}
+
+fn to_axum(m: Message) -> ws::Message {
+    match m {
+        Message::Text(t) => ws::Message::Text(t.as_str().into()),
+        Message::Binary(b) => ws::Message::Binary(b),
+        Message::Ping(b) => ws::Message::Ping(b),
+        Message::Pong(b) => ws::Message::Pong(b),
+        Message::Close(c) => {
+            ws::Message::Close(c.map(|c| ws::CloseFrame { code: u16::from(c.code), reason: c.reason.as_str().into() }))
+        }
+        // The daemon never sends raw frames.
+        Message::Frame(_) => ws::Message::Close(None),
+    }
+}
+
+fn from_axum(m: ws::Message) -> Message {
+    match m {
+        ws::Message::Text(t) => Message::text(t.as_str()),
+        ws::Message::Binary(b) => Message::Binary(b),
+        ws::Message::Ping(b) => Message::Ping(b),
+        ws::Message::Pong(b) => Message::Pong(b),
+        ws::Message::Close(c) => {
+            Message::Close(c.map(|c| CloseFrame { code: CloseCode::from(c.code), reason: c.reason.as_str().into() }))
+        }
+    }
+}
+
+/// Serves `app` on `listener` until the task is dropped. Nagle is off: frames are small and latency matters.
+pub async fn serve(listener: tokio::net::TcpListener, app: axum::Router) {
+    use axum::serve::ListenerExt;
+    let listener = listener.tap_io(|tcp| {
+        let _ = tcp.set_nodelay(true);
+    });
+    if let Err(e) = axum::serve(listener, app).await {
+        eprintln!("http: {e}");
+    }
+}
+
+/// The front door: every request passes here first, and every response leaves through here.
+async fn front_door(
+    axum::extract::State(front): axum::extract::State<Arc<Front>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let headers = req.headers();
+    let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
+    let upgrade = text(header::UPGRADE).is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+    let kind = match *req.method() {
+        Method::GET | Method::HEAD if upgrade => Kind::Upgrade,
+        Method::GET | Method::HEAD => Kind::Static,
+        // A POST, and any other method (which no route takes), must prove our Origin.
+        _ => Kind::Post,
+    };
+    let path = req.uri().path().to_string();
+    let path_and_query = req.uri().path_and_query().map_or("/", |p| p.as_str());
+    let decision = front_door::decide(kind, text(header::HOST), text(header::ORIGIN), path_and_query, front.port());
+    let mut response = match decision {
+        Decision::Pass => next.run(req).await,
+        Decision::Redirect(location) => match HeaderValue::try_from(location) {
+            Ok(location) => (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, location)]).into_response(),
+            Err(_) => empty(StatusCode::BAD_REQUEST),
+        },
+        Decision::Refuse(why) => {
+            let kind = match kind {
+                Kind::Static => "static",
+                Kind::Post => "post",
+                Kind::Upgrade => "upgrade",
+            };
+            let why = match why {
+                front_door::Why::Host => "host",
+                front_door::Why::Origin => "origin",
+            };
+            crate::audit::front_door_refused(kind, why);
+            empty(StatusCode::FORBIDDEN)
+        }
+    };
+    let out = response.headers_mut();
+    for (name, value) in front_door::security_headers(sees_a_secret(&path)) {
+        out.insert(name, HeaderValue::from_static(value));
+    }
+    out.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static(cache_control(&path)));
+    response
+}
+
+/// The pages a link's secret lands on, and the redeem route: never stored by a cache.
+fn sees_a_secret(path: &str) -> bool {
+    path == "/open" || path == "/join" || path.starts_with("/auth/")
+}
+
+/// Hashed asset names never change; the boot script, the themes and the page keep stable names, so they are
+/// revalidated every time.
+fn cache_control(path: &str) -> &'static str {
+    if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "no-cache" }
+}
+
+#[cfg(test)]
+mod tests;

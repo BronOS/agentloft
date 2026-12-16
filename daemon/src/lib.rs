@@ -43,6 +43,9 @@ use crate::router::Router;
 use crate::state::{Ports, Spawner, State};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+/// The daemon's port when `--port` is not given.
+pub const DEFAULT_PORT: u16 = 7433;
+
 /// How long an exiting daemon waits for its connections to take their close frames.
 const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -170,15 +173,22 @@ pub fn load_principals(text: &str) -> Result<Principals, String> {
     Ok(Principals { tokens, model })
 }
 
-/// The daemon's router with every protocol method's handler; `run` refuses to start if one is missing.
+/// The daemon's router with every protocol method's handler, its links on port 7433 (tests; `run` uses
+/// [`router_with`] and the bound port).
 pub fn router() -> Router<State> {
+    router_with(Arc::new(auth::Links::on(DEFAULT_PORT)))
+}
+
+/// The daemon's router with every protocol method's handler; `run` refuses to start if one is missing. `links` holds
+/// the pairing secrets and the bound port, shared with the front door.
+pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     let mut r = Router::default();
     projects::register(&mut r);
     handlers::state::register(&mut r);
     handlers::terminal::register(&mut r);
     handlers::client::register(&mut r);
     handlers::settings::register(&mut r);
-    handlers::access::register(&mut r);
+    handlers::access::register(&mut r, links);
     r
 }
 

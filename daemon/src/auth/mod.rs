@@ -3,13 +3,14 @@
 //! presents, and looks a caller up by that hash. No type here prints a secret: [`Secret`]'s `Debug` is redacted, so
 //! a `{:?}` in a log line cannot leak one.
 
+pub mod end;
 pub mod front_door;
 pub mod pairing;
 pub mod socket;
 pub mod token_file;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use agentloft_protocol::{DeviceId, TerminalId};
 use rand::TryRngCore;
@@ -82,6 +83,38 @@ fn base64url(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// What the link-making handlers share with the front door: the waiting pairing secrets, and the port the daemon
+/// actually bound (links and the Host allowlist use it, never a configured number).
+#[derive(Default)]
+pub struct Links {
+    pub pairings: pairing::Pairings,
+    port: OnceLock<u16>,
+}
+
+impl Links {
+    /// Links for a daemon listening on `port`.
+    pub fn on(port: u16) -> Links {
+        let links = Links::default();
+        links.bound(port);
+        links
+    }
+
+    /// Records the bound port, once.
+    pub fn bound(&self, port: u16) {
+        let _ = self.port.set(port);
+    }
+
+    /// The bound port, or `None` before the daemon listens.
+    pub fn port(&self) -> Option<u16> {
+        self.port.get().copied()
+    }
+
+    /// `http://localhost:<port>`, or `None` before the daemon listens.
+    pub fn origin(&self) -> Option<String> {
+        self.port.get().map(|p| front_door::canonical_origin(*p))
+    }
 }
 
 /// Which listener a `hello` arrived on: the TCP front door (browsers, Tauri, tests) or the local socket (`aloft`).
