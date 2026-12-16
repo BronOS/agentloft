@@ -249,7 +249,9 @@ describe('the child environment and folder', { timeout: 60_000 }, () => {
       }
       const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '\n')
       const env = plain(await out(['/usr/bin/env']))
-      assert.doesNotMatch(env, /AGENTLOFT_/, env)
+      // The child gets its own agent token and nothing else of the daemon's environment.
+      assert.match(env, /^AGENTLOFT_TOKEN=[A-Za-z0-9_-]{43}\r?$/m, env)
+      assert.doesNotMatch(env.replace(/^AGENTLOFT_TOKEN=.*$/m, ''), /AGENTLOFT_/, env)
       assert.match(env, /^TERM=xterm-256color\r?$/m)
       assert.match(env, /^COLORTERM=truecolor\r?$/m)
       assert.match(env, /^HOME=\/nonexistent-qa-home\r?$/m, 'the rest of the environment passes through')
