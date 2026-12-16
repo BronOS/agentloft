@@ -101,4 +101,61 @@ mod tests {
         std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(bind(&run.join("aloft.sock")).unwrap_err().contains("mode 0755"));
     }
+
+    /// The credentials of a daemon with a token file, one paired device, one guest and one terminal's agent.
+    struct Fixture {
+        credentials: crate::auth::Credentials,
+        local: crate::auth::Secret,
+        device: crate::auth::Secret,
+        agent: String,
+    }
+
+    fn fixture() -> Fixture {
+        use crate::ports::{AccessStore, AgentTokens as _};
+        use std::sync::Arc;
+        let model = Arc::new(crate::ports::fake::MemModel::new(crate::ports::Time(0)));
+        let device = crate::auth::Secret::mint().unwrap();
+        model.add_device("Safari, paired 2026-12-15", device.hash(), false).unwrap();
+        let agents = Arc::new(crate::auth::AgentTokens::default());
+        let agent = agents.mint(agentloft_protocol::TerminalId(3));
+        let local = crate::auth::Secret::mint().unwrap();
+        let credentials = crate::auth::Credentials::new(local.hash(), model, agents);
+        Fixture { credentials, local, device, agent }
+    }
+
+    use crate::access::Identity;
+    use crate::auth::Transport::{Socket, Tcp};
+
+    #[test]
+    fn an_empty_token_on_tcp_is_refused() {
+        let f = fixture();
+        assert_eq!(f.credentials.authenticate("", Tcp), None);
+        assert_eq!(f.credentials.authenticate("", Socket), Some(Identity::LocalShell));
+    }
+
+    #[test]
+    fn a_token_file_token_on_the_socket_is_refused() {
+        let f = fixture();
+        assert_eq!(f.credentials.authenticate(f.local.text(), Socket), None);
+        assert_eq!(f.credentials.authenticate(f.device.text(), Socket), None, "nor a paired device's");
+        let local = Some(Identity::Owner { device: agentloft_protocol::DeviceId::local() });
+        assert_eq!(f.credentials.authenticate(f.local.text(), Tcp), local, "it is this Mac on TCP");
+    }
+
+    #[test]
+    fn an_agent_token_on_tcp_is_refused() {
+        let f = fixture();
+        assert_eq!(f.credentials.authenticate(&f.agent, Tcp), None);
+        let agent = Some(Identity::Agent { terminal: agentloft_protocol::TerminalId(3) });
+        assert_eq!(f.credentials.authenticate(&f.agent, Socket), agent);
+        assert_eq!(f.credentials.authenticate("unknown", Socket), None, "never falls back to the local shell");
+    }
+
+    #[test]
+    fn a_forgotten_agent_token_names_no_one() {
+        use crate::ports::AgentTokens as _;
+        let f = fixture();
+        f.credentials.agents.forget(agentloft_protocol::TerminalId(3));
+        assert_eq!(f.credentials.authenticate(&f.agent, Socket), None);
+    }
 }

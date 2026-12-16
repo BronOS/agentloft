@@ -254,8 +254,8 @@ pub struct Fatal {
 /// before it touches the first one's token file or socket.
 pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), Fatal> {
     let fatal = |code, message: String| Fatal { code, message };
-    auth::token_file::ensure_private_dir(&data).map_err(|e| fatal(2, e))?;
     let socket_path = agentloft_protocol::paths::socket_path(&data).map_err(|e| fatal(2, e.to_string()))?;
+    auth::token_file::ensure_private_dir(&data).map_err(|e| fatal(2, e))?;
     let principals = match &config.principals {
         Some(file) => {
             let text = std::fs::read_to_string(file).map_err(|e| fatal(2, format!("{}: {e}", file.display())))?;
@@ -363,6 +363,79 @@ mod tests {
         assert_eq!(parse_args(args(&["--port", "0"])).unwrap().port, 0);
         assert_eq!(parse_args(args(&[])).unwrap().port, DEFAULT_PORT);
         assert!(parse_args(args(&["--port", "65536"])).is_err());
+    }
+
+    fn no_terminals() -> Spawner {
+        Spawner {
+            backend: None,
+            grid: Arc::new(|c, r| Box::new(terminal::fake::ReplayGrid::new(c, r))),
+            env: Vec::new(),
+        }
+    }
+
+    /// Runs the daemon expecting it to refuse to start; returns its exit code and message.
+    async fn refused(port: u16, data: &std::path::Path) -> (i32, String) {
+        let config = parse_args(args(&["--port", &port.to_string()])).unwrap();
+        let run = run(config, data.to_path_buf(), no_terminals());
+        let fatal = tokio::time::timeout(std::time::Duration::from_secs(10), run)
+            .await
+            .expect("refuses at once")
+            .expect_err("refuses to start");
+        (fatal.code, fatal.message)
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_refuses_to_start() {
+        let dir = auth::testdir::TestDir::new();
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        let (code, message) = refused(port, dir.path()).await;
+        assert_eq!(code, 2);
+        assert!(message.contains(&port.to_string()), "{message}");
+        assert!(!dir.path().join(auth::token_file::FILE_NAME).exists(), "nothing written before the port");
+    }
+
+    #[tokio::test]
+    async fn a_squatted_v6_loopback_refuses_to_start() {
+        let dir = auth::testdir::TestDir::new();
+        let Ok(held) = std::net::TcpListener::bind("[::1]:0") else {
+            eprintln!("no IPv6 loopback here: nothing can squat it");
+            return;
+        };
+        let port = held.local_addr().unwrap().port();
+        let (code, message) = refused(port, dir.path()).await;
+        assert_eq!(code, 2);
+        assert!(message.contains("::1"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_loose_data_folder_refuses_to_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = auth::testdir::TestDir::new();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o750)).unwrap();
+        let (code, message) = refused(0, &data).await;
+        assert_eq!((code, message.contains("0750")), (2, true), "{message}");
+
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        let (code, message) = refused(0, &link).await;
+        assert_eq!(code, 2, "a symlinked data folder: {message}");
+        // Another owner needs a second user; `token_file`'s own tests check the owner rule.
+    }
+
+    #[tokio::test]
+    async fn a_socket_path_over_104_bytes_refuses_to_start() {
+        let dir = auth::testdir::TestDir::new();
+        let data = dir.path().join("d".repeat(100));
+        let (code, message) = refused(0, &data).await;
+        assert_eq!(code, 2);
+        assert!(message.contains("longer than 103 bytes"), "{message}");
+        assert!(!data.exists(), "refused before anything is created");
     }
 
     #[test]
