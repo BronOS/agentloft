@@ -48,9 +48,14 @@ function DeviceRow({ d, me }: { d: DeviceInfo; me: string | null }) {
         </b>
         <small>{self ? 'this browser' : d.online ? 'connected now' : `seen ${when(d.lastSeen)}`}</small>
       </div>
-      <button type="button" className="al-small al-danger" onClick={() => void remove()}>
-        {self ? 'Sign out' : 'Remove'}
-      </button>
+      {d.trusted ? (
+        // This Mac holds the local token file: the daemon refuses to remove it, so nothing offers to.
+        <small className="hint">Always has access</small>
+      ) : (
+        <button type="button" className="al-small al-danger" onClick={() => void remove()}>
+          {self ? 'Sign out' : 'Remove'}
+        </button>
+      )}
     </div>
   )
 }
