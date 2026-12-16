@@ -85,7 +85,12 @@ dependencies = [
 name = "aloft"
 version = "0.1.0"
 dependencies = [
+ "agentloft-daemon",
  "agentloft-protocol",
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
 ]
 
 [[package]]
