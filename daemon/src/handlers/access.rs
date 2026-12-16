@@ -10,7 +10,7 @@ use agentloft_protocol::{
     AccessRevokeInvite, DeviceId, Empty, InviteExpiry, ScopeKind,
 };
 
-use crate::access::Scope;
+use crate::access::{Identity, Scope};
 use crate::auth::{Links, Secret};
 use crate::ports::{Ending, NewInvite, Time};
 use crate::router::{HandlerError, Router};
@@ -84,10 +84,15 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         if p.device == DeviceId::local() {
             return Err(HandlerError::bad_params("this Mac cannot be removed"));
         }
-        let invites = s.revoke.end(Ending::Device(p.device.clone()))?;
+        let ended = s.revoke.end(Ending::Device(p.device.clone()))?;
         crate::audit::ended(&caller.identity, &format!("device {}", p.device.0));
-        // The invites it left pending went with it: each gets its line, as a revoked invite does.
-        for invite in invites {
+        // What went with it gets its own line each, as a removed guest or a revoked invite does.
+        for who in &ended.identities {
+            if let Identity::Guest { id } = who {
+                crate::audit::ended(&caller.identity, &format!("guest {} (with device {})", id.0, p.device.0));
+            }
+        }
+        for invite in &ended.invites {
             crate::audit::ended(&caller.identity, &format!("invite {} (with device {})", invite.0, p.device.0));
         }
         Ok(Empty {})
