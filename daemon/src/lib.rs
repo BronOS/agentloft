@@ -209,6 +209,12 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     domains.wire(open.clone(), state.live_status());
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);
+    // The stored tabs come back before anyone can connect: shells fresh, commands stopped, missing folders marked.
+    let restored = state.restore().await;
+    eprintln!(
+        "agentloft-daemon: restored tabs: {} started, {} stopped, {} with a missing folder",
+        restored.started, restored.stopped, restored.missing
+    );
 
     let credentials = Arc::new(auth::Credentials::new(local, domains.clone(), agents));
     let daemon = Arc::new(server::Daemon::with(
