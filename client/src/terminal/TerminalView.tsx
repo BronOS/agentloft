@@ -164,18 +164,27 @@ export function TerminalView({
         if (terminal !== undefined) session.call('terminal.input', { terminal, data }).catch(() => {})
       })
     } else {
-      // A guest's keys never reach the program; the first one says why.
+      // A guest's keys never reach the program; the first one says why. Keys typed at the page itself count too: a
+      // click below the terminal's last row leaves focus on the page.
       const said = (e: Event) => {
-        if (e instanceof KeyboardEvent && (e.metaKey || MODIFIERS.has(e.key))) return
+        const at = e.target instanceof Node ? e.target : null
+        if (at !== document.body && !pane.contains(at)) return
+        if (e instanceof KeyboardEvent && (e.metaKey || e.ctrlKey || MODIFIERS.has(e.key))) return
         setTypedOn(visible.stream?.terminal ?? null)
       }
-      pane.addEventListener('keydown', said, true)
-      pane.addEventListener('paste', said, true)
+      document.addEventListener('keydown', said, true)
+      document.addEventListener('paste', said, true)
       offs.push(() => {
-        pane.removeEventListener('keydown', said, true)
-        pane.removeEventListener('paste', said, true)
+        document.removeEventListener('keydown', said, true)
+        document.removeEventListener('paste', said, true)
       })
     }
+    // A click anywhere in the pane, below the last row too, focuses the terminal.
+    const focus = (e: MouseEvent) => {
+      if (e.button === 0) setTimeout(() => xterm.focus(), 0)
+    }
+    pane.addEventListener('mousedown', focus)
+    offs.push(() => pane.removeEventListener('mousedown', focus))
     offs.push(
       session.onClient((c) => {
         setConnection(c?.connection ?? null)

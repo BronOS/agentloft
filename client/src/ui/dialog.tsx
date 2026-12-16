@@ -24,7 +24,11 @@ export function Dialog({
   useEffect(() => {
     const d = ref.current
     if (!d) return
-    if (open && !d.open) d.showModal()
+    if (open && !d.open) {
+      d.showModal()
+      // The first field takes focus, not the close button (a space typed there would close the dialog).
+      d.querySelector<HTMLElement>('[data-autofocus], .al-dialog-body :is(input, select, textarea):not([disabled])')?.focus()
+    }
     if (!open && d.open) d.close()
   }, [open])
   useEffect(() => {

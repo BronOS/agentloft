@@ -162,8 +162,6 @@ export function OpenProject({
           autoComplete="off"
           aria-invalid={error ? true : undefined}
           aria-describedby={`${id}-h`}
-          // oxlint-disable-next-line jsx-a11y/no-autofocus -- the dialog's one field
-          autoFocus
         />
         <span className="al-help" id={`${id}-h`}>
           {error ?? (recent.length ? `Recent: ${recent.join(', ')}` : 'A folder path, such as ~/code/my-project.')}
@@ -220,8 +218,6 @@ export function CommandDialog({
           placeholder="pnpm dev"
           aria-describedby={`${id}-h`}
           style={{ fontFamily: 'var(--al-font-mono)' }}
-          // oxlint-disable-next-line jsx-a11y/no-autofocus -- the dialog's one field
-          autoFocus
         />
         <span className="al-help" id={`${id}-h`}>
           {line.trim() === ''
@@ -286,8 +282,6 @@ export function RenameDialog({ tab, onClose }: { tab: TabInfo | null; onClose: (
           maxLength={200}
           onChange={(e) => setTitle(e.target.value)}
           aria-describedby={error ? `${id}-h` : undefined}
-          // oxlint-disable-next-line jsx-a11y/no-autofocus -- the dialog's one field
-          autoFocus
         />
         {error ? (
           <span className="al-help" id={`${id}-h`}>
