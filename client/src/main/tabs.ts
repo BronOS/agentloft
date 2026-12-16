@@ -51,3 +51,9 @@ export function guestSelection(m: Model, terminal: number | undefined): { projec
   const tabs = m.tabs[project.id] ?? []
   return { project, tab: tabs.find((t) => t.terminal === terminal) ?? tabs[0] ?? null }
 }
+
+/** A command tab's title: its program's name alone ('/usr/bin/git log -p' is 'git'). The arguments stay out of it,
+ * since a guest sees titles and never a command's arguments. */
+export function programName(argv: readonly string[]): string {
+  return argv[0]?.split('/').findLast((part) => part !== '') ?? 'command'
+}

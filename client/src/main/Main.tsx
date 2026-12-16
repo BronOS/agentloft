@@ -13,7 +13,7 @@ import { toast, Toasts } from '../ui/toast.tsx'
 import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
 import { TitleEditor } from './rename.tsx'
 import { PlusMenu, ProjectButton, projectColour, Rail, TabList } from './Side.tsx'
-import { guestSelection, selection, tabStatus } from './tabs.ts'
+import { guestSelection, programName, selection, tabStatus } from './tabs.ts'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -280,7 +280,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
                   {tab.title}
                 </span>
               )}
-              <span className="meta">{tab.argv ? tab.argv.join(' ') : 'shell'}</span>
+              <span className="meta">{tab.argv ? tab.argv.join(' ') : tab.kind}</span>
               <span className="sp" />
               {guest ? null : <TabActions tab={tab} onRename={() => setRenaming(tab)} onClose={() => closeTab(tab)} />}
             </div>
@@ -314,7 +314,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               go(p.id)
             }}
           />
-          <CommandDialog open={command} onClose={() => setCommand(false)} onRun={(argv) => openTab({ kind: 'command', argv }, argv.join(' '))} />
+          <CommandDialog open={command} onClose={() => setCommand(false)} onRun={(argv) => openTab({ kind: 'command', argv }, programName(argv))} />
           <RenameDialog
             tab={renaming}
             onClose={() => {

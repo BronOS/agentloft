@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { startDaemon, type Daemon, type Seeded } from './fixture.ts'
-import { joinAsGuest } from './pages.ts'
+import { joinAsGuest, signIn } from './pages.ts'
 
 let daemon: Daemon
 let seeded: Seeded
@@ -39,3 +39,26 @@ test('an "only these tabs" guest sees just those tabs', async ({ context }) => {
   await expect(guest.getByRole('main', { name: 't2' })).toBeVisible()
   await expect(guest.getByText('t1', { exact: true })).toHaveCount(0)
 })
+
+test('a Command… tab is titled with its program alone, and a guest never sees its arguments', async ({ page, context }) => {
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${seeded.project}`)
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Command…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New tab: command' })
+  await dialog.getByLabel('Command').fill('/bin/sleep 271828')
+  await dialog.getByRole('button', { name: 'Start' }).click()
+  const tabs = page.getByRole('list', { name: 'Tabs' })
+  await expect(tabs.locator('.vt .lbl', { hasText: /^sleep$/ })).toHaveCount(1)
+  await expect(page.getByRole('main').locator('.ch .title')).toHaveText('sleep')
+  // The owner still sees the whole command under the title.
+  await expect(page.getByRole('main').locator('.ch .meta')).toHaveText('/bin/sleep 271828')
+
+  const guest = await joinAsGuest(context, await daemon.invite({ project: seeded.project }))
+  await guest.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 'sleep', exact: true }).click()
+  await expect(guest.getByRole('main').locator('.ch .title')).toHaveText('sleep')
+  await expect(guest.getByRole('main').locator('.ch .meta')).toHaveText('command')
+  expect(await guest.locator('body').innerText()).not.toContain('271828')
+  expect(await guest.title()).not.toContain('271828')
+})
+
