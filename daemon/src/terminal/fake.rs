@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 
@@ -42,6 +42,10 @@ pub struct FakeScript {
     pub fail_spawn: bool,
     /// The hangup is ignored: only the kill after [`FAKE_HANGUP_GRACE`] ends the program.
     pub ignore_hangup: bool,
+    /// The program dies on the hangup, but a job it started ignores it: only the kill after [`FAKE_HANGUP_GRACE`]
+    /// ends the job ([`FakeLog::jobs_killed`]). The hangup call returns a fifth of that grace after the program
+    /// died, as a signal to a large process group can take a while: whoever reaps the program gets there first.
+    pub job_ignores_hangup: bool,
 }
 
 /// How long a program that ignores the hangup lives on after it, before the kill ends it.
@@ -54,6 +58,7 @@ pub struct FakeLog {
     writes: Mutex<Vec<u8>>,
     resizes: Mutex<Vec<(u16, u16)>>,
     kills: AtomicUsize,
+    jobs_killed: AtomicUsize,
 }
 
 impl FakeLog {
@@ -69,6 +74,10 @@ impl FakeLog {
     }
     pub fn kills(&self) -> usize {
         self.kills.load(Ordering::SeqCst)
+    }
+    /// Jobs that ignored the hangup ([`FakeScript::job_ignores_hangup`]) and were killed after the grace.
+    pub fn jobs_killed(&self) -> usize {
+        self.jobs_killed.load(Ordering::SeqCst)
     }
 }
 
@@ -107,6 +116,7 @@ impl PtyBackend for FakeBackend {
             echo: self.script.echo,
             stall_writes: self.script.stall_writes,
             ignore_hangup: self.script.ignore_hangup,
+            job_ignores_hangup: self.script.job_ignores_hangup,
         }))
     }
 }
@@ -146,6 +156,7 @@ struct FakeProcess {
     echo: bool,
     stall_writes: bool,
     ignore_hangup: bool,
+    job_ignores_hangup: bool,
 }
 
 impl PtyProcess for FakeProcess {
@@ -175,6 +186,7 @@ impl PtyProcess for FakeProcess {
             life: self.life.clone(),
             pipe: self.pipe.clone(),
             ignore_hangup: self.ignore_hangup,
+            job: self.job_ignores_hangup.then(|| Arc::new(AtomicBool::new(true))),
         })
     }
 
@@ -189,6 +201,8 @@ struct FakeKill {
     life: Arc<Life>,
     pipe: Arc<Pipe>,
     ignore_hangup: bool,
+    /// The job of [`FakeScript::job_ignores_hangup`]: alive while true.
+    job: Option<Arc<AtomicBool>>,
 }
 
 impl Kill for FakeKill {
@@ -202,6 +216,9 @@ impl Kill for FakeKill {
             self.life.exit(None);
             self.pipe.close();
         }
+        if self.job.is_some() {
+            thread::sleep(FAKE_HANGUP_GRACE / 5);
+        }
         Ok(())
     }
 
@@ -210,6 +227,12 @@ impl Kill for FakeKill {
             thread::sleep(FAKE_HANGUP_GRACE);
             self.life.exit(None);
             self.pipe.close();
+        }
+        if let Some(job) = &self.job {
+            thread::sleep(FAKE_HANGUP_GRACE);
+            if job.swap(false, Ordering::SeqCst) {
+                self.log.jobs_killed.fetch_add(1, Ordering::SeqCst);
+            }
         }
         Ok(())
     }

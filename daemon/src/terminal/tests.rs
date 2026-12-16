@@ -464,3 +464,13 @@ async fn slices_are_cut_between_characters() {
     }
     assert_eq!(seen, piece);
 }
+
+/// Whoever waits for the exit (the daemon, before it exits) also waits for the kill of what ignored the hangup, even
+/// when the program dies on the hangup and is reaped before `close` has handed over its kill.
+#[tokio::test]
+async fn the_exit_waits_for_the_kill_even_when_the_program_is_reaped_first() {
+    let (terminal, backend) = start(FakeScript { job_ignores_hangup: true, ..FakeScript::default() });
+    terminal.close();
+    assert_eq!(exited(&terminal).await, None);
+    assert_eq!(backend.log.jobs_killed(), 1, "the job is gone when the exit is reported");
+}
