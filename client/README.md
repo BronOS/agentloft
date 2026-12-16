@@ -1,0 +1,25 @@
+# client: the web client
+
+The React single-page app the daemon serves (foundations §1). It is built to a static `dist/`, which the daemon embeds
+at compile time, so a client always matches its daemon.
+
+- `theme/`: the design system.
+  - `al.css` is the component stylesheet, verbatim from `docs/ux/system`; plugins load the same file later.
+  - `themes.json` holds the themes as data, light and dark, terminal palette included.
+  - `theme-css.ts` compiles `themes.json` to `theme.css` with `light-dark()`.
+  - `contrast.test.ts` holds every theme to the contrast rule.
+- `public/boot.js` puts the stored theme and scheme on `<html>` before anything paints. It is the only classic
+  script; the daemon's CSP allows scripts from files only.
+- `src/` is the app. The terminal pieces it shares with `desktop/` are in `sdk/src/xterm/`.
+- `test/` checks the dependency allowlist and the built `dist/`: no inline script, the stable theme paths, and the
+  300 kB gzip budget of the main chunk.
+
+From the repo root, after `pnpm install`:
+
+```sh
+pnpm -C client build       # dist/
+pnpm -C client dev         # rebuild on save; run a debug daemon with --client-dir client/dist
+pnpm -C client typecheck
+pnpm -C client lint        # oxlint
+pnpm -C client test        # builds, then Vitest
+```

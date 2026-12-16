@@ -27,9 +27,9 @@ the v1 findings), and every Step 3 screen follows it.
 - `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all` (width 120, `rustfmt.toml`).
 - `cargo run -p agentloft-protocol --bin gen`: regenerate `sdk/src/protocol.gen.ts` and `protocol/capabilities.md`
   after any protocol change, and commit both (tests compare the bytes).
-- In `sdk/`: `npm run typecheck` (includes `test/types.check.ts`, compile-time checks of the typed client) and
-  `npm test` (builds the daemon and runs it end to end; the daemon is started with `--exit-with-stdin`, so it never
-  outlives the runner).
+- `pnpm install` once at the root (a pnpm workspace: `client/`, `sdk/`), then `pnpm -C sdk typecheck` (includes
+  `test/types.check.ts`, compile-time checks of the typed client) and `pnpm -C sdk test` (builds the daemon and runs it
+  end to end; the daemon is started with `--exit-with-stdin`, so it never outlives the runner).
 - `cargo build --release -p agentloft-daemon -p agentloft-bench && target/release/agentloft-bench`: the bench. One
   line per measure; exit 1 is a failed gate, 2 a bench that could not run. The defaults are CI's budgets (memory < 50
   MB, echo p99 < 50 ms, flood ping reported); on a person's machine add `--echo-p99-ms 10 --flood-ping-p99-ms 50`.

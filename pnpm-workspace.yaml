@@ -1,0 +1,14 @@
+# The TypeScript side of the repo (foundations §7): the web client and the SDK it is built on. `desktop/` stays on its
+# own npm lock (its Tauri CLI is outside CI) and reaches the SDK through a Vite alias.
+packages:
+  - client
+  - sdk
+minimumReleaseAgeExclude:
+  - vite@8.4.4
+
+# pnpm's hidden hoisting would let the SDK's headless xterm addons resolve the browser package `@xterm/xterm` (a
+# dependency of the client): the SDK's tests type those addons against `@xterm/headless` instead
+# (`sdk/test/fidelity/xterm.d.ts`), so xterm packages are never hoisted.
+hoistPattern:
+  - '*'
+  - '!@xterm/*'
