@@ -110,6 +110,8 @@ struct Queue {
     /// Set once by `close`; the writer sends it and ends.
     close: Option<CloseFrame>,
     closed: bool,
+    /// Closed by `close`, which cuts short the frame being written.
+    cut: bool,
 }
 
 impl Queue {
@@ -122,6 +124,8 @@ impl Queue {
 struct Level {
     bytes: usize,
     closed: bool,
+    /// Closed by `close` (not `finish`): a frame being written when it came goes no further.
+    cut: bool,
 }
 
 fn is_text(msg: &Message) -> bool {
@@ -291,6 +295,7 @@ impl Outbox {
             return;
         }
         q.closed = true;
+        q.cut = true;
         for msg in q.frames.drain(..) {
             if is_text(&msg) {
                 q.text -= msg.len();
@@ -355,7 +360,14 @@ impl Outbox {
             match next {
                 Ok(Some(msg)) => {
                     let (len, text) = (msg.len(), is_text(&msg));
-                    let sent = tokio::time::timeout(stall, sink.send(msg)).await;
+                    // A `close` (a revoke) that comes while this frame is written stops the wait for it: the close
+                    // frame goes next, not after a slow socket took the frame or stalled.
+                    let mut level = self.inner.level.subscribe();
+                    let sent = tokio::select! {
+                        biased;
+                        sent = tokio::time::timeout(stall, sink.send(msg)) => Some(sent),
+                        _ = level.wait_for(|l| l.cut) => None,
+                    };
                     {
                         let mut q = self.lock();
                         if text {
@@ -365,6 +377,14 @@ impl Outbox {
                         }
                         self.changed(&q);
                     }
+                    let Some(sent) = sent else {
+                        let close = self.lock().close.take();
+                        let ended = close.as_ref().map_or(Ended::Closed { code: 1000, reason: String::new() }, |c| {
+                            Ended::Closed { code: c.code.into(), reason: c.reason.to_string() }
+                        });
+                        Self::send_close(&mut sink, close, stall).await;
+                        return ended;
+                    };
                     match sent {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => {
@@ -408,7 +428,7 @@ impl Outbox {
     }
 
     fn changed(&self, q: &Queue) {
-        self.inner.level.send_replace(Level { bytes: q.total(), closed: q.closed });
+        self.inner.level.send_replace(Level { bytes: q.total(), closed: q.closed, cut: q.cut });
     }
 
     /// The text frames queued and not yet written, for tests.
@@ -511,6 +531,54 @@ mod tests {
         assert_eq!(to_guest, [true, false, false, true], "only the first list and its own tab's rename");
         assert!(lists.iter().all(|l| owner.send_event::<TabsChanged>(l)), "the owner sees every change");
         assert_eq!(guest.seq(), 2, "a skipped list takes no seq");
+    }
+
+    /// A socket that takes nothing, ever.
+    struct Stuck;
+    impl futures_util::Sink<Message> for Stuck {
+        type Error = std::io::Error;
+        fn poll_ready(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+        fn start_send(self: std::pin::Pin<&mut Self>, _: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    /// A revoke while a frame is being written to a slow socket does not wait behind it: the writer stops waiting at
+    /// once, offers the 4403 (for the close's own bounded flush), and ends Closed, before the frame's 30 s stall.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_cuts_short_the_frame_being_written() {
+        let out = outbox(Limits::default());
+        let frame = agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::Failed, "a frame");
+        out.send_text(&ServerMessage::Error { id: None, error: frame }).unwrap();
+        let writer = tokio::spawn({
+            let out = out.clone();
+            async move { out.drain(Stuck).await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let started = tokio::time::Instant::now();
+        out.close(CloseCode::from(4403), "access removed");
+        let ended = writer.await.unwrap();
+        assert!(matches!(&ended, Ended::Closed { code: 4403, .. }), "{ended:?}");
+        // Only the close frame's own bounded send and flush, not the frame's 30 s stall first.
+        assert!(started.elapsed() <= 2 * CLOSE_FLUSH, "waited {:?}", started.elapsed());
+        assert!(started.elapsed() < Limits::default().stall);
     }
 
     fn small() -> Limits {
