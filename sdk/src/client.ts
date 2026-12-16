@@ -71,6 +71,9 @@ export class Client {
   readonly principal: PrincipalKind
   /** This connection's id: a terminal's size owner is named by it. */
   readonly connection: number
+  /** The web client build the daemon serves (empty when none). A page built otherwise is out of date: the daemon
+   * was updated under it. */
+  readonly client: string
   /** Resolves once the connection is closed, by either side. */
   readonly closed: Promise<Closed>
   readonly #ws: WebSocket
@@ -87,10 +90,11 @@ export class Client {
   #syncing = 0
   #held: Held[] = []
 
-  private constructor(ws: WebSocket, principal: PrincipalKind, connection: number) {
+  private constructor(ws: WebSocket, principal: PrincipalKind, connection: number, client: string) {
     this.#ws = ws
     this.principal = principal
     this.connection = connection
+    this.client = client
     ws.addEventListener('message', (event) => {
       if (typeof event.data === 'string') this.#onText(event.data)
       else this.#onBinary(event.data as ArrayBuffer)
@@ -125,7 +129,7 @@ export class Client {
           return
         }
         const msg = JSON.parse(event.data) as ServerMessage
-        if (msg.type === 'welcome') done(() => resolve(new Client(ws, msg.principal, msg.connection)))
+        if (msg.type === 'welcome') done(() => resolve(new Client(ws, msg.principal, msg.connection, msg.client)))
         else if (msg.type === 'error') done(() => reject(new ProtocolError(msg.error.code, msg.error.message)))
         else done(() => reject(new ProtocolError('badMessage', `expected welcome, got ${msg.type}`)))
       }

@@ -26,6 +26,7 @@ export class StubSocket {
     protocol: 2,
     principal: { kind: 'owner', device: 'd1', trusted: false },
     connection: 7,
+    client: '',
   })
 
   constructor(url: string) {

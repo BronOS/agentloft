@@ -382,6 +382,7 @@ where
         protocol: PROTOCOL_VERSION,
         principal: principal_kind(&who, &grant),
         connection: id.0,
+        client: crate::http::client_build().to_string(),
     };
     let _ = outbox.send_text(&welcome);
     daemon.open.insert(id, who.clone(), outbox.clone());

@@ -395,7 +395,7 @@ mod tests {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message;
         let s = state();
-        let tokens = std::collections::HashMap::from([("owner".to_string(), owner())]);
+        let tokens = std::collections::HashMap::from([("owner".to_string(), owner()), ("guest".to_string(), guest(1))]);
         let open = Arc::new(crate::server::Open::default());
         let daemon = Arc::new(crate::server::Daemon::new(crate::router(), s, tokens, Limits::default(), open));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -415,5 +415,10 @@ mod tests {
         assert_eq!(first("nobody", v + 1).await["error"]["code"], "protocolMismatch", "the version is checked first");
         assert_eq!(first("nobody", v).await["error"]["code"], "unauthenticated");
         assert_eq!(first("owner", v).await["type"], "welcome");
+        // Every welcome names the client build, a guest's too.
+        for token in ["owner", "guest"] {
+            let welcome = first(token, v).await;
+            assert_eq!(welcome["client"], crate::http::client_build(), "{token}");
+        }
     }
 }
