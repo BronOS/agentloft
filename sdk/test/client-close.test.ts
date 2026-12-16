@@ -75,6 +75,9 @@ describe('the client on a bad frame', { timeout: 10_000 }, () => {
       assert.equal(client.connection, 7)
       assert.deepEqual(await client.closed, { code: BAD_FRAME, reason: 'bad frame' })
       assert.equal(serverSawClose, BAD_FRAME)
+      // A call after the close is refused at once rather than waiting forever for an answer.
+      const late = new Promise((_, reject) => setTimeout(() => reject(new Error('the call never settled')), 2000).unref())
+      await assert.rejects(Promise.race([client.call('state.sync', {}), late]), /connection closed/)
     } finally {
       server.closeAllConnections()
       server.close()

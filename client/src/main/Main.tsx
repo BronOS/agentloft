@@ -7,7 +7,7 @@ import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal, openedHere, TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
-import { Icon, KindMark, Notice, Status } from '../ui/kit.tsx'
+import { Icon, KindMark, Notice, SecondsUntil, Status } from '../ui/kit.tsx'
 import { ContextMenu, Menu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
 import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
@@ -244,7 +244,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               title="Reconnecting to agentloft…"
               actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}
             >
-              The connection dropped. The terminals keep running; the next try is in {Math.ceil(view.status.inMs / 1000)} s.
+              The connection dropped. The terminals keep running; the next try is in <SecondsUntil key={view.status.at} at={view.status.at} /> s.
             </Notice>
           </div>
         ) : null}

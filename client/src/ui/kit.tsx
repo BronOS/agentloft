@@ -1,6 +1,6 @@
 // The small pieces every screen uses, ported from the mock-ups' kit: icons, status and kind marks, notices.
 
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ICONS, type IconName } from './icons.ts'
 
 export function Icon({ name, label }: { name: IconName; label?: string }) {
@@ -88,3 +88,14 @@ export async function copyText(text: string): Promise<boolean> {
     return false
   }
 }
+
+/** The whole seconds left until `at` (ms since the epoch), counting down while shown. */
+export function SecondsUntil({ at }: { at: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(timer)
+  }, [])
+  return <>{Math.max(0, Math.ceil((at - now) / 1000))}</>
+}
+

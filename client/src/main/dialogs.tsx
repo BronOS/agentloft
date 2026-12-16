@@ -19,11 +19,12 @@ export function findTabs(hits: readonly Hit[], query: string): Hit[] {
 }
 
 export function Finder({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (h: Hit) => void }) {
-  const { model } = useApp()
+  const { model, guest } = useApp()
   const [query, setQuery] = useState('')
   const [at, setAt] = useState(0)
   const listId = useId()
-  const all = model.projects.filter((p) => p.open).flatMap((project) => (model.tabs[project.id] ?? []).map((tab) => ({ project, tab })))
+  // A guest's project is shown even when the host has closed it on the host's side: its shared tabs still run.
+  const all = model.projects.filter((p) => p.open || guest).flatMap((project) => (model.tabs[project.id] ?? []).map((tab) => ({ project, tab })))
   const hits = findTabs(all, query)
   const index = Math.min(at, hits.length - 1)
   const pick = (h: Hit | undefined) => {

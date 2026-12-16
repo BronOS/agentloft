@@ -21,7 +21,8 @@ import { forgetCredential, readCredential, type KeyStore, type Role } from './st
 export type Status =
   | { kind: 'connecting' }
   | { kind: 'live' }
-  | { kind: 'reconnecting'; attempt: number; inMs: number }
+  /** `at`: when the next try starts (ms since the epoch), for a countdown. */
+  | { kind: 'reconnecting'; attempt: number; inMs: number; at: number }
   /** The owner has no credential, or it was refused: the sign-in page. */
   | { kind: 'signedOut' }
   /** The guest has no credential, or its access was removed. */
@@ -52,6 +53,9 @@ export interface SessionDeps {
   reload: () => void
   connect?: (url: string, token: string) => Promise<LiveClient>
 }
+
+/** A connection that stayed up this long resets the reconnect backoff. */
+export const STABLE_MS = 10_000
 
 export const RELOADED_FLAG = 'agentloft.reloadedForVersion'
 
@@ -168,9 +172,12 @@ export class Session {
       }
       if (this.#stopped) return client.close()
       flags.removeItem(RELOADED_FLAG)
-      attempt = 0
+      const since = Date.now()
       const live = this.#live(client)
       const { code } = await client.closed
+      // The backoff starts over only after a connection that lasted: a daemon that welcomes and then closes at
+      // once is not hammered every half second.
+      if (Date.now() - since >= STABLE_MS) attempt = 0
       await live.catch(() => {})
       this.#client = null
       for (const listener of this.#clientListeners) listener(null)
@@ -216,7 +223,7 @@ export class Session {
 
   async #wait(attempt: number): Promise<void> {
     const inMs = backoffMs(attempt)
-    this.#set({ status: { kind: 'reconnecting', attempt, inMs } })
+    this.#set({ status: { kind: 'reconnecting', attempt, inMs, at: Date.now() + inMs } })
     await new Promise<void>((resolve) => {
       const timer = setTimeout(done, inMs)
       function done() {

@@ -89,7 +89,7 @@ describe('connect and sync', () => {
     expect(StubSocket.opened[0]!.requests.map((r) => r.method)).toEqual(['state.sync', 'client.appearance'])
     StubSocket.opened[0]!.serverClose(1006)
     await until(() => s.view.status.kind === 'reconnecting')
-    expect(s.view.status).toEqual({ kind: 'reconnecting', attempt: 1, inMs: 500 })
+    expect(s.view.status).toEqual({ kind: 'reconnecting', attempt: 1, inMs: 500, at: expect.any(Number) })
     await until(() => StubSocket.opened.length === 2)
     StubSocket.opened[1]!.serve((r) => ({ type: 'response', id: r.id, result: r.method === 'state.sync' ? snapshot() : {} }))
     await until(() => s.view.status.kind === 'live')
@@ -117,6 +117,19 @@ describe('connect and sync', () => {
         StubSocket.opened[n]!.serverClose(1006)
         await until(() => s.view.status.kind === 'reconnecting')
       }
+    }
+    s.stop()
+  })
+
+  it('a daemon that welcomes and closes at once is retried with a growing backoff, not every half second', async () => {
+    const s = start()
+    for (const n of [0, 1]) {
+      await until(() => StubSocket.opened.length === n + 1)
+      serve(n)
+      await until(() => s.view.status.kind === 'live')
+      StubSocket.opened[n]!.serverClose(1006)
+      await until(() => s.view.status.kind === 'reconnecting')
+      expect(s.view.status).toMatchObject({ kind: 'reconnecting', attempt: n + 1 })
     }
     s.stop()
   })

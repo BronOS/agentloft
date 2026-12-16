@@ -8,7 +8,7 @@ import { useRoute } from './router.ts'
 import { AccessEnded, Page, SignIn, VersionMismatch } from './session/pair.tsx'
 import type { Session } from './session/session.ts'
 import { Settings } from './settings/Settings.tsx'
-import { Notice } from './ui/kit.tsx'
+import { Notice, SecondsUntil } from './ui/kit.tsx'
 
 const systemDark = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches
 
@@ -45,7 +45,7 @@ export function App({ session }: { session: Session }) {
       <Page>
         {view.status.kind === 'reconnecting' ? (
           <Notice tone="warn" title="agentloft is not answering" actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}>
-            Check that it is running on this Mac. Trying again in {Math.ceil(view.status.inMs / 1000)} s.
+            Check that it is running on this Mac. Trying again in <SecondsUntil key={view.status.at} at={view.status.at} /> s.
           </Notice>
         ) : (
           <p>Connecting to agentloft…</p>

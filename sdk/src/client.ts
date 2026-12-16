@@ -78,6 +78,8 @@ export class Client {
   readonly closed: Promise<Closed>
   readonly #ws: WebSocket
   readonly #pending = new Map<number, Pending>()
+  /** The connection has closed: a call now would never be answered. */
+  #gone = false
   readonly #frameHandlers = new Set<(frame: Frame) => void>()
   readonly #eventHandlers = new Map<string, Set<EventHandler>>()
   readonly #resyncHandlers = new Set<() => void>()
@@ -101,6 +103,7 @@ export class Client {
     })
     this.closed = new Promise((resolve) => {
       ws.addEventListener('close', (event) => {
+        this.#gone = true
         this.#failAll(new ProtocolError('failed', 'connection closed'))
         resolve({ code: event.code, reason: event.reason })
       })
@@ -145,6 +148,7 @@ export class Client {
 
   /** Calls a method. Every request is answered (foundations §6); a refusal rejects with code `refused`. */
   call<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> {
+    if (this.#gone) return Promise.reject(new ProtocolError('failed', 'connection closed'))
     const id = this.#nextId++
     const request: ClientMessage = { type: 'request', id, method, params }
     return new Promise((resolve, reject) => {
