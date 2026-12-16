@@ -329,7 +329,11 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
           </ContextMenu>
           <CloseRunning
             tab={confirming}
-            onCancel={() => setConfirming(null)}
+            onCancel={() => {
+              // As after the rename dialog: the keys go to the terminal, not back to the row or button that asked.
+              setConfirming(null)
+              if (tab) focusTerminal(tab.terminal)
+            }}
             onClose={(t) => {
               setConfirming(null)
               closeNow(t)

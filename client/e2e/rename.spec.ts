@@ -161,3 +161,32 @@ test('a guest can do none of it', async ({ context }) => {
   await guest.getByRole('main').locator('.ch .title').dblclick()
   await expect(guest.locator('.title-edit')).toHaveCount(0)
 })
+
+test('cancelling the confirm for a running command puts the keys back in the terminal (Esc, or Enter on Cancel)', async ({ page }) => {
+  const owner = await daemon.owner()
+  const { project, terminals } = await shells('c1')
+  const sleeper = (await owner.call('terminal.open', { project, launch: { kind: 'command', argv: ['sleep', '300'] }, title: 'sleeper', cols: 100, rows: 30 })).terminal
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${project}/t/${terminals[0]}`)
+  await expect(page.getByRole('main').locator('.xterm')).toBeVisible()
+  const confirm = page.getByRole('dialog', { name: 'Close sleeper?' })
+
+  await row(page, 'sleeper').click({ button: 'right' })
+  await page.getByRole('menu', { name: 'sleeper actions' }).getByRole('menuitem', { name: 'Close tab' }).click()
+  await expect(confirm).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(confirm).toBeHidden()
+  await keysInTerminal(page)
+
+  await row(page, 'sleeper').click({ button: 'right' })
+  await page.getByRole('menu', { name: 'sleeper actions' }).getByRole('menuitem', { name: 'Close tab' }).click()
+  await expect(confirm.getByRole('button', { name: 'Close tab' })).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(confirm).toBeHidden()
+  await expect(row(page, 'sleeper')).toBeVisible()
+  await keysInTerminal(page)
+  await owner.call('terminal.close', { terminal: sleeper })
+})
+
