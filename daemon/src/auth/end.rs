@@ -8,6 +8,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use agentloft_protocol::close;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+use agentloft_protocol::InviteId;
+
 use crate::ports::{AccessStore, DomainError, Ending, Revoke};
 use crate::router::ConnectionId;
 use crate::server::{Connections, Open};
@@ -31,7 +33,7 @@ impl Revoker {
 }
 
 impl Revoke for Revoker {
-    fn end(&self, what: Ending) -> Result<(), DomainError> {
+    fn end(&self, what: Ending) -> Result<Vec<InviteId>, DomainError> {
         let mut closed: Vec<ConnectionId> = Vec::new();
         // Runs under the store's write lock: the open map's lock and each outbox's are below it in the lock order.
         let mut close_first = |who: &[crate::access::Identity]| {
@@ -49,7 +51,7 @@ impl Revoke for Revoker {
                 connections.disconnected(id);
             }
         }
-        result.map(|_| ())
+        result.map(|ended| ended.invites)
     }
 }
 

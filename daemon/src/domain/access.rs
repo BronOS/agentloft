@@ -10,8 +10,8 @@ use rusqlite::{OptionalExtension, params};
 use super::{SqlDomains, identity_json, name_ok, new_id, scope_name};
 use crate::access::{Identity, Scope};
 use crate::ports::{
-    AccessStore, DeviceRecord, DomainError, Ending, GUESTS_END_WITH_THEIR_DEVICE, GuestRecord, InviteRecord, NewInvite,
-    Redeem, Time,
+    AccessStore, DeviceRecord, DomainError, Ended, Ending, GUESTS_END_WITH_THEIR_DEVICE, GuestRecord, InviteRecord,
+    NewInvite, Redeem, Time,
 };
 
 /// A device's `last_seen` is written at most this often.
@@ -187,7 +187,7 @@ impl AccessStore for SqlDomains {
         Ok(guest)
     }
 
-    fn end(&self, what: &Ending, close_first: &mut dyn FnMut(&[Identity])) -> Result<Vec<Identity>, DomainError> {
+    fn end(&self, what: &Ending, close_first: &mut dyn FnMut(&[Identity])) -> Result<Ended, DomainError> {
         let now = self.now();
         let _emit = self.emitting();
         let ended = {
@@ -285,7 +285,7 @@ impl AccessStore for SqlDomains {
                 }
                 m.online.remove(who);
             }
-            ids
+            Ended { identities: ids, invites: pending_of_device }
         };
         self.send_access();
         Ok(ended)

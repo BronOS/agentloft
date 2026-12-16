@@ -724,7 +724,7 @@ impl AccessStore for MemModel {
         Ok(guest)
     }
 
-    fn end(&self, what: &Ending, close_first: &mut dyn FnMut(&[Identity])) -> Result<Vec<Identity>, DomainError> {
+    fn end(&self, what: &Ending, close_first: &mut dyn FnMut(&[Identity])) -> Result<Ended, DomainError> {
         let _emit = self.emitting();
         let ended = {
             let mut m = self.write();
@@ -758,6 +758,7 @@ impl AccessStore for MemModel {
                     .collect(),
             };
             close_first(&ids);
+            let mut revoked = Vec::new();
             match what {
                 Ending::Invite(id) => {
                     m.invites.remove(id);
@@ -766,6 +767,7 @@ impl AccessStore for MemModel {
                 // A removed device's pending invites are revoked with it.
                 Ending::Device(id) => {
                     let device = Some(Identity::Owner { device: id.clone() });
+                    revoked = m.invites.values().filter(|(i, _)| i.by == device).map(|(i, _)| i.id.clone()).collect();
                     m.invites.retain(|_, (i, _)| i.by != device);
                 }
                 Ending::Guest(_) => {}
@@ -784,7 +786,7 @@ impl AccessStore for MemModel {
                 }
                 m.online.remove(who);
             }
-            ids
+            Ended { identities: ids, invites: revoked }
         };
         self.send_access();
         Ok(ended)
@@ -860,7 +862,7 @@ impl Fanout for RecordingFanout {
 pub struct NotBuilt;
 
 impl Revoke for NotBuilt {
-    fn end(&self, _: Ending) -> Result<(), DomainError> {
+    fn end(&self, _: Ending) -> Result<Vec<InviteId>, DomainError> {
         Err(DomainError::Store("not built yet".into()))
     }
 }
@@ -1031,7 +1033,8 @@ macro_rules! contract {
                 assert!(matches!(m.grant(&who), Some(Grant::Guest { .. })));
                 assert_eq!(m.guest_by_hash(&[4; 32]).map(|r| r.id), Some(g.id.clone()));
                 let mut seen = Vec::new();
-                let ended = m.end(&Ending::Guest(g.id.clone()), &mut |ids| seen.extend_from_slice(ids)).unwrap();
+                let ended =
+                    m.end(&Ending::Guest(g.id.clone()), &mut |ids| seen.extend_from_slice(ids)).unwrap().identities;
                 assert_eq!((ended, seen), (vec![who.clone()], vec![who.clone()]));
                 assert_eq!(m.grant(&who), None);
                 assert_eq!(m.guest_by_hash(&[4; 32]), None);
@@ -1059,7 +1062,7 @@ macro_rules! contract {
                 m.create_invite(invite.clone()).unwrap();
                 let g = m.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap();
                 m.create_invite(NewInvite { hash: [3; 32], ..invite }).unwrap();
-                let ended = m.end(&Ending::ProjectGuests(p.id.clone()), &mut |_| {}).unwrap();
+                let ended = m.end(&Ending::ProjectGuests(p.id.clone()), &mut |_| {}).unwrap().identities;
                 assert_eq!(ended, vec![Identity::Guest { id: g.id }]);
                 assert_eq!(
                     m.redeem_invite(&[3; 32], Time(1), [4; 32]).unwrap_err(),
@@ -1203,7 +1206,7 @@ macro_rules! contract {
                 let d = m.add_device("Laptop", [9; 32], true).unwrap();
                 let laptop = Identity::Owner { device: d.id.clone() };
                 assert_eq!(m.grant(&laptop), Some(Grant::Owner { trusted: true }));
-                assert_eq!(m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap(), vec![laptop.clone()]);
+                assert_eq!(m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap().identities, vec![laptop.clone()]);
                 assert_eq!(m.grant(&laptop), None, "a trusted device other than this Mac is removed");
                 assert!(matches!(m.end(&Ending::Device(DeviceId::local()), &mut |_| {}), Err(DomainError::Invalid(_))));
             }
@@ -1311,7 +1314,11 @@ macro_rules! contract {
                 assert_eq!(m.redeem_invite(&[1; 32], Time(20_000), [2; 32]).unwrap_err(), Redeem::Unknown, "expired");
                 let invites = m.snapshot(&Running, &mut || 0).access.unwrap().invites;
                 assert_eq!(invites.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), vec![i.id.clone()]);
-                assert_eq!(m.end(&Ending::Invite(i.id), &mut |_| {}).unwrap(), vec![], "it can still be revoked");
+                assert_eq!(
+                    m.end(&Ending::Invite(i.id), &mut |_| {}).unwrap(),
+                    $crate::ports::Ended::default(),
+                    "it can still be revoked"
+                );
             }
 
             #[test]
@@ -1384,6 +1391,8 @@ macro_rules! contract {
                 let others = m.create_invite(by(&Identity::LocalShell, 5)).unwrap();
 
                 let ended = m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap();
+                assert_eq!(ended.invites, vec![pending.id.clone()], "the revoked invite is named, for the access log");
+                let ended = ended.identities;
                 let invites: Vec<_> =
                     m.snapshot(&Running, &mut || 0).access.unwrap().invites.into_iter().map(|i| i.id).collect();
                 assert_eq!(invites, vec![others.id], "{:?} went with its device", pending.id);
@@ -1409,7 +1418,7 @@ macro_rules! contract {
                 };
                 let i = m.create_invite(invite).unwrap();
                 assert_eq!(m.snapshot(&Running, &mut || 0).access.unwrap().invites.len(), 1);
-                assert_eq!(m.end(&Ending::Invite(i.id.clone()), &mut |_| {}).unwrap(), vec![]);
+                assert_eq!(m.end(&Ending::Invite(i.id.clone()), &mut |_| {}).unwrap(), $crate::ports::Ended::default());
                 assert!(m.snapshot(&Running, &mut || 0).access.unwrap().invites.is_empty());
                 assert_eq!(m.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap_err(), Redeem::Unknown);
                 assert!(m.end(&Ending::Invite(i.id), &mut |_| {}).is_err(), "revoking twice: not found");

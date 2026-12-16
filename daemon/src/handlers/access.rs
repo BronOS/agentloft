@@ -84,8 +84,12 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         if p.device == DeviceId::local() {
             return Err(HandlerError::bad_params("this Mac cannot be removed"));
         }
-        s.revoke.end(Ending::Device(p.device.clone()))?;
+        let invites = s.revoke.end(Ending::Device(p.device.clone()))?;
         crate::audit::ended(&caller.identity, &format!("device {}", p.device.0));
+        // The invites it left pending went with it: each gets its line, as a revoked invite does.
+        for invite in invites {
+            crate::audit::ended(&caller.identity, &format!("invite {} (with device {})", invite.0, p.device.0));
+        }
         Ok(Empty {})
     });
     r.add::<AccessPairLink>(move |s, caller, _| {
