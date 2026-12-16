@@ -3,7 +3,7 @@
 // typed client hides on purpose (the order of text and binary frames, event sequence numbers).
 
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -11,6 +11,7 @@ import { createInterface } from 'node:readline'
 import { Client } from '../../src/client.ts'
 import { decodeFrame, type Frame } from '../../src/frames.ts'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../src/protocol.gen.ts'
+import { addProject, guestToken, ownerToken } from '../sign-in.ts'
 
 export const root = join(import.meta.dirname, '..', '..', '..')
 
@@ -27,31 +28,25 @@ export interface Daemon {
   stderr: string[]
   exited: Promise<number | null>
   stop(): void
+  /** The owner, a guest of p1 and a guest of p2 (guests only watch). */
+  tokens: { owner: string; reader: string; strangerR: string }
+  /** The daemon's ids of the projects p1 and p2. */
+  projects: { p1: string; p2: string }
+  /** Their folders, `one` and `two` in `dir` (one folder is one project). */
+  folders: { p1: string; p2: string }
 }
 
 export interface Options {
   args?: string[]
   /** The daemon's whole environment (not merged with this process's). */
   env?: Record<string, string>
-  /** Extra projects beyond p1 and p2, by id. */
-  projects?: Record<string, { name: string; dir?: string }>
 }
 
-/** The owner, a guest of p1 and a guest of p2 (guests only watch). Projects p1 and p2 share one temp folder. */
+/** A daemon with two projects, p1 and p2, the owner's token, and a guest of each project, signed in as clients do. */
 export async function startDaemon(options: Options = {}): Promise<Daemon> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agentloft-qa-')))
-  const principals = join(dir, 'principals.json')
-  writeFileSync(
-    principals,
-    JSON.stringify({
-      tokens: {
-        owner: { kind: 'owner' },
-        reader: { kind: 'guest', project: 'p1' },
-        strangerR: { kind: 'guest', project: 'p2' },
-      },
-      projects: { p1: { name: 'One', dir }, p2: { name: 'Two', dir }, ...(options.projects ?? {}) },
-    }),
-  )
+  const folders = { p1: join(dir, 'one'), p2: join(dir, 'two') }
+  for (const folder of Object.values(folders)) mkdirSync(folder)
   // Under /tmp: the system temp folder can make the daemon's socket path too long for a Unix socket.
   const data = mkdtempSync('/tmp/agentloft-qa-data-')
   const env = {
@@ -60,7 +55,7 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
   }
   const proc = spawn(
     process.env['QA_DAEMON_BIN'] ?? join(root, 'target', 'debug', 'agentloft-daemon'),
-    ['--principals', principals, '--exit-with-stdin', '--port', '0', ...(options.args ?? [])],
+    ['--exit-with-stdin', '--port', '0', ...(options.args ?? [])],
     { stdio: ['pipe', 'pipe', 'pipe'], env },
   )
   const stderr: string[] = []
@@ -70,15 +65,18 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
     createInterface({ input: proc.stdout! }).once('line', resolve)
     proc.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening: ${stderr.join('\n')}`)))
   })
-  return {
-    url: `ws://${line.slice('listening '.length)}/ws`,
-    dir,
-    data,
-    proc,
-    stderr,
-    exited,
-    stop: () => proc.stdin?.end(),
+  const url = `ws://${line.slice('listening '.length)}/ws`
+  const owner = ownerToken(data)
+  // The setup's own connection is closed before any test runs, so no test sees an extra viewer.
+  const setup = await Client.connect(url, owner)
+  const projects = { p1: await addProject(setup, folders.p1), p2: await addProject(setup, folders.p2) }
+  const tokens = {
+    owner,
+    reader: await guestToken(setup, projects.p1),
+    strangerR: await guestToken(setup, projects.p2),
   }
+  setup.close()
+  return { url, dir, data, proc, stderr, exited, stop: () => proc.stdin?.end(), tokens, projects, folders }
 }
 
 export async function until(what: string, ok: () => boolean, ms = 10_000): Promise<void> {

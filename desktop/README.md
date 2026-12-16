@@ -33,8 +33,8 @@ APP=src-tauri/target/debug/bundle/macos/agentloft-desktop.app/Contents/MacOS/age
 $APP                                        # no AGENTLOFT_URL: the local echo stub
 ```
 
-Against the daemon: `scripts/with-daemon.sh` builds the daemon from this repo, starts it with a one-off owner token
-and one project (`desktop`, in `--dir`, default `$HOME`), runs the command with `AGENTLOFT_URL`, `AGENTLOFT_TOKEN` and
+Against the daemon: `scripts/with-daemon.sh` builds the daemon from this repo, starts it on a fresh data folder (so a
+one-off owner token), adds one project (`--dir`, default `$HOME`), runs the command with `AGENTLOFT_URL`, `AGENTLOFT_TOKEN` and
 `AGENTLOFT_PROJECT` set, and stops the daemon (closing its terminals) when the command ends:
 
 ```sh

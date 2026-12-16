@@ -5,7 +5,7 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, rmSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -19,32 +19,24 @@ import { nextChunk, type Frame } from '../src/frames.ts'
 import { muteQueries } from '../src/mute-queries.ts'
 import type { TerminalSizeData } from '../src/protocol.gen.ts'
 import { compareTerminals } from './fidelity/compare.ts'
+import { addProject, guestToken, ownerToken } from './sign-in.ts'
 
 const root = join(import.meta.dirname, '..', '..')
 let daemon: ChildProcess
 let url = ''
 let data = ''
 let dir = ''
+/** The owner, a guest of p1 and a guest of p2 (guests only watch). */
+const tokens = { owner: '', reader: '', stranger: '' }
+let p1 = ''
 
 before(async () => {
   execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon'], { cwd: root, stdio: 'inherit' })
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'agentloft-terminal-')))
   // Under /tmp: the system temp folder can make the daemon's socket path too long for a Unix socket.
   data = mkdtempSync('/tmp/agentloft-data-')
-  const principals = join(dir, 'principals.json')
-  writeFileSync(
-    principals,
-    JSON.stringify({
-      tokens: {
-        owner: { kind: 'owner' },
-        reader: { kind: 'guest', project: 'p1' },
-        stranger: { kind: 'guest', project: 'p2' },
-      },
-      projects: { p1: { name: 'One', dir }, p2: { name: 'Two', dir } },
-    }),
-  )
   // --exit-with-stdin: the daemon exits (closing its terminals) when this runner's end of the pipe closes.
-  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--principals', principals, '--exit-with-stdin', '--port', '0'], {
+  daemon = spawn(join(root, 'target', 'debug', 'agentloft-daemon'), ['--exit-with-stdin', '--port', '0'], {
     stdio: ['pipe', 'pipe', 'inherit'],
     // Its own data folder (token file, access log, socket), short enough for the socket path: never the person's.
     env: { ...process.env, HOME: dir, AGENTLOFT_DATA_DIR: data },
@@ -54,6 +46,16 @@ before(async () => {
     daemon.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening`)))
   })
   url = `ws://${line.slice('listening '.length)}/ws`
+  // Two projects need two folders: one folder is one project.
+  mkdirSync(join(dir, 'one'))
+  mkdirSync(join(dir, 'two'))
+  tokens.owner = ownerToken(data)
+  const setup = await Client.connect(url, tokens.owner)
+  p1 = await addProject(setup, join(dir, 'one'))
+  const p2 = await addProject(setup, join(dir, 'two'))
+  tokens.reader = await guestToken(setup, p1)
+  tokens.stranger = await guestToken(setup, p2)
+  setup.close()
 }, { timeout: 600_000 })
 
 after(() => {
@@ -126,12 +128,12 @@ async function until(what: string, ok: () => boolean, ms = 10_000): Promise<void
 }
 
 async function open(client: Client, argv: string[], cols = 80, rows = 24): Promise<number> {
-  return (await client.call('terminal.open', { project: 'p1', launch: { kind: 'command', argv }, cols, rows })).terminal
+  return (await client.call('terminal.open', { project: p1, launch: { kind: 'command', argv }, cols, rows })).terminal
 }
 
 describe('several clients on one terminal', { timeout: 60_000 }, () => {
   it('three owner connections type into cat; every client, a guest too, sees every byte in order', async () => {
-    const clients = await Promise.all(['owner', 'owner', 'owner', 'reader'].map((t) => Client.connect(url, t)))
+    const clients = await Promise.all([tokens.owner, tokens.owner, tokens.owner, tokens.reader].map((t) => Client.connect(url, t)))
     const id = await open(clients[0]!, ['cat'])
     const views = clients.map((c) => new View(c, id))
     for (const v of views) await v.attach()
@@ -163,7 +165,7 @@ describe('several clients on one terminal', { timeout: 60_000 }, () => {
   })
 
   it('a client that disconnects mid-stream and reconnects draws what a client that stayed shows', async () => {
-    const stay = await Client.connect(url, 'owner')
+    const stay = await Client.connect(url, tokens.owner)
     const id = await open(stay, [
       'sh',
       '-c',
@@ -172,7 +174,7 @@ describe('several clients on one terminal', { timeout: 60_000 }, () => {
     ], 80, 24)
     const stayed = new View(stay, id)
     await stayed.attach()
-    const leaving = await Client.connect(url, 'owner')
+    const leaving = await Client.connect(url, tokens.owner)
     const left = new View(leaving, id)
     await left.attach()
     await until('some output', () => left.output.length > 1000)
@@ -186,7 +188,7 @@ describe('several clients on one terminal', { timeout: 60_000 }, () => {
       void shows(stayed, 'done').then((yes) => (flooded ||= yes))
       return flooded
     })
-    const back = await Client.connect(url, 'owner')
+    const back = await Client.connect(url, tokens.owner)
     const returned = new View(back, id)
     await returned.attach()
     await until('the snapshot', () => returned.snapshots === 1)
@@ -200,7 +202,7 @@ describe('several clients on one terminal', { timeout: 60_000 }, () => {
   })
 
   it('moves the size only on input or fit, tells every viewer the owner, and keeps the size when the owner leaves', async () => {
-    const [a, b] = await Promise.all([Client.connect(url, 'owner'), Client.connect(url, 'owner')])
+    const [a, b] = await Promise.all([Client.connect(url, tokens.owner), Client.connect(url, tokens.owner)])
     const id = await open(a, ['cat'], 100, 30)
     const va = new View(a, id)
     const vb = new View(b, id)
@@ -230,7 +232,7 @@ describe('several clients on one terminal', { timeout: 60_000 }, () => {
   })
 
   it("refuses a guest's input and fit; nothing it types reaches the program", async () => {
-    const [owner, reader] = await Promise.all([Client.connect(url, 'owner'), Client.connect(url, 'reader')])
+    const [owner, reader] = await Promise.all([Client.connect(url, tokens.owner), Client.connect(url, tokens.reader)])
     const id = await open(owner, ['cat'])
     const vo = new View(owner, id)
     const vr = new View(reader, id)
@@ -249,7 +251,7 @@ describe('several clients on one terminal', { timeout: 60_000 }, () => {
   })
 
   it("refuses another project's guest exactly as an unknown terminal", async () => {
-    const [owner, stranger] = await Promise.all([Client.connect(url, 'owner'), Client.connect(url, 'stranger')])
+    const [owner, stranger] = await Promise.all([Client.connect(url, tokens.owner), Client.connect(url, tokens.stranger)])
     const id = await open(owner, ['cat'])
     const refusal = async (terminal: number) => {
       try {
