@@ -22,9 +22,9 @@ async function line(page: Page, selector: string) {
   })
 }
 
-for (const scale of [1, 2]) {
-  test.describe(`at ${scale}x`, () => {
-    test.use({ viewport: { width: 1288, height: 800 }, deviceScaleFactor: scale })
+for (const [scale, colorScheme] of [[1, 'light'], [2, 'light'], [1, 'dark'], [2, 'dark']] as const) {
+  test.describe(`at ${scale}x, ${colorScheme}`, () => {
+    test.use({ viewport: { width: 1288, height: 800 }, deviceScaleFactor: scale, colorScheme })
 
     test('the side panel head and the top bar are one bar: same top and height, text on one line', async ({ page }) => {
       await signIn(page, daemon)
@@ -52,6 +52,15 @@ for (const scale of [1, 2]) {
         expect(r.right, part).toBeLessThanOrEqual(side.x + side.width)
         if (part.endsWith('.name')) expect(r.cut, 'the name is cut').toBe(false)
       }
+    })
+
+    test("the New tab button and the terminal's header are one row: same top and height, one middle", async ({ page }) => {
+      await signIn(page, daemon)
+      await expect(page.getByRole('main').locator('.ch')).toBeVisible()
+      const button = (await page.getByRole('button', { name: 'New tab' }).boundingBox())!
+      const head = (await page.getByRole('main').locator('.ch').boundingBox())!
+      expect(Math.abs(button.y - head.y)).toBeLessThanOrEqual(1)
+      expect(Math.abs(button.height - head.height)).toBeLessThanOrEqual(1)
     })
   })
 }
