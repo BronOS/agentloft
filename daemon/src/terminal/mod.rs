@@ -30,6 +30,10 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 const READ_QUEUE: usize = 256;
 /// The narrowest a terminal gets: a wide character takes two columns, and a grid of one cannot place it.
 pub const MIN_COLS: u16 = 2;
+/// The widest and the tallest a terminal gets; a larger size asked for is cut to these. They bound a snapshot's
+/// screen, which a viewer always gets whole.
+pub const MAX_COLS: u16 = 500;
+pub const MAX_ROWS: u16 = 200;
 /// The most output one chunk gathers.
 const CHUNK_BYTES: usize = 64 * 1024;
 /// How long a chunk gathers reads after its first, while output is streaming (the last chunk took several reads and
@@ -87,11 +91,22 @@ pub trait Grid: Send {
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8>;
     /// Bytes that, written to a fresh xterm.js of the same size, redraw this state.
     fn snapshot(&self) -> Vec<u8>;
+    /// This state, to be encoded later (off the lock the output is fed under). A grid that describes itself as a
+    /// [`snapshot::Model`] gives that, so the encoding can drop scrollback to stay within a budget.
+    fn capture(&self) -> Capture {
+        Capture::Bytes(self.snapshot())
+    }
     fn resize(&mut self, cols: u16, rows: u16);
     /// `(cols, rows)`.
     fn size(&self) -> (u16, u16);
-    /// Forgets everything but the size: a fresh start after a feed failed.
+    /// Forgets everything but the size (and the colours): a fresh start after a feed failed.
     fn reset(&mut self);
+    /// The colours the program's colour queries are answered with. A grid that answers no queries ignores them.
+    fn set_colours(&mut self, _colours: queries::Colours) {}
+    /// The last title the program set (OSC 0 or 2) since the last call. A grid that reads no titles has none.
+    fn take_title(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// The grid's state at a chunk: a viewer writes `bytes` to a fresh terminal of `cols` x `rows`, then applies the chunks
@@ -102,6 +117,33 @@ pub struct Snapshot {
     pub cols: u16,
     pub rows: u16,
     pub bytes: Vec<u8>,
+}
+
+/// A grid's state, taken under the terminal's lock and encoded after it.
+pub enum Capture {
+    Model(Box<snapshot::Model>),
+    /// Already encoded (a grid with no model, as tests' replay grid): sent as it is.
+    Bytes(Vec<u8>),
+}
+
+/// A snapshot not encoded yet: its chunk and size are fixed (a viewer is told them at once), its bytes are built
+/// later, off the runtime.
+pub struct Pending {
+    pub chunk: u32,
+    pub cols: u16,
+    pub rows: u16,
+    capture: Capture,
+}
+
+impl Pending {
+    /// The snapshot, within `max` bytes when the grid gave a model (see [`snapshot::encode_within`]).
+    pub fn build(self, max: usize) -> Snapshot {
+        let bytes = match self.capture {
+            Capture::Model(model) => snapshot::encode_within(&model, max),
+            Capture::Bytes(bytes) => bytes,
+        };
+        Snapshot { chunk: self.chunk, cols: self.cols, rows: self.rows, bytes }
+    }
 }
 
 /// What a subscription yields, in the order the terminal saw it.
@@ -149,6 +191,8 @@ struct State {
     subscribers: Vec<Subscriber>,
     /// The output ended or the terminal was closed: no subscriber is kept.
     ended: bool,
+    /// What the grid answers colour queries with.
+    colours: queries::Colours,
 }
 
 impl State {
@@ -177,11 +221,24 @@ pub struct Terminal {
     grid_failed: AtomicBool,
     input: Arc<InputQueue>,
     exit: watch::Sender<Option<Option<i32>>>,
+    /// The program's latest title (OSC 0 or 2).
+    title: watch::Sender<Option<String>>,
 }
 
 impl Terminal {
     /// Starts `spec` on a pty from `backend`, with `grid` mirroring its output.
-    pub fn spawn(backend: &dyn PtyBackend, mut grid: Box<dyn Grid>, spec: SpawnSpec) -> io::Result<Arc<Terminal>> {
+    pub fn spawn(backend: &dyn PtyBackend, grid: Box<dyn Grid>, spec: SpawnSpec) -> io::Result<Arc<Terminal>> {
+        Terminal::spawn_coloured(backend, grid, spec, queries::Colours::default())
+    }
+
+    /// [`Terminal::spawn`], with the program's colour queries answered with `colours` from its first byte.
+    pub fn spawn_coloured(
+        backend: &dyn PtyBackend,
+        mut grid: Box<dyn Grid>,
+        spec: SpawnSpec,
+        colours: queries::Colours,
+    ) -> io::Result<Arc<Terminal>> {
+        grid.set_colours(colours);
         let spec = SpawnSpec { cols: spec.cols.max(MIN_COLS), rows: spec.rows.max(1), ..spec };
         if grid.size() != (spec.cols, spec.rows) {
             grid.resize(spec.cols, spec.rows);
@@ -192,13 +249,14 @@ impl Terminal {
         let kill = process.killer();
         let waiter = process.waiter();
         let terminal = Arc::new(Terminal {
-            state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false }),
+            state: Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false, colours }),
             process: Mutex::new(process),
             kill,
             finishing: Mutex::new(None),
             grid_failed: AtomicBool::new(false),
             input: Arc::new(InputQueue::default()),
             exit: watch::channel(None).0,
+            title: watch::channel(None).0,
         });
         let input = terminal.input.clone();
         thread::Builder::new().name("pty-writer".into()).spawn(move || input.drain(writer))?;
@@ -211,20 +269,26 @@ impl Terminal {
         Ok(terminal)
     }
 
-    /// The current snapshot and a subscription to everything after it, taken under one lock: no chunk is lost or
-    /// doubled between the two.
+    /// The current snapshot (within [`snapshot::BUDGET`]) and a subscription to everything after it.
     pub fn subscribe(&self) -> (Snapshot, Subscription) {
+        let (pending, subscription) = self.subscribe_pending();
+        (pending.build(snapshot::BUDGET), subscription)
+    }
+
+    /// The grid's state and a subscription to everything after it, taken under one lock: no chunk is lost or doubled
+    /// between the two. Encoding the state is left to the caller, outside the lock.
+    pub fn subscribe_pending(&self) -> (Pending, Subscription) {
         let (tx, rx) = mpsc::channel(SUBSCRIPTION_CAPACITY);
         let lagged = Arc::new(AtomicBool::new(false));
         let mut state = lock(&self.state);
         // A silent terminal publishes nothing, so dropped subscriptions are let go here too.
         state.subscribers.retain(|s| !s.tx.is_closed());
         let (cols, rows) = state.grid.size();
-        let snapshot = Snapshot { chunk: state.chunk, cols, rows, bytes: state.grid.snapshot() };
+        let pending = Pending { chunk: state.chunk, cols, rows, capture: state.grid.capture() };
         if !state.ended {
             state.subscribers.push(Subscriber { tx, lagged: lagged.clone() });
         }
-        (snapshot, Subscription { rx, lagged })
+        (pending, Subscription { rx, lagged })
     }
 
     /// Queues `data` for the program and returns at once. `WouldBlock` when [`INPUT_QUEUE_BYTES`] are already queued
@@ -247,6 +311,22 @@ impl Terminal {
             eprintln!("terminal: pty resize failed: {e}");
         }
         state.publish(Next::Resized { cols, rows });
+    }
+
+    /// The colours the program's colour queries (OSC 10, 11, 12) are answered with from now on.
+    pub fn set_colours(&self, colours: queries::Colours) {
+        let mut state = lock(&self.state);
+        state.colours = colours;
+        state.grid.set_colours(colours);
+    }
+
+    /// The program's titles: only the latest is kept, so a reader that lags gets the newest.
+    pub fn on_title(&self) -> watch::Receiver<Option<String>> {
+        self.title.subscribe()
+    }
+
+    pub fn colours(&self) -> queries::Colours {
+        lock(&self.state).colours
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -358,6 +438,8 @@ impl Terminal {
                     eprintln!("terminal: the grid failed on the program's output; it starts again from a blank screen");
                 }
                 state.grid.reset();
+                let colours = state.colours;
+                state.grid.set_colours(colours);
                 // Every viewer holds the old state: each one lags, so it attaches again for the fresh snapshot.
                 for s in state.subscribers.drain(..) {
                     s.lagged.store(true, Ordering::Release);
@@ -367,6 +449,9 @@ impl Terminal {
             state.chunk = state.chunk.wrapping_add(1);
             let chunk = state.chunk;
             state.publish(Next::Chunk { chunk, bytes: Bytes::copy_from_slice(bytes) });
+            if let Some(title) = state.grid.take_title() {
+                self.title.send_replace(Some(title));
+            }
             replies
         };
         if !replies.is_empty() {

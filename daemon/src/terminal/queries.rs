@@ -10,9 +10,39 @@ pub const FOREGROUND: (u8, u8, u8) = (0xff, 0xff, 0xff);
 pub const BACKGROUND: (u8, u8, u8) = (0x00, 0x00, 0x00);
 pub const CURSOR: (u8, u8, u8) = (0xff, 0xff, 0xff);
 
+/// The colours a terminal's colour queries (OSC 10, 11 and 12) answer: a tab's own, from the client that opened it or
+/// the size owner's report, else the clients' default theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colours {
+    pub fg: (u8, u8, u8),
+    pub bg: (u8, u8, u8),
+    pub cursor: (u8, u8, u8),
+}
+
+impl Default for Colours {
+    fn default() -> Self {
+        Colours { fg: FOREGROUND, bg: BACKGROUND, cursor: CURSOR }
+    }
+}
+
+impl Colours {
+    /// From a client's report: each colour `#rrggbb`.
+    pub fn parse(fg: &str, bg: &str, cursor: &str) -> Option<Colours> {
+        Some(Colours { fg: rgb(fg)?, bg: rgb(bg)?, cursor: rgb(cursor)? })
+    }
+}
+
+/// `#rrggbb` (either case).
+fn rgb(s: &str) -> Option<(u8, u8, u8)> {
+    let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some((byte(0)?, byte(2)?, byte(4)?))
+}
+
 /// What the answers read from the terminal at the moment of the query.
 pub struct Answering<'a> {
     pub modes: &'a Modes,
+    pub colours: Colours,
     /// The cursor, 0-based on the screen.
     pub row: u16,
     pub col: u16,
@@ -65,9 +95,9 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
             let mut out = String::new();
             for slot in which {
                 let (r, g, b) = match slot {
-                    10 => FOREGROUND,
-                    11 => BACKGROUND,
-                    _ => CURSOR,
+                    10 => at.colours.fg,
+                    11 => at.colours.bg,
+                    _ => at.colours.cursor,
                 };
                 out.push_str(&format!("\x1b]{slot};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}"));
             }
@@ -121,7 +151,8 @@ mod tests {
     use super::*;
 
     fn at(modes: &Modes) -> Answering<'_> {
-        Answering { modes, row: 4, col: 9, pending_wrap: false, alt_screen: false, region: None, rows: 24 }
+        let colours = Colours::default();
+        Answering { modes, colours, row: 4, col: 9, pending_wrap: false, alt_screen: false, region: None, rows: 24 }
     }
 
     fn text(query: Query, at: &Answering) -> String {
@@ -184,5 +215,21 @@ mod tests {
         let modes = Modes::default();
         assert_eq!(text(Query::Color { which: vec![11], bel: true }, &at(&modes)), "\x1b]11;rgb:0000/0000/0000\x07");
         assert_eq!(text(Query::Color { which: vec![10], bel: false }, &at(&modes)), "\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
+    }
+
+    #[test]
+    fn colour_queries_answer_the_terminals_colours() {
+        let modes = Modes::default();
+        let colours = Colours::parse("#A0b1C2", "#102030", "#fe0001").expect("valid");
+        let at = Answering { colours, ..at(&modes) };
+        let all = text(Query::Color { which: vec![10, 11, 12], bel: true }, &at);
+        assert_eq!(all, "\x1b]10;rgb:a0a0/b1b1/c2c2\x07\x1b]11;rgb:1010/2020/3030\x07\x1b]12;rgb:fefe/0000/0101\x07");
+    }
+
+    #[test]
+    fn only_hash_rrggbb_is_a_colour() {
+        for bad in ["102030", "#10203", "#1020304", "#10203g", "", "#", "rgb:10/20/30"] {
+            assert_eq!(Colours::parse(bad, "#000000", "#000000"), None, "{bad:?}");
+        }
     }
 }

@@ -376,3 +376,18 @@ async fn dropped_subscriptions_do_not_pile_up_on_a_silent_terminal() {
     assert_eq!(terminal.subscribers(), 1, "only the live subscription is kept");
     terminal.close();
 }
+
+/// A grid that describes itself as a model is captured as one, so the build can drop scrollback to fit its budget.
+#[test]
+fn a_model_grid_is_built_within_the_budget() {
+    let mut grid = super::grid::AlacrittyGrid::new(20, 4);
+    let lines: Vec<String> = (0..50).map(|i| format!("line {i}")).collect();
+    grid.feed(lines.join("\r\n").as_bytes());
+    let Capture::Model(model) = grid.capture() else { panic!("a model") };
+    let whole = super::snapshot::encode(&model);
+    let pending = Pending { chunk: 7, cols: 20, rows: 4, capture: Capture::Model(model.clone()) };
+    let built = pending.build(whole.len() / 2);
+    assert_eq!((built.chunk, built.cols, built.rows), (7, 20, 4));
+    assert_eq!(built.bytes, super::snapshot::encode_within(&model, whole.len() / 2));
+    assert!(built.bytes.len() <= whole.len() / 2, "trimmed to the budget");
+}

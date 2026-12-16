@@ -77,7 +77,7 @@ fn remove(state: &State, project: &ProjectId) -> Result<(), HandlerError> {
         // The rows go below either way, and with them every grant of the project's guests.
         eprintln!("project.remove: ending the guests of {}: {e:?}", project.0);
     }
-    state.terminals_port.close_project(project);
+    crate::ports::Terminals::close_project(state, project);
     state.project_store.remove(project)?;
     Ok(())
 }
@@ -169,5 +169,39 @@ mod tests {
         assert_eq!(s.model.project(&p), None);
         assert!(s.model.terminal_records().is_empty());
         assert!(remove(&s, &p).is_err(), "a second remove finds nothing");
+    }
+
+    #[tokio::test]
+    async fn remove_closes_the_projects_terminals() {
+        use crate::ports::fake::{NotBuilt, RecordingFanout};
+        use crate::state::{Ports, Spawner};
+        use crate::terminal::fake::{FakeBackend, FakeScript, ReplayGrid};
+        let d = Arc::new(SqlDomains::memory(Arc::new(crate::ports::SystemClock)).unwrap());
+        let backend = FakeBackend::new(FakeScript::default());
+        let log = backend.log.clone();
+        let not_built = Arc::new(NotBuilt);
+        let ports = Ports {
+            model: d.clone(),
+            records: d.clone(),
+            access: d.clone(),
+            revoke: not_built.clone(),
+            terminals_port: not_built.clone(),
+            project_store: d.clone(),
+            settings_store: d.clone(),
+            fanout: Arc::new(RecordingFanout::default()),
+            agent_tokens: not_built,
+            clock: Arc::new(crate::ports::SystemClock),
+        };
+        let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));
+        let s = State::new(Spawner { backend: Some(Arc::new(backend)), grid, env: Vec::new() }, ports);
+        let root = tempfile::tempdir().unwrap();
+        let p = add(&s, root.path().to_str().unwrap(), None).unwrap().id;
+        let shell = crate::ports::Launch::Shell;
+        let id = s.open(&p, shell, None, &crate::access::Identity::LocalShell, 80, 24).unwrap();
+        assert!(s.terminal(id).is_some());
+        remove(&s, &p).unwrap();
+        assert!(s.terminal(id).is_none(), "out of the registry at once");
+        assert_eq!(log.kills(), 1, "its program hung up");
+        assert!(s.model.terminal_records().is_empty());
     }
 }

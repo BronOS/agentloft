@@ -1,11 +1,12 @@
 ---
-worth: yes
+worth: later
 added: 2026-12-15
 ---
-# a huge terminal's snapshot can reach 69 MiB, and attaches are not rate-limited
+# a hostile program's snapshot can still reach about 30 MB
 
-QA's worst case (1000x1000, 2,000 lines, a new fg and bg colour on every cell, release build): a 69.09 MiB snapshot,
-sent alone as an oversized frame, daemon RSS 454 MB. It is over tungstenite's default 64 MiB message limit, so a Rust
-client on default settings (the bench, a future CLI) refuses it. A read guest that re-attaches in a loop is a CPU lever:
-20 attaches of a 3.3 MiB snapshot cost 11.3 s of daemon CPU (debug build). Options: cap cols x rows, compress repeated
-attributes in the snapshot, rate-limit attach per connection. Step 2 report, bet 1.
+Sides are capped at 500x200, attaches at 20 in a burst then 5 a second per connection, and a snapshot is kept under 8
+MiB by trimming the scrollback, then dropping the normal screen behind an active alternate screen. What is left is the
+screen itself: a program that gives every cell of a 500x200 screen its own colours, plus combining marks (capped at 16
+a cell), makes a frame of up to about 30 MB, sent whole with a line on stderr. Encoding the worst case costs about 445
+ms of CPU (release, off the runtime, one build at a time per connection). Options: compress repeated attributes in the
+snapshot, or a frame budget that drops colours before text.

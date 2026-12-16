@@ -10,11 +10,11 @@ use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{self, CharsetIndex, NamedColor, Processor, StandardCharset};
 
-use super::queries::{self, Answering};
+use super::queries::{self, Answering, Colours};
 use super::snapshot::{
     self, AltVariant, Cell, Charset, Color, Cursor, Event, Line, Model, Modes, Pen, Scanner, Screen, Width, attr,
 };
-use super::{Grid, MIN_COLS};
+use super::{Capture, Grid, MIN_COLS};
 
 /// The grid named `name` (`alacritty` or `vt100`), for tools that compare them.
 pub fn by_name(name: &str, cols: u16, rows: u16) -> Option<Box<dyn Grid>> {
@@ -46,6 +46,7 @@ pub struct AlacrittyGrid {
     kept_saved: Option<alacritty_terminal::grid::Cursor<AlCell>>,
     /// The tab stops, once a program changed them (alacritty keeps them private).
     tabs: Option<Vec<bool>>,
+    colours: Colours,
 }
 
 impl AlacrittyGrid {
@@ -60,6 +61,7 @@ impl AlacrittyGrid {
             saved_history: 0,
             kept_saved: None,
             tabs: None,
+            colours: Colours::default(),
         }
     }
 
@@ -241,6 +243,7 @@ impl AlacrittyGrid {
         let cursor = &self.term.grid().cursor;
         let at = Answering {
             modes: &modes,
+            colours: self.colours,
             row: cursor.point.line.0.max(0) as u16,
             col: cursor.point.column.0 as u16,
             pending_wrap: cursor.input_needs_wrap,
@@ -253,6 +256,14 @@ impl AlacrittyGrid {
 }
 
 impl Grid for AlacrittyGrid {
+    fn set_colours(&mut self, colours: Colours) {
+        self.colours = colours;
+    }
+
+    fn take_title(&mut self) -> Option<String> {
+        self.scanner.take_title()
+    }
+
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         let mut replies = Vec::new();
         let mut pos = 0;
@@ -344,6 +355,10 @@ impl Grid for AlacrittyGrid {
         snapshot::encode(&self.model())
     }
 
+    fn capture(&self) -> Capture {
+        Capture::Model(Box::new(self.model()))
+    }
+
     fn resize(&mut self, cols: u16, rows: u16) {
         let cols = cols.max(MIN_COLS);
         self.term.resize(size(cols, rows));
@@ -408,7 +423,10 @@ fn cell(c: &AlCell) -> Cell {
     } else {
         Width::Narrow
     };
-    let combining = c.zerowidth().filter(|z| !z.is_empty()).map(|z| z.iter().collect::<String>().into_boxed_str());
+    let combining = c
+        .zerowidth()
+        .filter(|z| !z.is_empty())
+        .map(|z| z.iter().take(snapshot::MAX_COMBINING).collect::<String>().into_boxed_str());
     // alacritty marks where a tab started with a '\t' (for copying); xterm.js leaves those cells as they were.
     let ch = if c.c == '\t' { ' ' } else { c.c };
     Cell { ch, combining, width, pen: pen(c) }
@@ -476,6 +494,7 @@ pub struct Vt100Grid {
     normal: Option<Screen>,
     /// As for alacritty: vt100 parses with vte too.
     pending: Vec<u8>,
+    colours: Colours,
 }
 
 impl Vt100Grid {
@@ -486,6 +505,7 @@ impl Vt100Grid {
             scanner: Scanner::new(rows),
             normal: None,
             pending: Vec::new(),
+            colours: Colours::default(),
         }
     }
 
@@ -579,6 +599,7 @@ impl Vt100Grid {
         let (row, col, pending_wrap) = self.cursor();
         let at = Answering {
             modes: &modes,
+            colours: self.colours,
             row,
             col,
             pending_wrap,
@@ -591,6 +612,14 @@ impl Vt100Grid {
 }
 
 impl Grid for Vt100Grid {
+    fn set_colours(&mut self, colours: Colours) {
+        self.colours = colours;
+    }
+
+    fn take_title(&mut self) -> Option<String> {
+        self.scanner.take_title()
+    }
+
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         let mut replies = Vec::new();
         let mut pos = 0;
@@ -619,6 +648,10 @@ impl Grid for Vt100Grid {
 
     fn snapshot(&self) -> Vec<u8> {
         snapshot::encode(&self.model())
+    }
+
+    fn capture(&self) -> Capture {
+        Capture::Model(Box::new(self.model()))
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
@@ -654,7 +687,7 @@ fn vt100_line(s: &vt100::Screen, row: u16, cols: u16) -> Line {
 fn vt100_cell(c: &vt100::Cell) -> Cell {
     let mut chars = c.contents().chars();
     let ch = chars.next().unwrap_or(' ');
-    let rest: String = chars.collect();
+    let rest: String = chars.take(snapshot::MAX_COMBINING).collect();
     let width = if c.is_wide_continuation() {
         Width::Spacer
     } else if c.is_wide() {

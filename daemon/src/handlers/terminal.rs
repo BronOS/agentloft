@@ -4,15 +4,17 @@
 use std::time::Duration;
 
 use agentloft_protocol::{
-    Empty, Launch, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult, TerminalId,
-    TerminalInput, TerminalOpen, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport,
+    Empty, ErrorCode, Launch, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult,
+    TerminalId, TerminalInput, TerminalOpen, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport,
+    WireError,
 };
 
 use crate::router::{HandlerError, Router};
 use crate::state::State;
+use crate::terminal::{MAX_COLS, MAX_ROWS};
 use crate::viewers::Live;
 
-/// The largest terminal side accepted, in cells.
+/// The largest terminal side accepted, in cells; past [`MAX_COLS`] or [`MAX_ROWS`] it is cut to them.
 pub const MAX_SIDE: u16 = 1000;
 /// The most input one `terminal.input` carries, in bytes.
 pub const MAX_INPUT: usize = 64 * 1024;
@@ -22,15 +24,25 @@ pub const CLOSE_WAIT: Duration = Duration::from_secs(2);
 fn size(cols: u16, rows: u16) -> Result<(u16, u16), HandlerError> {
     let ok = |n: u16| (1..=MAX_SIDE).contains(&n);
     if ok(cols) && ok(rows) {
-        Ok((cols, rows))
+        Ok((cols.min(MAX_COLS), rows.min(MAX_ROWS)))
     } else {
         Err(HandlerError::bad_params(format!("cols and rows are 1 to {MAX_SIDE}, not {cols}x{rows}")))
     }
 }
 
-/// The terminal the router resolved; gone only if it was removed in between.
+/// An empty attach bucket: retry after `retry_ms`.
+fn limited(retry_ms: u32) -> HandlerError {
+    let mut e = WireError::new(ErrorCode::Limited, format!("too many attaches, retry in {retry_ms} ms"));
+    e.retry_ms = Some(retry_ms);
+    HandlerError::from(e)
+}
+
+/// The terminal the router resolved: a running (or exited) one; a tab with no process is "not running", and one
+/// removed in between is closed.
 fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerError> {
-    state.terminal(id).ok_or_else(|| HandlerError::failed("terminal closed"))
+    state
+        .terminal(id)
+        .ok_or_else(|| HandlerError::failed(if state.is_dormant(id) { "not running" } else { "terminal closed" }))
 }
 
 pub fn register(r: &mut Router<State>) {
@@ -41,12 +53,18 @@ pub fn register(r: &mut Router<State>) {
         {
             return Err(HandlerError::bad_params("a command's argv names a program"));
         }
-        let terminal = state.open(&p.project, p.launch, p.title, &caller.identity, cols, rows)?;
+        let colours = state.appearance(caller.connection).unwrap_or_default();
+        let terminal = state.open_coloured(&p.project, p.launch, p.title, &caller.identity, (cols, rows), colours)?;
         Ok(TerminalOpenResult { terminal })
     });
     r.add::<TerminalClose>(|state: &State, _, p| {
+        if let Some(closed) = state.close_dormant(p.terminal) {
+            closed?;
+            return Ok(Empty {});
+        }
         let live = live(state, p.terminal)?;
         if live.close() {
+            state.agent_tokens.forget(p.terminal);
             let terminals = state.terminals.clone();
             let records = state.records.clone();
             tokio::spawn(async move {
@@ -57,11 +75,21 @@ pub fn register(r: &mut Router<State>) {
         }
         Ok(Empty {})
     });
-    r.add::<TerminalRestart>(|_, _, _| Err(HandlerError::failed("not built yet")));
-    r.add::<TerminalRename>(|_, _, _| Err(HandlerError::failed("not built yet")));
+    r.add::<TerminalRestart>(|state: &State, caller, p| {
+        state.restart(p.terminal, state.appearance(caller.connection))?;
+        state.tab(p.terminal).ok_or_else(|| HandlerError::failed("terminal closed"))
+    });
+    r.add::<TerminalRename>(|state: &State, _, p| {
+        // The store keeps the person's title; the program's stays beside it, in memory.
+        let change = crate::ports::TerminalChange { title: Some(p.title) };
+        state.records.update_terminal(p.terminal, change)?;
+        state.tab(p.terminal).ok_or_else(|| HandlerError::failed("terminal closed"))
+    });
     r.add::<TerminalAttach>(|state: &State, caller, p| {
         let viewport = size(p.cols, p.rows)?;
-        live(state, p.terminal)?.attach(caller, viewport)
+        let live = live(state, p.terminal)?;
+        state.take_attach(caller.connection).map_err(limited)?;
+        live.attach(caller, viewport, state.snapshot_slot(caller.connection))
     });
     r.add::<TerminalDetach>(|state: &State, caller, p| {
         live(state, p.terminal)?.detach(caller.connection);
@@ -76,11 +104,14 @@ pub fn register(r: &mut Router<State>) {
         if p.data.len() > MAX_INPUT {
             return Err(HandlerError::bad_params(format!("input is at most {MAX_INPUT} bytes")));
         }
-        live(state, p.terminal)?.input(caller.connection, p.data.as_bytes())?;
+        let colours = state.appearance(caller.connection);
+        live(state, p.terminal)?.input_coloured(caller.connection, p.data.as_bytes(), colours)?;
         Ok(Empty {})
     });
     r.add::<TerminalFit>(|state: &State, caller, p| {
-        let (cols, rows) = live(state, p.terminal)?.fit(caller.connection)?;
+        let live = live(state, p.terminal)?;
+        let (cols, rows) = live.fit(caller.connection)?;
+        state.colours_follow_owner(&live, caller.connection);
         Ok(TerminalFitResult { cols, rows })
     });
 }
@@ -168,6 +199,59 @@ mod tests {
         assert!(c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": fits})).is_ok());
         let empty = json!({"project": "p1", "launch": {"kind": "command", "argv": []}, "cols": 80, "rows": 24});
         assert_eq!(c.call(&r, &state, "terminal.open", empty).unwrap_err().code, ErrorCode::BadParams);
+    }
+
+    #[tokio::test]
+    async fn the_21st_attach_in_a_burst_is_limited() {
+        let (state, _, r) = setup(echo());
+        let c = Conn::new(&state, owner(), 1);
+        // A refused attach costs nothing: a bad size is answered before a token is taken.
+        for _ in 0..30 {
+            assert_eq!(c.call(&r, &state, "terminal.attach", attach(0, 24)).unwrap_err().code, ErrorCode::BadParams);
+        }
+        for i in 0..20 {
+            c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap_or_else(|e| panic!("attach {}: {e:?}", i + 1));
+        }
+        let err = c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Limited);
+        let retry = err.retry_ms.expect("a limited answer says when to retry");
+        assert!((1..=200).contains(&retry), "retry in {retry} ms");
+        let other = Conn::new(&state, owner(), 2);
+        assert!(other.call(&r, &state, "terminal.attach", attach(80, 24)).is_ok(), "each connection has its own");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn five_a_second_pass() {
+        let (state, _, r) = setup(echo());
+        let c = Conn::new(&state, owner(), 1);
+        for _ in 0..20 {
+            c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
+        }
+        for round in 0..25 {
+            tokio::time::advance(std::time::Duration::from_millis(200)).await;
+            assert!(c.call(&r, &state, "terminal.attach", attach(80, 24)).is_ok(), "round {round}: one every 200 ms");
+            let again = c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap_err();
+            assert_eq!((again.code, again.retry_ms), (ErrorCode::Limited, Some(200)), "round {round}");
+        }
+    }
+
+    #[tokio::test]
+    async fn sides_over_the_cap_are_clamped() {
+        let (state, log, r) = setup(echo());
+        let c = Conn::new(&state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 1000, "rows": 201});
+        c.call(&r, &state, "terminal.open", open).unwrap();
+        let spawned = log.spawns().last().cloned().unwrap();
+        assert_eq!((spawned.cols, spawned.rows), (500, 200), "opened at the cap");
+        // Terminal 1 is 100x30: a viewport over the cap, taken by a keystroke, sizes it to the cap.
+        c.call(&r, &state, "terminal.attach", attach(501, 1000)).unwrap();
+        c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap();
+        assert_eq!(state.terminal(agentloft_protocol::TerminalId(1)).unwrap().terminal.size(), (500, 200));
+        c.call(&r, &state, "terminal.viewport", attach(1000, 199)).unwrap();
+        assert_eq!(
+            c.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap(),
+            json!({"cols": 500, "rows": 199})
+        );
     }
 
     #[tokio::test]
@@ -275,7 +359,7 @@ mod tests {
         // `a` attaches, but its after-response work (the snapshot) has not run yet.
         let mut a = Conn::new(&state, owner(), 1);
         let live = state.terminal(agentloft_protocol::TerminalId(1)).unwrap();
-        assert_eq!(live.attach(&a.caller, (100, 30)).unwrap().owner, None);
+        assert_eq!(live.attach(&a.caller, (100, 30), state.snapshot_slot(a.id())).unwrap().owner, None);
         // `b` takes the size: the same size, so only the owner changes.
         b.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap();
         let to_b = b.next().await;
@@ -444,5 +528,529 @@ mod tests {
         let rest = a.until_bytes(b"two").await;
         let outputs = rest.iter().filter(|g| matches!(g, Got::Output { .. })).count();
         assert_eq!(outputs, 1, "one forwarder, not two: {rest:?}");
+    }
+
+    // ---- lifecycle: Run again, tabs with no process, spawns, tokens -------------------------------------------------
+
+    use agentloft_protocol::TerminalId;
+
+    use crate::access::Identity;
+    use crate::ports::{AgentTokens, Launch, TabState, Terminals as _};
+    use crate::state::{Fake, fake, fake_with};
+
+    fn p1() -> agentloft_protocol::ProjectId {
+        agentloft_protocol::ProjectId("p1".into())
+    }
+
+    fn cat() -> Launch {
+        Launch::Command { argv: vec!["cat".into()] }
+    }
+
+    /// The events the domain sends, as (topic, data), from a local shell's outbox added to the fanout.
+    fn recorder(f: &Fake) -> impl Fn() -> Vec<(String, Value)> {
+        let (outbox, _) = crate::ports::fake::recording_outbox(f.mem.clone());
+        f.fanout.add(Identity::LocalShell, outbox.clone());
+        move || {
+            outbox
+                .queued_text()
+                .iter()
+                .map(|t| serde_json::from_str::<Value>(t).unwrap())
+                .map(|v| (v["topic"].as_str().unwrap_or_default().to_string(), v["data"].clone()))
+                .collect()
+        }
+    }
+
+    fn restart(c: &Conn, r: &crate::router::Router<State>, f: &Fake, id: TerminalId) -> Result<Value, WireError> {
+        c.call(r, &f.state, "terminal.restart", json!({"terminal": id.0}))
+    }
+
+    async fn until_exited(f: &Fake, id: TerminalId) {
+        for _ in 0..500 {
+            if matches!(f.state.live_status().status(id).1, TabState::Exited { .. }) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("terminal {} never exited", id.0);
+    }
+
+    #[tokio::test]
+    async fn restart_runs_a_stopped_command_and_bumps_run() {
+        let f = fake(&["p1"], echo());
+        let id = f.state.records.create_terminal(&p1(), cat(), None, &owner()).unwrap().id;
+        f.state.restore().await;
+        assert_eq!(f.state.live_status().status(id), (1, TabState::Stopped));
+        let events = recorder(&f);
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let info = restart(&c, &r, &f, id).unwrap();
+        assert_eq!((info["run"].clone(), info["state"]["kind"].clone()), (json!(2), json!("running")));
+        assert_eq!(f.log.spawns().len(), 1);
+        assert_eq!(f.log.spawns()[0].argv, Some(vec!["cat".to_string()]));
+        assert_eq!(f.state.live_status().status(id), (2, TabState::Running));
+        let changed: Vec<Value> =
+            events().into_iter().filter(|(t, _)| t == "terminal.changed").map(|(_, d)| d).collect();
+        assert!(changed.iter().any(|d| d["run"] == 2 && d["state"]["kind"] == "running"), "{changed:?}");
+        failed(restart(&c, &r, &f, id).unwrap_err(), "the tab is still running");
+        assert_eq!(f.log.spawns().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn restart_replaces_the_run_and_drops_old_viewers() {
+        let f =
+            fake(&["p1"], FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 90, "rows": 20});
+        let id = TerminalId(c.call(&r, &f.state, "terminal.open", open).unwrap()["terminal"].as_u64().unwrap() as u32);
+        let viewer = Conn::new(&f.state, owner(), 2);
+        viewer.call(&r, &f.state, "terminal.attach", json!({"terminal": id.0, "cols": 90, "rows": 20})).unwrap();
+        until_exited(&f, id).await;
+        assert_eq!(f.state.live_status().status(id), (1, TabState::Exited { code: Some(3) }));
+        let old = f.state.terminal(id).unwrap();
+        assert!(old.resyncs(viewer.id()).is_some(), "attached to the first run");
+        let info = restart(&c, &r, &f, id).unwrap();
+        assert_eq!(info["run"], 2);
+        let new = f.state.terminal(id).unwrap();
+        assert!(!Arc::ptr_eq(&old, &new), "a new run in the registry");
+        assert_eq!(new.run, 2);
+        assert_eq!(old.resyncs(viewer.id()), None, "the old run's viewers are dropped");
+        assert_eq!(new.resyncs(viewer.id()), None, "they attach again to the new run themselves");
+        assert_eq!(f.log.spawns().len(), 2);
+        assert_eq!((f.log.spawns()[1].cols, f.log.spawns()[1].rows), (90, 20), "at the earlier run's size");
+    }
+
+    #[tokio::test]
+    async fn a_dormant_tab_is_not_attachable() {
+        let f = fake(&["p1"], echo());
+        let id = f.state.records.create_terminal(&p1(), cat(), None, &owner()).unwrap().id;
+        f.state.restore().await;
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        for method in ["terminal.attach", "terminal.viewport"] {
+            let err = c.call(&r, &f.state, method, json!({"terminal": id.0, "cols": 80, "rows": 24})).unwrap_err();
+            failed(err, "not running");
+        }
+        assert_eq!(c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap(), json!({}));
+        assert!(f.state.model.terminal_records().is_empty(), "closing it removes the record");
+        assert!(!f.state.is_dormant(id));
+    }
+
+    #[tokio::test]
+    async fn a_failed_spawn_leaves_no_tab() {
+        let f = fake(&["p1"], FakeScript { fail_spawn: true, ..FakeScript::default() });
+        let events = recorder(&f);
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["nope"]}, "cols": 80, "rows": 24});
+        assert_eq!(c.call(&r, &f.state, "terminal.open", open).unwrap_err().code, ErrorCode::Failed);
+        assert!(f.state.model.terminal_records().is_empty(), "the record is gone");
+        for (topic, data) in events() {
+            if topic == "tabs.changed" {
+                assert_eq!(data["tabs"], json!([]), "no tab list names it");
+            }
+            assert_ne!(topic, "terminal.changed", "never announced");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_argv_reaches_the_backend_as_given() {
+        let f = fake(&["p1"], echo());
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        for argv in [json!(["sh", "-c", "x;y"]), json!(["printf", "a b"])] {
+            let open = json!({"project": "p1", "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24});
+            c.call(&r, &f.state, "terminal.open", open).unwrap();
+        }
+        let spawns = f.log.spawns();
+        assert_eq!(
+            spawns[0].argv,
+            Some(vec!["sh".into(), "-c".into(), "x;y".into()]),
+            "three args, no shell around them"
+        );
+        assert_eq!(spawns[1].argv, Some(vec!["printf".into(), "a b".into()]), "an argument with a space stays one");
+    }
+
+    #[tokio::test]
+    async fn close_project_returns_without_waiting() {
+        let f = fake(&["p1", "p2"], FakeScript { ignore_hangup: true, ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        for project in ["p1", "p1", "p2"] {
+            let open = json!({"project": project, "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+            c.call(&r, &f.state, "terminal.open", open).unwrap();
+        }
+        let started = std::time::Instant::now();
+        f.state.close_project(&p1());
+        assert!(started.elapsed() < std::time::Duration::from_millis(500), "took {:?}", started.elapsed());
+        assert!(f.state.terminal(TerminalId(1)).is_none() && f.state.terminal(TerminalId(2)).is_none(), "gone at once");
+        assert!(f.state.terminal(TerminalId(3)).is_some(), "another project's terminal stays");
+        assert_eq!(f.log.kills(), 2, "both hung up");
+    }
+
+    #[derive(Default)]
+    struct Tokens {
+        log: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl AgentTokens for Tokens {
+        fn mint(&self, terminal: TerminalId) -> String {
+            self.log.lock().unwrap().push(format!("mint {}", terminal.0));
+            format!("token-{}", terminal.0)
+        }
+
+        fn forget(&self, terminal: TerminalId) {
+            self.log.lock().unwrap().push(format!("forget {}", terminal.0));
+        }
+    }
+
+    #[tokio::test]
+    async fn every_run_gets_an_agent_token_and_loses_it_when_it_ends() {
+        let tokens = Arc::new(Tokens::default());
+        let t = tokens.clone();
+        let f = fake_with(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() }, move |p, _| {
+            p.agent_tokens = t;
+        });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        let env = f.log.spawns()[0].env.clone();
+        assert!(env.contains(&("AGENTLOFT_TOKEN".to_string(), "token-1".to_string())), "{env:?}");
+        until_exited(&f, TerminalId(1)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        restart(&c, &r, &f, TerminalId(1)).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        c.call(&r, &f.state, "terminal.close", json!({"terminal": 1})).unwrap();
+        let log = tokens.log.lock().unwrap().clone();
+        assert_eq!(log, ["mint 1", "forget 1", "mint 1", "forget 1", "forget 1"], "open, exit, Run again, exit, close");
+    }
+
+    #[tokio::test]
+    async fn an_exit_is_announced_as_terminal_changed() {
+        let f = fake(&["p1"], FakeScript { exit: Some(Some(7)), ..FakeScript::default() });
+        let events = recorder(&f);
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["false"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        for _ in 0..100 {
+            let exited = events()
+                .into_iter()
+                .any(|(t, d)| t == "terminal.changed" && d["state"] == json!({"kind": "exited", "code": 7}));
+            if exited {
+                assert_eq!(f.state.model.terminal_records().len(), 1, "the tab stays");
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no terminal.changed with the exit: {:?}", events());
+    }
+
+    // ---- colours: the program's colour queries answer the tab's colours ---------------------------------------------
+
+    const OSC_11: &[u8] = b"\x1b]11;?\x07";
+
+    /// A state whose terminals have a real grid, which answers queries.
+    fn answering(script: FakeScript) -> Fake {
+        fake_with(&["p1"], script, |_, spawner| {
+            spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
+        })
+    }
+
+    fn appearance(bg: &str) -> Value {
+        json!({"termFg": "#ffffff", "termBg": bg, "cursor": "#ffffff"})
+    }
+
+    fn answered(f: &Fake, rgb: &str) -> usize {
+        let written = String::from_utf8_lossy(&f.log.writes()).into_owned();
+        written.matches(&format!("\x1b]11;rgb:{rgb}\x07")).count()
+    }
+
+    /// Waits until the program got `n` answers naming `rgb` as the background.
+    async fn until_answered(f: &Fake, rgb: &str, n: usize) {
+        for _ in 0..500 {
+            if answered(f, rgb) >= n {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no answer {rgb} x{n}; the program got {:?}", String::from_utf8_lossy(&f.log.writes()));
+    }
+
+    fn type_query(c: &Conn, r: &crate::router::Router<State>, f: &Fake) {
+        let data = String::from_utf8(OSC_11.to_vec()).unwrap();
+        c.call(r, &f.state, "terminal.input", json!({"terminal": 1, "data": data})).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_new_tab_answers_its_openers_background() {
+        let f = answering(FakeScript { output: vec![OSC_11.to_vec()], ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        c.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_answered(&f, "1010/2020/3030", 1).await;
+        assert_eq!(answered(&f, "0000/0000/0000"), 0, "the query at the program's first byte already had them");
+    }
+
+    #[tokio::test]
+    async fn no_owner_answers_the_constants() {
+        let f = answering(FakeScript { output: vec![OSC_11.to_vec()], ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        c.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        // A restored shell: no client opened it, nobody owns its size.
+        f.state.records.create_terminal(&p1(), Launch::Shell, None, &owner()).unwrap();
+        f.state.restore().await;
+        until_answered(&f, "0000/0000/0000", 1).await;
+        assert_eq!(answered(&f, "1010/2020/3030"), 0);
+    }
+
+    #[tokio::test]
+    async fn osc_11_answers_the_owners_background() {
+        let f = answering(echo());
+        let r = crate::router();
+        let opener = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        opener.call(&r, &f.state, "terminal.open", open).unwrap();
+        let b = Conn::new(&f.state, owner(), 2);
+        b.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        b.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        // Typing takes the size, and the colours with it, before the keys reach the program.
+        type_query(&b, &r, &f);
+        until_answered(&f, "1010/2020/3030", 1).await;
+        // The owner leaves; a typist who reported no colours takes the size: the tab keeps the last ones.
+        b.call(&r, &f.state, "terminal.detach", json!({"terminal": 1})).unwrap();
+        opener.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        type_query(&opener, &r, &f);
+        until_answered(&f, "1010/2020/3030", 2).await;
+        // The owner reports colours: they apply at once.
+        opener.call(&r, &f.state, "client.appearance", appearance("#405060")).unwrap();
+        type_query(&opener, &r, &f);
+        until_answered(&f, "4040/5050/6060", 1).await;
+        assert_eq!(answered(&f, "0000/0000/0000"), 0);
+    }
+
+    #[tokio::test]
+    async fn an_appearance_is_checked_and_ends_with_its_connection() {
+        let f = fake(&["p1"], echo());
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let err = c.call(&r, &f.state, "client.appearance", appearance("red")).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadParams);
+        assert_eq!(f.state.appearance(c.id()), None);
+        c.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        assert!(f.state.appearance(c.id()).is_some());
+        f.state.disconnected(c.id());
+        assert_eq!(f.state.appearance(c.id()), None, "dropped with the connection");
+    }
+
+    // ---- program titles ---------------------------------------------------------------------------------------------
+
+    /// The model's records, with every call logged.
+    struct Spy {
+        inner: Arc<crate::ports::fake::MemModel>,
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Spy {
+        fn log(&self, call: String) {
+            self.calls.lock().unwrap().push(call);
+        }
+    }
+
+    impl crate::ports::Records for Spy {
+        fn create_terminal(
+            &self,
+            project: &agentloft_protocol::ProjectId,
+            launch: Launch,
+            title: Option<String>,
+            by: &Identity,
+        ) -> Result<crate::ports::TerminalRecord, crate::ports::DomainError> {
+            self.log("create_terminal".into());
+            self.inner.create_terminal(project, launch, title, by)
+        }
+        fn opened(&self, id: TerminalId) {
+            self.log("opened".into());
+            self.inner.opened(id)
+        }
+        fn update_terminal(
+            &self,
+            id: TerminalId,
+            change: crate::ports::TerminalChange,
+        ) -> Result<crate::ports::TerminalRecord, crate::ports::DomainError> {
+            self.log("update_terminal".into());
+            self.inner.update_terminal(id, change)
+        }
+        fn remove_terminal(&self, id: TerminalId) -> Result<(), crate::ports::DomainError> {
+            self.log("remove_terminal".into());
+            self.inner.remove_terminal(id)
+        }
+        fn changed(&self, id: TerminalId) {
+            self.log("changed".into());
+            self.inner.changed(id)
+        }
+        fn set_program_title(&self, id: TerminalId, title: String) {
+            self.log(format!("title {title}"));
+            self.inner.set_program_title(id, title)
+        }
+    }
+
+    #[tokio::test]
+    async fn program_titles_never_write_the_store() {
+        let spy = Arc::new(Spy { inner: Arc::default(), calls: Default::default() });
+        let s = spy.clone();
+        let f = fake_with(&["p1"], echo(), move |ports, spawner| {
+            s.inner.seed_project("p1", "p1", "/".into());
+            ports.model = s.inner.clone();
+            ports.records = s;
+            spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
+        });
+        spy.inner.wire(f.fanout.clone(), f.state.live_status());
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        c.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        let started = std::time::Instant::now();
+        // A program that sets its title on every redraw: 40 titles in a burst.
+        for n in 1..=40 {
+            let data = format!("{}]2;step {n}{}", char::from(0x1b), char::from(0x07));
+            c.call(&r, &f.state, "terminal.input", json!({"terminal": 1, "data": data})).unwrap();
+        }
+        let titles = || -> Vec<String> {
+            spy.calls.lock().unwrap().iter().filter_map(|c| c.strip_prefix("title ").map(String::from)).collect()
+        };
+        for _ in 0..300 {
+            if titles().last().map(String::as_str) == Some("step 40") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let elapsed = started.elapsed();
+        let got = titles();
+        assert_eq!(got.last().map(String::as_str), Some("step 40"), "the latest title arrives: {got:?}");
+        let budget = 1 + (elapsed.as_millis() / crate::state::TITLE_EVERY.as_millis()) as usize;
+        assert!(got.len() <= budget, "{} titles in {elapsed:?}: {got:?}", got.len());
+        let calls = spy.calls.lock().unwrap().clone();
+        assert!(!calls.iter().any(|c| c == "update_terminal"), "never the stored record: {calls:?}");
+        let record = crate::ports::Model::terminal_records(spy.inner.as_ref()).into_iter().next().unwrap();
+        assert_eq!(record.title, None, "the stored title is the person's, untouched");
+    }
+
+    // ---- rename -----------------------------------------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn a_rename_is_stored_and_an_empty_one_goes_back_to_the_default() {
+        let (state, _, r) = setup(echo());
+        let c = Conn::new(&state, owner(), 1);
+        let info = c.call(&r, &state, "terminal.rename", json!({"terminal": 1, "title": "build"})).unwrap();
+        assert_eq!((info["title"].clone(), info["run"].clone()), (json!("build"), json!(1)));
+        assert_eq!(state.model.terminal_records()[0].title.as_deref(), Some("build"));
+        let info = c.call(&r, &state, "terminal.rename", json!({"terminal": 1, "title": "  "})).unwrap();
+        assert_ne!(info["title"], json!("build"));
+        assert_eq!(state.model.terminal_records()[0].title, None);
+        let g = Conn::new(&state, guest(1), 2);
+        let refused = g.call(&r, &state, "terminal.rename", json!({"terminal": 1, "title": "mine"})).unwrap_err();
+        assert_ne!(refused.code, ErrorCode::Failed, "refused by the grant, not by the handler: {refused:?}");
+        assert_eq!(state.model.terminal_records()[0].title, None);
+    }
+
+    #[tokio::test]
+    async fn run_again_during_a_close_starts_nothing() {
+        let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        let closing = f.state.terminal(TerminalId(1)).unwrap();
+        // The close has started; its end (the removal) has not run yet.
+        assert!(closing.close());
+        failed(restart(&c, &r, &f, TerminalId(1)).unwrap_err(), "terminal closed");
+        assert_eq!(f.log.spawns().len(), 1, "no second process");
+        let terminals = f.state.terminals.clone();
+        closing.finish_close(&terminals, tokio::time::Instant::now() + std::time::Duration::from_secs(1)).await;
+        assert!(f.state.terminal(TerminalId(1)).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_close_ending_after_run_again_leaves_the_new_run() {
+        let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        let old = f.state.terminal(TerminalId(1)).unwrap();
+        restart(&c, &r, &f, TerminalId(1)).unwrap();
+        // The earlier run's close ends late: it must not take the new run out of the registry.
+        let terminals = f.state.terminals.clone();
+        old.finish_close(&terminals, tokio::time::Instant::now() + std::time::Duration::from_secs(1)).await;
+        assert_eq!(f.state.terminal(TerminalId(1)).map(|l| l.run), Some(2));
+    }
+
+    #[tokio::test]
+    async fn the_agent_token_reaches_a_real_program() {
+        let tokens = Arc::new(Tokens::default());
+        let t = tokens.clone();
+        let f = fake_with(&["p1"], FakeScript::default(), move |p, spawner| {
+            p.agent_tokens = t;
+            spawner.backend = Some(Arc::new(crate::terminal::pty::PortablePtyBackend));
+            spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
+        });
+        let r = crate::router();
+        let mut c = Conn::new(&f.state, owner(), 1);
+        let argv = json!(["/bin/sh", "-c", "echo \"tok=$AGENTLOFT_TOKEN.\"; exec /bin/sleep 5"]);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": argv}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        c.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        let mut seen = String::new();
+        let found = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                match c.next().await {
+                    Got::Output { bytes, .. } | Got::Snapshot { bytes, .. } => {
+                        seen.push_str(&String::from_utf8_lossy(&bytes))
+                    }
+                    _ => {}
+                }
+                if seen.contains("tok=token-1.") {
+                    return;
+                }
+            }
+        })
+        .await;
+        let closing = f.state.terminal(TerminalId(1)).unwrap();
+        closing.close();
+        assert!(found.is_ok(), "the program printed {seen:?}");
+    }
+
+    #[tokio::test]
+    async fn an_owner_back_with_new_colours_gives_them() {
+        let f = answering(echo());
+        let r = crate::router();
+        let a = Conn::new(&f.state, owner(), 1);
+        let b = Conn::new(&f.state, owner(), 2);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        a.call(&r, &f.state, "terminal.open", open).unwrap();
+        for c in [&a, &b] {
+            c.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        }
+        a.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
+        type_query(&a, &r, &f);
+        until_answered(&f, "1010/2020/3030", 1).await;
+        // `b` reported no colours: it takes the size, the tab keeps `a`'s.
+        type_query(&b, &r, &f);
+        until_answered(&f, "1010/2020/3030", 2).await;
+        // `a` changed its theme while `b` owned the size, then types again.
+        b.call(&r, &f.state, "terminal.detach", json!({"terminal": 1})).unwrap();
+        f.state
+            .set_appearance(a.id(), crate::terminal::queries::Colours::parse("#ffffff", "#708090", "#ffffff").unwrap());
+        type_query(&a, &r, &f);
+        until_answered(&f, "7070/8080/9090", 1).await;
     }
 }
