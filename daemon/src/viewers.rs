@@ -27,9 +27,9 @@ use crate::access::Identity;
 use crate::outbox::{Outbox, SendError};
 use crate::router::{Caller, ConnectionId, HandlerError};
 use crate::state::Terminals;
+use crate::terminal::osc_filter::OscFilter;
 use crate::terminal::queries::Colours;
 use crate::terminal::snapshot::BUDGET;
-use crate::terminal::titles::TitleFilter;
 use crate::terminal::{Next, Pending, Snapshot, Subscription, Terminal};
 
 /// The attaches a connection may make at once, and how often it earns one more: a person flipping tabs never runs
@@ -167,9 +167,9 @@ async fn build(pending: Pending, permit: OwnedSemaphorePermit) -> Option<Snapsho
     .ok()
 }
 
-/// A guest's snapshot: its bytes through the guest's title filter, which carries what a cut sequence left on to the
+/// A guest's snapshot: its bytes through the guest's OSC filter, which carries what a cut sequence left on to the
 /// output that follows.
-fn without_titles(titles: &mut Option<TitleFilter>, snapshot: Snapshot) -> Snapshot {
+fn without_titles(titles: &mut Option<OscFilter>, snapshot: Snapshot) -> Snapshot {
     match titles {
         Some(titles) => Snapshot { bytes: titles.filter(&snapshot.bytes), ..snapshot },
         None => snapshot,
@@ -326,8 +326,9 @@ impl Live {
         };
         let live = self.clone();
         let (connection, outbox) = (caller.connection, caller.outbox.clone());
-        // A guest never sees a program's title or folder (v1 invariant), on the wire either.
-        let titles = matches!(caller.identity, Identity::Guest { .. }).then(TitleFilter::default);
+        // A guest never sees a program's title or folder (v1 invariant), nor what other OSCs carry (the clipboard,
+        // paths): on the wire either. The palette ones pass.
+        let titles = matches!(caller.identity, Identity::Guest { .. }).then(OscFilter::default);
         caller.after_response(move || {
             let sub = (subscription, resizes);
             let run = live.clone().run(connection, generation, outbox, pending, sub, owner, slot, titles);
@@ -357,7 +358,7 @@ impl Live {
         sub: (Subscription, u32),
         owner_at_attach: Option<ConnectionId>,
         slot: Arc<Semaphore>,
-        mut titles: Option<TitleFilter>,
+        mut titles: Option<OscFilter>,
     ) {
         let Ok(permit) = slot.clone().acquire_owned().await else { return };
         // Detached or attached again while it waited: nothing to build.
@@ -439,7 +440,7 @@ impl Live {
         sub: (Subscription, u32),
         resyncs: Arc<AtomicU32>,
         slot: Arc<Semaphore>,
-        mut titles: Option<TitleFilter>,
+        mut titles: Option<OscFilter>,
     ) {
         // `seen`: the terminal's resize count as of the last item taken from `sub`.
         let (mut sub, mut seen) = sub;
@@ -464,7 +465,7 @@ impl Live {
                     let (pending, fresh, at) = self.subscribe();
                     let Some(snapshot) = build(pending, permit).await else { return };
                     // A fresh start: whatever the filter held belonged to the frames this snapshot replaces.
-                    titles = titles.map(|_| TitleFilter::default());
+                    titles = titles.map(|_| OscFilter::default());
                     let snapshot = without_titles(&mut titles, snapshot);
                     let inner = self.lock();
                     if !Live::current(&inner, connection, generation) {
@@ -1426,8 +1427,9 @@ mod tests {
         haystack.windows(needle.len()).any(|w| w == needle)
     }
 
-    /// A guest's stream carries no program title or working folder (OSC 0, 1, 2, 7): not in its snapshot, not in its
-    /// output, not when a title is cut by its attach. The owner's stream keeps them.
+    /// A guest's stream carries no OSC string but the palette's: no title or working folder (OSC 0, 1, 2, 7), no
+    /// clipboard (52), no link target (8): not in its snapshot, not in its output, not when a title is cut by its attach.
+    /// The owner's stream keeps them all.
     #[tokio::test]
     async fn a_guest_never_receives_a_program_title() {
         // The real grid: its snapshot carries the start of a sequence cut at its end, as a guest's attach can cut one.
@@ -1446,13 +1448,16 @@ mod tests {
         let mut g = Conn::new(&state, guest(1), 2);
         attach(&g, &r, &state);
         let snapshot = g.until(|got| matches!(got, Got::Snapshot { .. })).await;
-        input(&o, &r, &state, "er/secret\x07two\x1b]2;again\x1b\\three");
+        input(&o, &r, &state, "er/secret\x07two\x1b]2;again\x1b\\\x1b]52;c;c2VjcmV0\x07\x1b]11;rgb:1/2/3\x07");
+        input(&o, &r, &state, "\x1b]8;;file://host/Users/owner/x\x1b\\link\x1b]8;;\x1b\\three");
         let mut seen = vec![snapshot];
         seen.extend(g.until_bytes(b"three").await);
         let guest = terminal_bytes(&seen);
         owner_seen.extend(o.until_bytes(b"three").await);
         let owner = terminal_bytes(&owner_seen);
-        for leak in [&b"leak"[..], b"/Users", b"secret", b"again", b"\x1b]0;", b"\x1b]7;", b"\x1b]2;"] {
+        let leaks =
+            [&b"leak"[..], b"/Users", b"secret", b"again", b"c2VjcmV0", b"\x1b]0;", b"\x1b]7;", b"\x1b]2;", b"\x1b]8;"];
+        for leak in leaks {
             assert!(
                 !has(&guest, leak),
                 "the guest got {:?}: {:?}",
@@ -1460,8 +1465,15 @@ mod tests {
                 String::from_utf8_lossy(&guest)
             );
         }
-        assert!(has(&guest, b"one") && has(&guest, b"two"), "{:?}", String::from_utf8_lossy(&guest));
-        assert!(has(&owner, b"\x1b]7;") && has(&owner, b"secret") && has(&owner, b"again"), "the owner keeps them");
+        assert!(
+            has(&guest, b"one") && has(&guest, b"two") && has(&guest, b"link"),
+            "{:?}",
+            String::from_utf8_lossy(&guest)
+        );
+        assert!(has(&guest, b"\x1b]11;rgb:1/2/3\x07"), "the palette reaches the guest");
+        for kept in [&b"\x1b]7;"[..], b"secret", b"again", b"c2VjcmV0", b"\x1b]8;;file://"] {
+            assert!(has(&owner, kept), "the owner keeps {:?}", String::from_utf8_lossy(kept));
+        }
     }
 
     #[tokio::test]

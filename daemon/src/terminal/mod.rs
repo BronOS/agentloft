@@ -7,10 +7,10 @@
 pub mod fake;
 pub mod fixture;
 pub mod grid;
+pub mod osc_filter;
 pub mod pty;
 pub mod queries;
 pub mod snapshot;
-pub mod titles;
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
