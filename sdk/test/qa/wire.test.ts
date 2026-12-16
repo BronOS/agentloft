@@ -185,6 +185,7 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
 
   it('reports a program exit to a late viewer, keeps it attachable, and refuses input to it', async () => {
     const owner = await connect(d.url, d.tokens.owner)
+    await owner.call('settings.set', { key: 'closeOnExit', value: 'never' }) // the exited tab stays
     const t = await open(owner, d.projects.p1, ['/bin/sh', '-c', 'exit 3'])
     await sleep(500)
     const exits: unknown[] = []
@@ -195,6 +196,7 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
     const o = await outcome(owner.call('terminal.input', { terminal: t, data: 'x' }))
     assert.deepEqual(o.ok ? 'ok' : [o.code, o.message], ['failed', 'failed: terminal exited'])
     await owner.call('terminal.close', { terminal: t })
+    await owner.call('settings.set', { key: 'closeOnExit', value: 'success' })
     owner.close()
   })
 
