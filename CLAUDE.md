@@ -17,8 +17,9 @@ the v1 findings), and every Step 3 screen follows it.
   `registry!` (`protocol/src/methods/mod.rs`).
 - `daemon/`: the daemon. `access.rs` is the one grant rule, `router.rs` the one enforcement point, `server.rs` the
   WebSocket listener (skeleton: loopback only, tokens from `--principals`).
-- `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts` (npm until the pnpm workspace arrives with the
-  web client).
+- `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts`, and in `sdk/src/xterm/` the terminal pieces the
+  web client and `desktop/` share.
+- `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
   budgets.
 
@@ -30,6 +31,8 @@ the v1 findings), and every Step 3 screen follows it.
 - `pnpm install` once at the root (a pnpm workspace: `client/`, `sdk/`), then `pnpm -C sdk typecheck` (includes
   `test/types.check.ts`, compile-time checks of the typed client) and `pnpm -C sdk test` (builds the daemon and runs it
   end to end; the daemon is started with `--exit-with-stdin`, so it never outlives the runner).
+- `pnpm -C client typecheck`, `pnpm -C client lint`, `pnpm -C client test` (builds, then Vitest), `pnpm -C client e2e`
+  (builds the client, then the daemon embedding it, then Playwright). Build the client before a release daemon.
 - `cargo build --release -p agentloft-daemon -p agentloft-bench && target/release/agentloft-bench`: the bench. One
   line per measure; exit 1 is a failed gate, 2 a bench that could not run. The defaults are CI's budgets (memory < 50
   MB, echo p99 < 50 ms, flood ping reported); on a person's machine add `--echo-p99-ms 10 --flood-ping-p99-ms 50`.

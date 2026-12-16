@@ -11,6 +11,8 @@ at compile time, so a client always matches its daemon.
 - `public/boot.js` puts the stored theme and scheme on `<html>` before anything paints. It is the only classic
   script; the daemon's CSP allows scripts from files only.
 - `src/` is the app. The terminal pieces it shares with `desktop/` are in `sdk/src/xterm/`.
+- `e2e/` runs the real daemon in a browser (Playwright): `fixture.ts` starts one on throwaway data, serving the client
+  it embeds, and signs in through `aloft open --print`. Axe runs in both schemes; the CSP check in WebKit too.
 - `test/` checks the dependency allowlist and the built `dist/`: no inline script, the stable theme paths, and the
   300 kB gzip budget of the main chunk.
 
@@ -22,4 +24,8 @@ pnpm -C client dev         # rebuild on save; run a debug daemon with --client-d
 pnpm -C client typecheck
 pnpm -C client lint        # oxlint
 pnpm -C client test        # builds, then Vitest
+pnpm -C client e2e         # builds the client, then the daemon embedding it, then Playwright
 ```
+
+Once, for the e2e run: `pnpm -C client exec playwright install chromium webkit`.
+
