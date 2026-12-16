@@ -1,0 +1,90 @@
+// The small pieces every screen uses, ported from the mock-ups' kit: icons, status and kind marks, notices.
+
+import type { ReactNode } from 'react'
+import { ICONS, type IconName } from './icons.ts'
+
+export function Icon({ name, label }: { name: IconName; label?: string }) {
+  return (
+    <svg className="al-i" viewBox="0 0 24 24" {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}>
+      <path d={ICONS[name]} />
+    </svg>
+  )
+}
+
+export type StatusName = 'waiting' | 'busy' | 'needs-you' | 'exited' | 'starting' | 'unknown'
+
+export function Status({ st, label }: { st: StatusName; label: string }) {
+  // A shape drawn by al.css, named for assistive tech; there is no image file to put in an <img>.
+  // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+  return <span className="al-st" data-st={st} role="img" aria-label={label} title={label} />
+}
+
+const KIND_GLYPH = { shell: '$', command: '▸' } as const
+
+/** The kind mark: shell or command. Core never names an agent, so `claude` is a command like any other. */
+export function KindMark({ kind }: { kind: 'shell' | 'command' }) {
+  return (
+    <span className="al-am" data-kind={kind} aria-hidden="true">
+      {KIND_GLYPH[kind]}
+    </span>
+  )
+}
+
+export type Tone = 'info' | 'warn' | 'error' | 'ok' | 'off'
+const TONE_ICON: Record<Tone, IconName> = { warn: 'warn', error: 'warn', ok: 'check', off: 'power', info: 'info' }
+
+export interface NoticeAction {
+  label: string
+  onClick: () => void
+  primary?: boolean
+  ghost?: boolean
+}
+
+/** What happened, why, and the way out. */
+export function Notice({
+  tone = 'info',
+  icon,
+  title,
+  children,
+  actions = [],
+}: {
+  tone?: Tone
+  icon?: IconName
+  title: ReactNode
+  children?: ReactNode
+  actions?: NoticeAction[]
+}) {
+  return (
+    <div className="al-notice" data-tone={tone} role={tone === 'error' || tone === 'warn' ? 'alert' : 'status'}>
+      <Icon name={icon ?? TONE_ICON[tone]} />
+      <div className="al-notice-text">
+        <b>{title}</b>
+        {children ? <span>{children}</span> : null}
+        {actions.length ? (
+          <div className="al-notice-actions">
+            {actions.map((a) => (
+              <button
+                key={a.label}
+                type="button"
+                className={`al-small${a.primary ? ' al-primary' : ''}${a.ghost ? ' al-ghost' : ''}`}
+                onClick={a.onClick}
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/** Copies text, with a fallback for a page that may not use the async clipboard. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    return false
+  }
+}

@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "The agentloft client library over the generated protocol types.",
+  "exports": {
+    "./*": "./src/*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test test/"

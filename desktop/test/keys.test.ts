@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { shortcut } from '../src/keys.ts'
+import { shortcut } from '../../sdk/src/xterm/keys.ts'
 
 const k = (key: string, code: string, metaKey = true) => ({ key, code, metaKey })
 

@@ -35,6 +35,16 @@ export class ProtocolError extends Error {
   }
 }
 
+/** The connection closed before the daemon's welcome (or its error): the daemon went away mid-handshake, or ended
+ * the connection. Surfaced at once, so a caller does not wait out the welcome timeout. */
+export class ClosedBeforeWelcome extends ProtocolError {
+  readonly closeCode: number
+  constructor(closeCode: number, reason: string) {
+    super('failed', `the connection closed before welcome (${closeCode}${reason ? `: ${reason}` : ''})`)
+    this.closeCode = closeCode
+  }
+}
+
 /** How a connection ended: the WebSocket close code and reason (1008 `outbox full` when this client fell too far
  * behind on responses; `BAD_FRAME` when this client closed it on a binary frame it could not decode). */
 export type Closed = { code: number; reason: string }
@@ -105,8 +115,10 @@ export class Client {
       const done = (fn: () => void) => {
         clearTimeout(timer)
         ws.removeEventListener('message', onFirst)
+        ws.removeEventListener('close', onClose)
         fn()
       }
+      const onClose = (event: CloseEvent) => done(() => reject(new ClosedBeforeWelcome(event.code, event.reason)))
       const onFirst = (event: MessageEvent) => {
         if (typeof event.data !== 'string') {
           done(() => reject(new ProtocolError('badMessage', 'expected welcome, got a binary frame')))
@@ -118,6 +130,7 @@ export class Client {
         else done(() => reject(new ProtocolError('badMessage', `expected welcome, got ${msg.type}`)))
       }
       ws.addEventListener('message', onFirst)
+      ws.addEventListener('close', onClose)
       ws.addEventListener('error', () => done(() => reject(new ProtocolError('failed', `cannot connect to ${url}`))))
       ws.addEventListener('open', () => {
         const hello: ClientMessage = { type: 'hello', token, protocol: PROTOCOL_VERSION }

@@ -1,0 +1,53 @@
+// The page's entry. A link's secret is read from the fragment and stripped from the address bar before anything
+// else runs (and before React renders, so a remount can never post it twice). Then one session for the route's role.
+
+import '@xterm/xterm/css/xterm.css'
+import './app.css'
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { App } from './App.tsx'
+import { routePath, startRoute } from './session/routes.ts'
+import { LinkFailed, Redeeming, redeemLink } from './session/pair.tsx'
+import { Session } from './session/session.ts'
+import { resetRouter } from './router.ts'
+
+const root = createRoot(document.getElementById('app')!)
+
+function start(role: 'owner' | 'guest'): void {
+  resetRouter()
+  const session = new Session({
+    url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
+    role,
+    keys: localStorage,
+    flags: sessionStorage,
+    reload: () => location.reload(),
+  })
+  session.start()
+  root.render(
+    <StrictMode>
+      <App session={session} />
+    </StrictMode>,
+  )
+}
+
+async function boot(): Promise<void> {
+  const route = startRoute(location.pathname, localStorage)
+  if (route.page === 'open' || route.page === 'join') {
+    const kind = route.page === 'open' ? 'pair' : 'invite'
+    const pending = redeemLink(kind, { here: location, history, keys: localStorage })
+    root.render(<Redeeming />)
+    const result = await pending
+    if (!result.ok) {
+      root.render(<LinkFailed kind={kind} reason={result.reason} />)
+      // A new link opened in this tab changes only the fragment, which loads nothing: start over with it.
+      addEventListener('hashchange', () => location.reload(), { once: true })
+      return
+    }
+    start(kind === 'pair' ? 'owner' : 'guest')
+    return
+  }
+  if (routePath(route) !== location.pathname && route.page === 'guest') history.replaceState(null, '', routePath(route))
+  start(route.page === 'guest' ? 'guest' : 'owner')
+}
+
+void boot()

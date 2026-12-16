@@ -1,3 +1,6 @@
 /target
 node_modules/
 /.claude/worktrees/
+/client/dist/
+/client/test-results/
+/client/playwright-report/

@@ -1,0 +1,134 @@
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LiveClient, Session } from '../session/session.ts'
+import { TerminalView } from './TerminalView.tsx'
+import { fakeClient } from './visible.test.ts'
+
+// xterm.js needs a real canvas and layout; the view's logic is tested around a stand-in.
+vi.mock('./xterm.ts', () => ({
+  createXterm: () => ({
+    snapshot: vi.fn(),
+    output: vi.fn(),
+    resize: vi.fn(),
+    clear: vi.fn(),
+    measure: () => ({ cols: 90, rows: 30 }),
+    setLook: vi.fn(),
+    onInput: vi.fn(),
+    focus: vi.fn(),
+    dispose: vi.fn(),
+  }),
+}))
+
+class NoResize {
+  observe() {}
+  disconnect() {}
+}
+
+beforeEach(() => vi.stubGlobal('ResizeObserver', NoResize))
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function fakeSession(client: LiveClient) {
+  const listeners = new Set<(c: LiveClient | null) => void>()
+  return {
+    client,
+    onClient: (l: (c: LiveClient | null) => void) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+    call: (m: string, p: unknown) => (client.call as (m: string, p: unknown) => Promise<unknown>)(m, p),
+  } as unknown as Session
+}
+
+const tab = (over: Partial<TabInfo> = {}): TabInfo => ({
+  terminal: 3,
+  project: 'p1',
+  title: 'pnpm dev',
+  kind: 'command',
+  argv: ['pnpm', 'dev'],
+  run: 1,
+  state: { kind: 'running' },
+  ...over,
+})
+
+const look = { theme: 'hearth', scheme: 'light' } as const
+
+function view(t: TabInfo, owner = true, connection = 7) {
+  const f = fakeClient(connection)
+  const session = fakeSession(f.client)
+  const props = { session, owner, look, settings: null, folder: '/code/harbor' }
+  const r = render(<TerminalView {...props} tab={t} />)
+  return { f, rerender: (n: TabInfo) => r.rerender(<TerminalView {...props} tab={n} />) }
+}
+
+describe('TerminalView', () => {
+  it('a stopped tab shows Run again, which calls terminal.restart, and is not attached', async () => {
+    const { f } = view(tab({ state: { kind: 'stopped' } }))
+    expect(screen.getByText('pnpm dev stopped when agentloft restarted')).toBeTruthy()
+    expect(screen.getByText('Run again starts pnpm dev in this tab.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }))
+    await act(async () => {})
+    expect(f.calls.map((c) => c.method)).toEqual(['terminal.restart'])
+    expect(f.calls[0]!.params).toEqual({ terminal: 3 })
+  })
+
+  it('a run change re-attaches', async () => {
+    const { f, rerender } = view(tab())
+    await act(async () => {})
+    expect(f.attaches()).toEqual([3])
+    vi.useFakeTimers()
+    try {
+      rerender(tab({ run: 2 }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(f.attaches()).toEqual([3, 3])
+  })
+
+  it('an exited tab offers Run again and Close tab, and keeps its screen attached', async () => {
+    const { f } = view(tab({ state: { kind: 'exited', code: 1 } }))
+    await act(async () => {})
+    expect(screen.getByText('pnpm dev exited (code 1)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Close tab' }))
+    expect(f.attaches()).toEqual([3])
+    expect(f.calls.at(-1)).toEqual({ method: 'terminal.close', params: { terminal: 3 } })
+  })
+
+  it('a guest gets no Run again', () => {
+    view(tab({ state: { kind: 'stopped' } }), false)
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+  })
+
+  it('another window owns the size: Fit takes it', async () => {
+    const { f } = view(tab(), true, 7)
+    await act(async () => {}) // the attach's own size first
+    f.answerWith(() => Promise.resolve({}))
+    await act(async () => {
+      f.emit('terminal.size', { terminal: 3, cols: 120, rows: 40, owner: 9 })
+    })
+    expect(screen.getByText('This terminal is 120×40, set by another window. Fit it to this one?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Fit to this screen' }))
+    expect(f.calls.at(-1)).toEqual({ method: 'terminal.fit', params: { terminal: 3 } })
+    await act(async () => {
+      f.emit('terminal.size', { terminal: 3, cols: 90, rows: 30, owner: 7 })
+    })
+    expect(screen.queryByText(/set by another window/)).toBeNull()
+  })
+
+  it('a guest who types is told the terminal is read only, and nothing is sent', async () => {
+    const { f } = view(tab(), false)
+    await act(async () => {})
+    const pane = document.querySelector('.pane')!
+    fireEvent.keyDown(pane, { key: 'Shift' })
+    expect(screen.queryByText('Read only')).toBeNull()
+    fireEvent.keyDown(pane, { key: 'a' })
+    expect(screen.getByText('Read only')).toBeTruthy()
+    expect(f.calls.filter((c) => c.method === 'terminal.input')).toEqual([])
+  })
+})

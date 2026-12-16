@@ -3,12 +3,17 @@
 // parsed after the reset (drawing under the snapshot, in whatever mode it switched on) or reflowed at the new size.
 // Queued behind it with an empty write's callback, they act exactly between the output before and the bytes after.
 
-import type { Terminal } from '@xterm/xterm'
+/** The part of xterm.js's `Terminal` this needs (the browser and headless builds both have it). Structural, so the
+ * SDK needs no xterm.js dependency of its own. */
+export interface Writable {
+  write(data: string | Uint8Array, callback?: () => void): void
+  reset(): void
+  resize(columns: number, rows: number): void
+  readonly cols: number
+  readonly rows: number
+}
 
-/** The part of xterm.js's `Terminal` this needs (the browser and headless builds both have it). */
 const CAN = new Uint8Array([0x18])
-
-export type Writable = Pick<Terminal, 'write' | 'reset' | 'resize' | 'cols' | 'rows'>
 
 /** Draws a snapshot: a fresh terminal of the snapshot's size, then its bytes, after everything already written. */
 export function applySnapshot(term: Writable, cols: number, rows: number, bytes: Uint8Array): void {

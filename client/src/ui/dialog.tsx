@@ -1,0 +1,67 @@
+// A modal dialog: the native `<dialog>` with `showModal()`, so focus, Esc and the top layer are the browser's.
+// A click on the backdrop closes it too (`closedby="any"` where the browser has it, else by script).
+
+import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { Icon } from './kit.tsx'
+
+export function Dialog({
+  open,
+  onClose,
+  title,
+  width,
+  children,
+  foot,
+}: {
+  open: boolean
+  onClose: () => void
+  title: ReactNode
+  width?: number
+  children: ReactNode
+  foot?: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => {
+    const d = ref.current
+    if (!d) return
+    if (open && !d.open) {
+      d.showModal()
+      // The first field takes focus, not the close button (a space typed there would close the dialog).
+      d.querySelector<HTMLElement>('[data-autofocus], .al-dialog-body :is(input, select, textarea):not([disabled])')?.focus()
+    }
+    if (!open && d.open) d.close()
+  }, [open])
+  useEffect(() => {
+    // A click on the backdrop closes it, for browsers without `closedby`; Esc is the keyboard's way, the dialog's own.
+    const d = ref.current
+    if (!d) return
+    const onClick = (e: MouseEvent) => {
+      if (e.target === d) d.close()
+    }
+    d.addEventListener('click', onClick)
+    return () => d.removeEventListener('click', onClick)
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      className="al-dialog"
+      aria-labelledby={titleId}
+      {...{ closedby: 'any' }}
+      style={width ? { width: `min(${width}px, calc(100vw - 32px))` } : undefined}
+      onClose={onClose}
+    >
+      {open ? (
+        <>
+          <div className="al-dialog-head">
+            <h1 id={titleId}>{title}</h1>
+            <button type="button" className="al-ghost al-icon al-close" aria-label="Close" onClick={() => ref.current?.close()}>
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="al-dialog-body">{children}</div>
+          {foot ? <div className="al-dialog-foot">{foot}</div> : null}
+        </>
+      ) : null}
+    </dialog>
+  )
+}
