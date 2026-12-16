@@ -26,7 +26,7 @@ pub fn defaults() -> Settings {
     Settings {
         theme: Theme::Hearth,
         scheme: Scheme::System,
-        term_font: "SF Mono".into(),
+        term_font: "Menlo".into(),
         term_size: 13,
         cursor_blink: false,
         new_tab_menu: vec![
@@ -213,7 +213,7 @@ mod tests {
         assert_eq!((s.theme, s.scheme), (Theme::Hearth, Scheme::System));
         assert_eq!(
             (s.term_font.as_str(), s.term_size, s.cursor_blink, s.switch_to_opened),
-            ("SF Mono", 13, false, true)
+            ("Menlo", 13, false, true)
         );
         let ids: Vec<_> = s.new_tab_menu.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, ["shell", "claude", "codex"]);

@@ -47,7 +47,7 @@ pub fn default_settings() -> Settings {
     Settings {
         theme: Theme::Hearth,
         scheme: agentloft_protocol::Scheme::System,
-        term_font: "SF Mono".into(),
+        term_font: "Menlo".into(),
         term_size: 13,
         cursor_blink: false,
         new_tab_menu: vec![
@@ -1014,7 +1014,7 @@ macro_rules! contract {
             #[test]
             fn a_new_install_has_the_default_settings() {
                 let s = settings_of(&$make);
-                assert_eq!((s.term_font.as_str(), s.term_size, s.cursor_blink), ("SF Mono", 13, false));
+                assert_eq!((s.term_font.as_str(), s.term_size, s.cursor_blink), ("Menlo", 13, false));
                 let ids: Vec<_> = s.new_tab_menu.iter().map(|e| e.id.as_str()).collect();
                 assert_eq!(ids, ["shell", "claude", "codex"]);
                 assert_eq!(s.new_tab_default, "shell");

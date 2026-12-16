@@ -91,7 +91,7 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
   return null
 }
 
-function xtermLook(look: Look, font = 'SF Mono', size = 13, cursorBlink = false): XtermLook {
+function xtermLook(look: Look, font = 'Menlo', size = 13, cursorBlink = false): XtermLook {
   return { theme: terminalTheme(palette(look)), font, size, cursorBlink }
 }
 
