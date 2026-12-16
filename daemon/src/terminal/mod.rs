@@ -370,6 +370,9 @@ impl Terminal {
         // Even when the output has ended (a program can close the pty and run on), and even after the program exited:
         // what it started may still run.
         let leader_gone = self.exit.borrow().is_some();
+        // Held from before the hangup until the kill's handle is in: the program can die on the hangup and be reaped at
+        // once, and the reader must then find the kill to wait for, not announce the exit while it runs.
+        let mut finishing = lock(&self.finishing);
         if let Err(e) = self.kill.hangup(leader_gone) {
             eprintln!("terminal: hangup failed: {e}");
         }
@@ -380,7 +383,7 @@ impl Terminal {
             }
         });
         match spawned {
-            Ok(finishing) => *lock(&self.finishing) = Some(finishing),
+            Ok(handle) => *finishing = Some(handle),
             Err(e) => eprintln!("terminal: no thread to finish the kill: {e}"),
         }
     }
