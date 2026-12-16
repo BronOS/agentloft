@@ -117,9 +117,14 @@ async fn aloft_in_a_tab_is_its_agent_and_is_refused_a_link() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let state = aloft::call(&mut shell, "state.sync", json!({})).await.unwrap();
-    let tab = state["tabs"].as_array().unwrap().iter().find(|t| t["terminal"] == terminal).cloned();
-    assert_eq!(tab, None, "the tab closed with its run");
+    // The token is forgotten first and the tab closed after, so the tab may still be listed (exited) for a moment.
+    loop {
+        let state = aloft::call(&mut shell, "state.sync", json!({})).await.unwrap();
+        let tab = state["tabs"].as_array().unwrap().iter().find(|t| t["terminal"] == terminal).cloned();
+        let Some(tab) = tab else { break };
+        assert!(Instant::now() < deadline, "the tab closed with its run: {tab}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     // And the local shell, with no token, still gets its link: the refusal above was the agent's.
     let link = aloft::call(&mut shell, "access.pairLink", json!({})).await.unwrap();
     assert!(link["link"].as_str().is_some_and(|l| l.contains("/open#")), "{link}");
