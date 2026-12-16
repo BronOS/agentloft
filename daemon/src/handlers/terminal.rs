@@ -843,4 +843,97 @@ mod tests {
         f.state.disconnected(c.id());
         assert_eq!(f.state.appearance(c.id()), None, "dropped with the connection");
     }
+
+    // ---- program titles ---------------------------------------------------------------------------------------------
+
+    /// The model's records, with every call logged.
+    struct Spy {
+        inner: Arc<crate::ports::fake::MemModel>,
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Spy {
+        fn log(&self, call: String) {
+            self.calls.lock().unwrap().push(call);
+        }
+    }
+
+    impl crate::ports::Records for Spy {
+        fn create_terminal(
+            &self,
+            project: &agentloft_protocol::ProjectId,
+            launch: Launch,
+            title: Option<String>,
+            by: &Identity,
+        ) -> Result<crate::ports::TerminalRecord, crate::ports::DomainError> {
+            self.log("create_terminal".into());
+            self.inner.create_terminal(project, launch, title, by)
+        }
+        fn opened(&self, id: TerminalId) {
+            self.log("opened".into());
+            self.inner.opened(id)
+        }
+        fn update_terminal(
+            &self,
+            id: TerminalId,
+            change: crate::ports::TerminalChange,
+        ) -> Result<crate::ports::TerminalRecord, crate::ports::DomainError> {
+            self.log("update_terminal".into());
+            self.inner.update_terminal(id, change)
+        }
+        fn remove_terminal(&self, id: TerminalId) -> Result<(), crate::ports::DomainError> {
+            self.log("remove_terminal".into());
+            self.inner.remove_terminal(id)
+        }
+        fn changed(&self, id: TerminalId) {
+            self.log("changed".into());
+            self.inner.changed(id)
+        }
+        fn set_program_title(&self, id: TerminalId, title: String) {
+            self.log(format!("title {title}"));
+            self.inner.set_program_title(id, title)
+        }
+    }
+
+    #[tokio::test]
+    async fn program_titles_never_write_the_store() {
+        let spy = Arc::new(Spy { inner: Arc::default(), calls: Default::default() });
+        let s = spy.clone();
+        let f = fake_with(&["p1"], echo(), move |ports, spawner| {
+            s.inner.seed_project("p1", "p1", "/".into());
+            ports.model = s.inner.clone();
+            ports.records = s;
+            spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
+        });
+        spy.inner.wire(f.fanout.clone(), f.state.live_status());
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        c.call(&r, &f.state, "terminal.attach", attach(80, 24)).unwrap();
+        let started = std::time::Instant::now();
+        // A program that sets its title on every redraw: 40 titles in a burst.
+        for n in 1..=40 {
+            let data = format!("{}]2;step {n}{}", char::from(0x1b), char::from(0x07));
+            c.call(&r, &f.state, "terminal.input", json!({"terminal": 1, "data": data})).unwrap();
+        }
+        let titles = || -> Vec<String> {
+            spy.calls.lock().unwrap().iter().filter_map(|c| c.strip_prefix("title ").map(String::from)).collect()
+        };
+        for _ in 0..300 {
+            if titles().last().map(String::as_str) == Some("step 40") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let elapsed = started.elapsed();
+        let got = titles();
+        assert_eq!(got.last().map(String::as_str), Some("step 40"), "the latest title arrives: {got:?}");
+        let budget = 1 + (elapsed.as_millis() / crate::state::TITLE_EVERY.as_millis()) as usize;
+        assert!(got.len() <= budget, "{} titles in {elapsed:?}: {got:?}", got.len());
+        let calls = spy.calls.lock().unwrap().clone();
+        assert!(!calls.iter().any(|c| c == "update_terminal"), "never the stored record: {calls:?}");
+        let record = crate::ports::Model::terminal_records(spy.inner.as_ref()).into_iter().next().unwrap();
+        assert_eq!(record.title, None, "the stored title is the person's, untouched");
+    }
 }

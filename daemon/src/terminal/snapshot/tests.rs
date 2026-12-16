@@ -190,3 +190,40 @@ fn a_screen_over_the_budget_is_sent_whole() {
     let model = colourful(200).model();
     assert_eq!(encode_within(&model, 10), encode(&model), "no history to drop: the screen as it is");
 }
+
+#[test]
+fn osc_0_and_2_set_the_title_and_other_oscs_do_not() {
+    let mut s = Scanner::new(24);
+    scan_all(&mut s, b"\x1b]2;build \xc3\xa9tape\x07");
+    assert_eq!(s.take_title().as_deref(), Some("build \u{e9}tape"));
+    assert_eq!(s.take_title(), None, "taken once");
+    // Split across reads, ended by ST.
+    scan_all(&mut s, b"\x1b]0;vi");
+    assert_eq!(s.take_title(), None, "not ended yet");
+    scan_all(&mut s, b"m\x1b\\");
+    assert_eq!(s.take_title().as_deref(), Some("vim"));
+    // Only the last of several is kept.
+    scan_all(&mut s, b"\x1b]2;one\x07\x1b]2;two\x07");
+    assert_eq!(s.take_title().as_deref(), Some("two"));
+    for other in [&b"\x1b]1;icon\x07"[..], b"\x1b]20;x\x07", b"\x1b]11;?\x07", b"\x1b];x\x07", b"\x1b]02x;y\x07"] {
+        scan_all(&mut s, other);
+        assert_eq!(s.take_title(), None, "{:?}", String::from_utf8_lossy(other));
+    }
+    // An aborted OSC sets nothing.
+    scan_all(&mut s, b"\x1b]2;gone\x18");
+    assert_eq!(s.take_title(), None);
+}
+
+#[test]
+fn a_long_title_is_cut_on_a_character_boundary() {
+    let mut s = Scanner::new(24);
+    let mut osc = b"\x1b]2;a".to_vec();
+    for _ in 0..MAX_TITLE {
+        osc.extend_from_slice("\u{e9}".as_bytes());
+    }
+    osc.push(0x07);
+    scan_all(&mut s, &osc);
+    let title = s.take_title().unwrap();
+    assert!(title.len() <= MAX_TITLE && title.len() >= MAX_TITLE - 1, "{}", title.len());
+    assert!(!title.contains('\u{fffd}'));
+}

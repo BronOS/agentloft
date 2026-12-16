@@ -28,6 +28,9 @@ use crate::viewers::{AttachBucket, Live};
 /// Fit sizes it.
 pub const RESTORED_SIZE: (u16, u16) = (80, 24);
 
+/// At most one program title per this long reaches the model.
+pub const TITLE_EVERY: Duration = Duration::from_millis(500);
+
 /// How many restored shells start at once.
 pub const RESTORE_AT_ONCE: usize = 4;
 
@@ -343,6 +346,7 @@ impl State {
             terminals.insert(live.id, live.clone());
         }
         self.dormant.lock().expect("dormant lock").remove(&live.id);
+        self.watch_titles(&live);
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
@@ -363,6 +367,29 @@ impl State {
             }
         });
         Ok(())
+    }
+
+    /// Hands the program's titles to the model (memory only, never the store), at most one per [`TITLE_EVERY`]: the
+    /// latest wins, so a program that sets its title on every redraw costs two events a second.
+    fn watch_titles(&self, live: &Arc<Live>) {
+        let mut titles = live.terminal.on_title();
+        let (records, terminals, run, id) =
+            (self.records.clone(), self.terminals.clone(), Arc::downgrade(live), live.id);
+        tokio::spawn(async move {
+            while titles.changed().await.is_ok() {
+                let Some(title) = titles.borrow_and_update().clone() else { continue };
+                let current = terminals
+                    .lock()
+                    .expect("terminals lock")
+                    .get(&id)
+                    .is_some_and(|l| std::ptr::eq(l.as_ref(), run.as_ptr()));
+                if !current {
+                    return;
+                }
+                records.set_program_title(id, title);
+                tokio::time::sleep(TITLE_EVERY).await;
+            }
+        });
     }
 
     /// "Run again": starts the tab's command (or shell) again under the same id, once it has exited, is stopped, or

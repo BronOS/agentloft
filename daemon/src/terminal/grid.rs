@@ -260,6 +260,10 @@ impl Grid for AlacrittyGrid {
         self.colours = colours;
     }
 
+    fn take_title(&mut self) -> Option<String> {
+        self.scanner.take_title()
+    }
+
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         let mut replies = Vec::new();
         let mut pos = 0;
@@ -610,6 +614,10 @@ impl Vt100Grid {
 impl Grid for Vt100Grid {
     fn set_colours(&mut self, colours: Colours) {
         self.colours = colours;
+    }
+
+    fn take_title(&mut self) -> Option<String> {
+        self.scanner.take_title()
     }
 
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {

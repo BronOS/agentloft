@@ -103,6 +103,10 @@ pub trait Grid: Send {
     fn reset(&mut self);
     /// The colours the program's colour queries are answered with. A grid that answers no queries ignores them.
     fn set_colours(&mut self, _colours: queries::Colours) {}
+    /// The last title the program set (OSC 0 or 2) since the last call. A grid that reads no titles has none.
+    fn take_title(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// The grid's state at a chunk: a viewer writes `bytes` to a fresh terminal of `cols` x `rows`, then applies the chunks
@@ -217,6 +221,8 @@ pub struct Terminal {
     grid_failed: AtomicBool,
     input: Arc<InputQueue>,
     exit: watch::Sender<Option<Option<i32>>>,
+    /// The program's latest title (OSC 0 or 2).
+    title: watch::Sender<Option<String>>,
 }
 
 impl Terminal {
@@ -250,6 +256,7 @@ impl Terminal {
             grid_failed: AtomicBool::new(false),
             input: Arc::new(InputQueue::default()),
             exit: watch::channel(None).0,
+            title: watch::channel(None).0,
         });
         let input = terminal.input.clone();
         thread::Builder::new().name("pty-writer".into()).spawn(move || input.drain(writer))?;
@@ -311,6 +318,11 @@ impl Terminal {
         let mut state = lock(&self.state);
         state.colours = colours;
         state.grid.set_colours(colours);
+    }
+
+    /// The program's titles: only the latest is kept, so a reader that lags gets the newest.
+    pub fn on_title(&self) -> watch::Receiver<Option<String>> {
+        self.title.subscribe()
     }
 
     pub fn colours(&self) -> queries::Colours {
@@ -437,6 +449,9 @@ impl Terminal {
             state.chunk = state.chunk.wrapping_add(1);
             let chunk = state.chunk;
             state.publish(Next::Chunk { chunk, bytes: Bytes::copy_from_slice(bytes) });
+            if let Some(title) = state.grid.take_title() {
+                self.title.send_replace(Some(title));
+            }
             replies
         };
         if !replies.is_empty() {

@@ -668,9 +668,61 @@ impl OscColours {
     }
 }
 
+/// The longest program title kept, in bytes; the rest of a longer one is dropped.
+pub const MAX_TITLE: usize = 256;
+
+/// OSC 0 and 2 (the window title; 0 sets the icon name too), read as it streams.
+#[derive(Clone, Debug, Default)]
+struct OscTitle {
+    /// The OSC's number so far, once it has a digit; None once it is not 0 or 2.
+    number: Option<Option<u16>>,
+    /// Past the `;` of an OSC 0 or 2: the title so far.
+    text: Option<Vec<u8>>,
+}
+
+impl OscTitle {
+    fn start() -> Self {
+        OscTitle { number: Some(None), text: None }
+    }
+
+    fn byte(&mut self, b: u8) {
+        if let Some(text) = &mut self.text {
+            if text.len() < MAX_TITLE {
+                text.push(b);
+            }
+            return;
+        }
+        self.number = match (self.number, b) {
+            (Some(n), b'0'..=b'9') => {
+                let n = n.unwrap_or(0).checked_mul(10).map(|n| n + u16::from(b - b'0')).filter(|&n| n <= 2);
+                n.map(Some)
+            }
+            (Some(Some(0 | 2)), b';') => {
+                self.text = Some(Vec::new());
+                self.number
+            }
+            _ => None,
+        };
+    }
+
+    /// The title, once the OSC has ended.
+    fn finish(&mut self) -> Option<String> {
+        let mut text = std::mem::take(self).text?;
+        // A cut inside a character drops that character.
+        while std::str::from_utf8(&text).is_err() && !text.is_empty() {
+            text.pop();
+        }
+        Some(String::from_utf8_lossy(&text).into_owned())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Scanner {
     state: State,
+    /// The title of the OSC being read.
+    title: OscTitle,
+    /// The last title the program set, not taken yet.
+    new_title: Option<String>,
     /// The unfinished sequence's bytes, without the C0 controls the parser already executed.
     tail: Vec<u8>,
     private: Option<u8>,
@@ -719,6 +771,8 @@ impl Scanner {
             intermediates: Vec::new(),
             osc: Vec::new(),
             colours: OscColours::default(),
+            title: OscTitle::default(),
+            new_title: None,
             settings_query: false,
             rows,
             alt: None,
@@ -863,6 +917,7 @@ impl Scanner {
                     _ => {
                         self.push(b);
                         self.colours.byte(b);
+                        self.title.byte(b);
                     }
                 }
                 None
@@ -907,6 +962,7 @@ impl Scanner {
             b']' => {
                 self.state = State::Osc;
                 self.colours = OscColours::start();
+                self.title = OscTitle::start();
                 self.push(b);
             }
             b'P' => {
@@ -1127,8 +1183,16 @@ impl Scanner {
         }
     }
 
+    /// The last title the program set (OSC 0 or 2) since the last call.
+    pub fn take_title(&mut self) -> Option<String> {
+        self.new_title.take()
+    }
+
     fn osc_end(&mut self, bel: bool) -> Option<Event> {
         self.done();
+        if let Some(title) = self.title.finish() {
+            self.new_title = Some(title);
+        }
         let which = self.colours.finish();
         (!which.is_empty()).then_some(Event::Query(Query::Color { which, bel }))
     }
