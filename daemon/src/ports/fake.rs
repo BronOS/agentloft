@@ -672,6 +672,12 @@ impl AccessStore for MemModel {
             if m.project(&invite.project).is_none() {
                 return Err(DomainError::NotFound);
             }
+            // Checked under the write lock its removal takes: an invite never outlives the device that made it.
+            if let Identity::Owner { device } = &invite.by
+                && !m.devices.contains_key(device)
+            {
+                return Err(DomainError::Invalid("the device making this invite was removed".into()));
+            }
             if let Scope::Only(ids) = &invite.scope
                 && ids.iter().any(|id| m.terminal(*id).is_none_or(|t| t.project != invite.project))
             {
@@ -1375,6 +1381,27 @@ macro_rules! contract {
 
             /// A removed device's pending invites go with it; the guests who redeemed its invites end with it only
             /// if the owner decided so.
+            /// An invite made by a device already removed (its call raced the removal) is refused, so no pending
+            /// invite is left by a device that is gone.
+            #[test]
+            fn a_removed_device_cannot_leave_an_invite_behind() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let d = m.add_device("Phone", [9; 32], false).unwrap();
+                m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap();
+                let invite = NewInvite {
+                    project: p.id,
+                    name: "Late".into(),
+                    scope: Scope::All,
+                    expires: Time(10_000),
+                    hash: [1; 32],
+                    by: Identity::Owner { device: d.id },
+                };
+                assert!(matches!(m.create_invite(invite), Err(DomainError::Invalid(_))));
+                assert!(m.snapshot(&Running, &mut || 0).access.unwrap().invites.is_empty());
+            }
+
             #[test]
             fn removing_a_device_revokes_the_invites_it_left_pending() {
                 let root = tempfile::tempdir().unwrap();

@@ -68,6 +68,12 @@ impl AccessStore for SqlDomains {
             if m.project(&invite.project).is_none() {
                 return Err(DomainError::NotFound);
             }
+            // Checked under the write lock its removal takes: an invite never outlives the device that made it.
+            if let Identity::Owner { device } = &invite.by
+                && !m.devices.contains_key(device)
+            {
+                return Err(DomainError::Invalid("the device making this invite was removed".into()));
+            }
             if let Scope::Only(ids) = &invite.scope
                 && ids.iter().any(|id| m.terminal(*id).is_none_or(|t| t.project != invite.project))
             {
