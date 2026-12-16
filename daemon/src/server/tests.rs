@@ -60,7 +60,7 @@ type Pipe = WebSocketStream<DuplexStream>;
 async fn pipe(daemon: &Arc<Daemon<Scripted>>, transport: Transport) -> Pipe {
     let (client, server) = tokio::io::duplex(1 << 20);
     let server = WebSocketStream::from_raw_socket(server, Role::Server, Some(ws_config())).await;
-    let waiting = daemon.before_hello().expect("room before hello");
+    let waiting = daemon.before_hello(transport).expect("room before hello");
     let daemon = daemon.clone();
     tokio::spawn(async move {
         let (tx, rx) = server.split();
@@ -164,10 +164,11 @@ async fn another_protocol_is_protocol_mismatch() {
 #[tokio::test]
 async fn connections_before_hello_are_capped() {
     let d = daemon(Scripted::new(u32::MAX));
-    let held: Vec<_> = (0..MAX_BEFORE_HELLO).map(|_| d.before_hello().expect("room")).collect();
-    assert!(d.before_hello().is_none(), "the 65th waits for nothing: refused");
+    let held: Vec<_> = (0..MAX_BEFORE_HELLO).map(|_| d.before_hello(Transport::Tcp).expect("room")).collect();
+    assert!(d.before_hello(Transport::Tcp).is_none(), "the 65th waits for nothing: refused");
+    assert!(d.before_hello(Transport::Socket).is_some(), "TCP held full never locks the local socket out");
     drop(held);
-    assert!(d.before_hello().is_some());
+    assert!(d.before_hello(Transport::Tcp).is_some());
 }
 
 /// Presence is reported on an identity's first open and last close only, in order: a close and an open racing a

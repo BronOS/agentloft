@@ -27,7 +27,9 @@ use crate::router::{Caller, ConnectionId, Router};
 
 /// A client gets this long to say `hello` (every wait is bounded, foundations §6).
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
-/// At most this many connections may be waiting to say `hello` at once; more are refused before the upgrade.
+/// At most this many connections of each transport may be waiting to say `hello` at once; more are refused before
+/// the upgrade. TCP and the local socket count apart, so upgrades held open on loopback (any user can) never lock
+/// `aloft` out.
 pub const MAX_BEFORE_HELLO: usize = 64;
 /// How long a client refused for having too many connections is told to wait.
 const RETRY_CONNECTION_MS: u32 = 5_000;
@@ -216,8 +218,8 @@ pub struct Daemon<S> {
     per_identity: PerIdentity,
     /// Where presence is reported; `None` in tests that do not watch it.
     access: Option<(Arc<dyn AccessStore>, Arc<dyn Clock>)>,
-    /// Connections that have not said hello yet.
-    before_hello: Arc<AtomicUsize>,
+    /// Connections that have not said hello yet: on TCP, and on the local socket.
+    before_hello: [Arc<AtomicUsize>; 2],
 }
 
 /// A connection waiting for its hello, counted until dropped.
@@ -250,7 +252,7 @@ impl<S> Daemon<S> {
             presence: Presence::default(),
             per_identity: PerIdentity::default(),
             access: Some((access, clock)),
-            before_hello: Arc::default(),
+            before_hello: Default::default(),
         }
     }
 
@@ -276,7 +278,7 @@ impl<S> Daemon<S> {
             presence: Presence::default(),
             per_identity: PerIdentity::default(),
             access: None,
-            before_hello: Arc::default(),
+            before_hello: Default::default(),
         }
     }
 
@@ -284,13 +286,16 @@ impl<S> Daemon<S> {
         &self.open
     }
 
-    /// Counts a connection that has yet to say hello, or `None` when [`MAX_BEFORE_HELLO`] are already waiting.
-    pub fn before_hello(&self) -> Option<BeforeHello> {
-        let admitted = self
-            .before_hello
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_BEFORE_HELLO).then_some(n + 1))
-            .is_ok();
-        admitted.then(|| BeforeHello(self.before_hello.clone()))
+    /// Counts a connection on `transport` that has yet to say hello, or `None` when [`MAX_BEFORE_HELLO`] of that
+    /// transport are already waiting.
+    pub fn before_hello(&self, transport: Transport) -> Option<BeforeHello> {
+        let count = &self.before_hello[match transport {
+            Transport::Tcp => 0,
+            Transport::Socket => 1,
+        }];
+        let admitted =
+            count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_BEFORE_HELLO).then_some(n + 1)).is_ok();
+        admitted.then(|| BeforeHello(count.clone()))
     }
 
     /// Closes every connection after what is queued for it, with `code` and `reason`, and waits at most `wait` for
@@ -336,7 +341,7 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
         }
         let daemon = daemon.clone();
         tokio::spawn(async move {
-            let Some(waiting) = daemon.before_hello() else { return };
+            let Some(waiting) = daemon.before_hello(Transport::Socket) else { return };
             let accepted = tokio::time::timeout(
                 HELLO_DEADLINE,
                 tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())),
@@ -361,7 +366,7 @@ pub async fn serve<S: Lookup + Connections + 'static>(listener: tokio::net::TcpL
         let _ = stream.set_nodelay(true);
         let daemon = daemon.clone();
         tokio::spawn(async move {
-            let Some(waiting) = daemon.before_hello() else { return };
+            let Some(waiting) = daemon.before_hello(Transport::Tcp) else { return };
             let Ok(ws) = tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())).await else { return };
             let (tx, rx) = ws.split();
             if let Err(e) = connection(tx, rx, Transport::Tcp, &daemon, waiting).await {
