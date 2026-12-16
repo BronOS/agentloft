@@ -22,7 +22,7 @@ use agentloft_protocol::{
 };
 
 use crate::access::{Grant, Identity, Resolved, Scope, Visible};
-use crate::ports::fake::tab_info;
+use crate::ports::tab_info;
 use crate::ports::{
     Clock, DeviceRecord, DomainError, Fanout, GuestRecord, InviteRecord, Launch, LiveStatus, Model, ProjectRecord,
     TabState, TerminalRecord, Time, broadcast,
