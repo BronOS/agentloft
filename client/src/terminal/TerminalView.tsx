@@ -12,6 +12,19 @@ import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
  * any view). */
 export const viewportHint = { cols: 100, rows: 30 }
 
+// Keys go to the terminal a person picks or opens (a click in the tab list, the finder, New tab, Run again), so
+// typing goes straight there. The request waits until that terminal is the one shown.
+let wantsFocus: number | null = null
+/** Keys held for a terminal while it is being attached, at most. */
+const HELD_MAX = 65_536
+const focusListeners = new Set<() => void>()
+
+/** Puts keyboard focus in `terminal` as soon as it is shown (at once if it already is). */
+export function focusTerminal(terminal: number): void {
+  wantsFocus = terminal
+  for (const l of focusListeners) l()
+}
+
 /** Terminals this page opened and has not shown yet: opening a tab is the gesture that sizes it, so its first attach
  * here takes the size (as `terminal.fit`), once the pane has a real size to give. */
 export const openedHere = new Set<number>()
@@ -146,7 +159,10 @@ export function TerminalView({
       if (m) Object.assign(viewportHint, m)
       return m
     }
+    /** The terminal this connection has attached; input before that is refused, so it is held until then. */
     let attached: number | null = null
+    let held: { terminal: number; data: string[]; length: number } | null = null
+    const send = (terminal: number, data: string) => void session.call('terminal.input', { terminal, data }).catch(() => {})
     const takeSize = () => {
       const terminal = attached
       if (terminal === null || !openedHere.has(terminal) || !measured()) return
@@ -174,14 +190,24 @@ export function TerminalView({
       onAttached: (terminal) => {
         attached = terminal
         if (owner) takeSize()
+        // Keys typed while this terminal was being attached, in order, as one input.
+        if (held?.terminal === terminal && held.data.length) send(terminal, held.data.join(''))
+        held = null
       },
     })
     ctl.current = { xterm, visible, measured }
     const offs: (() => void)[] = []
     if (owner) {
       xterm.onInput((data) => {
-        const terminal = visible.stream?.terminal
-        if (terminal !== undefined) session.call('terminal.input', { terminal, data }).catch(() => {})
+        // The tab on screen, not the stream: during a switch's wait the old stream is still attached, and keys typed
+        // then belong to the new tab. Until the new tab is attached, they wait (up to 64 kB).
+        const terminal = visible.target?.terminal
+        if (terminal === undefined) return
+        if (attached === terminal && visible.stream?.terminal === terminal) return send(terminal, data)
+        if (held?.terminal !== terminal) held = { terminal, data: [], length: 0 }
+        if (held.length + data.length > HELD_MAX) return
+        held.data.push(data)
+        held.length += data.length
       })
     } else {
       // A guest's keys never reach the program; the first one says why. Keys typed at the page itself count too: a
@@ -190,7 +216,7 @@ export function TerminalView({
         const at = e.target instanceof Node ? e.target : null
         if (at !== document.body && !pane.contains(at)) return
         if (e instanceof KeyboardEvent && (e.metaKey || e.ctrlKey || MODIFIERS.has(e.key))) return
-        setTypedOn(visible.stream?.terminal ?? null)
+        setTypedOn(visible.target?.terminal ?? null)
       }
       document.addEventListener('keydown', said, true)
       document.addEventListener('paste', said, true)
@@ -207,6 +233,8 @@ export function TerminalView({
     offs.push(() => pane.removeEventListener('mousedown', focus))
     offs.push(
       session.onClient((c) => {
+        // A new connection has attached nothing yet.
+        attached = null
         setConnection(c?.connection ?? null)
         visible.setClient(c)
       }),
@@ -240,6 +268,21 @@ export function TerminalView({
   }, [terminal, run])
 
   useEffect(() => {
+    const check = () => {
+      const c = ctl.current
+      if (!c || terminal === null || wantsFocus !== terminal) return
+      wantsFocus = null
+      // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener.
+      requestAnimationFrame(() => {
+        if (ctl.current === c) c.xterm.focus()
+      })
+    }
+    check()
+    focusListeners.add(check)
+    return () => void focusListeners.delete(check)
+  }, [terminal])
+
+  useEffect(() => {
     lookRef.current = wanted
     const c = ctl.current
     if (!c) return
@@ -261,7 +304,10 @@ export function TerminalView({
         trouble,
         folder,
         hostName,
-        run: () => void session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
+        run: () => {
+          focusTerminal(tab.terminal)
+          session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e)))
+        },
         close: () => void session.call('terminal.close', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
         fit: () => void session.call('terminal.fit', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
       })

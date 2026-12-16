@@ -2,10 +2,11 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveClient, Session } from '../session/session.ts'
-import { openedHere, TerminalView, viewportHint } from './TerminalView.tsx'
+import { focusTerminal, openedHere, TerminalView, viewportHint } from './TerminalView.tsx'
 import { fakeClient } from './visible.test.ts'
 
 // xterm.js needs a real canvas and layout; the view's logic is tested around a stand-in.
+const keys = vi.hoisted(() => ({ send: (_data: string) => {}, focus: 0 }))
 vi.mock('./xterm.ts', () => ({
   createXterm: () => ({
     snapshot: vi.fn(),
@@ -14,8 +15,8 @@ vi.mock('./xterm.ts', () => ({
     clear: vi.fn(),
     measure: () => ({ cols: 90, rows: 30 }),
     setLook: vi.fn(() => Promise.resolve()),
-    onInput: vi.fn(),
-    focus: vi.fn(),
+    onInput: (send: (data: string) => void) => void (keys.send = send),
+    focus: () => void keys.focus++,
     dispose: vi.fn(),
   }),
 }))
@@ -25,7 +26,11 @@ class NoResize {
   disconnect() {}
 }
 
-beforeEach(() => vi.stubGlobal('ResizeObserver', NoResize))
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', NoResize)
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => queueMicrotask(cb))
+})
+const frame = () => act(async () => {})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -182,5 +187,42 @@ describe('TerminalView', () => {
       await act(async () => {})
       expect(f.calls.filter((c) => c.method === 'terminal.fit')).toEqual([])
     })
+  })
+
+  it('keys typed during a switch wait for the tab on screen, not the one still attached', async () => {
+    const { f, rerender } = view(tab({ terminal: 3 }))
+    await act(async () => {})
+    const inputs = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => c.params)
+    vi.useFakeTimers()
+    try {
+      rerender(tab({ terminal: 4, title: 'zsh' }))
+      keys.send('l')
+      keys.send('s')
+      await act(async () => {})
+      // Not to the old tab, and not before the new one is attached (the daemon would refuse it).
+      expect(inputs()).toEqual([])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(f.attaches()).toEqual([3, 4])
+    expect(inputs()).toEqual([{ terminal: 4, data: 'ls' }])
+    keys.send('\r')
+    expect(inputs()).toEqual([{ terminal: 4, data: 'ls' }, { terminal: 4, data: '\r' }])
+  })
+
+  it('a terminal asked to take the focus gets it once it is shown', async () => {
+    const before = keys.focus
+    focusTerminal(4)
+    const { rerender } = view(tab({ terminal: 3 }))
+    await act(async () => {})
+    await frame()
+    expect(keys.focus).toBe(before)
+    rerender(tab({ terminal: 4, title: 'zsh' }))
+    await act(async () => {})
+    await frame()
+    expect(keys.focus).toBe(before + 1)
   })
 })

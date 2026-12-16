@@ -6,7 +6,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
-import { openedHere, TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
+import { focusTerminal, openedHere, TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark, Notice, Status } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
@@ -45,9 +45,18 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       .then(({ terminal }) => {
         openedHere.add(terminal)
         setFresh(terminal)
-        if (model.settings?.switchToOpened ?? true) go(project.id, terminal)
+        if (model.settings?.switchToOpened ?? true) {
+          go(project.id, terminal)
+          focusTerminal(terminal)
+        }
       })
       .catch((e: unknown) => toast(`The tab did not open: ${why(e)}`, { error: true }))
+  }
+
+  /** A tab picked by a person (the tab list, the finder): shown, with the keys going to it. */
+  const pick = (projectId: string, terminal: number) => {
+    go(projectId, terminal)
+    focusTerminal(terminal)
   }
 
   const step = (by: number) => {
@@ -105,7 +114,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               <span>Tabs</span>
               <span className="n">{tabs.length}</span>
             </div>
-            <TabList tabs={tabs} current={tab} fresh={fresh} onSelect={(t) => go(project.id, t.terminal)} />
+            <TabList tabs={tabs} current={tab} fresh={fresh} onSelect={(t) => pick(project.id, t.terminal)} />
           </>
         ) : null}
       </aside>
@@ -229,7 +238,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       <Finder
         open={finder}
         onClose={() => setFinder(false)}
-        onPick={(h: Hit) => go(h.project.id, h.tab.terminal)}
+        onPick={(h: Hit) => pick(h.project.id, h.tab.terminal)}
       />
       {guest ? null : (
         <>
