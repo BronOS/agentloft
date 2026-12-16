@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use agentloft_protocol::{
-    Empty, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult, TerminalId, TerminalInput,
-    TerminalOpen, TerminalOpenResult, TerminalViewport,
+    Empty, Launch, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult, TerminalId,
+    TerminalInput, TerminalOpen, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport,
 };
 
 use crate::router::{HandlerError, Router};
@@ -34,24 +34,31 @@ fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerEr
 }
 
 pub fn register(r: &mut Router<State>) {
-    r.add::<TerminalOpen>(|state: &State, _, p| {
+    r.add::<TerminalOpen>(|state: &State, caller, p| {
         let (cols, rows) = size(p.cols, p.rows)?;
-        if p.argv.as_ref().is_some_and(|a| a.is_empty()) {
-            return Err(HandlerError::bad_params("argv is null (the login shell) or names a program"));
+        if let Launch::Command { argv } = &p.launch
+            && argv.first().is_none_or(|program| program.is_empty())
+        {
+            return Err(HandlerError::bad_params("a command's argv names a program"));
         }
-        let terminal = state.open(&p.project, p.argv, cols, rows)?;
+        let terminal = state.open(&p.project, p.launch, p.title, &caller.identity, cols, rows)?;
         Ok(TerminalOpenResult { terminal })
     });
     r.add::<TerminalClose>(|state: &State, _, p| {
         let live = live(state, p.terminal)?;
         if live.close() {
             let terminals = state.terminals.clone();
+            let records = state.records.clone();
             tokio::spawn(async move {
                 live.finish_close(&terminals, tokio::time::Instant::now() + CLOSE_WAIT).await;
+                // After the exit went out: until now the terminal resolved, so its viewers got the event.
+                let _ = records.remove_terminal(live.id);
             });
         }
         Ok(Empty {})
     });
+    r.add::<TerminalRestart>(|_, _, _| Err(HandlerError::failed("not built yet")));
+    r.add::<TerminalRename>(|_, _, _| Err(HandlerError::failed("not built yet")));
     r.add::<TerminalAttach>(|state: &State, caller, p| {
         let viewport = size(p.cols, p.rows)?;
         live(state, p.terminal)?.attach(caller, viewport)
@@ -82,13 +89,11 @@ pub fn register(r: &mut Router<State>) {
 mod tests {
     use std::sync::Arc;
 
-    use agentloft_protocol::{ErrorCode, ProjectId, WireError};
+    use agentloft_protocol::{ErrorCode, WireError};
     use serde_json::{Value, json};
 
-    use crate::access::Principal;
-    use crate::router::ConnectionId;
     use crate::server::Connections;
-    use crate::state::{State, fake_state};
+    use crate::state::{State, fake_state, guest, owner};
     use crate::terminal::fake::{FakeLog, FakeScript};
     use crate::viewers::testing::{Conn, Got};
 
@@ -100,15 +105,15 @@ mod tests {
     fn setup(script: FakeScript) -> (Arc<State>, Arc<FakeLog>, crate::router::Router<State>) {
         let (state, log) = fake_state(&["p1", "p2"], script);
         let r = crate::router();
-        let owner = Conn::new(&state, Principal::Owner, 99);
-        let opened =
-            owner.call(&r, &state, "terminal.open", json!({"project": "p1", "argv": ["cat"], "cols": 100, "rows": 30}));
+        let me = Conn::new(&state, owner(), 99);
+        let opened = me.call(
+            &r,
+            &state,
+            "terminal.open",
+            json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 100, "rows": 30}),
+        );
         assert_eq!(opened.unwrap(), json!({"terminal": 1}));
         (state, log, r)
-    }
-
-    fn guest(write: bool) -> Principal {
-        Principal::Guest { project: ProjectId("p1".into()), write }
     }
 
     fn failed(err: WireError, message: &str) {
@@ -129,7 +134,7 @@ mod tests {
     #[tokio::test]
     async fn input_fit_and_viewport_before_attach_answer_attach_first() {
         let (state, log, r) = setup(echo());
-        let c = Conn::new(&state, Principal::Owner, 1);
+        let c = Conn::new(&state, owner(), 1);
         failed(c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err(), "attach first");
         failed(c.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap_err(), "attach first");
         failed(c.call(&r, &state, "terminal.viewport", attach(80, 24)).unwrap_err(), "attach first");
@@ -140,9 +145,9 @@ mod tests {
     #[tokio::test]
     async fn bad_sizes_and_oversized_data_answer_bad_params() {
         let (state, _, r) = setup(echo());
-        let c = Conn::new(&state, Principal::Owner, 1);
+        let c = Conn::new(&state, owner(), 1);
         for (cols, rows) in [(0, 24), (80, 0), (1001, 24), (80, 1001)] {
-            let open = json!({"project": "p1", "argv": null, "cols": cols, "rows": rows});
+            let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": cols, "rows": rows});
             assert_eq!(c.call(&r, &state, "terminal.open", open).unwrap_err().code, ErrorCode::BadParams);
             assert_eq!(
                 c.call(&r, &state, "terminal.attach", attach(cols, rows)).unwrap_err().code,
@@ -161,14 +166,14 @@ mod tests {
         assert_eq!(err.code, ErrorCode::BadParams);
         let fits = "x".repeat(64 * 1024);
         assert!(c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": fits})).is_ok());
-        let empty = json!({"project": "p1", "argv": [], "cols": 80, "rows": 24});
+        let empty = json!({"project": "p1", "launch": {"kind": "command", "argv": []}, "cols": 80, "rows": 24});
         assert_eq!(c.call(&r, &state, "terminal.open", empty).unwrap_err().code, ErrorCode::BadParams);
     }
 
     #[tokio::test]
     async fn a_full_write_queue_answers_failed() {
         let (state, _, r) = setup(FakeScript { stall_writes: true, ..FakeScript::default() });
-        let c = Conn::new(&state, Principal::Owner, 1);
+        let c = Conn::new(&state, owner(), 1);
         c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
         let chunk = "y".repeat(64 * 1024);
         let mut answers = Vec::new();
@@ -183,8 +188,8 @@ mod tests {
     #[tokio::test]
     async fn terminal_exit_reaches_viewers_on_close() {
         let (state, log, r) = setup(echo());
-        let mut a = Conn::new(&state, Principal::Owner, 1);
-        let mut g = Conn::new(&state, guest(false), 2);
+        let mut a = Conn::new(&state, owner(), 1);
+        let mut g = Conn::new(&state, guest(1), 2);
         a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         g.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         assert_eq!(a.call(&r, &state, "terminal.close", json!({"terminal": 1})).unwrap(), json!({}));
@@ -204,14 +209,19 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn every_viewer_gets_exactly_one_exit_on_close() {
         let (state, _, r) = setup(echo());
-        let owner = Conn::new(&state, Principal::Owner, 1);
+        let me = Conn::new(&state, owner(), 1);
         for round in 0..200u32 {
-            let opened = owner
-                .call(&r, &state, "terminal.open", json!({"project": "p1", "argv": ["cat"], "cols": 80, "rows": 24}))
+            let opened = me
+                .call(
+                    &r,
+                    &state,
+                    "terminal.open",
+                    json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24}),
+                )
                 .unwrap();
             let t = opened["terminal"].clone();
-            let mut a = Conn::new(&state, Principal::Owner, 10 + 2 * round);
-            let mut g = Conn::new(&state, guest(false), 11 + 2 * round);
+            let mut a = Conn::new(&state, owner(), 10 + 2 * round);
+            let mut g = Conn::new(&state, guest(1), 11 + 2 * round);
             for c in [&mut a, &mut g] {
                 c.call(&r, &state, "terminal.attach", json!({"terminal": t, "cols": 80, "rows": 24})).unwrap();
                 assert!(matches!(c.next().await, Got::Snapshot { .. }));
@@ -239,7 +249,7 @@ mod tests {
     #[tokio::test]
     async fn viewport_and_fit_on_a_closing_terminal_answer_failed() {
         let (state, _, r) = setup(echo());
-        let a = Conn::new(&state, Principal::Owner, 1);
+        let a = Conn::new(&state, owner(), 1);
         a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         // Closing, not yet removed.
         assert!(state.terminal(agentloft_protocol::TerminalId(1)).unwrap().close());
@@ -259,11 +269,11 @@ mod tests {
     #[tokio::test]
     async fn a_viewer_not_started_gets_the_owner_after_its_snapshot() {
         let (state, _, r) = setup(echo());
-        let mut b = Conn::new(&state, Principal::Owner, 2);
+        let mut b = Conn::new(&state, owner(), 2);
         b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         assert!(matches!(b.next().await, Got::Snapshot { .. }));
         // `a` attaches, but its after-response work (the snapshot) has not run yet.
-        let mut a = Conn::new(&state, Principal::Owner, 1);
+        let mut a = Conn::new(&state, owner(), 1);
         let live = state.terminal(agentloft_protocol::TerminalId(1)).unwrap();
         assert_eq!(live.attach(&a.caller, (100, 30)).unwrap().owner, None);
         // `b` takes the size: the same size, so only the owner changes.
@@ -281,8 +291,8 @@ mod tests {
     #[tokio::test]
     async fn a_too_narrow_fit_that_changes_nothing_still_names_the_owner() {
         let (state, _, r) = setup(echo());
-        let mut a = Conn::new(&state, Principal::Owner, 1);
-        let mut b = Conn::new(&state, Principal::Owner, 2);
+        let mut a = Conn::new(&state, owner(), 1);
+        let mut b = Conn::new(&state, owner(), 2);
         for c in [&mut a, &mut b] {
             c.call(&r, &state, "terminal.attach", attach(1, 30)).unwrap();
             assert!(matches!(c.next().await, Got::Snapshot { .. }));
@@ -303,7 +313,7 @@ mod tests {
     async fn input_to_an_exited_terminal_answers_failed() {
         let (state, _, r) =
             setup(FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
-        let mut a = Conn::new(&state, Principal::Owner, 1);
+        let mut a = Conn::new(&state, owner(), 1);
         a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         let exit = a.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
         assert!(matches!(exit, Got::Event { data, .. } if data == json!({"terminal": 1, "code": 3})));
@@ -312,7 +322,7 @@ mod tests {
             "terminal exited",
         );
         // Still attachable until closed: a later viewer sees what it printed, then is told it exited.
-        let mut b = Conn::new(&state, Principal::Owner, 2);
+        let mut b = Conn::new(&state, owner(), 2);
         b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         assert!(matches!(b.next().await, Got::Snapshot { bytes, .. } if bytes == b"bye"));
         let exit = b.next().await;
@@ -322,11 +332,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_read_guests_input_and_fit_are_refused_and_reach_nothing() {
+    async fn a_guests_input_and_fit_are_refused_and_reach_nothing() {
         let (state, log, r) = setup(echo());
-        let mut g = Conn::new(&state, guest(false), 1);
+        let mut g = Conn::new(&state, guest(1), 1);
         g.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
-        assert!(matches!(g.next().await, Got::Snapshot { .. }), "a read guest receives frames");
+        assert!(matches!(g.next().await, Got::Snapshot { .. }), "a guest receives frames");
         let err = g.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "rm -rf ~"})).unwrap_err();
         assert_eq!(err.code, ErrorCode::Refused);
         assert_eq!(g.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap_err().code, ErrorCode::Refused);
@@ -334,7 +344,7 @@ mod tests {
         assert_eq!(live.owner(), None);
         assert!(!live.typed());
         // The owner's keys arrive and are the only ones.
-        let o = Conn::new(&state, Principal::Owner, 2);
+        let o = Conn::new(&state, owner(), 2);
         o.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
         o.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "marker"})).unwrap();
         g.until_bytes(b"marker").await;
@@ -342,27 +352,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_write_guest_types_and_takes_the_size() {
-        let (state, log, r) = setup(echo());
-        let mut w = Conn::new(&state, guest(true), 1);
-        w.call(&r, &state, "terminal.attach", attach(90, 20)).unwrap();
-        w.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "hi"})).unwrap();
-        w.until_bytes(b"hi").await;
-        let live = state.terminal(agentloft_protocol::TerminalId(1)).unwrap();
-        assert_eq!(live.owner(), Some(ConnectionId(1)));
-        assert!(live.typed());
-        assert_eq!(live.terminal.size(), (90, 20));
-        assert_eq!(log.writes(), b"hi");
-        assert_eq!(log.resizes(), [(90, 20)]);
-    }
-
-    /// Viewports never resize; input and fit take the size; every viewer hears it with the owner; the owner leaving
-    /// keeps the size and clears the owner.
-    #[tokio::test]
     async fn the_size_moves_only_on_a_gesture() {
         let (state, log, r) = setup(echo());
-        let mut a = Conn::new(&state, Principal::Owner, 1);
-        let mut b = Conn::new(&state, Principal::Owner, 2);
+        let mut a = Conn::new(&state, owner(), 1);
+        let mut b = Conn::new(&state, owner(), 2);
         let res = a.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
         assert_eq!(res, json!({"cols": 100, "rows": 30, "chunk": 0, "owner": null}), "attaching takes nothing");
         b.call(&r, &state, "terminal.attach", attach(120, 40)).unwrap();
@@ -402,8 +395,8 @@ mod tests {
     #[tokio::test]
     async fn a_detach_by_the_owner_clears_it() {
         let (state, _, r) = setup(echo());
-        let a = Conn::new(&state, Principal::Owner, 1);
-        let mut b = Conn::new(&state, Principal::Owner, 2);
+        let a = Conn::new(&state, owner(), 1);
+        let mut b = Conn::new(&state, owner(), 2);
         a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         a.call(&r, &state, "terminal.fit", json!({"terminal": 1})).unwrap();
@@ -419,8 +412,8 @@ mod tests {
     #[tokio::test]
     async fn terminal_size_reaches_a_viewer_in_order_with_its_output() {
         let (state, _, r) = setup(echo());
-        let a = Conn::new(&state, Principal::Owner, 1);
-        let mut b = Conn::new(&state, Principal::Owner, 2);
+        let a = Conn::new(&state, owner(), 1);
+        let mut b = Conn::new(&state, owner(), 2);
         a.call(&r, &state, "terminal.attach", attach(60, 15)).unwrap();
         b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         b.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "before"})).unwrap();
@@ -438,7 +431,7 @@ mod tests {
     #[tokio::test]
     async fn attaching_again_resyncs_from_a_fresh_snapshot() {
         let (state, _, r) = setup(echo());
-        let mut a = Conn::new(&state, Principal::Owner, 1);
+        let mut a = Conn::new(&state, owner(), 1);
         a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "one"})).unwrap();
         a.until_bytes(b"one").await;

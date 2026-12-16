@@ -66,7 +66,7 @@ export class DaemonTransport implements Transport {
   async #open(): Promise<{ terminal: number; size: Size }> {
     const { terminal } = await this.#client.call('terminal.open', {
       project: this.#config.project!,
-      argv: this.#config.argv,
+      launch: this.#config.argv ? { kind: 'command', argv: this.#config.argv } : { kind: 'shell' },
       cols: this.#viewport.cols,
       rows: this.#viewport.rows,
     })

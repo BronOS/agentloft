@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::methods::{DeviceId, GuestId, ProjectId, TerminalId};
+
 /// From a client to the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -52,13 +54,19 @@ pub enum ServerMessage {
     },
 }
 
-/// The kind of principal a connection was authenticated as (foundations §2). Only the kinds the skeleton
-/// authenticates exist so far; plugins, agents and the local shell arrive with their transports.
+/// Who a connection was authenticated as (foundations §2), shown so a client can draw the right UI. It grants
+/// nothing: every call is checked again against the live record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PrincipalKind {
-    Owner,
-    Guest { write: bool },
+    /// An owner device; `trusted` is read from the device record (only `local`, This Mac, is trusted).
+    Owner { device: DeviceId, trusted: bool },
+    /// A guest who watches one project.
+    Guest { guest: GuestId, project: ProjectId },
+    /// `aloft` from a shell prompt on this machine, with no token.
+    LocalShell,
+    /// `aloft` from inside a terminal the daemon started.
+    Agent { terminal: TerminalId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -66,21 +74,36 @@ pub enum PrincipalKind {
 pub enum ErrorCode {
     /// A frame before `hello`, or a second `hello`.
     NotHello,
-    /// The `hello` was refused: unknown token or another protocol version.
+    /// The `hello` named no live credential. The one answer on which a client forgets its credential.
     Unauthenticated,
+    /// The `hello` carried another protocol version; the credential may be fine.
+    ProtocolMismatch,
     /// Not a frame this protocol knows.
     BadMessage,
     UnknownMethod,
-    /// The params did not parse as the method's params type.
+    /// The params did not parse as the method's params type, or broke one of its rules.
     BadParams,
-    /// The caller lacks the method's capability for that target.
+    /// The caller lacks the method's capability for that target, or the target does not exist (the same answer).
     Refused,
+    /// Too many calls of this kind for now; retry after `retryMs`.
+    Limited,
     /// The method ran and failed.
     Failed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct WireError {
     pub code: ErrorCode,
     pub message: String,
+    /// Only with `limited`: milliseconds until the call may succeed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retry_ms: Option<u32>,
+}
+
+impl WireError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> WireError {
+        WireError { code, message: message.into(), retry_ms: None }
+    }
 }

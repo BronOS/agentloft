@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 
 import { Client } from '../../src/client.ts'
 import { decodeFrame, type Frame } from '../../src/frames.ts'
-import type { ServerMessage } from '../../src/protocol.gen.ts'
+import { PROTOCOL_VERSION, type ServerMessage } from '../../src/protocol.gen.ts'
 
 export const root = join(import.meta.dirname, '..', '..', '..')
 
@@ -35,7 +35,7 @@ export interface Options {
   projects?: Record<string, { name: string; dir?: string }>
 }
 
-/** Owner, read and write guests of p1, read and write guests of p2. Projects p1 and p2 share one temp folder. */
+/** The owner, a guest of p1 and a guest of p2 (guests only watch). Projects p1 and p2 share one temp folder. */
 export async function startDaemon(options: Options = {}): Promise<Daemon> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agentloft-qa-')))
   const principals = join(dir, 'principals.json')
@@ -44,10 +44,8 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
     JSON.stringify({
       tokens: {
         owner: { kind: 'owner' },
-        reader: { kind: 'guest', project: 'p1', write: false },
-        writer: { kind: 'guest', project: 'p1', write: true },
-        strangerR: { kind: 'guest', project: 'p2', write: false },
-        strangerW: { kind: 'guest', project: 'p2', write: true },
+        reader: { kind: 'guest', project: 'p1' },
+        strangerR: { kind: 'guest', project: 'p2' },
       },
       projects: { p1: { name: 'One', dir }, p2: { name: 'Two', dir }, ...(options.projects ?? {}) },
     }),
@@ -125,7 +123,7 @@ export class Raw {
       ws.addEventListener('error', reject, { once: true })
     })
     const raw = new Raw(ws)
-    ws.send(JSON.stringify({ type: 'hello', token, protocol: 1 }))
+    ws.send(JSON.stringify({ type: 'hello', token, protocol: PROTOCOL_VERSION }))
     await until('welcome', () => raw.log.length > 0)
     return raw
   }

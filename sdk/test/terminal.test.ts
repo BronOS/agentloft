@@ -1,6 +1,6 @@
 // Several clients and guests on one terminal, against the real daemon binary and a real pty: everyone sees every
 // byte in order, a reconnect redraws what a client that stayed shows, the size moves only on a person's gesture, a
-// read guest's keys never reach the program, and another project's guest cannot tell a terminal exists.
+// guest's keys never reach the program (guests only watch), and another project's guest cannot tell a terminal exists.
 
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -34,9 +34,8 @@ before(async () => {
     JSON.stringify({
       tokens: {
         owner: { kind: 'owner' },
-        writer: { kind: 'guest', project: 'p1', write: true },
-        reader: { kind: 'guest', project: 'p1', write: false },
-        stranger: { kind: 'guest', project: 'p2', write: true },
+        reader: { kind: 'guest', project: 'p1' },
+        stranger: { kind: 'guest', project: 'p2' },
       },
       projects: { p1: { name: 'One', dir }, p2: { name: 'Two', dir } },
     }),
@@ -121,19 +120,20 @@ async function until(what: string, ok: () => boolean, ms = 10_000): Promise<void
   }
 }
 
-async function open(client: Client, argv: string[] | null, cols = 80, rows = 24): Promise<number> {
-  return (await client.call('terminal.open', { project: 'p1', argv, cols, rows })).terminal
+async function open(client: Client, argv: string[], cols = 80, rows = 24): Promise<number> {
+  return (await client.call('terminal.open', { project: 'p1', launch: { kind: 'command', argv }, cols, rows })).terminal
 }
 
 describe('several clients on one terminal', { timeout: 60_000 }, () => {
-  it('two owners and a write guest type into cat; every client sees every byte in order', async () => {
-    const clients = await Promise.all(['owner', 'owner', 'writer'].map((t) => Client.connect(url, t)))
+  it('three owner connections type into cat; every client, a guest too, sees every byte in order', async () => {
+    const clients = await Promise.all(['owner', 'owner', 'owner', 'reader'].map((t) => Client.connect(url, t)))
     const id = await open(clients[0]!, ['cat'])
     const views = clients.map((c) => new View(c, id))
     for (const v of views) await v.attach()
+    const typists = views.slice(0, 3)
     const typed: string[] = []
     for (let round = 0; round < 3; round++) {
-      for (const [i, v] of views.entries()) {
+      for (const [i, v] of typists.entries()) {
         const word = `w${round}c${i}`
         typed.push(word)
         await v.client.call('terminal.input', { terminal: id, data: `${word}\r` })
@@ -224,14 +224,14 @@ describe('several clients on one terminal', { timeout: 60_000 }, () => {
     a.close()
   })
 
-  it("refuses a read guest's input and fit; nothing it types reaches the program", async () => {
+  it("refuses a guest's input and fit; nothing it types reaches the program", async () => {
     const [owner, reader] = await Promise.all([Client.connect(url, 'owner'), Client.connect(url, 'reader')])
     const id = await open(owner, ['cat'])
     const vo = new View(owner, id)
     const vr = new View(reader, id)
     await vo.attach()
     await vr.attach()
-    await until('the read guest receives frames', () => vr.snapshots === 1)
+    await until('the guest receives frames', () => vr.snapshots === 1)
     await assert.rejects(reader.call('terminal.input', { terminal: id, data: 'guest-was-here\r' }), { code: 'refused' })
     await assert.rejects(reader.call('terminal.fit', { terminal: id }), { code: 'refused' })
     await owner.call('terminal.input', { terminal: id, data: 'marker\r' })

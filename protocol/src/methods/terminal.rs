@@ -1,87 +1,30 @@
-//! The methods. To add one: its params and result types, a [`Method`] impl, and a line in [`registry!`]
-//! below (which feeds both the generated TS and the capability table). The daemon then refuses to start
-//! without a handler for it (`Router::check_complete`).
+//! `terminal.*`: a pty in the daemon with a terminal grid (foundations §4), shown as a tab. Clients attach to watch
+//! it: the daemon sends a snapshot frame, then numbered output frames (`crate::frames`). One connection owns the size:
+//! the last one that typed or pressed "fit"; a reported viewport never takes it.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::{Empty, ProjectId, TerminalId};
 use crate::capability::{Capability, Target};
-use crate::event::{Event, EventInfo};
-use crate::method::{Method, MethodInfo};
+use crate::event::Event;
+use crate::method::Method;
 
-/// A project's id, minted by the daemon.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-pub struct ProjectId(pub String);
-
-/// A terminal's id, minted by the daemon and never reused within a daemon's life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
-pub struct TerminalId(pub u32);
-
-/// The result of a method that answers nothing but success.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-pub struct Empty {}
-
-// ---- system.ping ----------------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct PingParams {}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct PingResult {
-    pub protocol: u32,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Launch {
+    Shell,
+    Command { argv: Vec<String> },
 }
-
-pub struct Ping;
-
-impl Method for Ping {
-    const NAME: &'static str = "system.ping";
-    const DOC: &'static str = "Liveness check; answers the daemon's protocol version.";
-    const CAPABILITY: Capability = Capability::Connected;
-    type Params = PingParams;
-    type Result = PingResult;
-    fn target(_: &PingParams) -> Target {
-        Target::None
-    }
-}
-
-// ---- project.rename -------------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct ProjectRenameParams {
-    pub project: ProjectId,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct ProjectRenameResult {
-    pub project: ProjectId,
-    pub name: String,
-}
-
-pub struct ProjectRename;
-
-impl Method for ProjectRename {
-    const NAME: &'static str = "project.rename";
-    const DOC: &'static str = "Rename a project.";
-    const CAPABILITY: Capability = Capability::ProjectEdit;
-    type Params = ProjectRenameParams;
-    type Result = ProjectRenameResult;
-    fn target(params: &ProjectRenameParams) -> Target {
-        Target::Project(params.project.clone())
-    }
-}
-
-// ---- terminal.* ----------------------------------------------------------------------------------------
-//
-// A terminal is a pty in the daemon with a terminal grid (foundations §4). Clients attach to watch it: the daemon
-// sends a snapshot frame, then numbered output frames (`crate::frames`). One connection owns the size: the last
-// one that typed or pressed "fit"; a reported viewport never takes it.
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct TerminalOpenParams {
     pub project: ProjectId,
-    /// The program and its arguments, run without a shell; `null` runs the login shell.
-    pub argv: Option<Vec<String>>,
+    pub launch: Launch,
+    /// A person's title for the tab; without one the program's own title or a default is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
     pub cols: u16,
     pub rows: u16,
 }
@@ -95,7 +38,7 @@ pub struct TerminalOpen;
 
 impl Method for TerminalOpen {
     const NAME: &'static str = "terminal.open";
-    const DOC: &'static str = "Open a terminal in a project's folder; the caller is not attached by it.";
+    const DOC: &'static str = "Open a terminal in a new tab of a project; the caller is not attached by it.";
     const CAPABILITY: Capability = Capability::TerminalManage;
     type Params = TerminalOpenParams;
     type Result = TerminalOpenResult;
@@ -113,7 +56,7 @@ pub struct TerminalClose;
 
 impl Method for TerminalClose {
     const NAME: &'static str = "terminal.close";
-    const DOC: &'static str = "Close a terminal: its process group is killed.";
+    const DOC: &'static str = "Close a terminal and its tab: its process group is killed.";
     const CAPABILITY: Capability = Capability::TerminalManage;
     type Params = TerminalCloseParams;
     type Result = Empty;
@@ -239,9 +182,88 @@ impl Method for TerminalFit {
     }
 }
 
-// ---- events -----------------------------------------------------------------------------------------------
+// ---- terminal.restart, terminal.rename -------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalRestartParams {
+    pub terminal: TerminalId,
+}
+
+pub struct TerminalRestart;
+
+impl Method for TerminalRestart {
+    const NAME: &'static str = "terminal.restart";
+    const DOC: &'static str = "\"Run again\": start an exited or stopped terminal's program again in the same tab.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalRestartParams;
+    type Result = TabInfo;
+    fn target(params: &TerminalRestartParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalRenameParams {
+    pub terminal: TerminalId,
+    /// The person's title; an empty one goes back to the program's title or the default.
+    pub title: String,
+}
+
+pub struct TerminalRename;
+
+impl Method for TerminalRename {
+    const NAME: &'static str = "terminal.rename";
+    const DOC: &'static str = "Give a tab a person's title.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalRenameParams;
+    type Result = TabInfo;
+    fn target(params: &TerminalRenameParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+// ---- tabs -------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TabKind {
+    Shell,
+    Command,
+}
+
+/// What a tab's terminal is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TabState {
+    Running,
+    /// The program ended; `code` is `null` when it was killed by a signal or its status is unknown.
+    Exited {
+        code: Option<i32>,
+    },
+    /// Not started since the daemon started: a command waits for "Run again".
+    Stopped,
+    /// The project's folder is gone, so nothing can start here.
+    FolderMissing,
+}
+
+/// A tab as a client sees it. A tab is a terminal's place in its project's order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TabInfo {
+    pub terminal: TerminalId,
+    pub project: ProjectId,
+    /// A person's title, else the program's latest title, else a default.
+    pub title: String,
+    pub kind: TabKind,
+    /// The command's program and arguments; `null` for a shell and for a guest.
+    pub argv: Option<Vec<String>>,
+    /// Counts the processes this tab has run; a new number means a new process.
+    pub run: u32,
+    pub state: TabState,
+}
+
+// ---- events ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TerminalSizeData {
     pub terminal: TerminalId,
     pub cols: u16,
@@ -262,7 +284,7 @@ impl Event for TerminalSize {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TerminalExitData {
     pub terminal: TerminalId,
     /// The exit code, or `null` when the process was killed by a signal or its status is unknown.
@@ -281,69 +303,33 @@ impl Event for TerminalExit {
     }
 }
 
-// ---- the registry ---------------------------------------------------------------------------------------
-
-/// Lists every method and event once. `methods` feeds the generated `Methods` map and the capability table,
-/// `events` the `Events` map and the table's event section; `types` lists every type the TS file declares (a
-/// method's params or result, or an event's data, missing here fails the `every_method_type_is_declared` or
-/// `every_event_type_is_declared` test, so the list cannot fall behind).
-macro_rules! registry {
-    (methods: [$($m:ty),* $(,)?], events: [$($e:ty),* $(,)?], types: [$($t:ty),* $(,)?] $(,)?) => {
-        /// Every method, in registry order.
-        pub fn all_methods() -> Vec<MethodInfo> {
-            vec![$(MethodInfo::of::<$m>()),*]
-        }
-
-        /// Every event, in registry order.
-        pub fn all_events() -> Vec<EventInfo> {
-            vec![$(EventInfo::of::<$e>()),*]
-        }
-
-        /// The TS declaration of every protocol type, in registry order.
-        pub(crate) fn ts_declarations(cfg: &ts_rs::Config) -> Vec<(String, String)> {
-            vec![$((<$t as TS>::name(cfg), <$t as TS>::decl(cfg))),*]
-        }
-    };
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TabsChangedData {
+    pub project: ProjectId,
+    /// Every tab of the project the receiver may see, in order.
+    pub tabs: Vec<TabInfo>,
 }
 
-registry! {
-    methods: [
-        Ping,
-        ProjectRename,
-        TerminalOpen,
-        TerminalClose,
-        TerminalAttach,
-        TerminalDetach,
-        TerminalViewport,
-        TerminalInput,
-        TerminalFit,
-    ],
-    events: [TerminalSize, TerminalExit],
-    types: [
-        serde_json::Value,
-        ProjectId,
-        TerminalId,
-        Empty,
-        PingParams,
-        PingResult,
-        ProjectRenameParams,
-        ProjectRenameResult,
-        TerminalOpenParams,
-        TerminalOpenResult,
-        TerminalCloseParams,
-        TerminalAttachParams,
-        TerminalAttachResult,
-        TerminalDetachParams,
-        TerminalViewportParams,
-        TerminalInputParams,
-        TerminalFitParams,
-        TerminalFitResult,
-        TerminalSizeData,
-        TerminalExitData,
-        crate::envelope::PrincipalKind,
-        crate::envelope::ErrorCode,
-        crate::envelope::WireError,
-        crate::envelope::ClientMessage,
-        crate::envelope::ServerMessage,
-    ],
+pub struct TabsChanged;
+
+impl Event for TabsChanged {
+    const TOPIC: &'static str = "tabs.changed";
+    const DOC: &'static str = "A project's tab list changed: a tab opened, closed or moved.";
+    const CAPABILITY: Capability = Capability::ProjectRead;
+    type Data = TabsChangedData;
+    fn target(data: &TabsChangedData) -> Target {
+        Target::Project(data.project.clone())
+    }
+}
+
+pub struct TerminalChanged;
+
+impl Event for TerminalChanged {
+    const TOPIC: &'static str = "terminal.changed";
+    const DOC: &'static str = "A tab's title, state or run changed.";
+    const CAPABILITY: Capability = Capability::TerminalRead;
+    type Data = TabInfo;
+    fn target(data: &TabInfo) -> Target {
+        Target::Terminal(data.terminal)
+    }
 }

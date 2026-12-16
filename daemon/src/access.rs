@@ -1,27 +1,81 @@
-//! Who a caller is and what they may do (foundations §2). The principal comes from the connection the daemon
-//! authenticated (`server.rs`), never from a payload; `allows` is the one grant rule, consulted on every call and
-//! on every event a connection is sent.
+//! Who a caller is and what they may do (foundations §2). A connection holds an [`Identity`], decided by the daemon
+//! from the credential it authenticated (never from a payload). An identity holds no rights: on every call, event and
+//! attach the daemon looks up its live [`Grant`] ([`Lookup::grant`]); a missing or ended record is nobody, never the
+//! owner. [`allows`] is the one grant rule, and the [`Visible`] projections beside it decide what part of an event or
+//! snapshot a grant may see.
+//!
+//! Fail closed: a missing grant, an unresolved target, or a capability with no arm for a principal means refuse; a
+//! projection that cannot place an item hides it.
 
-use agentloft_protocol::{Capability, PrincipalKind, ProjectId, Target, TerminalId};
+use std::collections::BTreeSet;
 
-/// A caller as the daemon decided it at `hello`. Only the kinds the skeleton authenticates exist so far
-/// (plugins, agents and the local shell arrive with their transports in Step 3); `allows` matches
-/// exhaustively, so each new kind needs a decision for every capability.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Principal {
-    /// An owner device.
-    Owner,
-    /// A guest invited into one project.
-    Guest { project: ProjectId, write: bool },
+use agentloft_protocol::{
+    AccessChanged, Capability, DeviceId, Event, GuestId, PrincipalKind, ProjectChanged, ProjectId, ProjectRemoved,
+    SettingsChanged, StateSnapshot, TabInfo, TabsChanged, TabsChangedData, Target, TerminalChanged, TerminalExit,
+    TerminalId, TerminalSize,
+};
+
+/// Who a connection is. It holds no secret (so `{:?}` is safe in logs) and no rights: `trusted`, a guest's project
+/// and scope are read from the live record by [`Lookup::grant`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Identity {
+    /// An owner device; `local` is the token file's ("This Mac").
+    Owner { device: DeviceId },
+    /// `aloft` on the daemon's socket with no token: the person at a shell prompt.
+    LocalShell,
+    /// A guest, from a redeemed invite.
+    Guest { id: GuestId },
+    /// `aloft` from inside a terminal the daemon started, by that terminal's token.
+    Agent { terminal: TerminalId },
 }
 
-impl Principal {
-    /// What the `welcome` shows the client. It grants nothing: every call is checked again here.
-    pub fn kind(&self) -> PrincipalKind {
+/// Which of its project's terminals a guest sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// Every terminal of the project, those opened later included.
+    All,
+    /// Only these.
+    Only(BTreeSet<TerminalId>),
+}
+
+impl Scope {
+    pub fn contains(&self, id: TerminalId) -> bool {
         match self {
-            Principal::Owner => PrincipalKind::Owner,
-            Principal::Guest { write, .. } => PrincipalKind::Guest { write: *write },
+            Scope::All => true,
+            Scope::Only(ids) => ids.contains(&id),
         }
+    }
+}
+
+/// What an identity may do right now, from its live record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Grant {
+    /// An owner device. Only the trusted one (the token file's) widens access.
+    Owner { trusted: bool },
+    /// The person at a shell prompt on this machine: the trusted owner's rights.
+    LocalShell,
+    /// A guest who watches one project, within its scope. Guests never type (read-only in 3.1).
+    Guest { project: ProjectId, scope: Scope },
+    /// An agent in one terminal: in 3.1, liveness only. Never `access.*`.
+    Agent { terminal: TerminalId, project: ProjectId },
+}
+
+/// What the `welcome` and the snapshot show a client about itself. Built from the grant, so `trusted` is the
+/// record's.
+pub fn principal_kind(who: &Identity, grant: &Grant) -> PrincipalKind {
+    match (who, grant) {
+        (Identity::Owner { device }, Grant::Owner { trusted }) => {
+            PrincipalKind::Owner { device: device.clone(), trusted: *trusted }
+        }
+        (Identity::Guest { id }, Grant::Guest { project, .. }) => {
+            PrincipalKind::Guest { guest: id.clone(), project: project.clone() }
+        }
+        (Identity::Agent { terminal }, Grant::Agent { .. }) => PrincipalKind::Agent { terminal: *terminal },
+        (Identity::LocalShell, _) => PrincipalKind::LocalShell,
+        // A grant of another kind than the identity cannot come from a correct lookup; show the least.
+        (Identity::Owner { device }, _) => PrincipalKind::Owner { device: device.clone(), trusted: false },
+        (Identity::Guest { id }, _) => PrincipalKind::Guest { guest: id.clone(), project: ProjectId(String::new()) },
+        (Identity::Agent { terminal }, _) => PrincipalKind::Agent { terminal: *terminal },
     }
 }
 
@@ -40,138 +94,220 @@ pub trait Resolve {
     fn resolve(&self, target: &Target) -> Option<Resolved>;
 }
 
-/// The grant rule: may `who` use `capability` on `target`? Exhaustive over capabilities, principals and resolved
-/// targets, so a new variant of any of them does not compile until it has a decision here.
-pub fn allows(who: &Principal, capability: Capability, target: &Resolved) -> bool {
+/// Resolve plus the live grant of an identity: what the router and every outbox hold. Memory only, never the disk.
+pub trait Lookup: Resolve + Send + Sync {
+    /// The identity's grant now; `None` for a missing, ended or unknown record (nobody).
+    fn grant(&self, who: &Identity) -> Option<Grant>;
+}
+
+/// The trusted owner's rights: the token file's device and the local shell.
+fn trusted(who: &Grant) -> bool {
+    match who {
+        Grant::Owner { trusted } => *trusted,
+        Grant::LocalShell => true,
+        Grant::Guest { .. } | Grant::Agent { .. } => false,
+    }
+}
+
+/// Any owner: every owner device and the local shell.
+fn owner(who: &Grant) -> bool {
+    match who {
+        Grant::Owner { .. } | Grant::LocalShell => true,
+        Grant::Guest { .. } | Grant::Agent { .. } => false,
+    }
+}
+
+/// The grant rule: may `who` use `capability` on `target`? Exhaustive over capabilities and resolved targets, and
+/// every arm names the principals it lets through, so a new variant of any of them needs a decision here.
+pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
+    use Resolved as R;
     match capability {
         Capability::Connected => match who {
-            Principal::Owner | Principal::Guest { .. } => true,
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. } => true,
         },
-        // The project record is the owner's: a guest, write or not, never renames it. The target is checked
-        // all the same, so the rule stays right when a project-bound right is added beside it.
-        Capability::ProjectEdit => match (who, target) {
-            (Principal::Owner, Resolved::Project(_)) => true,
-            (Principal::Owner, Resolved::None | Resolved::Terminal { .. }) => false,
-            (Principal::Guest { .. }, _) => false,
+        // Seeing a project: any owner; a guest only its own.
+        Capability::ProjectRead => match (who, target) {
+            (Grant::Owner { .. } | Grant::LocalShell, R::Project(_)) => true,
+            (Grant::Guest { project: mine, .. }, R::Project(p)) => mine == p,
+            (Grant::Agent { .. }, _) => false,
+            (_, R::None | R::Terminal { .. }) => false,
         },
-        // Opening (on a project) and closing (on a terminal) are the owner's; a guest never starts or ends a
-        // process on the owner's machine.
-        Capability::TerminalManage => match (who, target) {
-            (Principal::Owner, Resolved::Project(_) | Resolved::Terminal { .. }) => true,
-            (Principal::Owner, Resolved::None) => false,
-            (Principal::Guest { .. }, _) => false,
+        // Adding (no target) and removing (a project) projects: the owner's.
+        Capability::ProjectManage => match target {
+            R::None | R::Project(_) => owner(who),
+            R::Terminal { .. } => false,
         },
-        // Watching: the owner, or a guest for a terminal of its own project.
+        // The project record is the owner's: a guest never renames it.
+        Capability::ProjectEdit => match target {
+            R::Project(_) => owner(who),
+            R::None | R::Terminal { .. } => false,
+        },
+        // Opening (on a project), closing, renaming and restarting (on a terminal) are the owner's; a guest never
+        // starts or ends a process on the owner's machine.
+        Capability::TerminalManage => match target {
+            R::Project(_) | R::Terminal { .. } => owner(who),
+            R::None => false,
+        },
+        // Watching: any owner, or a guest for a terminal of its own project within its scope.
         Capability::TerminalRead => match (who, target) {
-            (Principal::Owner, Resolved::Terminal { .. }) => true,
-            (Principal::Guest { project: mine, .. }, Resolved::Terminal { project, .. }) => mine == project,
-            (_, Resolved::None | Resolved::Project(_)) => false,
+            (Grant::Owner { .. } | Grant::LocalShell, R::Terminal { .. }) => true,
+            (Grant::Guest { project: mine, scope }, R::Terminal { id, project }) => {
+                mine == project && scope.contains(*id)
+            }
+            (Grant::Agent { .. }, _) => false,
+            (_, R::None | R::Project(_)) => false,
         },
-        // Typing and fit: the owner, or a write guest for a terminal of its own project. A read guest never.
+        // Typing and fit: the owner only. Guests are read-only in 3.1; typing guests come with the desktop app.
         Capability::TerminalWrite => match (who, target) {
-            (Principal::Owner, Resolved::Terminal { .. }) => true,
-            (Principal::Guest { project: mine, write: true }, Resolved::Terminal { project, .. }) => mine == project,
-            (Principal::Guest { write: false, .. }, Resolved::Terminal { .. }) => false,
-            (_, Resolved::None | Resolved::Project(_)) => false,
+            (Grant::Owner { .. } | Grant::LocalShell, R::Terminal { .. }) => true,
+            (Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
+            (_, R::None | R::Project(_)) => false,
+        },
+        Capability::SettingsRead | Capability::SettingsEdit | Capability::AccessRead | Capability::AccessNarrow => {
+            match target {
+                R::None => owner(who),
+                R::Project(_) | R::Terminal { .. } => false,
+            }
+        }
+        // Inviting a watching guest into a project: any owner device (ADR 0010).
+        Capability::AccessInvite => match target {
+            R::Project(_) => owner(who),
+            R::None | R::Terminal { .. } => false,
+        },
+        // Widening access (pairing a device): the trusted device and the local shell only.
+        Capability::AccessWiden => match target {
+            R::None => trusted(who),
+            R::Project(_) | R::Terminal { .. } => false,
+        },
+    }
+}
+
+/// An event's projection for a grant: what part of it that grant may see. A connection is sent an event only when
+/// [`allows`] passes on its target, and then only what `view` returns (`None`: nothing). `Outbox::send_event` takes
+/// only `Visible` events, so an event without a projection does not compile.
+pub trait Visible: Event {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data>;
+}
+
+/// A tab as a guest sees it: no program or arguments.
+fn guest_tab(tab: &TabInfo) -> TabInfo {
+    TabInfo { argv: None, ..tab.clone() }
+}
+
+impl Visible for ProjectChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
+            Grant::Guest { project, .. } => (project == &data.id).then(|| {
+                let mut p = data.clone();
+                p.folder = None;
+                p
+            }),
+            Grant::Agent { .. } => None,
+        }
+    }
+}
+
+impl Visible for ProjectRemoved {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+impl Visible for TabsChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
+            Grant::Guest { project, scope } => (project == &data.project).then(|| TabsChangedData {
+                project: data.project.clone(),
+                tabs: data
+                    .tabs
+                    .iter()
+                    .filter(|t| &t.project == project && scope.contains(t.terminal))
+                    .map(guest_tab)
+                    .collect(),
+            }),
+            Grant::Agent { .. } => None,
+        }
+    }
+}
+
+impl Visible for TerminalChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
+            Grant::Guest { project, scope } => {
+                (project == &data.project && scope.contains(data.terminal)).then(|| guest_tab(data))
+            }
+            Grant::Agent { .. } => None,
+        }
+    }
+}
+
+impl Visible for TerminalSize {
+    fn view(_: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        Some(data.clone())
+    }
+}
+
+impl Visible for TerminalExit {
+    fn view(_: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        Some(data.clone())
+    }
+}
+
+impl Visible for SettingsChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+impl Visible for AccessChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+/// The snapshot a grant may see, from the owner's full one: the same rule as the events. A guest gets its one
+/// project (no folder), the tabs in its scope (no argv), and no settings, access or recent folders; an agent gets
+/// nothing but itself.
+pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
+    match who {
+        Grant::Owner { .. } | Grant::LocalShell => full.clone(),
+        Grant::Guest { project, scope } => StateSnapshot {
+            seq: full.seq,
+            me: full.me.clone(),
+            projects: full
+                .projects
+                .iter()
+                .filter(|p| &p.id == project)
+                .map(|p| {
+                    let mut p = p.clone();
+                    p.folder = None;
+                    p
+                })
+                .collect(),
+            tabs: full
+                .tabs
+                .iter()
+                .filter(|t| &t.project == project && scope.contains(t.terminal))
+                .map(guest_tab)
+                .collect(),
+            settings: None,
+            access: None,
+            recent: None,
+        },
+        Grant::Agent { .. } => StateSnapshot {
+            seq: full.seq,
+            me: full.me.clone(),
+            projects: Vec::new(),
+            tabs: Vec::new(),
+            settings: None,
+            access: None,
+            recent: None,
         },
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn project(id: &str) -> Resolved {
-        Resolved::Project(ProjectId(id.into()))
-    }
-
-    fn terminal(project: &str) -> Resolved {
-        Resolved::Terminal { id: TerminalId(1), project: ProjectId(project.into()) }
-    }
-
-    fn guest(project: &str, write: bool) -> Principal {
-        Principal::Guest { project: ProjectId(project.into()), write }
-    }
-
-    /// Every principal the rule distinguishes, against a terminal and project of `p1`.
-    fn read_guest() -> Principal {
-        guest("p1", false)
-    }
-    fn write_guest() -> Principal {
-        guest("p1", true)
-    }
-    /// Guests of another project, read and write.
-    fn strangers() -> [Principal; 2] {
-        [guest("p2", false), guest("p2", true)]
-    }
-
-    #[test]
-    fn everyone_connected_may_ping() {
-        for who in [Principal::Owner, read_guest(), write_guest()] {
-            assert!(allows(&who, Capability::Connected, &Resolved::None), "{who:?}");
-        }
-    }
-
-    #[test]
-    fn only_the_owner_edits_a_project() {
-        assert!(allows(&Principal::Owner, Capability::ProjectEdit, &project("p1")));
-        for who in [read_guest(), write_guest()] {
-            assert!(!allows(&who, Capability::ProjectEdit, &project("p1")), "{who:?} on its own project");
-            assert!(!allows(&who, Capability::ProjectEdit, &project("p2")), "{who:?} on another project");
-        }
-    }
-
-    #[test]
-    fn a_project_right_without_a_project_is_refused() {
-        assert!(!allows(&Principal::Owner, Capability::ProjectEdit, &Resolved::None));
-        assert!(!allows(&Principal::Owner, Capability::ProjectEdit, &terminal("p1")));
-    }
-
-    #[test]
-    fn only_the_owner_opens_and_closes_terminals() {
-        assert!(allows(&Principal::Owner, Capability::TerminalManage, &project("p1")), "open");
-        assert!(allows(&Principal::Owner, Capability::TerminalManage, &terminal("p1")), "close");
-        assert!(!allows(&Principal::Owner, Capability::TerminalManage, &Resolved::None));
-        for who in [read_guest(), write_guest()].into_iter().chain(strangers()) {
-            for target in [project("p1"), terminal("p1"), project("p2"), terminal("p2")] {
-                assert!(!allows(&who, Capability::TerminalManage, &target), "{who:?} on {target:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn reading_a_terminal_is_the_owners_and_its_projects_guests() {
-        assert!(allows(&Principal::Owner, Capability::TerminalRead, &terminal("p1")));
-        assert!(allows(&Principal::Owner, Capability::TerminalRead, &terminal("p2")));
-        for who in [read_guest(), write_guest()] {
-            assert!(allows(&who, Capability::TerminalRead, &terminal("p1")), "{who:?} on its own terminal");
-            assert!(!allows(&who, Capability::TerminalRead, &terminal("p2")), "{who:?} on another project's");
-        }
-        for who in strangers() {
-            assert!(!allows(&who, Capability::TerminalRead, &terminal("p1")), "{who:?}");
-        }
-    }
-
-    #[test]
-    fn writing_a_terminal_is_the_owners_and_its_projects_write_guests() {
-        assert!(allows(&Principal::Owner, Capability::TerminalWrite, &terminal("p1")));
-        assert!(allows(&write_guest(), Capability::TerminalWrite, &terminal("p1")));
-        assert!(!allows(&write_guest(), Capability::TerminalWrite, &terminal("p2")), "another project's");
-        assert!(!allows(&read_guest(), Capability::TerminalWrite, &terminal("p1")), "a read guest never writes");
-        for who in strangers() {
-            assert!(!allows(&who, Capability::TerminalWrite, &terminal("p1")), "{who:?}");
-        }
-    }
-
-    /// Terminal rights need a terminal: a project or no target never grants them, to anyone.
-    #[test]
-    fn terminal_rights_without_a_terminal_are_refused() {
-        for capability in [Capability::TerminalRead, Capability::TerminalWrite] {
-            for who in [Principal::Owner, read_guest(), write_guest()] {
-                for target in [Resolved::None, project("p1")] {
-                    assert!(!allows(&who, capability, &target), "{who:?} {capability:?} on {target:?}");
-                }
-            }
-        }
-    }
-}
+mod tests;

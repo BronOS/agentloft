@@ -1,6 +1,7 @@
 //! Dispatch: the one enforcement point (foundations §2). A handler is registered per [`Method`] type, so its
 //! capability and target come from the protocol declaration, never from the handler; every call parses the
-//! params, reads the target, resolves it in the daemon's state, checks the grant, and only then runs the handler.
+//! params, looks up the caller's live grant (none: refused, nobody), reads the target, resolves it in the daemon's
+//! state, checks the grant rule, and only then runs the handler.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -8,25 +9,25 @@ use std::sync::Mutex;
 use agentloft_protocol::{ErrorCode, Method, WireError, all_methods};
 use serde_json::Value;
 
-use crate::access::{Principal, Resolve, allows};
+use crate::access::{Identity, Lookup, allows};
 use crate::outbox::Outbox;
 
 /// A connection's id, minted by the daemon at `hello` and never reused within its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ConnectionId(pub u32);
 
-/// Who is calling, as a handler sees it: the principal the connection authenticated as, the connection, and its
-/// outbox (for frames and events that follow a response).
+/// Who is calling, as a handler sees it: the identity the connection authenticated as (its rights are looked up per
+/// call), the connection, and its outbox (for frames and events that follow a response).
 pub struct Caller {
-    pub principal: Principal,
+    pub identity: Identity,
     pub connection: ConnectionId,
     pub outbox: Outbox,
     after: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Caller {
-    pub fn new(principal: Principal, connection: ConnectionId, outbox: Outbox) -> Caller {
-        Caller { principal, connection, outbox, after: Mutex::new(Vec::new()) }
+    pub fn new(identity: Identity, connection: ConnectionId, outbox: Outbox) -> Caller {
+        Caller { identity, connection, outbox, after: Mutex::new(Vec::new()) }
     }
 
     /// Runs `f` right after the current request's response is queued, so whatever `f` queues (an attach's snapshot
@@ -89,7 +90,7 @@ pub struct Router<S> {
 }
 
 fn wire(code: ErrorCode, message: impl Into<String>) -> WireError {
-    WireError { code, message: message.into() }
+    WireError::new(code, message)
 }
 
 impl<S> Default for Router<S> {
@@ -98,7 +99,7 @@ impl<S> Default for Router<S> {
     }
 }
 
-impl<S: Resolve + 'static> Router<S> {
+impl<S: Lookup + 'static> Router<S> {
     /// Registers the handler of `M`. A second handler for the same method is a programming error.
     pub fn add<M: Method + 'static>(
         &mut self,
@@ -109,18 +110,23 @@ impl<S: Resolve + 'static> Router<S> {
             let params: M::Params =
                 serde_json::from_value(params).map_err(|e| wire(ErrorCode::BadParams, e.to_string()))?;
             let target = M::target(&params);
-            // An unknown target and one the caller may not touch get the same refusal, word for word: the answer
-            // must not tell a caller what exists.
+            // No grant (an ended guest, a removed device), an unknown target and one the caller may not touch all
+            // get the same refusal, word for word: the answer must not tell a caller what exists.
+            let grant = state.grant(&caller.identity);
             let resolved = state.resolve(&target);
-            if !resolved.as_ref().is_some_and(|r| allows(&caller.principal, M::CAPABILITY, r)) {
-                // Every refused call is audited (foundations §2); the skeleton's access log is stderr.
-                eprintln!(
-                    "access: refused {} ({}) for {:?} on {:?} ({})",
+            let allowed = match (&grant, &resolved) {
+                (Some(grant), Some(resolved)) => allows(grant, M::CAPABILITY, resolved),
+                _ => false,
+            };
+            if !allowed {
+                // Every refused call is audited (foundations §2).
+                crate::audit::refused(
+                    caller.connection,
+                    &caller.identity,
                     M::NAME,
-                    M::CAPABILITY.name(),
-                    caller.principal,
-                    target,
-                    if resolved.is_some() { "exists" } else { "unknown" }
+                    M::CAPABILITY,
+                    &target,
+                    resolved.is_some(),
                 );
                 return Err(wire(ErrorCode::Refused, format!("{} requires {}", M::NAME, M::CAPABILITY.name())));
             }
@@ -149,11 +155,12 @@ impl<S: Resolve + 'static> Router<S> {
 mod tests {
     use super::*;
     use crate::outbox::Limits;
-    use crate::state::State;
+    use crate::state::{State, fake_state, guest, owner};
     use crate::terminal::fake::FakeScript;
     use agentloft_protocol::{
-        Empty, Ping, PingResult, ProjectId, ProjectRename, ProjectRenameResult, ServerMessage, TerminalAttach,
-        TerminalAttachResult, TerminalClose, TerminalId, TerminalInput, TerminalOpen, TerminalOpenResult,
+        DeviceId, Empty, GuestId, Launch, Ping, PingResult, ProjectId, ProjectInfo, ProjectUpdate, ServerMessage,
+        TerminalAttach, TerminalAttachResult, TerminalClose, TerminalId, TerminalInput, TerminalOpen,
+        TerminalOpenResult,
     };
     use serde_json::json;
     use std::sync::Arc;
@@ -161,7 +168,15 @@ mod tests {
     fn router() -> Router<State> {
         let mut r = Router::default();
         r.add::<Ping>(|_, _, _| Ok(PingResult { protocol: 1 }));
-        r.add::<ProjectRename>(|_, _, p| Ok(ProjectRenameResult { project: p.project, name: p.name }));
+        r.add::<ProjectUpdate>(|_, _, p| {
+            Ok(ProjectInfo {
+                id: p.project,
+                name: p.name.unwrap_or_default(),
+                color: agentloft_protocol::ProjectColor::Blue,
+                open: true,
+                folder: None,
+            })
+        });
         r.add::<TerminalOpen>(|_, _, _| Ok(TerminalOpenResult { terminal: TerminalId(1) }));
         r.add::<TerminalClose>(|_, _, _| Ok(Empty {}));
         r.add::<TerminalAttach>(|_, _, _| Ok(TerminalAttachResult { cols: 80, rows: 24, chunk: 0, owner: None }));
@@ -169,21 +184,18 @@ mod tests {
         r
     }
 
-    /// Projects p1 and p2, terminal 1 in p1 and terminal 2 in p2 (fake programs).
+    /// Projects p1 and p2 (guest g1 of p1, g2 of p2), terminal 1 in p1 and terminal 2 in p2 (fake programs).
     fn state() -> Arc<State> {
-        let (s, _) = crate::state::fake_state(&["p1", "p2"], FakeScript::default());
-        assert_eq!(s.open(&ProjectId("p1".into()), None, 80, 24), Ok(TerminalId(1)));
-        assert_eq!(s.open(&ProjectId("p2".into()), None, 80, 24), Ok(TerminalId(2)));
+        let (s, _) = fake_state(&["p1", "p2"], FakeScript::default());
+        for p in ["p1", "p2"] {
+            s.open(&ProjectId(p.into()), Launch::Shell, None, &owner(), 80, 24).unwrap();
+        }
         s
     }
 
-    fn caller(state: &Arc<State>, who: Principal) -> Caller {
+    fn caller(state: &Arc<State>, who: Identity) -> Caller {
         let outbox = Outbox::new(who.clone(), state.clone(), Limits::default());
         Caller::new(who, ConnectionId(1), outbox)
-    }
-
-    fn guest(write: bool) -> Principal {
-        Principal::Guest { project: ProjectId("p1".into()), write }
     }
 
     /// The error a client would read, as bytes on the wire.
@@ -191,12 +203,58 @@ mod tests {
         serde_json::to_string(&ServerMessage::Error { id: Some(1), error }).unwrap()
     }
 
+    /// Params that parse for every method, on project p1 and terminal 1.
+    fn sample(method: &str) -> Value {
+        match method {
+            "system.ping" | "state.sync" | "access.pairLink" => json!({}),
+            "project.add" => json!({"folder": "/"}),
+            "project.update" => json!({"project": "p1", "name": "x"}),
+            "project.remove" => json!({"project": "p1"}),
+            "terminal.open" => json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
+            "terminal.close" | "terminal.restart" | "terminal.detach" | "terminal.fit" => json!({"terminal": 1}),
+            "terminal.rename" => json!({"terminal": 1, "title": "x"}),
+            "terminal.attach" | "terminal.viewport" => json!({"terminal": 1, "cols": 80, "rows": 24}),
+            "terminal.input" => json!({"terminal": 1, "data": "x"}),
+            "client.appearance" => json!({"termFg": "#000000", "termBg": "#ffffff", "cursor": "#000000"}),
+            "settings.set" => json!({"key": "cursorBlink", "value": false}),
+            "access.invite" => json!({"project": "p1", "name": "x", "scope": "all", "tabs": [], "expires": "hour"}),
+            "access.revokeInvite" => json!({"invite": "i1"}),
+            "access.removeGuest" => json!({"guest": "g1"}),
+            "access.removeDevice" => json!({"device": "d1"}),
+            other => panic!("no sample params for {other}: add them here"),
+        }
+    }
+
+    /// An identity whose record is missing or ended is nobody: refused on every method, liveness included, before
+    /// any handler runs.
+    #[tokio::test]
+    async fn an_identity_with_no_grant_is_refused_everywhere() {
+        let s = state();
+        let r = crate::router();
+        let nobody = [
+            Identity::Guest { id: GuestId("g-ended".into()) },
+            Identity::Owner { device: DeviceId("d-removed".into()) },
+            Identity::Agent { terminal: TerminalId(99) },
+        ];
+        for who in nobody {
+            let c = caller(&s, who.clone());
+            for m in agentloft_protocol::all_methods() {
+                let err = r.dispatch(&s, &c, m.name, sample(m.name)).unwrap_err();
+                assert_eq!(err.code, ErrorCode::Refused, "{who:?} {}", m.name);
+            }
+        }
+        // The same params pass for the owner, so the refusals above were the grant's.
+        let c = caller(&s, owner());
+        assert!(r.dispatch(&s, &c, "system.ping", sample("system.ping")).is_ok());
+        assert!(r.dispatch(&s, &c, "state.sync", sample("state.sync")).is_ok());
+    }
+
     #[tokio::test]
     async fn a_complete_router_misses_nothing() {
         assert!(crate::router().missing().is_empty());
         let mut partial: Router<State> = Router::default();
         partial.add::<Ping>(|_, _, _| Ok(PingResult { protocol: 1 }));
-        assert!(partial.missing().contains(&"project.rename"));
+        assert!(partial.missing().contains(&"project.update"));
         assert!(!partial.missing().contains(&"system.ping"));
     }
 
@@ -204,21 +262,20 @@ mod tests {
     async fn refused_before_the_handler_runs() {
         let s = state();
         let mut r: Router<State> = Router::default();
-        r.add::<ProjectRename>(|_, _, _| panic!("the handler ran for a refused caller"));
+        r.add::<ProjectUpdate>(|_, _, _| panic!("the handler ran for a refused caller"));
         r.add::<TerminalInput>(|_, _, _| panic!("the handler ran for a refused caller"));
-        let c = caller(&s, guest(true));
-        let err = r.dispatch(&s, &c, "project.rename", json!({"project": "p1", "name": "x"})).unwrap_err();
+        let c = caller(&s, guest(1));
+        let err = r.dispatch(&s, &c, "project.update", json!({"project": "p1", "name": "x"})).unwrap_err();
         assert_eq!(err.code, ErrorCode::Refused);
-        let c = caller(&s, guest(false));
         let err = r.dispatch(&s, &c, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Refused, "a read guest's input");
+        assert_eq!(err.code, ErrorCode::Refused, "a guest's input");
     }
 
     #[tokio::test]
     async fn bad_params_and_unknown_methods_are_answered() {
         let s = state();
-        let c = caller(&s, Principal::Owner);
-        let err = router().dispatch(&s, &c, "project.rename", json!({"name": 3})).unwrap_err();
+        let c = caller(&s, owner());
+        let err = router().dispatch(&s, &c, "project.update", json!({"name": 3})).unwrap_err();
         assert_eq!(err.code, ErrorCode::BadParams);
         let err = router().dispatch(&s, &c, "project.delete", json!({})).unwrap_err();
         assert_eq!(err.code, ErrorCode::UnknownMethod);
@@ -227,9 +284,9 @@ mod tests {
     #[tokio::test]
     async fn the_owner_is_served() {
         let s = state();
-        let c = caller(&s, Principal::Owner);
-        let out = router().dispatch(&s, &c, "project.rename", json!({"project": "p1", "name": "x"}));
-        assert_eq!(out.unwrap(), json!({"project": "p1", "name": "x"}));
+        let c = caller(&s, owner());
+        let out = router().dispatch(&s, &c, "project.update", json!({"project": "p1", "name": "x"}));
+        assert_eq!(out.unwrap()["name"], "x");
         let out = router().dispatch(&s, &c, "terminal.attach", json!({"terminal": 2, "cols": 80, "rows": 24}));
         assert_eq!(out.unwrap(), json!({"cols": 80, "rows": 24, "chunk": 0, "owner": null}));
     }
@@ -237,13 +294,11 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_project_is_refused_even_for_the_owner() {
         let s = state();
-        let c = caller(&s, Principal::Owner);
-        let err = router().dispatch(&s, &c, "project.rename", json!({"project": "nope", "name": "x"})).unwrap_err();
+        let c = caller(&s, owner());
+        let err = router().dispatch(&s, &c, "project.update", json!({"project": "nope", "name": "x"})).unwrap_err();
         assert_eq!(err.code, ErrorCode::Refused);
-        let err = router()
-            .dispatch(&s, &c, "terminal.open", json!({"project": "nope", "argv": null, "cols": 80, "rows": 24}))
-            .unwrap_err();
-        assert_eq!(err.code, ErrorCode::Refused);
+        let open = json!({"project": "nope", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        assert_eq!(router().dispatch(&s, &c, "terminal.open", open).unwrap_err().code, ErrorCode::Refused);
     }
 
     /// A guest learns nothing from the difference between a terminal that does not exist and one of another
@@ -252,30 +307,28 @@ mod tests {
     async fn an_unknown_terminal_and_a_foreign_one_answer_identically() {
         let s = state();
         let r = router();
-        for who in [guest(false), guest(true)] {
-            let c = caller(&s, who.clone());
-            for (method, params) in [
-                ("terminal.attach", json!({"cols": 80, "rows": 24})),
-                ("terminal.input", json!({"data": "x"})),
-                ("terminal.close", json!({})),
-            ] {
-                let with = |id: u32| {
-                    let mut p = params.clone();
-                    p["terminal"] = json!(id);
-                    p
-                };
-                let foreign = r.dispatch(&s, &c, method, with(2)).unwrap_err();
-                let unknown = r.dispatch(&s, &c, method, with(99)).unwrap_err();
-                assert_eq!(foreign.code, ErrorCode::Refused, "{who:?} {method}");
-                assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{who:?} {method}");
-            }
+        let c = caller(&s, guest(1));
+        for (method, params) in [
+            ("terminal.attach", json!({"cols": 80, "rows": 24})),
+            ("terminal.input", json!({"data": "x"})),
+            ("terminal.close", json!({})),
+        ] {
+            let with = |id: u32| {
+                let mut p = params.clone();
+                p["terminal"] = json!(id);
+                p
+            };
+            let foreign = r.dispatch(&s, &c, method, with(2)).unwrap_err();
+            let unknown = r.dispatch(&s, &c, method, with(99)).unwrap_err();
+            assert_eq!(foreign.code, ErrorCode::Refused, "{method}");
+            assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{method}");
         }
     }
 
     #[tokio::test]
     async fn an_unknown_terminal_is_refused_even_for_the_owner() {
         let s = state();
-        let c = caller(&s, Principal::Owner);
+        let c = caller(&s, owner());
         let r = router();
         for (method, params) in [
             ("terminal.attach", json!({"terminal": 99, "cols": 80, "rows": 24})),
@@ -290,17 +343,15 @@ mod tests {
     async fn an_unknown_project_and_a_foreign_one_answer_identically() {
         let s = state();
         let r = router();
-        for who in [guest(false), guest(true)] {
-            let c = caller(&s, who.clone());
-            let open = |p: &str| json!({"project": p, "argv": null, "cols": 80, "rows": 24});
-            let foreign = r.dispatch(&s, &c, "terminal.open", open("p2")).unwrap_err();
-            let unknown = r.dispatch(&s, &c, "terminal.open", open("nope")).unwrap_err();
-            assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{who:?} open");
-            let rename = |p: &str| json!({"project": p, "name": "x"});
-            let foreign = r.dispatch(&s, &c, "project.rename", rename("p2")).unwrap_err();
-            let unknown = r.dispatch(&s, &c, "project.rename", rename("nope")).unwrap_err();
-            assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{who:?} rename");
-        }
+        let c = caller(&s, guest(1));
+        let open = |p: &str| json!({"project": p, "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        let foreign = r.dispatch(&s, &c, "terminal.open", open("p2")).unwrap_err();
+        let unknown = r.dispatch(&s, &c, "terminal.open", open("nope")).unwrap_err();
+        assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "open");
+        let update = |p: &str| json!({"project": p, "name": "x"});
+        let foreign = r.dispatch(&s, &c, "project.update", update("p2")).unwrap_err();
+        let unknown = r.dispatch(&s, &c, "project.update", update("nope")).unwrap_err();
+        assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "update");
     }
 
     #[tokio::test]
@@ -309,7 +360,7 @@ mod tests {
         let mut r: Router<State> = Router::default();
         r.add::<TerminalInput>(|_, _, _| Err(HandlerError::bad_params("data is over 64 KiB")));
         r.add::<TerminalClose>(|_, _, _| Err("no such thing".into()));
-        let c = caller(&s, Principal::Owner);
+        let c = caller(&s, owner());
         let err = r.dispatch(&s, &c, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err();
         assert_eq!(err.code, ErrorCode::BadParams);
         let err = r.dispatch(&s, &c, "terminal.close", json!({"terminal": 1})).unwrap_err();
@@ -319,7 +370,7 @@ mod tests {
     #[tokio::test]
     async fn after_response_runs_once_and_drops_on_failure() {
         let s = state();
-        let c = caller(&s, Principal::Owner);
+        let c = caller(&s, owner());
         let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let h = hits.clone();
         c.after_response(move || {
@@ -335,5 +386,34 @@ mod tests {
         c.drop_after_response();
         c.run_after_response();
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// Another protocol version is `protocolMismatch`, never `unauthenticated`: a client forgets its credential only
+    /// when the credential named no one.
+    #[tokio::test]
+    async fn protocol_mismatch_is_not_unauthenticated() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let s = state();
+        let tokens = std::collections::HashMap::from([("owner".to_string(), owner())]);
+        let open = Arc::new(crate::server::Open::default());
+        let daemon = Arc::new(crate::server::Daemon::new(crate::router(), s, tokens, Limits::default(), open));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(crate::server::serve(listener, daemon));
+        let first = |token: &'static str, protocol: u32| async move {
+            let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
+            let hello = json!({"type": "hello", "token": token, "protocol": protocol}).to_string();
+            ws.send(Message::text(hello)).await.unwrap();
+            let msg =
+                tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap();
+            let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            v
+        };
+        let v = agentloft_protocol::PROTOCOL_VERSION;
+        assert_eq!(first("owner", v + 1).await["error"]["code"], "protocolMismatch", "a good token, another version");
+        assert_eq!(first("nobody", v + 1).await["error"]["code"], "protocolMismatch", "the version is checked first");
+        assert_eq!(first("nobody", v).await["error"]["code"], "unauthenticated");
+        assert_eq!(first("owner", v).await["type"], "welcome");
     }
 }

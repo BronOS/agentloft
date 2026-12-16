@@ -1,0 +1,10 @@
+[package]
+name = "aloft"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The agentloft command line: talks to the daemon over its local socket."
+
+[dependencies]
+agentloft-protocol = { version = "0.1.0", path = "../protocol" }

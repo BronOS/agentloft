@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { Client, ProtocolError } from '../src/client.ts'
+import { PROTOCOL_VERSION } from '../src/protocol.gen.ts'
 
 const root = join(import.meta.dirname, '..', '..')
 let daemon: ChildProcess
@@ -24,8 +25,7 @@ before(async () => {
     JSON.stringify({
       tokens: {
         owner: { kind: 'owner' },
-        reader: { kind: 'guest', project: 'p1', write: false },
-        writer: { kind: 'guest', project: 'p1', write: true },
+        reader: { kind: 'guest', project: 'p1' },
       },
       projects: { p1: { name: 'Demo' } },
     }),
@@ -52,27 +52,31 @@ after(() => {
 describe('the protocol skeleton', () => {
   it('serves the owner: ping and rename', async () => {
     const client = await Client.connect(url, 'owner')
-    assert.deepEqual(client.principal, { kind: 'owner' })
-    assert.deepEqual(await client.call('system.ping', {}), { protocol: 1 })
-    assert.deepEqual(await client.call('project.rename', { project: 'p1', name: '  Renamed  ' }), {
-      project: 'p1',
+    assert.deepEqual(client.principal, { kind: 'owner', device: 'local', trusted: true })
+    assert.deepEqual(await client.call('system.ping', {}), { protocol: PROTOCOL_VERSION })
+    // The name is trimmed; a project given no folder answers an empty one.
+    assert.deepEqual(await client.call('project.update', { project: 'p1', name: '  Renamed  ' }), {
+      id: 'p1',
       name: 'Renamed',
+      color: 'blue',
+      open: true,
+      folder: '',
     })
     client.close()
   })
 
-  it('refuses a rename from a guest, read or write, but lets it ping', async () => {
-    for (const token of ['reader', 'writer']) {
-      const client = await Client.connect(url, token)
-      assert.equal(client.principal.kind, 'guest')
-      assert.deepEqual(await client.call('system.ping', {}), { protocol: 1 })
-      await assert.rejects(client.call('project.rename', { project: 'p1', name: 'Mine now' }), (e: unknown) => {
-        assert.ok(e instanceof ProtocolError)
-        assert.equal(e.code, 'refused')
-        return true
-      })
-      client.close()
-    }
+  it('refuses a rename from a guest, but lets it ping', async () => {
+    const client = await Client.connect(url, 'reader')
+    assert.ok(client.principal.kind === 'guest')
+    assert.equal(client.principal.project, 'p1')
+    assert.match(client.principal.guest, /^g\d+$/)
+    assert.deepEqual(await client.call('system.ping', {}), { protocol: PROTOCOL_VERSION })
+    await assert.rejects(client.call('project.update', { project: 'p1', name: 'Mine now' }), (e: unknown) => {
+      assert.ok(e instanceof ProtocolError)
+      assert.equal(e.code, 'refused')
+      return true
+    })
+    client.close()
   })
 
   it('refuses an unknown token at hello', async () => {
@@ -87,11 +91,11 @@ describe('the protocol skeleton', () => {
     const client = await Client.connect(url, 'owner')
     // Cast past the types on purpose: this is what an untyped or hostile client can send.
     const untyped = client as unknown as { call(method: string, params: unknown): Promise<unknown> }
-    await assert.rejects(untyped.call('project.rename', { name: 3 }), { code: 'badParams' })
+    await assert.rejects(untyped.call('project.update', { name: 3 }), { code: 'badParams' })
     await assert.rejects(untyped.call('project.delete', {}), { code: 'unknownMethod' })
     // An unknown project is refused like one the caller may not touch: the answer does not say what exists.
-    await assert.rejects(client.call('project.rename', { project: 'nope', name: 'x' }), { code: 'refused' })
-    await assert.rejects(client.call('project.rename', { project: 'p1', name: ' ' }), { code: 'failed' })
+    await assert.rejects(client.call('project.update', { project: 'nope', name: 'x' }), { code: 'refused' })
+    await assert.rejects(client.call('project.update', { project: 'p1', name: ' ' }), { code: 'badParams' })
     client.close()
   })
 })

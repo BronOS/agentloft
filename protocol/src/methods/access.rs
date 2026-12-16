@@ -1,0 +1,207 @@
+//! `access.*`: devices, guests and invites (foundations §2). Inviting a guest who can only watch is any owner device's
+//! right; pairing a device widens access, so only the trusted device or the local shell may. Secrets travel once, in
+//! a link's fragment, and the daemon keeps only their hashes.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::{DeviceId, Empty, GuestId, InviteId, ProjectId, TerminalId};
+use crate::capability::{Capability, Target};
+use crate::event::Event;
+use crate::method::Method;
+
+/// Which of its project's tabs a guest sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ScopeKind {
+    /// Every tab, and tabs opened later.
+    All,
+    /// Only the tabs listed.
+    Only,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum InviteExpiry {
+    Hour,
+    Day,
+    Week,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInfo {
+    pub id: DeviceId,
+    pub name: String,
+    pub trusted: bool,
+    pub online: bool,
+    /// RFC 3339; `null` when never seen.
+    pub last_seen: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestInfo {
+    pub id: GuestId,
+    pub name: String,
+    pub project: ProjectId,
+    pub scope: ScopeKind,
+    /// The tabs a guest with scope `only` sees; empty for `all`.
+    pub tabs: Vec<TerminalId>,
+    pub online: bool,
+    /// RFC 3339: when the invite was redeemed.
+    pub since: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteInfo {
+    pub id: InviteId,
+    pub project: ProjectId,
+    pub name: String,
+    pub scope: ScopeKind,
+    pub tabs: Vec<TerminalId>,
+    /// RFC 3339.
+    pub expires_at: String,
+}
+
+/// Who can reach this agentloft: the owner's devices, the guests and the invites not yet used.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct AccessInfo {
+    pub devices: Vec<DeviceInfo>,
+    pub guests: Vec<GuestInfo>,
+    pub invites: Vec<InviteInfo>,
+}
+
+// ---- access.invite --------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AccessInviteParams {
+    pub project: ProjectId,
+    /// Who the invite is for; shown in the guest list and the access log.
+    pub name: String,
+    pub scope: ScopeKind,
+    /// The tabs for scope `only`; must be empty for `all`.
+    pub tabs: Vec<TerminalId>,
+    pub expires: InviteExpiry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessInviteResult {
+    pub invite: InviteId,
+    /// The one-time link, with the secret in its fragment. Shown once: the daemon keeps only a hash.
+    pub link: String,
+    /// RFC 3339.
+    pub expires_at: String,
+}
+
+pub struct AccessInvite;
+
+impl Method for AccessInvite {
+    const NAME: &'static str = "access.invite";
+    const DOC: &'static str = "Invite a guest who can watch one project's tabs: a one-time link that expires.";
+    const CAPABILITY: Capability = Capability::AccessInvite;
+    type Params = AccessInviteParams;
+    type Result = AccessInviteResult;
+    fn target(params: &AccessInviteParams) -> Target {
+        Target::Project(params.project.clone())
+    }
+}
+
+// ---- revoking -----------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AccessRevokeInviteParams {
+    pub invite: InviteId,
+}
+
+pub struct AccessRevokeInvite;
+
+impl Method for AccessRevokeInvite {
+    const NAME: &'static str = "access.revokeInvite";
+    const DOC: &'static str = "Revoke an invite not yet used; guests it already made stay.";
+    const CAPABILITY: Capability = Capability::AccessNarrow;
+    type Params = AccessRevokeInviteParams;
+    type Result = Empty;
+    fn target(_: &AccessRevokeInviteParams) -> Target {
+        Target::None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AccessRemoveGuestParams {
+    pub guest: GuestId,
+}
+
+pub struct AccessRemoveGuest;
+
+impl Method for AccessRemoveGuest {
+    const NAME: &'static str = "access.removeGuest";
+    const DOC: &'static str = "Remove a guest: its windows are closed at once and its link stops working.";
+    const CAPABILITY: Capability = Capability::AccessNarrow;
+    type Params = AccessRemoveGuestParams;
+    type Result = Empty;
+    fn target(_: &AccessRemoveGuestParams) -> Target {
+        Target::None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AccessRemoveDeviceParams {
+    pub device: DeviceId,
+}
+
+pub struct AccessRemoveDevice;
+
+impl Method for AccessRemoveDevice {
+    const NAME: &'static str = "access.removeDevice";
+    const DOC: &'static str = "Remove a paired device: its windows are closed at once. This Mac cannot be removed.";
+    const CAPABILITY: Capability = Capability::AccessNarrow;
+    type Params = AccessRemoveDeviceParams;
+    type Result = Empty;
+    fn target(_: &AccessRemoveDeviceParams) -> Target {
+        Target::None
+    }
+}
+
+// ---- access.pairLink --------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AccessPairLinkParams {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessPairLinkResult {
+    /// The one-time sign-in link, with the secret in its fragment.
+    pub link: String,
+    /// RFC 3339.
+    pub expires_at: String,
+}
+
+pub struct AccessPairLink;
+
+impl Method for AccessPairLink {
+    const NAME: &'static str = "access.pairLink";
+    const DOC: &'static str = "A one-time link that signs a browser on this machine in as the owner (`aloft open`).";
+    const CAPABILITY: Capability = Capability::AccessWiden;
+    type Params = AccessPairLinkParams;
+    type Result = AccessPairLinkResult;
+    fn target(_: &AccessPairLinkParams) -> Target {
+        Target::None
+    }
+}
+
+// ---- events -------------------------------------------------------------------------------------------------
+
+pub struct AccessChanged;
+
+impl Event for AccessChanged {
+    const TOPIC: &'static str = "access.changed";
+    const DOC: &'static str = "Devices, guests or invites changed, or one came online or went offline.";
+    const CAPABILITY: Capability = Capability::AccessRead;
+    type Data = AccessInfo;
+    fn target(_: &AccessInfo) -> Target {
+        Target::None
+    }
+}

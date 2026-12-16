@@ -3,6 +3,10 @@
 // protocol lacks or params of the wrong shape without a type error. Events are typed by topic from `Events`;
 // terminal bytes arrive as binary frames (`frames.ts`), handed to `onFrame` handlers synchronously, in order.
 //
+// State follows ADR 0019: `sync()` fetches a snapshot and marks where this connection's event stream stood when it
+// was taken; events of the topics the snapshot covers are delivered only past that mark, and an event that arrives
+// while the snapshot is on its way is held until the caller has had it. A gap in the stream calls `onResync`.
+//
 // Browser-safe: no node: imports, no Buffer.
 
 import { decodeFrame, type Frame } from './frames.ts'
@@ -14,6 +18,7 @@ import {
   type Methods,
   type PrincipalKind,
   type ServerMessage,
+  type StateSnapshot,
 } from './protocol.gen.ts'
 
 export type { Frame, OutputFrame, SnapshotFrame } from './frames.ts'
@@ -21,9 +26,12 @@ export type { Frame, OutputFrame, SnapshotFrame } from './frames.ts'
 /** A request the daemon answered with an error, or a connection it refused. */
 export class ProtocolError extends Error {
   readonly code: ErrorCode
-  constructor(code: ErrorCode, message: string) {
+  /** With `limited` only: milliseconds until the call may succeed. */
+  readonly retryMs: number | undefined
+  constructor(code: ErrorCode, message: string, retryMs?: number) {
     super(`${code}: ${message}`)
     this.code = code
+    this.retryMs = retryMs
   }
 }
 
@@ -36,6 +44,18 @@ export const BAD_FRAME = 4000
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
 type EventHandler = (data: never, seq: number) => void
+type Held = { topic: string; data: unknown; seq: number }
+
+/** The topics a snapshot covers: their events are delivered only past the snapshot's `seq`. `terminal.size` and
+ * `terminal.exit` are not among them and are always delivered. */
+export const SNAPSHOT_TOPICS: ReadonlySet<string> = new Set([
+  'project.changed',
+  'project.removed',
+  'tabs.changed',
+  'terminal.changed',
+  'settings.changed',
+  'access.changed',
+])
 
 export class Client {
   readonly principal: PrincipalKind
@@ -47,7 +67,15 @@ export class Client {
   readonly #pending = new Map<number, Pending>()
   readonly #frameHandlers = new Set<(frame: Frame) => void>()
   readonly #eventHandlers = new Map<string, Set<EventHandler>>()
+  readonly #resyncHandlers = new Set<() => void>()
   #nextId = 1
+  /** The last snapshot's `seq`: snapshot-topic events at or below it are already in it. */
+  #mark = 0
+  /** The last event's `seq`, to find a gap. */
+  #lastSeq = 0
+  /** Syncs in flight; while any is, snapshot-topic events are held. */
+  #syncing = 0
+  #held: Held[] = []
 
   private constructor(ws: WebSocket, principal: PrincipalKind, connection: number) {
     this.#ws = ws
@@ -117,7 +145,35 @@ export class Client {
     return () => this.#frameHandlers.delete(handler)
   }
 
-  /** Calls `handler` with every event of `topic` this connection may see. Returns a function that stops it. */
+  /** Fetches everything this connection may see and marks where its event stream stood. Snapshot-topic events at or
+   * below the mark are dropped (already in the snapshot); those after it that arrive before the snapshot are held
+   * and delivered once the caller has had the snapshot (after the promise's continuations run). */
+  async sync(): Promise<StateSnapshot> {
+    this.#syncing++
+    let snapshot: StateSnapshot
+    try {
+      snapshot = await this.call('state.sync', {})
+    } catch (e) {
+      this.#syncing--
+      if (this.#syncing === 0) setTimeout(() => this.#release(), 0)
+      throw e
+    }
+    this.#mark = snapshot.seq
+    this.#syncing--
+    if (this.#syncing === 0) setTimeout(() => this.#release(), 0)
+    return snapshot
+  }
+
+  /** Calls `handler` when this connection's event stream has a gap: the state may be stale, so call `sync()` again.
+   * A new connection (after a reconnect) starts its own stream: sync it once connected. Returns a function that
+   * stops it. */
+  onResync(handler: () => void): () => void {
+    this.#resyncHandlers.add(handler)
+    return () => this.#resyncHandlers.delete(handler)
+  }
+
+  /** Calls `handler` with every event of `topic` this connection may see; for a topic the snapshot covers, only
+   * events past the last `sync()`'s mark. Returns a function that stops it. */
   on<T extends keyof Events>(topic: T, handler: (data: Events[T], seq: number) => void): () => void {
     let handlers = this.#eventHandlers.get(topic)
     if (!handlers) {
@@ -150,7 +206,7 @@ export class Client {
     const msg = JSON.parse(data) as ServerMessage
     if (msg.type === 'welcome') return
     if (msg.type === 'event') {
-      for (const handler of this.#eventHandlers.get(msg.topic) ?? []) handler(msg.data as never, msg.seq)
+      this.#onEvent(msg.topic, msg.data, msg.seq)
       return
     }
     if (msg.id === null) return // an error about a frame we never sent unreadably; nothing waits on it
@@ -158,7 +214,28 @@ export class Client {
     if (!pending) return
     this.#pending.delete(msg.id)
     if (msg.type === 'response') pending.resolve(msg.result)
-    else pending.reject(new ProtocolError(msg.error.code, msg.error.message))
+    else pending.reject(new ProtocolError(msg.error.code, msg.error.message, msg.error.retryMs))
+  }
+
+  #onEvent(topic: string, data: unknown, seq: number): void {
+    const gap = seq !== ((this.#lastSeq + 1) >>> 0)
+    this.#lastSeq = seq
+    if (!SNAPSHOT_TOPICS.has(topic)) this.#deliver(topic, data, seq)
+    else if (this.#syncing > 0 || this.#held.length > 0) this.#held.push({ topic, data, seq })
+    else if (seq > this.#mark) this.#deliver(topic, data, seq)
+    if (gap) for (const handler of [...this.#resyncHandlers]) handler()
+  }
+
+  /** Delivers what was held during a sync: past the mark only, in order. */
+  #release(): void {
+    if (this.#syncing > 0) return
+    const held = this.#held
+    this.#held = []
+    for (const e of held) if (e.seq > this.#mark) this.#deliver(e.topic, e.data, e.seq)
+  }
+
+  #deliver(topic: string, data: unknown, seq: number): void {
+    for (const handler of this.#eventHandlers.get(topic) ?? []) handler(data as never, seq)
   }
 
   #failAll(error: Error): void {

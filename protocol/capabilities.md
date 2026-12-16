@@ -6,14 +6,26 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | Method | Capability | What it does |
 |---|---|---|
 | `system.ping` | `connected` | Liveness check; answers the daemon's protocol version. |
-| `project.rename` | `project.edit` | Rename a project. |
-| `terminal.open` | `terminal.manage` | Open a terminal in a project's folder; the caller is not attached by it. |
-| `terminal.close` | `terminal.manage` | Close a terminal: its process group is killed. |
+| `state.sync` | `connected` | Everything the caller may see, plus this connection's event seq at that moment. |
+| `project.add` | `project.manage` | Add a folder as a project; a folder already added is answered with its project, opened. |
+| `project.update` | `project.edit` | Rename a project, change its colour, or open or close it (its sessions keep running). |
+| `project.remove` | `project.manage` | Remove a project: its guests are ended, its terminals killed and its records deleted; the folder stays. |
+| `terminal.open` | `terminal.manage` | Open a terminal in a new tab of a project; the caller is not attached by it. |
+| `terminal.close` | `terminal.manage` | Close a terminal and its tab: its process group is killed. |
+| `terminal.restart` | `terminal.manage` | "Run again": start an exited or stopped terminal's program again in the same tab. |
+| `terminal.rename` | `terminal.manage` | Give a tab a person's title. |
 | `terminal.attach` | `terminal.read` | Watch a terminal: a snapshot frame, then its output frames and events. Attaching again resyncs. |
 | `terminal.detach` | `terminal.read` | Stop watching a terminal. |
 | `terminal.viewport` | `terminal.read` | Report this client's viewport; resizes the terminal only if this connection owns the size. |
 | `terminal.input` | `terminal.write` | A person's keys: written to the terminal; this connection takes the size. |
 | `terminal.fit` | `terminal.write` | "Fit to this screen": this connection takes the size; the terminal takes its viewport. |
+| `client.appearance` | `connected` | Report this client's terminal colours, on connect and whenever they change. |
+| `settings.set` | `settings.edit` | Change one setting; answers every setting. |
+| `access.invite` | `access.invite` | Invite a guest who can watch one project's tabs: a one-time link that expires. |
+| `access.revokeInvite` | `access.narrow` | Revoke an invite not yet used; guests it already made stay. |
+| `access.removeGuest` | `access.narrow` | Remove a guest: its windows are closed at once and its link stops working. |
+| `access.removeDevice` | `access.narrow` | Remove a paired device: its windows are closed at once. This Mac cannot be removed. |
+| `access.pairLink` | `access.widen` | A one-time link that signs a browser on this machine in as the owner (`aloft open`). |
 
 ## Events
 
@@ -21,5 +33,32 @@ A connection receives an event only if its principal holds the capability on the
 
 | Event | Capability | What it says |
 |---|---|---|
+| `project.changed` | `project.read` | A project was added or changed. |
+| `project.removed` | `project.manage` | A project was removed. |
+| `tabs.changed` | `project.read` | A project's tab list changed: a tab opened, closed or moved. |
+| `terminal.changed` | `terminal.read` | A tab's title, state or run changed. |
 | `terminal.size` | `terminal.read` | A terminal's size or size owner changed; in order with its output frames. |
 | `terminal.exit` | `terminal.read` | A terminal's program exited. |
+| `settings.changed` | `settings.read` | A setting changed; carries every setting. |
+| `access.changed` | `access.read` | Devices, guests or invites changed, or one came online or went offline. |
+
+## HTTP routes
+
+Every route the daemon serves. `static` is public code with no data (ADR 0020), `redeem` is authenticated by
+the one-time secret in its body, `socket` by the credential in `hello`.
+
+| Route | Auth | What it serves |
+|---|---|---|
+| `GET /` | `static` | The web client (owner). |
+| `GET /p/{*rest}` | `static` | The web client at a project or tab (owner). |
+| `GET /settings` | `static` | The web client's settings (owner). |
+| `GET /settings/{*rest}` | `static` | A settings page (owner). |
+| `GET /guest` | `static` | The guest view. |
+| `GET /guest/{*rest}` | `static` | The guest view at a tab. |
+| `GET /open` | `static` | Redeems a pairing link from its fragment (the page; the secret never reaches the server here). |
+| `GET /join` | `static` | Redeems an invite from its fragment (the page; the secret never reaches the server here). |
+| `GET /assets/{*rest}` | `static` | The client's hashed, immutable files. |
+| `GET /boot.js` | `static` | Sets the theme before the first paint. |
+| `GET /theme/{*rest}` | `static` | The component stylesheet and theme files. |
+| `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential. |
+| `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

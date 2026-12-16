@@ -57,7 +57,7 @@ test('with no stored terminal it opens one with the argv and viewport, stores it
   const t = new DaemonTransport(f.client, config, f.storage)
   const started = await t.start({ cols: 90, rows: 20 })
   assert.deepEqual(f.calls.map((c) => c.method), ['terminal.open', 'terminal.attach'])
-  assert.deepEqual(f.calls[0]!.params, { project: 'p', argv: ['cat'], cols: 90, rows: 20 })
+  assert.deepEqual(f.calls[0]!.params, { project: 'p', launch: { kind: 'command', argv: ['cat'] }, cols: 90, rows: 20 })
   assert.deepEqual(f.calls[1]!.params, { terminal: 41, cols: 90, rows: 20 })
   assert.equal(f.store.get(STORED_TERMINAL), '41')
   assert.deepEqual(started, { terminal: 41, size: { cols: 100, rows: 30, owner: null } })

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 
 import { Client, ProtocolError } from '../../src/client.ts'
 import { nextChunk } from '../../src/frames.ts'
-import type { TerminalSizeData } from '../../src/protocol.gen.ts'
+import type { Launch, TerminalSizeData } from '../../src/protocol.gen.ts'
 import { Raw, buildDaemon, collect, connect, sleep, startDaemon, until, type Daemon } from './daemon.ts'
 
 let d: Daemon
@@ -36,9 +36,11 @@ function raw(c: Client, method: string, params: unknown): Promise<unknown> {
   return (c as unknown as { call(m: string, p: unknown): Promise<unknown> }).call(method, params)
 }
 
-async function open(c: Client, project: string, argv: string[] | null, cols = 80, rows = 24): Promise<number> {
-  return (await c.call('terminal.open', { project, argv, cols, rows })).terminal
+async function open(c: Client, project: string, argv: string[], cols = 80, rows = 24): Promise<number> {
+  return (await c.call('terminal.open', { project, launch: { kind: 'command', argv }, cols, rows })).terminal
 }
+
+const cat: Launch = { kind: 'command', argv: ['cat'] }
 
 describe('grants (every principal, every method, own, foreign and unknown terminals)', { timeout: 60_000 }, () => {
   it('matches the grant table, and refuses a foreign terminal exactly as an unknown one', async () => {
@@ -46,14 +48,13 @@ describe('grants (every principal, every method, own, foreign and unknown termin
     const own = await open(owner, 'p1', ['cat'])
     const foreign = await open(owner, 'p2', ['cat'])
     const unknown = 99_999
-    // What each principal may do to a terminal of its own project (p1). Close is checked on its own below.
+    // What each principal may do to a terminal of its own project (p1). Close is checked on its own below. Guests
+    // only watch: they attach, report a viewport and detach, but never type or take the size.
     const may: Record<string, Record<string, boolean>> = {
       owner: { attach: true, viewport: true, input: true, fit: true, detach: true },
       reader: { attach: true, viewport: true, input: false, fit: false, detach: true },
-      writer: { attach: true, viewport: true, input: true, fit: true, detach: true },
-      // Guests of p2: the same rights on p2's terminal, none on p1's.
+      // The guest of p2: the same rights on p2's terminal, none on p1's.
       strangerR: { attach: true, viewport: true, input: false, fit: false, detach: true },
-      strangerW: { attach: true, viewport: true, input: true, fit: true, detach: true },
     }
     const params = (terminal: number): Record<string, unknown> => ({
       attach: { terminal, cols: 80, rows: 24 },
@@ -78,10 +79,13 @@ describe('grants (every principal, every method, own, foreign and unknown termin
         if (token === 'owner') assert.ok(onForeign.ok, `owner ${method} on p2's terminal: ${JSON.stringify(onForeign)}`)
         else assert.deepEqual(onForeign, onUnknown, `${token} ${method}: foreign and unknown must answer the same`)
       }
-      // No guest opens or closes; the owner may.
+      // No guest opens or closes a terminal, or changes its project; the owner may.
       if (token !== 'owner') {
-        const openOwn = await outcome(c.call('terminal.open', { project: 'p1', argv: ['cat'], cols: 80, rows: 24 }))
+        const ownProject = token.startsWith('stranger') ? 'p2' : 'p1'
+        const openOwn = await outcome(c.call('terminal.open', { project: ownProject, launch: cat, cols: 80, rows: 24 }))
         assert.equal(openOwn.ok ? 'ok' : openOwn.code, 'refused', `${token} open`)
+        const updateOwn = await outcome(c.call('project.update', { project: ownProject, name: 'Mine now' }))
+        assert.equal(updateOwn.ok ? 'ok' : updateOwn.code, 'refused', `${token} project.update`)
         const closeOwn = await outcome(c.call('terminal.close', { terminal: mine }))
         const closeUnknown = await outcome(c.call('terminal.close', { terminal: unknown }))
         assert.equal(closeOwn.ok ? 'ok' : closeOwn.code, 'refused', `${token} close`)
@@ -98,16 +102,16 @@ describe('grants (every principal, every method, own, foreign and unknown termin
 
   it('refuses an unknown project, and a guest learns nothing from unknown against foreign', async () => {
     const owner = await connect(d.url, 'owner')
-    const unknownOpen = await outcome(owner.call('terminal.open', { project: 'nope', argv: ['cat'], cols: 80, rows: 24 }))
+    const unknownOpen = await outcome(owner.call('terminal.open', { project: 'nope', launch: cat, cols: 80, rows: 24 }))
     assert.equal(unknownOpen.ok ? 'ok' : unknownOpen.code, 'refused')
-    const noFolder = await outcome(owner.call('terminal.open', { project: 'p3', argv: ['cat'], cols: 80, rows: 24 }))
+    const noFolder = await outcome(owner.call('terminal.open', { project: 'p3', launch: cat, cols: 80, rows: 24 }))
     assert.equal(noFolder.ok ? 'ok' : noFolder.code, 'failed', 'a project with no folder')
-    for (const token of ['reader', 'writer', 'strangerW']) {
+    for (const token of ['reader', 'strangerR']) {
       const c = await connect(d.url, token)
-      const foreignProject = token === 'strangerW' ? 'p1' : 'p2'
+      const foreignProject = token === 'strangerR' ? 'p1' : 'p2'
       for (const [method, p] of [
-        ['terminal.open', (project: string) => ({ project, argv: ['cat'], cols: 80, rows: 24 })],
-        ['project.rename', (project: string) => ({ project, name: 'x' })],
+        ['terminal.open', (project: string) => ({ project, launch: cat, cols: 80, rows: 24 })],
+        ['project.update', (project: string) => ({ project, name: 'x' })],
       ] as const) {
         const a = await outcome(raw(c, method, p(foreignProject)))
         const b = await outcome(raw(c, method, p('nope')))
@@ -180,7 +184,7 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
     owner.close()
   })
 
-  it('tells every viewer, a read guest included, when a terminal is closed; then it is unknown', async () => {
+  it('tells every viewer, a guest included, when a terminal is closed; then it is unknown', async () => {
     // Ten rounds: the miss this guards against is a race, seen in about half of the rounds.
     const owner = await connect(d.url, 'owner')
     const reader = await connect(d.url, 'reader')
@@ -249,8 +253,9 @@ describe('the child environment and folder', { timeout: 60_000 }, () => {
 
 describe('the size owner, seen from inside the pty', { timeout: 60_000 }, () => {
   it('moves only on input or fit, stays when the owner leaves, and every viewer hears it', async () => {
+    // a and b are two owner connections; c is a guest, who only watches.
     const a = await connect(d.url, 'owner')
-    const b = await connect(d.url, 'writer')
+    const b = await connect(d.url, 'owner')
     const c = await connect(d.url, 'reader')
     const t = await open(a, 'p1', ['/bin/sh', '-c', 'while :; do stty size; sleep 0.05; done'])
     const views = [a, b, c].map((x) => collect(x, t))
@@ -276,7 +281,18 @@ describe('the size owner, seen from inside the pty', { timeout: 60_000 }, () => 
     await c.call('terminal.viewport', { terminal: t, cols: 70, rows: 21 })
     await sleep(200)
     assert.equal(await ptySize(), '24 80', 'a viewport report takes nothing')
-    // A write guest's typing takes the size, at its last reported viewport.
+    // The guest can neither type nor fit: both are refused, and the size does not move.
+    for (const [method, params] of [
+      ['terminal.input', { terminal: t, data: ' ' }],
+      ['terminal.fit', { terminal: t }],
+    ] as const) {
+      const o = await outcome(raw(c, method, params))
+      assert.equal(o.ok ? 'ok' : o.code, 'refused', `a guest's ${method}`)
+    }
+    await sleep(200)
+    assert.equal(await ptySize(), '24 80', "a guest's input or fit takes nothing")
+    assert.deepEqual([...sizes['a']!, ...sizes['b']!, ...sizes['c']!], [], 'no size event')
+    // b's typing takes the size, at its last reported viewport.
     await b.call('terminal.input', { terminal: t, data: ' ' })
     await sleep(200)
     assert.equal(await ptySize(), '40 120', 'input takes the size')
@@ -284,9 +300,9 @@ describe('the size owner, seen from inside the pty', { timeout: 60_000 }, () => 
       const last = sizes[k]!.at(-1)
       assert.deepEqual(last, { terminal: t, cols: 120, rows: 40, owner: b.connection }, `viewer ${k} told`)
     }
-    // The read guest cannot take it.
+    // The guest still cannot take it.
     assert.equal((await outcome(c.call('terminal.fit', { terminal: t }))).ok, false)
-    // The owner's own viewport report resizes (it owns the size).
+    // The size owner's own viewport report resizes (it owns the size).
     await b.call('terminal.viewport', { terminal: t, cols: 110, rows: 35 })
     await sleep(200)
     assert.equal(await ptySize(), '35 110', "the owner's viewport moves the pty")
@@ -313,7 +329,7 @@ describe('the size owner, seen from inside the pty', { timeout: 60_000 }, () => 
     c.close()
   })
 
-  it("never lets a read guest's keys reach the program", async () => {
+  it("never lets a guest's keys reach the program", async () => {
     const owner = await connect(d.url, 'owner')
     const reader = await connect(d.url, 'reader')
     const t = await open(owner, 'p1', ['cat'])

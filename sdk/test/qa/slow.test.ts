@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 
 import { Client } from '../../src/client.ts'
 import { decodeFrame, nextChunk, type Frame } from '../../src/frames.ts'
+import { PROTOCOL_VERSION, type Launch } from '../../src/protocol.gen.ts'
 import { SlowSocket } from './slow-socket.ts'
 import { buildDaemon, sleep, startDaemon, until, type Daemon } from './daemon.ts'
 
@@ -25,8 +26,8 @@ after(() => d?.stop())
 async function flood(owner: Client, withSlow: boolean) {
   const go = `${d.dir}/go-${withSlow}`
   const script = `while [ ! -e ${go} ]; do sleep 0.05; done; seq 1 ${FLOOD}; echo FLOOD-DONE; sleep 60`
-  const t = (await owner.call('terminal.open', { project: 'p1', argv: ['/bin/sh', '-c', script], cols: 80, rows: 24 }))
-    .terminal
+  const launch: Launch = { kind: 'command', argv: ['/bin/sh', '-c', script] }
+  const t = (await owner.call('terminal.open', { project: 'p1', launch, cols: 80, rows: 24 })).terminal
   let tail = ''
   let last = -1
   let gaps = 0
@@ -65,7 +66,7 @@ describe('a viewer that stops reading', { timeout: 120_000 }, () => {
     // The same flood with a second viewer that stops reading right after its attach answer.
     const run = await flood(owner, true)
     const slow = await SlowSocket.open(d.url)
-    slow.send(JSON.stringify({ type: 'hello', token: 'reader', protocol: 1 }))
+    slow.send(JSON.stringify({ type: 'hello', token: 'reader', protocol: PROTOCOL_VERSION }))
     await until('welcome', () => slow.messages.length > 0)
     const welcome = JSON.parse((slow.messages[0] as { text: string }).text) as { connection: number }
     slow.send(JSON.stringify({ type: 'request', id: 1, method: 'terminal.attach', params: { terminal: run.t, cols: 80, rows: 24 } }))
@@ -103,7 +104,7 @@ describe('a viewer that stops reading', { timeout: 120_000 }, () => {
   async function overflow(): Promise<{ slow: SlowSocket; ended: Promise<void>; N: number }> {
     const slow = await SlowSocket.open(d.url)
     const ended = new Promise<void>((r) => slow.socket.once('close', () => r()))
-    slow.send(JSON.stringify({ type: 'hello', token: 'owner', protocol: 1 }))
+    slow.send(JSON.stringify({ type: 'hello', token: 'owner', protocol: PROTOCOL_VERSION }))
     await until('welcome', () => slow.messages.length > 0)
     slow.pause()
     const N = 200_000

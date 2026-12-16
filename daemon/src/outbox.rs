@@ -10,21 +10,22 @@
 //!   full` rather than a response or event being dropped silently;
 //! - when the socket makes no progress on a frame for the stall time, the connection is closed.
 //!
-//! Events leave only through [`Outbox::send_event`], which checks the grant rule for this connection's principal at
-//! the moment of sending: the one sink every event passes, so no emitter can forget the check.
+//! Events leave only through [`Outbox::send_event`], which looks up this connection's live grant, checks the grant
+//! rule and projects the event for that grant at the moment of sending: the one sink every event passes, so no
+//! emitter can forget the check.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentloft_protocol::{Event, ServerMessage};
+use agentloft_protocol::ServerMessage;
 use futures_util::{Sink, SinkExt};
 use tokio::sync::{Notify, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use crate::access::{Principal, Resolve, allows};
+use crate::access::{Identity, Lookup, Visible, allows};
 
 const MIB: usize = 1024 * 1024;
 
@@ -84,8 +85,8 @@ pub struct Outbox {
 }
 
 struct Inner {
-    principal: Principal,
-    resolver: Arc<dyn Resolve + Send + Sync>,
+    identity: Identity,
+    lookup: Arc<dyn Lookup>,
     limits: Limits,
     queue: Mutex<Queue>,
     /// Wakes the writer when a frame or a close is queued.
@@ -124,11 +125,11 @@ fn is_text(msg: &Message) -> bool {
 }
 
 impl Outbox {
-    pub fn new(principal: Principal, resolver: Arc<dyn Resolve + Send + Sync>, limits: Limits) -> Outbox {
+    pub fn new(identity: Identity, lookup: Arc<dyn Lookup>, limits: Limits) -> Outbox {
         Outbox {
             inner: Arc::new(Inner {
-                principal,
-                resolver,
+                identity,
+                lookup,
                 limits,
                 queue: Mutex::new(Queue::default()),
                 wake: Notify::new(),
@@ -169,21 +170,36 @@ impl Outbox {
         self.push_text(text)
     }
 
-    /// Sends event `E` if this connection's principal may see it, assigning the next `seq`. Returns whether it was
-    /// queued: `false` when the grant rule withholds it (an unknown target included) or the connection is closing.
-    /// Choosing which connections to offer an event to (a terminal's viewers) is the caller's; whether it may go out
-    /// is decided here.
-    pub fn send_event<E: Event>(&self, data: &E::Data) -> bool {
+    /// Who this connection is.
+    pub fn identity(&self) -> &Identity {
+        &self.inner.identity
+    }
+
+    /// The last event `seq` queued on this connection (0 before the first). `state.sync` reads it under the emit
+    /// mutex, so the snapshot and the events after it never overlap.
+    pub fn seq(&self) -> u32 {
+        self.lock().seq
+    }
+
+    /// Sends event `E` if this connection may see it, projected for its grant, assigning the next `seq`. Returns
+    /// whether it was queued: `false` when there is no grant (an ended guest), the grant rule or the projection
+    /// withholds it (an unknown target included), or the connection is closing. Choosing which connections to offer
+    /// an event to (a terminal's viewers) is the caller's; whether and what may go out is decided here, before the
+    /// queue lock is taken.
+    pub fn send_event<E: Visible>(&self, data: &E::Data) -> bool {
+        let Some(grant) = self.inner.lookup.grant(&self.inner.identity) else {
+            return false;
+        };
         let target = E::target(data);
-        let allowed = self
-            .inner
-            .resolver
-            .resolve(&target)
-            .is_some_and(|resolved| allows(&self.inner.principal, E::CAPABILITY, &resolved));
+        let allowed =
+            self.inner.lookup.resolve(&target).is_some_and(|resolved| allows(&grant, E::CAPABILITY, &resolved));
         if !allowed {
             return false;
         }
-        let data = serde_json::to_value(data).expect("event data always serialises");
+        let Some(data) = E::view(&grant, data) else {
+            return false;
+        };
+        let data = serde_json::to_value(&data).expect("event data always serialises");
         // The seq is taken under the same lock as the push, so events keep their numbers in queue order.
         let mut q = self.lock();
         if q.closed {
@@ -371,20 +387,48 @@ impl Outbox {
     fn changed(&self, q: &Queue) {
         self.inner.level.send_replace(Level { bytes: q.total(), closed: q.closed });
     }
+
+    /// The text frames queued and not yet written, for tests.
+    #[cfg(test)]
+    pub(crate) fn queued_text(&self) -> Vec<String> {
+        self.lock()
+            .frames
+            .iter()
+            .filter_map(|m| match m {
+                Message::Text(t) => Some(t.as_str().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::access::Resolved;
+    use crate::access::{Grant, Resolve, Resolved, Scope};
     use agentloft_protocol::{
-        ProjectId, Target, TerminalExit, TerminalExitData, TerminalId, TerminalSize, TerminalSizeData,
+        DeviceId, GuestId, ProjectId, Target, TerminalExit, TerminalExitData, TerminalId, TerminalSize,
+        TerminalSizeData,
     };
     use futures_util::sink;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// Terminal 1 is in project p1; nothing else exists.
+    /// Terminal 1 is in project p1; nothing else exists. The owner is `local`; guest `g1` watches p1, `g2` p2.
     struct OneTerminal;
+    impl Lookup for OneTerminal {
+        fn grant(&self, who: &Identity) -> Option<Grant> {
+            match who {
+                Identity::Owner { device } if device.0 == DeviceId::LOCAL => Some(Grant::Owner { trusted: true }),
+                Identity::Guest { id } if id.0 == "g1" => {
+                    Some(Grant::Guest { project: ProjectId("p1".into()), scope: Scope::All })
+                }
+                Identity::Guest { id } if id.0 == "g2" => {
+                    Some(Grant::Guest { project: ProjectId("p2".into()), scope: Scope::All })
+                }
+                _ => None,
+            }
+        }
+    }
     impl Resolve for OneTerminal {
         fn resolve(&self, target: &Target) -> Option<Resolved> {
             match target {
@@ -401,12 +445,16 @@ mod tests {
         Limits { cap: 1000, headroom: 200, stall: Duration::from_millis(100) }
     }
 
-    fn outbox_for(who: Principal, limits: Limits) -> Outbox {
+    fn guest(id: &str) -> Identity {
+        Identity::Guest { id: GuestId(id.into()) }
+    }
+
+    fn outbox_for(who: Identity, limits: Limits) -> Outbox {
         Outbox::new(who, Arc::new(OneTerminal), limits)
     }
 
     fn outbox(limits: Limits) -> Outbox {
-        outbox_for(Principal::Owner, limits)
+        outbox_for(Identity::Owner { device: DeviceId::local() }, limits)
     }
 
     fn response(len: usize) -> ServerMessage {
@@ -599,12 +647,16 @@ mod tests {
 
     #[test]
     fn an_event_to_a_principal_without_the_capability_is_not_sent() {
-        let stranger = outbox_for(Principal::Guest { project: ProjectId("p2".into()), write: true }, small());
+        let stranger = outbox_for(guest("g2"), small());
         assert!(!stranger.send_event::<TerminalExit>(&exit(1)), "another project's guest");
         assert_eq!(stranger.queued_bytes(), 0);
 
-        let guest = outbox_for(Principal::Guest { project: ProjectId("p1".into()), write: false }, small());
-        assert!(guest.send_event::<TerminalExit>(&exit(1)), "its own project's guest");
+        let own = outbox_for(guest("g1"), small());
+        assert!(own.send_event::<TerminalExit>(&exit(1)), "its own project's guest");
+
+        let ended = outbox_for(guest("g9"), small());
+        assert!(!ended.send_event::<TerminalExit>(&exit(1)), "no grant: an ended guest is sent nothing");
+        assert_eq!(ended.queued_bytes(), 0);
 
         let owner = outbox(small());
         assert!(!owner.send_event::<TerminalExit>(&exit(9)), "an unknown terminal is withheld, even from the owner");

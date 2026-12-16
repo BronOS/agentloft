@@ -1,6 +1,6 @@
 //! The WebSocket listener: one connection per client view (foundations §1, §6). The first frame must be a
-//! `hello` whose token names a principal; that principal is fixed for the connection's life and every request
-//! is dispatched under it. Every request gets exactly one answer. After `welcome`, everything the daemon sends goes
+//! `hello` whose token names an identity with a live grant; the identity is fixed for the connection's life, and its
+//! grant is looked up again on every request and event. Every request gets exactly one answer. After `welcome`, everything the daemon sends goes
 //! through the connection's [`Outbox`], drained by one writer task.
 //!
 //! Skeleton scope: loopback only (`lib.rs` refuses any other address), tokens from a file, no Host or Origin
@@ -12,13 +12,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agentloft_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WireError};
+
+use crate::access::{Identity, Lookup, principal_kind};
+use crate::ports::Fanout;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use crate::access::{Principal, Resolve};
 use crate::outbox::{Limits, Outbox};
 use crate::router::{Caller, ConnectionId, Router};
 
@@ -37,32 +39,76 @@ pub trait Connections {
     fn disconnected(&self, connection: ConnectionId);
 }
 
+/// The open connections, by id, with who each is: the daemon's [`Fanout`], and how an exiting daemon closes each
+/// with a reason. Nothing is called under its lock: the outboxes are copied out first (the lock order in
+/// `crate::ports`).
+#[derive(Default)]
+pub struct Open(Mutex<HashMap<ConnectionId, (Identity, Outbox)>>);
+
+impl Open {
+    fn insert(&self, id: ConnectionId, who: Identity, outbox: Outbox) {
+        self.0.lock().expect("connections lock").insert(id, (who, outbox));
+    }
+
+    fn remove(&self, id: ConnectionId) {
+        self.0.lock().expect("connections lock").remove(&id);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.lock().expect("connections lock").is_empty()
+    }
+
+    fn outboxes(&self, who: Option<&Identity>) -> Vec<Outbox> {
+        let open = self.0.lock().expect("connections lock");
+        open.values().filter(|(w, _)| who.is_none_or(|who| w == who)).map(|(_, o)| o.clone()).collect()
+    }
+}
+
+impl Fanout for Open {
+    fn each(&self, f: &mut dyn FnMut(&Outbox)) {
+        for outbox in self.outboxes(None) {
+            f(&outbox);
+        }
+    }
+
+    fn of(&self, who: &Identity, f: &mut dyn FnMut(&Outbox)) {
+        for outbox in self.outboxes(Some(who)) {
+            f(&outbox);
+        }
+    }
+}
+
 pub struct Daemon<S> {
     pub router: Router<S>,
     pub state: Arc<S>,
-    /// Token → principal. The skeleton's stand-in for devices and guest invites.
-    pub tokens: HashMap<String, Principal>,
+    /// Token → identity. The stand-in for devices and guest credentials until sign-in arrives.
+    pub tokens: HashMap<String, Identity>,
     pub limits: Limits,
     /// The last connection id handed out; ids start at 1 and are never reused.
     last_connection: AtomicU32,
-    /// The open connections' outboxes, so an exiting daemon can close each with a reason.
-    open: Mutex<HashMap<ConnectionId, Outbox>>,
+    open: Arc<Open>,
 }
 
 impl<S> Daemon<S> {
-    pub fn new(router: Router<S>, state: Arc<S>, tokens: HashMap<String, Principal>, limits: Limits) -> Self {
-        Daemon { router, state, tokens, limits, last_connection: AtomicU32::new(0), open: Mutex::default() }
+    /// `open` is the same registry the state's fanout sends events through.
+    pub fn new(
+        router: Router<S>,
+        state: Arc<S>,
+        tokens: HashMap<String, Identity>,
+        limits: Limits,
+        open: Arc<Open>,
+    ) -> Self {
+        Daemon { router, state, tokens, limits, last_connection: AtomicU32::new(0), open }
     }
 
     /// Closes every connection after what is queued for it, with `code` and `reason`, and waits at most `wait` for
     /// them to end.
     pub async fn close_connections(&self, code: CloseCode, reason: &str, wait: Duration) {
-        let all: Vec<Outbox> = self.open.lock().expect("connections lock").values().cloned().collect();
-        for outbox in &all {
+        for outbox in self.open.outboxes(None) {
             outbox.finish(code, reason);
         }
         let deadline = tokio::time::Instant::now() + wait;
-        while !self.open.lock().expect("connections lock").is_empty() && tokio::time::Instant::now() < deadline {
+        while !self.open.is_empty() && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
@@ -76,7 +122,7 @@ impl<S> Daemon<S> {
     }
 }
 
-pub async fn serve<S: Resolve + Connections + Send + Sync + 'static>(listener: TcpListener, daemon: Arc<Daemon<S>>) {
+pub async fn serve<S: Lookup + Connections + 'static>(listener: TcpListener, daemon: Arc<Daemon<S>>) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
@@ -97,10 +143,10 @@ fn frame(msg: &ServerMessage) -> Message {
 }
 
 fn error(id: Option<u32>, code: ErrorCode, message: impl Into<String>) -> ServerMessage {
-    ServerMessage::Error { id, error: WireError { code, message: message.into() } }
+    ServerMessage::Error { id, error: WireError::new(code, message) }
 }
 
-async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
+async fn connection<S: Lookup + Connections + 'static>(
     stream: TcpStream,
     daemon: &Daemon<S>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -111,24 +157,27 @@ async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
     let ws = tokio_tungstenite::accept_async_with_config(stream, Some(config)).await?;
     let (mut tx, mut rx) = ws.split();
 
-    // The hello. Anything else first, a bad token or another protocol version: one error, then close.
+    // The hello. Anything else first, an unknown credential or another protocol version: one error, then close.
+    // `unauthenticated` means only that the credential named no one, so a client forgets it on that answer alone.
     let first = match tokio::time::timeout(HELLO_DEADLINE, rx.next()).await {
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<ClientMessage>(text.as_str()).ok(),
         _ => None,
     };
-    let who = match first {
+    let (who, grant) = match first {
         Some(ClientMessage::Hello { token, protocol }) if protocol == PROTOCOL_VERSION => {
-            match daemon.tokens.get(&token) {
-                Some(who) => who.clone(),
+            // The grant is asked for before the open map is touched (the lock order).
+            let found = daemon.tokens.get(&token).and_then(|who| Some((who.clone(), daemon.state.grant(who)?)));
+            match found {
+                Some(found) => found,
                 None => {
-                    tx.send(frame(&error(None, ErrorCode::Unauthenticated, "unknown token"))).await?;
+                    tx.send(frame(&error(None, ErrorCode::Unauthenticated, "unknown credential"))).await?;
                     return Ok(tx.close().await?);
                 }
             }
         }
         Some(ClientMessage::Hello { protocol, .. }) => {
             let msg = format!("protocol {protocol}, this daemon speaks {PROTOCOL_VERSION}");
-            tx.send(frame(&error(None, ErrorCode::Unauthenticated, msg))).await?;
+            tx.send(frame(&error(None, ErrorCode::ProtocolMismatch, msg))).await?;
             return Ok(tx.close().await?);
         }
         _ => {
@@ -143,14 +192,20 @@ async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
 
     // From here on every frame goes through the outbox and its one writer.
     let outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
-    daemon.open.lock().expect("connections lock").insert(id, outbox.clone());
     let caller = Caller::new(who.clone(), id, outbox.clone());
     let writer = tokio::spawn({
         let outbox = outbox.clone();
         async move { outbox.drain(tx).await }
     });
-    let welcome = ServerMessage::Welcome { protocol: PROTOCOL_VERSION, principal: who.kind(), connection: id.0 };
+    let welcome = ServerMessage::Welcome {
+        protocol: PROTOCOL_VERSION,
+        principal: principal_kind(&who, &grant),
+        connection: id.0,
+    };
     let _ = outbox.send_text(&welcome);
+    // Events reach this connection only from here on: registered before the welcome was queued, an event from
+    // another connection's write could go out ahead of it.
+    daemon.open.insert(id, who.clone(), outbox.clone());
 
     loop {
         let msg = tokio::select! {
@@ -206,7 +261,7 @@ async fn connection<S: Resolve + Connections + Send + Sync + 'static>(
         }
     });
     let (ended, _) = tokio::join!(writer, linger);
-    daemon.open.lock().expect("connections lock").remove(&id);
+    daemon.open.remove(id);
     match ended {
         Ok(ended) => eprintln!("connection {} ended: {ended:?}", id.0),
         Err(e) => eprintln!("connection {} writer failed: {e}", id.0),

@@ -83,7 +83,11 @@ fn start(dir: &Path) -> (Daemon, String) {
 async fn hello(addr: &str) -> Ws {
     let connect = tokio_tungstenite::connect_async(format!("ws://{addr}"));
     let (mut ws, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.expect("connects").unwrap();
-    ws.send(Message::text(json!({"type": "hello", "token": "owner", "protocol": 1}).to_string())).await.unwrap();
+    ws.send(Message::text(
+        json!({"type": "hello", "token": "owner", "protocol": agentloft_protocol::PROTOCOL_VERSION}).to_string(),
+    ))
+    .await
+    .unwrap();
     tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect("a welcome").unwrap().unwrap();
     ws
 }
@@ -142,7 +146,8 @@ async fn open_detached(ws: &mut Ws, dir: &Path, events: &mut Vec<(Value, Instant
         "trap '' HUP; exec </dev/null >/dev/null 2>&1; sleep 300 & echo $! > {0}; echo $$ >> {0}; wait",
         pidfile.display()
     );
-    let open = json!({"project": "p1", "argv": ["sh", "-c", script], "cols": 80, "rows": 24});
+    let open =
+        json!({"project": "p1", "launch": {"kind": "command", "argv": ["sh", "-c", script]}, "cols": 80, "rows": 24});
     let answer = request(ws, 1, "terminal.open", open, events).await;
     let terminal = answer["result"]["terminal"].as_u64().expect("opened");
     let attach = json!({"terminal": terminal, "cols": 80, "rows": 24});
@@ -215,7 +220,7 @@ async fn closing_a_program_that_exits_on_hangup_takes_no_grace_period() {
     let (_daemon, addr) = start(&dir.0);
     let mut ws = hello(&addr).await;
     let mut events = Vec::new();
-    let open = json!({"project": "p1", "argv": ["cat"], "cols": 80, "rows": 24});
+    let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24});
     let terminal =
         request(&mut ws, 1, "terminal.open", open, &mut events).await["result"]["terminal"].as_u64().unwrap();
     request(&mut ws, 2, "terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24}), &mut events).await;
