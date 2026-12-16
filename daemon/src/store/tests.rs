@@ -22,6 +22,19 @@ fn two_daemons_on_one_folder_are_locked() {
     Store::open(dir.path()).expect("the lock goes with the store");
 }
 
+/// A lock released while `open` waits (as when a forked child execs and drops its copy) is taken, not refused.
+#[test]
+fn a_lock_released_within_the_wait_is_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Store::open(dir.path()).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(LOCK_WAIT / 5);
+        drop(first);
+    });
+    Store::open(dir.path()).expect("taken once released");
+    release.join().unwrap();
+}
+
 #[test]
 fn the_store_files_are_private() {
     let dir = tempfile::tempdir().unwrap();

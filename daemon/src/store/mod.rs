@@ -123,11 +123,16 @@ impl Store {
 
     /// Runs `f` in one transaction and commits it. An error from `f` or from the commit rolls everything back.
     pub fn write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>) -> Result<T, StoreError> {
+        self.transact(|tx| f(tx).map_err(StoreError::from))
+    }
+
+    /// [`Store::write`] with the caller's error type, for a transaction that can also fail for its own reasons.
+    pub fn transact<T, E: From<StoreError>>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T, E>) -> Result<T, E> {
         self.accesses.fetch_add(1, Ordering::SeqCst);
         let mut conn = self.conn.lock().expect("store lock");
-        let tx = conn.transaction()?;
+        let tx = conn.transaction().map_err(|e| E::from(e.into()))?;
         let value = f(&tx)?;
-        tx.commit()?;
+        tx.commit().map_err(|e| E::from(e.into()))?;
         Ok(value)
     }
 
@@ -147,9 +152,8 @@ impl Store {
     /// test injects to prove a failed commit changes nothing.
     #[cfg(test)]
     pub(crate) fn fail_commits(&self, fail: bool) {
-        let mut conn = self.conn.lock().expect("store lock");
-        let hook = fail.then_some(|| true);
-        conn.commit_hook(hook).expect("a commit hook");
+        let conn = self.conn.lock().expect("store lock");
+        conn.commit_hook(fail.then_some(|| true));
     }
 }
 
@@ -167,8 +171,14 @@ fn configure(conn: &Connection, file: bool) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Takes the data folder's lock, or answers `Locked` at once if another process (or another `Store` in this one)
-/// holds it. The lock goes with the returned file.
+/// How long `open` waits for the folder lock before answering `Locked`, and how often it tries. A process forked
+/// by this one (a terminal's child, before its exec closes the descriptor) briefly shares the lock, so a store opened
+/// right after another was dropped may find it still held for a moment.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Takes the data folder's lock, or answers `Locked` if another process (or another `Store` in this one) still
+/// holds it after [`LOCK_WAIT`]. The lock goes with the returned file.
 fn lock_folder(dir: &Path) -> Result<File, StoreError> {
     let path = dir.join(LOCK_FILE);
     let file = OpenOptions::new()
@@ -179,16 +189,21 @@ fn lock_folder(dir: &Path) -> Result<File, StoreError> {
         .mode(0o600)
         .open(&path)
         .map_err(|e| io_error("cannot open", &path, e))?;
-    // SAFETY: flock on a file descriptor this function owns; it reads no memory.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        // SAFETY: flock on a file descriptor this function owns; it reads no memory.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(file);
+        }
         let e = std::io::Error::last_os_error();
-        return Err(if e.kind() == std::io::ErrorKind::WouldBlock {
-            StoreError::Locked
-        } else {
-            io_error("cannot lock", &path, e)
-        });
+        if e.kind() != std::io::ErrorKind::WouldBlock {
+            return Err(io_error("cannot lock", &path, e));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(StoreError::Locked);
+        }
+        std::thread::sleep(LOCK_RETRY);
     }
-    Ok(file)
 }
 
 #[cfg(test)]
