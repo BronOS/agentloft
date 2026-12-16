@@ -117,6 +117,9 @@ pub struct State {
     dormant: DormantMap,
     /// One "Run again" at a time, so two never start two processes for one tab.
     restarting: Mutex<()>,
+    /// Runs started while the daemon began to exit, so never registered: killed at once, and waited for by
+    /// `close_all` as the registered ones are.
+    stragglers: Mutex<Vec<Arc<Live>>>,
 }
 
 /// A connection's attach tokens and snapshot build slot.
@@ -202,6 +205,7 @@ impl State {
             connections: Mutex::default(),
             dormant: DormantMap::default(),
             restarting: Mutex::default(),
+            stragglers: Mutex::default(),
         }
     }
 
@@ -341,6 +345,7 @@ impl State {
                 drop(terminals);
                 live.close();
                 self.agent_tokens.forget(live.id);
+                self.stragglers.lock().expect("stragglers lock").push(live);
                 return Err(SHUTTING_DOWN.into());
             }
             terminals.insert(live.id, live.clone());
@@ -475,6 +480,19 @@ impl State {
             async move { live.finish_close(&terminals, deadline).await }
         });
         futures_util::future::join_all(waits).await;
+        // What started while the flag flipped: not in the list above, killed by `register`, waited for here (and
+        // again for any that came while waiting).
+        loop {
+            let late = std::mem::take(&mut *self.stragglers.lock().expect("stragglers lock"));
+            if late.is_empty() {
+                break;
+            }
+            let waits = late.into_iter().map(|live| async move {
+                let mut exit = live.terminal.on_exit();
+                let _ = tokio::time::timeout_at(deadline, exit.wait_for(Option::is_some)).await;
+            });
+            futures_util::future::join_all(waits).await;
+        }
     }
 }
 
@@ -691,5 +709,22 @@ mod tests {
         assert_eq!(shell(&s, &p1()), Err(SHUTTING_DOWN.into()));
         assert_eq!(log.spawns().len(), 1, "nothing started after the close");
         assert!(s.terminals.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn close_all_waits_for_a_run_that_started_as_the_flag_flipped() {
+        use crate::terminal::fake::FAKE_HANGUP_GRACE;
+        let f = fake(&["p1"], FakeScript { ignore_hangup: true, ..FakeScript::default() });
+        // Started before the flag flipped, registered after it: an open racing the shutdown.
+        let shell = (&Launch::Shell, PathBuf::from("/"), ((80, 24), Colours::default()));
+        let live = f.state.spawn(TerminalId(7), &p1(), shell.0, shell.1, shell.2, 1).unwrap();
+        let started = tokio::time::Instant::now();
+        f.state.shutting_down.store(true, Ordering::SeqCst);
+        assert_eq!(f.state.register(live.clone()), Err(SHUTTING_DOWN.into()));
+        assert!(f.state.terminal(TerminalId(7)).is_none(), "never registered");
+        assert!(live.terminal.on_exit().borrow().is_none(), "still dying: it ignores the hangup");
+        f.state.close_all(Duration::from_secs(10)).await;
+        assert!(live.terminal.on_exit().borrow().is_some(), "close_all waited for its kill");
+        assert!(started.elapsed() >= FAKE_HANGUP_GRACE);
     }
 }

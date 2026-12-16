@@ -45,7 +45,7 @@ pub struct FakeScript {
 }
 
 /// How long a program that ignores the hangup lives on after it, before the kill ends it.
-pub const FAKE_HANGUP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+pub const FAKE_HANGUP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What every fake program of a backend saw.
 #[derive(Debug, Default)]
