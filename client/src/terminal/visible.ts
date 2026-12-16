@@ -40,6 +40,11 @@ export class VisibleTerminal {
     return this.#stream
   }
 
+  /** The terminal on screen: what keys go to, even while its attach waits out a switch. */
+  get target(): Target | null {
+    return this.#target
+  }
+
   setClient(client: LiveClient | null): void {
     if (client === this.#client) return
     // The old connection's attachments ended with it: nothing to detach.
