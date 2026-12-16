@@ -515,7 +515,7 @@ impl State {
     /// `terminal.close`: claims the tab (from then on no run of it registers, so a Run again or a restore that is
     /// starting one ends it instead), commits its removal, then closes its run (see [`close_tab`]) or drops a tab with
     /// no process.
-    pub fn close(&self, id: TerminalId) -> Result<(), String> {
+    pub fn close(&self, id: TerminalId) -> Result<(), crate::router::HandlerError> {
         let (run, dormant) = {
             let terminals = self.terminals.lock().expect("terminals lock");
             let run = terminals.get(&id).cloned();
@@ -535,7 +535,11 @@ impl State {
         };
         if let Err(e) = committed {
             self.ended.lock().expect("ended lock").tabs.remove(&id);
-            return Err(format!("{e:?}"));
+            // The store's own words, as every other failed write answers them.
+            return Err(match e {
+                crate::ports::DomainError::NotFound => CLOSED.into(),
+                e => e.into(),
+            });
         }
         match run {
             Some(run) => {

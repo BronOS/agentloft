@@ -1191,6 +1191,7 @@ mod tests {
         d.store().fail_commits(true);
         let e = c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap_err();
         assert_eq!(e.code, ErrorCode::Failed, "the person sees the error: {}", e.message);
+        assert!(!e.message.starts_with("Store("), "the store's words, not a debug print: {}", e.message);
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert_eq!((f.log.kills(), f.state.live_status().status(id)), (0, (1, TabState::Running)), "still running");
         assert!(f.state.terminal(id).is_some_and(|l| !l.is_closing()));
