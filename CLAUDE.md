@@ -14,7 +14,7 @@ the v1 findings), and every Step 3 screen follows it.
 ## Layout
 
 - `protocol/`: the Rust protocol types, the one source of truth (ADR 0007). A method is a `Method` impl plus a line in
-  `registry!` (`protocol/src/methods.rs`).
+  `registry!` (`protocol/src/methods/mod.rs`).
 - `daemon/`: the daemon. `access.rs` is the one grant rule, `router.rs` the one enforcement point, `server.rs` the
   WebSocket listener (skeleton: loopback only, tokens from `--principals`).
 - `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts` (npm until the pnpm workspace arrives with the
