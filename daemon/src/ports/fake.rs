@@ -29,20 +29,33 @@ fn name_ok(name: &str) -> Result<String, DomainError> {
     Ok(name.to_string())
 }
 
+/// The id of the menu entry that starts the login shell; `newTabDefault` may always name it.
+pub const SHELL: &str = "shell";
+/// The terminal font sizes accepted, in CSS pixels.
+const TERM_SIZES: std::ops::RangeInclusive<u16> = 8..=32;
+/// A menu entry's label and id lengths, in characters.
+const MAX_LABEL: usize = 60;
+const MAX_ENTRY_ID: usize = 64;
+/// `last_seen` is written at most this often.
+const LAST_SEEN_EVERY_MS: i64 = 60_000;
+
+/// A new install's settings, as the store has them.
 pub fn default_settings() -> Settings {
+    let entry =
+        |id: &str, label: &str, launch| MenuEntry { id: id.into(), label: label.into(), launch, scope: MenuScope::All };
+    let command = |p: &str| Launch::Command { argv: vec![p.into()] };
     Settings {
         theme: Theme::Hearth,
         scheme: agentloft_protocol::Scheme::System,
-        term_font: "monospace".into(),
+        term_font: "SF Mono".into(),
         term_size: 13,
-        cursor_blink: true,
-        new_tab_menu: vec![MenuEntry {
-            id: "shell".into(),
-            label: "Shell".into(),
-            launch: Launch::Shell,
-            scope: MenuScope::All,
-        }],
-        new_tab_default: "shell".into(),
+        cursor_blink: false,
+        new_tab_menu: vec![
+            entry(SHELL, "Shell", Launch::Shell),
+            entry("claude", "claude", command("claude")),
+            entry("codex", "codex", command("codex")),
+        ],
+        new_tab_default: SHELL.into(),
         switch_to_opened: true,
     }
 }
@@ -494,6 +507,7 @@ impl Projects for MemModel {
 
 impl SettingsStore for MemModel {
     fn set(&self, change: SettingChange) -> Result<Settings, DomainError> {
+        let invalid = |why: String| Err(DomainError::Invalid(why));
         let _emit = self.emitting();
         let settings = {
             let mut m = self.write();
@@ -502,37 +516,48 @@ impl SettingsStore for MemModel {
                 SettingChange::Theme(v) => s.theme = v,
                 SettingChange::Scheme(v) => s.scheme = v,
                 SettingChange::TermFont(v) => s.term_font = name_ok(&v)?,
-                SettingChange::TermSize(v) if (8..=40).contains(&v) => s.term_size = v,
-                SettingChange::TermSize(_) => return Err(DomainError::Invalid("termSize is 8 to 40".into())),
+                SettingChange::TermSize(v) if TERM_SIZES.contains(&v) => s.term_size = v,
+                SettingChange::TermSize(_) => {
+                    return invalid(format!("termSize is {} to {}", TERM_SIZES.start(), TERM_SIZES.end()));
+                }
                 SettingChange::CursorBlink(v) => s.cursor_blink = v,
                 SettingChange::NewTabMenu(entries) => {
                     let mut ids = BTreeSet::new();
                     for e in &entries {
-                        name_ok(&e.label)?;
+                        let label = e.label.trim().chars().count();
+                        if label == 0 || label > MAX_LABEL {
+                            return invalid(format!("a menu label is 1 to {MAX_LABEL} characters"));
+                        }
+                        let id = e.id.chars().count();
+                        if id == 0 || id > MAX_ENTRY_ID {
+                            return invalid(format!("a menu entry's id is 1 to {MAX_ENTRY_ID} characters"));
+                        }
                         if !ids.insert(e.id.clone()) {
-                            return Err(DomainError::Invalid(format!("two menu entries are {}", e.id)));
+                            return invalid(format!("two menu entries are {}", e.id));
+                        }
+                        if matches!(&e.launch, Launch::Command { argv } if argv.first().is_none_or(|p| p.is_empty())) {
+                            return invalid(format!("the entry {} needs a program", e.label));
                         }
                         if let MenuScope::Project(p) = &e.scope
                             && m.project(p).is_none()
                         {
-                            return Err(DomainError::NotFound);
-                        }
-                        if matches!(&e.launch, Launch::Command { argv } if argv.first().is_none_or(|p| p.is_empty())) {
-                            return Err(DomainError::Invalid("a command needs a program".into()));
+                            return invalid(format!("the entry {} names a project that does not exist", e.label));
                         }
                     }
-                    if !ids.contains(&s.new_tab_default) {
-                        return Err(DomainError::Invalid("the default entry must stay in the menu".into()));
-                    }
-                    s.new_tab_menu = entries;
+                    s.new_tab_menu =
+                        entries.into_iter().map(|e| MenuEntry { label: e.label.trim().to_string(), ..e }).collect();
                 }
                 SettingChange::NewTabDefault(id) => {
-                    if !s.new_tab_menu.iter().any(|e| e.id == id) {
-                        return Err(DomainError::NotFound);
+                    if id != SHELL && !s.new_tab_menu.iter().any(|e| e.id == id) {
+                        return invalid(format!("no menu entry {id}"));
                     }
                     s.new_tab_default = id;
                 }
                 SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
+            }
+            // The default names the shell or an entry in the menu; if its entry went, the shell.
+            if s.new_tab_default != SHELL && !s.new_tab_menu.iter().any(|e| e.id == s.new_tab_default) {
+                s.new_tab_default = SHELL.into();
             }
             m.settings = Some(s.clone());
             s
@@ -632,8 +657,8 @@ impl AccessStore for MemModel {
                     vec![Identity::Guest { id: id.clone() }]
                 }
                 Ending::Device(id) => {
-                    let d = m.devices.get(id).ok_or(DomainError::NotFound)?;
-                    if d.trusted {
+                    m.devices.get(id).ok_or(DomainError::NotFound)?;
+                    if id == &DeviceId::local() {
                         return Err(DomainError::Invalid("this Mac cannot be removed".into()));
                     }
                     vec![Identity::Owner { device: id.clone() }]
@@ -681,8 +706,18 @@ impl AccessStore for MemModel {
         let _emit = self.emitting();
         let flipped = {
             let mut m = self.write();
+            // Only devices and guests have a presence; anyone else, or an unknown record, is ignored.
+            let known = match who {
+                Identity::Owner { device } => m.devices.contains_key(device),
+                Identity::Guest { id } => m.guests.contains_key(id),
+                Identity::LocalShell | Identity::Agent { .. } => false,
+            };
+            if !known {
+                return;
+            }
             if let Identity::Owner { device } = who
                 && let Some(d) = m.devices.get_mut(device)
+                && d.last_seen.is_none_or(|t| now.0 - t.0 >= LAST_SEEN_EVERY_MS)
             {
                 d.last_seen = Some(now);
             }
@@ -764,7 +799,7 @@ impl Clock for FixedClock {
 }
 
 /// The behaviour every model must have. `$make` is an expression that builds a fresh model of a type implementing
-/// [`Model`], [`Records`], [`Projects`] and [`AccessStore`] and with a `wire(fanout, live)` like
+/// [`Model`], [`Records`], [`Projects`], [`SettingsStore`] and [`AccessStore`] and with a `wire(fanout, live)` like
 /// [`MemModel::wire`], with nothing in it but the `local` device; it may be evaluated several times. Expands to a test module named `$name`.
 #[macro_export]
 macro_rules! contract {
@@ -779,7 +814,8 @@ macro_rules! contract {
             use $crate::access::{Grant, Identity, Resolved, Scope};
             use $crate::ports::fake::RecordingFanout;
             use $crate::ports::{
-                AccessStore, Ending, Launch, LiveStatus, Model, NewInvite, Projects, Records, Redeem, TabState, Time,
+                AccessStore, DomainError, Ending, Launch, LiveStatus, Model, NewInvite, Projects, Records, Redeem,
+                SettingsStore, TabState, Time,
             };
 
             struct Running;
@@ -944,7 +980,11 @@ macro_rules! contract {
                     .await
                     .expect("writes and syncs finish within 10 s")
                     .unwrap();
-                let events = events();
+                let events: Vec<(u32, ProjectId)> = events()
+                    .into_iter()
+                    .filter(|(_, topic, _)| topic == "project.changed")
+                    .map(|(seq, _, data)| (seq, ProjectId(data["id"].as_str().unwrap().to_string())))
+                    .collect();
                 for s in snapshots {
                     let names: BTreeSet<_> = s.projects.iter().map(|p| p.id.clone()).collect();
                     for (seq, id) in &events {
@@ -956,14 +996,138 @@ macro_rules! contract {
                     }
                 }
             }
+
+            fn settings_of(m: &impl Model) -> agentloft_protocol::Settings {
+                m.snapshot(&Running, &mut || 0).settings.expect("the owner's snapshot has settings")
+            }
+
+            fn entry(id: &str, launch: Launch) -> agentloft_protocol::MenuEntry {
+                agentloft_protocol::MenuEntry {
+                    id: id.into(),
+                    label: id.into(),
+                    launch,
+                    scope: agentloft_protocol::MenuScope::All,
+                }
+            }
+
+            #[test]
+            fn a_new_install_has_the_default_settings() {
+                let s = settings_of(&$make);
+                assert_eq!((s.term_font.as_str(), s.term_size, s.cursor_blink), ("SF Mono", 13, false));
+                let ids: Vec<_> = s.new_tab_menu.iter().map(|e| e.id.as_str()).collect();
+                assert_eq!(ids, ["shell", "claude", "codex"]);
+                assert_eq!(s.new_tab_default, "shell");
+                assert!(s.switch_to_opened);
+            }
+
+            #[test]
+            fn the_terminal_font_size_is_8_to_32() {
+                use agentloft_protocol::SettingChange::TermSize;
+                let m = $make;
+                for ok in [8, 32] {
+                    assert_eq!(m.set(TermSize(ok)).unwrap().term_size, ok);
+                }
+                for bad in [7, 33] {
+                    assert!(matches!(m.set(TermSize(bad)), Err(DomainError::Invalid(_))), "{bad}");
+                }
+            }
+
+            #[test]
+            fn a_menu_without_the_default_s_entry_falls_back_to_the_shell() {
+                use agentloft_protocol::SettingChange::{NewTabDefault, NewTabMenu};
+                let m = $make;
+                assert_eq!(m.set(NewTabDefault("claude".into())).unwrap().new_tab_default, "claude");
+                let menu =
+                    vec![entry("shell", Launch::Shell), entry("codex", Launch::Command { argv: vec!["codex".into()] })];
+                let s = m.set(NewTabMenu(menu)).expect("dropping the default's entry is accepted");
+                assert_eq!(s.new_tab_default, "shell");
+            }
+
+            #[test]
+            fn the_shell_is_always_a_valid_default() {
+                use agentloft_protocol::SettingChange::{NewTabDefault, NewTabMenu};
+                let m = $make;
+                let menu = vec![entry("claude", Launch::Command { argv: vec!["claude".into()] })];
+                assert_eq!(m.set(NewTabMenu(menu)).unwrap().new_tab_default, "shell");
+                assert_eq!(
+                    m.set(NewTabDefault("shell".into())).unwrap().new_tab_default,
+                    "shell",
+                    "no shell entry needed"
+                );
+                assert!(matches!(m.set(NewTabDefault("nope".into())), Err(DomainError::Invalid(_))));
+                assert!(m.set(NewTabDefault("claude".into())).is_ok());
+            }
+
+            #[test]
+            fn only_the_local_device_cannot_be_removed() {
+                let m = $make;
+                let d = m.add_device("Laptop", [9; 32], true).unwrap();
+                let laptop = Identity::Owner { device: d.id.clone() };
+                assert_eq!(m.grant(&laptop), Some(Grant::Owner { trusted: true }));
+                assert_eq!(m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap(), vec![laptop.clone()]);
+                assert_eq!(m.grant(&laptop), None, "a trusted device other than this Mac is removed");
+                assert!(matches!(m.end(&Ending::Device(DeviceId::local()), &mut |_| {}), Err(DomainError::Invalid(_))));
+            }
+
+            #[test]
+            fn presence_is_kept_for_devices_and_guests_only() {
+                let m = Arc::new($make);
+                let fanout = Arc::new(RecordingFanout::default());
+                let (outbox, events) = $crate::ports::fake::recording_outbox(m.clone());
+                fanout.add(Identity::LocalShell, outbox);
+                m.wire(fanout, Arc::new(Running));
+                let access_events = || events().into_iter().filter(|(_, t, _)| t == "access.changed").count();
+                for who in [
+                    Identity::LocalShell,
+                    Identity::Agent { terminal: TerminalId(1) },
+                    Identity::Guest { id: agentloft_protocol::GuestId("g-unknown".into()) },
+                    Identity::Owner { device: DeviceId("d-unknown".into()) },
+                ] {
+                    m.presence(&who, true, Time(1_000));
+                }
+                assert_eq!(access_events(), 0, "no presence for anyone without a device or guest record");
+                let local = Identity::Owner { device: DeviceId::local() };
+                m.presence(&local, true, Time(1_000));
+                m.presence(&local, true, Time(2_000));
+                assert_eq!(access_events(), 1, "one flip, one event");
+                let access = m.snapshot(&Running, &mut || 0).access.unwrap();
+                let this_mac = access.devices.iter().find(|d| d.id == DeviceId::local()).unwrap();
+                assert!(this_mac.online);
+                assert_eq!(
+                    this_mac.last_seen.as_deref(),
+                    Some(Time(1_000).rfc3339().as_str()),
+                    "written at most once a minute"
+                );
+            }
+
+            #[test]
+            fn a_revoked_invite_is_gone_and_cannot_be_redeemed() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let invite = NewInvite {
+                    project: p.id.clone(),
+                    name: "Ann".into(),
+                    scope: Scope::All,
+                    hash: [1; 32],
+                    expires: Time(10_000),
+                };
+                let i = m.create_invite(invite).unwrap();
+                assert_eq!(m.snapshot(&Running, &mut || 0).access.unwrap().invites.len(), 1);
+                assert_eq!(m.end(&Ending::Invite(i.id.clone()), &mut |_| {}).unwrap(), vec![]);
+                assert!(m.snapshot(&Running, &mut || 0).access.unwrap().invites.is_empty());
+                assert_eq!(m.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap_err(), Redeem::Unknown);
+                assert!(m.end(&Ending::Invite(i.id), &mut |_| {}).is_err(), "revoking twice: not found");
+            }
         }
     };
 }
 
 #[cfg(test)]
-/// An outbox for `lookup` as the local shell, and a reader of the `project.changed` events it queued, as
-/// `(seq, project)`.
-pub fn recording_outbox(lookup: Arc<impl Model + 'static>) -> (Outbox, impl Fn() -> Vec<(u32, ProjectId)>) {
+/// An outbox for `lookup` as the local shell, and a reader of the events it queued, as `(seq, topic, data)`.
+pub fn recording_outbox(
+    lookup: Arc<impl Model + 'static>,
+) -> (Outbox, impl Fn() -> Vec<(u32, String, serde_json::Value)>) {
     struct AsLookup<M>(Arc<M>);
     impl<M: Model> crate::access::Resolve for AsLookup<M> {
         fn resolve(&self, target: &Target) -> Option<Resolved> {
@@ -984,10 +1148,7 @@ pub fn recording_outbox(lookup: Arc<impl Model + 'static>) -> (Outbox, impl Fn()
             .into_iter()
             .filter_map(|t| {
                 let v: serde_json::Value = serde_json::from_str(&t).ok()?;
-                if v["topic"] != "project.changed" {
-                    return None;
-                }
-                Some((v["seq"].as_u64()? as u32, ProjectId(v["data"]["id"].as_str()?.to_string())))
+                Some((v["seq"].as_u64()? as u32, v["topic"].as_str()?.to_string(), v["data"].clone()))
             })
             .collect()
     };
