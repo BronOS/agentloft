@@ -214,3 +214,11 @@ body { margin: 0; overflow: hidden; }
   .nt-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
   .nt-row .grip, .nt-row .m, .nt-row .al-chip { display: none; }
 }
+
+/* A tab's menu opened by a right click sits at the pointer, placed by script. */
+.al-menu.al-context[popover] { position-area: none; }
+/* A tab's title being renamed in place: the input takes the label's room. */
+.title-edit { flex: 1; min-width: 0; height: 24px; padding: 0 6px; font: inherit; color: var(--al-fg); }
+.vt.editing { padding-right: 8px; }
+.vt.editing:hover { background: none; }
+.ch .title-edit { flex: 0 1 280px; font-weight: 650; }

@@ -8,9 +8,10 @@ import { navigate } from '../router.ts'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal, openedHere, TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark, Notice, Status } from '../ui/kit.tsx'
-import { Menu, MenuItem } from '../ui/menu.tsx'
+import { ContextMenu, Menu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
 import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
+import { TitleEditor } from './rename.tsx'
 import { PlusMenu, ProjectButton, projectColour, Rail, TabList } from './Side.tsx'
 import { guestSelection, selection, tabStatus } from './tabs.ts'
 
@@ -29,6 +30,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   const [opening, setOpening] = useState(false)
   const [command, setCommand] = useState(false)
   const [renaming, setRenaming] = useState<TabInfo | null>(null)
+  /** A title being renamed in place: in the tab list or in the terminal's header. */
+  const [editing, setEditing] = useState<{ terminal: number; in: 'list' | 'head' } | null>(null)
+  /** A tab's menu opened by a right click on its row. */
+  const [menuFor, setMenuFor] = useState<{ tab: TabInfo; at: MenuAt } | null>(null)
   const [sharing, setSharing] = useState(false)
   const [fresh, setFresh] = useState<number | null>(null)
   const [justOpened, setJustOpened] = useState<string[]>([])
@@ -77,6 +82,11 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       .catch((e: unknown) => toast(`The tab did not close: ${why(e)}`, { error: true }))
   }
   /** A command still running asks first; a shell, or a program that has ended, closes at once. */
+  /** A rename in place ended: the keys go back to the terminal on screen. */
+  const renamed = (t: TabInfo) => {
+    setEditing(null)
+    if (t.terminal === tab?.terminal) focusTerminal(t.terminal)
+  }
   const closeTab = (t: TabInfo) => (t.kind === 'command' && t.state.kind === 'running' ? setConfirming(t) : closeNow(t))
 
   // The tab on screen went away without a close from here (its program exited and the tab closes then, or another
@@ -151,7 +161,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               <span className="n">{tabs.length}</span>
             </div>
             <TabList tabs={tabs} current={tab} fresh={fresh} onSelect={(t) => pick(project.id, t.terminal)}
-              {...(guest ? {} : { onClose: closeTab })}
+              {...(guest
+                ? {}
+                : {
+                    onClose: closeTab,
+                    editing: editing?.in === 'list' ? editing.terminal : null,
+                    onRename: (t: TabInfo) => setEditing({ terminal: t.terminal, in: 'list' }),
+                    onRenamed: renamed,
+                    onMenu: (t: TabInfo, at: MenuAt) => setMenuFor({ tab: t, at }),
+                  })}
             />
           </>
         ) : null}
@@ -255,7 +273,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
             <div className="ch">
               {st ? <Status st={st.st} label={st.label} /> : null}
               <KindMark kind={tab.kind} />
-              <span className="title">{tab.title}</span>
+              {editing?.in === 'head' && editing.terminal === tab.terminal ? (
+                <TitleEditor tab={tab} onDone={() => renamed(tab)} />
+              ) : (
+                <span className="title" onDoubleClick={guest ? undefined : () => setEditing({ terminal: tab.terminal, in: 'head' })}>
+                  {tab.title}
+                </span>
+              )}
               <span className="meta">{tab.argv ? tab.argv.join(' ') : 'shell'}</span>
               <span className="sp" />
               {guest ? null : <TabActions tab={tab} onRename={() => setRenaming(tab)} onClose={() => closeTab(tab)} />}
@@ -292,6 +316,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
           />
           <CommandDialog open={command} onClose={() => setCommand(false)} onRun={(argv) => openTab({ kind: 'command', argv }, argv.join(' '))} />
           <RenameDialog tab={renaming} onClose={() => setRenaming(null)} />
+          <ContextMenu at={menuFor?.at ?? null} label={menuFor ? `${menuFor.tab.title} actions` : 'Tab actions'} onClose={() => setMenuFor(null)}>
+            {menuFor ? <TabMenuItems tab={menuFor.tab} onRename={() => setRenaming(menuFor.tab)} onClose={() => closeTab(menuFor.tab)} /> : null}
+          </ContextMenu>
           <CloseRunning
             tab={confirming}
             onCancel={() => setConfirming(null)}
@@ -320,7 +347,6 @@ function TerminalViewSlot({ hidden, children }: { hidden: boolean; children: Rea
 const fail = (e: unknown) => toast(why(e), { error: true })
 
 function TabActions({ tab, onRename, onClose }: { tab: TabInfo; onRename: () => void; onClose: () => void }) {
-  const { session } = useApp()
   return (
     <Menu
       label="Tab actions"
@@ -331,6 +357,16 @@ function TabActions({ tab, onRename, onClose }: { tab: TabInfo; onRename: () => 
         </button>
       )}
     >
+      <TabMenuItems tab={tab} onRename={onRename} onClose={onClose} />
+    </Menu>
+  )
+}
+
+/** A tab's actions: in its … menu in the header, and in the menu a right click on its row opens. */
+function TabMenuItems({ tab, onRename, onClose }: { tab: TabInfo; onRename: () => void; onClose: () => void }) {
+  const { session } = useApp()
+  return (
+    <>
       <MenuItem onSelect={onRename}>
         <Icon name="pen" />
         <span className="al-lbl">Rename…</span>
@@ -344,6 +380,6 @@ function TabActions({ tab, onRename, onClose }: { tab: TabInfo; onRename: () => 
         <Icon name="close" />
         <span className="al-lbl">Close tab</span>
       </MenuItem>
-    </Menu>
+    </>
   )
 }
