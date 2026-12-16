@@ -50,6 +50,9 @@ impl Daemon {
             .args(["--exit-with-stdin", "--port", "0"])
             .env("AGENTLOFT_DATA_DIR", &data)
             .env("HOME", dir)
+            // Never the person's own shell (its rc files, its history written into `dir`): plain sh, as the e2e
+            // fixture does.
+            .env("SHELL", "/bin/sh")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -93,7 +96,10 @@ impl Daemon {
 }
 
 impl Drop for Daemon {
+    /// Stopped as a person stops it (it closes its terminals and waits for what they started), then killed if it is
+    /// still there: whatever its terminals ran is gone before a `Folder` dropped after it is removed.
     fn drop(&mut self) {
+        self.stop();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
