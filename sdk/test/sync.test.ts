@@ -69,7 +69,7 @@ async function serve(script: (id: number) => unknown[]): Promise<{ url: string; 
     )
     onText(socket, (msg) => {
       if (msg.type === 'hello') {
-        const welcome = { type: 'welcome', protocol: PROTOCOL_VERSION, principal: snapshot(0).me, connection: 1 }
+        const welcome = { type: 'welcome', protocol: PROTOCOL_VERSION, principal: snapshot(0).me, connection: 1, client: '' }
         socket.write(text(welcome))
       } else if (msg.type === 'request' && msg.method === 'state.sync') {
         for (const frame of script(msg.id!)) socket.write(text(frame))

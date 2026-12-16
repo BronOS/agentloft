@@ -58,6 +58,7 @@ describe('the client on a bad frame', { timeout: 10_000 }, () => {
             protocol: PROTOCOL_VERSION,
             principal: { kind: 'owner', device: 'local', trusted: true },
             connection: 7,
+            client: '',
           }
           socket.write(frame(1, new TextEncoder().encode(JSON.stringify(welcome))))
           socket.write(frame(2, new Uint8Array([0, 1, 2])))

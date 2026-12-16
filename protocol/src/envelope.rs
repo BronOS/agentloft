@@ -35,6 +35,9 @@ pub enum ServerMessage {
         principal: PrincipalKind,
         /// This connection's id, minted by the daemon, so a client can tell whether it owns a terminal's size.
         connection: u32,
+        /// The web client build this daemon serves (a digest of its files); empty when it serves none. A page whose
+        /// own build differs, on connect or reconnect, offers a reload: the daemon was updated under it.
+        client: String,
     },
     Response {
         id: u32,

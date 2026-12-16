@@ -42,6 +42,66 @@ const REDEEM_PER_SECOND: u32 = 1;
 #[allow_missing = true]
 struct Embedded;
 
+/// The embedded client build's id, sent in every `welcome`: a sha256, hex, over the embedded files' paths and their
+/// compile-time sha256, in path order; empty when no client is embedded. A page that sees it change on a later
+/// welcome knows the daemon was updated under it.
+pub fn client_build() -> &'static str {
+    static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUILD.get_or_init(|| {
+        let mut files: Vec<(String, [u8; 32])> = Embedded::iter()
+            .filter_map(|path| Some((path.to_string(), Embedded::get(&path)?.metadata.sha256_hash())))
+            .collect();
+        files.sort();
+        build_digest(&files)
+    })
+}
+
+/// The digest of a build's files, `(path, sha256 of the file)` in path order; empty for no files.
+fn build_digest(files: &[(String, [u8; 32])]) -> String {
+    use sha2::{Digest, Sha256};
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut h = Sha256::new();
+    for (path, hash) in files {
+        // The path's length first, so no two lists of paths run together into the same bytes.
+        h.update((path.len() as u64).to_be_bytes());
+        h.update(path.as_bytes());
+        h.update(hash);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    fn dist(files: &[(&str, &str)]) -> String {
+        use sha2::{Digest, Sha256};
+        let mut list: Vec<(String, [u8; 32])> =
+            files.iter().map(|(p, body)| (p.to_string(), Sha256::digest(body.as_bytes()).into())).collect();
+        list.sort();
+        build_digest(&list)
+    }
+
+    #[test]
+    fn two_builds_with_different_files_have_different_ids() {
+        let a = dist(&[("index.html", "<html>a"), ("assets/index-1.js", "one")]);
+        let b = dist(&[("index.html", "<html>a"), ("assets/index-2.js", "one")]);
+        let c = dist(&[("index.html", "<html>b"), ("assets/index-1.js", "one")]);
+        assert_eq!(a.len(), 64);
+        assert!(a != b && a != c && b != c, "a renamed file or a changed byte is another build");
+        assert_eq!(a, dist(&[("assets/index-1.js", "one"), ("index.html", "<html>a")]), "the same files: the same id");
+        assert_eq!(dist(&[]), "", "no client build: empty");
+    }
+
+    #[test]
+    fn the_embedded_build_has_an_id_exactly_when_files_are_embedded() {
+        assert_eq!(client_build().is_empty(), Embedded::iter().next().is_none());
+        assert_eq!(client_build(), client_build(), "computed once");
+    }
+}
+
 /// Where the client's files come from.
 #[derive(Debug, Clone)]
 pub enum Files {
