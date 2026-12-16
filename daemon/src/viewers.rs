@@ -265,6 +265,12 @@ impl Live {
                 started: false,
             };
             inner.viewers.insert(caller.connection, viewer);
+            // Checked after the insert, under the same lock: a revoke closes the outbox first and detaches after, so
+            // either the detach finds this viewer or this finds the outbox closed. Never a viewer left behind.
+            if caller.outbox.is_closed() {
+                inner.viewers.remove(&caller.connection);
+                return Err(HandlerError::failed("connection closed"));
+            }
             (pending, subscription, inner.resizes, inner.owner, generation)
         };
         let result = TerminalAttachResult {
@@ -1201,6 +1207,35 @@ mod tests {
         assert_eq!(json!(chunk), answer["chunk"], "the snapshot the answer named");
     }
 
+    /// A connection revoked while it attaches: whichever wins, no viewer is left behind for the closed connection.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_attach_racing_a_revoke_leaves_no_viewer() {
+        use crate::server::Connections;
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        let (state, r) = setup();
+        let r = Arc::new(r);
+        let live = state.terminal(TerminalId(1)).unwrap();
+        for round in 0..1000u32 {
+            let c = Arc::new(Conn::new(&state, owner(), 100 + round));
+            let attaching = tokio::spawn({
+                let (state, r, c) = (state.clone(), r.clone(), c.clone());
+                async move {
+                    let _ = c.call(&r, &state, "terminal.attach", json!({"terminal": 1, "cols": 80, "rows": 24}));
+                }
+            });
+            let revoking = tokio::spawn({
+                let (state, c) = (state.clone(), c.clone());
+                async move {
+                    c.caller.outbox.close(CloseCode::from(4403), "access removed");
+                    state.disconnected(c.id());
+                }
+            });
+            attaching.await.unwrap();
+            revoking.await.unwrap();
+            assert_eq!(live.resyncs(c.id()), None, "round {round}: a viewer was left for a closed connection");
+        }
+    }
+
     /// Re-attaching while output streams: after each answer, nothing of the earlier attachment arrives, and output
     /// after each snapshot continues from its chunk.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1220,9 +1255,10 @@ mod tests {
                 }
             }
         });
+        // As fast as the attach bucket lets one connection: answers past it are `limited` and change nothing.
         for _ in 0..200 {
-            attach(&viewer, &r, &state);
-            tokio::task::yield_now().await;
+            let _ = viewer.call(&r, &state, "terminal.attach", json!({"terminal": 1, "cols": 80, "rows": 24}));
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         flood.await.unwrap();

@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use agentloft_protocol::{
-    Empty, Launch, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult, TerminalId,
-    TerminalInput, TerminalOpen, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport,
+    Empty, ErrorCode, Launch, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult,
+    TerminalId, TerminalInput, TerminalOpen, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport,
+    WireError,
 };
 
 use crate::router::{HandlerError, Router};
@@ -27,6 +28,13 @@ fn size(cols: u16, rows: u16) -> Result<(u16, u16), HandlerError> {
     } else {
         Err(HandlerError::bad_params(format!("cols and rows are 1 to {MAX_SIDE}, not {cols}x{rows}")))
     }
+}
+
+/// An empty attach bucket: retry after `retry_ms`.
+fn limited(retry_ms: u32) -> HandlerError {
+    let mut e = WireError::new(ErrorCode::Limited, format!("too many attaches, retry in {retry_ms} ms"));
+    e.retry_ms = Some(retry_ms);
+    HandlerError::from(e)
 }
 
 /// The terminal the router resolved; gone only if it was removed in between.
@@ -62,7 +70,9 @@ pub fn register(r: &mut Router<State>) {
     r.add::<TerminalRename>(|_, _, _| Err(HandlerError::failed("not built yet")));
     r.add::<TerminalAttach>(|state: &State, caller, p| {
         let viewport = size(p.cols, p.rows)?;
-        live(state, p.terminal)?.attach(caller, viewport, state.snapshot_slot(caller.connection))
+        let live = live(state, p.terminal)?;
+        state.take_attach(caller.connection).map_err(limited)?;
+        live.attach(caller, viewport, state.snapshot_slot(caller.connection))
     });
     r.add::<TerminalDetach>(|state: &State, caller, p| {
         live(state, p.terminal)?.detach(caller.connection);
@@ -169,6 +179,40 @@ mod tests {
         assert!(c.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": fits})).is_ok());
         let empty = json!({"project": "p1", "launch": {"kind": "command", "argv": []}, "cols": 80, "rows": 24});
         assert_eq!(c.call(&r, &state, "terminal.open", empty).unwrap_err().code, ErrorCode::BadParams);
+    }
+
+    #[tokio::test]
+    async fn the_21st_attach_in_a_burst_is_limited() {
+        let (state, _, r) = setup(echo());
+        let c = Conn::new(&state, owner(), 1);
+        // A refused attach costs nothing: a bad size is answered before a token is taken.
+        for _ in 0..30 {
+            assert_eq!(c.call(&r, &state, "terminal.attach", attach(0, 24)).unwrap_err().code, ErrorCode::BadParams);
+        }
+        for i in 0..20 {
+            c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap_or_else(|e| panic!("attach {}: {e:?}", i + 1));
+        }
+        let err = c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Limited);
+        let retry = err.retry_ms.expect("a limited answer says when to retry");
+        assert!((1..=200).contains(&retry), "retry in {retry} ms");
+        let other = Conn::new(&state, owner(), 2);
+        assert!(other.call(&r, &state, "terminal.attach", attach(80, 24)).is_ok(), "each connection has its own");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn five_a_second_pass() {
+        let (state, _, r) = setup(echo());
+        let c = Conn::new(&state, owner(), 1);
+        for _ in 0..20 {
+            c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap();
+        }
+        for round in 0..25 {
+            tokio::time::advance(std::time::Duration::from_millis(200)).await;
+            assert!(c.call(&r, &state, "terminal.attach", attach(80, 24)).is_ok(), "round {round}: one every 200 ms");
+            let again = c.call(&r, &state, "terminal.attach", attach(80, 24)).unwrap_err();
+            assert_eq!((again.code, again.retry_ms), (ErrorCode::Limited, Some(200)), "round {round}");
+        }
     }
 
     #[tokio::test]

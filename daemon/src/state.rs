@@ -20,7 +20,7 @@ use crate::ports::{
 use crate::router::ConnectionId;
 use crate::server::Connections;
 use crate::terminal::{Grid, PtyBackend, SpawnSpec, Terminal};
-use crate::viewers::Live;
+use crate::viewers::{AttachBucket, Live};
 
 /// What `terminal.open` answers once the daemon has begun to exit.
 pub const SHUTTING_DOWN: &str = "the daemon is shutting down";
@@ -99,8 +99,20 @@ pub struct State {
     spawner: Spawner,
     /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running.
     shutting_down: AtomicBool,
-    /// Each connection's one snapshot build at a time (a 1-permit semaphore), dropped when it disconnects.
-    snapshot_slots: Mutex<HashMap<ConnectionId, Arc<Semaphore>>>,
+    /// What the terminal side keeps per connection, dropped when it disconnects.
+    connections: Mutex<HashMap<ConnectionId, PerConnection>>,
+}
+
+/// A connection's attach tokens and snapshot build slot.
+struct PerConnection {
+    slot: Arc<Semaphore>,
+    attaches: AttachBucket,
+}
+
+impl PerConnection {
+    fn new() -> PerConnection {
+        PerConnection { slot: Arc::new(Semaphore::new(1)), attaches: AttachBucket::new(tokio::time::Instant::now()) }
+    }
 }
 
 /// The running terminals' states, for the model's tabs.
@@ -144,14 +156,23 @@ impl State {
             terminals: Terminals::default(),
             spawner,
             shutting_down: AtomicBool::new(false),
-            snapshot_slots: Mutex::default(),
+            connections: Mutex::default(),
         }
+    }
+
+    fn per_connection<T>(&self, connection: ConnectionId, f: impl FnOnce(&mut PerConnection) -> T) -> T {
+        let mut all = self.connections.lock().expect("connections lock");
+        f(all.entry(connection).or_insert_with(PerConnection::new))
     }
 
     /// The connection's snapshot build slot: its snapshots are built one at a time, in order.
     pub fn snapshot_slot(&self, connection: ConnectionId) -> Arc<Semaphore> {
-        let mut slots = self.snapshot_slots.lock().expect("snapshot slots lock");
-        slots.entry(connection).or_insert_with(|| Arc::new(Semaphore::new(1))).clone()
+        self.per_connection(connection, |c| c.slot.clone())
+    }
+
+    /// Takes one of the connection's attach tokens, or answers the milliseconds until the next.
+    pub fn take_attach(&self, connection: ConnectionId) -> Result<(), u32> {
+        self.per_connection(connection, |c| c.attaches.take(tokio::time::Instant::now()))
     }
 
     /// What the running terminals are doing, for the model.
@@ -257,7 +278,7 @@ impl Connections for State {
         for live in self.all() {
             live.detach(connection);
         }
-        self.snapshot_slots.lock().expect("snapshot slots lock").remove(&connection);
+        self.connections.lock().expect("connections lock").remove(&connection);
     }
 }
 
