@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use super::{MintError, Secret};
+use crate::access::Identity;
 
 /// How long a pairing link works, in milliseconds.
 pub const LIFETIME_MS: i64 = 2 * 60 * 1000;
@@ -14,10 +15,11 @@ pub const LIFETIME_MS: i64 = 2 * 60 * 1000;
 /// device can mint, so this bounds memory rather than defending against a caller.
 pub const MAX_WAITING: usize = 16;
 
-/// The pairing secrets waiting to be redeemed: hash → expiry (wall time, ms since the epoch).
+/// The pairing secrets waiting to be redeemed: hash → expiry (wall time, ms since the epoch) and who minted it (for
+/// the access log).
 #[derive(Default)]
 pub struct Pairings {
-    waiting: Mutex<HashMap<[u8; 32], i64>>,
+    waiting: Mutex<HashMap<[u8; 32], (i64, Identity)>>,
 }
 
 impl Pairings {
@@ -27,24 +29,24 @@ impl Pairings {
 
     /// Mints a secret valid until `now + LIFETIME_MS`, and answers it with that expiry. The secret's text goes into
     /// the link and nowhere else.
-    pub fn mint(&self, now: i64) -> Result<(Secret, i64), MintError> {
+    pub fn mint(&self, now: i64, by: &Identity) -> Result<(Secret, i64), MintError> {
         let secret = Secret::mint()?;
         let expires = now.saturating_add(LIFETIME_MS);
         let mut waiting = self.waiting.lock().expect("pairings lock");
-        waiting.retain(|_, until| *until >= now);
+        waiting.retain(|_, (until, _)| *until >= now);
         while waiting.len() >= MAX_WAITING {
-            let oldest = *waiting.iter().min_by_key(|(_, until)| **until).map(|(h, _)| h).expect("not empty");
+            let oldest = *waiting.iter().min_by_key(|(_, (until, _))| *until).map(|(h, _)| h).expect("not empty");
             waiting.remove(&oldest);
         }
-        waiting.insert(secret.hash(), expires);
+        waiting.insert(secret.hash(), (expires, by.clone()));
         Ok((secret, expires))
     }
 
-    /// Redeems `presented`: true once, for a secret this daemon minted that has not expired. Every other case
-    /// (unknown, used, expired) is the same `false`, and the secret is gone either way.
-    pub fn redeem(&self, presented: &str, now: i64) -> bool {
+    /// Redeems `presented`: who minted it, once, for a secret this daemon minted that has not expired. Every other
+    /// case (unknown, used, expired) is the same `None`, and the secret is gone either way.
+    pub fn redeem(&self, presented: &str, now: i64) -> Option<Identity> {
         let mut waiting = self.waiting.lock().expect("pairings lock");
-        waiting.remove(&super::hash(presented)).is_some_and(|until| now <= until)
+        waiting.remove(&super::hash(presented)).filter(|(until, _)| now <= *until).map(|(_, by)| by)
     }
 }
 
@@ -75,37 +77,37 @@ mod tests {
     #[test]
     fn a_pair_secret_works_once() {
         let p = Pairings::new();
-        let (secret, expires) = p.mint(T0).unwrap();
+        let (secret, expires) = p.mint(T0, &Identity::LocalShell).unwrap();
         assert_eq!(expires, T0 + LIFETIME_MS);
-        assert!(p.redeem(secret.text(), T0 + 1));
-        assert!(!p.redeem(secret.text(), T0 + 2), "a second redeem");
-        assert!(!p.redeem("not-a-secret", T0 + 2), "an unknown secret");
+        assert_eq!(p.redeem(secret.text(), T0 + 1), Some(Identity::LocalShell));
+        assert!(p.redeem(secret.text(), T0 + 2).is_none(), "a second redeem");
+        assert!(p.redeem("not-a-secret", T0 + 2).is_none(), "an unknown secret");
     }
 
     #[test]
     fn expires_after_two_minutes() {
         let p = Pairings::new();
-        let (at_limit, _) = p.mint(T0).unwrap();
-        assert!(p.redeem(at_limit.text(), T0 + LIFETIME_MS), "still good at exactly two minutes");
-        let (late, _) = p.mint(T0).unwrap();
-        assert!(!p.redeem(late.text(), T0 + LIFETIME_MS + 1000), "2 min + 1 s");
-        assert!(!p.redeem(late.text(), T0), "an expired redeem used it up");
+        let (at_limit, _) = p.mint(T0, &Identity::LocalShell).unwrap();
+        assert!(p.redeem(at_limit.text(), T0 + LIFETIME_MS).is_some(), "still good at exactly two minutes");
+        let (late, _) = p.mint(T0, &Identity::LocalShell).unwrap();
+        assert!(p.redeem(late.text(), T0 + LIFETIME_MS + 1000).is_none(), "2 min + 1 s");
+        assert!(p.redeem(late.text(), T0).is_none(), "an expired redeem used it up");
     }
 
     #[test]
     fn does_not_survive_a_restart() {
-        let (secret, _) = Pairings::new().mint(T0).unwrap();
+        let (secret, _) = Pairings::new().mint(T0, &Identity::LocalShell).unwrap();
         // A restarted daemon starts with an empty table: nothing was written anywhere.
-        assert!(!Pairings::new().redeem(secret.text(), T0 + 1));
+        assert!(Pairings::new().redeem(secret.text(), T0 + 1).is_none());
     }
 
     #[test]
     fn waiting_links_are_bounded_and_the_oldest_goes_first() {
         let p = Pairings::new();
-        let first = p.mint(T0).unwrap().0;
-        let rest: Vec<_> = (1..=MAX_WAITING as i64).map(|i| p.mint(T0 + i).unwrap().0).collect();
-        assert!(!p.redeem(first.text(), T0 + 100), "dropped for the newest");
-        assert!(rest.iter().all(|s| p.redeem(s.text(), T0 + 100)));
+        let first = p.mint(T0, &Identity::LocalShell).unwrap().0;
+        let rest: Vec<_> = (1..=MAX_WAITING as i64).map(|i| p.mint(T0 + i, &Identity::LocalShell).unwrap().0).collect();
+        assert!(p.redeem(first.text(), T0 + 100).is_none(), "dropped for the newest");
+        assert!(rest.iter().all(|s| p.redeem(s.text(), T0 + 100).is_some()));
     }
 
     #[test]

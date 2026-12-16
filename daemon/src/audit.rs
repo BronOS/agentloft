@@ -14,54 +14,133 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 use tokio::time::Instant;
 
-use agentloft_protocol::{Capability, DeviceId, GuestId, Target};
+use agentloft_protocol::{Capability, DeviceId, GuestId, InviteId, ProjectId, Target};
 
 use crate::access::Identity;
+use crate::auth::Transport;
 use crate::auth::front_door::Bucket;
 use crate::router::ConnectionId;
 
-/// A call or an attach was refused: no grant, an unknown target, or the grant rule said no.
-pub fn refused(connection: ConnectionId, who: &Identity, method: &str, cap: Capability, target: &Target, exists: bool) {
-    let target = match target {
+/// The daemon's log, installed once at start (`lib::run`). Before that, and in tests that install none, lines go to
+/// stderr.
+static LOG: OnceLock<AccessLog> = OnceLock::new();
+
+/// Makes `log` the daemon's access log. A second install is ignored (the first stays).
+pub fn install(log: AccessLog) {
+    let _ = LOG.set(log);
+}
+
+fn at() -> String {
+    crate::ports::Clock::now(&crate::ports::SystemClock).rfc3339()
+}
+
+fn always(event: &str, fields: Map<String, Value>) {
+    match LOG.get() {
+        Some(log) => log.record(&at(), event, fields),
+        None => eprintln!("access: {event} {}", Value::Object(fields)),
+    }
+}
+
+fn limited(source: Source, event: &str, fields: Map<String, Value>) {
+    match LOG.get() {
+        Some(log) => log.refused(source, Instant::now(), &at(), event, fields),
+        None => eprintln!("access: {event} {}", Value::Object(fields)),
+    }
+}
+
+fn object<const N: usize>(pairs: [(&str, Value); N]) -> Map<String, Value> {
+    pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+}
+
+/// How a line names an identity: its kind and id, never anything secret.
+pub fn name(who: &Identity) -> String {
+    match who {
+        Identity::Owner { device } => format!("device {}", device.0),
+        Identity::LocalShell => "local shell".into(),
+        Identity::Guest { id } => format!("guest {}", id.0),
+        Identity::Agent { terminal } => format!("agent of terminal {}", terminal.0),
+    }
+}
+
+fn target_name(target: &Target) -> String {
+    match target {
         Target::None => "-".to_string(),
         Target::Project(p) => format!("project {}", p.0),
         Target::Terminal(t) => format!("terminal {}", t.0),
+    }
+}
+
+/// A call or an attach was refused: no grant, an unknown target, or the grant rule said no. Rate-limited per
+/// connection.
+pub fn refused(connection: ConnectionId, who: &Identity, method: &str, cap: Capability, target: &Target, exists: bool) {
+    let fields = object([
+        ("connection", connection.0.into()),
+        ("who", name(who).into()),
+        ("method", method.into()),
+        ("capability", cap.name().into()),
+        ("target", target_name(target).into()),
+        ("exists", exists.into()),
+    ]);
+    limited(Source::Connection(connection.0), "refused", fields);
+}
+
+/// A `hello` whose credential named no one. Rate-limited with every other caller that has no connection yet.
+pub fn hello_failed(transport: Transport) {
+    let transport = match transport {
+        Transport::Tcp => "tcp",
+        Transport::Socket => "socket",
     };
-    let exists = if exists { "exists" } else { "unknown" };
-    eprintln!(
-        "access: refused {method} ({}) for {} on connection {} on {target} ({exists})",
-        cap.name(),
-        name(who),
-        connection.0
-    );
+    limited(Source::Unconnected, "hello-refused", object([("transport", transport.into())]));
+}
+
+/// A request stopped at the front door: a foreign Host, a wrong Origin, another user on the socket, or a redeem
+/// that matched nothing. `why` is a fixed word, never anything the request carried.
+pub fn front_door_refused(route: &str, why: &str) {
+    limited(Source::Unconnected, "front-door-refused", object([("route", route.into()), ("why", why.into())]));
+}
+
+/// A pairing link was minted (it can sign in a browser as an owner device).
+pub fn pair_link(by: &Identity) {
+    always("pair-link", object([("by", name(by).into())]));
 }
 
 /// Access was widened: a device paired.
 pub fn widened(by: &Identity, device: &DeviceId) {
-    eprintln!("access: device {} paired by {}", device.0, name(by));
+    always("paired", object([("device", device.0.clone().into()), ("by", name(by).into())]));
+}
+
+/// An invite was made.
+pub fn invited(by: &Identity, invite: &InviteId, project: &ProjectId, guest_name: &str) {
+    always(
+        "invited",
+        object([
+            ("invite", invite.0.clone().into()),
+            ("project", project.0.clone().into()),
+            ("for", guest_name.into()),
+            ("by", name(by).into()),
+        ]),
+    );
 }
 
 /// An invite was redeemed: the one line that names the guest.
 pub fn redeemed(guest: &GuestId, guest_name: &str) {
-    eprintln!("access: guest {} ({guest_name:?}) joined", guest.0);
+    always("redeemed", object([("guest", guest.0.clone().into()), ("name", guest_name.into())]));
 }
 
-/// Access ended: a guest or device removed, an invite revoked.
+/// Access ended: a guest or device removed, an invite revoked, a project's guests ended.
 pub fn ended(by: &Identity, what: &str) {
-    eprintln!("access: {what} ended by {}", name(by));
+    always("ended", object([("what", what.into()), ("by", name(by).into())]));
 }
 
-fn name(who: &Identity) -> String {
-    match who {
-        Identity::Owner { device } => format!("owner device {}", device.0),
-        Identity::LocalShell => "the local shell".into(),
-        Identity::Guest { id } => format!("guest {}", id.0),
-        Identity::Agent { terminal } => format!("the agent in terminal {}", terminal.0),
+/// A connection closed: its suppressed refusals, if any, are counted in one last line.
+pub fn connection_closed(connection: ConnectionId) {
+    if let Some(log) = LOG.get() {
+        log.connection_closed(connection.0, &at());
     }
 }
 

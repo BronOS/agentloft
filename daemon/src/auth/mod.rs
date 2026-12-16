@@ -8,8 +8,15 @@ pub mod pairing;
 pub mod socket;
 pub mod token_file;
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use agentloft_protocol::{DeviceId, TerminalId};
 use rand::TryRngCore;
 use sha2::{Digest, Sha256};
+
+use crate::access::Identity;
+use crate::ports::AccessStore;
 
 /// How many random bytes a credential carries.
 pub const SECRET_BYTES: usize = 32;
@@ -75,6 +82,100 @@ fn base64url(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Which listener a `hello` arrived on: the TCP front door (browsers, Tauri, tests) or the local socket (`aloft`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Tcp,
+    Socket,
+}
+
+/// The agent tokens of the terminals the daemon started (`AGENTLOFT_TOKEN` in each child's environment). Memory
+/// only: minted at every spawn, forgotten at exit, close and "Run again", gone at restart.
+#[derive(Default)]
+pub struct AgentTokens {
+    by_hash: Mutex<HashMap<[u8; 32], TerminalId>>,
+}
+
+impl AgentTokens {
+    pub fn terminal(&self, hash: &[u8; 32]) -> Option<TerminalId> {
+        self.by_hash.lock().expect("agent tokens lock").get(hash).copied()
+    }
+}
+
+impl crate::ports::AgentTokens for AgentTokens {
+    /// A fresh token for `terminal`; an earlier one of the same terminal stops working. A generator failure gives an
+    /// empty token, which names no one on any listener.
+    fn mint(&self, terminal: TerminalId) -> String {
+        let Ok(secret) = Secret::mint() else {
+            eprintln!("agent token for terminal {}: the system's random generator failed", terminal.0);
+            return String::new();
+        };
+        let mut map = self.by_hash.lock().expect("agent tokens lock");
+        map.retain(|_, t| *t != terminal);
+        map.insert(secret.hash(), terminal);
+        secret.text().to_string()
+    }
+
+    fn forget(&self, terminal: TerminalId) {
+        self.by_hash.lock().expect("agent tokens lock").retain(|_, t| *t != terminal);
+    }
+}
+
+/// Who a `hello`'s credential names, by listener. Fail closed: anything not matched below is nobody.
+///
+/// - **TCP:** the token file's token is the trusted device `local`; a paired browser's credential is its device; a
+///   redeemed invite's credential is its guest. An empty token or an agent's token names no one here.
+/// - **Socket:** no token is the local shell (the peer's uid was checked at accept); a terminal's token is that
+///   terminal's agent. Anything else, the token file's token included, names no one, and an unknown agent token
+///   never falls back to the local shell.
+pub struct Credentials {
+    local: [u8; 32],
+    access: Arc<dyn AccessStore>,
+    pub agents: Arc<AgentTokens>,
+    /// Tokens fixed at start by the principals file (until sign-in replaces it): hash → identity, TCP only.
+    seeded: HashMap<[u8; 32], Identity>,
+}
+
+impl Credentials {
+    /// `local` is the hash of the token file's token, which the daemon wrote at this start.
+    pub fn new(local: [u8; 32], access: Arc<dyn AccessStore>, agents: Arc<AgentTokens>) -> Credentials {
+        Credentials { local, access, agents, seeded: HashMap::new() }
+    }
+
+    /// Adds fixed tokens (the principals file's), recognised on TCP only.
+    pub fn with_seeded(mut self, tokens: impl IntoIterator<Item = (String, Identity)>) -> Credentials {
+        self.seeded.extend(tokens.into_iter().map(|(token, who)| (hash(&token), who)));
+        self
+    }
+
+    pub fn authenticate(&self, token: &str, transport: Transport) -> Option<Identity> {
+        match transport {
+            Transport::Tcp => {
+                if token.is_empty() {
+                    return None;
+                }
+                let h = hash(token);
+                if h == self.local {
+                    return Some(Identity::Owner { device: DeviceId::local() });
+                }
+                if let Some(who) = self.seeded.get(&h) {
+                    return Some(who.clone());
+                }
+                if let Some(device) = self.access.device_by_hash(&h) {
+                    return Some(Identity::Owner { device: device.id });
+                }
+                self.access.guest_by_hash(&h).map(|g| Identity::Guest { id: g.id })
+            }
+            Transport::Socket => {
+                if token.is_empty() {
+                    return Some(Identity::LocalShell);
+                }
+                self.agents.terminal(&hash(token)).map(|terminal| Identity::Agent { terminal })
+            }
+        }
+    }
 }
 
 /// A private temporary folder for tests, removed on drop. Tests never touch the person's real data folder.
