@@ -192,7 +192,6 @@ async fn connection<S: Lookup + Connections + 'static>(
 
     // From here on every frame goes through the outbox and its one writer.
     let outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
-    daemon.open.insert(id, who.clone(), outbox.clone());
     let caller = Caller::new(who.clone(), id, outbox.clone());
     let writer = tokio::spawn({
         let outbox = outbox.clone();
@@ -204,6 +203,9 @@ async fn connection<S: Lookup + Connections + 'static>(
         connection: id.0,
     };
     let _ = outbox.send_text(&welcome);
+    // Events reach this connection only from here on: registered before the welcome was queued, an event from
+    // another connection's write could go out ahead of it.
+    daemon.open.insert(id, who.clone(), outbox.clone());
 
     loop {
         let msg = tokio::select! {

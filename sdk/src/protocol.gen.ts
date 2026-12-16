@@ -3,6 +3,11 @@
 
 export const PROTOCOL_VERSION = 2;
 
+/** WebSocket close code: this connection's access ended (a guest or device removed). Do not reconnect. */
+export const CLOSE_ACCESS_REMOVED = 4403;
+/** WebSocket close code: the daemon is exiting. Reconnect with backoff. */
+export const CLOSE_DAEMON_EXITING = 1001;
+
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
 export type ProjectId = string;

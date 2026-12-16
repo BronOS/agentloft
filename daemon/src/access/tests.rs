@@ -256,16 +256,47 @@ fn tabs_changed_is_projected_to_scope() {
     assert_eq!(TerminalChanged::view(&guest("p1", only(&[1])), &tab(1, "p1")).unwrap().argv, None);
 }
 
+fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
+    let projects = proptest::sample::subsequence(vec!["p1", "p2", "p3"], 0..=3);
+    let tabs = proptest::collection::vec((1u32..8, prop_oneof![Just("p1"), Just("p2"), Just("p3")]), 0..8);
+    (projects, tabs, any::<u32>(), any::<bool>()).prop_map(|(projects, tabs, seq, open)| {
+        let mut full = full_snapshot();
+        full.seq = seq;
+        full.projects = projects.into_iter().map(|id| ProjectInfo { open, ..info(id) }).collect();
+        full.tabs = tabs.into_iter().map(|(id, project)| tab(id, project)).collect();
+        full
+    })
+}
+
+fn any_guest() -> impl Strategy<Value = Grant> {
+    any_grant().prop_filter("a guest", |g| matches!(g, Grant::Guest { .. }))
+}
+
+proptest! {
+    /// Over random snapshots and guests: one project at most (its own), no folder, only the tabs of its project in
+    /// its scope, no argv, and no settings, access or recent folders.
+    #[test]
+    fn a_guest_snapshot_has_one_project_no_folder_no_argv_no_settings_no_access(
+        full in any_snapshot(),
+        who in any_guest(),
+    ) {
+        let Grant::Guest { project, scope } = &who else { unreachable!() };
+        let seen = view_snapshot(&who, &full);
+        prop_assert!(seen.projects.len() <= 1);
+        prop_assert!(seen.projects.iter().all(|p| &p.id == project && p.folder.is_none()));
+        prop_assert_eq!(seen.projects.len(), full.projects.iter().filter(|p| &p.id == project).count());
+        let expected: Vec<TerminalId> =
+            full.tabs.iter().filter(|t| &t.project == project && scope.contains(t.terminal)).map(|t| t.terminal).collect();
+        prop_assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), expected);
+        prop_assert!(seen.tabs.iter().all(|t| t.argv.is_none()));
+        prop_assert!(seen.settings.is_none() && seen.access.is_none() && seen.recent.is_none());
+        prop_assert_eq!(seen.seq, full.seq, "the seq is the connection's, whoever asks");
+        prop_assert!(!serde_json::to_string(&seen).unwrap().contains(FOLDER));
+    }
+}
+
 #[test]
-fn a_guest_snapshot_has_one_project_no_folder_no_argv_no_settings_no_access() {
-    let seen = view_snapshot(&guest("p1", only(&[1])), &full_snapshot());
-    assert_eq!(seen.projects.len(), 1);
-    assert_eq!(seen.projects[0].id, p("p1"));
-    assert_eq!(seen.projects[0].folder, None);
-    assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), vec![TerminalId(1)]);
-    assert!(seen.tabs.iter().all(|t| t.argv.is_none()));
-    assert_eq!((seen.settings, seen.access, seen.recent), (None, None, None));
-    assert_eq!(seen.seq, 7, "the seq is the connection's, whoever asks");
+fn an_agent_snapshot_is_empty_and_an_owner_s_is_whole() {
     let agent = view_snapshot(&Grant::Agent { terminal: TerminalId(1), project: p("p1") }, &full_snapshot());
     assert!(agent.projects.is_empty() && agent.tabs.is_empty() && agent.settings.is_none() && agent.recent.is_none());
     assert_eq!(view_snapshot(&Grant::Owner { trusted: false }, &full_snapshot()), full_snapshot());

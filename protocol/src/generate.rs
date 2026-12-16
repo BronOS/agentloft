@@ -24,6 +24,14 @@ pub fn typescript() -> String {
          // Do not edit: change protocol/src and regenerate.\n\n",
     );
     writeln!(out, "export const PROTOCOL_VERSION = {};\n", crate::PROTOCOL_VERSION).unwrap();
+    writeln!(
+        out,
+        "/** WebSocket close code: this connection's access ended (a guest or device removed). Do not reconnect. */"
+    )
+    .unwrap();
+    writeln!(out, "export const CLOSE_ACCESS_REMOVED = {};", crate::close::ACCESS_REMOVED).unwrap();
+    writeln!(out, "/** WebSocket close code: the daemon is exiting. Reconnect with backoff. */").unwrap();
+    writeln!(out, "export const CLOSE_DAEMON_EXITING = {};\n", crate::close::DAEMON_EXITING).unwrap();
     for (_, decl) in ts_declarations(&cfg) {
         writeln!(out, "export {decl}\n").unwrap();
     }
@@ -135,7 +143,9 @@ mod tests {
             .filter(|l| !l.starts_with("//") && !l.starts_with("/**") && !l.starts_with('*'))
             .collect();
         for word in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-            let builtin = ["Record", "Array", "PROTOCOL_VERSION"].contains(&word);
+            let builtin =
+                ["Record", "Array", "PROTOCOL_VERSION", "CLOSE_ACCESS_REMOVED", "CLOSE_DAEMON_EXITING", "WebSocket"]
+                    .contains(&word);
             if word.starts_with(|c: char| c.is_ascii_uppercase()) && !builtin {
                 assert!(declared.contains(&word), "the TS module uses `{word}` but never declares it");
             }

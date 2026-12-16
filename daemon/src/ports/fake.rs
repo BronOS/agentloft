@@ -822,8 +822,11 @@ macro_rules! contract {
                 }
             }
 
-            fn folder(name: &str) -> std::path::PathBuf {
-                std::path::PathBuf::from(format!("/agentloft-contract/{name}"))
+            /// A real folder under `root`: a store that canonicalizes finds it.
+            fn folder(root: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
+                let path = root.path().join(name);
+                std::fs::create_dir_all(&path).unwrap();
+                path
             }
 
             #[test]
@@ -841,8 +844,9 @@ macro_rules! contract {
 
             #[test]
             fn ids_are_never_reused_and_tabs_keep_one_order() {
+                let root = tempfile::tempdir().unwrap();
                 let m = $make;
-                let p = m.add(folder("a")).unwrap();
+                let p = m.add(folder(&root, "a")).unwrap();
                 let by = Identity::LocalShell;
                 let one = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap();
                 let two = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap();
@@ -851,19 +855,20 @@ macro_rules! contract {
                 assert!(one.id < two.id && two.id < three.id, "ids count up and a removed one is not reused");
                 let order: Vec<_> = m.terminal_records().iter().map(|t| t.id).collect();
                 assert_eq!(order, vec![two.id, three.id]);
-                let again = m.add(folder("a")).unwrap();
+                let again = m.add(folder(&root, "a")).unwrap();
                 assert_eq!(again.id, p.id, "a folder already added is its project");
-                let q = m.add(folder("b")).unwrap();
+                let q = m.add(folder(&root, "b")).unwrap();
                 assert_ne!(q.id, p.id);
             }
 
             #[test]
             fn an_unknown_target_does_not_resolve() {
+                let root = tempfile::tempdir().unwrap();
                 let m = $make;
                 assert_eq!(m.resolve(&Target::Project(ProjectId("nope".into()))), None);
                 assert_eq!(m.resolve(&Target::Terminal(TerminalId(999))), None);
                 assert_eq!(m.resolve(&Target::None), Some(Resolved::None));
-                let p = m.add(folder("a")).unwrap();
+                let p = m.add(folder(&root, "a")).unwrap();
                 let t = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap();
                 assert_eq!(
                     m.resolve(&Target::Terminal(t.id)),
@@ -877,8 +882,9 @@ macro_rules! contract {
 
             #[test]
             fn ended_means_no_grant() {
+                let root = tempfile::tempdir().unwrap();
                 let m = $make;
-                let p = m.add(folder("a")).unwrap();
+                let p = m.add(folder(&root, "a")).unwrap();
                 let invite = NewInvite {
                     project: p.id.clone(),
                     name: "Ann".into(),
@@ -916,8 +922,9 @@ macro_rules! contract {
 
             #[test]
             fn a_project_s_guests_end_with_it() {
+                let root = tempfile::tempdir().unwrap();
                 let m = $make;
-                let p = m.add(folder("a")).unwrap();
+                let p = m.add(folder(&root, "a")).unwrap();
                 let invite = NewInvite {
                     project: p.id.clone(),
                     name: "Ann".into(),
@@ -941,24 +948,35 @@ macro_rules! contract {
             /// snapshots run at once; every write's event must land on one side of the seq only.
             #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
             async fn no_event_is_both_in_the_snapshot_and_after_its_seq() {
+                let root = Arc::new(tempfile::tempdir().unwrap());
                 let m = Arc::new($make);
                 let fanout = Arc::new(RecordingFanout::default());
                 let (outbox, events) = $crate::ports::fake::recording_outbox(m.clone());
                 fanout.add(Identity::LocalShell, outbox.clone());
                 m.wire(fanout, Arc::new(Running));
                 let writer = {
-                    let m = m.clone();
+                    let (m, root) = (m.clone(), root.clone());
                     std::thread::spawn(move || {
                         for i in 0..200 {
-                            m.add(folder(&format!("f{i}"))).unwrap();
+                            m.add(folder(&root, &format!("f{i}"))).unwrap();
                         }
                     })
                 };
-                let mut snapshots = Vec::new();
-                for _ in 0..200 {
-                    snapshots.push(m.snapshot(&Running, &mut || outbox.seq()));
-                }
-                writer.join().unwrap();
+                let syncs = {
+                    let m = m.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let mut snapshots = Vec::new();
+                        for _ in 0..200 {
+                            snapshots.push(m.snapshot(&Running, &mut || outbox.seq()));
+                        }
+                        writer.join().unwrap();
+                        snapshots
+                    })
+                };
+                let snapshots = tokio::time::timeout(std::time::Duration::from_secs(10), syncs)
+                    .await
+                    .expect("writes and syncs finish within 10 s")
+                    .unwrap();
                 let events = events();
                 for s in snapshots {
                     let names: BTreeSet<_> = s.projects.iter().map(|p| p.id.clone()).collect();

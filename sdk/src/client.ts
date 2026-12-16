@@ -26,9 +26,12 @@ export type { Frame, OutputFrame, SnapshotFrame } from './frames.ts'
 /** A request the daemon answered with an error, or a connection it refused. */
 export class ProtocolError extends Error {
   readonly code: ErrorCode
-  constructor(code: ErrorCode, message: string) {
+  /** With `limited` only: milliseconds until the call may succeed. */
+  readonly retryMs: number | undefined
+  constructor(code: ErrorCode, message: string, retryMs?: number) {
     super(`${code}: ${message}`)
     this.code = code
+    this.retryMs = retryMs
   }
 }
 
@@ -211,7 +214,7 @@ export class Client {
     if (!pending) return
     this.#pending.delete(msg.id)
     if (msg.type === 'response') pending.resolve(msg.result)
-    else pending.reject(new ProtocolError(msg.error.code, msg.error.message))
+    else pending.reject(new ProtocolError(msg.error.code, msg.error.message, msg.error.retryMs))
   }
 
   #onEvent(topic: string, data: unknown, seq: number): void {
