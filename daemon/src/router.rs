@@ -206,7 +206,7 @@ mod tests {
     /// Params that parse for every method, on project p1 and terminal 1.
     fn sample(method: &str) -> Value {
         match method {
-            "system.ping" | "state.sync" | "access.pairLink" => json!({}),
+            "system.ping" | "system.fonts" | "state.sync" | "access.pairLink" => json!({}),
             "project.add" => json!({"folder": "/"}),
             "project.update" => json!({"project": "p1", "name": "x"}),
             "project.remove" => json!({"project": "p1"}),

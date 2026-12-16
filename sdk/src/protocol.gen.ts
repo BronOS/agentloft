@@ -26,6 +26,12 @@ export type PingParams = Record<symbol, never>;
 
 export type PingResult = { protocol: number, };
 
+export type SystemFontsResult = { 
+/**
+ * Family names as CSS `font-family` takes them, sorted, each once.
+ */
+families: Array<string>, };
+
 export type StateSyncParams = Record<symbol, never>;
 
 export type StateSnapshot = { 
@@ -287,6 +293,8 @@ connection: number, } | { "type": "response", id: number, result: JsonValue, } |
 export type Methods = {
   /** Liveness check; answers the daemon's protocol version. Requires `connected`. */
   "system.ping": { params: PingParams; result: PingResult };
+  /** The monospace font families installed on the daemon's machine, for the terminal font list. The owner's. Requires `settings.read`. */
+  "system.fonts": { params: Empty; result: SystemFontsResult };
   /** Everything the caller may see, plus this connection's event seq at that moment. Requires `connected`. */
   "state.sync": { params: StateSyncParams; result: StateSnapshot };
   /** Add a folder as a project; a folder already added is answered with its project, opened. Requires `project.manage`. */
