@@ -13,7 +13,7 @@ vi.mock('./xterm.ts', () => ({
     resize: vi.fn(),
     clear: vi.fn(),
     measure: () => ({ cols: 90, rows: 30 }),
-    setLook: vi.fn(),
+    setLook: vi.fn(() => Promise.resolve()),
     onInput: vi.fn(),
     focus: vi.fn(),
     dispose: vi.fn(),

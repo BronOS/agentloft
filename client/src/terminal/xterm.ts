@@ -10,6 +10,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import type { TerminalTheme } from '../look.ts'
+import { fontFamily } from './fonts.ts'
 
 export interface XtermLook {
   theme: TerminalTheme
@@ -25,18 +26,17 @@ export interface Xterm {
   clear(): void
   /** What would fit the area, in cells. */
   measure(): { cols: number; rows: number } | undefined
-  setLook(look: XtermLook): void
+  /** Applies a look at once; a new font or size changes the cell size, so it settles once the font is loaded and
+   * the cells re-measured (call `measure()` after it). */
+  setLook(look: XtermLook): Promise<void>
   /** A person's keys, pastes and mouse reports. */
   onInput(send: (data: string) => void): void
   focus(): void
   dispose(): void
 }
 
-/** A font name as a CSS family list, with fallbacks; a name with odd characters is dropped rather than quoted. */
-export function fontFamily(name: string): string {
-  const fallback = 'ui-monospace, Menlo, Monaco, monospace'
-  return /^[\w .-]{1,64}$/.test(name) ? `"${name}", ${fallback}` : fallback
-}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLook): Xterm {
   const term = new Terminal({
@@ -76,21 +76,30 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
     return false
   })
   const subs: { dispose(): void }[] = [muted]
+  let disposed = false
   return {
     snapshot: (cols, rows, bytes) => applySnapshot(term, cols, rows, bytes),
     output: (bytes) => term.write(bytes),
     resize: (cols, rows) => applyResize(term, cols, rows),
     clear: () => term.reset(),
     measure: () => proposeViewport(term, area),
-    setLook: (l) => {
+    setLook: async (l) => {
       term.options.theme = l.theme
-      term.options.fontFamily = fontFamily(l.font)
-      term.options.fontSize = l.size
       term.options.cursorBlink = l.cursorBlink
+      const family = fontFamily(l.font)
+      if (term.options.fontFamily === family && term.options.fontSize === l.size) return
+      // Measured before the font is ready, the cells would keep the fallback's width.
+      await Promise.race([document.fonts.load(`${l.size}px ${family}`).catch(() => {}), sleep(2000)])
+      if (disposed) return
+      term.options.fontFamily = family
+      term.options.fontSize = l.size
+      // xterm measures the new cell on the option change and draws with it on the next frame.
+      await new Promise((r) => requestAnimationFrame(r))
     },
     onInput: (send) => void subs.push(forwardInput(term, send)),
     focus: () => term.focus(),
     dispose: () => {
+      disposed = true
       for (const s of subs) s.dispose()
       term.dispose()
     },
