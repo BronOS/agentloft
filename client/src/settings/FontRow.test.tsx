@@ -1,59 +1,61 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fontFamily } from '../terminal/fonts.ts'
 import { FontRow } from './pages.tsx'
-
-const installed = new Set(['Menlo', 'MesloLGS NF'])
-vi.mock('../terminal/fonts.ts', async (real) => ({
-  ...(await real<typeof import('../terminal/fonts.ts')>()),
-  fontInstalled: (name: string) => installed.has(name.trim()),
-}))
+import { listFonts, useSystemFonts, type Fonts } from './system-fonts.ts'
 
 afterEach(cleanup)
 
-function row(saved = 'Menlo') {
+const ready: Fonts = { state: 'ready', families: ['Menlo', 'MesloLGS NF', 'Monaco'] }
+
+function row(saved: string, fonts: Fonts = ready) {
   const save = vi.fn()
-  const r = render(<FontRow id="tf" saved={saved} save={save} />)
-  return { save, input: screen.getByLabelText('Font') as HTMLInputElement, ...r }
+  const r = render(<FontRow id="tf" saved={saved} fonts={fonts} save={save} />)
+  const select = screen.getByLabelText('Font') as HTMLSelectElement
+  const options = () => [...select.options].map((o) => o.textContent)
+  return { save, select, options, ...r }
 }
 
-describe('the terminal font', () => {
-  it('takes any typed name, saved once on Enter', () => {
-    const { save, input } = row()
-    fireEvent.change(input, { target: { value: 'MesloLGS NF' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    fireEvent.blur(input)
-    expect(save).toHaveBeenCalledTimes(1)
+describe('the terminal font menu', () => {
+  it('lists the fonts this computer has, and saves the one picked', () => {
+    const { save, select, options } = row('Menlo')
+    expect(options()).toEqual(['Menlo', 'MesloLGS NF', 'Monaco'])
+    expect(select.value).toBe('Menlo')
+    fireEvent.change(select, { target: { value: 'MesloLGS NF' } })
     expect(save).toHaveBeenCalledWith('MesloLGS NF')
+    expect(screen.queryByText(/Not installed/)).toBeNull()
   })
 
-  it('keeps the list as suggestions', () => {
-    const { container } = row()
-    const offered = [...container.querySelectorAll('datalist option')].map((o) => o.getAttribute('value'))
-    expect(offered).toContain('JetBrains Mono')
-    expect(offered).toContain('MesloLGS NF')
+  it('a saved font this computer lacks comes first, marked', () => {
+    const { select, options } = row('JetBrains Mono')
+    expect(options()).toEqual(['JetBrains Mono (not installed)', 'Menlo', 'MesloLGS NF', 'Monaco'])
+    expect(select.value).toBe('JetBrains Mono')
+    expect(screen.getByText('Not installed on this computer.')).toBeTruthy()
+    expect(select.getAttribute('aria-invalid')).toBe('true')
   })
 
-  it('says when this computer does not have the font', () => {
-    const { input } = row()
-    expect(screen.queryByText(/Not installed on this computer/)).toBeNull()
-    fireEvent.change(input, { target: { value: 'JetBrains Mono' } })
-    expect(screen.getByText(/Not installed on this computer/)).toBeTruthy()
-    expect(input.getAttribute('aria-invalid')).toBe('true')
+  it('waits for the list, and says when it cannot be had', () => {
+    const loading = row('Menlo', { state: 'loading' })
+    expect(loading.select.disabled).toBe(true)
+    expect(loading.options()).toEqual(['Menlo'])
+    expect(screen.queryByText(/Not installed/)).toBeNull()
+    cleanup()
+    const failed = row('Menlo', { state: 'failed' })
+    expect(failed.select.disabled).toBe(true)
+    expect(screen.getByText('The fonts on this computer could not be listed.')).toBeTruthy()
   })
 
-  it('an empty field puts the saved font back and saves nothing', () => {
-    const { save, input } = row()
-    fireEvent.change(input, { target: { value: '  ' } })
-    fireEvent.blur(input)
-    expect(save).not.toHaveBeenCalled()
-    expect(input.value).toBe('Menlo')
-  })
-
-  it('shows a font changed in another window', () => {
-    const { input, rerender, save } = row()
-    rerender(<FontRow id="tf" saved="Monaco" save={save} />)
-    expect(input.value).toBe('Monaco')
+  it('asks the daemon for system.fonts', async () => {
+    const call = vi.fn(() => Promise.resolve({ families: ['Menlo'] }))
+    expect(await listFonts({ call } as never)).toEqual(['Menlo'])
+    expect(call).toHaveBeenCalledWith('system.fonts', {})
+    // Not connected yet: it asks once the connection is there.
+    let connected: ((c: unknown) => void) | undefined
+    const session = { call, client: null, onClient: (l: (c: unknown) => void) => ((connected = l), () => {}) }
+    const { result } = renderHook(() => useSystemFonts(session as never))
+    expect(result.current).toEqual({ state: 'loading' })
+    connected!({})
+    await waitFor(() => expect(result.current).toEqual({ state: 'ready', families: ['Menlo'] }))
   })
 })
 

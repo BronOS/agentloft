@@ -8,8 +8,13 @@ import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
 import { VisibleTerminal } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
 
-/** The last viewport measured, for a new terminal's first size (`terminal.open` needs one before any view). */
+/** The last viewport measured from a laid-out pane, for a new terminal's first size (`terminal.open` needs one before
+ * any view). */
 export const viewportHint = { cols: 100, rows: 30 }
+
+/** Terminals this page opened and has not shown yet: opening a tab is the gesture that sizes it, so its first attach
+ * here takes the size (as `terminal.fit`), once the pane has a real size to give. */
+export const openedHere = new Set<number>()
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
 
@@ -114,7 +119,7 @@ export function TerminalView({
 }) {
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
-  const ctl = useRef<{ xterm: Xterm; visible: VisibleTerminal } | null>(null)
+  const ctl = useRef<{ xterm: Xterm; visible: VisibleTerminal; measured: () => { cols: number; rows: number } | undefined } | null>(null)
   const [size, setSize] = useState<Size | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
   /** The terminal a guest tried to type into; the notice shows while that terminal is shown. */
@@ -132,6 +137,22 @@ export function TerminalView({
   useEffect(() => {
     if (!host.current || !area.current) return
     const xterm = createXterm(host.current, area.current, lookRef.current)
+    const pane = area.current
+    // Only a pane that is laid out is measured: one with no size yet (just mounted, or hidden) would propose the
+    // smallest terminal there is, and that would be sent as the size.
+    const measured = () => {
+      if (pane.clientWidth < 1 || pane.clientHeight < 1) return undefined
+      const m = xterm.measure()
+      if (m) Object.assign(viewportHint, m)
+      return m
+    }
+    let attached: number | null = null
+    const takeSize = () => {
+      const terminal = attached
+      if (terminal === null || !openedHere.has(terminal) || !measured()) return
+      openedHere.delete(terminal)
+      session.call('terminal.fit', { terminal }).catch(() => {})
+    }
     const visible = new VisibleTerminal({
       sink: {
         snapshot: (cols, rows, bytes) => xterm.snapshot(cols, rows, bytes),
@@ -148,15 +169,14 @@ export function TerminalView({
           setTrouble(null)
         },
       },
-      viewport: () => {
-        const m = xterm.measure()
-        if (m) Object.assign(viewportHint, m)
-        return m ?? { cols: 80, rows: 24 }
-      },
+      viewport: () => measured() ?? { ...viewportHint },
       onError: (_, e) => setTrouble(e instanceof Error ? e.message : String(e)),
+      onAttached: (terminal) => {
+        attached = terminal
+        if (owner) takeSize()
+      },
     })
-    ctl.current = { xterm, visible }
-    const pane = area.current
+    ctl.current = { xterm, visible, measured }
     const offs: (() => void)[] = []
     if (owner) {
       xterm.onInput((data) => {
@@ -196,10 +216,10 @@ export function TerminalView({
     const ro = new ResizeObserver(() => {
       clearTimeout(timer)
       timer = setTimeout(() => {
-        const m = xterm.measure()
+        const m = measured()
         if (!m) return
-        Object.assign(viewportHint, m)
         visible.viewport(m.cols, m.rows)
+        if (owner) takeSize()
       }, 100)
     })
     ro.observe(pane)
@@ -226,10 +246,8 @@ export function TerminalView({
     // A new font or size changes how many cells fit: the terminal is offered the new count, as on a resize.
     void c.xterm.setLook(wanted).then(() => {
       if (ctl.current !== c) return
-      const m = c.xterm.measure()
-      if (!m) return
-      Object.assign(viewportHint, m)
-      c.visible.viewport(m.cols, m.rows)
+      const m = c.measured()
+      if (m) c.visible.viewport(m.cols, m.rows)
     })
   }, [wanted])
 

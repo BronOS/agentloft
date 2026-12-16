@@ -6,11 +6,11 @@ import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
 import { useApp, why } from '../context.ts'
 import { shortPath } from '../main/tabs.ts'
-import { FONT_SUGGESTIONS, fontInstalled } from '../terminal/fonts.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Notice } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
 import { Group, Head, Row, Switch, useSet } from './parts.tsx'
+import { useSystemFonts, type Fonts } from './system-fonts.ts'
 
 const THEMES = (data as { themes: Themes }).themes
 const COLOURS: ProjectColor[] = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'grey']
@@ -28,76 +28,49 @@ function Preview({ v }: { v: Record<string, string> }) {
   )
 }
 
-/** The terminal font: any font this computer has, typed or picked from the suggestions. Saved on Enter or on
- * leaving the field; a name this browser cannot find says so, since the fallback would draw instead. */
-export function FontRow({ id, saved, save }: { id: string; saved: string; save: (font: string) => void }) {
-  const [draft, setDraft] = useState(saved)
-  const [seen, setSeen] = useState(saved)
-  // What was last sent: Enter then leaving the field sends it once, before the saved value comes back.
-  const [sent, setSent] = useState(saved)
-  if (saved !== seen) {
-    // Saved, here or in another window: show the saved font.
-    setSeen(saved)
-    setDraft(saved)
-    setSent(saved)
-  }
-  const name = draft.trim()
-  const commit = () => {
-    if (!name) setDraft(saved)
-    else if (name !== saved && name !== sent) {
-      setSent(name)
-      save(name)
-    }
-  }
-  const missing = name !== '' && fontInstalled(name) === false
+/** The terminal font: a menu of the monospace fonts this computer has. A saved font it no longer has stays first in
+ * the menu, marked, so the menu never shows a font that is not the one in use. */
+export function FontRow({ id, saved, fonts, save }: { id: string; saved: string; fonts: Fonts; save: (font: string) => void }) {
+  const families = fonts.state === 'ready' ? fonts.families : []
+  const missing = fonts.state === 'ready' && !families.includes(saved)
+  const help =
+    fonts.state === 'failed' ? (
+      'The fonts on this computer could not be listed.'
+    ) : missing ? (
+      <output>
+        <b>Not installed on this computer.</b> The terminal draws in Menlo or the system's monospace font instead.
+      </output>
+    ) : (
+      'The monospace fonts on this computer.'
+    )
   return (
-    <Row
-      id={id}
-      label="Font"
-      help={
-        missing ? (
-          <output>
-            <b>Not installed on this computer.</b> The terminal draws in Menlo or the system's monospace font instead.
-          </output>
-        ) : (
-          'Any font this computer has. Type its name, or pick one.'
-        )
-      }
-    >
-      <input
+    <Row id={id} label="Font" help={help}>
+      <select
         id={id}
-        list={`${id}-list`}
-        value={draft}
-        maxLength={100}
-        spellCheck={false}
-        autoComplete="off"
+        value={saved}
+        disabled={fonts.state !== 'ready'}
         aria-invalid={missing || undefined}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit()
-          else if (e.key === 'Escape' && draft !== saved) {
-            e.stopPropagation() // Esc here undoes the typing; it does not leave Settings
-            setDraft(saved)
-          }
+        onChange={(e) => {
+          if (e.target.value !== saved) save(e.target.value)
         }}
-      />
-      <datalist id={`${id}-list`}>
-        {FONT_SUGGESTIONS.map((f) => (
+      >
+        {families.includes(saved) ? null : <option value={saved}>{missing ? `${saved} (not installed)` : saved}</option>}
+        {families.map((f) => (
           <option key={f} value={f}>
             {f}
           </option>
         ))}
-      </datalist>
+      </select>
     </Row>
   )
 }
 
 export function Appearance() {
-  const { model } = useApp()
+  const { model, session } = useApp()
   const set = useSet()
   const s = model.settings
   const id = useId()
+  const fonts = useSystemFonts(session)
   if (!s) return null
   return (
     <>
@@ -141,7 +114,7 @@ export function Appearance() {
         </Row>
       </Group>
       <Group title="Terminal">
-        <FontRow id={`${id}-tf`} saved={s.termFont} save={(value) => set({ key: 'termFont', value })} />
+        <FontRow id={`${id}-tf`} saved={s.termFont} fonts={fonts} save={(value) => set({ key: 'termFont', value })} />
         <Row id={`${id}-ts`} label="Size">
           <input
             id={`${id}-ts`}

@@ -6,7 +6,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
-import { TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
+import { openedHere, TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark, Notice, Status } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
@@ -43,6 +43,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     session
       .call('terminal.open', { project: project.id, launch, ...(title ? { title } : {}), cols: viewportHint.cols, rows: viewportHint.rows })
       .then(({ terminal }) => {
+        openedHere.add(terminal)
         setFresh(terminal)
         if (model.settings?.switchToOpened ?? true) go(project.id, terminal)
       })
