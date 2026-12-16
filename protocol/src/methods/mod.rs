@@ -86,6 +86,7 @@ macro_rules! registry {
 registry! {
     methods: [
         Ping,
+        SystemFonts,
         StateSync,
         ProjectAdd,
         ProjectUpdate,
@@ -127,6 +128,7 @@ registry! {
         Empty,
         PingParams,
         PingResult,
+        SystemFontsResult,
         StateSyncParams,
         StateSnapshot,
         ProjectColor,
