@@ -1,2 +1,544 @@
-//! The domain model in memory over the store: the `crate::ports` traits the rest of the daemon calls. Not built yet;
-//! `crate::ports::fake::MemModel` stands in.
+//! The domain model: the store's rows read into memory at open, and every write committed to the store first, then
+//! applied to memory, then emitted, under one emit mutex (see `crate::ports` for the lock order). Reads (`grant`,
+//! `resolve`, the snapshot, the outbox's projections) see memory only: SQLite is never on a hot path.
+//!
+//! [`SqlDomains`] implements every store port: `Model`, `Records` (terminals.rs), `Projects` (projects.rs),
+//! `SettingsStore` (settings.rs) and `AccessStore` (access.rs). Its behaviour is `ports::fake::MemModel`'s, held
+//! by the same `contract!` tests.
+
+mod access;
+mod projects;
+mod settings;
+mod terminals;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+use agentloft_protocol::{
+    AccessChanged, AccessInfo, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, PrincipalKind,
+    ProjectColor, ProjectId, ScopeKind, Settings, StateSnapshot, TabsChanged, TabsChangedData, Target, TerminalChanged,
+    TerminalId,
+};
+
+use crate::access::{Grant, Identity, Resolved, Scope, Visible};
+use crate::ports::fake::tab_info;
+use crate::ports::{
+    Clock, DeviceRecord, DomainError, Fanout, GuestRecord, InviteRecord, Launch, LiveStatus, Model, ProjectRecord,
+    TabState, TerminalRecord, Time, broadcast,
+};
+use crate::store::{Store, StoreError};
+
+/// The longest name (project, guest, device, tab title, font), in characters.
+pub const MAX_NAME: usize = 200;
+/// The most recent folders kept.
+pub const RECENT: usize = 10;
+/// Used, expired and revoked invites are deleted at open once this old.
+const INVITE_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+impl From<rusqlite::Error> for DomainError {
+    fn from(e: rusqlite::Error) -> Self {
+        DomainError::Store(e.to_string())
+    }
+}
+
+impl From<StoreError> for DomainError {
+    fn from(e: StoreError) -> Self {
+        DomainError::Store(e.to_string())
+    }
+}
+
+/// A trimmed name of 1 to [`MAX_NAME`] characters.
+pub(crate) fn name_ok(name: &str) -> Result<String, DomainError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME {
+        return Err(DomainError::Invalid(format!("a name is 1 to {MAX_NAME} characters")));
+    }
+    Ok(name.to_string())
+}
+
+/// A new id: `prefix`, then 12 base32 characters (60 random bits). Ids name rows; they are not secrets.
+fn new_id(prefix: &str) -> String {
+    const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut bits = rand::random::<u64>();
+    let mut id = String::with_capacity(prefix.len() + 12);
+    id.push_str(prefix);
+    for _ in 0..12 {
+        id.push(ALPHABET[(bits & 31) as usize] as char);
+        bits >>= 5;
+    }
+    id
+}
+
+/// A colour's name in the store (its wire name).
+fn color_name(color: ProjectColor) -> String {
+    serde_json::to_value(color).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+fn color_from(name: &str) -> Option<ProjectColor> {
+    serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+}
+
+fn scope_name(scope: &Scope) -> &'static str {
+    match scope {
+        Scope::All => "all",
+        Scope::Only(_) => "only",
+    }
+}
+
+fn scope_wire(scope: &Scope) -> (ScopeKind, Vec<TerminalId>) {
+    match scope {
+        Scope::All => (ScopeKind::All, Vec::new()),
+        Scope::Only(ids) => (ScopeKind::Only, ids.iter().copied().collect()),
+    }
+}
+
+/// How `opened_by` is stored: the identity as JSON. It holds no secret.
+fn identity_json(who: &Identity) -> String {
+    let v = match who {
+        Identity::Owner { device } => serde_json::json!({ "kind": "owner", "device": device.0 }),
+        Identity::LocalShell => serde_json::json!({ "kind": "localShell" }),
+        Identity::Guest { id } => serde_json::json!({ "kind": "guest", "guest": id.0 }),
+        Identity::Agent { terminal } => serde_json::json!({ "kind": "agent", "terminal": terminal.0 }),
+    };
+    v.to_string()
+}
+
+fn identity_from(text: &str) -> Option<Identity> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let s = |k: &str| v[k].as_str().map(str::to_string);
+    Some(match v["kind"].as_str()? {
+        "owner" => Identity::Owner { device: DeviceId(s("device")?) },
+        "localShell" => Identity::LocalShell,
+        "guest" => Identity::Guest { id: GuestId(s("guest")?) },
+        "agent" => Identity::Agent { terminal: TerminalId(u32::try_from(v["terminal"].as_u64()?).ok()?) },
+        _ => return None,
+    })
+}
+
+/// A 32-byte hash from a blob column.
+fn hash_from(blob: Vec<u8>) -> Option<[u8; 32]> {
+    blob.try_into().ok()
+}
+
+/// The domain in memory: what the store holds, minus ended records and used or revoked invites.
+pub(crate) struct Mem {
+    /// In the rail's order.
+    projects: Vec<ProjectRecord>,
+    /// Being removed: resolves to nothing, takes no new terminal or guest.
+    retired: BTreeSet<ProjectId>,
+    /// Every tab, each project's in its order.
+    terminals: Vec<TerminalRecord>,
+    /// The next terminal id (the store's `next_terminal_id`); past `u32::MAX` there are none left.
+    next_terminal: u64,
+    /// Programs' own titles: memory only.
+    program_titles: HashMap<TerminalId, String>,
+    settings: Settings,
+    /// Newest first.
+    recent: Vec<String>,
+    devices: BTreeMap<DeviceId, DeviceRecord>,
+    device_hashes: HashMap<[u8; 32], DeviceId>,
+    guests: BTreeMap<GuestId, GuestRecord>,
+    guest_hashes: HashMap<[u8; 32], GuestId>,
+    /// Open invites (not used, not revoked; expired ones included).
+    invites: BTreeMap<InviteId, InviteRecord>,
+    /// Identities with at least one open connection.
+    online: BTreeSet<Identity>,
+}
+
+impl Mem {
+    /// A live project: not retired.
+    fn project(&self, id: &ProjectId) -> Option<&ProjectRecord> {
+        self.projects.iter().find(|p| &p.id == id && !self.retired.contains(id))
+    }
+
+    fn terminal(&self, id: TerminalId) -> Option<&TerminalRecord> {
+        self.terminals.iter().find(|t| t.id == id)
+    }
+
+    fn access(&self) -> AccessInfo {
+        AccessInfo {
+            devices: self
+                .devices
+                .values()
+                .map(|d| DeviceInfo {
+                    id: d.id.clone(),
+                    name: d.name.clone(),
+                    trusted: d.trusted,
+                    online: self.online.contains(&Identity::Owner { device: d.id.clone() }),
+                    last_seen: d.last_seen.map(Time::rfc3339),
+                })
+                .collect(),
+            guests: self
+                .guests
+                .values()
+                .map(|g| {
+                    let (scope, tabs) = scope_wire(&g.scope);
+                    GuestInfo {
+                        id: g.id.clone(),
+                        name: g.name.clone(),
+                        project: g.project.clone(),
+                        scope,
+                        tabs,
+                        online: self.online.contains(&Identity::Guest { id: g.id.clone() }),
+                        since: g.since.rfc3339(),
+                    }
+                })
+                .collect(),
+            invites: self
+                .invites
+                .values()
+                .map(|i| {
+                    let (scope, tabs) = scope_wire(&i.scope);
+                    InviteInfo {
+                        id: i.id.clone(),
+                        project: i.project.clone(),
+                        name: i.name.clone(),
+                        scope,
+                        tabs,
+                        expires_at: i.expires.rfc3339(),
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+struct Wired {
+    fanout: Arc<dyn Fanout>,
+    live: Arc<dyn LiveStatus>,
+}
+
+/// The domain over the store. One per daemon: `open` holds the data folder's lock.
+pub struct SqlDomains {
+    store: Store,
+    mem: RwLock<Mem>,
+    emit: Mutex<()>,
+    wired: OnceLock<Wired>,
+    clock: Arc<dyn Clock>,
+}
+
+impl SqlDomains {
+    /// Opens the store in the data folder `dir` and reads it into memory.
+    pub fn open(dir: &Path, clock: Arc<dyn Clock>) -> Result<SqlDomains, StoreError> {
+        SqlDomains::over(Store::open(dir)?, clock)
+    }
+
+    /// An empty domain over a store in memory: for tests.
+    pub fn memory(clock: Arc<dyn Clock>) -> Result<SqlDomains, StoreError> {
+        SqlDomains::over(Store::memory()?, clock)
+    }
+
+    fn over(store: Store, clock: Arc<dyn Clock>) -> Result<SqlDomains, StoreError> {
+        let now = clock.now();
+        store.write(|tx| {
+            tx.execute(
+                "DELETE FROM invites WHERE used_at < ?1 OR revoked_at < ?1 OR expires_at < ?1",
+                [now.0 - INVITE_RETENTION_MS],
+            )
+        })?;
+        let mem = store.read(load)?;
+        Ok(SqlDomains { store, mem: RwLock::new(mem), emit: Mutex::new(()), wired: OnceLock::new(), clock })
+    }
+
+    /// Where events go and where tab states come from. Set once, before the daemon listens (a second call panics);
+    /// before it, writes commit and update memory but emit nothing.
+    pub fn wire(&self, fanout: Arc<dyn Fanout>, live: Arc<dyn LiveStatus>) {
+        if self.wired.set(Wired { fanout, live }).is_err() {
+            panic!("SqlDomains::wire called twice");
+        }
+    }
+
+    /// The store underneath: tests count its uses and inject faults.
+    #[cfg(test)]
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    fn read(&self) -> RwLockReadGuard<'_, Mem> {
+        self.mem.read().expect("model lock")
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Mem> {
+        self.mem.write().expect("model lock")
+    }
+
+    fn emitting(&self) -> MutexGuard<'_, ()> {
+        self.emit.lock().expect("emit lock")
+    }
+
+    fn now(&self) -> Time {
+        self.clock.now()
+    }
+
+    fn status(&self, id: TerminalId) -> (u32, TabState) {
+        self.wired.get().map_or((1, TabState::Running), |w| w.live.status(id))
+    }
+
+    /// Offers an event to every connection; nothing before `wire`. Under the emit mutex, never the model lock.
+    fn send<E: Visible>(&self, data: &E::Data) {
+        if let Some(w) = self.wired.get() {
+            broadcast::<E>(w.fanout.as_ref(), data);
+        }
+    }
+
+    /// `tabs.changed` with a project's tabs in order.
+    fn send_tabs(&self, project: &ProjectId) {
+        let (records, titles) = {
+            let m = self.read();
+            let records: Vec<_> = m.terminals.iter().filter(|t| &t.project == project).cloned().collect();
+            let titles: HashMap<_, _> =
+                records.iter().filter_map(|r| Some((r.id, m.program_titles.get(&r.id)?.clone()))).collect();
+            (records, titles)
+        };
+        let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), self.status(r.id))).collect();
+        self.send::<TabsChanged>(&TabsChangedData { project: project.clone(), tabs });
+    }
+
+    /// `terminal.changed` for one tab; nothing for an id that is gone.
+    fn send_tab(&self, id: TerminalId) -> bool {
+        let found = {
+            let m = self.read();
+            m.terminal(id).cloned().map(|r| (r, m.program_titles.get(&id).cloned()))
+        };
+        let Some((record, title)) = found else { return false };
+        let info = tab_info(&record, title.as_ref(), self.status(id));
+        self.send::<TerminalChanged>(&info);
+        true
+    }
+
+    fn send_access(&self) {
+        let info = self.read().access();
+        self.send::<AccessChanged>(&info);
+    }
+}
+
+/// Reads every live row into memory.
+fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
+    let next_terminal = c
+        .query_row("SELECT value FROM meta WHERE key = 'next_terminal_id'", [], |r| r.get::<_, String>(0))?
+        .parse()
+        .unwrap_or(u64::from(u32::MAX) + 1);
+    let mut m = Mem {
+        projects: Vec::new(),
+        retired: BTreeSet::new(),
+        terminals: Vec::new(),
+        next_terminal,
+        program_titles: HashMap::new(),
+        settings: settings::load(c)?,
+        recent: Vec::new(),
+        devices: BTreeMap::new(),
+        device_hashes: HashMap::new(),
+        guests: BTreeMap::new(),
+        guest_hashes: HashMap::new(),
+        invites: BTreeMap::new(),
+        online: BTreeSet::new(),
+    };
+
+    let mut stmt = c.prepare("SELECT id, name, folder, color, open FROM projects ORDER BY position, created_at")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get(4)?))
+    })?;
+    for row in rows {
+        let (id, name, folder, color, open) = row?;
+        let color = color_from(&color).unwrap_or(ProjectColor::Grey);
+        m.projects.push(ProjectRecord { id: ProjectId(id), name, folder: folder.into(), color, open });
+    }
+
+    let mut stmt = c.prepare(
+        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by
+         FROM terminals t JOIN tabs ON tabs.terminal_id = t.id JOIN projects p ON p.id = t.project_id
+         ORDER BY p.position, p.created_at, tabs.position",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, u32>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, String>(5)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, project, kind, argv, title, opened_by) = row?;
+        let launch = match (kind.as_str(), argv) {
+            ("command", Some(argv)) => match serde_json::from_str::<Vec<String>>(&argv) {
+                Ok(argv) if !argv.is_empty() => Launch::Command { argv },
+                _ => {
+                    eprintln!("store: terminal {id} has an unreadable argv; left out");
+                    continue;
+                }
+            },
+            _ => Launch::Shell,
+        };
+        let opened_by = identity_from(&opened_by).unwrap_or(Identity::LocalShell);
+        m.terminals.push(TerminalRecord { id: TerminalId(id), project: ProjectId(project), launch, title, opened_by });
+    }
+
+    let mut stmt = c.prepare("SELECT folder FROM recent_folders ORDER BY used_at DESC LIMIT ?1")?;
+    m.recent = stmt.query_map([RECENT as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+
+    let mut stmt = c.prepare(
+        "SELECT id, name, token_hash, trusted, created_at, last_seen FROM devices WHERE ended_at IS NULL ORDER BY created_at",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<Vec<u8>>>(2)?,
+            r.get::<_, bool>(3)?,
+            r.get::<_, i64>(4)?,
+            r.get::<_, Option<i64>>(5)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, name, hash, trusted, created, last_seen) = row?;
+        let id = DeviceId(id);
+        if let Some(hash) = hash.and_then(hash_from) {
+            m.device_hashes.insert(hash, id.clone());
+        }
+        let record =
+            DeviceRecord { id: id.clone(), name, trusted, created: Time(created), last_seen: last_seen.map(Time) };
+        m.devices.insert(id, record);
+    }
+
+    let mut tabs_of: HashMap<String, BTreeSet<TerminalId>> = HashMap::new();
+    let mut stmt = c.prepare("SELECT guest_id, terminal_id FROM guest_tabs")?;
+    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))? {
+        let (guest, terminal) = row?;
+        tabs_of.entry(guest).or_default().insert(TerminalId(terminal));
+    }
+    let mut stmt = c.prepare(
+        "SELECT id, project_id, name, scope, token_hash, created_at FROM guests WHERE ended_at IS NULL ORDER BY created_at",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, Vec<u8>>(4)?,
+            r.get::<_, i64>(5)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, project, name, scope, hash, since) = row?;
+        let scope = if scope == "all" { Scope::All } else { Scope::Only(tabs_of.remove(&id).unwrap_or_default()) };
+        let id = GuestId(id);
+        if let Some(hash) = hash_from(hash) {
+            m.guest_hashes.insert(hash, id.clone());
+        }
+        m.guests.insert(id.clone(), GuestRecord { id, project: ProjectId(project), name, scope, since: Time(since) });
+    }
+
+    let mut stmt = c.prepare(
+        "SELECT id, project_id, name, scope, tabs_json, expires_at FROM invites
+         WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY expires_at",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, i64>(5)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, project, name, scope, tabs, expires) = row?;
+        let scope = if scope == "all" {
+            Scope::All
+        } else {
+            Scope::Only(serde_json::from_str::<BTreeSet<TerminalId>>(&tabs).unwrap_or_default())
+        };
+        let id = InviteId(id);
+        m.invites
+            .insert(id.clone(), InviteRecord { id, project: ProjectId(project), name, scope, expires: Time(expires) });
+    }
+    Ok(m)
+}
+
+impl Model for SqlDomains {
+    fn grant(&self, who: &Identity) -> Option<Grant> {
+        let m = self.read();
+        match who {
+            // `trusted` is the record's, never the identity's.
+            Identity::Owner { device } => m.devices.get(device).map(|d| Grant::Owner { trusted: d.trusted }),
+            Identity::LocalShell => Some(Grant::LocalShell),
+            Identity::Guest { id } => m
+                .guests
+                .get(id)
+                .filter(|g| m.project(&g.project).is_some())
+                .map(|g| Grant::Guest { project: g.project.clone(), scope: g.scope.clone() }),
+            Identity::Agent { terminal } => m
+                .terminal(*terminal)
+                .filter(|t| m.project(&t.project).is_some())
+                .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
+        }
+    }
+
+    fn resolve(&self, target: &Target) -> Option<Resolved> {
+        let m = self.read();
+        match target {
+            Target::None => Some(Resolved::None),
+            Target::Project(id) => m.project(id).map(|p| Resolved::Project(p.id.clone())),
+            Target::Terminal(id) => m
+                .terminal(*id)
+                .filter(|t| m.project(&t.project).is_some())
+                .map(|t| Resolved::Terminal { id: t.id, project: t.project.clone() }),
+        }
+    }
+
+    fn snapshot(&self, status: &dyn LiveStatus, seq: &mut dyn FnMut() -> u32) -> StateSnapshot {
+        let _emit = self.emitting();
+        let (projects, records, titles, settings, access, recent) = {
+            let m = self.read();
+            let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
+            let records: Vec<_> = m.terminals.iter().filter(|t| m.project(&t.project).is_some()).cloned().collect();
+            (projects, records, m.program_titles.clone(), m.settings.clone(), m.access(), m.recent.clone())
+        };
+        let seq = seq();
+        let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), status.status(r.id))).collect();
+        StateSnapshot {
+            seq,
+            me: PrincipalKind::LocalShell,
+            projects,
+            tabs,
+            settings: Some(settings),
+            access: Some(access),
+            recent: Some(recent),
+        }
+    }
+
+    fn project(&self, id: &ProjectId) -> Option<ProjectRecord> {
+        self.read().project(id).cloned()
+    }
+
+    fn terminal_records(&self) -> Vec<TerminalRecord> {
+        self.read().terminals.clone()
+    }
+}
+
+/// Every terminal running, first run: the terminal side, for tests.
+#[cfg(test)]
+pub(crate) struct AllRunning;
+
+#[cfg(test)]
+impl LiveStatus for AllRunning {
+    fn status(&self, _: TerminalId) -> (u32, TabState) {
+        (1, TabState::Running)
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// A state whose every store port is `d`, for handler tests.
+#[cfg(test)]
+pub(crate) fn test_state(d: &Arc<SqlDomains>) -> crate::state::State {
+    tests::state(d)
+}
+
+crate::contract!(contract, super::SqlDomains::memory(std::sync::Arc::new(crate::ports::SystemClock)).unwrap());

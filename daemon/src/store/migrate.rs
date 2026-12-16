@@ -1,0 +1,364 @@
+//! Schema migrations: numbered SQL files, applied forward only, each in one transaction that also sets SQLite's
+//! `user_version`. Before the first pending migration of a store that already holds a schema, the file is copied
+//! with `VACUUM INTO` to `agentloft.db.bak-v<N>` (mode 0600; the last three are kept). A file whose version is past
+//! this build's is refused, unchanged.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Read;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+
+use super::{StoreError, io_error};
+
+/// One migration: the schema version it brings the store to, and its SQL.
+#[derive(Debug, Clone, Copy)]
+pub struct Migration {
+    pub version: u32,
+    pub sql: &'static str,
+}
+
+/// Every migration this build knows, numbered from 1 without gaps.
+pub const MIGRATIONS: &[Migration] = &[Migration { version: 1, sql: include_str!("../../migrations/0001_init.sql") }];
+
+/// How many backups are kept.
+const KEEP_BACKUPS: usize = 3;
+
+/// The newest version in `migrations` (0 for none).
+pub fn known(migrations: &[Migration]) -> u32 {
+    migrations.last().map_or(0, |m| m.version)
+}
+
+/// The store's schema version. A negative `user_version` (no agentloft writes one) reads as newer than anything.
+pub fn version(conn: &Connection) -> rusqlite::Result<u32> {
+    let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    Ok(u32::try_from(v).unwrap_or(u32::MAX))
+}
+
+/// The schema version of the file at `path`, read from its header (SQLite's `user_version` sits at byte 60, big
+/// endian) without SQLite: even a read-only connection to a WAL file creates its `-wal` and `-shm` files, and a
+/// newer agentloft's folder must be left exactly as it was. A file shorter than the header is new (version 0).
+///
+/// A newer version still held in a `-wal` file (a newer daemon that crashed) is missed here, and caught by
+/// [`run`] once the store is open, after SQLite has recovered the WAL; the data is not lost either way.
+pub(crate) fn version_from_header(path: &Path) -> Result<u32, StoreError> {
+    let mut header = Vec::with_capacity(HEADER_LEN);
+    File::open(path)
+        .and_then(|f| f.take(HEADER_LEN as u64).read_to_end(&mut header))
+        .map_err(|e| io_error("cannot read", path, e))?;
+    if header.len() < HEADER_LEN {
+        return Ok(0);
+    }
+    if !header.starts_with(SQLITE_MAGIC) {
+        return Err(StoreError::Io(format!("{} is not an SQLite file", path.display())));
+    }
+    let v = i32::from_be_bytes(header[60..64].try_into().expect("four bytes"));
+    // Negative: nothing agentloft writes, so newer than anything.
+    Ok(u32::try_from(v).unwrap_or(u32::MAX))
+}
+
+/// The length of an SQLite file's header, and its first bytes.
+const HEADER_LEN: usize = 100;
+const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
+
+/// Brings the store to the newest version in `migrations`. `db` is the file's path (`None` in memory), where the
+/// backup goes.
+pub(crate) fn run(conn: &mut Connection, db: Option<&Path>, migrations: &[Migration]) -> Result<(), StoreError> {
+    debug_assert!(numbered_from_one(migrations), "migrations must be numbered 1, 2, 3, ...");
+    let found = version(conn)?;
+    let known = known(migrations);
+    if found > known {
+        return Err(StoreError::Newer { found, known });
+    }
+    let pending: Vec<&Migration> = migrations.iter().filter(|m| m.version > found).collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    // Version 0 is a new, empty file: there is nothing to back up.
+    if found > 0
+        && let Some(db) = db
+    {
+        backup(conn, db, found)?;
+    }
+    for m in pending {
+        let tx = conn.transaction()?;
+        tx.execute_batch(m.sql).map_err(|e| StoreError::Sql(format!("migration {}: {e}", m.version)))?;
+        tx.pragma_update(None, "user_version", m.version)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+fn numbered_from_one(migrations: &[Migration]) -> bool {
+    migrations.iter().enumerate().all(|(i, m)| usize::try_from(m.version).is_ok_and(|v| v == i + 1))
+}
+
+/// The backup of a store at `version`: `<db>.bak-v<version>`.
+pub fn backup_path(db: &Path, version: u32) -> PathBuf {
+    let mut name = db.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".bak-v{version}"));
+    db.with_file_name(name)
+}
+
+/// Copies the store to its backup: into a temporary file created 0600 (a leftover from a crash is replaced), then
+/// renamed into place, then the oldest backups past the last three are deleted.
+fn backup(conn: &Connection, db: &Path, version: u32) -> Result<(), StoreError> {
+    let target = backup_path(db, version);
+    let mut tmp_name = target.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = target.with_file_name(tmp_name);
+    match fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io_error("cannot remove", &tmp, e)),
+    }
+    // An empty file of our own mode: VACUUM INTO fills it and keeps the mode, where a file it created would follow
+    // the umask.
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| io_error("cannot create", &tmp, e))?;
+    let tmp_str = tmp.to_str().ok_or_else(|| StoreError::Io(format!("not a UTF-8 path: {}", tmp.display())))?;
+    conn.execute("VACUUM INTO ?1", [tmp_str]).map_err(|e| StoreError::Sql(format!("backup to {tmp_str}: {e}")))?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|e| io_error("cannot chmod", &tmp, e))?;
+    fs::rename(&tmp, &target).map_err(|e| io_error("cannot rename", &tmp, e))?;
+    prune_backups(db)
+}
+
+/// Deletes all but the newest three backups of `db`.
+fn prune_backups(db: &Path) -> Result<(), StoreError> {
+    let dir = db.parent().unwrap_or(Path::new("."));
+    let mut prefix = db.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    prefix.push_str(".bak-v");
+    let mut found: Vec<(u32, PathBuf)> = fs::read_dir(dir)
+        .map_err(|e| io_error("cannot list", dir, e))?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            let version = name.strip_prefix(&prefix)?.parse().ok()?;
+            Some((version, entry.path()))
+        })
+        .collect();
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    for (_, path) in found.into_iter().skip(KEEP_BACKUPS) {
+        fs::remove_file(&path).map_err(|e| io_error("cannot remove", &path, e))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{DB_FILE, Store};
+    use rusqlite::OpenFlags;
+
+    const TEST_V2: Migration = Migration { version: 2, sql: "CREATE TABLE test_extra (x INTEGER) STRICT;" };
+    const BROKEN_V2: Migration = Migration { version: 2, sql: "CREATE TABLE test_extra (x INTEGER) STRICT; NOT SQL;" };
+
+    fn with(extra: &[Migration]) -> Vec<Migration> {
+        MIGRATIONS.iter().copied().chain(extra.iter().copied()).collect()
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn backups(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .filter(|n| n.contains(".bak-v"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn tables(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").unwrap();
+        stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    /// A v1 store in `dir` with one project row.
+    fn v1_with_a_row(dir: &Path) {
+        let store = Store::open(dir).unwrap();
+        store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO projects (id, name, folder, color, open, position, created_at)
+                     VALUES ('p_one', 'one', '/one', 'blue', 1, 0, 0)",
+                    [],
+                )
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn the_shipped_list_is_numbered_from_one() {
+        assert!(numbered_from_one(MIGRATIONS));
+        assert!(!numbered_from_one(&[TEST_V2]));
+    }
+
+    #[test]
+    fn a_migration_backs_up_first() {
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_a_row(dir.path());
+        assert!(backups(dir.path()).is_empty(), "nothing was pending past a fresh store");
+
+        let store = Store::open_with(dir.path(), &with(&[TEST_V2])).unwrap();
+        assert_eq!(store.read(version).unwrap(), 2);
+        let bak = backup_path(&dir.path().join(DB_FILE), 1);
+        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v1")]);
+        assert_eq!(mode(&bak), 0o600, "the backup holds what the store holds");
+        let copy = Connection::open_with_flags(&bak, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_eq!(version(&copy).unwrap(), 1, "the backup is the store before the migration");
+        let name: String = copy.query_row("SELECT name FROM projects WHERE id = 'p_one'", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "one");
+        assert!(!tables(&copy).contains(&"test_extra".to_string()));
+    }
+
+    #[test]
+    fn a_failed_migration_leaves_the_store_at_its_version_with_its_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_a_row(dir.path());
+        let err = Store::open_with(dir.path(), &with(&[BROKEN_V2])).err().expect("a broken migration fails");
+        assert!(matches!(&err, StoreError::Sql(m) if m.starts_with("migration 2")), "{err:?}");
+        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v1")]);
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.read(version).unwrap(), 1);
+        assert!(!store.read(|c| Ok(tables(c))).unwrap().contains(&"test_extra".to_string()), "rolled back whole");
+    }
+
+    #[test]
+    fn a_fresh_store_makes_no_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.read(version).unwrap(), known(MIGRATIONS));
+        assert!(backups(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn migrations_apply_to_an_empty_store_and_to_v1() {
+        let expected = [
+            "devices",
+            "guest_tabs",
+            "guests",
+            "invites",
+            "meta",
+            "projects",
+            "recent_folders",
+            "settings",
+            "tabs",
+            "terminals",
+        ];
+        let memory = Store::memory().unwrap();
+        assert_eq!(memory.read(version).unwrap(), 1);
+        assert_eq!(memory.read(|c| Ok(tables(c))).unwrap(), expected);
+
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_a_row(dir.path());
+        let reopened = Store::open(dir.path()).unwrap();
+        assert_eq!(reopened.read(version).unwrap(), 1);
+        assert_eq!(reopened.read(|c| Ok(tables(c))).unwrap(), expected);
+        let rows: i64 = reopened.read(|c| c.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))).unwrap();
+        assert_eq!(rows, 1, "a store at the newest version is opened as it is");
+        assert!(backups(dir.path()).is_empty(), "no backup when nothing is pending");
+    }
+
+    #[test]
+    fn a_newer_store_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_a_row(dir.path());
+        let db = dir.path().join(DB_FILE);
+        {
+            let raw = Connection::open(&db).unwrap();
+            raw.pragma_update(None, "user_version", 99).unwrap();
+        }
+        let listing = |d: &Path| {
+            let mut v: Vec<String> =
+                fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        let before = (fs::read(&db).unwrap(), fs::metadata(&db).unwrap().modified().unwrap(), listing(dir.path()));
+        // A file system with a coarse clock would hide a write made in the same tick.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        let err = Store::open(dir.path()).err().expect("a newer store is refused");
+        assert_eq!(err, StoreError::Newer { found: 99, known: known(MIGRATIONS) });
+        assert!(err.to_string().contains("this store was written by a newer agentloft"));
+        let after = (fs::read(&db).unwrap(), fs::metadata(&db).unwrap().modified().unwrap(), listing(dir.path()));
+        assert!(before.0 == after.0, "the file's bytes changed");
+        assert_eq!(before.1, after.1, "the file's mtime changed");
+        assert_eq!(before.2, after.2, "files appeared or went");
+    }
+
+    #[test]
+    fn the_header_version_is_sqlites_user_version() {
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_a_row(dir.path());
+        let db = dir.path().join(DB_FILE);
+        assert_eq!(version_from_header(&db).unwrap(), 1);
+        for v in [7, -1] {
+            Connection::open(&db).unwrap().pragma_update(None, "user_version", v).unwrap();
+            assert_eq!(version_from_header(&db).unwrap(), if v < 0 { u32::MAX } else { 7 });
+        }
+        let empty = dir.path().join("empty");
+        fs::write(&empty, b"").unwrap();
+        assert_eq!(version_from_header(&empty).unwrap(), 0, "a file created but never written is new");
+        let other = dir.path().join("other");
+        fs::write(&other, [b'x'; 200]).unwrap();
+        assert!(version_from_header(&other).is_err());
+    }
+
+    /// A newer daemon that crashed leaves its version in the `-wal` file, past the header: the store opens (SQLite
+    /// recovers the WAL), then refuses before migrating anything.
+    #[test]
+    fn a_newer_version_still_in_the_wal_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_a_row(dir.path());
+        let db = dir.path().join(DB_FILE);
+        let crashed = Connection::open(&db).unwrap();
+        crashed.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        crashed.pragma_update(None, "user_version", 99).unwrap();
+        // Never closed, as in a crash: no checkpoint moves the version into the header.
+        std::mem::forget(crashed);
+        assert_eq!(version_from_header(&db).unwrap(), 1);
+        let err = Store::open(dir.path()).err().expect("refused");
+        assert_eq!(err, StoreError::Newer { found: 99, known: known(MIGRATIONS) });
+        assert!(backups(dir.path()).is_empty(), "nothing was migrated or backed up");
+    }
+
+    #[test]
+    fn only_the_last_three_backups_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let steps: Vec<Migration> = (2..=5)
+            .map(|v| Migration {
+                version: v,
+                sql: Box::leak(format!("CREATE TABLE t{v} (x INTEGER) STRICT;").into_boxed_str()),
+            })
+            .collect();
+        v1_with_a_row(dir.path());
+        for n in 1..=steps.len() {
+            drop(Store::open_with(dir.path(), &with(&steps[..n])).unwrap());
+        }
+        assert_eq!(
+            backups(dir.path()),
+            vec![format!("{DB_FILE}.bak-v2"), format!("{DB_FILE}.bak-v3"), format!("{DB_FILE}.bak-v4")]
+        );
+    }
+
+    #[test]
+    fn a_leftover_temporary_backup_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_a_row(dir.path());
+        let db = dir.path().join(DB_FILE);
+        let mut stale = backup_path(&db, 1).into_os_string();
+        stale.push(".tmp");
+        fs::write(&stale, b"left by a crash").unwrap();
+        drop(Store::open_with(dir.path(), &with(&[TEST_V2])).unwrap());
+        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v1")]);
+    }
+}
