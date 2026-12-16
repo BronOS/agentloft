@@ -1,0 +1,204 @@
+// Share a project with a guest: who it is for, which tabs ("All tabs, and new ones" or "Only these tabs"), and when
+// the link expires. Guests only watch. The link is shown once, in this dialog: closing it forgets the link.
+
+import type { AccessInviteResult, InviteExpiry, ProjectInfo, ScopeKind, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { useId, useState, type FormEvent } from 'react'
+import { useApp, why } from '../context.ts'
+import { Dialog } from '../ui/dialog.tsx'
+import { copyText, KindMark, Notice } from '../ui/kit.tsx'
+import { toast } from '../ui/toast.tsx'
+
+const EXPIRES: [InviteExpiry, string][] = [
+  ['hour', 'In 1 hour'],
+  ['day', 'In 1 day'],
+  ['week', 'In 7 days'],
+]
+
+function until(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const sameDay = d.toDateString() === new Date().toDateString()
+  return d.toLocaleString(undefined, sameDay ? { hour: '2-digit', minute: '2-digit' } : { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+export function InviteDialog({
+  project,
+  tabs,
+  open,
+  onClose,
+}: {
+  project: ProjectInfo
+  tabs: readonly TabInfo[]
+  open: boolean
+  onClose: () => void
+}) {
+  const { session } = useApp()
+  const id = useId()
+  const [name, setName] = useState('Guest')
+  const [scope, setScope] = useState<ScopeKind>('all')
+  const [checked, setChecked] = useState<ReadonlySet<number>>(new Set())
+  const [expires, setExpires] = useState<InviteExpiry>('hour')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [made, setMade] = useState<AccessInviteResult | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  const close = () => {
+    // The link lives only here: closing forgets it.
+    setMade(null)
+    setCopied(false)
+    setError(null)
+    setName('Guest')
+    setScope('all')
+    setChecked(new Set())
+    setExpires('hour')
+    onClose()
+  }
+  const chosen = tabs.filter((t) => checked.has(t.terminal))
+  const canCreate = name.trim() !== '' && (scope === 'all' || chosen.length > 0) && !busy
+
+  const create = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!canCreate) return
+    setBusy(true)
+    setError(null)
+    try {
+      setMade(
+        await session.call('access.invite', {
+          project: project.id,
+          name: name.trim(),
+          scope,
+          tabs: scope === 'only' ? chosen.map((t) => t.terminal) : [],
+          expires,
+        }),
+      )
+    } catch (err) {
+      setError(why(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revoke = () => {
+    if (!made) return
+    session
+      .call('access.revokeInvite', { invite: made.invite })
+      .then(() => {
+        toast('Link revoked: it no longer works')
+        close()
+      })
+      .catch((err: unknown) => setError(why(err)))
+  }
+
+  const what = scope === 'all' ? 'all tabs, and new ones' : chosen.map((t) => t.title).join(', ')
+
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      title={`Share ${project.name}`}
+      width={520}
+      foot={
+        made ? (
+          <>
+            <button type="button" className="al-ghost al-start" onClick={revoke}>
+              Revoke
+            </button>
+            <button type="button" onClick={close}>
+              Done
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={close}>
+              Cancel
+            </button>
+            <button type="submit" form={`${id}-f`} className="al-primary" disabled={!canCreate}>
+              Create link
+            </button>
+          </>
+        )
+      }
+    >
+      {made ? (
+        <>
+          <Notice tone="ok" title={`Link for ${name.trim()}`}>
+            Works once, until {until(made.expiresAt)}. Watch only: {what}. It is shown only now: copy it before you close
+            this.
+          </Notice>
+          <div className="link">
+            <input readOnly value={made.link} aria-label="Invite link" onFocus={(e) => e.target.select()} />
+            <button type="button" className="al-primary" onClick={() => void copyText(made.link).then(setCopied)}>
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          {error ? <p className="al-help">{error}</p> : null}
+        </>
+      ) : (
+        <form id={`${id}-f`} className="invite" onSubmit={(e) => void create(e)}>
+          <p className="al-muted">A guest sees this project’s shared tabs and nothing else. The link works for one person, once.</p>
+          <div className="al-field">
+            <label htmlFor={`${id}-for`}>For</label>
+            <input id={`${id}-for`} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+            <span className="al-help">Shown in your guest list, and to you when they watch.</span>
+          </div>
+          <div className="al-field">
+            <span className="al-label">They can</span>
+            <span>Watch: they see the terminals, and cannot type in them.</span>
+          </div>
+          <div className="al-field">
+            <span className="al-label" id={`${id}-tl`}>
+              Tabs
+            </span>
+            <fieldset className="al-seg" aria-labelledby={`${id}-tl`}>
+              <label>
+                <input type="radio" name={`${id}-scope`} checked={scope === 'all'} onChange={() => setScope('all')} />
+                All tabs, and new ones
+              </label>
+              <label>
+                <input type="radio" name={`${id}-scope`} checked={scope === 'only'} onChange={() => setScope('only')} />
+                Only these tabs
+              </label>
+            </fieldset>
+            {scope === 'only' ? (
+              <div className="checks">
+                {tabs.length === 0 ? <span className="al-subtle">This project has no tabs yet.</span> : null}
+                {tabs.map((t) => (
+                  <label key={t.terminal}>
+                    <input
+                      type="checkbox"
+                      checked={checked.has(t.terminal)}
+                      onChange={(e) => {
+                        const next = new Set(checked)
+                        if (e.target.checked) next.add(t.terminal)
+                        else next.delete(t.terminal)
+                        setChecked(next)
+                      }}
+                    />
+                    <KindMark kind={t.kind} />
+                    {t.title}
+                  </label>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <div className="al-field">
+            <label htmlFor={`${id}-exp`}>Link expires</label>
+            <select id={`${id}-exp`} value={expires} onChange={(e) => setExpires(e.target.value as InviteExpiry)}>
+              {EXPIRES.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Notice tone="warn" title="This Mac only, for now">
+            agentloft listens on this Mac only: the link works in a browser on this Mac. Reaching it from another machine
+            comes in a later step. A guest sees what the shared tabs show, their scrollback included.
+          </Notice>
+          {error ? <p className="al-help">{error}</p> : null}
+        </form>
+      )}
+    </Dialog>
+  )
+}

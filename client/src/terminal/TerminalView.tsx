@@ -1,0 +1,250 @@
+// The shown tab's terminal: one xterm.js view, the notices above it, and the attachment to the daemon.
+
+import type { Settings, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { terminalTheme, palette, type Look } from '../look.ts'
+import type { Session } from '../session/session.ts'
+import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
+import { VisibleTerminal } from './visible.ts'
+import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
+
+/** The last viewport measured, for a new terminal's first size (`terminal.open` needs one before any view). */
+export const viewportHint = { cols: 100, rows: 30 }
+
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
+
+export type Size = { cols: number; rows: number; owner: number | null }
+
+/** A tab with something to show is attached: a running program, or an exited one's last screen. */
+export function attachable(tab: TabInfo): boolean {
+  return tab.state.kind === 'running' || tab.state.kind === 'exited'
+}
+
+export interface NoticeProps {
+  tone: Tone
+  title: string
+  text: string
+  actions: NoticeAction[]
+}
+
+export interface NoticeInput {
+  tab: TabInfo
+  owner: boolean
+  size: Size | null
+  connection: number | null
+  typed: boolean
+  trouble: string | null
+  folder: string | null
+  hostName: string
+  run: () => void
+  close: () => void
+  fit: () => void
+}
+
+/** The one notice the strip shows, most pressing first. */
+export function noticeFor(n: NoticeInput): NoticeProps | null {
+  const { tab, owner } = n
+  const program = tab.argv?.join(' ') ?? 'the shell'
+  const runAgain: NoticeAction[] = owner
+    ? [
+        { label: 'Run again', primary: true, onClick: n.run },
+        { label: 'Close tab', ghost: true, onClick: n.close },
+      ]
+    : []
+  if (n.trouble) return { tone: 'warn', title: 'This terminal cannot be shown right now', text: n.trouble, actions: [] }
+  switch (tab.state.kind) {
+    case 'stopped':
+      return {
+        tone: 'off',
+        title: `${tab.title} stopped when agentloft restarted`,
+        text: owner ? `Run again starts ${program} in this tab.` : 'The host can run it again.',
+        actions: runAgain,
+      }
+    case 'folderMissing':
+      return {
+        tone: 'warn',
+        title: 'The project folder is missing',
+        text: `${n.folder ?? 'The folder'} is not there any more. ${owner ? 'Run again once it is back, or close the tab.' : ''}`.trim(),
+        actions: runAgain,
+      }
+    case 'exited': {
+      const code = tab.state.code
+      return {
+        tone: code === 0 || code === null ? 'off' : 'error',
+        title: `${tab.title} exited${code === null ? '' : ` (code ${code})`}`,
+        text: 'The program finished. The tab stays so you can read the output.',
+        actions: runAgain,
+      }
+    }
+    case 'running':
+      break
+  }
+  if (!owner && n.typed)
+    return { tone: 'info', title: 'Read only', text: `${n.hostName} lets you watch, not type.`, actions: [] }
+  if (owner && n.size && n.size.owner !== null && n.connection !== null && n.size.owner !== n.connection)
+    return {
+      tone: 'info',
+      title: 'Sized for another screen',
+      text: `This terminal is ${n.size.cols}×${n.size.rows}, set by another window. Fit it to this one?`,
+      actions: [{ label: 'Fit to this screen', primary: true, onClick: n.fit }],
+    }
+  return null
+}
+
+function xtermLook(look: Look, font = 'SF Mono', size = 13, cursorBlink = false): XtermLook {
+  return { theme: terminalTheme(palette(look)), font, size, cursorBlink }
+}
+
+export function TerminalView({
+  session,
+  tab,
+  owner,
+  look,
+  settings,
+  folder,
+  hostName = 'The host',
+}: {
+  session: Session
+  tab: TabInfo | null
+  owner: boolean
+  look: Look
+  settings: Settings | null
+  folder: string | null
+  hostName?: string
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  const area = useRef<HTMLDivElement>(null)
+  const ctl = useRef<{ xterm: Xterm; visible: VisibleTerminal } | null>(null)
+  const [size, setSize] = useState<Size | null>(null)
+  const [trouble, setTrouble] = useState<string | null>(null)
+  /** The terminal a guest tried to type into; the notice shows while that terminal is shown. */
+  const [typedOn, setTypedOn] = useState<number | null>(null)
+  const [connection, setConnection] = useState<number | null>(session.client?.connection ?? null)
+  const termFont = settings?.termFont
+  const termSize = settings?.termSize
+  const cursorBlink = settings?.cursorBlink
+  const wanted = useMemo(
+    () => xtermLook(look, termFont, termSize, cursorBlink),
+    [look, termFont, termSize, cursorBlink],
+  )
+  const lookRef = useRef(wanted)
+
+  useEffect(() => {
+    if (!host.current || !area.current) return
+    const xterm = createXterm(host.current, area.current, lookRef.current)
+    const visible = new VisibleTerminal({
+      sink: {
+        snapshot: (cols, rows, bytes) => xterm.snapshot(cols, rows, bytes),
+        output: (bytes) => xterm.output(bytes),
+        size: (cols, rows, o) => {
+          xterm.resize(cols, rows)
+          setSize({ cols, rows, owner: o })
+        },
+        exit: () => {},
+        trouble: setTrouble,
+        clear: () => {
+          xterm.clear()
+          setSize(null)
+          setTrouble(null)
+        },
+      },
+      viewport: () => {
+        const m = xterm.measure()
+        if (m) Object.assign(viewportHint, m)
+        return m ?? { cols: 80, rows: 24 }
+      },
+      onError: (_, e) => setTrouble(e instanceof Error ? e.message : String(e)),
+    })
+    ctl.current = { xterm, visible }
+    const pane = area.current
+    const offs: (() => void)[] = []
+    if (owner) {
+      xterm.onInput((data) => {
+        const terminal = visible.stream?.terminal
+        if (terminal !== undefined) session.call('terminal.input', { terminal, data }).catch(() => {})
+      })
+    } else {
+      // A guest's keys never reach the program; the first one says why.
+      const said = (e: Event) => {
+        if (e instanceof KeyboardEvent && (e.metaKey || MODIFIERS.has(e.key))) return
+        setTypedOn(visible.stream?.terminal ?? null)
+      }
+      pane.addEventListener('keydown', said, true)
+      pane.addEventListener('paste', said, true)
+      offs.push(() => {
+        pane.removeEventListener('keydown', said, true)
+        pane.removeEventListener('paste', said, true)
+      })
+    }
+    offs.push(
+      session.onClient((c) => {
+        setConnection(c?.connection ?? null)
+        visible.setClient(c)
+      }),
+    )
+    visible.setClient(session.client)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const ro = new ResizeObserver(() => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const m = xterm.measure()
+        if (!m) return
+        Object.assign(viewportHint, m)
+        visible.viewport(m.cols, m.rows)
+      }, 100)
+    })
+    ro.observe(pane)
+    return () => {
+      clearTimeout(timer)
+      ro.disconnect()
+      for (const off of offs) off()
+      visible.dispose()
+      xterm.dispose()
+      ctl.current = null
+    }
+  }, [session, owner])
+
+  const terminal = tab && attachable(tab) ? tab.terminal : null
+  const run = tab?.run ?? 0
+  useEffect(() => {
+    ctl.current?.visible.show(terminal === null ? null : { terminal, run })
+  }, [terminal, run])
+
+  useEffect(() => {
+    lookRef.current = wanted
+    ctl.current?.xterm.setLook(wanted)
+  }, [wanted])
+
+  const notice = tab
+    ? noticeFor({
+        tab,
+        owner,
+        size,
+        connection,
+        typed: typedOn !== null && typedOn === terminal,
+        trouble,
+        folder,
+        hostName,
+        run: () => void session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
+        close: () => void session.call('terminal.close', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
+        fit: () => void session.call('terminal.fit', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
+      })
+    : null
+
+  return (
+    <div className="cb">
+      {notice ? (
+        <div className="strip">
+          <Notice tone={notice.tone} title={notice.title} actions={notice.actions}>
+            {notice.text}
+          </Notice>
+        </div>
+      ) : null}
+      <div className="panes">
+        <div className="pane" ref={area} data-terminal={terminal ?? undefined}>
+          <div className="term-host" ref={host} />
+        </div>
+      </div>
+    </div>
+  )
+}

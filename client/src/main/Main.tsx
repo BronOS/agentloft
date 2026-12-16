@@ -1,0 +1,291 @@
+// The main window: the rail, the side panel, the bar, and the centre card with the shown tab's terminal. The guest
+// view is the same window with less: no rail, no + menu, no settings, the project button disabled.
+
+import type { Launch, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useApp, why } from '../context.ts'
+import { navigate } from '../router.ts'
+import { InviteDialog } from '../settings/InviteDialog.tsx'
+import { TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
+import { Icon, KindMark, Notice, Status } from '../ui/kit.tsx'
+import { Menu, MenuItem } from '../ui/menu.tsx'
+import { toast, Toasts } from '../ui/toast.tsx'
+import { CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
+import { PlusMenu, ProjectButton, projectColour, Rail, TabList } from './Side.tsx'
+import { selection, tabStatus } from './tabs.ts'
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+
+export function Main({ route }: { route: { project?: string; terminal?: number } }) {
+  const app = useApp()
+  const { session, model, guest, look } = app
+  const view = useSyncExternalStore(session.subscribe, session.getView)
+  const { project, tab } = selection(model, route)
+  const tabs = project ? (model.tabs[project.id] ?? []) : []
+  const [left, setLeft] = useState(true)
+  const [drawer, setDrawer] = useState(false)
+  const [finder, setFinder] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [command, setCommand] = useState(false)
+  const [renaming, setRenaming] = useState<TabInfo | null>(null)
+  const [sharing, setSharing] = useState(false)
+  const [fresh, setFresh] = useState<number | null>(null)
+  const [justOpened, setJustOpened] = useState<string[]>([])
+
+  const go = (p: string | undefined, terminal?: number) => {
+    setDrawer(false)
+    navigate(guest ? { page: 'guest', ...(terminal === undefined ? {} : { terminal }) } : { page: 'main', ...(p ? { project: p } : {}), ...(terminal === undefined ? {} : { terminal }) })
+  }
+
+  const openTab = (launch: Launch, title?: string) => {
+    if (!project) return
+    session
+      .call('terminal.open', { project: project.id, launch, ...(title ? { title } : {}), cols: viewportHint.cols, rows: viewportHint.rows })
+      .then(({ terminal }) => {
+        setFresh(terminal)
+        if (model.settings?.switchToOpened ?? true) go(project.id, terminal)
+      })
+      .catch((e: unknown) => toast(`The tab did not open: ${why(e)}`, { error: true }))
+  }
+
+  const step = (by: number) => {
+    if (!tabs.length) return
+    const at = tabs.findIndex((t) => t.terminal === tab?.terminal)
+    const next = tabs[(at + by + tabs.length) % tabs.length]!
+    go(project?.id, next.terminal)
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const cmd = isMac ? e.metaKey : e.ctrlKey
+      if (document.querySelector('dialog[open]')) return
+      const key = e.key.toLowerCase()
+      if (cmd && e.shiftKey && key === 'a') {
+        e.preventDefault()
+        setFinder(true)
+      } else if (e.ctrlKey && e.key === 'Tab') {
+        e.preventDefault()
+        step(e.shiftKey ? -1 : 1)
+      } else if (guest) {
+        // A guest gets only the finder and ⌃Tab.
+      } else if (cmd && !e.shiftKey && key === 'b') {
+        e.preventDefault()
+        setLeft((l) => !l)
+      } else if (cmd && e.key === ',') {
+        e.preventDefault()
+        navigate({ page: 'settings' })
+      }
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  })
+
+  useEffect(() => {
+    document.title = project ? `${tab ? `${tab.title} — ` : ''}${project.name}${guest ? ' (guest)' : ''} — agentloft` : 'agentloft'
+  }, [project, tab, guest])
+
+  const watching = project && model.access ? model.access.guests.filter((g) => g.project === project.id && g.online) : []
+  const st = tab ? tabStatus(tab) : null
+
+  return (
+    <div
+      className={`window${drawer ? ' drawer-open' : ''}`}
+      data-left={left ? 'open' : 'closed'}
+      data-guest={guest ? '' : undefined}
+    >
+      {guest ? null : <Rail current={project} onOpenFolder={() => setOpening(true)} />}
+      <aside className="side" aria-label="Tabs">
+        {project ? (
+          <>
+            <ProjectButton project={project} onOpenFolder={() => setOpening(true)} onShare={() => setSharing(true)} />
+            {guest ? null : <PlusMenu project={project} onOpen={openTab} onCommand={() => setCommand(true)} />}
+            <div className="cap">
+              <span>Tabs</span>
+              <span className="n">{tabs.length}</span>
+            </div>
+            <TabList tabs={tabs} current={tab} fresh={fresh} onSelect={(t) => go(project.id, t.terminal)} />
+          </>
+        ) : null}
+      </aside>
+      <header className="bar">
+        <button type="button" className="tb icon drawerbtn" aria-label="Tabs" onClick={() => setDrawer((d) => !d)}>
+          <Icon name="list" />
+        </button>
+        <div className="crumb">
+          {project ? (
+            <>
+              <span className="pd" style={projectColour(project)} />
+              {project.name}
+              {tab ? (
+                <>
+                  <Icon name="chevr" />
+                  <b>{tab.title}</b>
+                </>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+        {guest ? (
+          <span className="al-chip" data-tone="accent" style={{ marginLeft: 8 }}>
+            Guest · read only
+          </span>
+        ) : null}
+        <span className="sp" />
+        <button type="button" className="tb tabsbtn" onClick={() => setFinder(true)}>
+          <Icon name="list" />
+          {tabs.length} tabs
+        </button>
+        <button type="button" className="tb wide-only" title="Search all tabs (⇧⌘A)" onClick={() => setFinder(true)}>
+          <Icon name="search" />
+          Search tabs
+          <kbd>⇧⌘A</kbd>
+        </button>
+        {guest || !project ? null : (
+          <button type="button" className="tb wide-only" title={`Guests in ${project.name}`} onClick={() => setSharing(true)}>
+            {watching.length ? (
+              <>
+                <span className="who" aria-hidden="true">
+                  {watching[0]!.name.slice(0, 1).toUpperCase()}
+                </span>
+                {watching.length === 1 ? `${watching[0]!.name} is watching` : `${watching.length} guests are watching`}
+              </>
+            ) : (
+              <>
+                <Icon name="users" />
+                Share
+              </>
+            )}
+          </button>
+        )}
+        <span className="tb-sep wide-only" />
+        <button
+          type="button"
+          className="tb icon wide-only"
+          aria-pressed={left}
+          title="Tab list (⌘B)"
+          aria-label="Tab list"
+          onClick={() => setLeft((l) => !l)}
+        >
+          <Icon name="list" />
+        </button>
+      </header>
+      <main className="card centre" aria-label={tab ? tab.title : 'Terminal'}>
+        {view.status.kind === 'reconnecting' ? (
+          <div className="reconnecting">
+            <Notice
+              tone="warn"
+              title="Reconnecting to agentloft…"
+              actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}
+            >
+              The connection dropped. The terminals keep running; the next try is in {Math.ceil(view.status.inMs / 1000)} s.
+            </Notice>
+          </div>
+        ) : null}
+        {!project ? (
+          <div className="al-empty">
+            <b>No project open</b>
+            <span>{guest ? 'Nothing is shared with you right now.' : 'Open a folder to start.'}</span>
+            {guest ? null : (
+              <button type="button" className="al-primary" onClick={() => setOpening(true)}>
+                Open a project
+              </button>
+            )}
+          </div>
+        ) : !tab ? (
+          <div className="al-empty">
+            <b>No tabs in this project</b>
+            <span>{guest ? 'The host has not shared a tab yet.' : 'Start a shell or a command.'}</span>
+            {guest ? null : (
+              <button type="button" className="al-primary" onClick={() => openTab({ kind: 'shell' })}>
+                New shell
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="ch">
+              {st ? <Status st={st.st} label={st.label} /> : null}
+              <KindMark kind={tab.kind} />
+              <span className="title">{tab.title}</span>
+              <span className="meta">{tab.argv ? tab.argv.join(' ') : 'shell'}</span>
+              <span className="sp" />
+              {guest ? null : <TabActions tab={tab} onRename={() => setRenaming(tab)} />}
+            </div>
+          </>
+        )}
+        <TerminalViewSlot hidden={!tab}>
+          <TerminalView
+            session={session}
+            tab={tab}
+            owner={!guest}
+            look={look}
+            settings={model.settings}
+            folder={project?.folder ?? null}
+          />
+        </TerminalViewSlot>
+      </main>
+      <Finder
+        open={finder}
+        onClose={() => setFinder(false)}
+        onPick={(h: Hit) => go(h.project.id, h.tab.terminal)}
+      />
+      {guest ? null : (
+        <>
+          <OpenProject
+            open={opening}
+            onClose={() => setOpening(false)}
+            justOpened={justOpened}
+            onOpened={(p: ProjectInfo) => {
+              if (p.folder) setJustOpened((j) => [p.folder!, ...j.filter((f) => f !== p.folder)])
+              go(p.id)
+            }}
+          />
+          <CommandDialog open={command} onClose={() => setCommand(false)} onRun={(argv) => openTab({ kind: 'command', argv }, argv.join(' '))} />
+          <RenameDialog tab={renaming} onClose={() => setRenaming(null)} />
+          {project ? <InviteDialog project={project} tabs={tabs} open={sharing} onClose={() => setSharing(false)} /> : null}
+        </>
+      )}
+      <Toasts />
+    </div>
+  )
+}
+
+/** The terminal view stays mounted while no tab is shown, so the one xterm.js view and its WebGL context live on. */
+function TerminalViewSlot({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+  return (
+    <div className="slot" hidden={hidden}>
+      {children}
+    </div>
+  )
+}
+
+const fail = (e: unknown) => toast(why(e), { error: true })
+
+function TabActions({ tab, onRename }: { tab: TabInfo; onRename: () => void }) {
+  const { session } = useApp()
+  return (
+    <Menu
+      label="Tab actions"
+      where="end"
+      trigger={(t) => (
+        <button type="button" className="al-ghost al-icon al-small" aria-label="Tab actions" {...t}>
+          <Icon name="dots" />
+        </button>
+      )}
+    >
+      <MenuItem onSelect={onRename}>
+        <Icon name="pen" />
+        <span className="al-lbl">Rename…</span>
+      </MenuItem>
+      <MenuItem onSelect={() => void session.call('terminal.fit', { terminal: tab.terminal }).catch(fail)}>
+        <Icon name="fit" />
+        <span className="al-lbl">Fit to this screen</span>
+      </MenuItem>
+      <hr />
+      <MenuItem danger onSelect={() => void session.call('terminal.close', { terminal: tab.terminal }).catch(fail)}>
+        <Icon name="close" />
+        <span className="al-lbl">Close tab</span>
+      </MenuItem>
+    </Menu>
+  )
+}

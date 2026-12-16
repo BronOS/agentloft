@@ -5,6 +5,7 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "react/react-in-jsx-scope": "off",
+    "react/no-unstable-nested-components": ["warn", { "allowAsProps": true }],
     "react/exhaustive-deps": "error",
     "react/no-danger": "error",
     "no-eval": "error",

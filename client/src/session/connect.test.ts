@@ -1,0 +1,115 @@
+import type { ServerMessage, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { memoryStorage, snapshot, StubSocket } from '../../test/daemon-stub.ts'
+import { backoffMs, Session } from './session.ts'
+import { CREDENTIAL_KEY } from './store.ts'
+
+beforeEach(() => {
+  StubSocket.opened = []
+  StubSocket.hello = null
+  vi.stubGlobal('WebSocket', StubSocket)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const until = (check: () => boolean) => vi.waitFor(() => expect(check()).toBe(true), { timeout: 3000 })
+
+const tab = (terminal: number, title: string): TabInfo => ({
+  terminal,
+  project: 'p1',
+  title,
+  kind: 'shell',
+  argv: null,
+  run: 1,
+  state: { kind: 'running' },
+})
+const event = (seq: number, data: TabInfo): ServerMessage => ({ type: 'event', topic: 'terminal.changed', seq, data })
+
+function start() {
+  const keys = memoryStorage()
+  keys.setItem(CREDENTIAL_KEY.owner, 'cred')
+  const s = new Session({ url: 'ws://x/ws', role: 'owner', keys, flags: memoryStorage(), reload: () => {} })
+  s.start()
+  return s
+}
+
+describe('connect and sync', () => {
+  it('stale events dropped: at or below the snapshot’s seq they are already in it', async () => {
+    const s = start()
+    await until(() => StubSocket.opened.length === 1)
+    const socket = StubSocket.opened[0]!
+    let syncId = -1
+    socket.serve((r) => {
+      if (r.method === 'state.sync') syncId = r.id
+      return undefined
+    })
+    await until(() => syncId > 0)
+    // Events race the snapshot: seq 1 and 2 are in it (seq 2), seq 3 is not.
+    socket.push(event(1, tab(1, 'one (stale)')))
+    socket.push(event(2, tab(1, 'two (stale)')))
+    socket.push(event(3, tab(1, 'three')))
+    socket.push({ type: 'response', id: syncId, result: snapshot({ seq: 2, tabs: [tab(1, 'from snapshot')] }) })
+    await until(() => s.view.status.kind === 'live')
+    await until(() => s.view.model?.tabs.p1?.[0]?.title === 'three')
+    socket.push(event(4, tab(1, 'four')))
+    await until(() => s.view.model?.tabs.p1?.[0]?.title === 'four')
+    s.stop()
+  })
+
+  it('a gap triggers state.sync, and the new snapshot replaces the model', async () => {
+    const s = start()
+    await until(() => StubSocket.opened.length === 1)
+    const socket = StubSocket.opened[0]!
+    let syncs = 0
+    socket.serve((r) => {
+      if (r.method !== 'state.sync') return undefined
+      syncs++
+      const tabs = syncs === 1 ? [tab(1, 'a')] : [tab(1, 'a'), tab(2, 'b')]
+      return { type: 'response', id: r.id, result: snapshot({ seq: syncs === 1 ? 0 : 5, tabs }) }
+    })
+    await until(() => s.view.status.kind === 'live')
+    socket.push(event(1, tab(1, 'a1')))
+    await until(() => s.view.model?.tabs.p1?.[0]?.title === 'a1')
+    socket.push(event(5, tab(1, 'after a gap'))) // 2-4 were lost
+    await until(() => syncs === 2)
+    await until(() => s.view.model?.tabs.p1?.length === 2)
+    s.stop()
+  })
+
+  it('a dropped connection reconnects with backoff, syncs again and re-announces the client', async () => {
+    const s = start()
+    s.setAppearance({ termFg: '#111111', termBg: '#eeeeee', cursor: '#cc6600' })
+    const clients: (number | null)[] = []
+    s.onClient((c) => clients.push(c ? c.connection : null))
+    await until(() => StubSocket.opened.length === 1)
+    for (const sock of [StubSocket.opened[0]!]) sock.serve((r) => ({ type: 'response', id: r.id, result: r.method === 'state.sync' ? snapshot() : {} }))
+    await until(() => s.view.status.kind === 'live')
+    expect(StubSocket.opened[0]!.requests.map((r) => r.method)).toEqual(['state.sync', 'client.appearance'])
+    StubSocket.opened[0]!.serverClose(1006)
+    await until(() => s.view.status.kind === 'reconnecting')
+    expect(s.view.status).toEqual({ kind: 'reconnecting', attempt: 1, inMs: 500 })
+    await until(() => StubSocket.opened.length === 2)
+    StubSocket.opened[1]!.serve((r) => ({ type: 'response', id: r.id, result: r.method === 'state.sync' ? snapshot() : {} }))
+    await until(() => s.view.status.kind === 'live')
+    expect(StubSocket.opened[1]!.requests.map((r) => r.method)).toEqual(['state.sync', 'client.appearance'])
+    expect(clients).toEqual([7, null, 7])
+    s.stop()
+  })
+
+  it('backoff doubles from 0.5 s to a 5 s cap', () => {
+    expect([1, 2, 3, 4, 5, 9].map(backoffMs)).toEqual([500, 1000, 2000, 4000, 5000, 5000])
+  })
+
+  it('appearance is sent again only when it changes', async () => {
+    const s = start()
+    await until(() => StubSocket.opened.length === 1)
+    const socket = StubSocket.opened[0]!
+    socket.serve((r) => ({ type: 'response', id: r.id, result: r.method === 'state.sync' ? snapshot() : {} }))
+    await until(() => s.view.status.kind === 'live')
+    const a = { termFg: '#111111', termBg: '#eeeeee', cursor: '#cc6600' }
+    s.setAppearance(a)
+    s.setAppearance({ ...a })
+    s.setAppearance({ ...a, termBg: '#000000' })
+    await until(() => socket.requests.filter((r) => r.method === 'client.appearance').length === 2)
+    s.stop()
+  })
+})
