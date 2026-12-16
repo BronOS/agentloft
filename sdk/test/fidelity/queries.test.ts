@@ -3,14 +3,13 @@
 import { before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { join } from 'node:path'
 
 import headless from '@xterm/headless'
 
 import { muteQueries } from '../../src/mute-queries.ts'
-import { buildTools, root, write } from './harness.ts'
+import { bin } from '../bins.ts'
+import { buildTools, write } from './harness.ts'
 
-const tool = join(root, 'target', 'debug', 'fidelity-snapshot')
 
 /** Each query, in states that change its answer. */
 const cases: Record<string, string> = {
@@ -38,7 +37,7 @@ const cases: Record<string, string> = {
 }
 
 function daemonReplies(stream: string): string {
-  return execFileSync(tool, ['--replies', '20', '5'], { input: stream, timeout: 30_000 }).toString('latin1')
+  return execFileSync(bin('fidelity-snapshot'), ['--replies', '20', '5'], { input: stream, timeout: 30_000 }).toString('latin1')
 }
 
 async function xtermReplies(stream: string, muted: boolean): Promise<string> {

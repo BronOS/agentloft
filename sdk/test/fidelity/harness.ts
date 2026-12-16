@@ -12,11 +12,11 @@ import type { Terminal } from '@xterm/headless'
 import unicode11 from '@xterm/addon-unicode11'
 
 import { muteQueries } from '../../src/mute-queries.ts'
+import { bin } from '../bins.ts'
 import { compareTerminals } from './compare.ts'
 
 export const root = join(import.meta.dirname, '..', '..', '..')
 export const fixturesDir = join(root, 'fixtures', 'terminal')
-const snapshotTool = join(root, 'target', 'debug', 'fidelity-snapshot')
 
 /** The scrollback every terminal here keeps: what a snapshot carries. */
 export const SCROLLBACK = 1000
@@ -79,12 +79,9 @@ export function encodeFixture(header: Header, chunks: Uint8Array[]): Uint8Array 
   return Uint8Array.from(parts.flatMap((p) => [...p]))
 }
 
+/** Builds the snapshot tool; the tests run this process's own copy of it (`bins.ts`). */
 export function buildTools(): void {
-  execFileSync('cargo', ['build', '-q', '-p', 'agentloft-daemon', '--bin', 'fidelity-snapshot'], {
-    cwd: root,
-    stdio: 'inherit',
-    timeout: 600_000,
-  })
+  bin('fidelity-snapshot')
 }
 
 export interface Snapshot {
@@ -95,7 +92,7 @@ export interface Snapshot {
 
 /** The grid's snapshots at `cuts` (byte offsets) of the fixture at `path`. */
 export function snapshotsAt(grid: string, path: string, cuts: number[]): Map<number, Snapshot> {
-  const out = execFileSync(snapshotTool, ['--grid', grid, path], {
+  const out = execFileSync(bin('fidelity-snapshot'), ['--grid', grid, path], {
     input: cuts.join(' '),
     maxBuffer: 1 << 30,
     timeout: 300_000,
