@@ -28,7 +28,7 @@ export function renderInApp(
     },
     onClient: () => () => {},
     subscribe: () => () => {},
-    getView: () => ({ status: { kind: 'live' }, model: null }),
+    getView: () => ({ status: { kind: 'live' }, model: null, updated: false }),
   } as unknown as Session
   const model = fromSnapshot(snapshot({ tabs: opts.tabs ?? [], access: opts.access ?? null, settings: opts.settings ?? null }))
   const r = render(

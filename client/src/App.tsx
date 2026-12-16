@@ -56,11 +56,24 @@ export function App({ session }: { session: Session }) {
   const ctx = { session, model, look, guest }
   return (
     <AppCtx.Provider value={ctx}>
+      {view.updated ? <UpdatedBar /> : null}
       {route.page === 'settings' && !guest ? (
         <Settings section={route.section} />
       ) : (
         <Main route={route.page === 'main' ? route : route.page === 'guest' && route.terminal !== undefined ? { terminal: route.terminal } : {}} />
       )}
     </AppCtx.Provider>
+  )
+}
+
+/** The daemon now serves a newer client than this page: say so, and leave the reload to the person. */
+function UpdatedBar() {
+  return (
+    <div className="update-bar">
+      <output>agentloft was updated.</output>
+      <button type="button" className="al-small al-primary" onClick={() => location.reload()}>
+        Reload
+      </button>
+    </div>
   )
 }
