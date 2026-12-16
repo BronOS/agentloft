@@ -118,8 +118,12 @@ pub fn security_headers(no_store: bool) -> Vec<(&'static str, &'static str)> {
     let mut headers = vec![
         (
             "content-security-policy",
-            "default-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
-             form-action 'none'; object-src 'none'",
+            // Inline styles are allowed because the terminal library injects its styles at run time from the theme
+            // (no hash or nonce fits), and its DOM renderer, the fallback when WebGL fails, is unusable without
+            // them. Scripts stay strict, and Trusted Types are enforced for them.
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; \
+             frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; \
+             require-trusted-types-for 'script'",
         ),
         ("referrer-policy", "no-referrer"),
         ("x-content-type-options", "nosniff"),
@@ -311,10 +315,21 @@ mod tests {
             let headers = security_headers(no_store);
             assert!(headers.iter().all(|(k, _)| *k != "set-cookie" && !k.starts_with("access-control-")));
             let csp = headers.iter().find(|(k, _)| *k == "content-security-policy").unwrap().1;
-            for part in ["frame-ancestors 'none'", "script-src 'self'", "base-uri 'none'"] {
+            for part in [
+                "frame-ancestors 'none'",
+                "script-src 'self';",
+                "base-uri 'none'",
+                "require-trusted-types-for 'script'",
+                "connect-src 'self';",
+            ] {
                 assert!(csp.contains(part), "{part}");
             }
-            assert!(!csp.contains("unsafe-inline"));
+            // Only styles may be inline; never scripts.
+            let script = csp.split(';').find(|d| d.trim().starts_with("script-src")).unwrap();
+            assert!(!script.contains("unsafe"), "{script}");
+            assert!(!csp.contains("unsafe-eval"));
+            assert_eq!(csp.matches("unsafe-inline").count(), 1);
+            assert!(csp.contains("style-src 'self' 'unsafe-inline'"));
             assert_eq!(headers.iter().any(|(k, v)| *k == "cache-control" && *v == "no-store"), no_store);
         }
     }
