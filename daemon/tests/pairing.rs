@@ -66,3 +66,48 @@ async fn a_removed_device_s_pending_invites_each_get_an_ended_line() {
     assert!(ended.iter().any(|l| l.contains(&format!("device {device}"))), "{ended:?}");
     assert!(ended.iter().any(|l| l.contains(&format!("invite {invite}"))), "the invite's own line: {ended:?}");
 }
+
+/// Removing a device ends the guests who came in by its invites (a device is removed when it is lost): the guest's
+/// socket is closed with 4403, its credential is refused after, and the access log has its own `ended` line.
+#[tokio::test]
+async fn a_removed_device_s_guests_end_with_it() {
+    let folder = Folder::new("pairing-guests");
+    let d = Daemon::start(&folder.0);
+    let mut mac = tcp(&d).await;
+    assert_eq!(mac.hello(&d.token).await["type"], "welcome");
+    let project = mac.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let invite = |name: &str| json!({"project": project, "name": name, "scope": "all", "tabs": [], "expires": "hour"});
+    let link = mac.call("access.pairLink", json!({})).await;
+    let link = link["result"]["link"].as_str().unwrap_or_else(|| panic!("{link}")).to_string();
+
+    let mut browser = tcp(&d).await;
+    let welcome = browser.hello(&credential(&redeem(&d, "pair", &secret(&link)).await)).await;
+    let device = welcome["principal"]["device"].as_str().unwrap_or_else(|| panic!("{welcome}")).to_string();
+    let theirs = browser.call("access.invite", invite("Theirs")).await;
+    let theirs = credential(&redeem(&d, "invite", &secret(theirs["result"]["link"].as_str().unwrap())).await);
+    let mine = mac.call("access.invite", invite("Mine")).await;
+    let mine = credential(&redeem(&d, "invite", &secret(mine["result"]["link"].as_str().unwrap())).await);
+
+    let mut guest = tcp(&d).await;
+    let welcome = guest.hello(&theirs).await;
+    let guest_id = welcome["principal"]["guest"].as_str().unwrap_or_else(|| panic!("{welcome}")).to_string();
+    let mut other = tcp(&d).await;
+    assert_eq!(other.hello(&mine).await["type"], "welcome");
+
+    let removed = mac.call("access.removeDevice", json!({"device": device})).await;
+    assert!(removed.get("result").is_some(), "{removed}");
+    let closing = async { while guest.next_text().await.is_some() {} };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), closing).await;
+    assert_eq!(guest.closed, Some(agentloft_protocol::close::ACCESS_REMOVED), "the guest's socket ends with 4403");
+    let mut again = tcp(&d).await;
+    let refused = again.hello(&theirs).await;
+    assert_ne!(refused["type"], "welcome", "its credential is refused: {refused}");
+
+    // A guest invited by another device stays.
+    let state = other.call("state.sync", json!({})).await;
+    assert!(state.get("result").is_some(), "the Mac's guest is still in: {state}");
+    let log = std::fs::read_to_string(d.data.join("access.log")).unwrap();
+    let ended: Vec<&str> = log.lines().filter(|l| l.contains("\"ended\"")).collect();
+    assert!(ended.iter().any(|l| l.contains(&format!("guest {guest_id} (with device {device})"))), "{ended:?}");
+}

@@ -205,8 +205,8 @@ pub struct InviteRecord {
 }
 
 /// Whether removing a device also ends the guests who redeemed its invites (its pending invites are always revoked).
-/// The owner's decision, still open: this line is it.
-pub const GUESTS_END_WITH_THEIR_DEVICE: bool = false;
+/// The owner's decision: yes, since a device is removed when it is lost.
+pub const GUESTS_END_WITH_THEIR_DEVICE: bool = true;
 
 /// Why an invite was not redeemed. Unknown, used, expired and revoked are one answer: the caller learns nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,8 +325,8 @@ pub trait AccessStore: Send + Sync {
 /// The one revoke path: [`AccessStore::end`] with a closer that closes the identities' connections (4403), then,
 /// with the lock released, each connection is disconnected.
 pub trait Revoke: Send + Sync {
-    /// Ends `what`; answers the invites revoked along with it (a removed device's pending ones), for the access log.
-    fn end(&self, what: Ending) -> Result<Vec<InviteId>, DomainError>;
+    /// Ends `what`; answers what ended with it (a removed device's guests and pending invites), for the access log.
+    fn end(&self, what: Ending) -> Result<Ended, DomainError>;
 }
 
 /// What an [`AccessStore::end`] ended: the identities whose access ended, and the invites revoked along with a

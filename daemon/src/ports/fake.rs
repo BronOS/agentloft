@@ -872,7 +872,7 @@ impl Fanout for RecordingFanout {
 pub struct NotBuilt;
 
 impl Revoke for NotBuilt {
-    fn end(&self, _: Ending) -> Result<Vec<InviteId>, DomainError> {
+    fn end(&self, _: Ending) -> Result<Ended, DomainError> {
         Err(DomainError::Store("not built yet".into()))
     }
 }
