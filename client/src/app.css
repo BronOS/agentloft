@@ -55,6 +55,11 @@ body { margin: 0; overflow: hidden; }
 .vt.new { animation: flash 1.2s; }
 @keyframes flash { from { background: var(--al-accent-soft); } }
 @media (prefers-reduced-motion: reduce) { .vt.new { animation: none; } }
+.vt-row { position: relative; }
+/* The x shows on hover and focus, and always on the current tab; the label makes room for it. */
+.vt-x { position: absolute; right: 4px; top: 50%; translate: 0 -50%; opacity: 0; }
+.vt-row:is(:hover, :focus-within) .vt-x, .vt-row:has(.vt[aria-current='true']) .vt-x { opacity: 1; }
+.vt-row:has(.vt-x) .vt { padding-right: 30px; }
 .tabs .empty { padding: 8px 10px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 
 .bar { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 4px; min-width: 0; }

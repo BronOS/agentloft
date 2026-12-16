@@ -121,6 +121,7 @@ export function TerminalView({
   settings,
   folder,
   hostName = 'The host',
+  onClose,
 }: {
   session: Session
   tab: TabInfo | null
@@ -129,6 +130,8 @@ export function TerminalView({
   settings: Settings | null
   folder: string | null
   hostName?: string
+  /** Closes a tab the way the tab list does; without it, the notice's Close tab closes it directly. */
+  onClose?: (tab: TabInfo) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -308,7 +311,8 @@ export function TerminalView({
           focusTerminal(tab.terminal)
           session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e)))
         },
-        close: () => void session.call('terminal.close', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
+        close: () =>
+          onClose ? onClose(tab) : void session.call('terminal.close', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
         fit: () => void session.call('terminal.fit', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
       })
     : null

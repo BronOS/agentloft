@@ -10,7 +10,7 @@ import { focusTerminal, openedHere, TerminalView, viewportHint } from '../termin
 import { Icon, KindMark, Notice, Status } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
-import { CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
+import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
 import { PlusMenu, ProjectButton, projectColour, Rail, TabList } from './Side.tsx'
 import { guestSelection, selection, tabStatus } from './tabs.ts'
 
@@ -58,6 +58,26 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     go(projectId, terminal)
     focusTerminal(terminal)
   }
+
+  const [confirming, setConfirming] = useState<TabInfo | null>(null)
+  /** Closes a tab; when it was the one shown, the next tab below (else above) is shown and takes the keys. */
+  const closeNow = (t: TabInfo) => {
+    const list = model.tabs[t.project] ?? []
+    const at = list.findIndex((x) => x.terminal === t.terminal)
+    const next = list[at + 1] ?? list[at - 1]
+    const shown = tab?.terminal
+    session
+      .call('terminal.close', { terminal: t.terminal })
+      .then(() => {
+        if (t.terminal !== shown) {
+          if (shown !== undefined) focusTerminal(shown)
+        } else if (next) pick(t.project, next.terminal)
+        else go(t.project)
+      })
+      .catch((e: unknown) => toast(`The tab did not close: ${why(e)}`, { error: true }))
+  }
+  /** A command still running asks first; a shell, or a program that has ended, closes at once. */
+  const closeTab = (t: TabInfo) => (t.kind === 'command' && t.state.kind === 'running' ? setConfirming(t) : closeNow(t))
 
   const step = (by: number) => {
     if (!tabs.length) return
@@ -114,7 +134,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               <span>Tabs</span>
               <span className="n">{tabs.length}</span>
             </div>
-            <TabList tabs={tabs} current={tab} fresh={fresh} onSelect={(t) => pick(project.id, t.terminal)} />
+            <TabList tabs={tabs} current={tab} fresh={fresh} onSelect={(t) => pick(project.id, t.terminal)}
+              {...(guest ? {} : { onClose: closeTab })}
+            />
           </>
         ) : null}
       </aside>
@@ -220,7 +242,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
               <span className="title">{tab.title}</span>
               <span className="meta">{tab.argv ? tab.argv.join(' ') : 'shell'}</span>
               <span className="sp" />
-              {guest ? null : <TabActions tab={tab} onRename={() => setRenaming(tab)} />}
+              {guest ? null : <TabActions tab={tab} onRename={() => setRenaming(tab)} onClose={() => closeTab(tab)} />}
             </div>
           </>
         )}
@@ -232,6 +254,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
             look={look}
             settings={model.settings}
             folder={project?.folder ?? null}
+            {...(guest ? {} : { onClose: closeTab })}
           />
         </TerminalViewSlot>
       </main>
@@ -253,6 +276,14 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
           />
           <CommandDialog open={command} onClose={() => setCommand(false)} onRun={(argv) => openTab({ kind: 'command', argv }, argv.join(' '))} />
           <RenameDialog tab={renaming} onClose={() => setRenaming(null)} />
+          <CloseRunning
+            tab={confirming}
+            onCancel={() => setConfirming(null)}
+            onClose={(t) => {
+              setConfirming(null)
+              closeNow(t)
+            }}
+          />
           {project ? <InviteDialog project={project} tabs={tabs} open={sharing} onClose={() => setSharing(false)} /> : null}
         </>
       )}
@@ -272,7 +303,7 @@ function TerminalViewSlot({ hidden, children }: { hidden: boolean; children: Rea
 
 const fail = (e: unknown) => toast(why(e), { error: true })
 
-function TabActions({ tab, onRename }: { tab: TabInfo; onRename: () => void }) {
+function TabActions({ tab, onRename, onClose }: { tab: TabInfo; onRename: () => void; onClose: () => void }) {
   const { session } = useApp()
   return (
     <Menu
@@ -293,7 +324,7 @@ function TabActions({ tab, onRename }: { tab: TabInfo; onRename: () => void }) {
         <span className="al-lbl">Fit to this screen</span>
       </MenuItem>
       <hr />
-      <MenuItem danger onSelect={() => void session.call('terminal.close', { terminal: tab.terminal }).catch(fail)}>
+      <MenuItem danger onSelect={onClose}>
         <Icon name="close" />
         <span className="al-lbl">Close tab</span>
       </MenuItem>
