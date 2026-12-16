@@ -1,0 +1,308 @@
+//! Access: owner devices, guests and their invites. Credentials are kept only as SHA-256 hashes, and looked up in
+//! memory. An invite is redeemed by one conditional update, so two racing redeems make one guest. Ending a device or
+//! a guest closes its connections first (the caller's closer), then commits the ending.
+
+use std::collections::BTreeSet;
+
+use agentloft_protocol::{DeviceId, GuestId, InviteId, ProjectId, TerminalId};
+use rusqlite::{OptionalExtension, params};
+
+use super::{SqlDomains, name_ok, new_id, scope_name};
+use crate::access::{Identity, Scope};
+use crate::ports::{
+    AccessStore, DeviceRecord, DomainError, Ending, GuestRecord, InviteRecord, NewInvite, Redeem, Time,
+};
+
+/// A device's `last_seen` is written at most this often.
+const LAST_SEEN_EVERY_MS: i64 = 60_000;
+
+fn tabs_of(scope: &Scope) -> Vec<TerminalId> {
+    match scope {
+        Scope::All => Vec::new(),
+        Scope::Only(ids) => ids.iter().copied().collect(),
+    }
+}
+
+impl AccessStore for SqlDomains {
+    fn device_by_hash(&self, hash: &[u8; 32]) -> Option<DeviceRecord> {
+        let m = self.read();
+        m.device_hashes.get(hash).and_then(|id| m.devices.get(id)).cloned()
+    }
+
+    fn guest_by_hash(&self, hash: &[u8; 32]) -> Option<GuestRecord> {
+        let m = self.read();
+        m.guest_hashes.get(hash).and_then(|id| m.guests.get(id)).cloned()
+    }
+
+    fn add_device(&self, name: &str, hash: [u8; 32], trusted: bool) -> Result<DeviceRecord, DomainError> {
+        let name = name_ok(name)?;
+        let now = self.now();
+        let _emit = self.emitting();
+        let record = {
+            let mut m = self.write();
+            if m.device_hashes.contains_key(&hash) {
+                return Err(DomainError::Invalid("this credential is in use".into()));
+            }
+            let record = DeviceRecord { id: DeviceId(new_id("d_")), name, trusted, created: now, last_seen: None };
+            self.store.transact(|tx| {
+                tx.execute(
+                    "INSERT INTO devices (id, name, token_hash, trusted, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![record.id.0, record.name, &hash[..], trusted, now.0],
+                )?;
+                Ok::<_, DomainError>(())
+            })?;
+            m.devices.insert(record.id.clone(), record.clone());
+            m.device_hashes.insert(hash, record.id.clone());
+            record
+        };
+        self.send_access();
+        Ok(record)
+    }
+
+    fn create_invite(&self, invite: NewInvite) -> Result<InviteRecord, DomainError> {
+        let name = name_ok(&invite.name)?;
+        let _emit = self.emitting();
+        let record = {
+            let mut m = self.write();
+            if m.project(&invite.project).is_none() {
+                return Err(DomainError::NotFound);
+            }
+            if let Scope::Only(ids) = &invite.scope
+                && ids.iter().any(|id| m.terminal(*id).is_none_or(|t| t.project != invite.project))
+            {
+                return Err(DomainError::Invalid("a tab is not in the project".into()));
+            }
+            let record = InviteRecord {
+                id: InviteId(new_id("i_")),
+                project: invite.project,
+                name,
+                scope: invite.scope,
+                expires: invite.expires,
+            };
+            let tabs = serde_json::to_string(&tabs_of(&record.scope)).map_err(|e| DomainError::Store(e.to_string()))?;
+            self.store.transact(|tx| {
+                tx.execute(
+                    "INSERT INTO invites (id, project_id, name, scope, tabs_json, token_hash, expires_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        record.id.0,
+                        record.project.0,
+                        record.name,
+                        scope_name(&record.scope),
+                        tabs,
+                        &invite.hash[..],
+                        record.expires.0
+                    ],
+                )?;
+                Ok::<_, DomainError>(())
+            })?;
+            m.invites.insert(record.id.clone(), record.clone());
+            record
+        };
+        self.send_access();
+        Ok(record)
+    }
+
+    fn redeem_invite(&self, hash: &[u8; 32], now: Time, guest_hash: [u8; 32]) -> Result<GuestRecord, Redeem> {
+        let _emit = self.emitting();
+        let guest = {
+            let mut m = self.write();
+            if m.guest_hashes.contains_key(&guest_hash) {
+                return Err(Redeem::Unknown);
+            }
+            let id = GuestId(new_id("g_"));
+            let redeemed = self.store.transact(|tx| {
+                // The one guard: an invite is taken once, while open and unexpired, however many race for it.
+                let taken = tx
+                    .query_row(
+                        "UPDATE invites SET used_at = ?1
+                         WHERE token_hash = ?2 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?1
+                         RETURNING id, project_id, name, scope, tabs_json",
+                        params![now.0, &hash[..]],
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                ProjectId(r.get(1)?),
+                                r.get::<_, String>(2)?,
+                                r.get::<_, String>(3)?,
+                                r.get::<_, String>(4)?,
+                            ))
+                        },
+                    )
+                    .optional()?;
+                // Not taken, or the project is being removed: nothing is committed (an error rolls back).
+                let Some((invite, project, name, scope, tabs)) = taken else { return Err(DomainError::NotFound) };
+                if m.project(&project).is_none() {
+                    return Err(DomainError::NotFound);
+                }
+                // Tabs closed since the invite was made are dropped.
+                let scope = if scope == "all" {
+                    Scope::All
+                } else {
+                    let ids: BTreeSet<TerminalId> = serde_json::from_str(&tabs).unwrap_or_default();
+                    Scope::Only(
+                        ids.into_iter().filter(|t| m.terminal(*t).is_some_and(|r| r.project == project)).collect(),
+                    )
+                };
+                tx.execute(
+                    "INSERT INTO guests (id, project_id, name, scope, token_hash, invite_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![id.0, project.0, name, scope_name(&scope), &guest_hash[..], invite, now.0],
+                )?;
+                for t in tabs_of(&scope) {
+                    tx.execute("INSERT INTO guest_tabs (guest_id, terminal_id) VALUES (?1, ?2)", params![id.0, t.0])?;
+                }
+                let guest = GuestRecord { id: id.clone(), project, name, scope, since: now };
+                Ok::<_, DomainError>((InviteId(invite), guest))
+            });
+            let (invite, guest) = match redeemed {
+                Ok(found) => found,
+                Err(DomainError::NotFound) => return Err(Redeem::Unknown),
+                Err(e) => {
+                    eprintln!("domain: redeem failed: {e:?}");
+                    return Err(Redeem::Unknown);
+                }
+            };
+            m.invites.remove(&invite);
+            m.guests.insert(guest.id.clone(), guest.clone());
+            m.guest_hashes.insert(guest_hash, guest.id.clone());
+            guest
+        };
+        self.send_access();
+        Ok(guest)
+    }
+
+    fn end(&self, what: &Ending, close_first: &mut dyn FnMut(&[Identity])) -> Result<Vec<Identity>, DomainError> {
+        let now = self.now();
+        let _emit = self.emitting();
+        let ended = {
+            let mut m = self.write();
+            let ids: Vec<Identity> = match what {
+                Ending::Guest(id) => {
+                    m.guests.get(id).ok_or(DomainError::NotFound)?;
+                    vec![Identity::Guest { id: id.clone() }]
+                }
+                Ending::Device(id) => {
+                    m.devices.get(id).ok_or(DomainError::NotFound)?;
+                    if id == &DeviceId::local() {
+                        return Err(DomainError::Invalid("this Mac cannot be removed".into()));
+                    }
+                    vec![Identity::Owner { device: id.clone() }]
+                }
+                Ending::Invite(id) => {
+                    m.invites.get(id).ok_or(DomainError::NotFound)?;
+                    Vec::new()
+                }
+                Ending::ProjectGuests(p) => m
+                    .guests
+                    .values()
+                    .filter(|g| &g.project == p)
+                    .map(|g| Identity::Guest { id: g.id.clone() })
+                    .collect(),
+            };
+            // Out first: a closed connection sends nothing more, and a request in flight waits on this lock, then
+            // finds no grant.
+            close_first(&ids);
+            self.store.transact(|tx| {
+                for who in &ids {
+                    match who {
+                        Identity::Guest { id } => {
+                            tx.execute("UPDATE guests SET ended_at = ?1 WHERE id = ?2", params![now.0, id.0])?;
+                        }
+                        Identity::Owner { device } => {
+                            tx.execute("UPDATE devices SET ended_at = ?1 WHERE id = ?2", params![now.0, device.0])?;
+                        }
+                        Identity::LocalShell | Identity::Agent { .. } => {}
+                    }
+                }
+                match what {
+                    Ending::Invite(id) => {
+                        tx.execute("UPDATE invites SET revoked_at = ?1 WHERE id = ?2", params![now.0, id.0])?;
+                    }
+                    Ending::ProjectGuests(p) => {
+                        tx.execute(
+                            "UPDATE invites SET revoked_at = ?1 WHERE project_id = ?2 AND used_at IS NULL AND revoked_at IS NULL",
+                            params![now.0, p.0],
+                        )?;
+                    }
+                    Ending::Guest(_) | Ending::Device(_) => {}
+                }
+                Ok::<_, DomainError>(())
+            })?;
+            match what {
+                Ending::Invite(id) => {
+                    m.invites.remove(id);
+                }
+                Ending::ProjectGuests(p) => m.invites.retain(|_, i| &i.project != p),
+                Ending::Guest(_) | Ending::Device(_) => {}
+            }
+            for who in &ids {
+                match who {
+                    Identity::Guest { id } => {
+                        m.guests.remove(id);
+                        m.guest_hashes.retain(|_, g| g != id);
+                    }
+                    Identity::Owner { device } => {
+                        m.devices.remove(device);
+                        m.device_hashes.retain(|_, d| d != device);
+                    }
+                    Identity::LocalShell | Identity::Agent { .. } => {}
+                }
+                m.online.remove(who);
+            }
+            ids
+        };
+        self.send_access();
+        Ok(ended)
+    }
+
+    fn presence(&self, who: &Identity, online: bool, now: Time) {
+        let _emit = self.emitting();
+        let flipped = {
+            let mut m = self.write();
+            let known = match who {
+                Identity::Owner { device } => m.devices.contains_key(device),
+                Identity::Guest { id } => m.guests.contains_key(id),
+                Identity::LocalShell | Identity::Agent { .. } => false,
+            };
+            if !known {
+                return;
+            }
+            if let Identity::Owner { device } = who
+                && let Some(d) = m.devices.get(device)
+                && d.last_seen.is_none_or(|t| now.0 - t.0 >= LAST_SEEN_EVERY_MS)
+            {
+                let written = self.store.transact(|tx| {
+                    tx.execute("UPDATE devices SET last_seen = ?1 WHERE id = ?2", params![now.0, device.0])?;
+                    Ok::<_, DomainError>(())
+                });
+                match written {
+                    Ok(()) => {
+                        if let Some(d) = m.devices.get_mut(device) {
+                            d.last_seen = Some(now);
+                        }
+                    }
+                    Err(e) => eprintln!("domain: last_seen of {}: {e:?}", device.0),
+                }
+            }
+            if online { m.online.insert(who.clone()) } else { m.online.remove(who) }
+        };
+        if flipped {
+            self.send_access();
+        }
+    }
+}
+
+/// The guest a redeem made, for tests: its scope as stored.
+#[cfg(test)]
+fn stored_tabs(d: &SqlDomains, guest: &GuestId) -> BTreeSet<u32> {
+    d.store()
+        .read(|c| {
+            let mut stmt = c.prepare("SELECT terminal_id FROM guest_tabs WHERE guest_id = ?1")?;
+            stmt.query_map([&guest.0], |r| r.get(0))?.collect()
+        })
+        .unwrap()
+}
+
+#[cfg(test)]
+mod tests;

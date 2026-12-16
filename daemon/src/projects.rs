@@ -1,18 +1,173 @@
 //! Project methods: liveness, and adding, changing and removing projects through the project store.
 
-use agentloft_protocol::{PROTOCOL_VERSION, Ping, PingResult, ProjectAdd, ProjectInfo, ProjectRemove, ProjectUpdate};
+use std::path::{Path, PathBuf};
 
-use crate::ports::ProjectChange;
+use agentloft_protocol::{
+    Empty, PROTOCOL_VERSION, Ping, PingResult, ProjectAdd, ProjectId, ProjectInfo, ProjectRemove, ProjectUpdate,
+};
+
+use crate::ports::{Ending, ProjectChange};
 use crate::router::{HandlerError, Router};
 use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
     r.add::<Ping>(|_, _, _| Ok(PingResult { protocol: PROTOCOL_VERSION }));
-    r.add::<ProjectAdd>(|_, _, _| Err(HandlerError::failed("not built yet")));
+    r.add::<ProjectAdd>(|state: &State, _, p| add(state, &p.folder, home().as_deref()));
     r.add::<ProjectUpdate>(|state: &State, _, p| {
         let change = ProjectChange { name: p.name, color: p.color, open: p.open };
         let record = state.project_store.update(&p.project, change)?;
         Ok::<ProjectInfo, HandlerError>(record.info())
     });
-    r.add::<ProjectRemove>(|_, _, _| Err(HandlerError::failed("not built yet")));
+    r.add::<ProjectRemove>(|state: &State, _, p| {
+        remove(state, &p.project)?;
+        Ok(Empty {})
+    });
+}
+
+/// The daemon's home folder, for `~`.
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+/// `project.add`: the folder as typed, with `~` and `~/` expanded (no shell is involved), checked, and handed to
+/// the store, which makes it canonical and answers the project already on it, if any.
+fn add(state: &State, folder: &str, home: Option<&Path>) -> Result<ProjectInfo, HandlerError> {
+    let folder = expand(folder, home)?;
+    check(&folder)?;
+    Ok(state.project_store.add(folder)?.info())
+}
+
+fn expand(folder: &str, home: Option<&Path>) -> Result<PathBuf, HandlerError> {
+    let folder = folder.trim();
+    let path = if folder == "~" || folder.starts_with("~/") {
+        let home = home.ok_or_else(|| HandlerError::bad_params("there is no home folder to expand ~ in"))?;
+        home.join(folder.trim_start_matches('~').trim_start_matches('/'))
+    } else if folder.starts_with('~') {
+        return Err(HandlerError::bad_params("only ~ and ~/ are expanded, not another person's ~"));
+    } else {
+        PathBuf::from(folder)
+    };
+    if folder.is_empty() || !path.is_absolute() {
+        return Err(HandlerError::bad_params("a folder is a full path, or starts with ~/"));
+    }
+    Ok(path)
+}
+
+/// Says why a folder cannot be a project: it does not exist, it is not a folder, or it cannot be read.
+fn check(folder: &Path) -> Result<(), HandlerError> {
+    let shown = folder.display();
+    let why = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => HandlerError::bad_params(format!("there is no folder {shown}")),
+        std::io::ErrorKind::PermissionDenied => HandlerError::bad_params(format!("no access to {shown}")),
+        _ => HandlerError::failed(format!("cannot open {shown}: {e}")),
+    };
+    let meta = std::fs::metadata(folder).map_err(why)?;
+    if !meta.is_dir() {
+        return Err(HandlerError::bad_params(format!("{shown} is a file, not a folder")));
+    }
+    std::fs::read_dir(folder).map_err(why)?;
+    Ok(())
+}
+
+/// `project.remove`, in its order: retire the project (from now on nothing new lands in it), end its guests and
+/// revoke its invites through the one revoke path, kill its terminals, then delete its rows.
+fn remove(state: &State, project: &ProjectId) -> Result<(), HandlerError> {
+    state.project_store.retire(project)?;
+    if let Err(e) = state.revoke.end(Ending::ProjectGuests(project.clone())) {
+        // The rows go below either way, and with them every grant of the project's guests.
+        eprintln!("project.remove: ending the guests of {}: {e:?}", project.0);
+    }
+    state.terminals_port.close_project(project);
+    state.project_store.remove(project)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+
+    use agentloft_protocol::ErrorCode;
+
+    use super::*;
+    use crate::domain::SqlDomains;
+
+    fn state() -> State {
+        let d = Arc::new(SqlDomains::memory(Arc::new(crate::ports::SystemClock)).unwrap());
+        crate::domain::test_state(&d)
+    }
+
+    fn refusal(state: &State, folder: &str, home: Option<&Path>) -> (ErrorCode, String) {
+        let e = add(state, folder, home).unwrap_err().0;
+        (e.code, e.message)
+    }
+
+    #[test]
+    fn add_refuses_a_file_and_a_missing_folder() {
+        let s = state();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("notes.txt");
+        std::fs::write(&file, "x").unwrap();
+        let missing = root.path().join("nowhere");
+        let locked = root.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let (code, why) = refusal(&s, file.to_str().unwrap(), None);
+        assert_eq!((code, why.ends_with("is a file, not a folder")), (ErrorCode::BadParams, true), "{why}");
+        let (code, why) = refusal(&s, missing.to_str().unwrap(), None);
+        assert_eq!((code, why.starts_with("there is no folder")), (ErrorCode::BadParams, true), "{why}");
+        // Root reads any folder; the check only holds for a person.
+        if std::fs::read_dir(&locked).is_err() {
+            let (code, why) = refusal(&s, locked.to_str().unwrap(), None);
+            assert_eq!((code, why.starts_with("no access to")), (ErrorCode::BadParams, true), "{why}");
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for (typed, start) in
+            [("relative/path", "a folder is a full path"), ("", "a folder is a full path"), ("~bob/x", "only ~")]
+        {
+            let (code, why) = refusal(&s, typed, Some(root.path()));
+            assert_eq!((code, why.starts_with(start)), (ErrorCode::BadParams, true), "{typed}: {why}");
+        }
+        assert!(refusal(&s, "~/x", None).1.starts_with("there is no home folder"));
+        assert!(s.model.snapshot(&crate::domain::AllRunning, &mut || 0).projects.is_empty());
+    }
+
+    #[test]
+    fn add_of_a_known_folder_reopens_it() {
+        let s = state();
+        let home = tempfile::tempdir().unwrap();
+        let code = home.path().join("Code");
+        std::fs::create_dir(&code).unwrap();
+        let first = add(&s, code.to_str().unwrap(), Some(home.path())).unwrap();
+        assert_eq!(first.name, "Code");
+        let closed =
+            s.project_store.update(&first.id, ProjectChange { open: Some(false), ..Default::default() }).unwrap();
+        assert!(!closed.open);
+
+        let mut typed = vec!["~/Code".to_string(), "~/Code/".to_string(), format!("{}/./Code", home.path().display())];
+        // On a case-insensitive file system (macOS by default) the same folder has another spelling too.
+        let other_case = home.path().join("code");
+        if other_case.exists() {
+            typed.push(other_case.to_str().unwrap().to_string());
+        }
+        for t in typed {
+            let again = add(&s, &t, Some(home.path())).unwrap();
+            assert_eq!(again.id, first.id, "{t}");
+            assert!(again.open, "{t}: adding it again opens it");
+        }
+        assert_eq!(s.model.snapshot(&crate::domain::AllRunning, &mut || 0).projects.len(), 1);
+    }
+
+    #[test]
+    fn remove_takes_the_project_and_its_tabs() {
+        let s = state();
+        let root = tempfile::tempdir().unwrap();
+        let p = add(&s, root.path().to_str().unwrap(), None).unwrap().id;
+        s.records.create_terminal(&p, crate::ports::Launch::Shell, None, &crate::access::Identity::LocalShell).unwrap();
+        remove(&s, &p).unwrap();
+        assert_eq!(s.model.project(&p), None);
+        assert!(s.model.terminal_records().is_empty());
+        assert!(remove(&s, &p).is_err(), "a second remove finds nothing");
+    }
 }

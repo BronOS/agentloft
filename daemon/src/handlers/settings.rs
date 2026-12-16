@@ -6,5 +6,5 @@ use crate::router::{HandlerError, Router};
 use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
-    r.add::<SettingsSet>(|_, _, _| Err(HandlerError::failed("not built yet")));
+    r.add::<SettingsSet>(|state: &State, _, change| Ok::<_, HandlerError>(state.settings_store.set(change)?));
 }
