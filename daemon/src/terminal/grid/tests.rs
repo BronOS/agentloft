@@ -187,3 +187,44 @@ fn a_switch_to_the_alternate_screen_costs_no_copy() {
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_millis(500), "256 switch pairs took {took:?}");
 }
+
+/// Combining marks are capped as they arrive, not only in a snapshot: marks piled onto one cell, over many reads and
+/// over cells left and come back to, hold at most [`MAX_COMBINING`] each, so they cost neither memory nor attach time.
+#[test]
+fn combining_marks_are_capped_as_they_arrive() {
+    use crate::terminal::snapshot::MAX_COMBINING;
+    let acute = char::from_u32(0x301).expect("a combining acute accent");
+    let marks: String = std::iter::repeat_n(acute, 4000).collect(); // 8 KB: one slice
+    let mut grid = AlacrittyGrid::new(20, 4);
+    grid.feed(b"ab");
+    for _ in 0..64 {
+        grid.feed(marks.as_bytes()); // onto b
+        grid.feed(b"\x1b[D");
+        grid.feed(marks.as_bytes()); // onto a
+        grid.feed(b"\x1b[C");
+    }
+    let held = |grid: &AlacrittyGrid, col: usize| {
+        let line = alacritty_terminal::index::Line(0);
+        grid.term.grid()[line][alacritty_terminal::index::Column(col)].zerowidth().map_or(0, <[char]>::len)
+    };
+    assert_eq!((held(&grid, 0), held(&grid, 1)), (MAX_COMBINING, MAX_COMBINING));
+}
+
+/// The cap keeps what else a cell holds: its marks, underline colour and link come out as from a cell that got only
+/// the capped number of marks.
+#[test]
+fn a_capped_cell_keeps_its_link_and_underline_colour() {
+    use crate::terminal::snapshot::MAX_COMBINING;
+    let acute = char::from_u32(0x301).expect("a combining acute accent");
+    let cell = |n: usize| {
+        let mut grid = AlacrittyGrid::new(20, 4);
+        grid.feed(b"\x1b]8;id=x;https://example.com\x1b\\\x1b[4;58;5;3mx");
+        grid.feed(std::iter::repeat_n(acute, n).collect::<String>().as_bytes());
+        grid.feed(b"\x1b[0m\x1b]8;;\x1b\\");
+        let c = grid.term.grid()[alacritty_terminal::index::Line(0)][alacritty_terminal::index::Column(0)].clone();
+        (c.zerowidth().map(<[char]>::to_vec), c.underline_color(), c.hyperlink(), grid.model())
+    };
+    let (capped, exact) = (cell(100), cell(MAX_COMBINING));
+    assert!(capped.2.is_some() && capped.1.is_some(), "the cell has a link and an underline colour");
+    assert_eq!(capped, exact);
+}

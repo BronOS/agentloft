@@ -9,6 +9,7 @@ use alacritty_terminal::term::cell::{Cell as AlCell, Flags};
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{self, CharsetIndex, NamedColor, Processor, StandardCharset};
+use unicode_width::UnicodeWidthChar;
 
 use super::queries::{self, Answering, Colours};
 use super::snapshot::{
@@ -78,13 +79,42 @@ impl AlacrittyGrid {
         self.pending.extend_from_slice(bytes);
         let whole = self.pending.len() - incomplete_utf8_tail(&self.pending);
         // xterm.js drops bytes that are not UTF-8; vte would print U+FFFD for them, and shift the line.
+        let mut marks = false;
         for chunk in self.pending[..whole].utf8_chunks() {
-            self.parser.advance(&mut self.term, chunk.valid().as_bytes());
+            let text = chunk.valid();
+            marks |= !text.is_ascii() && text.chars().any(|c| !c.is_ascii() && c.width() == Some(0));
+            self.parser.advance(&mut self.term, text.as_bytes());
         }
         self.pending.drain(..whole);
+        if marks {
+            self.cap_marks();
+        }
         // alacritty holds the output of a synchronized update back (for its renderer): nothing renders here, and a
         // snapshot must see every byte, so the hold is released at once.
         self.parser.stop_sync(&mut self.term);
+    }
+
+    /// Caps every cell of the screen at [`snapshot::MAX_COMBINING`] combining marks. alacritty keeps all a cell is given,
+    /// so marks piled onto one cell would grow without end (4 MB of them, 8 MB of memory, and a slow attach). They land
+    /// only on the screen (the cursor's line), so one sweep after each feed that carried any keeps every cell capped:
+    /// what scrolls into the scrollback was capped already.
+    fn cap_marks(&mut self) {
+        let grid = self.term.grid_mut();
+        let (lines, cols) = (grid.screen_lines(), grid.columns());
+        for line in 0..lines {
+            for col in 0..cols {
+                let cell = &mut grid[AlLine(line as i32)][Column(col)];
+                let Some(marks) = cell.zerowidth().filter(|z| z.len() > snapshot::MAX_COMBINING) else { continue };
+                let kept = marks[..snapshot::MAX_COMBINING].to_vec();
+                let (underline, link) = (cell.underline_color(), cell.hyperlink());
+                cell.extra = None;
+                cell.set_underline_color(underline);
+                cell.set_hyperlink(link);
+                for mark in kept {
+                    cell.push_zerowidth(mark);
+                }
+            }
+        }
     }
 
     /// Where the saved cursor's row (`line`) is now, as xterm.js has it: lines that scrolled into the scrollback since
