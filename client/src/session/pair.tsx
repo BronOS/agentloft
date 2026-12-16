@@ -1,7 +1,7 @@
 // The pages that redeem a link, and the pages a browser sees with no access: sign in, access ended, and the version
 // notice.
 
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { copyText, Icon, Notice } from '../ui/kit.tsx'
 import { redeem, takeSecret, type RedeemKind, type Redeemed } from './redeem.ts'
 import { saveCredential, type KeyStore } from './store.ts'
@@ -41,6 +41,11 @@ function Command({ text }: { text: string }) {
 }
 
 export function Page({ children }: { children: ReactNode }) {
+  // Nothing of a project or a tab is shown here, so the browser tab says nothing of them either (a guest whose access
+  // ended kept the last tab's title).
+  useEffect(() => {
+    document.title = 'agentloft'
+  }, [])
   return (
     <main className="al-page">
       <div className="signin">{children}</div>

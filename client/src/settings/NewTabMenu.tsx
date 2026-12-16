@@ -4,16 +4,11 @@
 import type { Launch, MenuEntry, MenuScope } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type FormEvent } from 'react'
 import { useApp } from '../context.ts'
-import { splitArgv } from '../main/argv.ts'
+import { commandLine, splitArgv } from '../main/argv.ts'
 import { launchHint } from '../main/Side.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
 import { Group, Head, Row, Switch, useSet } from './parts.tsx'
-
-/** Quotes a word back into the line it came from, so editing an entry shows what `splitArgv` reads. */
-export function quoteWord(w: string): string {
-  return w !== '' && /^[\w@%+=:,./~-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`
-}
 
 export function move<T>(list: readonly T[], from: number, to: number): T[] {
   const next = [...list]
@@ -40,7 +35,7 @@ function EntryDialog({
   // A new entry is a command; the built-in shell entry keeps its kind, and only its name changes.
   const kind: Launch['kind'] = entry?.launch.kind ?? 'command'
   const [label, setLabel] = useState(entry?.label ?? '')
-  const [line, setLine] = useState(entry?.launch.kind === 'command' ? entry.launch.argv.map(quoteWord).join(' ') : '')
+  const [line, setLine] = useState(entry?.launch.kind === 'command' ? commandLine(entry.launch.argv) : '')
   const [scope, setScope] = useState(entry === null || entry.scope === 'all' ? 'all' : entry.scope.project)
   const split = splitArgv(line)
   const ok = label.trim() !== '' && (kind === 'shell' || split.ok)

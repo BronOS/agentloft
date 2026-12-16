@@ -58,7 +58,13 @@ function DeviceRow({ d, me }: { d: DeviceInfo; me: string | null }) {
         // trusted device can still be removed.
         <small className="hint">Always has access</small>
       ) : (
-        <button type="button" className="al-small al-danger" onClick={() => void remove()}>
+        <button
+          type="button"
+          className="al-small al-danger"
+          // Each row's button says whose it is to a screen reader, starting with the words it shows.
+          aria-label={self ? 'Sign out of this browser' : `Remove ${d.name}`}
+          onClick={() => void remove()}
+        >
           {self ? 'Sign out' : 'Remove'}
         </button>
       )}
@@ -78,6 +84,7 @@ function GuestRow({ g, titles }: { g: GuestInfo; titles: Map<number, string> }) 
         </small>
       </div>
       <button
+        aria-label={`Remove ${g.name}`}
         type="button"
         className="al-small al-danger"
         onClick={() =>
@@ -105,6 +112,7 @@ function InviteRow({ i }: { i: InviteInfo }) {
         <small>not used yet · expires {when(i.expiresAt)}</small>
       </div>
       <button
+        aria-label={`Revoke the link for ${i.name}`}
         type="button"
         className="al-small"
         onClick={() =>

@@ -7,6 +7,7 @@ import type { Session } from '../session/session.ts'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
 import { VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
+import { commandLine } from '../main/argv.ts'
 
 /** The last viewport measured from a laid-out pane, for a new terminal's first size (`terminal.open` needs one before
  * any view). */
@@ -88,7 +89,7 @@ export interface NoticeInput {
 /** The one notice the strip shows, most pressing first. */
 export function noticeFor(n: NoticeInput): NoticeProps | null {
   const { tab, owner } = n
-  const program = tab.argv?.join(' ') ?? 'the shell'
+  const program = tab.argv ? commandLine(tab.argv) : 'the shell'
   const runAgain: NoticeAction[] = owner
     ? [
         { label: 'Run again', primary: true, onClick: n.run },
