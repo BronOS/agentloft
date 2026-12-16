@@ -214,11 +214,14 @@ export function TabList({
   current,
   fresh,
   onSelect,
+  onClose,
 }: {
   tabs: readonly TabInfo[]
   current: TabInfo | null
   fresh: number | null
   onSelect: (t: TabInfo) => void
+  /** Closes a tab (its x, or a middle click on the row); absent for a guest, who cannot. */
+  onClose?: (t: TabInfo) => void
 }) {
   return (
     <ul className="tabs" aria-label="Tabs">
@@ -226,18 +229,34 @@ export function TabList({
       {tabs.map((t) => {
         const st = tabStatus(t)
         return (
-          <li key={t.terminal}>
+          <li key={t.terminal} className="vt-row">
             <button
               type="button"
               className={`vt${t.terminal === fresh ? ' new' : ''}`}
               aria-current={t.terminal === current?.terminal ? 'true' : undefined}
               data-terminal={t.terminal}
               onClick={() => onSelect(t)}
+              // A middle click closes the tab, as in a browser; its press would otherwise start autoscroll.
+              onMouseDown={onClose ? (e) => e.button === 1 && e.preventDefault() : undefined}
+              onAuxClick={
+                onClose
+                  ? (e) => {
+                      if (e.button !== 1) return
+                      e.preventDefault()
+                      onClose(t)
+                    }
+                  : undefined
+              }
             >
               {st ? <Status st={st.st} label={st.label} /> : null}
               <KindMark kind={t.kind} />
               <span className="lbl">{t.title}</span>
             </button>
+            {onClose ? (
+              <button type="button" className="vt-x al-ghost al-icon al-small" aria-label={`Close ${t.title}`} title="Close tab" onClick={() => onClose(t)}>
+                <Icon name="close" />
+              </button>
+            ) : null}
           </li>
         )
       })}

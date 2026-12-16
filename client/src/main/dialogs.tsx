@@ -292,3 +292,27 @@ export function RenameDialog({ tab, onClose }: { tab: TabInfo | null; onClose: (
     </Dialog>
   )
 }
+
+/** Asked before closing a command that is still running: closing ends it. */
+export function CloseRunning({ tab, onCancel, onClose }: { tab: TabInfo | null; onCancel: () => void; onClose: (tab: TabInfo) => void }) {
+  return (
+    <Dialog
+      open={tab !== null}
+      onClose={onCancel}
+      title={`Close ${tab?.title ?? 'tab'}?`}
+      width={380}
+      foot={
+        <>
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="al-primary al-danger" data-autofocus onClick={() => tab && onClose(tab)}>
+            Close tab
+          </button>
+        </>
+      }
+    >
+      <p style={{ margin: 0 }}>It is still running. Closing the tab ends it.</p>
+    </Dialog>
+  )
+}
