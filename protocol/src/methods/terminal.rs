@@ -259,6 +259,11 @@ pub struct TabInfo {
     /// Counts the processes this tab has run; a new number means a new process.
     pub run: u32,
     pub state: TabState,
+    /// The title a guest is shown: the person's, else the default, never one a program set (a shell's title is
+    /// often `user@host: ~/path`). Only the daemon's, never on the wire: the daemon puts it in `title` for a guest.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub guest_title: String,
 }
 
 // ---- events ---------------------------------------------------------------------------------------------

@@ -153,6 +153,7 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         argv,
         run,
         state,
+        guest_title: tab_title(record, None),
     }
 }
 

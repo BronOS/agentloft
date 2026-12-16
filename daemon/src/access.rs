@@ -189,9 +189,10 @@ pub trait Visible: Event {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data>;
 }
 
-/// A tab as a guest sees it: no program or arguments.
+/// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
+/// host path").
 fn guest_tab(tab: &TabInfo) -> TabInfo {
-    TabInfo { argv: None, ..tab.clone() }
+    TabInfo { argv: None, title: tab.guest_title.clone(), ..tab.clone() }
 }
 
 impl Visible for ProjectChanged {
