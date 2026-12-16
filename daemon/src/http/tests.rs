@@ -434,8 +434,8 @@ async fn redeem_limits_size_type_and_rate() {
     assert_eq!(send(live.addr, &head("application/json"), b"{\"kind\":\"pair\"}").await.status, 400);
 }
 
-/// Clients that open redeems and withhold their bodies hold a slot for the body wait at most and charge nothing,
-/// and redeems that succeed are never charged: a person's link works however busy others keep the door.
+/// Clients that open redeems and withhold their bodies hold no slot and charge nothing, and redeems that succeed
+/// are never charged: a person's link works however busy others keep the door.
 #[tokio::test]
 async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -455,8 +455,8 @@ async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
     let now = || crate::ports::Clock::now(&crate::ports::SystemClock).0;
     let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
     let asked = tokio::time::Instant::now();
-    assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "it waits its turn for a slot");
-    assert!(asked.elapsed() < REDEEM_SLOT_WAIT, "{:?}", asked.elapsed());
+    assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a withheld body holds no slot");
+    assert!(asked.elapsed() < REDEEM_BODY_WAIT, "it did not wait for theirs: {:?}", asked.elapsed());
     let mut answers = Vec::new();
     for mut s in held {
         let mut buf = Vec::new();
@@ -473,8 +473,8 @@ async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
     }
 }
 
-/// Clients that keep every slot busy by sending redeems and withholding their bodies, one after another, never keep
-/// a real redeem out: it waits its turn, behind only the ones already waiting.
+/// Clients that send redeems and withhold their bodies, one after another and three times as many as there are
+/// slots, never keep a real redeem out: a withheld body holds no slot.
 #[tokio::test]
 async fn redeems_kept_withheld_in_a_loop_never_keep_a_real_one_out() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -482,7 +482,7 @@ async fn redeems_kept_withheld_in_a_loop_never_keep_a_real_one_out() {
     let (addr, p) = (live.addr, live.port);
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut loops = Vec::new();
-    for _ in 0..MAX_REDEEMS_AT_ONCE {
+    for _ in 0..3 * MAX_REDEEMS_AT_ONCE {
         let stop = stop.clone();
         loops.push(tokio::spawn(async move {
             while !stop.load(std::sync::atomic::Ordering::SeqCst) {
@@ -505,7 +505,7 @@ async fn redeems_kept_withheld_in_a_loop_never_keep_a_real_one_out() {
         let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
         let asked = tokio::time::Instant::now();
         assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a real redeem gets a slot");
-        assert!(asked.elapsed() < REDEEM_SLOT_WAIT, "{:?}", asked.elapsed());
+        assert!(asked.elapsed() < REDEEM_BODY_WAIT, "it did not wait for theirs: {:?}", asked.elapsed());
     }
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     for l in loops {

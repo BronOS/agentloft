@@ -40,10 +40,11 @@ const REDEEM_BURST: u32 = 10;
 const REDEEM_PER_SECOND: u32 = 1;
 /// How long a redeem's body may take to arrive; a client that withholds it is answered 408.
 const REDEEM_BODY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-/// How many redeems may be in progress at once; past that, a redeem waits its turn for [`REDEEM_SLOT_WAIT`], then
-/// 503.
+/// How many redeems may match and store at once (their bodies are read before); past that, a redeem waits its turn
+/// for [`REDEEM_SLOT_WAIT`], then 503.
 pub const MAX_REDEEMS_AT_ONCE: usize = 8;
-/// How long a redeem waits for a slot: a body wait and a second, so every slot held when it came has been let go.
+/// How long a redeem waits for a slot. A slot is held only for the match and the store's write, never while a body
+/// is awaited.
 const REDEEM_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The web client's build, embedded at compile time; empty when `client/dist` did not exist.
@@ -269,17 +270,18 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
     if declared.is_some_and(|n: usize| n > REDEEM_MAX_BYTES) {
         return empty(StatusCode::PAYLOAD_TOO_LARGE);
     }
-    // A few at once, each bounded by the body wait: clients that withhold their bodies hold a slot for that long at
-    // most, and charge no failure. A redeem waits its turn (the semaphore is first come, first served) for longer
-    // than one body wait, so the slots held when it came are all free before it gives up.
-    let Ok(Ok(_slot)) = tokio::time::timeout(REDEEM_SLOT_WAIT, front.redeeming.clone().acquire_owned()).await else {
-        crate::audit::front_door_refused("redeem", "busy");
-        return empty(StatusCode::SERVICE_UNAVAILABLE);
-    };
+    // The body first, under its own wait and without a slot: a client that withholds it holds nothing others need,
+    // and charges no failure.
     let bytes = match tokio::time::timeout(REDEEM_BODY_WAIT, axum::body::to_bytes(body, REDEEM_MAX_BYTES)).await {
         Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
         Ok(Err(_)) => return empty(StatusCode::PAYLOAD_TOO_LARGE),
         Ok(Ok(bytes)) => bytes,
+    };
+    // Then a few at once for the match and the store's write, each over in moments. A redeem waits its turn (the
+    // semaphore is first come, first served) rather than being turned away.
+    let Ok(Ok(_slot)) = tokio::time::timeout(REDEEM_SLOT_WAIT, front.redeeming.clone().acquire_owned()).await else {
+        crate::audit::front_door_refused("redeem", "busy");
+        return empty(StatusCode::SERVICE_UNAVAILABLE);
     };
     let Ok(request) = serde_json::from_slice::<RedeemRequest>(&bytes) else {
         return empty(StatusCode::BAD_REQUEST);
