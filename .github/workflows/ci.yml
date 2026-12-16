@@ -40,10 +40,11 @@ jobs:
       - run: pnpm -C sdk typecheck
       - run: pnpm -C sdk test
       # End to end: the real daemon (the debug build from cargo test, which embeds client/dist) in Chromium, and the
-      # CSP check in WebKit too. Browsers are installed each run; caching them would need a pinned cache action.
+      # CSP check, the layout check and the goal specs (client/e2e/goals, one per Step 3.1 goal) in WebKit too.
+      # Browsers are installed each run; caching them would need a pinned cache action.
       - run: pnpm -C client exec playwright install --with-deps chromium webkit
       - run: pnpm -C client e2e
-        timeout-minutes: 15
+        timeout-minutes: 25
       # The bench runs the release daemon. Memory and the echo ceiling are gates; ping under a flood is reported,
       # since shared runners are too noisy for it.
       - run: cargo build --release --locked -p agentloft-daemon -p agentloft-bench

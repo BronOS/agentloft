@@ -4,12 +4,13 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-State: Step 1 (protocol skeleton) is built and passed. Step 2 (walking skeleton) added terminals (a real pty, the grid,
-snapshots, query answers), viewers with a size owner and guests, terminal frames and events in the TS client, and the
-bench, and a minimal Tauri desktop spike in `desktop/`; it passed (reports in `docs/spikes/step-2.md`, open items in
-`docs/backlog/`), and Step 3 goes ahead as designed. Nothing else exists yet: no store, plugins, web client or real
-desktop app. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the design system,
-the v1 findings), and every Step 3 screen follows it.
+State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
+`docs/spikes/step-2.md`). Step 3.1 (daemon core) added the store, the permission layer (owner devices, `aloft open`
+pairing, read-only guests by invite link, revoke), terminal tabs that survive a daemon restart, and the web client
+with the main window, settings and the guest view, served by the daemon on `http://localhost:7433`. Its report is
+`docs/spikes/step-3.1.md`; open items are in `docs/backlog/`. Not built yet: plugins, agents, splits and panels, the
+real desktop app, remote access (later Step 3 runs). The UX for Step 3 is designed: `docs/ux/` (start at its README;
+clickable mock-ups, the design system, the v1 findings), and every Step 3 screen follows it.
 
 ## Layout
 
@@ -17,11 +18,16 @@ the v1 findings), and every Step 3 screen follows it.
   `registry!` (`protocol/src/methods/mod.rs`).
 - `daemon/`: the daemon. `access.rs` is the one grant rule, `router.rs` the one enforcement point, `http.rs` the TCP
   front door (loopback only: the client's files, `/auth/redeem`, `/ws`), `server.rs` the WebSocket connections, from
-  there or from `aloft`'s local socket. The store under the data folder (`AGENTLOFT_DATA_DIR` in tests) keeps only
-  credential hashes; this Mac's credential is the `local-token` file there.
+  there or from `aloft`'s local socket. `store/` and `migrations/` are the SQLite store (`agentloft.db`, forward-only
+  migrations, a backup first), `auth/` the credentials, pairing links and invites; `access.rs` also holds
+  the guest projection. The data folder (`AGENTLOFT_DATA_DIR` in tests, else the platform's) must be 0700; it holds
+  the store (credentials only as hashes), `access.log` and the `local-token` file, this Mac's credential.
+- `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it.
 - `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts`, and in `sdk/src/xterm/` the terminal pieces the
   web client and `desktop/` share.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
+  `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
+  Step 3.1 goal, in Chromium and WebKit.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
   budgets.
 
@@ -34,7 +40,13 @@ the v1 findings), and every Step 3 screen follows it.
   `test/types.check.ts`, compile-time checks of the typed client) and `pnpm -C sdk test` (builds the daemon and runs it
   end to end; the daemon is started with `--exit-with-stdin`, so it never outlives the runner).
 - `pnpm -C client typecheck`, `pnpm -C client lint`, `pnpm -C client test` (builds, then Vitest), `pnpm -C client e2e`
-  (builds the client, then the daemon embedding it, then Playwright). Build the client before a release daemon.
+  (builds the client, then the daemon embedding it, then Playwright in Chromium and WebKit; once:
+  `pnpm -C client exec playwright install chromium webkit`). Build the client before a release daemon: without
+  `client/dist` the daemon serves a "how to build" page.
+- Try it: `cargo run -p agentloft-daemon --bin agentloft-daemon` (port 7433, the real data folder), then
+  `cargo run -p aloft -- open` prints a one-time link and opens it (`--print` only prints). For a throwaway run, set
+  `AGENTLOFT_DATA_DIR` to a new folder under `/tmp` (mode 0700; the socket path must stay short), `HOME` inside it and
+  `--port` to a free port. Never run `claude` or `codex` in a tab of a test daemon.
 - `cargo build --release -p agentloft-daemon -p agentloft-bench && target/release/agentloft-bench`: the bench. One
   line per measure; exit 1 is a failed gate, 2 a bench that could not run. The defaults are CI's budgets (memory < 50
   MB, echo p99 < 50 ms, flood ping reported); on a person's machine add `--echo-p99-ms 10 --flood-ping-p99-ms 50`.
@@ -46,3 +58,9 @@ the v1 findings), and every Step 3 screen follows it.
 - A protocol method without a daemon handler stops the daemon at start (`Router::missing`).
 - `allows` matches exhaustively over capabilities and principals: a new variant needs a decision for each.
 - No 64-bit integers on the wire (`no_64_bit_integers_on_the_wire`).
+- The grant matrix is a property test (`daemon/src/access/tests.rs`): `allows` against an oracle for every grant,
+  capability and target; a guest never holds write or manage.
+- A guest's view is one projection, property-tested: one project, no folder, no argv, no settings or access.
+- An unknown or missing target is refused, even for the owner (`router.rs` tests); missing or ended is nobody.
+- No secret in stderr, `access.log` or the store (`daemon/tests/no_secret_anywhere.rs`).
+- A removed guest's socket gets only the 4403 close, even mid-flood (`daemon/tests/goals_wire.rs`).

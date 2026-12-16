@@ -3,4 +3,45 @@
 A place to work with coding agents all day: a Rust daemon owns terminals, agents and plugins; the web client and a
 Tauri desktop shell draw them, locally or from another machine. The successor of cc-cockpit.
 
-Status: designed, not built. Start with `docs/design/foundations.md`; decisions are in `docs/decisions/`.
+Status: Step 3.1 (daemon core) is built: the daemon keeps projects, terminal tabs and settings across restarts, a
+browser on this Mac signs in with a one-time link, and a project can be shared read-only with a guest. Agents, plugins,
+splits and the desktop app come in later steps. The design starts at `docs/design/foundations.md`; decisions are in
+`docs/decisions/`; the run's report is `docs/spikes/step-3.1.md`.
+
+## Run it
+
+Needs Rust (stable), Node 26 and pnpm 12.
+
+```sh
+pnpm install                       # once
+pnpm -C client build               # the web client; the daemon embeds it at compile time
+cargo run --release -p agentloft-daemon --bin agentloft-daemon
+```
+
+The daemon listens on `http://localhost:7433`, loopback only, and keeps its data in the platform's data folder
+(`~/Library/Application Support/agentloft` on macOS). In another terminal on the same machine:
+
+```sh
+cargo run --release -p aloft -- open
+```
+
+`aloft open` prints a sign-in link and, on macOS, opens it in the default browser (`--print` only prints). It works
+once, for two minutes, in one browser. From there:
+
+- **Projects and tabs:** "Open a project" takes a folder path; the + menu opens a shell, an entry from Settings › New
+  tab menu, or "Command…", which runs a command line as words, never through a shell.
+- **Restart:** stop the daemon (Ctrl+C) and start it again: projects, tabs and settings are back. Shells start fresh;
+  commands come back stopped, with "Run again". A browser that was signed in stays signed in.
+- **Guests:** Share (or Settings › Devices and guests › Invite…) makes a one-time link for a guest, who watches
+  the project's tabs, or only the ones you pick, and cannot type. Open it in another window of the same browser to
+  try it. Remove ends the guest's window at once.
+
+To try it without touching your real data, give it a throwaway data folder (mode 0700, short path) and a free port:
+
+```sh
+mkdir -m 700 /tmp/al-try
+AGENTLOFT_DATA_DIR=/tmp/al-try cargo run -p agentloft-daemon --bin agentloft-daemon -- --port 7450
+AGENTLOFT_DATA_DIR=/tmp/al-try cargo run -p aloft -- open     # in another terminal
+```
+
+Tests and the bench: see `CLAUDE.md` (Commands).
