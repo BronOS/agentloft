@@ -70,7 +70,7 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
         let (last_sent, answered, stop) = (last_sent.clone(), answered.clone(), stop.clone());
         tokio::spawn(async move {
             for id in 1..=200_000u32 {
-                while id - 1 >= answered.load(Ordering::SeqCst) + 64 && !stop.load(Ordering::SeqCst) {
+                while id > answered.load(Ordering::SeqCst) + 64 && !stop.load(Ordering::SeqCst) {
                     tokio::task::yield_now().await;
                 }
                 if stop.load(Ordering::SeqCst) {
