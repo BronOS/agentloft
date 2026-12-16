@@ -137,7 +137,8 @@ export function Access() {
         ))}
       </Group>
       {model.projects
-        .filter((p) => p.open || access.guests.some((g) => g.project === p.id))
+        // A closed project is listed while it has guests or pending invites, so they can always be removed here.
+        .filter((p) => p.open || access.guests.some((g) => g.project === p.id) || access.invites.some((i) => i.project === p.id))
         .map((p) => {
           const guests = access.guests.filter((g) => g.project === p.id)
           const invites = access.invites.filter((i) => i.project === p.id)
