@@ -170,6 +170,42 @@ impl Bucket {
     }
 }
 
+/// The TCP listeners of the front door: `127.0.0.1:P` and, when this machine has an IPv6 loopback, `[::1]:P` on the
+/// same port. Binding both matters: `localhost` resolves to both, a browser may try `::1` first, and a process
+/// holding `[::1]:P` would otherwise receive the pairing link's page and read its fragment.
+#[derive(Debug)]
+pub struct Loopback {
+    pub v4: std::net::TcpListener,
+    /// `None` only when the machine has no IPv6 loopback, so nothing else can hold it either.
+    pub v6: Option<std::net::TcpListener>,
+    pub port: u16,
+}
+
+/// How many fresh ports `--port 0` tries when another process already holds the chosen port on `::1`.
+const PORT_ZERO_TRIES: u32 = 5;
+
+/// Binds both loopbacks on `port`. A fixed port taken on either address is an error (the daemon exits and says so;
+/// it never moves to another port). With port 0 (tests), the v4 bind picks P, then `::1` must bind P too; if it is
+/// taken, a new P is tried, a few times.
+pub fn bind_loopback(port: u16) -> Result<Loopback, String> {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+    let tries = if port == 0 { PORT_ZERO_TRIES } else { 1 };
+    let mut last = String::new();
+    for _ in 0..tries {
+        let v4 = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+        let bound = v4.local_addr().map_err(|e| e.to_string())?.port();
+        match TcpListener::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, bound))) {
+            Ok(v6) => return Ok(Loopback { v4, v6: Some(v6), port: bound }),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => {
+                return Ok(Loopback { v4, v6: None, port: bound });
+            }
+            Err(e) => last = format!("cannot listen on [::1]:{bound}: {e}; another program holds it"),
+        }
+    }
+    Err(last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +317,36 @@ mod tests {
             assert!(!csp.contains("unsafe-inline"));
             assert_eq!(headers.iter().any(|(k, v)| *k == "cache-control" && *v == "no-store"), no_store);
         }
+    }
+
+    #[test]
+    fn both_loopbacks_are_bound_on_one_port() {
+        let l = bind_loopback(0).unwrap();
+        assert_eq!(l.v4.local_addr().unwrap().port(), l.port);
+        if let Some(v6) = &l.v6 {
+            assert_eq!(v6.local_addr().unwrap().port(), l.port);
+            assert!(v6.local_addr().unwrap().ip().is_loopback());
+        }
+        assert!(l.v4.local_addr().unwrap().ip().is_loopback());
+    }
+
+    #[test]
+    fn a_taken_port_is_an_error_not_another_port() {
+        let first = bind_loopback(0).unwrap();
+        let err = bind_loopback(first.port).unwrap_err();
+        assert!(err.contains(&first.port.to_string()), "{err}");
+    }
+
+    #[test]
+    fn a_squatted_v6_loopback_is_an_error() {
+        // Another program holds [::1]:P while 127.0.0.1:P is free.
+        let Ok(squatter) = std::net::TcpListener::bind("[::1]:0") else {
+            return; // No IPv6 loopback on this machine: nothing can be squatted.
+        };
+        let port = squatter.local_addr().unwrap().port();
+        let err = bind_loopback(port).unwrap_err();
+        assert!(err.contains("[::1]"), "{err}");
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "the v4 port was let go again");
     }
 
     #[test]

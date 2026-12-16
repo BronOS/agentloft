@@ -5,6 +5,7 @@
 
 pub mod front_door;
 pub mod pairing;
+pub mod socket;
 pub mod token_file;
 
 use rand::TryRngCore;
