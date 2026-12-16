@@ -1,5 +1,6 @@
 //! Schema migrations: numbered SQL files, applied forward only, each in one transaction that also sets SQLite's
-//! `user_version`. Before the first pending migration of a store that already holds a schema, the file is copied
+//! `user_version`. Foreign keys are off while they run, so a migration may rebuild a table, and every reference is
+//! checked before each commit. Before the first pending migration of a store that already holds a schema, the file is copied
 //! with `VACUUM INTO` to `agentloft.db.bak-v<N>` (mode 0600; the last three are kept). A file whose version is past
 //! this build's is refused, unchanged.
 
@@ -81,12 +82,40 @@ pub(crate) fn run(conn: &mut Connection, db: Option<&Path>, migrations: &[Migrat
     {
         backup(conn, db, found)?;
     }
-    for m in pending {
-        let tx = conn.transaction()?;
-        tx.execute_batch(m.sql).map_err(|e| StoreError::Sql(format!("migration {}: {e}", m.version)))?;
-        tx.pragma_update(None, "user_version", m.version)?;
-        tx.commit()?;
+    // SQLite's way to change a CHECK rebuilds the table (a new one, a copy, `DROP TABLE`, a rename), and with the
+    // checks on, the `DROP` deletes every row that names the table (`ON DELETE CASCADE`): every tab, guest and invite.
+    // Inside a transaction `PRAGMA foreign_keys` does nothing, so they go off around it, and every reference is
+    // checked before the commit instead.
+    let was_on: bool = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
+    conn.pragma_update(None, "foreign_keys", "OFF")?;
+    let applied = pending.into_iter().try_for_each(|m| apply(conn, m));
+    let restored = conn.pragma_update(None, "foreign_keys", if was_on { "ON" } else { "OFF" });
+    applied?;
+    Ok(restored?)
+}
+
+/// One migration in one transaction, refused if it leaves a reference to a row that is not there.
+fn apply(conn: &mut Connection, m: &Migration) -> Result<(), StoreError> {
+    let failed = |e: rusqlite::Error| StoreError::Sql(format!("migration {}: {e}", m.version));
+    let tx = conn.transaction()?;
+    tx.execute_batch(m.sql).map_err(failed)?;
+    let broken: Option<String> = tx
+        .query_row("PRAGMA foreign_key_check", [], |r| {
+            Ok(format!(
+                "{} row {:?} -> {}",
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, String>(2)?
+            ))
+        })
+        .map(Some)
+        .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })
+        .map_err(failed)?;
+    if let Some(broken) = broken {
+        return Err(StoreError::Sql(format!("migration {}: a reference to nothing: {broken}", m.version)));
     }
+    tx.pragma_update(None, "user_version", m.version)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -101,8 +130,8 @@ pub fn backup_path(db: &Path, version: u32) -> PathBuf {
     db.with_file_name(name)
 }
 
-/// Copies the store to its backup: into a temporary file created 0600 (a leftover from a crash is replaced), then
-/// renamed into place, then the oldest backups past the last three are deleted.
+/// Copies the store to its backup: into a temporary file created 0600 (a leftover from a crash is replaced), synced,
+/// renamed into place and the folder synced, then the oldest backups past the last three are deleted.
 fn backup(conn: &Connection, db: &Path, version: u32) -> Result<(), StoreError> {
     let target = backup_path(db, version);
     let mut tmp_name = target.file_name().unwrap_or_default().to_os_string();
@@ -124,7 +153,11 @@ fn backup(conn: &Connection, db: &Path, version: u32) -> Result<(), StoreError> 
     let tmp_str = tmp.to_str().ok_or_else(|| StoreError::Io(format!("not a UTF-8 path: {}", tmp.display())))?;
     conn.execute("VACUUM INTO ?1", [tmp_str]).map_err(|e| StoreError::Sql(format!("backup to {tmp_str}: {e}")))?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|e| io_error("cannot chmod", &tmp, e))?;
+    // On disk before the migration runs: the copy's bytes, then its name (the folder's entry).
+    File::open(&tmp).and_then(|f| f.sync_all()).map_err(|e| io_error("cannot sync", &tmp, e))?;
     fs::rename(&tmp, &target).map_err(|e| io_error("cannot rename", &tmp, e))?;
+    let dir = target.parent().unwrap_or(Path::new("."));
+    File::open(dir).and_then(|f| f.sync_all()).map_err(|e| io_error("cannot sync", dir, e))?;
     prune_backups(db)
 }
 
@@ -193,6 +226,112 @@ mod tests {
                 )
             })
             .unwrap();
+    }
+
+    /// A migration that changes a CHECK the way SQLite documents it: a new table, a copy, `DROP TABLE`, a rename.
+    const REBUILD_PROJECTS_V2: Migration = Migration {
+        version: 2,
+        sql: "CREATE TABLE projects_new (
+                  id TEXT PRIMARY KEY,
+                  name TEXT NOT NULL,
+                  folder TEXT NOT NULL UNIQUE,
+                  color TEXT NOT NULL CHECK (color IN ('red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple',
+                                                       'grey', 'pink')),
+                  open INTEGER NOT NULL CHECK (open IN (0, 1)),
+                  position INTEGER NOT NULL,
+                  created_at INTEGER NOT NULL
+              ) STRICT;
+              INSERT INTO projects_new SELECT * FROM projects;
+              DROP TABLE projects;
+              ALTER TABLE projects_new RENAME TO projects;",
+    };
+
+    /// The same rebuild, but it copies no row: every child row is left naming a project that is gone.
+    const ORPHANING_V2: Migration = Migration {
+        version: 2,
+        sql: "CREATE TABLE projects_new (
+                  id TEXT PRIMARY KEY,
+                  name TEXT NOT NULL,
+                  folder TEXT NOT NULL UNIQUE,
+                  color TEXT NOT NULL,
+                  open INTEGER NOT NULL,
+                  position INTEGER NOT NULL,
+                  created_at INTEGER NOT NULL
+              ) STRICT;
+              DROP TABLE projects;
+              ALTER TABLE projects_new RENAME TO projects;",
+    };
+
+    /// A v1 store in `dir` with a project and a row in every table that goes with it.
+    fn v1_with_children(dir: &Path) {
+        v1_with_a_row(dir);
+        let store = Store::open(dir).unwrap();
+        store
+            .write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO terminals (id, project_id, kind, argv_json, title, opened_by, created_at)
+                         VALUES (1, 'p_one', 'shell', NULL, NULL, 'local', 0);
+                     INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_one', 1, 0);
+                     INSERT INTO invites (id, project_id, name, scope, tabs_json, token_hash, expires_at)
+                         VALUES ('i_one', 'p_one', 'Guest', 'only', '[1]', zeroblob(32), 0);
+                     INSERT INTO guests (id, project_id, name, scope, token_hash, invite_id, created_at)
+                         VALUES ('g_one', 'p_one', 'Guest', 'only', randomblob(32), 'i_one', 0);
+                     INSERT INTO guest_tabs (guest_id, terminal_id) VALUES ('g_one', 1);",
+                )
+            })
+            .unwrap();
+    }
+
+    fn counts(store: &Store) -> Vec<(&'static str, i64)> {
+        ["projects", "terminals", "tabs", "invites", "guests", "guest_tabs"]
+            .into_iter()
+            .map(|t| (t, store.read(|c| c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0))).unwrap()))
+            .collect()
+    }
+
+    fn foreign_keys(store: &Store) -> bool {
+        store.read(|c| c.pragma_query_value(None, "foreign_keys", |r| r.get(0))).unwrap()
+    }
+
+    #[test]
+    fn a_migration_that_rebuilds_a_table_keeps_the_rows_that_go_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_children(dir.path());
+        let before = counts(&Store::open(dir.path()).unwrap());
+        assert!(before.iter().all(|(_, n)| *n == 1), "{before:?}");
+
+        let store = Store::open_with(dir.path(), &with(&[REBUILD_PROJECTS_V2])).unwrap();
+        assert_eq!(store.read(version).unwrap(), 2);
+        assert_eq!(counts(&store), before, "dropping the old table deleted the rows that name it");
+        assert!(foreign_keys(&store), "the checks are back on after the migration");
+        store.write(|tx| tx.execute("UPDATE projects SET color = 'pink'", [])).expect("the new CHECK is in place");
+        let orphan = store
+            .write(|tx| tx.execute("INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_gone', 1, 1)", []));
+        assert!(orphan.is_err(), "the renamed table is the one the children reference");
+    }
+
+    #[test]
+    fn a_migration_that_leaves_a_broken_reference_is_refused_and_rolled_back() {
+        let dir = tempfile::tempdir().unwrap();
+        v1_with_children(dir.path());
+        let before = counts(&Store::open(dir.path()).unwrap());
+
+        let err = Store::open_with(dir.path(), &with(&[ORPHANING_V2])).err().expect("a broken reference fails");
+        assert!(matches!(&err, StoreError::Sql(m) if m.starts_with("migration 2")), "{err:?}");
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.read(version).unwrap(), 1);
+        assert_eq!(counts(&store), before, "rolled back whole");
+        assert!(foreign_keys(&store));
+    }
+
+    /// After a migration fails, the connection it ran on has its checks back on.
+    #[test]
+    fn a_failed_migration_turns_the_checks_back_on() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        assert!(run(&mut conn, None, &with(&[BROKEN_V2])).is_err());
+        let on: bool = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0)).unwrap();
+        assert!(on);
     }
 
     #[test]
