@@ -273,6 +273,9 @@ pub trait Records: Send + Sync {
     fn changed(&self, id: TerminalId);
     /// The program's own title: memory and `terminal.changed`, never committed. An unknown id is ignored.
     fn set_program_title(&self, id: TerminalId, title: String);
+    /// The program's title goes, for a new run (Run again) that has set none yet: memory only, no event (the run's
+    /// own `terminal.changed` follows).
+    fn clear_program_title(&self, id: TerminalId);
 }
 
 pub trait Projects: Send + Sync {

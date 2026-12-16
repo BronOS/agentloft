@@ -183,6 +183,10 @@ impl Records for SqlDomains {
         }
         self.send_tab(id);
     }
+
+    fn clear_program_title(&self, id: TerminalId) {
+        self.write().program_titles.remove(&id);
+    }
 }
 
 #[cfg(test)]

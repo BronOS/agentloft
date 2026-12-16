@@ -983,6 +983,10 @@ mod tests {
             self.log(format!("title {title}"));
             self.inner.set_program_title(id, title)
         }
+        fn clear_program_title(&self, id: TerminalId) {
+            self.log("clear title".into());
+            self.inner.clear_program_title(id)
+        }
     }
 
     #[tokio::test]
@@ -1254,6 +1258,22 @@ mod tests {
         d.store().fail_commits(false);
         c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap();
         nothing_left(&f, id).await;
+    }
+
+    #[tokio::test]
+    async fn run_again_forgets_the_earlier_programs_title() {
+        let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
+        f.state.settings_store.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap(); // the exited view stays
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        until_exited(&f, TerminalId(1)).await;
+        f.state.records.set_program_title(TerminalId(1), "vim notes.md".into());
+        assert_eq!(f.state.tab(TerminalId(1)).unwrap().title, "vim notes.md");
+        let info = restart(&c, &r, &f, TerminalId(1)).unwrap();
+        assert_eq!(info["title"], "true", "the new run starts with the tab's own title");
+        assert_eq!(f.state.tab(TerminalId(1)).unwrap().title, "true");
     }
 
     #[tokio::test]

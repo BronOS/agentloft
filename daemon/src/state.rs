@@ -487,6 +487,8 @@ impl State {
         let colours = colours.or_else(|| old.as_ref().map(|l| l.terminal.colours())).unwrap_or_default();
         let next = run.wrapping_add(1).max(1);
         let live = self.spawn(id, &record.project, &record.launch, dir, (size, colours), next)?;
+        // The earlier program's title goes before the new run's title watcher starts, so it never wipes the new one.
+        self.records.clear_program_title(id);
         // Refused, and the new run killed, if the tab was closed or its project removed meanwhile: that close
         // finishes the earlier run.
         self.register(live)?;

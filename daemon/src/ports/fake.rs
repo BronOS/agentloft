@@ -429,6 +429,10 @@ impl Records for MemModel {
         }
         self.send_tab(id);
     }
+
+    fn clear_program_title(&self, id: TerminalId) {
+        self.write().program_titles.remove(&id);
+    }
 }
 
 impl Projects for MemModel {
@@ -874,6 +878,19 @@ macro_rules! contract {
                 assert_eq!(again.id, p.id, "a folder already added is its project");
                 let q = m.add(folder(&root, "b")).unwrap();
                 assert_ne!(q.id, p.id);
+            }
+
+            #[test]
+            fn a_cleared_program_title_gives_the_tab_its_own_back() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let make = Launch::Command { argv: vec!["make".into()] };
+                let t = m.create_terminal(&p.id, make, None, &Identity::LocalShell).unwrap().id;
+                m.set_program_title(t, "vim notes.md".into());
+                assert_eq!(m.snapshot(&Running, &mut || 0).tabs[0].title, "vim notes.md");
+                m.clear_program_title(t);
+                assert_eq!(m.snapshot(&Running, &mut || 0).tabs[0].title, "make");
             }
 
             #[test]
