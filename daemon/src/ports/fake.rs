@@ -1,6 +1,6 @@
-//! Fakes for the ports: [`MemModel`], the whole domain in memory (also what `--principals` is read into until real
-//! sign-in arrives), [`RecordingFanout`], and stubs for the ports not built yet. [`contract!`] holds the behaviour
-//! every model must have; it runs here against `MemModel`, and the store runs it against its own.
+//! Fakes for the ports: [`MemModel`], the whole domain in memory, for tests; [`RecordingFanout`]; and stubs for the
+//! ports not built yet. [`contract!`] holds the behaviour every model must have; it runs here against `MemModel`,
+//! and the store runs it against its own.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -245,9 +245,9 @@ impl MemModel {
         self.send::<AccessChanged>(&info);
     }
 
-    // ---- seeding (the `--principals` file and tests) ---------------------------------------------------------
+    // ---- seeding, for tests ---------------------------------------------------------------------------------
 
-    /// Adds a project with a fixed id, as the old principals file names them.
+    /// Adds a project with a fixed id.
     pub fn seed_project(&self, id: &str, name: &str, folder: PathBuf) {
         let mut m = self.write();
         let color = next_color(&m.projects);
@@ -800,7 +800,8 @@ impl Clock for FixedClock {
 
 /// The behaviour every model must have. `$make` is an expression that builds a fresh model of a type implementing
 /// [`Model`], [`Records`], [`Projects`], [`SettingsStore`] and [`AccessStore`] and with a `wire(fanout, live)` like
-/// [`MemModel::wire`], with nothing in it but the `local` device; it may be evaluated several times. Expands to a test module named `$name`.
+/// [`MemModel::wire`], with nothing in it but the `local` device; it may be evaluated several times. Expands to a
+/// test module named `$name`.
 #[macro_export]
 macro_rules! contract {
     ($name:ident, $make:expr) => {
