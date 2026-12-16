@@ -325,6 +325,22 @@ impl<S> Daemon<S> {
     }
 }
 
+/// How long the accept loop waits after a failed accept (out of file descriptors, say) before trying again, so it
+/// does not spin.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+
+/// The accepted connection, or after an error a wait of [`ACCEPT_BACKOFF`] and `None`.
+async fn accepted<T>(result: std::io::Result<T>) -> Option<T> {
+    match result {
+        Ok(accepted) => Some(accepted),
+        Err(e) => {
+            eprintln!("accept failed: {e}");
+            tokio::time::sleep(ACCEPT_BACKOFF).await;
+            None
+        }
+    }
+}
+
 /// Serves the local socket: every connection's peer must be this user, then it is a WebSocket like the TCP one,
 /// with no Host or Origin (no browser reaches a Unix socket).
 pub async fn serve_socket<S: Lookup + Connections + 'static>(
@@ -332,7 +348,7 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
     daemon: Arc<Daemon<S>>,
 ) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Some((stream, _)) = accepted(listener.accept().await).await else {
             continue;
         };
         if !crate::auth::socket::peer_allowed(crate::auth::socket::peer_uid(&stream)) {
@@ -360,7 +376,7 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
 #[cfg(test)]
 pub async fn serve<S: Lookup + Connections + 'static>(listener: tokio::net::TcpListener, daemon: Arc<Daemon<S>>) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Some((stream, _)) = accepted(listener.accept().await).await else {
             continue;
         };
         let _ = stream.set_nodelay(true);

@@ -293,3 +293,13 @@ async fn an_identity_s_connections_are_capped() {
     let welcome = tokio::time::timeout(Duration::from_secs(10), again.next()).await.unwrap().unwrap().unwrap();
     assert!(welcome.to_text().unwrap().contains("\"welcome\""), "a freed place is taken again");
 }
+
+/// A failed accept (out of file descriptors) is waited out, not spun on.
+#[tokio::test(start_paused = true)]
+async fn a_failed_accept_waits_before_the_next() {
+    let started = tokio::time::Instant::now();
+    let failed: std::io::Result<()> = Err(std::io::Error::from_raw_os_error(libc::EMFILE));
+    assert!(accepted(failed).await.is_none());
+    assert!(started.elapsed() >= ACCEPT_BACKOFF);
+    assert_eq!(accepted(Ok(7)).await, Some(7));
+}
