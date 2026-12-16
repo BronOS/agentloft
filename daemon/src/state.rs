@@ -340,7 +340,7 @@ impl State {
             Launch::Command { argv } => Some(argv.clone()),
         };
         let mut env = self.spawner.env.clone();
-        let token = self.agent_tokens.mint(id, run);
+        let token = self.agent_tokens.mint(id, run).map_err(|e| format!("cannot start: {e}"))?;
         if !token.is_empty() {
             env.push(("AGENTLOFT_TOKEN".into(), token));
         }

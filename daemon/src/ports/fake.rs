@@ -869,8 +869,8 @@ impl Terminals for NotBuilt {
 }
 
 impl AgentTokens for NotBuilt {
-    fn mint(&self, _: TerminalId, _: u32) -> String {
-        String::new()
+    fn mint(&self, _: TerminalId, _: u32) -> Result<String, String> {
+        Ok(String::new())
     }
 
     fn forget(&self, _: TerminalId, _: u32) {}

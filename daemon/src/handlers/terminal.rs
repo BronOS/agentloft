@@ -692,12 +692,16 @@ mod tests {
     #[derive(Default)]
     struct Tokens {
         log: std::sync::Mutex<Vec<String>>,
+        broken: bool,
     }
 
     impl AgentTokens for Tokens {
-        fn mint(&self, terminal: TerminalId, run: u32) -> String {
+        fn mint(&self, terminal: TerminalId, run: u32) -> Result<String, String> {
             self.log.lock().unwrap().push(format!("mint {}/{run}", terminal.0));
-            format!("token-{}", terminal.0)
+            if self.broken {
+                return Err("the generator failed".into());
+            }
+            Ok(format!("token-{}", terminal.0))
         }
 
         fn forget(&self, terminal: TerminalId, run: u32) {
@@ -731,6 +735,21 @@ mod tests {
         let log = tokens.log.lock().unwrap().clone();
         let runs = ["mint 1/1", "forget 1/1", "mint 1/2", "forget 1/2", "forget 1/2"];
         assert_eq!(log, runs, "open, exit, Run again, exit, close");
+    }
+
+    /// A terminal whose agent token cannot be made is not started: its child would reach the socket as the local
+    /// shell.
+    #[tokio::test]
+    async fn no_agent_token_no_spawn() {
+        let tokens = Arc::new(Tokens { broken: true, ..Tokens::default() });
+        let t = tokens.clone();
+        let f = fake_with(&["p1"], FakeScript::default(), move |p, _| p.agent_tokens = t);
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+        let err = c.call(&r, &f.state, "terminal.open", open).unwrap_err();
+        assert_eq!(err.code, agentloft_protocol::ErrorCode::Failed, "{err:?}");
+        assert!(f.log.spawns().is_empty(), "nothing was started");
     }
 
     #[tokio::test]
@@ -1067,12 +1086,12 @@ mod tests {
     }
 
     impl AgentTokens for MidStart {
-        fn mint(&self, terminal: TerminalId, _: u32) -> String {
+        fn mint(&self, terminal: TerminalId, _: u32) -> Result<String, String> {
             let step = self.step.lock().unwrap().take();
             if let Some(step) = step {
                 step();
             }
-            format!("token-{}", terminal.0)
+            Ok(format!("token-{}", terminal.0))
         }
 
         fn forget(&self, _: TerminalId, _: u32) {}
