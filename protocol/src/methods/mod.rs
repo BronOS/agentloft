@@ -159,6 +159,7 @@ registry! {
         ClientAppearanceParams,
         Theme,
         Scheme,
+        CloseOnExit,
         MenuScope,
         MenuEntry,
         Settings,

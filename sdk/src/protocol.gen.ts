@@ -176,6 +176,8 @@ export type Theme = "hearth" | "sage";
 
 export type Scheme = "system" | "light" | "dark";
 
+export type CloseOnExit = "always" | "success" | "never";
+
 export type MenuScope = "all" | { "project": ProjectId };
 
 export type MenuEntry = { 
@@ -196,9 +198,14 @@ newTabDefault: string,
 /**
  * Whether a tab the person opens takes the keyboard (tabs that others open never do).
  */
-switchToOpened: boolean, };
+switchToOpened: boolean, 
+/**
+ * When a tab closes as its program exits; a tab not closed keeps its exited view with Run again. Tabs restored as
+ * stopped after a daemon restart are not closed.
+ */
+closeOnExit: CloseOnExit, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean };
+export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit };
 
 export type ScopeKind = "all" | "only";
 

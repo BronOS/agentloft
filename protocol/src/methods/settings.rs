@@ -25,6 +25,18 @@ pub enum Scheme {
     Dark,
 }
 
+/// When a tab closes as its program exits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum CloseOnExit {
+    /// On every exit.
+    Always,
+    /// When the program exits successfully (status 0); a failure stays open to be read.
+    Success,
+    /// Never: every exit keeps the exited view.
+    Never,
+}
+
 /// Where a New tab menu entry shows: `"all"` projects, or `{ "project": id }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +69,9 @@ pub struct Settings {
     pub new_tab_default: String,
     /// Whether a tab the person opens takes the keyboard (tabs that others open never do).
     pub switch_to_opened: bool,
+    /// When a tab closes as its program exits; a tab not closed keeps its exited view with Run again. Tabs restored as
+    /// stopped after a daemon restart are not closed.
+    pub close_on_exit: CloseOnExit,
 }
 
 /// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
@@ -71,6 +86,7 @@ pub enum SettingChange {
     NewTabMenu(Vec<MenuEntry>),
     NewTabDefault(String),
     SwitchToOpened(bool),
+    CloseOnExit(CloseOnExit),
 }
 
 pub struct SettingsSet;

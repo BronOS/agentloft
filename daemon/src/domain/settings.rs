@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use agentloft_protocol::{MenuEntry, MenuScope, Scheme, SettingChange, Settings, SettingsChanged, Theme};
+use agentloft_protocol::{CloseOnExit, MenuEntry, MenuScope, Scheme, SettingChange, Settings, SettingsChanged, Theme};
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, name_ok};
@@ -36,6 +36,7 @@ pub fn defaults() -> Settings {
         ],
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
+        close_on_exit: CloseOnExit::Success,
     }
 }
 
@@ -53,6 +54,7 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("newTabMenu", v(&s.new_tab_menu)),
         ("newTabDefault", v(&s.new_tab_default)),
         ("switchToOpened", v(&s.switch_to_opened)),
+        ("closeOnExit", v(&s.close_on_exit)),
     ]
 }
 
@@ -102,6 +104,7 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::NewTabMenu(v) => s.new_tab_menu = v,
         SettingChange::NewTabDefault(v) => s.new_tab_default = v,
         SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
+        SettingChange::CloseOnExit(v) => s.close_on_exit = v,
     }
 }
 
@@ -157,7 +160,8 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::Theme(_)
         | SettingChange::Scheme(_)
         | SettingChange::CursorBlink(_)
-        | SettingChange::SwitchToOpened(_) => Ok(()),
+        | SettingChange::SwitchToOpened(_)
+        | SettingChange::CloseOnExit(_) => Ok(()),
     }
 }
 
@@ -270,6 +274,7 @@ mod tests {
             let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
             d.set(SettingChange::Theme(Theme::Sage)).unwrap();
             d.set(SettingChange::TermSize(16)).unwrap();
+            d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
             d.set(SettingChange::NewTabMenu(vec![entry(
                 "vim",
                 "Vim",
@@ -293,6 +298,30 @@ mod tests {
             Settings { scheme: Scheme::System, ..before },
             "an unreadable value falls back to its default"
         );
+    }
+
+    /// A store saved before closeOnExit existed has no row for it, and the try-out stored it as a bool: both read as
+    /// the default, and the other settings as saved.
+    #[test]
+    fn a_missing_or_old_close_on_exit_reads_as_the_default() {
+        for old in [None, Some("true"), Some("false"), Some("\"sometimes\"")] {
+            let data = tempfile::tempdir().unwrap();
+            let clock = Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))));
+            {
+                let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
+                d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
+                d.set(SettingChange::TermSize(16)).unwrap();
+                d.store()
+                    .write(|tx| match old {
+                        None => tx.execute("DELETE FROM settings WHERE key = 'closeOnExit'", []),
+                        Some(v) => tx.execute("UPDATE settings SET value_json = ?1 WHERE key = 'closeOnExit'", [v]),
+                    })
+                    .unwrap();
+            }
+            let d = SqlDomains::open(data.path(), clock).unwrap();
+            let s = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
+            assert_eq!((s.close_on_exit, s.term_size), (CloseOnExit::Success, 16), "{old:?}");
+        }
     }
 
     #[test]

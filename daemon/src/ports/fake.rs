@@ -57,6 +57,7 @@ pub fn default_settings() -> Settings {
         ],
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
+        close_on_exit: agentloft_protocol::CloseOnExit::Success,
     }
 }
 
@@ -554,6 +555,7 @@ impl SettingsStore for MemModel {
                     s.new_tab_default = id;
                 }
                 SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
+                SettingChange::CloseOnExit(v) => s.close_on_exit = v,
             }
             // The default names the shell or an entry in the menu; if its entry went, the shell.
             if s.new_tab_default != SHELL && !s.new_tab_menu.iter().any(|e| e.id == s.new_tab_default) {
@@ -1019,6 +1021,24 @@ macro_rules! contract {
                 assert_eq!(ids, ["shell", "claude", "codex"]);
                 assert_eq!(s.new_tab_default, "shell");
                 assert!(s.switch_to_opened);
+                assert_eq!(
+                    s.close_on_exit,
+                    agentloft_protocol::CloseOnExit::Success,
+                    "a failed program stays to be read"
+                );
+            }
+
+            #[test]
+            fn close_on_exit_takes_each_of_its_choices() {
+                use agentloft_protocol::CloseOnExit::{Always, Never, Success};
+                let m = $make;
+                for choice in [Always, Never, Success] {
+                    assert_eq!(
+                        m.set(agentloft_protocol::SettingChange::CloseOnExit(choice)).unwrap().close_on_exit,
+                        choice
+                    );
+                    assert_eq!(settings_of(&m).close_on_exit, choice);
+                }
             }
 
             #[test]
