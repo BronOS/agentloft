@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentloft_protocol::{ProjectId, Target, TerminalId};
+use agentloft_protocol::{CloseOnExit, ProjectId, TabKind, Target, TerminalId};
 use tokio::sync::Semaphore;
 
 use crate::access::{Grant, Identity, Lookup, Resolve, Resolved};
@@ -109,8 +109,9 @@ pub struct State {
     /// The running terminals.
     pub terminals: Terminals,
     spawner: Spawner,
-    /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running.
-    shutting_down: AtomicBool,
+    /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running, and a
+    /// run that ends keeps its tab (the daemon's exit is not the program's).
+    shutting_down: Arc<AtomicBool>,
     /// What the terminal side keeps per connection, dropped when it disconnects.
     connections: Mutex<HashMap<ConnectionId, PerConnection>>,
     /// The tabs with no process. A leaf lock: nothing is taken under it (the model's status reads take it under the
@@ -204,7 +205,7 @@ impl State {
             clock,
             terminals: Terminals::default(),
             spawner,
-            shutting_down: AtomicBool::new(false),
+            shutting_down: Arc::new(AtomicBool::new(false)),
             connections: Mutex::default(),
             dormant: DormantMap::default(),
             restarting: Mutex::default(),
@@ -356,21 +357,36 @@ impl State {
         self.dormant.lock().expect("dormant lock").remove(&live.id);
         self.watch_titles(&live);
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
+        let (shutting_down, model, status) = (self.shutting_down.clone(), self.model.clone(), self.live_status());
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
-            let id = match run.upgrade() {
-                Some(live) => live.id,
-                None => return,
+            let Some(live) = run.upgrade() else { return };
+            let id = live.id;
+            // The setting and the tab's kind, before the terminals lock: the model's reads take it under their own.
+            let wanted = {
+                let snapshot = model.snapshot(status.as_ref(), &mut || 0);
+                let kind = snapshot.tabs.iter().find(|t| t.terminal == id).map(|t| t.kind);
+                match (snapshot.settings, kind) {
+                    (Some(settings), Some(kind)) => {
+                        closes_on_exit(settings.close_on_exit, kind, live.exited().unwrap_or(None))
+                    }
+                    _ => false,
+                }
             };
             // Only while this run is the tab's current one: a closed tab forgot its token already, and a newer run
-            // holds a token of its own.
-            let current = terminals
-                .lock()
-                .expect("terminals lock")
-                .get(&id)
-                .is_some_and(|l| std::ptr::eq(l.as_ref(), run.as_ptr()));
-            if current {
-                tokens.forget(id);
+            // holds a token of its own. Read under the lock `close_all` sets its flag under: a run killed by the
+            // daemon's exit keeps its tab, to be restored.
+            let (current, close) = {
+                let terminals = terminals.lock().expect("terminals lock");
+                let current = terminals.get(&id).is_some_and(|l| Arc::ptr_eq(l, &live));
+                let close = current && wanted && !shutting_down.load(Ordering::SeqCst);
+                (current, close)
+            };
+            if !current {
+                return;
+            }
+            tokens.forget(id);
+            if !(close && close_tab(live, &terminals, &records, tokens.as_ref())) {
                 records.changed(id);
             }
         });
@@ -467,6 +483,11 @@ impl State {
         self.terminals.lock().expect("terminals lock").values().cloned().collect()
     }
 
+    /// Closes a running tab: see [`close_tab`].
+    pub fn close_tab(&self, live: Arc<Live>) -> bool {
+        close_tab(live, &self.terminals, &self.records, self.agent_tokens.as_ref())
+    }
+
     /// Closes every terminal (daemon exit): kills each process group, waits at most `wait` for them all, tells the
     /// viewers, and empties the registry.
     pub async fn close_all(&self, wait: Duration) {
@@ -499,6 +520,37 @@ impl State {
             futures_util::future::join_all(waits).await;
         }
     }
+}
+
+/// Whether a run that ended by itself closes its tab, by the "Close a tab when its program exits" setting: `Always`;
+/// `Never`; `Success`, a command that exited 0, or a shell that exited at all (Ctrl+D after a failed command too).
+/// `code` is `None` for a run killed by a signal: under `Success` it keeps its tab, so the person sees what happened.
+pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i32>) -> bool {
+    match (choice, kind) {
+        (CloseOnExit::Always, _) => true,
+        (CloseOnExit::Never, _) => false,
+        (CloseOnExit::Success, TabKind::Shell) => code.is_some(),
+        (CloseOnExit::Success, TabKind::Command) => code == Some(0),
+    }
+}
+
+/// Closes a running tab, for `terminal.close` and for a run that ends whose tab [`closes_on_exit`]:
+/// kills its process group and forgets its agent token; once the program is gone (at most
+/// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) the viewers get `terminal.exit`, then the tab is removed.
+/// `false` if a close had begun already.
+fn close_tab(live: Arc<Live>, terminals: &Terminals, records: &Arc<dyn Records>, tokens: &dyn AgentTokens) -> bool {
+    if !live.close() {
+        return false;
+    }
+    tokens.forget(live.id);
+    let (terminals, records) = (terminals.clone(), records.clone());
+    let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
+    tokio::spawn(async move {
+        live.finish_close(&terminals, deadline).await;
+        // After the exit went out: until now the terminal resolved, so its viewers got the event.
+        let _ = records.remove_terminal(live.id);
+    });
+    true
 }
 
 impl Resolve for State {

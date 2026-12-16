@@ -62,17 +62,7 @@ pub fn register(r: &mut Router<State>) {
             closed?;
             return Ok(Empty {});
         }
-        let live = live(state, p.terminal)?;
-        if live.close() {
-            state.agent_tokens.forget(p.terminal);
-            let terminals = state.terminals.clone();
-            let records = state.records.clone();
-            tokio::spawn(async move {
-                live.finish_close(&terminals, tokio::time::Instant::now() + CLOSE_WAIT).await;
-                // After the exit went out: until now the terminal resolved, so its viewers got the event.
-                let _ = records.remove_terminal(live.id);
-            });
-        }
+        state.close_tab(live(state, p.terminal)?);
         Ok(Empty {})
     });
     r.add::<TerminalRestart>(|state: &State, caller, p| {
@@ -395,8 +385,17 @@ mod tests {
 
     #[tokio::test]
     async fn input_to_an_exited_terminal_answers_failed() {
-        let (state, _, r) =
-            setup(FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
+        let (state, _) = fake_state(
+            &["p1"],
+            FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() },
+        );
+        state
+            .settings_store
+            .set(agentloft_protocol::SettingChange::CloseOnExit(agentloft_protocol::CloseOnExit::Never))
+            .unwrap(); // the exited view stays
+        let r = crate::router();
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 100, "rows": 30});
+        Conn::new(&state, owner(), 99).call(&r, &state, "terminal.open", open).unwrap();
         let mut a = Conn::new(&state, owner(), 1);
         a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         let exit = a.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
@@ -536,6 +535,8 @@ mod tests {
 
     use crate::access::Identity;
     use crate::ports::{AgentTokens, Launch, TabState, Terminals as _};
+    use agentloft_protocol::{CloseOnExit, SettingChange};
+
     use crate::state::{Fake, fake, fake_with};
 
     fn p1() -> agentloft_protocol::ProjectId {
@@ -599,6 +600,10 @@ mod tests {
     async fn restart_replaces_the_run_and_drops_old_viewers() {
         let f =
             fake(&["p1"], FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
+        f.state
+            .settings_store
+            .set(agentloft_protocol::SettingChange::CloseOnExit(agentloft_protocol::CloseOnExit::Never))
+            .unwrap(); // the exited view stays
         let r = crate::router();
         let c = Conn::new(&f.state, owner(), 1);
         let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 90, "rows": 20});
@@ -711,6 +716,10 @@ mod tests {
         let f = fake_with(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() }, move |p, _| {
             p.agent_tokens = t;
         });
+        f.state
+            .settings_store
+            .set(agentloft_protocol::SettingChange::CloseOnExit(agentloft_protocol::CloseOnExit::Never))
+            .unwrap(); // the exited view stays
         let r = crate::router();
         let c = Conn::new(&f.state, owner(), 1);
         let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
@@ -730,6 +739,10 @@ mod tests {
     #[tokio::test]
     async fn an_exit_is_announced_as_terminal_changed() {
         let f = fake(&["p1"], FakeScript { exit: Some(Some(7)), ..FakeScript::default() });
+        f.state
+            .settings_store
+            .set(agentloft_protocol::SettingChange::CloseOnExit(agentloft_protocol::CloseOnExit::Never))
+            .unwrap(); // the exited view stays
         let events = recorder(&f);
         let r = crate::router();
         let c = Conn::new(&f.state, owner(), 1);
@@ -747,6 +760,73 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("no terminal.changed with the exit: {:?}", events());
+    }
+
+    /// Runs one program that ends with `exit` (`None`: killed by a signal) under a "Close a tab when its program exits"
+    /// choice. `true` if its tab closed the way `terminal.close` closes one (the viewer told the exit, then the tab
+    /// gone); `false` if it stayed, exited, for Run again.
+    async fn closed_on_exit(choice: CloseOnExit, launch: serde_json::Value, exit: Option<i32>) -> bool {
+        let script = FakeScript {
+            output: vec![b"bye".to_vec()],
+            wait_for_input: true,
+            exit: Some(exit),
+            ..FakeScript::default()
+        };
+        let f = fake(&["p1"], script);
+        f.state.settings_store.set(SettingChange::CloseOnExit(choice)).unwrap();
+        let r = crate::router();
+        let mut c = Conn::new(&f.state, owner(), 1);
+        let open = json!({"project": "p1", "launch": launch, "cols": 80, "rows": 24});
+        c.call(&r, &f.state, "terminal.open", open).unwrap();
+        c.call(&r, &f.state, "terminal.attach", json!({"terminal": 1, "cols": 80, "rows": 24})).unwrap();
+        c.call(&r, &f.state, "terminal.input", json!({"terminal": 1, "data": "exit\r"})).unwrap();
+        let told = c.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
+        assert!(matches!(told, Got::Event { data, .. } if data == json!({"terminal": 1, "code": exit})), "{choice:?}");
+        for _ in 0..50 {
+            if f.state.model.terminal_records().is_empty() {
+                assert!(f.state.terminal(TerminalId(1)).is_none(), "out of the registry too");
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(f.state.live_status().status(TerminalId(1)), (1, TabState::Exited { code: exit }));
+        false
+    }
+
+    #[tokio::test]
+    async fn a_run_that_ends_closes_its_tab_as_the_setting_says() {
+        use CloseOnExit::{Always, Never, Success};
+        let shell = || json!({"kind": "shell"});
+        let command = || json!({"kind": "command", "argv": ["make"]});
+        let cases = [
+            (Always, command(), Some(1), true, "always: a command that failed"),
+            (Always, shell(), None, true, "always: a shell killed by a signal"),
+            (Never, shell(), Some(0), false, "never: a shell that exited"),
+            (Never, command(), Some(0), false, "never: a command that succeeded"),
+            (Success, shell(), Some(0), true, "success: Ctrl+D in a shell"),
+            (Success, shell(), Some(1), true, "success: `false; exit` in a shell"),
+            (Success, shell(), None, false, "success: a shell killed by a signal"),
+            (Success, command(), Some(0), true, "success: a command that succeeded"),
+            (Success, command(), Some(1), false, "success: a command that failed"),
+        ];
+        for (choice, launch, exit, closed, case) in cases {
+            assert_eq!(closed_on_exit(choice, launch, exit).await, closed, "{case}");
+        }
+    }
+
+    /// The daemon's own exit kills every program: their tabs stay, to be restored, whatever the setting.
+    #[tokio::test]
+    async fn the_daemons_exit_closes_no_tab() {
+        let f = fake(&["p1"], echo());
+        let r = crate::router();
+        let c = Conn::new(&f.state, owner(), 1);
+        for _ in 0..3 {
+            let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+            c.call(&r, &f.state, "terminal.open", open).unwrap();
+        }
+        f.state.close_all(std::time::Duration::from_secs(2)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(f.state.model.terminal_records().len(), 3);
     }
 
     // ---- colours: the program's colour queries answer the tab's colours ---------------------------------------------
@@ -963,6 +1043,10 @@ mod tests {
     #[tokio::test]
     async fn run_again_during_a_close_starts_nothing() {
         let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
+        f.state
+            .settings_store
+            .set(agentloft_protocol::SettingChange::CloseOnExit(agentloft_protocol::CloseOnExit::Never))
+            .unwrap(); // the exited view stays
         let r = crate::router();
         let c = Conn::new(&f.state, owner(), 1);
         let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});
@@ -981,6 +1065,10 @@ mod tests {
     #[tokio::test]
     async fn a_close_ending_after_run_again_leaves_the_new_run() {
         let f = fake(&["p1"], FakeScript { exit: Some(Some(0)), ..FakeScript::default() });
+        f.state
+            .settings_store
+            .set(agentloft_protocol::SettingChange::CloseOnExit(agentloft_protocol::CloseOnExit::Never))
+            .unwrap(); // the exited view stays
         let r = crate::router();
         let c = Conn::new(&f.state, owner(), 1);
         let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["true"]}, "cols": 80, "rows": 24});

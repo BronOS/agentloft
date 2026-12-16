@@ -103,7 +103,8 @@ async fn aloft_in_a_tab_is_its_agent_and_is_refused_a_link() {
     assert!(!err.contains("does not know"), "known, and refused for what it is: {err}");
     drop(agent);
 
-    // The program ends; the tab stays (exited), and the run's token is gone with it.
+    // The program ends; its tab closes ("Close a tab when its program exits" is on by default), and the run's token
+    // is gone with it.
     std::fs::write(&go, "").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -118,7 +119,7 @@ async fn aloft_in_a_tab_is_its_agent_and_is_refused_a_link() {
     }
     let state = aloft::call(&mut shell, "state.sync", json!({})).await.unwrap();
     let tab = state["tabs"].as_array().unwrap().iter().find(|t| t["terminal"] == terminal).cloned();
-    assert_eq!(tab.map(|t| t["state"]["kind"].clone()), Some(json!("exited")), "the tab is still there");
+    assert_eq!(tab, None, "the tab closed with its run");
     // And the local shell, with no token, still gets its link: the refusal above was the agent's.
     let link = aloft::call(&mut shell, "access.pairLink", json!({})).await.unwrap();
     assert!(link["link"].as_str().is_some_and(|l| l.contains("/open#")), "{link}");
