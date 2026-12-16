@@ -178,6 +178,8 @@ pub struct GuestRecord {
     pub name: String,
     pub scope: Scope,
     pub since: Time,
+    /// Who made the invite this guest redeemed; `None` for a guest from before this was kept.
+    pub by: Option<Identity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +189,8 @@ pub struct NewInvite {
     pub scope: Scope,
     pub hash: [u8; 32],
     pub expires: Time,
+    /// Who makes it: removing that device revokes it while it is pending.
+    pub by: Identity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,7 +200,13 @@ pub struct InviteRecord {
     pub name: String,
     pub scope: Scope,
     pub expires: Time,
+    /// Who made it; `None` for an invite from before this was kept.
+    pub by: Option<Identity>,
 }
+
+/// Whether removing a device also ends the guests who redeemed its invites (its pending invites are always revoked).
+/// The owner's decision, still open: this line is it.
+pub const GUESTS_END_WITH_THEIR_DEVICE: bool = false;
 
 /// Why an invite was not redeemed. Unknown, used, expired and revoked are one answer: the caller learns nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

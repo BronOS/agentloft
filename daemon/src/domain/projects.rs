@@ -235,8 +235,14 @@ mod tests {
         let keep = d.add(other.path().to_path_buf()).unwrap().id;
         let t = d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
         let kept = d.create_terminal(&keep, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
-        let invite =
-            |hash, scope| NewInvite { project: p.clone(), name: "Ann".into(), scope, hash, expires: Time(9_000) };
+        let invite = |hash, scope| NewInvite {
+            project: p.clone(),
+            name: "Ann".into(),
+            scope,
+            hash,
+            expires: Time(9_000),
+            by: crate::access::Identity::LocalShell,
+        };
         d.create_invite(invite([1; 32], Scope::Only(BTreeSet::from([t])))).unwrap();
         let guest = d.redeem_invite(&[1; 32], Time(2_000), [2; 32]).unwrap();
         d.create_invite(invite([3; 32], Scope::All)).unwrap();

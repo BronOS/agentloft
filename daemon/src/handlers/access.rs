@@ -61,6 +61,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             scope,
             hash: secret.hash(),
             expires,
+            by: caller.identity.clone(),
         })?;
         crate::audit::invited(&caller.identity, &invite.id, &invite.project, &invite.name);
         Ok(AccessInviteResult {
