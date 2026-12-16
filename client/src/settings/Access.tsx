@@ -18,6 +18,13 @@ export function when(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+/** The day a device was paired, as this browser counts days (its own time zone), year first. */
+export function pairedDay(iso: string | undefined): string | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString('en-CA')
+}
+
 function tabsText(m: { scope: 'all' | 'only'; tabs: readonly number[] }, titles: Map<number, string>): string {
   if (m.scope === 'all') return 'all tabs'
   return m.tabs.map((t) => titles.get(t) ?? `tab ${t}`).join(', ') || 'no tabs'
@@ -26,6 +33,7 @@ function tabsText(m: { scope: 'all' | 'only'; tabs: readonly number[] }, titles:
 function DeviceRow({ d, me }: { d: DeviceInfo; me: string | null }) {
   const { session } = useApp()
   const self = d.id === me
+  const day = pairedDay(d.pairedAt)
   const remove = () =>
     session
       .call('access.removeDevice', { device: d.id })
@@ -51,6 +59,7 @@ function DeviceRow({ d, me }: { d: DeviceInfo; me: string | null }) {
         </b>
         <small>
           {d.id === LOCAL_DEVICE ? 'where agentloft runs' : self ? 'this browser' : d.online ? 'connected now' : `seen ${when(d.lastSeen)}`}
+          {d.id !== LOCAL_DEVICE && day ? ` · paired ${day}` : null}
         </small>
       </div>
       {d.id === LOCAL_DEVICE ? (
