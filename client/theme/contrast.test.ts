@@ -11,7 +11,8 @@ import type { Themes } from './theme-css.ts'
 
 const themes = (data as { themes: Themes }).themes
 const SURFACES = ['bg', 'bg-bar', 'bg-menu', 'surface-1', 'surface-2', 'surface-3']
-const TEXT = ['fg', 'fg-muted', 'fg-subtle']
+// status-exited is text too: al.css draws danger buttons and menu items in it.
+const TEXT = ['fg', 'fg-muted', 'fg-subtle', 'status-exited']
 const MARKS = [
   'status-starting', 'status-busy', 'status-waiting', 'status-needs-you', 'status-exited', 'status-unknown',
   'project-red', 'project-orange', 'project-yellow', 'project-green', 'project-teal', 'project-blue', 'project-purple',
