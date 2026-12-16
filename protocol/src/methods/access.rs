@@ -37,6 +37,10 @@ pub struct DeviceInfo {
     pub online: bool,
     /// RFC 3339; `null` when never seen.
     pub last_seen: Option<String>,
+    /// When it was paired, RFC 3339, for the list to show as the browser counts days. The daemon always sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paired_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

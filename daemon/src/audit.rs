@@ -1,10 +1,13 @@
 //! `access.log` (foundations §2, "Audit"): one JSON object per line for every refused call, failed hello, front-door
 //! refusal, pairing, invite, redeem and revoke. The file is `<data>/access.log` at mode 0600, rotated to
-//! `access.log.1` past 5 MiB, so it never holds more than about twice that.
+//! `access.log.1` past 5 MiB, so it never holds more than about twice that. A rotation moves only the refusal lines
+//! to `access.log.1`: the lines that widen or end access (pair links, pairings, invites, redeems, removals) stay in
+//! `access.log`, so no flood of refusals can push them out.
 //!
-//! Refusals are rate-limited per connection (and, before a connection exists, in one shared bucket): a caller
-//! looping on a refused call writes a burst, then one line a second, and the lines it did not write are counted in
-//! the next one it does (`suppressed`) or in a closing line.
+//! Refusals are rate-limited per identity, across all its connections and reconnections (and, before an identity
+//! is known, in one shared bucket): a caller looping on a refused call writes a burst, then one line a second, and
+//! the lines it did not write are counted in the next one it does (`suppressed`), or in a line when its last
+//! connection closes.
 //!
 //! What goes in a line is built by the caller from typed values: identities (which hold no secret), method and
 //! capability names, targets. No credential, secret or link is ever passed here.
@@ -76,7 +79,7 @@ fn target_name(target: &Target) -> String {
 }
 
 /// A call or an attach was refused: no grant, an unknown target, or the grant rule said no. Rate-limited per
-/// connection.
+/// identity.
 pub fn refused(connection: ConnectionId, who: &Identity, method: &str, cap: Capability, target: &Target, exists: bool) {
     let fields = object([
         ("connection", connection.0.into()),
@@ -86,7 +89,7 @@ pub fn refused(connection: ConnectionId, who: &Identity, method: &str, cap: Capa
         ("target", target_name(target).into()),
         ("exists", exists.into()),
     ]);
-    limited(Source::Connection(connection.0), "refused", fields);
+    limited(Source::Who(who.clone()), "refused", fields);
 }
 
 /// A `hello` whose credential named no one. Rate-limited with every other caller that has no connection yet.
@@ -137,10 +140,15 @@ pub fn ended(by: &Identity, what: &str) {
     always("ended", object([("what", what.into()), ("by", name(by).into())]));
 }
 
-/// A connection closed: its suppressed refusals, if any, are counted in one last line.
-pub fn connection_closed(connection: ConnectionId) {
+/// A `hello` refused because its identity already has its most connections. Rate-limited per identity.
+pub fn too_many_connections(who: &Identity) {
+    limited(Source::Who(who.clone()), "too-many-connections", object([("who", name(who).into())]));
+}
+
+/// An identity's last connection closed: its suppressed refusals, if any, are counted in a line (within its rate).
+pub fn last_connection_closed(who: &Identity) {
     if let Some(log) = LOG.get() {
-        log.connection_closed(connection.0, &at());
+        log.last_connection_closed(who, Instant::now(), &at());
     }
 }
 
@@ -148,17 +156,20 @@ pub fn connection_closed(connection: ConnectionId) {
 pub const FILE_NAME: &str = "access.log";
 /// Past this size the log is rotated.
 pub const ROTATE_BYTES: u64 = 5 * 1024 * 1024;
-/// Refusal lines a connection may write at once, then this many a second.
+/// Refusal lines an identity may write at once, then this many a second.
 const REFUSAL_BURST: u32 = 20;
 const REFUSALS_PER_SECOND: u32 = 1;
 
-/// Which bucket a refusal counts against: a connection's own, or the shared one for callers with no connection yet
-/// (a failed hello, a front-door refusal, a failed redeem).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Which bucket a refusal counts against: its identity's, kept for the daemon's life so reconnecting does not refill
+/// it, or the shared one for callers not yet known (a failed hello, a front-door refusal, a failed redeem).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Source {
-    Connection(u32),
+    Who(Identity),
     Unconnected,
 }
+
+/// The events written whatever the rate, and kept in `access.log` when it rotates.
+const KEPT_EVENTS: [&str; 5] = ["pair-link", "paired", "invited", "redeemed", "ended"];
 
 pub struct AccessLog {
     inner: Mutex<Inner>,
@@ -226,17 +237,19 @@ impl AccessLog {
         inner.write(line(at, event, fields));
     }
 
-    /// The connection is gone: write the count of refusals it had suppressed, if any, and forget its bucket.
-    pub fn connection_closed(&self, connection: u32, at: &str) {
+    /// The identity's last connection is gone: write the count of refusals it had suppressed, if any and if its
+    /// rate allows (else the count waits for its next line). Its bucket is kept: reconnecting does not refill it.
+    pub fn last_connection_closed(&self, who: &Identity, now: Instant, at: &str) {
         let mut inner = self.inner.lock().expect("access log lock");
-        if let Some(limit) = inner.limits.remove(&Source::Connection(connection))
-            && limit.suppressed > 0
-        {
-            let mut fields = Map::new();
-            fields.insert("connection".into(), Value::from(connection));
-            fields.insert("suppressed".into(), Value::from(limit.suppressed));
-            inner.write(line(at, "refusals-suppressed", fields));
+        let Some(limit) = inner.limits.get_mut(&Source::Who(who.clone())) else { return };
+        if limit.suppressed == 0 || limit.bucket.take(now).is_err() {
+            return;
         }
+        let mut fields = Map::new();
+        fields.insert("who".into(), Value::from(name(who)));
+        fields.insert("suppressed".into(), Value::from(limit.suppressed));
+        limit.suppressed = 0;
+        inner.write(line(at, "refusals-suppressed", fields));
     }
 }
 
@@ -273,6 +286,19 @@ fn open_file(path: &Path) -> Result<(File, u64), String> {
     Ok((file, meta.len()))
 }
 
+/// Replaces `path` with `bytes`: written to `<path>.tmp` (0600, not following a link), then renamed over.
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or_default()));
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut file =
+        OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
+    file.write_all(bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
 impl Inner {
     fn write(&mut self, bytes: Vec<u8>) {
         if self.size > 0 && self.size + bytes.len() as u64 > self.rotate_at {
@@ -291,10 +317,11 @@ impl Inner {
         }
     }
 
+    /// Splits the log: its refusal lines become `access.log.1` (replacing the last one), and the lines that widen or
+    /// end access start the new `access.log`. Each file is written whole to a temporary name, then renamed over.
     fn rotate(&mut self) {
         self.file = None;
-        let old = self.path.with_file_name(format!("{FILE_NAME}.1"));
-        if let Err(e) = std::fs::rename(&self.path, &old) {
+        if let Err(e) = self.split() {
             self.report(&format!("rotate: {e}"));
         }
         match open_file(&self.path) {
@@ -304,6 +331,34 @@ impl Inner {
             }
             Err(e) => self.report(&e),
         }
+    }
+
+    fn split(&self) -> std::io::Result<()> {
+        let all = std::fs::read(&self.path)?;
+        let (mut kept, mut moved) = (Vec::new(), Vec::new());
+        for line in all.split_inclusive(|b| *b == b'\n') {
+            let event = serde_json::from_slice::<Value>(line).ok().and_then(|v| v["event"].as_str().map(String::from));
+            if event.is_some_and(|e| KEPT_EVENTS.contains(&e.as_str())) {
+                kept.extend_from_slice(line);
+            } else {
+                moved.extend_from_slice(line);
+            }
+        }
+        // Kept lines past half the limit (years of pairings and invites) rotate out oldest first, so the new file
+        // still has room.
+        let half = usize::try_from(self.rotate_at / 2).unwrap_or(usize::MAX);
+        if kept.len() > half {
+            let mut cut = kept.len() - half;
+            while cut < kept.len() && kept[cut - 1] != b'\n' {
+                cut += 1;
+            }
+            let rest = kept.split_off(cut);
+            moved.splice(0..0, kept);
+            kept = rest;
+        }
+        let old = self.path.with_file_name(format!("{FILE_NAME}.1"));
+        write_new(&old, &moved)?;
+        write_new(&self.path, &kept)
     }
 
     /// A failed write never stops the daemon or the refusal it records; it is said once on stderr.
@@ -369,34 +424,68 @@ mod tests {
         assert_eq!(got[1]["event"], "redeemed");
     }
 
+    fn guest(id: &str) -> Identity {
+        Identity::Guest { id: GuestId(id.into()) }
+    }
+
+    /// One identity's bucket holds across all its connections and reconnections: ten thousand refusals write the
+    /// burst, then one line a second carrying the count, and a last line when its last connection closes.
     #[tokio::test(start_paused = true)]
-    async fn ten_thousand_refusals_stay_under_the_cap_with_a_count() {
+    async fn ten_thousand_refusals_of_one_identity_stay_under_the_cap_with_a_count() {
         let dir = TestDir::new();
         let log = AccessLog::open(dir.path()).unwrap();
+        let (ann, bob) = (Source::Who(guest("g_ann")), Source::Who(guest("g_bob")));
         let now = Instant::now();
-        for _ in 0..10_000 {
-            log.refused(Source::Connection(7), now, AT, "refused", fields(&[("method", "terminal.input".into())]));
+        for i in 0..10_000 {
+            log.refused(ann.clone(), now, AT, "refused", fields(&[("method", "terminal.input".into())]));
+            if i % 25 == 0 {
+                // A reconnect loop: the last connection closes and another opens; the bucket stays empty.
+                log.last_connection_closed(&guest("g_ann"), now, AT);
+            }
         }
         assert_eq!(lines(&dir).len(), REFUSAL_BURST as usize, "the burst only");
-        // Another connection has its own bucket.
-        log.refused(Source::Connection(8), now, AT, "refused", Map::new());
+        // Another identity has its own bucket.
+        log.refused(bob, now, AT, "refused", Map::new());
         // A second later one more line is allowed, carrying the count of what was dropped.
-        log.refused(Source::Connection(7), now + Duration::from_secs(1), AT, "refused", Map::new());
+        log.refused(ann.clone(), now + Duration::from_secs(1), AT, "refused", Map::new());
         let got = lines(&dir);
         assert_eq!(got.len(), REFUSAL_BURST as usize + 2);
         assert_eq!(got.last().unwrap()["suppressed"], 10_000 - REFUSAL_BURST);
-        // More dropped, then the connection closes: one line says how many.
+        // More dropped, then the last connection closes a second later: one line says how many.
         for _ in 0..5 {
-            log.refused(Source::Connection(7), now + Duration::from_secs(1), AT, "refused", Map::new());
+            log.refused(ann.clone(), now + Duration::from_secs(1), AT, "refused", Map::new());
         }
-        log.connection_closed(7, AT);
-        log.connection_closed(8, AT);
+        log.last_connection_closed(&guest("g_ann"), now + Duration::from_secs(2), AT);
+        log.last_connection_closed(&guest("g_bob"), now + Duration::from_secs(2), AT);
         let got = lines(&dir);
         assert_eq!(
             got.last().unwrap(),
-            &serde_json::json!({"at": AT, "event": "refusals-suppressed", "connection": 7, "suppressed": 5})
+            &serde_json::json!({"at": AT, "event": "refusals-suppressed", "who": "guest g_ann", "suppressed": 5})
         );
-        assert_eq!(got.len(), REFUSAL_BURST as usize + 3, "a connection with nothing suppressed writes no line");
+        assert_eq!(got.len(), REFUSAL_BURST as usize + 3, "an identity with nothing suppressed writes no line");
+    }
+
+    /// However many refusals are written, the lines that widen or end access stay in `access.log`.
+    #[test]
+    fn refusals_never_rotate_out_the_lines_that_widen_or_end_access() {
+        let dir = TestDir::new();
+        let log = AccessLog::open_with(dir.path(), 2000).unwrap();
+        log.record(AT, "pair-link", fields(&[("by", "local shell".into())]));
+        log.record(AT, "invited", fields(&[("invite", "i_1".into())]));
+        let now = Instant::now();
+        for i in 0..1000 {
+            log.refused(Source::Who(guest(&format!("g_{i}"))), now, AT, "refused", fields(&[("n", i.into())]));
+        }
+        log.record(AT, "ended", fields(&[("what", "guest g_1".into())]));
+        let events: Vec<String> = lines(&dir).iter().map(|l| l["event"].as_str().unwrap().to_string()).collect();
+        for kept in ["pair-link", "invited", "ended"] {
+            assert!(events.iter().any(|e| e == kept), "{kept} is still in access.log");
+        }
+        let current = std::fs::metadata(dir.path().join(FILE_NAME)).unwrap().len();
+        let rotated = std::fs::metadata(dir.path().join(format!("{FILE_NAME}.1"))).unwrap();
+        assert!(current <= 2000 && rotated.len() <= 2000, "{current} {}", rotated.len());
+        assert_eq!(rotated.permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "no temporary file is left");
     }
 
     #[test]
@@ -405,7 +494,13 @@ mod tests {
         let log = AccessLog::open_with(dir.path(), 1000).unwrap();
         let big = "x".repeat(300);
         for i in 0..10 {
-            log.record(AT, "invited", fields(&[("n", i.into()), ("pad", big.clone().into())]));
+            log.refused(
+                Source::Unconnected,
+                Instant::now(),
+                AT,
+                "refused",
+                fields(&[("n", i.into()), ("pad", big.clone().into())]),
+            );
         }
         let current = std::fs::metadata(dir.path().join(FILE_NAME)).unwrap().len();
         let rotated = dir.path().join(format!("{FILE_NAME}.1"));

@@ -215,7 +215,11 @@ export type DeviceInfo = { id: DeviceId, name: string, trusted: boolean, online:
 /**
  * RFC 3339; `null` when never seen.
  */
-lastSeen: string | null, };
+lastSeen: string | null, 
+/**
+ * When it was paired, RFC 3339, for the list to show as the browser counts days. The daemon always sends it.
+ */
+pairedAt?: string, };
 
 export type GuestInfo = { id: GuestId, name: string, project: ProjectId, scope: ScopeKind, 
 /**

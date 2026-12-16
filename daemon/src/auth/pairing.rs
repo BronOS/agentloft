@@ -51,8 +51,9 @@ impl Pairings {
 }
 
 /// The name a paired browser gets in the device list: its family from `User-Agent`, by plain substring checks (no
-/// regex in the listener), plus the day it was paired. Order matters: Chrome's and Edge's agents also say "Safari".
-pub fn device_name(user_agent: Option<&str>, date: &str) -> String {
+/// regex in the listener). Order matters: Chrome's and Edge's agents also say "Safari". No day: the daemon's day is
+/// not the browser's; the list shows `pairedAt` in the browser's own time.
+pub fn device_name(user_agent: Option<&str>) -> String {
     let ua = user_agent.unwrap_or("");
     let family = if ua.contains("Firefox/") {
         "Firefox"
@@ -65,7 +66,7 @@ pub fn device_name(user_agent: Option<&str>, date: &str) -> String {
     } else {
         "Browser"
     };
-    format!("{family}, paired {date}")
+    family.to_string()
 }
 
 #[cfg(test)]
@@ -112,7 +113,6 @@ mod tests {
 
     #[test]
     fn device_names_come_from_the_browser_family() {
-        let date = "2026-12-16";
         let cases = [
             (
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -127,8 +127,8 @@ mod tests {
             ("curl/8.7.1", "Browser"),
         ];
         for (ua, family) in cases {
-            assert_eq!(device_name(Some(ua), date), format!("{family}, paired {date}"), "{ua}");
+            assert_eq!(device_name(Some(ua)), family, "{ua}");
         }
-        assert_eq!(device_name(None, date), format!("Browser, paired {date}"));
+        assert_eq!(device_name(None), "Browser");
     }
 }

@@ -115,9 +115,9 @@ mod tests {
         use std::sync::Arc;
         let model = Arc::new(crate::ports::fake::MemModel::new(crate::ports::Time(0)));
         let device = crate::auth::Secret::mint().unwrap();
-        model.add_device("Safari, paired 2026-12-15", device.hash(), false).unwrap();
+        model.add_device("Safari", device.hash(), false).unwrap();
         let agents = Arc::new(crate::auth::AgentTokens::default());
-        let agent = agents.mint(agentloft_protocol::TerminalId(3), 1);
+        let agent = agents.mint(agentloft_protocol::TerminalId(3), 1).unwrap();
         let local = crate::auth::Secret::mint().unwrap();
         let credentials = crate::auth::Credentials::new(local.hash(), model, agents);
         Fixture { credentials, local, device, agent }
@@ -163,7 +163,7 @@ mod tests {
     fn forgetting_an_earlier_run_keeps_the_next_runs_token() {
         use crate::ports::AgentTokens as _;
         let f = fixture();
-        let next = f.credentials.agents.mint(agentloft_protocol::TerminalId(3), 2);
+        let next = f.credentials.agents.mint(agentloft_protocol::TerminalId(3), 2).unwrap();
         assert_eq!(f.credentials.authenticate(&f.agent, Socket), None, "the earlier run's stops working");
         // The earlier run's exit, handled after the Run again minted.
         f.credentials.agents.forget(agentloft_protocol::TerminalId(3), 1);

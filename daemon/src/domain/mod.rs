@@ -167,6 +167,7 @@ impl Mem {
                     trusted: d.trusted,
                     online: self.online.contains(&Identity::Owner { device: d.id.clone() }),
                     last_seen: d.last_seen.map(Time::rfc3339),
+                    paired_at: Some(d.created.rfc3339()),
                 })
                 .collect(),
             guests: self
@@ -410,7 +411,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
         tabs_of.entry(guest).or_default().insert(TerminalId(terminal));
     }
     let mut stmt = c.prepare(
-        "SELECT id, project_id, name, scope, token_hash, created_at FROM guests WHERE ended_at IS NULL ORDER BY created_at",
+        "SELECT id, project_id, name, scope, token_hash, created_at, created_by FROM guests WHERE ended_at IS NULL
+         ORDER BY created_at",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -420,20 +422,23 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
             r.get::<_, String>(3)?,
             r.get::<_, Vec<u8>>(4)?,
             r.get::<_, i64>(5)?,
+            r.get::<_, Option<String>>(6)?,
         ))
     })?;
     for row in rows {
-        let (id, project, name, scope, hash, since) = row?;
+        let (id, project, name, scope, hash, since, by) = row?;
         let scope = if scope == "all" { Scope::All } else { Scope::Only(tabs_of.remove(&id).unwrap_or_default()) };
         let id = GuestId(id);
         if let Some(hash) = hash_from(hash) {
             m.guest_hashes.insert(hash, id.clone());
         }
-        m.guests.insert(id.clone(), GuestRecord { id, project: ProjectId(project), name, scope, since: Time(since) });
+        let by = by.as_deref().and_then(identity_from);
+        m.guests
+            .insert(id.clone(), GuestRecord { id, project: ProjectId(project), name, scope, since: Time(since), by });
     }
 
     let mut stmt = c.prepare(
-        "SELECT id, project_id, name, scope, tabs_json, expires_at FROM invites
+        "SELECT id, project_id, name, scope, tabs_json, expires_at, created_by FROM invites
          WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY expires_at",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -444,18 +449,21 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
             r.get::<_, String>(3)?,
             r.get::<_, String>(4)?,
             r.get::<_, i64>(5)?,
+            r.get::<_, Option<String>>(6)?,
         ))
     })?;
     for row in rows {
-        let (id, project, name, scope, tabs, expires) = row?;
+        let (id, project, name, scope, tabs, expires, by) = row?;
         let scope = if scope == "all" {
             Scope::All
         } else {
             Scope::Only(serde_json::from_str::<BTreeSet<TerminalId>>(&tabs).unwrap_or_default())
         };
         let id = InviteId(id);
-        m.invites
-            .insert(id.clone(), InviteRecord { id, project: ProjectId(project), name, scope, expires: Time(expires) });
+        let by = by.as_deref().and_then(identity_from);
+        let invite =
+            InviteRecord { id: id.clone(), project: ProjectId(project), name, scope, expires: Time(expires), by };
+        m.invites.insert(id, invite);
     }
     Ok(m)
 }

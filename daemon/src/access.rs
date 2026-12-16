@@ -187,11 +187,19 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
 /// only `Visible` events, so an event without a projection does not compile.
 pub trait Visible: Event {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data>;
+
+    /// For an event that restates a whole list: what names the list (`tabs.changed`: its project). A guest is not
+    /// sent the event when its projection equals the last one sent for that key, which would only tell it that
+    /// something it cannot see changed.
+    fn restates(_: &Self::Data) -> Option<String> {
+        None
+    }
 }
 
-/// A tab as a guest sees it: no program or arguments.
+/// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
+/// host path").
 fn guest_tab(tab: &TabInfo) -> TabInfo {
-    TabInfo { argv: None, ..tab.clone() }
+    TabInfo { argv: None, title: tab.guest_title.clone(), ..tab.clone() }
 }
 
 impl Visible for ProjectChanged {
@@ -215,6 +223,10 @@ impl Visible for ProjectRemoved {
 }
 
 impl Visible for TabsChanged {
+    fn restates(data: &Self::Data) -> Option<String> {
+        Some(data.project.0.clone())
+    }
+
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),

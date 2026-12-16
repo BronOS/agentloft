@@ -14,7 +14,7 @@
 //! rule and projects the event for that grant at the moment of sending: the one sink every event passes, so no
 //! emitter can forget the check.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,7 +25,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use crate::access::{Identity, Lookup, Visible, allows};
+use serde_json::Value;
+
+use crate::access::{Grant, Identity, Lookup, Visible, allows};
 
 const MIB: usize = 1024 * 1024;
 
@@ -103,9 +105,13 @@ struct Queue {
     binary: usize,
     /// The last event's sequence number on this connection.
     seq: u32,
+    /// For a guest: the last projection sent of each list an event restates (`Visible::restates`), by topic and key.
+    restated: HashMap<(&'static str, String), Value>,
     /// Set once by `close`; the writer sends it and ends.
     close: Option<CloseFrame>,
     closed: bool,
+    /// Closed by `close`, which cuts short the frame being written.
+    cut: bool,
 }
 
 impl Queue {
@@ -118,6 +124,8 @@ impl Queue {
 struct Level {
     bytes: usize,
     closed: bool,
+    /// Closed by `close` (not `finish`): a frame being written when it came goes no further.
+    cut: bool,
 }
 
 fn is_text(msg: &Message) -> bool {
@@ -210,11 +218,19 @@ impl Outbox {
         let Some(data) = E::view(&grant, data) else {
             return false;
         };
+        let key = matches!(grant, Grant::Guest { .. }).then(|| E::restates(&data)).flatten();
         let data = serde_json::to_value(&data).expect("event data always serialises");
         // The seq is taken under the same lock as the push, so events keep their numbers in queue order.
         let mut q = self.lock();
         if q.closed {
             return false;
+        }
+        if let Some(key) = key {
+            let key = (E::TOPIC, key);
+            if q.restated.get(&key) == Some(&data) {
+                return false;
+            }
+            q.restated.insert(key, data.clone());
         }
         let seq = q.seq.wrapping_add(1);
         let msg = ServerMessage::Event { topic: E::TOPIC.to_string(), seq, data };
@@ -279,6 +295,7 @@ impl Outbox {
             return;
         }
         q.closed = true;
+        q.cut = true;
         for msg in q.frames.drain(..) {
             if is_text(&msg) {
                 q.text -= msg.len();
@@ -343,7 +360,14 @@ impl Outbox {
             match next {
                 Ok(Some(msg)) => {
                     let (len, text) = (msg.len(), is_text(&msg));
-                    let sent = tokio::time::timeout(stall, sink.send(msg)).await;
+                    // A `close` (a revoke) that comes while this frame is written stops the wait for it: the close
+                    // frame goes next, not after a slow socket took the frame or stalled.
+                    let mut level = self.inner.level.subscribe();
+                    let sent = tokio::select! {
+                        biased;
+                        sent = tokio::time::timeout(stall, sink.send(msg)) => Some(sent),
+                        _ = level.wait_for(|l| l.cut) => None,
+                    };
                     {
                         let mut q = self.lock();
                         if text {
@@ -353,6 +377,14 @@ impl Outbox {
                         }
                         self.changed(&q);
                     }
+                    let Some(sent) = sent else {
+                        let close = self.lock().close.take();
+                        let ended = close.as_ref().map_or(Ended::Closed { code: 1000, reason: String::new() }, |c| {
+                            Ended::Closed { code: c.code.into(), reason: c.reason.to_string() }
+                        });
+                        Self::send_close(&mut sink, close, stall).await;
+                        return ended;
+                    };
                     match sent {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => {
@@ -396,7 +428,7 @@ impl Outbox {
     }
 
     fn changed(&self, q: &Queue) {
-        self.inner.level.send_replace(Level { bytes: q.total(), closed: q.closed });
+        self.inner.level.send_replace(Level { bytes: q.total(), closed: q.closed, cut: q.cut });
     }
 
     /// The text frames queued and not yet written, for tests.
@@ -450,6 +482,103 @@ mod tests {
                 _ => None,
             }
         }
+    }
+
+    /// A guest watching only tab 1 of p1 is not told that the owner opened or closed another tab: the list it would
+    /// be sent is the one it has. A change to its own tab is sent; the owner gets every list.
+    #[test]
+    fn a_guest_gets_no_list_that_did_not_change_for_it() {
+        use agentloft_protocol::{TabInfo, TabKind, TabState, TabsChanged, TabsChangedData};
+        struct OnlyOne;
+        impl Lookup for OnlyOne {
+            fn grant(&self, who: &Identity) -> Option<Grant> {
+                Some(match who {
+                    Identity::Guest { .. } => {
+                        Grant::Guest { project: ProjectId("p1".into()), scope: Scope::Only([TerminalId(1)].into()) }
+                    }
+                    _ => Grant::Owner { trusted: true },
+                })
+            }
+        }
+        impl Resolve for OnlyOne {
+            fn resolve(&self, target: &Target) -> Option<Resolved> {
+                match target {
+                    Target::Project(p) => Some(Resolved::Project(p.clone())),
+                    _ => None,
+                }
+            }
+        }
+        let tab = |id: u32, title: &str| TabInfo {
+            terminal: TerminalId(id),
+            project: ProjectId("p1".into()),
+            title: title.into(),
+            kind: TabKind::Shell,
+            argv: None,
+            run: 1,
+            state: TabState::Running,
+            guest_title: title.into(),
+        };
+        let list = |tabs: Vec<TabInfo>| TabsChangedData { project: ProjectId("p1".into()), tabs };
+        let guest = Outbox::new(guest("g1"), Arc::new(OnlyOne), small());
+        let owner = Outbox::new(Identity::Owner { device: DeviceId::local() }, Arc::new(OnlyOne), small());
+        let lists = [
+            list(vec![tab(1, "a")]),
+            list(vec![tab(1, "a"), tab(2, "b")]),
+            list(vec![tab(1, "a")]),
+            list(vec![tab(1, "renamed")]),
+        ];
+        let to_guest: Vec<bool> = lists.iter().map(|l| guest.send_event::<TabsChanged>(l)).collect();
+        assert_eq!(to_guest, [true, false, false, true], "only the first list and its own tab's rename");
+        assert!(lists.iter().all(|l| owner.send_event::<TabsChanged>(l)), "the owner sees every change");
+        assert_eq!(guest.seq(), 2, "a skipped list takes no seq");
+    }
+
+    /// A socket that takes nothing, ever.
+    struct Stuck;
+    impl futures_util::Sink<Message> for Stuck {
+        type Error = std::io::Error;
+        fn poll_ready(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+        fn start_send(self: std::pin::Pin<&mut Self>, _: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    /// A revoke while a frame is being written to a slow socket does not wait behind it: the writer stops waiting at
+    /// once, offers the 4403 (for the close's own bounded flush), and ends Closed, before the frame's 30 s stall.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_cuts_short_the_frame_being_written() {
+        let out = outbox(Limits::default());
+        let frame = agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::Failed, "a frame");
+        out.send_text(&ServerMessage::Error { id: None, error: frame }).unwrap();
+        let writer = tokio::spawn({
+            let out = out.clone();
+            async move { out.drain(Stuck).await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let started = tokio::time::Instant::now();
+        out.close(CloseCode::from(4403), "access removed");
+        let ended = writer.await.unwrap();
+        assert!(matches!(&ended, Ended::Closed { code: 4403, .. }), "{ended:?}");
+        // Only the close frame's own bounded send and flush, not the frame's 30 s stall first.
+        assert!(started.elapsed() <= 2 * CLOSE_FLUSH, "waited {:?}", started.elapsed());
+        assert!(started.elapsed() < Limits::default().stall);
     }
 
     fn small() -> Limits {

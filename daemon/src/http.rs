@@ -29,12 +29,19 @@ use crate::auth::{Links, Secret, Transport};
 use crate::ports::{AccessStore, Clock};
 use crate::server::{self, Connections, Daemon};
 
+/// The socket's route.
+const SOCKET_PATH: &str = "/ws";
 /// The largest redeem body: `{"kind":"invite","secret":"<43 characters>"}` with room to spare.
 pub const REDEEM_MAX_BYTES: usize = 1024;
-/// One bucket for every redeem: 10 at once, then 1 a second. It never locks anyone out, and its 429 says nothing
+/// One bucket for the redeems whose secret matched nothing: 10 at once, then 1 a second. A redeem that succeeds is
+/// not charged, so a person's link is never refused for others' guesses until they guess; its 429 says nothing
 /// about the secret.
 const REDEEM_BURST: u32 = 10;
 const REDEEM_PER_SECOND: u32 = 1;
+/// How long a redeem's body may take to arrive; a client that withholds it is answered 408.
+const REDEEM_BODY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+/// How many redeems may be in progress at once; past that, 503 until one ends (each ends within the body wait).
+pub const MAX_REDEEMS_AT_ONCE: usize = 8;
 
 /// The web client's build, embedded at compile time; empty when `client/dist` did not exist.
 #[derive(rust_embed::Embed)]
@@ -163,12 +170,21 @@ pub struct Front {
     pub access: Arc<dyn AccessStore>,
     pub clock: Arc<dyn Clock>,
     pub files: Files,
+    /// Failed redeems: a secret that matched nothing takes a token, and an empty bucket answers 429.
     redeem: Mutex<Bucket>,
+    redeeming: Arc<tokio::sync::Semaphore>,
 }
 
 impl Front {
     pub fn new(links: Arc<Links>, access: Arc<dyn AccessStore>, clock: Arc<dyn Clock>, files: Files) -> Front {
-        Front { links, access, clock, files, redeem: Mutex::new(Bucket::new(REDEEM_BURST, REDEEM_PER_SECOND)) }
+        Front {
+            links,
+            access,
+            clock,
+            files,
+            redeem: Mutex::new(Bucket::new(REDEEM_BURST, REDEEM_PER_SECOND)),
+            redeeming: Arc::new(tokio::sync::Semaphore::new(MAX_REDEEMS_AT_ONCE)),
+        }
     }
 
     fn port(&self) -> u16 {
@@ -250,16 +266,25 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
     if declared.is_some_and(|n: usize| n > REDEEM_MAX_BYTES) {
         return empty(StatusCode::PAYLOAD_TOO_LARGE);
     }
-    if front.redeem.lock().expect("redeem bucket").take(tokio::time::Instant::now()).is_err() {
-        crate::audit::front_door_refused("redeem", "rate");
-        return empty(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let Ok(bytes) = axum::body::to_bytes(body, REDEEM_MAX_BYTES).await else {
-        return empty(StatusCode::PAYLOAD_TOO_LARGE);
+    // A few at once, each bounded by the body wait: clients that withhold their bodies hold no slot for long, and
+    // charge no failure.
+    let Ok(_slot) = front.redeeming.clone().try_acquire_owned() else {
+        crate::audit::front_door_refused("redeem", "busy");
+        return empty(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let bytes = match tokio::time::timeout(REDEEM_BODY_WAIT, axum::body::to_bytes(body, REDEEM_MAX_BYTES)).await {
+        Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
+        Ok(Err(_)) => return empty(StatusCode::PAYLOAD_TOO_LARGE),
+        Ok(Ok(bytes)) => bytes,
     };
     let Ok(request) = serde_json::from_slice::<RedeemRequest>(&bytes) else {
         return empty(StatusCode::BAD_REQUEST);
     };
+    // Only a secret that matched nothing is charged; while too many have, every redeem waits.
+    if !front.redeem.lock().expect("redeem bucket").has_room(tokio::time::Instant::now()) {
+        crate::audit::front_door_refused("redeem", "rate");
+        return empty(StatusCode::TOO_MANY_REQUESTS);
+    }
     let Ok(credential) = Secret::mint() else {
         return empty(StatusCode::INTERNAL_SERVER_ERROR);
     };
@@ -268,8 +293,7 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
         RedeemKind::Pair => match front.links.pairings.redeem(&request.secret, now.0) {
             Some(by) => {
                 let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
-                let date = now.rfc3339();
-                let name = device_name(ua, date.get(..10).unwrap_or(&date));
+                let name = device_name(ua);
                 match front.access.add_device(&name, credential.hash(), false) {
                     Ok(device) => {
                         crate::audit::widened(&by, &device.id);
@@ -294,6 +318,7 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
         }
     };
     if !redeemed {
+        let _ = front.redeem.lock().expect("redeem bucket").take(tokio::time::Instant::now());
         crate::audit::front_door_refused("redeem", "unknown secret");
         return empty(StatusCode::NOT_FOUND);
     }
@@ -304,7 +329,7 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
 
 /// `GET /ws`: at most [`server::MAX_BEFORE_HELLO`] connections wait for their hello; past that, 503.
 fn socket<S: Lookup + Connections + 'static>(daemon: Arc<Daemon<S>>, upgrade: WebSocketUpgrade) -> Response {
-    let Some(waiting) = daemon.before_hello() else {
+    let Some(waiting) = daemon.before_hello(Transport::Tcp) else {
         return empty(StatusCode::SERVICE_UNAVAILABLE);
     };
     upgrade.max_message_size(server::MAX_CLIENT_MESSAGE).max_frame_size(server::MAX_CLIENT_MESSAGE).on_upgrade(
@@ -363,18 +388,25 @@ async fn front_door(
     next: Next,
 ) -> Response {
     let headers = req.headers();
+    // Two Hosts or two Origins: which one a check reads would decide what passes. Refused, whatever the route.
+    let duplicate = [header::HOST, header::ORIGIN].into_iter().any(|h| headers.get_all(h).iter().nth(1).is_some());
     let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
-    let upgrade = text(header::UPGRADE).is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+    let path = req.uri().path().to_string();
+    // The socket's route is an upgrade whatever its headers say; any other GET is a page, so an alias Host is sent
+    // to the canonical one even when the request asks to upgrade.
     let kind = match *req.method() {
-        Method::GET | Method::HEAD if upgrade => Kind::Upgrade,
+        Method::GET | Method::HEAD if path == SOCKET_PATH => Kind::Upgrade,
         Method::GET | Method::HEAD => Kind::Static,
         // A POST, and any other method (which no route takes), must prove our Origin.
         _ => Kind::Post,
     };
-    let path = req.uri().path().to_string();
     let path_and_query = req.uri().path_and_query().map_or("/", |p| p.as_str());
     let decision = front_door::decide(kind, text(header::HOST), text(header::ORIGIN), path_and_query, front.port());
     let mut response = match decision {
+        _ if duplicate => {
+            crate::audit::front_door_refused("any", "duplicate header");
+            empty(StatusCode::BAD_REQUEST)
+        }
         Decision::Pass => next.run(req).await,
         Decision::Redirect(location) => match HeaderValue::try_from(location) {
             Ok(location) => (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, location)]).into_response(),

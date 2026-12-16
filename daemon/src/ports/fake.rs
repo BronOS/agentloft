@@ -110,6 +110,7 @@ impl Mem {
                     trusted: d.trusted,
                     online: self.online.contains(&Identity::Owner { device: d.id.clone() }),
                     last_seen: d.last_seen.map(Time::rfc3339),
+                    paired_at: Some(d.created.rfc3339()),
                 })
                 .collect(),
             guests: self
@@ -262,7 +263,14 @@ impl MemModel {
         let id = GuestId(format!("g{n}"));
         m.guests.insert(
             id.clone(),
-            GuestRecord { id: id.clone(), project: project.clone(), name: name.into(), scope, since: Time(0) },
+            GuestRecord {
+                id: id.clone(),
+                project: project.clone(),
+                name: name.into(),
+                scope,
+                since: Time(0),
+                by: None,
+            },
         );
         m.guest_hashes.insert(hash, id.clone());
         id
@@ -676,6 +684,7 @@ impl AccessStore for MemModel {
                 name,
                 scope: invite.scope,
                 expires: invite.expires,
+                by: Some(invite.by),
             };
             m.invites.insert(record.id.clone(), (record.clone(), invite.hash));
             record
@@ -705,6 +714,7 @@ impl AccessStore for MemModel {
                 name: invite.name,
                 scope: invite.scope,
                 since: now,
+                by: invite.by,
             };
             m.guests.insert(guest.id.clone(), guest.clone());
             m.guest_hashes.insert(guest_hash, guest.id.clone());
@@ -728,7 +738,13 @@ impl AccessStore for MemModel {
                     if id == &DeviceId::local() {
                         return Err(DomainError::Invalid("this Mac cannot be removed".into()));
                     }
-                    vec![Identity::Owner { device: id.clone() }]
+                    let device = Identity::Owner { device: id.clone() };
+                    let mut ids = vec![device.clone()];
+                    if GUESTS_END_WITH_THEIR_DEVICE {
+                        let made = m.guests.values().filter(|g| g.by.as_ref() == Some(&device));
+                        ids.extend(made.map(|g| Identity::Guest { id: g.id.clone() }));
+                    }
+                    ids
                 }
                 Ending::Invite(id) => {
                     m.invites.get(id).ok_or(DomainError::NotFound)?;
@@ -747,7 +763,12 @@ impl AccessStore for MemModel {
                     m.invites.remove(id);
                 }
                 Ending::ProjectGuests(p) => m.invites.retain(|_, (i, _)| &i.project != p),
-                Ending::Guest(_) | Ending::Device(_) => {}
+                // A removed device's pending invites are revoked with it.
+                Ending::Device(id) => {
+                    let device = Some(Identity::Owner { device: id.clone() });
+                    m.invites.retain(|_, (i, _)| i.by != device);
+                }
+                Ending::Guest(_) => {}
             }
             for who in &ids {
                 match who {
@@ -849,8 +870,8 @@ impl Terminals for NotBuilt {
 }
 
 impl AgentTokens for NotBuilt {
-    fn mint(&self, _: TerminalId, _: u32) -> String {
-        String::new()
+    fn mint(&self, _: TerminalId, _: u32) -> Result<String, String> {
+        Ok(String::new())
     }
 
     fn forget(&self, _: TerminalId, _: u32) {}
@@ -991,6 +1012,7 @@ macro_rules! contract {
                     scope: Scope::All,
                     hash: [1; 32],
                     expires: Time(10_000),
+                    by: Identity::LocalShell,
                 };
                 m.create_invite(invite).unwrap();
                 assert_eq!(m.redeem_invite(&[1; 32], Time(20_000), [2; 32]).unwrap_err(), Redeem::Unknown, "expired");
@@ -1000,6 +1022,7 @@ macro_rules! contract {
                     scope: Scope::Only(BTreeSet::new()),
                     hash: [3; 32],
                     expires: Time(10_000),
+                    by: Identity::LocalShell,
                 };
                 m.create_invite(invite).unwrap();
                 let g = m.redeem_invite(&[3; 32], Time(5_000), [4; 32]).unwrap();
@@ -1031,6 +1054,7 @@ macro_rules! contract {
                     scope: Scope::All,
                     hash: [1; 32],
                     expires: Time(10),
+                    by: Identity::LocalShell,
                 };
                 m.create_invite(invite.clone()).unwrap();
                 let g = m.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap();
@@ -1234,6 +1258,7 @@ macro_rules! contract {
                     scope,
                     hash: [hash; 32],
                     expires: Time(expires),
+                    by: Identity::LocalShell,
                 }
             }
 
@@ -1341,6 +1366,34 @@ macro_rules! contract {
                 assert_eq!(order, vec![one, three, two]);
             }
 
+            /// A removed device's pending invites go with it; the guests who redeemed its invites end with it only
+            /// if the owner decided so.
+            #[test]
+            fn removing_a_device_revokes_the_invites_it_left_pending() {
+                let root = tempfile::tempdir().unwrap();
+                let m = $make;
+                let p = m.add(folder(&root, "a")).unwrap();
+                let d = m.add_device("Phone", [9; 32], false).unwrap();
+                let phone = Identity::Owner { device: d.id.clone() };
+                let by =
+                    |who: &Identity, hash: u8| NewInvite { by: who.clone(), ..invite(&p.id, Scope::All, hash, 10_000) };
+                m.create_invite(by(&phone, 1)).unwrap();
+                let g = m.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap();
+                assert_eq!(g.by, Some(phone.clone()), "a guest was made by whoever made its invite");
+                let pending = m.create_invite(by(&phone, 3)).unwrap();
+                let others = m.create_invite(by(&Identity::LocalShell, 5)).unwrap();
+
+                let ended = m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap();
+                let invites: Vec<_> =
+                    m.snapshot(&Running, &mut || 0).access.unwrap().invites.into_iter().map(|i| i.id).collect();
+                assert_eq!(invites, vec![others.id], "{:?} went with its device", pending.id);
+                assert_eq!(m.redeem_invite(&[3; 32], Time(1), [4; 32]).unwrap_err(), Redeem::Unknown);
+                let guest = Identity::Guest { id: g.id.clone() };
+                assert_eq!(m.grant(&guest).is_none(), $crate::ports::GUESTS_END_WITH_THEIR_DEVICE);
+                assert_eq!(ended.contains(&guest), $crate::ports::GUESTS_END_WITH_THEIR_DEVICE);
+                assert!(m.redeem_invite(&[5; 32], Time(1), [6; 32]).is_ok(), "another's invite stays");
+            }
+
             #[test]
             fn a_revoked_invite_is_gone_and_cannot_be_redeemed() {
                 let root = tempfile::tempdir().unwrap();
@@ -1352,6 +1405,7 @@ macro_rules! contract {
                     scope: Scope::All,
                     hash: [1; 32],
                     expires: Time(10_000),
+                    by: Identity::LocalShell,
                 };
                 let i = m.create_invite(invite).unwrap();
                 assert_eq!(m.snapshot(&Running, &mut || 0).access.unwrap().invites.len(), 1);

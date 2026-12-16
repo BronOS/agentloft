@@ -197,12 +197,36 @@ fn tab(id: u32, project: &str) -> TabInfo {
     TabInfo {
         terminal: TerminalId(id),
         project: p(project),
-        title: format!("tab {id}"),
+        // A program's title, as a shell sets it: `user@host: ~/path`.
+        title: format!("someone@mac: {FOLDER}"),
         kind: TabKind::Command,
         argv: Some(vec!["deploy".into(), "--token".into(), FOLDER.into()]),
         run: 1,
         state: TabState::Running,
+        guest_title: format!("tab {id}"),
     }
+}
+
+/// A guest is shown the person's title, else the default, never the one the program set; the owner sees it.
+#[test]
+fn a_guest_never_sees_a_program_s_title() {
+    use crate::ports::{Launch, TerminalRecord, tab_info};
+    let record = |title: Option<&str>| TerminalRecord {
+        id: TerminalId(1),
+        project: p("p1"),
+        launch: Launch::Shell,
+        title: title.map(String::from),
+        opened_by: crate::access::Identity::LocalShell,
+    };
+    let program = format!("someone@mac: {FOLDER}");
+    let shown = |r: &TerminalRecord, who: &Grant| {
+        let info = tab_info(r, Some(&program), (1, TabState::Running));
+        TerminalChanged::view(who, &info).unwrap().title
+    };
+    let owner = Grant::Owner { trusted: true };
+    assert_eq!(shown(&record(None), &owner), program);
+    assert_eq!(shown(&record(None), &guest("p1", Scope::All)), "Shell");
+    assert_eq!(shown(&record(Some("Build")), &guest("p1", Scope::All)), "Build", "the person's title is shared");
 }
 
 fn info(id: &str) -> ProjectInfo {

@@ -94,6 +94,7 @@ fn grant_and_resolve_never_query_sqlite() {
         scope: Scope::All,
         hash: [1; 32],
         expires: Time(i64::MAX),
+        by: crate::access::Identity::LocalShell,
     })
     .unwrap();
     let g = d.redeem_invite(&[1; 32], Time(1_000_000), [2; 32]).unwrap();
@@ -143,6 +144,7 @@ fn a_failed_commit_changes_neither_memory_nor_clients() {
             scope: Scope::All,
             hash: [1; 32],
             expires: Time(i64::MAX),
+            by: crate::access::Identity::LocalShell,
         })
         .map(drop),
         d.end(&Ending::ProjectGuests(p.clone()), &mut |_| {}).map(drop),
@@ -270,8 +272,14 @@ async fn every_domain_survives_a_reopen() {
         let phone = d.add_device("Phone", [10; 32], false).unwrap();
         let gone_device = d.add_device("Old laptop", [11; 32], false).unwrap();
         d.end(&Ending::Device(gone_device.id), &mut |_| {}).unwrap();
-        let invite =
-            |hash, scope| NewInvite { project: a.clone(), name: "Ann".into(), scope, hash, expires: Time(2_000_000) };
+        let invite = |hash, scope| NewInvite {
+            project: a.clone(),
+            name: "Ann".into(),
+            scope,
+            hash,
+            expires: Time(2_000_000),
+            by: crate::access::Identity::LocalShell,
+        };
         d.create_invite(invite([1; 32], Scope::Only([t1, t3].into()))).unwrap();
         d.redeem_invite(&[1; 32], Time(1_500_000), [2; 32]).unwrap();
         d.create_invite(invite([3; 32], Scope::All)).unwrap();
@@ -308,4 +316,38 @@ async fn every_domain_survives_a_reopen() {
     assert_eq!(access.guests[0].tabs.len(), 2);
     assert!(access.devices.iter().any(|d| d.last_seen.is_some()));
     assert_eq!(after.settings.unwrap().new_tab_default, "top");
+}
+
+/// Who made an invite and its guest is kept across a restart: after one, removing the device still revokes the
+/// invite it left pending, and the guest still names its maker.
+#[test]
+fn an_invite_s_maker_is_kept_across_a_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let (phone, guest) = {
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        let p = d.add(work.path().to_path_buf()).unwrap();
+        let phone = Identity::Owner { device: d.add_device("Phone", [9; 32], false).unwrap().id };
+        let invite = |hash| NewInvite {
+            project: p.id.clone(),
+            name: "Ann".into(),
+            scope: Scope::All,
+            hash,
+            expires: Time(i64::MAX),
+            by: phone.clone(),
+        };
+        d.create_invite(invite([1; 32])).unwrap();
+        let guest = d.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap();
+        d.create_invite(invite([3; 32])).unwrap();
+        (phone, guest)
+    };
+    let d = SqlDomains::open(data.path(), clock()).unwrap();
+    assert_eq!(d.guest_by_hash(&[2; 32]).unwrap().by, Some(phone.clone()));
+    let Identity::Owner { device } = &phone else { unreachable!() };
+    d.end(&Ending::Device(device.clone()), &mut |_| {}).unwrap();
+    assert_eq!(d.redeem_invite(&[3; 32], Time(1), [4; 32]).unwrap_err(), crate::ports::Redeem::Unknown);
+    drop(d);
+    let d = SqlDomains::open(data.path(), clock()).unwrap();
+    assert!(d.snapshot(&AllRunning, &mut || 0).access.unwrap().invites.is_empty(), "revoked in the store");
+    assert_eq!(d.guest_by_hash(&[2; 32]).is_none(), crate::ports::GUESTS_END_WITH_THEIR_DEVICE, "{guest:?}");
 }

@@ -356,12 +356,34 @@ async fn an_alias_host_is_redirected_and_a_foreign_one_refused() {
         let raw = send(live.addr, &format!("GET /open?x=1 HTTP/1.1\r\nHost: {alias}:{p}"), b"").await;
         assert_eq!(raw.status, 308, "{alias}");
         assert_eq!(raw.header("location"), Some(format!("http://localhost:{p}/open?x=1").as_str()));
+        // Asking to upgrade does not make a page's request an upgrade: it is redirected all the same.
+        let head = format!("GET /open HTTP/1.1\r\nHost: {alias}:{p}\r\nUpgrade: websocket\r\nConnection: Upgrade");
+        assert_eq!(send(live.addr, &head, b"").await.status, 308, "{alias}, asking to upgrade");
     }
     for host in [format!("evil.example:{p}"), format!("localhost:{}", p.wrapping_add(1)), "localhost".into()] {
         let raw = send(live.addr, &format!("GET / HTTP/1.1\r\nHost: {host}"), b"").await;
         assert_eq!(raw.status, 403, "{host}");
         assert!(raw.body.is_empty());
     }
+}
+
+/// A request naming two Hosts or two Origins is refused: no check gets to pick which it reads.
+#[tokio::test]
+async fn a_duplicate_host_or_origin_is_refused() {
+    let live = start(Some(CLIENT)).await;
+    let p = live.port;
+    let ours = format!("http://localhost:{p}");
+    let twice_host = format!("GET / HTTP/1.1\r\nHost: localhost:{p}\r\nHost: evil.example");
+    assert_eq!(send(live.addr, &twice_host, b"").await.status, 400);
+    let twice_origin = format!(
+        "POST /auth/redeem HTTP/1.1\r\nHost: localhost:{p}\r\nOrigin: {ours}\r\nOrigin: http://evil.example\r\n\
+         Content-Type: application/json"
+    );
+    let raw = send(live.addr, &twice_origin, br#"{"kind":"pair","secret":"x"}"#).await;
+    assert_eq!(raw.status, 400);
+    assert!(raw.body.is_empty());
+    assert_eq!(raw.header("x-frame-options"), Some("DENY"), "with the security headers, as every response");
+    assert_eq!(send(live.addr, &get(&live, "/"), b"").await.status, 200, "one of each is served");
 }
 
 #[tokio::test]
@@ -412,6 +434,42 @@ async fn redeem_limits_size_type_and_rate() {
     assert_eq!(send(live.addr, &head("application/json"), b"{\"kind\":\"pair\"}").await.status, 400);
 }
 
+/// Clients that open redeems and withhold their bodies hold a slot for the body wait at most and charge nothing,
+/// and redeems that succeed are never charged: a person's link works however busy others keep the door.
+#[tokio::test]
+async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let live = start(None).await;
+    let p = live.port;
+    let mut held = Vec::new();
+    for _ in 0..MAX_REDEEMS_AT_ONCE + 4 {
+        let mut s = TcpStream::connect(live.addr).await.unwrap();
+        let head = format!(
+            "POST /auth/redeem HTTP/1.1\r\nHost: localhost:{p}\r\nOrigin: http://localhost:{p}\r\n\
+             Content-Type: application/json\r\nContent-Length: 60\r\n\r\n"
+        );
+        s.write_all(head.as_bytes()).await.unwrap();
+        held.push(s);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let now = || crate::ports::Clock::now(&crate::ports::SystemClock).0;
+    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+    assert_eq!(redeem(&live, "pair", secret.text()).await.status, 503, "every slot is held, for now");
+    let mut answers = Vec::new();
+    for mut s in held {
+        let mut buf = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut buf)).await.unwrap().ok();
+        answers.push(String::from_utf8_lossy(&buf).lines().next().unwrap_or_default().to_string());
+    }
+    let timed_out = answers.iter().filter(|a| a.contains(" 408 ")).count();
+    assert_eq!(timed_out, MAX_REDEEMS_AT_ONCE, "{answers:?}");
+    assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "the withheld bodies charged nothing");
+    for _ in 0..REDEEM_BURST + 4 {
+        let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+        assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a redeem that succeeds is not charged");
+    }
+}
+
 #[tokio::test]
 async fn no_route_takes_a_secret_in_the_path() {
     let live = start(Some(CLIENT)).await;
@@ -451,7 +509,11 @@ async fn a_pairing_link_signs_in_a_device_once() {
     assert_eq!(welcome["type"], "welcome", "{welcome}");
     let device = live.mem.device_by_hash(&crate::auth::hash(&credential)).expect("the paired device");
     assert!(!device.trusted);
-    assert!(device.name.starts_with("Safari, paired "), "{}", device.name);
+    assert_eq!(device.name, "Safari", "the browser's family, no day: the daemon's day is not the browser's");
+    let listed =
+        crate::ports::Model::snapshot(live.mem.as_ref(), &crate::domain::AllRunning, &mut || 0).access.unwrap();
+    let row = listed.devices.iter().find(|d| d.id == device.id).unwrap();
+    assert_eq!(row.paired_at.as_deref(), Some(device.created.rfc3339().as_str()), "the list carries when");
 
     // A paired browser may not pair another.
     let (mut browser, _) = hello(&live, &credential).await;

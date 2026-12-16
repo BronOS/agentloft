@@ -11,6 +11,7 @@ import { Client, ProtocolError } from '../../src/client.ts'
 import { nextChunk } from '../../src/frames.ts'
 import type { Launch, TerminalSizeData } from '../../src/protocol.gen.ts'
 import { Raw, buildDaemon, collect, connect, sleep, startDaemon, until, type Daemon } from './daemon.ts'
+import { guestToken } from '../sign-in.ts'
 
 let d: Daemon
 
@@ -138,8 +139,12 @@ describe('grants (every principal, every method, own, foreign and unknown termin
         .split('\n')
         .filter((l) => l && JSON.parse(l).event === 'refused').length
     }
+    // A guest of its own: refusals are rate-limited per identity, and the reader spent its burst on the grants above.
+    const owner = await connect(d.url, d.tokens.owner)
+    const fresh = await guestToken(owner, d.projects.p1)
+    owner.close()
     const before = refusals()
-    const c = await connect(d.url, d.tokens.reader)
+    const c = await connect(d.url, fresh)
     await outcome(c.call('terminal.input', { terminal: 77_777, data: 'x' }))
     c.close()
     await until('access line', () => refusals() > before)

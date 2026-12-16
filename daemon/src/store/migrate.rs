@@ -21,7 +21,10 @@ pub struct Migration {
 }
 
 /// Every migration this build knows, numbered from 1 without gaps.
-pub const MIGRATIONS: &[Migration] = &[Migration { version: 1, sql: include_str!("../../migrations/0001_init.sql") }];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration { version: 1, sql: include_str!("../../migrations/0001_init.sql") },
+    Migration { version: 2, sql: include_str!("../../migrations/0002_created_by.sql") },
+];
 
 /// How many backups are kept.
 const KEEP_BACKUPS: usize = 3;
@@ -188,8 +191,13 @@ mod tests {
     use crate::store::{DB_FILE, Store};
     use rusqlite::OpenFlags;
 
-    const TEST_V2: Migration = Migration { version: 2, sql: "CREATE TABLE test_extra (x INTEGER) STRICT;" };
-    const BROKEN_V2: Migration = Migration { version: 2, sql: "CREATE TABLE test_extra (x INTEGER) STRICT; NOT SQL;" };
+    /// The version a test migration brings a store to: one past this build's.
+    const NEXT: u32 = MIGRATIONS.len() as u32 + 1;
+    /// This build's version, where a test store starts.
+    const NOW: u32 = NEXT - 1;
+    const TEST_V2: Migration = Migration { version: NEXT, sql: "CREATE TABLE test_extra (x INTEGER) STRICT;" };
+    const BROKEN_V2: Migration =
+        Migration { version: NEXT, sql: "CREATE TABLE test_extra (x INTEGER) STRICT; NOT SQL;" };
 
     fn with(extra: &[Migration]) -> Vec<Migration> {
         MIGRATIONS.iter().copied().chain(extra.iter().copied()).collect()
@@ -230,7 +238,7 @@ mod tests {
 
     /// A migration that changes a CHECK the way SQLite documents it: a new table, a copy, `DROP TABLE`, a rename.
     const REBUILD_PROJECTS_V2: Migration = Migration {
-        version: 2,
+        version: NEXT,
         sql: "CREATE TABLE projects_new (
                   id TEXT PRIMARY KEY,
                   name TEXT NOT NULL,
@@ -248,7 +256,7 @@ mod tests {
 
     /// The same rebuild, but it copies no row: every child row is left naming a project that is gone.
     const ORPHANING_V2: Migration = Migration {
-        version: 2,
+        version: NEXT,
         sql: "CREATE TABLE projects_new (
                   id TEXT PRIMARY KEY,
                   name TEXT NOT NULL,
@@ -301,7 +309,7 @@ mod tests {
         assert!(before.iter().all(|(_, n)| *n == 1), "{before:?}");
 
         let store = Store::open_with(dir.path(), &with(&[REBUILD_PROJECTS_V2])).unwrap();
-        assert_eq!(store.read(version).unwrap(), 2);
+        assert_eq!(store.read(version).unwrap(), NEXT);
         assert_eq!(counts(&store), before, "dropping the old table deleted the rows that name it");
         assert!(foreign_keys(&store), "the checks are back on after the migration");
         store.write(|tx| tx.execute("UPDATE projects SET color = 'pink'", [])).expect("the new CHECK is in place");
@@ -317,9 +325,9 @@ mod tests {
         let before = counts(&Store::open(dir.path()).unwrap());
 
         let err = Store::open_with(dir.path(), &with(&[ORPHANING_V2])).err().expect("a broken reference fails");
-        assert!(matches!(&err, StoreError::Sql(m) if m.starts_with("migration 2")), "{err:?}");
+        assert!(matches!(&err, StoreError::Sql(m) if m.starts_with(&format!("migration {NEXT}"))), "{err:?}");
         let store = Store::open(dir.path()).unwrap();
-        assert_eq!(store.read(version).unwrap(), 1);
+        assert_eq!(store.read(version).unwrap(), NOW);
         assert_eq!(counts(&store), before, "rolled back whole");
         assert!(foreign_keys(&store));
     }
@@ -347,12 +355,12 @@ mod tests {
         assert!(backups(dir.path()).is_empty(), "nothing was pending past a fresh store");
 
         let store = Store::open_with(dir.path(), &with(&[TEST_V2])).unwrap();
-        assert_eq!(store.read(version).unwrap(), 2);
-        let bak = backup_path(&dir.path().join(DB_FILE), 1);
-        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v1")]);
+        assert_eq!(store.read(version).unwrap(), NEXT);
+        let bak = backup_path(&dir.path().join(DB_FILE), NOW);
+        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v{NOW}")]);
         assert_eq!(mode(&bak), 0o600, "the backup holds what the store holds");
         let copy = Connection::open_with_flags(&bak, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        assert_eq!(version(&copy).unwrap(), 1, "the backup is the store before the migration");
+        assert_eq!(version(&copy).unwrap(), NOW, "the backup is the store before the migration");
         let name: String = copy.query_row("SELECT name FROM projects WHERE id = 'p_one'", [], |r| r.get(0)).unwrap();
         assert_eq!(name, "one");
         assert!(!tables(&copy).contains(&"test_extra".to_string()));
@@ -363,10 +371,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         v1_with_a_row(dir.path());
         let err = Store::open_with(dir.path(), &with(&[BROKEN_V2])).err().expect("a broken migration fails");
-        assert!(matches!(&err, StoreError::Sql(m) if m.starts_with("migration 2")), "{err:?}");
-        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v1")]);
+        assert!(matches!(&err, StoreError::Sql(m) if m.starts_with(&format!("migration {NEXT}"))), "{err:?}");
+        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v{NOW}")]);
         let store = Store::open(dir.path()).unwrap();
-        assert_eq!(store.read(version).unwrap(), 1);
+        assert_eq!(store.read(version).unwrap(), NOW);
         assert!(!store.read(|c| Ok(tables(c))).unwrap().contains(&"test_extra".to_string()), "rolled back whole");
     }
 
@@ -393,13 +401,13 @@ mod tests {
             "terminals",
         ];
         let memory = Store::memory().unwrap();
-        assert_eq!(memory.read(version).unwrap(), 1);
+        assert_eq!(memory.read(version).unwrap(), NOW);
         assert_eq!(memory.read(|c| Ok(tables(c))).unwrap(), expected);
 
         let dir = tempfile::tempdir().unwrap();
         v1_with_a_row(dir.path());
         let reopened = Store::open(dir.path()).unwrap();
-        assert_eq!(reopened.read(version).unwrap(), 1);
+        assert_eq!(reopened.read(version).unwrap(), NOW);
         assert_eq!(reopened.read(|c| Ok(tables(c))).unwrap(), expected);
         let rows: i64 = reopened.read(|c| c.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))).unwrap();
         assert_eq!(rows, 1, "a store at the newest version is opened as it is");
@@ -439,7 +447,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         v1_with_a_row(dir.path());
         let db = dir.path().join(DB_FILE);
-        assert_eq!(version_from_header(&db).unwrap(), 1);
+        assert_eq!(version_from_header(&db).unwrap(), NOW);
         for v in [7, -1] {
             Connection::open(&db).unwrap().pragma_update(None, "user_version", v).unwrap();
             assert_eq!(version_from_header(&db).unwrap(), if v < 0 { u32::MAX } else { 7 });
@@ -464,7 +472,7 @@ mod tests {
         crashed.pragma_update(None, "user_version", 99).unwrap();
         // Never closed, as in a crash: no checkpoint moves the version into the header.
         std::mem::forget(crashed);
-        assert_eq!(version_from_header(&db).unwrap(), 1);
+        assert_eq!(version_from_header(&db).unwrap(), NOW);
         let err = Store::open(dir.path()).err().expect("refused");
         assert_eq!(err, StoreError::Newer { found: 99, known: known(MIGRATIONS) });
         assert!(backups(dir.path()).is_empty(), "nothing was migrated or backed up");
@@ -473,7 +481,7 @@ mod tests {
     #[test]
     fn only_the_last_three_backups_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let steps: Vec<Migration> = (2..=5)
+        let steps: Vec<Migration> = (NEXT..=NEXT + 3)
             .map(|v| Migration {
                 version: v,
                 sql: Box::leak(format!("CREATE TABLE t{v} (x INTEGER) STRICT;").into_boxed_str()),
@@ -485,7 +493,11 @@ mod tests {
         }
         assert_eq!(
             backups(dir.path()),
-            vec![format!("{DB_FILE}.bak-v2"), format!("{DB_FILE}.bak-v3"), format!("{DB_FILE}.bak-v4")]
+            vec![
+                format!("{DB_FILE}.bak-v{NEXT}"),
+                format!("{DB_FILE}.bak-v{}", NEXT + 1),
+                format!("{DB_FILE}.bak-v{}", NEXT + 2)
+            ]
         );
     }
 
@@ -494,10 +506,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         v1_with_a_row(dir.path());
         let db = dir.path().join(DB_FILE);
-        let mut stale = backup_path(&db, 1).into_os_string();
+        let mut stale = backup_path(&db, NOW).into_os_string();
         stale.push(".tmp");
         fs::write(&stale, b"left by a crash").unwrap();
         drop(Store::open_with(dir.path(), &with(&[TEST_V2])).unwrap());
-        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v1")]);
+        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v{NOW}")]);
     }
 }

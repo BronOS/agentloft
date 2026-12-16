@@ -27,8 +27,22 @@ use crate::router::{Caller, ConnectionId, Router};
 
 /// A client gets this long to say `hello` (every wait is bounded, foundations §6).
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
-/// At most this many connections may be waiting to say `hello` at once; more are refused before the upgrade.
+/// At most this many connections of each transport may be waiting to say `hello` at once; more are refused before
+/// the upgrade. TCP and the local socket count apart, so upgrades held open on loopback (any user can) never lock
+/// `aloft` out.
 pub const MAX_BEFORE_HELLO: usize = 64;
+/// How long a client refused for having too many connections is told to wait.
+const RETRY_CONNECTION_MS: u32 = 5_000;
+
+/// How many connections one identity may have open at once; a `hello` past it is answered `limited` and closed. A
+/// guest has a few (a browser tab or two), an owner more (several devices' tabs, the desktop app), so one credential
+/// cannot multiply its outboxes and buckets.
+pub fn max_connections(who: &Identity) -> u32 {
+    match who {
+        Identity::Guest { .. } | Identity::Agent { .. } => 8,
+        Identity::Owner { .. } | Identity::LocalShell => 32,
+    }
+}
 /// The largest message a client may send: `terminal.input` at its most (every byte a control character, escaped to six in
 /// JSON) and the envelope around it. A larger frame or message is refused before it is buffered, hello included.
 pub const MAX_CLIENT_MESSAGE: usize = 6 * crate::handlers::terminal::MAX_INPUT + 4 * 1024;
@@ -144,6 +158,52 @@ impl Presence {
     }
 }
 
+/// Open connections counted per identity, so [`max_connections`] holds.
+#[derive(Default)]
+struct PerIdentity(Arc<Mutex<HashMap<Identity, u32>>>);
+
+/// One of an identity's open connections, counted until dropped.
+struct Admitted {
+    counts: Arc<Mutex<HashMap<Identity, u32>>>,
+    who: Identity,
+}
+
+impl PerIdentity {
+    /// Counts one more connection of `who`, or `None` when it already has its most.
+    fn admit(&self, who: &Identity) -> Option<Admitted> {
+        let mut counts = self.0.lock().expect("per-identity lock");
+        let n = counts.entry(who.clone()).or_insert(0);
+        if *n >= max_connections(who) {
+            return None;
+        }
+        *n += 1;
+        Some(Admitted { counts: self.0.clone(), who: who.clone() })
+    }
+
+    #[cfg(test)]
+    fn count(&self, who: &Identity) -> u32 {
+        self.0.lock().expect("per-identity lock").get(who).copied().unwrap_or(0)
+    }
+}
+
+impl Drop for Admitted {
+    fn drop(&mut self) {
+        let last = {
+            let mut counts = self.counts.lock().expect("per-identity lock");
+            let n = counts.get_mut(&self.who).expect("an admitted identity is counted");
+            *n -= 1;
+            let last = *n == 0;
+            if last {
+                counts.remove(&self.who);
+            }
+            last
+        };
+        if last {
+            crate::audit::last_connection_closed(&self.who);
+        }
+    }
+}
+
 /// Everything a connection needs: the router and state, the credentials, the open connections, and where
 /// presence goes.
 pub struct Daemon<S> {
@@ -155,10 +215,11 @@ pub struct Daemon<S> {
     last_connection: AtomicU32,
     open: Arc<Open>,
     presence: Presence,
+    per_identity: PerIdentity,
     /// Where presence is reported; `None` in tests that do not watch it.
     access: Option<(Arc<dyn AccessStore>, Arc<dyn Clock>)>,
-    /// Connections that have not said hello yet.
-    before_hello: Arc<AtomicUsize>,
+    /// Connections that have not said hello yet: on TCP, and on the local socket.
+    before_hello: [Arc<AtomicUsize>; 2],
 }
 
 /// A connection waiting for its hello, counted until dropped.
@@ -189,8 +250,9 @@ impl<S> Daemon<S> {
             last_connection: AtomicU32::new(0),
             open,
             presence: Presence::default(),
+            per_identity: PerIdentity::default(),
             access: Some((access, clock)),
-            before_hello: Arc::default(),
+            before_hello: Default::default(),
         }
     }
 
@@ -214,8 +276,9 @@ impl<S> Daemon<S> {
             last_connection: AtomicU32::new(0),
             open,
             presence: Presence::default(),
+            per_identity: PerIdentity::default(),
             access: None,
-            before_hello: Arc::default(),
+            before_hello: Default::default(),
         }
     }
 
@@ -223,13 +286,16 @@ impl<S> Daemon<S> {
         &self.open
     }
 
-    /// Counts a connection that has yet to say hello, or `None` when [`MAX_BEFORE_HELLO`] are already waiting.
-    pub fn before_hello(&self) -> Option<BeforeHello> {
-        let admitted = self
-            .before_hello
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_BEFORE_HELLO).then_some(n + 1))
-            .is_ok();
-        admitted.then(|| BeforeHello(self.before_hello.clone()))
+    /// Counts a connection on `transport` that has yet to say hello, or `None` when [`MAX_BEFORE_HELLO`] of that
+    /// transport are already waiting.
+    pub fn before_hello(&self, transport: Transport) -> Option<BeforeHello> {
+        let count = &self.before_hello[match transport {
+            Transport::Tcp => 0,
+            Transport::Socket => 1,
+        }];
+        let admitted =
+            count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_BEFORE_HELLO).then_some(n + 1)).is_ok();
+        admitted.then(|| BeforeHello(count.clone()))
     }
 
     /// Closes every connection after what is queued for it, with `code` and `reason`, and waits at most `wait` for
@@ -259,6 +325,22 @@ impl<S> Daemon<S> {
     }
 }
 
+/// How long the accept loop waits after a failed accept (out of file descriptors, say) before trying again, so it
+/// does not spin.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+
+/// The accepted connection, or after an error a wait of [`ACCEPT_BACKOFF`] and `None`.
+async fn accepted<T>(result: std::io::Result<T>) -> Option<T> {
+    match result {
+        Ok(accepted) => Some(accepted),
+        Err(e) => {
+            eprintln!("accept failed: {e}");
+            tokio::time::sleep(ACCEPT_BACKOFF).await;
+            None
+        }
+    }
+}
+
 /// Serves the local socket: every connection's peer must be this user, then it is a WebSocket like the TCP one,
 /// with no Host or Origin (no browser reaches a Unix socket).
 pub async fn serve_socket<S: Lookup + Connections + 'static>(
@@ -266,7 +348,7 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
     daemon: Arc<Daemon<S>>,
 ) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Some((stream, _)) = accepted(listener.accept().await).await else {
             continue;
         };
         if !crate::auth::socket::peer_allowed(crate::auth::socket::peer_uid(&stream)) {
@@ -275,7 +357,7 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
         }
         let daemon = daemon.clone();
         tokio::spawn(async move {
-            let Some(waiting) = daemon.before_hello() else { return };
+            let Some(waiting) = daemon.before_hello(Transport::Socket) else { return };
             let accepted = tokio::time::timeout(
                 HELLO_DEADLINE,
                 tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())),
@@ -294,13 +376,13 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
 #[cfg(test)]
 pub async fn serve<S: Lookup + Connections + 'static>(listener: tokio::net::TcpListener, daemon: Arc<Daemon<S>>) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Some((stream, _)) = accepted(listener.accept().await).await else {
             continue;
         };
         let _ = stream.set_nodelay(true);
         let daemon = daemon.clone();
         tokio::spawn(async move {
-            let Some(waiting) = daemon.before_hello() else { return };
+            let Some(waiting) = daemon.before_hello(Transport::Tcp) else { return };
             let Ok(ws) = tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())).await else { return };
             let (tx, rx) = ws.split();
             if let Err(e) = connection(tx, rx, Transport::Tcp, &daemon, waiting).await {
@@ -367,6 +449,13 @@ where
             tx.send(frame(&error(None, ErrorCode::NotHello, "the first frame must be hello"))).await?;
             return Ok(tx.close().await?);
         }
+    };
+    let Some(admitted) = daemon.per_identity.admit(&who) else {
+        crate::audit::too_many_connections(&who);
+        let mut e = WireError::new(ErrorCode::Limited, "too many connections with this credential");
+        e.retry_ms = Some(RETRY_CONNECTION_MS);
+        tx.send(frame(&ServerMessage::Error { id: None, error: e })).await?;
+        return Ok(tx.close().await?);
     };
     let Some(id) = daemon.mint_connection() else {
         tx.send(frame(&error(None, ErrorCode::Failed, "no connection ids left; restart the daemon"))).await?;
@@ -474,7 +563,7 @@ where
     if live {
         daemon.presence.closed(&who, &|w, online| daemon.report_presence(w, online));
     }
-    crate::audit::connection_closed(id);
+    drop(admitted);
     match ended {
         Ok(ended) => eprintln!("connection {} ended: {ended:?}", id.0),
         Err(e) => eprintln!("connection {} writer failed: {e}", id.0),

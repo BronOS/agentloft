@@ -153,6 +153,7 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         argv,
         run,
         state,
+        guest_title: tab_title(record, None),
     }
 }
 
@@ -177,6 +178,8 @@ pub struct GuestRecord {
     pub name: String,
     pub scope: Scope,
     pub since: Time,
+    /// Who made the invite this guest redeemed; `None` for a guest from before this was kept.
+    pub by: Option<Identity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +189,8 @@ pub struct NewInvite {
     pub scope: Scope,
     pub hash: [u8; 32],
     pub expires: Time,
+    /// Who makes it: removing that device revokes it while it is pending.
+    pub by: Identity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +200,13 @@ pub struct InviteRecord {
     pub name: String,
     pub scope: Scope,
     pub expires: Time,
+    /// Who made it; `None` for an invite from before this was kept.
+    pub by: Option<Identity>,
 }
+
+/// Whether removing a device also ends the guests who redeemed its invites (its pending invites are always revoked).
+/// The owner's decision, still open: this line is it.
+pub const GUESTS_END_WITH_THEIR_DEVICE: bool = false;
 
 /// Why an invite was not redeemed. Unknown, used, expired and revoked are one answer: the caller learns nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,8 +365,10 @@ impl Clock for SystemClock {
 
 /// The tokens `aloft` uses from inside a terminal the daemon started. Memory only.
 pub trait AgentTokens: Send + Sync {
-    /// `AGENTLOFT_TOKEN` for the child's environment: run `run` of tab `terminal`.
-    fn mint(&self, terminal: TerminalId, run: u32) -> String;
+    /// `AGENTLOFT_TOKEN` for the child's environment: run `run` of tab `terminal` (empty: this build hands out none),
+    /// or why none could be made, which refuses the spawn: a child without its token would reach the socket as the
+    /// local shell.
+    fn mint(&self, terminal: TerminalId, run: u32) -> Result<String, String>;
     /// Forgets that run's token only: a later run of the tab keeps its own.
     fn forget(&self, terminal: TerminalId, run: u32);
 }

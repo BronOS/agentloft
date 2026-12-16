@@ -13,7 +13,14 @@ fn project(d: &SqlDomains, root: &tempfile::TempDir) -> agentloft_protocol::Proj
 }
 
 fn invite(project: &agentloft_protocol::ProjectId, hash: [u8; 32], expires: i64) -> NewInvite {
-    NewInvite { project: project.clone(), name: "Ann".into(), scope: Scope::All, hash, expires: Time(expires) }
+    NewInvite {
+        project: project.clone(),
+        name: "Ann".into(),
+        scope: Scope::All,
+        hash,
+        expires: Time(expires),
+        by: crate::access::Identity::LocalShell,
+    }
 }
 
 #[test]

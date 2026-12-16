@@ -139,17 +139,17 @@ impl AgentTokens {
 }
 
 impl crate::ports::AgentTokens for AgentTokens {
-    /// A fresh token for run `run` of `terminal`; an earlier run's stops working. A generator failure gives an empty
-    /// token, which names no one on any listener.
-    fn mint(&self, terminal: TerminalId, run: u32) -> String {
+    /// A fresh token for run `run` of `terminal`; an earlier run's stops working. A generator failure is an error,
+    /// so the terminal is not started.
+    fn mint(&self, terminal: TerminalId, run: u32) -> Result<String, String> {
         let Ok(secret) = Secret::mint() else {
             eprintln!("agent token for terminal {}: the system's random generator failed", terminal.0);
-            return String::new();
+            return Err("no agent token: the system's random generator failed".into());
         };
         let mut map = self.by_hash.lock().expect("agent tokens lock");
         map.retain(|_, (t, _)| *t != terminal);
         map.insert(secret.hash(), (terminal, run));
-        secret.text().to_string()
+        Ok(secret.text().to_string())
     }
 
     fn forget(&self, terminal: TerminalId, run: u32) {

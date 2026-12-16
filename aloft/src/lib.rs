@@ -3,8 +3,9 @@
 //! as that terminal's agent (`AGENTLOFT_TOKEN`). The daemon decides what either may do; `aloft` holds no rights.
 //!
 //! `aloft open [--print]`: asks the daemon for a one-time sign-in link (`access.pairLink`) and prints it. On macOS it
-//! also opens it in the default browser, unless `--print`; elsewhere it only prints, since an opener would put the
-//! secret in a process's arguments, where other users of the machine can read it.
+//! also opens it in the default browser, unless `--print`, by handing it to LaunchServices in this process: never
+//! through `/usr/bin/open`, whose arguments every user of the machine can read with `ps`. Elsewhere it only prints,
+//! since the openers there take the link as an argument.
 
 use std::path::Path;
 use std::time::Duration;
@@ -22,13 +23,60 @@ pub trait Opener {
     fn open(&self, link: &str) -> Result<(), String>;
 }
 
-/// macOS's `open`, which hands the link to the default browser.
+/// LaunchServices, which hands the link to the default browser: called here, so the link is in no process's
+/// arguments.
 pub struct SystemOpener;
 
 impl Opener for SystemOpener {
+    #[cfg(target_os = "macos")]
     fn open(&self, link: &str) -> Result<(), String> {
-        let status = std::process::Command::new("/usr/bin/open").arg(link).status().map_err(|e| e.to_string())?;
-        if status.success() { Ok(()) } else { Err(format!("open exited with {status}")) }
+        launch_services::open(link)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn open(&self, _: &str) -> Result<(), String> {
+        Err("opening a link is only built for macOS".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod launch_services {
+    use std::ffi::c_void;
+
+    type CFTypeRef = *const c_void;
+    const UTF8: u32 = 0x0800_0100;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFURLCreateWithBytes(
+            alloc: CFTypeRef,
+            bytes: *const u8,
+            len: isize,
+            encoding: u32,
+            base: CFTypeRef,
+        ) -> CFTypeRef;
+        fn CFRelease(cf: CFTypeRef);
+    }
+
+    #[link(name = "CoreServices", kind = "framework")]
+    unsafe extern "C" {
+        fn LSOpenCFURLRef(url: CFTypeRef, launched: *mut CFTypeRef) -> i32;
+    }
+
+    /// Opens `link` with the application LaunchServices picks for its scheme.
+    pub fn open(link: &str) -> Result<(), String> {
+        let len = isize::try_from(link.len()).map_err(|_| "the link is too long".to_string())?;
+        // SAFETY: the bytes and length describe `link`, which outlives the call; a null allocator is the default one
+        // and a null base means an absolute URL. The URL returned is released below, once.
+        let url = unsafe { CFURLCreateWithBytes(std::ptr::null(), link.as_ptr(), len, UTF8, std::ptr::null()) };
+        if url.is_null() {
+            return Err("not a link LaunchServices can read".into());
+        }
+        // SAFETY: `url` is a live CFURL; a null out-pointer asks for no launched URL back.
+        let status = unsafe { LSOpenCFURLRef(url, std::ptr::null_mut()) };
+        // SAFETY: `url` was created above and is released exactly once.
+        unsafe { CFRelease(url) };
+        if status == 0 { Ok(()) } else { Err(format!("LaunchServices answered {status}")) }
     }
 }
 
@@ -117,4 +165,17 @@ pub async fn open(
         opener.open(link)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// The link is a secret, and every user of the machine can read every process's arguments (`ps`): `aloft`
+    /// starts no process at all, so the link can be in none's.
+    #[test]
+    fn no_process_is_started_with_the_link() {
+        let spawn = concat!("Command", "::new");
+        for (file, text) in [("lib.rs", include_str!("lib.rs")), ("main.rs", include_str!("main.rs"))] {
+            assert!(!text.contains(spawn), "{file} starts a process");
+        }
+    }
 }
