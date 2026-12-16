@@ -13,17 +13,58 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use agentloft_protocol::frames::{Frame, encode};
 use agentloft_protocol::{
     ProjectId, TerminalAttachResult, TerminalExit, TerminalExitData, TerminalId, TerminalSize, TerminalSizeData,
 };
 use tokio::task::AbortHandle;
+use tokio::time::Instant;
 
 use crate::outbox::{Outbox, SendError};
 use crate::router::{Caller, ConnectionId, HandlerError};
 use crate::state::Terminals;
 use crate::terminal::{Next, Snapshot, Subscription, Terminal};
+
+/// The attaches a connection may make at once, and how often it earns one more: a person flipping tabs never runs
+/// out, a loop re-attaching for snapshots does.
+pub const ATTACH_BURST: u32 = 20;
+pub const ATTACH_EVERY: Duration = Duration::from_millis(200);
+
+/// A connection's attach tokens: [`ATTACH_BURST`] of them, one more every [`ATTACH_EVERY`] up to that.
+#[derive(Debug)]
+pub struct AttachBucket {
+    tokens: u32,
+    /// When the token being earned now started to accrue (a full bucket earns nothing).
+    since: Instant,
+}
+
+impl AttachBucket {
+    pub fn new(now: Instant) -> AttachBucket {
+        AttachBucket { tokens: ATTACH_BURST, since: now }
+    }
+
+    /// Takes a token, or answers the milliseconds until the next one (1 to the refill period).
+    pub fn take(&mut self, now: Instant) -> Result<(), u32> {
+        let period = ATTACH_EVERY.as_millis();
+        let earned = u32::try_from(now.saturating_duration_since(self.since).as_millis() / period).unwrap_or(u32::MAX);
+        if earned > 0 {
+            self.tokens = self.tokens.saturating_add(earned).min(ATTACH_BURST);
+            // Exact while the bucket is not full again; a full one starts over just below.
+            self.since += ATTACH_EVERY * earned.min(ATTACH_BURST);
+        }
+        if self.tokens == ATTACH_BURST {
+            self.since = now;
+        }
+        if self.tokens > 0 {
+            self.tokens -= 1;
+            return Ok(());
+        }
+        let waited = now.saturating_duration_since(self.since).as_millis();
+        Err(u32::try_from(period - waited).unwrap_or(1).max(1))
+    }
+}
 
 /// An open terminal with its viewers.
 pub struct Live {
@@ -923,5 +964,57 @@ mod socket_tests {
         let Got::Snapshot { bytes, .. } = recv(&mut back).await else { panic!("a snapshot") };
         assert_eq!(String::from_utf8_lossy(&bytes), String::from_utf8_lossy(&drawn(&seen)));
         assert_eq!(bytes, b"one two three four five");
+    }
+}
+
+#[cfg(test)]
+mod bucket_tests {
+    use std::time::Duration;
+
+    use tokio::time::Instant;
+
+    use super::{ATTACH_BURST, AttachBucket};
+
+    #[test]
+    fn a_burst_of_twenty_then_the_wait_for_the_next() {
+        let start = Instant::now();
+        let mut b = AttachBucket::new(start);
+        for i in 0..ATTACH_BURST {
+            assert_eq!(b.take(start), Ok(()), "attach {}", i + 1);
+        }
+        assert_eq!(b.take(start), Err(200), "the 21st waits a whole period");
+        assert_eq!(b.take(start + Duration::from_millis(150)), Err(50));
+        assert_eq!(b.take(start + Duration::from_micros(199_900)), Err(1), "never 0");
+        assert_eq!(b.take(start + Duration::from_millis(200)), Ok(()));
+        assert!(b.take(start + Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn five_a_second_pass_forever() {
+        let start = Instant::now();
+        let mut b = AttachBucket::new(start);
+        for i in 0..ATTACH_BURST {
+            b.take(start).unwrap_or_else(|_| panic!("attach {i}"));
+        }
+        // Empty from here on: one every 200 ms passes, and the one between them waits.
+        for i in 1..=100u32 {
+            let at = start + Duration::from_millis(200) * i;
+            assert_eq!(b.take(at), Ok(()), "attach at {} ms", 200 * i);
+            assert_eq!(b.take(at + Duration::from_millis(100)), Err(100));
+        }
+    }
+
+    #[test]
+    fn a_rested_bucket_holds_twenty_not_more() {
+        let start = Instant::now();
+        let mut b = AttachBucket::new(start);
+        for _ in 0..ATTACH_BURST {
+            b.take(start).unwrap();
+        }
+        let later = start + Duration::from_secs(3600);
+        for i in 0..ATTACH_BURST {
+            assert_eq!(b.take(later), Ok(()), "attach {}", i + 1);
+        }
+        assert_eq!(b.take(later), Err(200));
     }
 }
