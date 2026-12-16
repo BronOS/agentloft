@@ -233,31 +233,39 @@ export function TerminalView({
     const queue: { terminal: number; data: string; bytes: number; refused?: number }[] = []
     let sending = false
     let gone = false
+    /** Counts connections: an answer or a retry from an earlier one never touches the queue of a later one. */
+    let generation = 0
     const pump = () => {
       const next = sending ? undefined : queue.shift()
       if (!next) return
       sending = true
+      const mine = generation
+      const current = () => !gone && mine === generation
       session.call('terminal.input', { terminal: next.terminal, data: next.data }).then(
         () => {
+          if (!current()) return
           sending = false
           pump()
         },
         (e: unknown) => {
-          if (gone) return
-          if (live && full(e) && Date.now() - (next.refused ??= Date.now()) < PATIENCE_MS) {
+          if (!current()) return
+          if (full(e) && Date.now() - (next.refused ??= Date.now()) < PATIENCE_MS) {
             setTimeout(() => {
+              if (!current()) return
               sending = false
-              if (gone || !live) return
               queue.unshift(next)
               pump()
             }, RETRY_MS)
             return
           }
           sending = false
+          // Nothing after a refused piece goes to that terminal: the program never gets input with a gap in it.
           const dropped = queue.length
           for (let i = queue.length - 1; i >= 0; i--) if (queue[i]!.terminal === next.terminal) queue.splice(i, 1)
-          // A lost connection says so itself (the reconnecting notice): keys typed then are not sent anyway.
-          if (live) setCut({ terminal: next.terminal, text: cutShort(e, dropped > 0 || next.bytes > 1) })
+          // Only a program that will not read is worth a word; other refusals (the program has ended) the tab's own
+          // notice already explains.
+          if (full(e)) setCut({ terminal: next.terminal, text: cutShort(e, dropped > 0 || next.bytes > 1) })
+          else console.warn('terminal.input', e)
           pump()
         },
       )
@@ -326,10 +334,14 @@ export function TerminalView({
         // first, or its attach failing, drops them.
         const target = visible.target
         if (!target || !live) return
-        setCut(null)
-        if (sameRun(attached, target) && visible.stream?.terminal === target.terminal) return send(target.terminal, data)
+        if (sameRun(attached, target) && visible.stream?.terminal === target.terminal) {
+          setCut(null)
+          return send(target.terminal, data)
+        }
         if (!held || !sameRun(held.target, target)) held = { target, data: [], length: 0, full: false }
+        // Dropped like the paste before it; the word about it stays.
         if (held.full) return
+        setCut(null)
         if (held.length + data.length > HELD_MAX) {
           // What was held is sent; this and whatever is typed after it is not, so an Enter never runs without the
           // paste before it.
@@ -367,10 +379,11 @@ export function TerminalView({
         // A new connection has attached nothing yet; a lost one drops what was held for it.
         attached = null
         live = c !== null
-        if (!c) {
-          held = null
-          queue.length = 0
-        }
+        // What was waiting for the old connection is not sent on the next one.
+        generation++
+        sending = false
+        queue.length = 0
+        if (!c) held = null
         setConnection(c?.connection ?? null)
         visible.setClient(c)
       }),

@@ -39,14 +39,23 @@ afterEach(() => {
 
 function fakeSession(client: LiveClient) {
   const listeners = new Set<(c: LiveClient | null) => void>()
+  let current: LiveClient | null = client
   return {
-    client,
+    get client() {
+      return current
+    },
     onClient: (l: (c: LiveClient | null) => void) => {
       listeners.add(l)
       return () => listeners.delete(l)
     },
-    call: (m: string, p: unknown) => (client.call as (m: string, p: unknown) => Promise<unknown>)(m, p),
-  } as unknown as Session
+    call: (m: string, p: unknown) =>
+      current ? (current.call as (m: string, p: unknown) => Promise<unknown>)(m, p) : Promise.reject(new Error('not connected')),
+    /** The connection drops (null) or a new one is up. */
+    connect(c: LiveClient | null) {
+      current = c
+      for (const l of listeners) l(c)
+    },
+  } as unknown as Session & { connect(c: LiveClient | null): void }
 }
 
 const tab = (over: Partial<TabInfo> = {}): TabInfo => ({
@@ -68,7 +77,7 @@ function view(t: TabInfo, owner = true, connection = 7, before?: (f: ReturnType<
   const session = fakeSession(f.client)
   const props = { session, owner, look, settings: null, folder: '/code/harbor' }
   const r = render(<TerminalView {...props} tab={t} />)
-  return { f, rerender: (n: TabInfo) => r.rerender(<TerminalView {...props} tab={n} />) }
+  return { f, session, rerender: (n: TabInfo) => r.rerender(<TerminalView {...props} tab={n} />) }
 }
 
 /** A promise the test settles. */
@@ -413,13 +422,40 @@ describe('TerminalView', () => {
     await act(async () => {})
     keys.send('echo ')
     await act(async () => keys.send('y'.repeat(1_048_576)))
-    keys.send('\r')
+    await act(async () => keys.send('\r'))
+    // The Enter after it is dropped too, and the word stays.
     expect(screen.getByText('Paste cut short: too much was typed before the tab was ready')).toBeTruthy()
     slow.resolve()
     await act(async () => {})
     await act(async () => {})
     const sent = f.calls.filter((c) => c.method === 'terminal.input').map((c) => (c.params as { data: string }).data)
     expect(sent).toEqual(['echo '])
+  })
+
+  it('input left unanswered when the connection drops does not hold up typing on the next connection', async () => {
+    const never = new Promise<never>(() => {})
+    const { f, session } = view(tab({ terminal: 3 }), true, 7, (fc) => fc.answerWith((m) => (m === 'terminal.input' ? never : answerOf(m))))
+    await act(async () => {})
+    keys.send('lost')
+    await act(async () => session.connect(null))
+    const next = fakeClient(8)
+    await act(async () => session.connect(next.client))
+    await act(async () => {})
+    await act(async () => keys.send('ls'))
+    expect(next.calls.filter((c) => c.method === 'terminal.input').map((c) => c.params)).toEqual([{ terminal: 3, data: 'ls' }])
+    expect(f.calls.filter((c) => c.method === 'terminal.input')).toHaveLength(1)
+  })
+
+  it("input to a program that has ended is not called cut short: the tab's own notice stays", async () => {
+    const { f } = view(tab({ terminal: 3, state: { kind: 'exited', code: 3 } }), true, 7, (fc) =>
+      fc.answerWith((m) => (m === 'terminal.input' ? Promise.reject(new ProtocolError('failed', 'the program has exited')) : answerOf(m))),
+    )
+    await act(async () => {})
+    await act(async () => keys.send('x'))
+    await act(async () => {})
+    expect(f.calls.some((c) => c.method === 'terminal.input')).toBe(true)
+    expect(screen.queryByText(/cut short/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy()
   })
 
   it('inputPieces never splits a character', () => {
