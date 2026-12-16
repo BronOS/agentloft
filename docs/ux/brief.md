@@ -72,8 +72,9 @@ Clickable mock-ups of every screen Step 3 builds (Oleg: "yes, that's the right s
 - Code: this run makes mock-ups and a design system, not the app.
 
 ## Constraints
-- Every screen works in both clients: the Tauri desktop app (macOS first, Linux) and the web client (guests and other
-  devices), built on the foundation's view/action primitives and hosts (zones, slots, tabs, overlays; foundations §3).
+- Every screen works in both clients: the Electron desktop app (macOS first, Linux; ADR 0022) and the web client (guests
+  and other devices), built on the foundation's view/action primitives and hosts (zones, slots, tabs, overlays;
+  foundations §3).
 - Plugin views are sandboxed documents that use the daemon's component stylesheet and theme variables, so the design
   system is what plugins see: themes are those variables.
 - The foundation's decisions stand (docs/decisions/); a UX need that changes one is raised as a proposal, not designed

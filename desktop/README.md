@@ -1,5 +1,8 @@
 # desktop: the macOS typing spike
 
+The Step 2 spike, in Tauri. Since ADR 0022 the desktop app is Electron: Step 3.2 replaces `src-tauri/`; the page, the
+key driver and the scripts carry over where they fit.
+
 One Tauri v2 window with one xterm.js terminal, to find out whether typing in WKWebView feels like a real terminal:
 IME, dead keys, Cmd shortcuts kept in the app, Ctrl keys reaching the shell, and keystroke latency. A spike, not the
 app: its own Cargo project outside the workspace (Tauri's Linux dependencies stay out of CI), macOS only.

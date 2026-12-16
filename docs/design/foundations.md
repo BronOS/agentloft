@@ -29,7 +29,7 @@ installs, tests with fakes and temp dirs that never touch the person's real data
 
 ## Non-goals of the foundation
 
-- Windows (macOS and Linux only).
+- Windows (macOS and Linux only; the engine no longer blocks it, ADR 0022).
 - Streamed web views: no Chromium on the server (the Browser is a proxy, the client draws).
 - A compatibility layer for v1 plugins (clean break, ADR 0001).
 - Concrete plugins: Team, the Inbox family, the editor, Reviewer, Files, Annotate and Speak are later runs. The
@@ -44,8 +44,9 @@ agents, language servers), the HTTP and WebSocket listener, and the proxy for lo
 
 **Clients draw and ask:**
 - **Web client:** a TS single-page app in React, served by the daemon itself, so a client always matches its daemon.
-- **Desktop:** Tauri. A window per project loads the web client from the local daemon or a remote one, plus native
-  extras: menu bar, notifications, Dock, native child web views for the Browser, file drops.
+- **Desktop:** Electron (ADR 0022). A window per project loads the web client from the local daemon or a remote one,
+  plus native extras: menu bar, notifications, Dock, native child web views for the Browser, file drops. The web client
+  gets no Node: sandboxed windows and a small typed preload bridge.
 - **`aloft`:** a small Rust CLI that talks to the daemon over a local socket. Hooks call it, so it starts fast and
   exits 0 silently when the daemon is down.
 
@@ -53,8 +54,8 @@ agents, language servers), the HTTP and WebSocket listener, and the proxy for lo
 any process a plugin runs through the daemon's process API, counted against that plugin.
 
 **Connections:** one WebSocket per client view, carrying JSON messages and binary terminal frames (§6). Local clients
-authenticate with a per-user token file readable only by the owner (Tauri reads it; a local browser pairs through
-`aloft open`, which prints a one-time link); remote clients through sign-in, devices and guest invites, all
+authenticate with a per-user token file readable only by the owner (the desktop app reads it; a local browser pairs
+through `aloft open`, which prints a one-time link); remote clients through sign-in, devices and guest invites, all
 principals of the same permission layer (§2). There is no mode without sign-in and no anonymous caller (ADR 0012).
 
 **Remote:** the desktop's server picker connects to another machine's daemon (built-in SSH tunnel or a direct link)
@@ -76,13 +77,13 @@ fresh. The UI must make running work visible, since running agents use memory an
   master key lives there and every other secret is encrypted with it in a file, so an update asks at most once. An
   unanswered or denied prompt leaves secrets "locked" (plugins say so), never a silent fallback to another store.
   Developer ID signing and notarization come before the public release.
-- **Notices** (core's own, never carrying plugin text) go to every connected owner client, native in Tauri and
+- **Notices** (core's own, never carrying plugin text) go to every connected owner client, native in the desktop app and
   in-page in a browser, plus the log.
 - **Keep awake (ADR 0010):** a setting "Keep this machine awake": never, while agents are working (default) or
   always (for servers). The daemon owns the holds with per-hold counting (one blocker per hold; on Linux each hold
   also takes a logind inhibitor); the person's manual toggle is one more hold.
 - **Updates (ADR 0017):** signed, one click, never silent. An update waits until no agent is busy (or "update now");
-  the Tauri app and the daemon update together. Homebrew and deb installs get a notice and update through their
+  the desktop app and the daemon update together. Homebrew and deb installs get a notice and update through their
   package manager.
 
 ## 2. The permission layer
@@ -100,7 +101,7 @@ process it runs, an Ask-style `claude -p`) acts as that plugin, with its grants 
 acts as that agent. Only a token-less process reads as the local shell. This is not a boundary (same OS user, a
 process can drop its env); it keeps a prompt-injected process from reconfiguring access by accident.
 
-**No sign-in-less mode (ADR 0012).** Tauri uses the token file; a local browser pairs through `aloft open` (a
+**No sign-in-less mode (ADR 0012).** The desktop app uses the token file; a local browser pairs through `aloft open` (a
 one-time link). No caller is anonymous.
 
 **Capabilities** are named rights with an optional target: `terminal.write(tab)`, `layout.edit(project)`,
@@ -148,7 +149,7 @@ through a `host` field and its size.
 `from: { principal, client }`; shared state lives in the backend.
 
 **Sandbox:** an iframe with an opaque origin (no `allow-same-origin`), the daemon's CSP, and a path token per device
-and plugin. Tauri uses the same iframe; only the Browser's proxied pages use native child web views.
+and plugin. The desktop app uses the same iframe; only the Browser's proxied pages use native child web views.
 
 **SDK and theme:** the daemon serves versioned, immutable SDK bundles (`/sdk/<version>/…`), the component stylesheet
 and theme variables. A plugin pins the SDK version it was built for.
@@ -160,15 +161,15 @@ done elsewhere (another client, a plugin, an exit) moves a client's keyboard to 
 **Core's one view-level feature: send to agent.** A view asks, core shows its confirm popover, and the text goes
 through the send gate (§4). Notes, Ask and the Reviewer's extras are plugin features of later runs.
 
-**The Browser (ADR 0002):** the daemon proxies its local files and ports, each port on its own origin; Tauri shows
-them in a native child web view, the web client in an iframe, or in a new tab when the page refuses framing. External
-`https://` pages load directly in the client.
+**The Browser (ADR 0002):** the daemon proxies its local files and ports, each port on its own origin; the desktop app
+shows them in a native child web view, the web client in an iframe, or in a new tab when the page refuses framing.
+External `https://` pages load directly in the client.
 
 **Proxy reach (ADR 0013):** only ports opened by the person or an agent (`aloft browser open`); guests only ports
 shared with them explicitly; loopback only (never the LAN, never the daemon's own port); files only inside the project
 folder (symlinks resolved and checked, `.git` refused, the outside-files rule of v1); HTTP and WebSocket only.
 
-**Tauri web views** (Browser pages, proxied or external; ADR 0013): no Tauri IPC or capabilities for page content;
+**Desktop web views** (Browser pages, proxied or external; ADRs 0013, 0022): no preload, bridge or IPC for page content;
 certificate errors rejected, no click-through; no `file://` navigation; new windows open in the system browser;
 downloads go through the save gate; JS dialogs, file choosers and auth prompts are allowed (a person is at the
 screen).
@@ -302,12 +303,12 @@ dropped and logged.
 **Transfers (ADR 0014):** the daemon owns downloads and uploads to the person's device. It owns the routes `/d/<token>`
 and `/u/<token>` (declared in the permission table), the tokens, the temp-then-link writer, the name checks and the
 paste of uploaded paths into a terminal. Plugins ask through `ctx.transfers.offer(path)`; a drop on a terminal is the
-shell's. Tauri on the daemon's own machine gets no download (Reveal in Finder); Tauri on a remote daemon downloads
-through the save gate for remote windows. The detailed token, writer and gate rules are decided in the Step 3.1 and
-3.6 designs from the rows of `docs/v1-invariants.md` section 6.
+shell's. The desktop app on the daemon's own machine gets no download (Reveal in Finder); on a remote daemon it
+downloads through the save gate for remote windows. The detailed token, writer and gate rules are decided in the Step
+3.1 and 3.6 designs from the rows of `docs/v1-invariants.md` section 6.
 
 **Versions:** the daemon serves the web client and the Deno host library, so both always match it. `aloft` and a
-Tauri shell connected to a remote daemon read the protocol version in `hello` and warn on a mismatch (`aloft hook`
+desktop app connected to a remote daemon read the protocol version in `hello` and warn on a mismatch (`aloft hook`
 stays silent).
 
 **Deadlines:** `aloft` calls are capped (30 s for plugin commands, 2 s for hooks), and no wait is unbounded.
@@ -315,8 +316,8 @@ stays silent).
 ## 7. Repo, testing and docs
 
 **Repo (monorepo):** a Cargo workspace (`daemon/`, `aloft/`, `protocol/`), a pnpm workspace (`client/`, `sdk/`,
-`deno-host/`, `plugins/`), and `desktop/` (Tauri). Generated TS protocol types and the capability table are committed,
-with byte-comparison tests.
+`deno-host/`, `plugins/`), and `desktop/` (Electron). Generated TS protocol types and the capability table are
+committed, with byte-comparison tests.
 
 **Fakes behind traits:** pty backend, process spawner, clock, keychain, notifier and file watcher each have one real
 implementation and a fake. A fake `claude` and a fake `codex` emulate hooks, Stop blocks and resume.
@@ -326,8 +327,9 @@ implementation and a fake. A fake `claude` and a fake `codex` emulate hooks, Sto
    the send gate, and the permission table (random principals × methods × targets against the declared table).
 2. Daemon integration tests, the main suite: a real daemon in-process with fake ptys and agents, driven by a test
    client over the real WebSocket.
-3. e2e: Playwright against the web client served by a real daemon, in Chromium and WebKit (WebKit stands in for
-   Tauri's WKWebView; `tauri-driver` has no macOS support), plus a Tauri smoke test on Linux.
+3. e2e: Playwright against the web client served by a real daemon, in Chromium, the desktop app's engine, and
+   WebKit in CI, for Safari users of the web client; plus a desktop smoke test on macOS and Linux (Playwright drives
+   Electron).
 4. Budgets in CI: idle daemon RSS, keystroke echo p99, terminal-flood cost, plugin host RSS. A regression fails the
    build.
 
@@ -353,7 +355,8 @@ was cancelled twice for lack of a GitHub runner, never reaching our code.)
 **Step 2: walking skeleton (a team run, four spikes in parallel).**
 1. Terminal fidelity: snapshots from the Rust grid redrawn by xterm.js match live output for Claude's TUI, vim, htop
    and wide characters.
-2. Typing in Tauri's WKWebView: IME, dead keys, Cmd shortcuts, latency close to Terminal.app.
+2. Typing in Tauri's WKWebView (the desktop engine then; Electron since ADR 0022): IME, dead keys, Cmd shortcuts,
+   latency close to Terminal.app.
 3. Two clients and a guest on one terminal: reconnects, size ownership, a read-only guest refused.
 4. Bench: idle daemon under 50 MB, keystroke echo p99 under 10 ms, recorded as CI budgets.
 
@@ -361,7 +364,7 @@ was cancelled twice for lack of a GitHub runner, never reaching our code.)
 
 **Step 3: foundation runs, in order, each with its own short design and plan.**
 1. Daemon core: store, permission layer (owner, devices, guests), terminals, WebSocket, a minimal web client with tabs.
-2. Layout and desktop: zones, splits and tab groups, project windows, the Tauri shell, launchd and systemd services.
+2. Layout and desktop: zones, splits and tab groups, project windows, the Electron shell, launchd and systemd services.
 3. Plugin runtime: Deno host, manifest and capabilities, views and actions, `ctx`, versioned SDK serving, installs.
    The API freezes only after paper ports of Team, Inbox with Gmail, the editor with LSP, and the Reviewer.
 4. Agents: adapter API, Claude and Codex adapters, send gate, `aloft hook`, skills.

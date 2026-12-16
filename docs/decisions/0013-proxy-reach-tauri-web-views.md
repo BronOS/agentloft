@@ -1,6 +1,7 @@
 # 0013. Proxy reach and Tauri web view hardening
 
-Status: accepted (2026-12-15, open questions round)
+Status: accepted (2026-12-15, open questions round). The desktop is Electron since ADR 0022: the web view rules below
+hold for its `WebContentsView`s, with no preload or bridge in place of "no Tauri IPC".
 
 ## Context
 ADR 0002 makes the daemon proxy local files and ports. The proxy reaches the daemon host's own services, so who may

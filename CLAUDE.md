@@ -43,7 +43,8 @@ clickable mock-ups, the design system, the v1 findings), and every Step 3 screen
   end to end; the daemon is started with `--exit-with-stdin`, so it never outlives the runner).
 - `pnpm -C client typecheck`, `pnpm -C client lint`, `pnpm -C client test` (builds, then Vitest), `pnpm -C client e2e`
   (builds the client, then the daemon embedding it, then Playwright in Chromium and WebKit; once:
-  `pnpm -C client exec playwright install chromium webkit`). Build the client before a release daemon: without
+  `pnpm -C client exec playwright install chromium webkit`; Playwright's WebKit runs only on Ubuntu-like systems, so
+  elsewhere add `--project=chromium` after `pnpm -C client e2e --`). Build the client before a release daemon: without
   `client/dist` the daemon serves a "how to build" page.
 - Try it: `cargo run -p agentloft-daemon --bin agentloft-daemon` (port 7433, the real data folder), then
   `cargo run -p aloft -- open` prints a one-time link and opens it (`--print` only prints). For a throwaway run, set

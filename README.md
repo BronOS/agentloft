@@ -1,7 +1,7 @@
 # agentloft
 
-A place to work with coding agents all day: a Rust daemon owns terminals, agents and plugins; the web client and a
-Tauri desktop shell draw them, locally or from another machine. The successor of cc-cockpit.
+A place to work with coding agents all day: a Rust daemon owns terminals, agents and plugins; the web client and an
+Electron desktop app draw them, locally or from another machine. The successor of cc-cockpit.
 
 Status: Step 3.1 (daemon core) is built: the daemon keeps projects, terminal tabs and settings across restarts, a
 browser on this Mac signs in with a one-time link, and a project can be shared read-only with a guest. Agents, plugins,
