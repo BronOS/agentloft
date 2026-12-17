@@ -229,3 +229,30 @@ test('a pane or member chosen in the row becomes the address, and the address wi
   await expect(panes(page)).toHaveCount(2)
   await expect(pane(page, 't1')).toBeVisible()
 })
+
+test('a member in a ▾ list has the tab menu: right click, Shift+F10 and the menu key', async ({ page }) => {
+  const s = await row('member-menu')
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${s.project}/t/${s.t3}`)
+
+  // Right click on t5, a member of the group: its own menu, with Ungroup, acting on t5.
+  await caret(page, 'group').click()
+  const members = menu(page)
+  await members.getByRole('menuitemradio', { name: /^t5/ }).click({ button: 'right' })
+  const own = page.getByRole('menu', { name: 't5 in t4' })
+  await expect(own.getByRole('menuitem', { name: 'Rename…' })).toBeVisible()
+  await expect(own.getByRole('menuitem', { name: 'Move to the bottom panel' })).toBeVisible()
+  await own.getByRole('menuitem', { name: 'Ungroup', exact: true }).click()
+  await expect.poll(async () => (await shape(s.project)).row).toContain(`pane:${s.t5}`)
+
+  // The keys open it too, on a split's member.
+  await caret(page, 'split').click()
+  for (const key of ['Shift+F10', 'ContextMenu']) {
+    const item = menu(page).getByRole('menuitemradio', { name: /^t2/ })
+    await item.focus()
+    await page.keyboard.press(key)
+    await expect(page.getByRole('menu', { name: /^t2 in / }).getByRole('menuitem', { name: 'Rename…' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(item).toBeFocused()
+  }
+})

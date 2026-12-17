@@ -5,11 +5,12 @@
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
 import type { Item, TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
+import { useState } from 'react'
 import { useHere, useWin } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark, Status } from '../ui/kit.tsx'
-import { Menu, MenuItem } from '../ui/menu.tsx'
-import { blockCaption, BlockItems, itemOf } from './TabMenu.tsx'
+import { menuUnder, openOnRelease, Menu, MenuItem, type MenuAt } from '../ui/menu.tsx'
+import { blockCaption, BlockItems, itemOf, TabMenu } from './TabMenu.tsx'
 import { currentMember, focusedPane, itemName, tabStatus, type RowItem } from './tabs.ts'
 
 type Block = Exclude<Top, { kind: 'pane' }>
@@ -42,6 +43,8 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
       ...(next ? { before: itemOf(next) } : {}),
     })
   }
+  // The member whose own menu is open, and where.
+  const [menu, setMenu] = useState<{ key: string; at: MenuAt } | null>(null)
   const closeOne = (m: Item) => (m.kind === 'pane' ? actions.close([m.terminal]) : actions.close(panes(m)))
 
   return (
@@ -57,7 +60,10 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
           title={`The ${top.kind}’s ${row.count} tabs${row.needs.length ? `. ${row.needs.join(', ')} ${row.needs.length > 1 ? 'need' : 'needs'} you` : ''}`}
           {...t}
           // It only opens the list: the tab on show and the keys stay; a pick in the list shows the member.
-          onClick={t.onClick}
+          onClick={() => {
+            setMenu(null)
+            t.onClick()
+          }}
           // Closed without a pick (Esc): the keys go back to the pane they were in, not to ▾.
           onFocus={(e) => {
             const from = e.relatedTarget as HTMLElement | null
@@ -85,11 +91,23 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
               role="menuitemradio"
               aria-checked={on}
               onSelect={() => choose(m)}
+              onContextMenu={
+                guest
+                  ? undefined
+                  : (e) => {
+                      // The member's own menu, as on its tab: it opens on the release (WebKit fires this on the press).
+                      e.preventDefault()
+                      openOnRelease(e, (at) => setMenu({ key: keyOf(m), at }))
+                    }
+              }
               onKeyDown={
                 guest
                   ? undefined
                   : (e) => {
-                      if (e.key === 'Delete' || e.key === 'Backspace') {
+                      if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+                        e.preventDefault()
+                        setMenu({ key: keyOf(m), at: menuUnder(e.currentTarget) })
+                      } else if (e.key === 'Delete' || e.key === 'Backspace') {
                         e.preventDefault()
                         closeOne(m)
                       }
@@ -118,6 +136,9 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
               >
                 <Icon name="close" />
               </button>
+            )}
+            {guest || menu?.key !== keyOf(m) ? null : (
+              <TabMenu top={top} terminal={m.kind === 'pane' ? m.terminal : focusedPane(m, view)} at={menu.at} onClose={() => setMenu(null)} />
             )}
           </div>
         )
