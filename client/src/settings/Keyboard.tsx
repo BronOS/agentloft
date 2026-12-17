@@ -37,6 +37,7 @@ const ROWS: TableRow[] = [
   one('splitRight'),
   one('splitDown'),
   { label: 'Focus the pane left, right, above or below', ids: ['focusLeft', 'focusRight', 'focusUp', 'focusDown'], join: 'arrows' },
+  one('leftPanel'),
   one('bottomPanel'),
   one('rightPanel'),
   one('overlays'),

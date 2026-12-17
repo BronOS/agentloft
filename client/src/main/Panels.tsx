@@ -35,8 +35,9 @@ const clampPanel = (side: Side, at: number) => (side === 'left' ? Math.min(0.6, 
 
 /** The keys that show or hide the panels; a guest has no panels. */
 export function panelCommands(w: Win): Pick<CommandHandlers, PanelCommand> {
-  if (w.guest || !w.project) return { bottomPanel: null, rightPanel: null }
-  return { bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
+  // The left panel's key: none until the left panel is wired here.
+  if (w.guest || !w.project) return { leftPanel: null, bottomPanel: null, rightPanel: null }
+  return { leftPanel: null, bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
 }
 
 /** The terminals docked on a side that the window knows, in the layout's order. */

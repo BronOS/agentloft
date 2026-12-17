@@ -292,6 +292,7 @@ const NONE: CommandHandlers = {
   focusRight: null,
   focusUp: null,
   focusDown: null,
+  leftPanel: null,
   bottomPanel: null,
   rightPanel: null,
   overlays: null,
