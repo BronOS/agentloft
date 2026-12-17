@@ -223,8 +223,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     handlers.current = {
       ...NONE,
       ...panelCommands(win),
-      ...overlayCommands(win),
       ...tabCommands(win, model),
+      // Last: over an overlay without the keys, the move-focus keys give it the keys.
+      ...overlayCommands(win),
     }
     byKey.current = (entry) => openEntryByKey(win, entry, model.settings?.newTabMenu ?? [])
   })

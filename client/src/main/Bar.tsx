@@ -4,7 +4,7 @@
 
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import { topOf } from '@agentloft/sdk/layout.ts'
-import type { Launch, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useState } from 'react'
 import { useApp, useWin, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
@@ -13,6 +13,7 @@ import { Icon, KindMark } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { paneCommands } from './Centre.tsx'
 import { entriesFor, launchHint } from './entries.ts'
+import { openEntryByKey } from './Overlays.tsx'
 import { OverlayMark } from './OverlayMark.tsx'
 import { PanelButtons } from './Panels.tsx'
 import { ProjectMenu } from './ProjectMenu.tsx'
@@ -69,7 +70,8 @@ export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand 
 
 export function Bar() {
   const { model } = useApp()
-  const { project, guest, actions, ask } = useWin()
+  const w = useWin()
+  const { project, guest, ask } = w
   const [overflow, setOverflow] = useState(false)
   const all = project ? (model.tabs[project.id]?.length ?? 0) : 0
   const watching = project && model.access ? model.access.guests.filter((g) => g.project === project.id && g.online) : []
@@ -88,7 +90,11 @@ export function Bar() {
       {guest || !project ? null : (
         <PlusMenu
           project={project}
-          onOpen={(launch, title) => void actions.open(launch, title ? { title } : {})}
+          onOpen={(e) => {
+            // An entry for a panel or the quick terminal opens there; one for the tab row opens here, named by its label.
+            if (e.place === 'tab') void w.actions.open(e.launch, e.launch.kind === 'shell' ? {} : { title: e.label })
+            else openEntryByKey(w, e.id, model.settings?.newTabMenu ?? [])
+          }}
           onCommand={() => ask({ kind: 'command' })}
         />
       )}
@@ -124,7 +130,7 @@ export function Bar() {
 }
 
 /** + : the New tab menu. Each entry opens where it says; Command… asks for a command line. */
-function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen: (launch: Launch, title?: string) => void; onCommand: () => void }) {
+function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen: (entry: MenuEntry) => void; onCommand: () => void }) {
   const { model } = useApp()
   const entries = entriesFor(model.settings?.newTabMenu ?? [], project.id)
   const defaultId = model.settings?.newTabDefault
@@ -139,7 +145,7 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
     >
       <div className="al-menu-cap">Terminal</div>
       {entries.map((e) => (
-        <MenuItem key={e.id} onSelect={() => onOpen(e.launch, e.launch.kind === 'shell' ? undefined : e.label)}>
+        <MenuItem key={e.id} onSelect={() => onOpen(e)}>
           <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
           <span className="al-lbl">{e.label}</span>
           <span className="al-hint">{launchHint(e.launch)}</span>

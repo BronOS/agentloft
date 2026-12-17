@@ -258,8 +258,8 @@ function placeBeside(item: HTMLElement, menu: HTMLElement): void {
 }
 
 /**
- * An item that opens a submenu (Split ›, Group ›): it only opens it, it never runs a command itself. `label` is what it
- * shows; its name ends in " ›", which says it leads on.
+ * An item that opens a submenu (Split ›, Group ›): it only opens it, it never runs a command itself. `label` is its name; the › after it
+ * is drawn but hidden from assistive tech (aria-haspopup says it leads on).
  */
 export function SubMenu({ label, icon, children }: { label: string; icon?: IconName; children: ReactNode }) {
   const id = useId()
@@ -311,7 +311,6 @@ export function SubMenu({ label, icon, children }: { label: string; icon?: IconN
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={id}
-        aria-label={`${label} ›`}
         onClick={(e) => show(e.detail === 0)}
         onPointerEnter={() => show(false)}
         onKeyDown={(e) => {

@@ -72,7 +72,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await row.getByRole('tab', { name: /^t3/ }).click()
       expect(await axe(page), 'a group').toEqual([])
       await row.getByRole('tab', { name: /^t3/ }).click({ button: 'right' })
-      await page.getByRole('menuitem', { name: 'Split ›' }).click()
+      await page.getByRole('menuitem', { name: 'Split' }).click()
       await expect(page.getByRole('menu')).toHaveCount(2)
       expect(await axe(page), 'a member’s menu and Split ›').toEqual([])
       await page.keyboard.press('Escape')

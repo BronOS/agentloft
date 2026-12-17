@@ -123,8 +123,8 @@ test('the menus follow the tab', async ({ page }) => {
   // A plain tab: Split › and Group ›, no Ungroup.
   await topTab(page, 't3').click({ button: 'right' })
   const own = menu(page)
-  await expect(own.getByRole('menuitem', { name: 'Split ›' })).toBeVisible()
-  await expect(own.getByRole('menuitem', { name: 'Group ›' })).toBeVisible()
+  await expect(own.getByRole('menuitem', { name: 'Split' })).toBeVisible()
+  await expect(own.getByRole('menuitem', { name: 'Group' })).toBeVisible()
   await expect(own.getByRole('menuitem', { name: /^Ungroup/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
@@ -132,7 +132,7 @@ test('the menus follow the tab', async ({ page }) => {
   await topTab(page, 't4').click({ button: 'right' })
   const member = menu(page)
   await expect(member.getByRole('menuitem', { name: 'Ungroup', exact: true })).toBeVisible()
-  await expect(member.getByRole('menuitem', { name: 'Group ›' })).toHaveCount(0)
+  await expect(member.getByRole('menuitem', { name: 'Group', exact: true })).toHaveCount(0)
   await expect(member.getByRole('menuitem', { name: 'Ungroup all' })).toBeVisible()
   await expect(member.getByRole('menuitem', { name: 'Close all (16 tabs)…' })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -140,7 +140,7 @@ test('the menus follow the tab', async ({ page }) => {
   // The full group refuses a 17th tab, and says why, with its number.
   const last = `m20`
   await topTab(page, last).click({ button: 'right' })
-  await menu(page).getByRole('menuitem', { name: 'Group ›' }).click()
+  await menu(page).getByRole('menuitem', { name: 'Group' }).click()
   await menu(page).getByRole('menuitem', { name: /^t4/ }).click()
   await expect(page.getByText(/A group holds 16 tabs at most/)).toBeVisible()
   await expectNames(page, ['t1 + t2', 't3', /^t4/, last])
@@ -184,4 +184,30 @@ test('two windows share the layout, not the view', async ({ browser }) => {
   expect(Math.abs(bt1 - bt2)).toBeLessThan(4)
   await ca.close()
   await cb.close()
+})
+
+test('a pane or member chosen in the row becomes the address, and the address wins on a reload', async ({ page }) => {
+  const s = await row('address')
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${s.project}/t/${s.t1}`)
+  await expect(panes(page)).toHaveCount(2)
+
+  // A click on the split's other pane names it in the address.
+  await pane(page, 't2').click()
+  await expect(page).toHaveURL(new RegExp(`/t/${s.t2}$`))
+
+  // A group's member picked from ▾ names it in the address.
+  await caret(page, 'group').click()
+  await menu(page).getByRole('menuitemradio', { name: /t5/ }).click()
+  await expect(page).toHaveURL(new RegExp(`/t/${s.t5}$`))
+
+  // The address wins on a reload: the keys and the shown pane are the one it names.
+  await page.reload()
+  await expect(page).toHaveURL(new RegExp(`/t/${s.t5}$`))
+  await caret(page, 'group').click()
+  await expect(menu(page).getByRole('menuitemradio', { name: /t5/ })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  await page.goto(`${daemon.url}/p/${s.project}/t/${s.t1}`)
+  await expect(panes(page)).toHaveCount(2)
+  await expect(pane(page, 't1')).toBeVisible()
 })
