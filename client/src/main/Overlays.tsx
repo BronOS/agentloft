@@ -1,7 +1,363 @@
-// The overlay stack: the top overlay, centred over the dimmed window. Nothing opens one yet, so nothing is drawn.
+// The overlay stack: the top overlay, in one modal <dialog> centred over the dimmed window, and the window's state of
+// it (shown or hidden, who has the keys). stack.ts says what to do; this does it. Only the top one is drawn and
+// attached; the ones under it peek out above it. Esc goes to the program (D1); the overlay key or a click on the dim
+// hides the whole stack, and ✕ ends the top one.
 
-import type { ReactNode } from 'react'
+import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
+import { keyOf } from '@agentloft/sdk/keymap.ts'
+import type { EntryId, Methods, Overlay, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useApp, useHere, useWin, type Win } from '../context.ts'
+import { setWhere, where } from '../keys.ts'
+import { focus } from '../terminal/focus.ts'
+import { focusTerminal, openedHere, TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
+import { Icon, KindMark } from '../ui/kit.tsx'
+import { refusalWords } from './actions.ts'
+import { FrameButtons } from './Frame.tsx'
+import { act, EMPTY, hide, onLayout, pressEntry, pressKey, sizeOf, type Ended, type Stack } from './stack.ts'
+import './overlays.css'
+
+type FocusCommand = 'focusLeft' | 'focusRight' | 'focusUp' | 'focusDown'
+
+type Call = <M extends keyof Methods>(method: M, params: Methods[M]['params']) => Promise<Methods[M]['result']>
+
+/** The window's stack, for the parts that draw it (the dialog, the mark) and the keys that act on it. One per page, as
+ * the focus is. */
+const state = {
+  project: null as string | null,
+  stack: EMPTY as Stack,
+  /** Overlays this window's person opened or raised here: shown with the keys when the daemon's stack says so. */
+  mine: new Set<number>(),
+  /** Closes asked here (✕), so the overlay's end reads as this window's. */
+  closing: new Set<number>(),
+  call: null as Call | null,
+  /** The tab on show behind the stack: it gets the keys back when the stack hides. */
+  shown: null as number | null,
+  connection: () => -1,
+}
+const listeners = new Set<() => void>()
+
+function set(stack: Stack): void {
+  if (stack === state.stack) return
+  state.stack = stack
+  for (const l of listeners) l()
+}
+const subscribe = (cb: () => void) => {
+  listeners.add(cb)
+  return () => void listeners.delete(cb)
+}
+const getStack = () => state.stack
+
+/** The stack as this window has it now. */
+export function useStack(): Stack {
+  return useSyncExternalStore(subscribe, getStack)
+}
+
+/** The quick terminal's key over the stack, as this device writes it ("⌃`"); null when it has none. */
+function hideKey(): string | null {
+  return keyOf('overlays', where())
+}
+
+/** Hides every overlay (they keep running); the keys go back to the tab on show, as a person's act. */
+function hideStack(shown: number | null): void {
+  set(hide(state.stack))
+  if (shown !== null) focusTerminal(shown)
+}
+
+/** Shows the top overlay again, with the keys: the overlay key, the mark. */
+function showStack(): void {
+  const s = act(state.stack)
+  set(s)
+  if (s.top !== null) focus.take(s.top)
+}
+
+/** Opens an entry as an overlay, or brings its running one to the top: with the keys, as the person's act here. */
+async function openOverlay(w: Win, entry: EntryId): Promise<void> {
+  const project = w.project
+  if (!project || !state.call) return
+  try {
+    const { terminal } = await state.call('terminal.openEntry', {
+      project: project.id,
+      entry,
+      cols: viewportHint.cols,
+      rows: viewportHint.rows,
+    })
+    state.mine.add(terminal)
+    openedHere.add(terminal)
+    // Already on top (its stack had nothing to change): shown now, with the keys.
+    if (w.layout.overlays.at(-1)?.terminal === terminal || state.stack.top === terminal) {
+      set({ shown: true, top: terminal, keys: true })
+      focus.take(terminal)
+    }
+  } catch (e) {
+    w.notice(`It did not open. ${refusalWords(e)}`, { error: true })
+  }
+}
+
+/** The overlay key, and the move-focus keys over an overlay without the keys (they give it the keys). */
+export function overlayCommands(w: Win): Pick<CommandHandlers, OverlayCommand> & Partial<Pick<CommandHandlers, FocusCommand>> {
+  if (w.guest || !w.project) return { overlays: null }
+  const overlays = () => {
+    const what = pressKey(state.stack)
+    if (what === 'hide') hideStack(state.shown)
+    else if (what === 'show') showStack()
+    else void openOverlay(w, 'quick')
+  }
+  const s = state.stack
+  if (!s.shown || s.keys || s.top === null) return { overlays }
+  return { overlays, focusLeft: showStack, focusRight: showStack, focusUp: showStack, focusDown: showStack }
+}
+
+/**
+ * An entry's own key. An overlay entry opens, comes to the top, or hides the stack when it is on top and in sight; an
+ * entry that opens anywhere else hides the stack first, ends nothing, and opens in sight with the keys (D30). A panel
+ * entry opens in its panel, and the window keeps showing its tab.
+ */
+export function openEntryByKey(w: Win, entry: EntryId, menu: readonly { id: string; place: string }[]): void {
+  if (w.guest || !w.project) return
+  const e = menu.find((x) => x.id === entry)
+  if (!e) return
+  if (e.place === 'overlay') {
+    const running = w.layout.overlays.find((o) => o.entry === entry)?.terminal ?? null
+    const what = pressEntry(state.stack, running)
+    if (what === 'hide') return hideStack(state.shown)
+    if (running !== null) state.mine.add(running)
+    void openOverlay(w, entry)
+    return
+  }
+  if (state.stack.shown) set(hide(state.stack))
+  if (e.place === 'bottom' || e.place === 'right') return void openDocked(w, entry, e.place)
+  void w.actions.openEntry(entry)
+}
+
+/** A panel entry: its panel shown, the program picked there with the keys; the tab on show stays where it is. */
+async function openDocked(w: Win, entry: EntryId, side: 'bottom' | 'right'): Promise<void> {
+  const project = w.project
+  if (!project || !state.call) return
+  w.actions.panel(side, true)
+  try {
+    const { terminal } = await state.call('terminal.openEntry', {
+      project: project.id,
+      entry,
+      cols: viewportHint.cols,
+      rows: viewportHint.rows,
+    })
+    openedHere.add(terminal)
+    w.view.show(terminal)
+    focus.take(terminal)
+  } catch (e) {
+    w.notice(`It did not open. ${refusalWords(e)}`, { error: true })
+  }
+}
+
+/** How the top overlay ended: from its tab's last state, and whether this window asked for the close. */
+function endedOf(terminal: number | null, was: ReadonlyMap<number, TabInfo>, now: ReadonlyMap<number, TabInfo>): Ended | null {
+  if (terminal === null) return null
+  const here = state.closing.delete(terminal)
+  const t = now.get(terminal) ?? was.get(terminal)
+  if (t?.state.kind !== 'exited') return here ? 'here' : null
+  if (!t.state.closed) return 'itself'
+  return here ? 'here' : 'elsewhere'
+}
+
+/** Who opened an overlay, for a header that has not the keys: "claude", "a shell", "another window". */
+function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
+  switch (o.opener.kind) {
+    case 'agent': {
+      const t = tabs.get(o.opener.terminal)
+      return t?.agent ?? t?.title ?? 'an agent'
+    }
+    case 'shell':
+      return 'a shell'
+    case 'client':
+      return o.opener.connection === state.connection() ? 'this window' : 'another window'
+  }
+}
 
 export function Overlays(): ReactNode {
-  return null
+  const { session, model, look } = useApp()
+  const w = useWin()
+  const { tab: shownTab } = useHere()
+  const { project, layout, tabs, guest } = w
+  const stack = useStack()
+  const dialog = useRef<HTMLDialogElement>(null)
+  /** The dialog is being closed here (the stack hid, or its top went away), not by the browser. */
+  const closingHere = useRef(false)
+
+  // What the keys read when they act: this window's session and the tab on show.
+  useEffect(() => {
+    state.call = (method, params) => session.call(method, params)
+    state.connection = () => session.client?.connection ?? -1
+    state.shown = shownTab?.terminal ?? null
+  })
+
+  // Another project: its own stack, hidden until a person shows it (its overlays are in the mark).
+  const id = project?.id ?? null
+  const before = useRef<{ project: string | null; overlays: readonly Overlay[]; tabs: ReadonlyMap<number, TabInfo> }>({
+    project: null,
+    overlays: [],
+    tabs: new Map(),
+  })
+  useEffect(() => {
+    const was = before.current
+    before.current = { project: id, overlays: layout.overlays, tabs }
+    if (was.project !== id) {
+      state.project = id
+      state.mine.clear()
+      const top = layout.overlays.at(-1)?.terminal ?? null
+      set(top === null ? EMPTY : { shown: false, top, keys: false })
+      return
+    }
+    const same = was.overlays.length === layout.overlays.length && was.overlays.every((o, i) => o.terminal === layout.overlays[i]?.terminal)
+    if (same) return
+    const s = state.stack
+    const ended = s.top !== null && !layout.overlays.some((o) => o.terminal === s.top) ? endedOf(s.top, was.tabs, tabs) : null
+    const next = onLayout(s, was.overlays, layout.overlays, { connection: state.connection(), opened: state.mine }, ended)
+    for (const t of state.mine) if (!layout.overlays.some((o) => o.terminal === t)) state.mine.delete(t)
+    set(next)
+    if (next.top !== null && next.shown) {
+      if (next.keys) focus.take(next.top)
+      else if (next.top !== s.top || !s.shown) focus.off()
+    } else if (s.shown && s.top !== null && next.top === null) {
+      // The last one closed: the tab on show gets the keys back if this window held them and its person or the
+      // program ended it; otherwise they stay off until a click.
+      if (s.keys && (ended === 'here' || ended === 'itself') && shownTab) focus.take(shownTab.terminal)
+      else focus.off()
+    }
+  }, [id, layout.overlays, tabs, shownTab])
+
+  // A click in the overlay (its program takes the keys through the focus) gives it the keys.
+  useEffect(
+    () =>
+      focus.onChange(() => {
+        const s = state.stack
+        if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
+        else if (s.shown && s.keys && focus.terminal !== s.top) set({ ...s, keys: false })
+      }),
+    [],
+  )
+
+  // The keys read the stack: over an overlay only its own keys and the terminal's act.
+  useEffect(() => setWhere({ overlay: !stack.shown || stack.top === null ? 'none' : stack.keys ? 'keys' : 'keyless' }), [stack])
+  useEffect(() => () => setWhere({ overlay: 'none' }), [])
+
+  const top = stack.shown && stack.top !== null ? (layout.overlays.find((o) => o.terminal === stack.top) ?? null) : null
+  const topTab = top ? (tabs.get(top.terminal) ?? null) : null
+  const open = !guest && top !== null && topTab !== null
+
+  // Shown in the top layer: the window behind is inert. Without the keys, the dialog itself holds the focus, so typing
+  // reaches no program until a click.
+  useEffect(() => {
+    const d = dialog.current
+    if (!d) return
+    if (open && !d.open) d.showModal()
+    if (!open && d.open) {
+      closingHere.current = true
+      d.close()
+    }
+    if (open && !stack.keys && stack.top !== null) d.focus()
+  }, [open, stack.keys, stack.top])
+
+  if (guest || !project) return null
+  const under = layout.overlays.length - 1
+  const size = top ? sizeOf(top, model.settings?.overlaySize ?? 90) : 90
+  const key = hideKey()
+  const titleId = top ? `ovl-${top.terminal}-t` : undefined
+  const below = layout.overlays.slice(0, -1).flatMap((o) => tabs.get(o.terminal)?.title ?? [])
+  return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a modal dialog: a click on its backdrop hides it, and Esc must not close it
+    <dialog
+      ref={dialog}
+      className="ovl"
+      data-overlay=""
+      data-pct={size}
+      {...(open && !stack.keys ? { 'data-nokeys': '' } : {})}
+      {...({ closedby: 'none' } as object)}
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      style={{ '--pct': size } as CSSProperties}
+      title={under > 0 ? `${under} more under it: ${below.join(', ')}` : undefined}
+      // Esc is the program's: the dialog never closes on it.
+      onCancel={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && e.target === e.currentTarget) e.preventDefault()
+      }}
+      onClose={() => {
+        // Closed by the browser, not here: the stack is out of sight, so it is hidden.
+        if (closingHere.current) closingHere.current = false
+        else if (state.stack.shown) set(hide(state.stack))
+      }}
+      onClick={(e) => {
+        // A click on the dimmed window (the dialog's backdrop) hides the whole stack.
+        if (e.target !== e.currentTarget) return
+        const r = e.currentTarget.getBoundingClientRect()
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) hideStack(shownTab?.terminal ?? null)
+      }}
+      onPointerDown={(e) => {
+        const target = e.target as Element
+        if (open && !stack.keys && target !== e.currentTarget && !target.closest('button')) showStack()
+      }}
+    >
+      {open && top && topTab ? (
+        <>
+          {Array.from({ length: Math.min(under, 2) }, (_, i) => (
+            <span key={i} className="pile" aria-hidden="true" />
+          ))}
+          {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset */}
+          <div className="fh" role="group" aria-labelledby={titleId}>
+            {topTab.agent ? <span className="agent">{topTab.agent}</span> : <KindMark kind={topTab.kind} />}
+            <span className="t" id={titleId}>
+              {topTab.title}
+            </span>
+            {under > 0 ? <span className="al-sr">, {under} more under it</span> : null}
+            {stack.keys ? null : (
+              <span className="nokeys" title="It opened without the keys, so your typing stayed where it was. Click it to type here.">
+                from {openerWords(top, tabs)} · click to type
+              </span>
+            )}
+            <span className="sp" />
+            <FrameButtons tab={topTab} />
+            {key ? (
+              <span className="k" title="Hides every overlay; they keep running">
+                {key} hides
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="fx"
+              aria-label={`Close ${topTab.title} (ends it)`}
+              title={`Close: ends ${topTab.title}.${key ? ` To hide instead: ${key} or a click outside.` : ' To hide instead: a click outside.'}`}
+              onClick={() => {
+                state.closing.add(topTab.terminal)
+                w.actions.close([topTab.terminal])
+              }}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="ob-body">
+            <TerminalView
+              key={topTab.terminal}
+              session={session}
+              tab={topTab}
+              owner
+              look={look}
+              settings={model.settings}
+              folder={project.folder ?? null}
+              active
+              onClose={(t) => {
+                state.closing.add(t.terminal)
+                w.actions.close([t.terminal])
+              }}
+            />
+          </div>
+        </>
+      ) : null}
+    </dialog>
+  )
+}
+
+/** Shows the stack from the mark: a person's act. */
+export function showFromMark(): void {
+  showStack()
 }

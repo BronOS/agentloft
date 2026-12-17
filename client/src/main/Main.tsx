@@ -16,7 +16,7 @@ import { createActions, projectWindow, type ActionDeps, type Actions } from './a
 import { Bar, SideContext, useSidePanel } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
-import { Overlays } from './Overlays.tsx'
+import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
 import { panelCommands, Panels } from './Panels.tsx'
 import { loadRestore, type Restore } from './sizes.ts'
 import { guestSelection, selection } from './tabs.ts'
@@ -155,7 +155,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   }
 
   const handlers = useRef<CommandHandlers>(NONE)
-  useEffect(() => listen(() => handlers.current, (entry) => void actions.openEntry(entry)), [actions])
+  const byKey = useRef<(entry: string) => void>(() => {})
+  useEffect(() => listen(() => handlers.current, (entry) => byKey.current(entry)), [])
   useEffect(() => setWhere({ project: project?.id ?? null }), [project?.id])
 
   // The keys a browser's column of the table has not: ⌃Tab walks the tabs, ⌘B shows or hides the tab list.
@@ -197,11 +198,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     handlers.current = {
       ...NONE,
       ...panelCommands(win),
+      ...overlayCommands(win),
       searchTabs: () => askDialog({ kind: 'find' }),
       nextTab: () => step(1),
       previousTab: () => step(-1),
       settings: guest ? null : () => navigate({ page: 'settings' }),
     }
+    byKey.current = (entry) => openEntryByKey(win, entry, model.settings?.newTabMenu ?? [])
   })
   const here: Here = { tab, fresh, pick }
 

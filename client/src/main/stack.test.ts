@@ -82,6 +82,11 @@ describe('the stack follows the daemon', () => {
     const s: Stack = { shown: true, top: 5, keys: true }
     expect(onLayout(s, [ov(4), ov(5)], [ov(5), ov(4)], me(), null)).toEqual({ shown: true, top: 4, keys: false })
   })
+
+  it('one this window raised (its entry’s key) is shown with the keys, even from a hidden stack', () => {
+    const s: Stack = { shown: false, top: 5, keys: false }
+    expect(onLayout(s, [ov(4), ov(5)], [ov(5), ov(4)], me([4]), null)).toEqual({ shown: true, top: 4, keys: true })
+  })
 })
 
 describe('sizes and the mark', () => {
@@ -98,9 +103,9 @@ describe('sizes and the mark', () => {
     const tabs = new Map([4, 5, 6].map((t) => [t, tab(t)]))
     const overlays = [ov(4), ov(5), ov(6)]
     expect(outOfSight({ shown: false, top: 6, keys: false }, overlays, tabs, none)).toEqual({ count: 3, needs: false })
-    expect(outOfSight({ shown: true, top: 6, keys: true }, overlays, tabs, none)).toEqual({ count: 2, needs: false })
-    // The one in sight needing the person is no ▲: it is in front of them.
-    expect(outOfSight({ shown: true, top: 6, keys: true }, overlays, tabs, sixNeeds)).toEqual({ count: 2, needs: false })
+    // Shown, the stack is in sight: its header says how many are under the top one, and the mark goes.
+    expect(outOfSight({ shown: true, top: 6, keys: true }, overlays, tabs, none)).toEqual({ count: 0, needs: false })
+    expect(outOfSight({ shown: true, top: 6, keys: true }, overlays, tabs, sixNeeds)).toEqual({ count: 0, needs: false })
     expect(outOfSight({ shown: false, top: 6, keys: false }, overlays, tabs, sixNeeds)).toEqual({ count: 3, needs: true })
     expect(outOfSight(EMPTY, [], tabs, none)).toEqual({ count: 0, needs: false })
   })
