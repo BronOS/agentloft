@@ -183,6 +183,7 @@ impl Projects for SqlDomains {
             m.retired.remove(id);
             let gone: Vec<_> = m.terminals.iter().filter(|t| &t.project == id).map(|t| t.id).collect();
             m.terminals.retain(|t| &t.project != id);
+            m.layouts.remove(id);
             for t in gone {
                 m.program_titles.remove(&t);
             }
@@ -259,6 +260,7 @@ mod tests {
         d.set(SettingChange::NewTabMenu(vec![
             entry("shell", MenuScope::All),
             entry("here", MenuScope::Project(p.clone())),
+            crate::domain::settings::quick_entry(),
         ]))
         .unwrap();
         d.set(SettingChange::NewTabDefault("here".into())).unwrap();
@@ -282,7 +284,7 @@ mod tests {
         assert_eq!(snapshot.projects.len(), 1);
         assert_eq!(snapshot.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), vec![kept]);
         let settings = snapshot.settings.unwrap();
-        assert_eq!(settings.new_tab_menu.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), vec!["shell"]);
+        assert_eq!(settings.new_tab_menu.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), vec!["shell", "quick"]);
         assert_eq!(settings.new_tab_default, "shell", "the default falls back to the shell");
         assert!(snapshot.access.unwrap().invites.is_empty());
         assert_eq!(snapshot.recent.unwrap().len(), 2, "the folder stays in the recent ones");
