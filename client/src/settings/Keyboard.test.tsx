@@ -45,7 +45,7 @@ describe('the scheme is this kind of device’s', () => {
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
     const mine = screen.getByRole('combobox', { name: 'Scheme on this computer' }) as HTMLSelectElement
     expect(mine.value).toBe('cmd')
-    expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys · default', 'Ctrl (like cc-cockpit)', 'Ctrl+Shift (like Kitty)'])
+    expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys · default', 'Ctrl keys', 'Ctrl+Shift keys'])
     await act(async () => fireEvent.change(mine, { target: { value: 'ctrlShift' } }))
     expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'keyPreset', value: { mac: 'ctrlShift', other: 'ctrl' } } })
   })
@@ -56,7 +56,7 @@ describe('the scheme is this kind of device’s', () => {
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
     const mine = screen.getByRole('combobox', { name: 'Scheme on this computer' }) as HTMLSelectElement
     expect(mine.value).toBe('ctrl')
-    expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys', 'Ctrl (like cc-cockpit) · default', 'Ctrl+Shift (like Kitty)'])
+    expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys', 'Ctrl keys · default', 'Ctrl+Shift keys'])
     expect(screen.getByText('This scheme takes 9 Ctrl keys from programs')).toBeTruthy()
     expect(screen.getByText(/Ctrl\+T, Ctrl\+W, Ctrl\+J, Ctrl\+O, Ctrl\+1…9, Ctrl\+,, Ctrl\+=, Ctrl\+-, Ctrl\+0 go to agentloft/)).toBeTruthy()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Use Ctrl+Shift' })))
