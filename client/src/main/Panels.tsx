@@ -138,7 +138,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
   const Tag = side === 'right' ? 'aside' : 'section'
   return (
     <>
-      <Splitter axis={side === 'right' ? 'row' : 'column'} at={at} set={set} label={`Resize the ${side} panel`} />
+      <Splitter axis={side === 'right' ? 'row' : 'column'} at={at} set={set} reset={AT} label={`Resize the ${side} panel`} />
       <Tag className={`card panel ${side}`} aria-label={NAME[side]} style={size}>
         <div className="ch">
           {programs.length ? (

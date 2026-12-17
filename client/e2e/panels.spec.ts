@@ -154,9 +154,9 @@ test('a splitter works without a mouse', async ({ page }) => {
   await page.keyboard.press('ArrowDown')
   await expect(splitter).toHaveAttribute('aria-valuenow', '70')
 
-  // A double click evens it out.
+  // A double click puts the panel back to its default size.
   await splitter.dblclick()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '50')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '75')
 })
 
 test('closing a docked program gives the keys back', async ({ page }) => {
