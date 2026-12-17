@@ -8,6 +8,8 @@ export async function signIn(page: Page, daemon: Daemon) {
   await page.goto(await daemon.ownerLink())
   await expect(page).toHaveURL(new RegExp(`^${daemon.url}/(p/.*)?$`))
   await expect(page.getByRole('navigation', { name: 'Open projects' })).toBeVisible()
+  // Laid out in the app's fonts, not the fallbacks shown while they load: measurements follow from here.
+  await page.evaluate(async () => void (await document.fonts.ready))
 }
 
 /** Opens an invite in a new window of the same browser; ends on the guest view. */

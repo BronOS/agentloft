@@ -3,6 +3,38 @@
    Colours come only from the theme variables (--al-*, system/themes.js). Sizes are fixed tokens, never themed.
    Classes are al-*; bare button, input, select, textarea, dialog and a few others are styled too. */
 
+/* The app's own fonts (theme/fonts/, the OFL licences beside them): the same letters and terminal cells on every
+   computer. Inter for the interface, JetBrains Mono for terminals and code; Latin, Cyrillic and, in the mono font, box
+   drawing. block: text waits for its font rather than reflowing once it arrives. */
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: block;
+  src: url('fonts/InterVariable.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('fonts/JetBrainsMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url('fonts/JetBrainsMono-Bold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: italic;
+  font-weight: 400;
+  font-display: block;
+  src: url('fonts/JetBrainsMono-Italic.woff2') format('woff2');
+}
+
 @layer al {
   /* hidden always hides, even on elements whose component rule sets display. */
   [hidden]:not([hidden='until-found']) {
@@ -26,8 +58,8 @@
     --al-text-m: 13px;
     --al-text-l: 15px;
     --al-text-xl: 20px;
-    --al-font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', system-ui, sans-serif;
-    --al-font-mono: ui-monospace, 'SF Mono', Menlo, 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
+    --al-font-ui: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    --al-font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
     /* Sizes. */
     --al-control-h: 28px;
     --al-row-h: 32px;

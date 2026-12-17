@@ -61,12 +61,12 @@ describe('the terminal font menu', () => {
 
 describe('fontFamily', () => {
   it('quotes the name before the fallbacks', () => {
-    expect(fontFamily('MesloLGS NF')).toBe('"MesloLGS NF", ui-monospace, Menlo, Monaco, monospace')
-    expect(fontFamily('0xProto Nerd Font')).toBe('"0xProto Nerd Font", ui-monospace, Menlo, Monaco, monospace')
-    expect(fontFamily('a"b\\c')).toBe('"a\\"b\\\\c", ui-monospace, Menlo, Monaco, monospace')
+    expect(fontFamily('MesloLGS NF')).toBe('"MesloLGS NF", "JetBrains Mono", ui-monospace, Menlo, Monaco, monospace')
+    expect(fontFamily('0xProto Nerd Font')).toBe('"0xProto Nerd Font", "JetBrains Mono", ui-monospace, Menlo, Monaco, monospace')
+    expect(fontFamily('a"b\\c')).toBe('"a\\"b\\\\c", "JetBrains Mono", ui-monospace, Menlo, Monaco, monospace')
   })
   it('falls back for a name with control characters, or none', () => {
-    expect(fontFamily('x\ny')).toBe('ui-monospace, Menlo, Monaco, monospace')
-    expect(fontFamily(' ')).toBe('ui-monospace, Menlo, Monaco, monospace')
+    expect(fontFamily('x\ny')).toBe('"JetBrains Mono", ui-monospace, Menlo, Monaco, monospace')
+    expect(fontFamily(' ')).toBe('"JetBrains Mono", ui-monospace, Menlo, Monaco, monospace')
   })
 })

@@ -7,6 +7,10 @@
     <title>agentloft</title>
     <!-- Sets the stored theme and scheme on <html> before the stylesheets paint (no flash of the wrong scheme). -->
     <script src="/boot.js" vite-ignore></script>
+    <!-- The two faces every screen draws first, fetched with the stylesheet rather than after it (crossorigin: fonts are
+         always fetched in CORS mode, so a preload without it would not be used). -->
+    <link rel="preload" href="/theme/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin vite-ignore>
+    <link rel="preload" href="/theme/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin vite-ignore>
     <link rel="stylesheet" href="/theme/al.css" vite-ignore>
     <link rel="stylesheet" href="/theme/theme.css" vite-ignore>
     <script type="module" src="/src/main.tsx"></script>
