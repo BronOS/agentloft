@@ -177,6 +177,13 @@ dialog.ovl .pile + .pile { left: 28px; right: 28px; top: -13px; background: colo
 dialog.ovl > .fh { height: 32px; padding-inline: 12px 6px; background: var(--al-bg-menu); border-radius: var(--al-radius-l) var(--al-radius-l) 0 0; }
 dialog.ovl[data-pct='100'] > .fh { border-radius: 0; }
 dialog.ovl .fh .k { color: var(--al-fg-subtle); white-space: nowrap; }
+/* Opened by an agent or plugin (D21): it has the screen, not the keys, until a click. */
+dialog.ovl .nokeys { display: none; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 9px; font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-surface-3); white-space: nowrap; }
+dialog.ovl[data-nokeys] .nokeys { display: inline-flex; }
+dialog.ovl[data-nokeys] .line { opacity: .5; }
+dialog.ovl[data-nokeys] { cursor: text; }
+/* The dialog holds the focus only to keep the keys from any program: no ring, it would say the opposite. */
+dialog.ovl:focus { outline: none; }
 dialog.ovl .fh .fx { width: 24px; height: 24px; }
 dialog.ovl .fh .fx svg { width: 14px; height: 14px; }
 dialog.ovl .al-term { flex: 1; overflow: auto; margin: 0; padding: 10px 14px 0; border-radius: 0; }
@@ -266,7 +273,7 @@ if (params.get('client') === 'web' || GUEST) win.dataset.client = 'web'
 
 const flows = h('span', { class: 'rv-links' }, [
   ['Desktop', 'main.html'], ['Web', 'main.html?client=web'], ['Tab menu', 'main.html?open=tabmenu'], ['Overlay 90%', 'main.html?open=quick'], ['60%', 'main.html?open=lazygit'],
-  ['Two', 'main.html?open=stack'], ['Hidden', 'main.html?hidden=many'], ['Empty panels', 'main.html?panels=empty'], ['Guest', 'main.html?guest=sam']].map(([l, u]) => h('a', { href: u }, l)))
+  ['Two', 'main.html?open=stack'], ['From Claude', 'main.html?open=agent'], ['Hidden', 'main.html?hidden=many'], ['Empty panels', 'main.html?panels=empty'], ['Guest', 'main.html?guest=sam']].map(([l, u]) => h('a', { href: u }, l)))
 document.getElementById('review').replaceWith(reviewStrip({ page: 'Main window', note: 'Right-click a tab; drag one; Ctrl+`, ⌥⌘G; click the dim.', extra: flows }))
 
 // ── State. Shared (the daemon's layout): TABS, DOCK. Per window, never shared: ST. ──
@@ -294,7 +301,7 @@ const OVS = {
   quick: { id: 'quick', kind: 'shell', title: 'Quick terminal', key: '⌃`', status: 'waiting', by: 'the Quick terminal entry' },
   lazygit: { id: 'lazygit', kind: 'command', title: 'lazygit', size: 60, key: '⌥⌘G', status: 'waiting', buttons: ['Fetch'], by: 'the command that opened it' },
   htop: { id: 'htop', kind: 'command', title: 'htop', status: 'busy', by: 'the htop entry' },
-  ask: { id: 'ask', kind: 'claude', title: 'quick question', status: 'needs-you', model: 'Sonnet 5.5', by: 'Claude, from “migrations”' }
+  ask: { id: 'ask', kind: 'claude', title: 'quick question', status: 'needs-you', model: 'Sonnet 5.5', by: 'Claude, from “migrations”', from: 'claude' }
 }
 const SHARED = ['s1', 't3', 't12']
 const proj = () => M.projects.find((p) => p.id === ST.proj)
@@ -689,9 +696,10 @@ function overlayEl(o) {
     if (e.key === 'Enter') { if (input.value.trim() === 'exit') { endOverlay(o.id, 'exit'); return } term.append(h('span', { class: 'prompt' }, `❯ ${input.value}`), '\n'); input.value = ''; term.scrollTop = 1e6 }
   })
   const below = h('span', { class: 'al-sr' })
+  const nokeys = o.from ? h('span', { class: 'nokeys', title: 'It opened without the keys, so your typing stayed where it was. Click it to type here.' }, `from ${o.from} · click to type`) : null
   const pile = h('span', { class: 'piles', style: { display: 'contents' } })
   const d = h('dialog', { class: 'ovl', id: `ovl-${o.id}`, 'aria-labelledby': `ovl-${o.id}-t`, closedby: 'none', 'data-pct': pct, style: { '--pct': pct } }, pile,
-    h('div', { class: 'fh' }, o.kind === 'shell' ? icon('term') : agentMark(o.kind), h('span', { class: 't', id: `ovl-${o.id}-t` }, o.title), below, h('span', { class: 'sp' }),
+    h('div', { class: 'fh' }, o.kind === 'shell' ? icon('term') : agentMark(o.kind), h('span', { class: 't', id: `ovl-${o.id}-t` }, o.title), below, nokeys, h('span', { class: 'sp' }),
       ...(o.buttons || []).map((b) => h('button', { class: 'ob al-small', title: `Added by ${o.by}`, onclick: () => { term.append(h('span', { class: 'dim' }, `${b}: git fetch… done`), '\n') } }, b)),
       h('span', { class: 'k', title: 'Hides every overlay; they keep running' }, `${OVS.quick.key} hides`),
       h('button', { class: 'fx', 'aria-label': `Close ${o.title} (ends it)`, title: `Close: ends ${o.title}. To hide instead: ${OVS.quick.key} or a click outside.`, onclick: () => endOverlay(o.id, '✕') }, icon('close'))),
@@ -700,6 +708,8 @@ function overlayEl(o) {
   d.addEventListener('cancel', (e) => e.preventDefault())
   // A click on the dimmed window (the dialog's backdrop) hides the whole stack.
   d.addEventListener('click', (e) => { if (e.target !== d) return; const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) hideStack() })
+  // A click inside gives it the keys.
+  d.addEventListener('pointerdown', (e) => { if (d.hasAttribute('data-nokeys') && e.target !== d && !e.target.closest('button')) { d.removeAttribute('data-nokeys'); requestAnimationFrame(() => input.focus()) } })
   d._input = input; d._below = below; d._pile = pile
   document.body.append(d)
   return d
@@ -713,23 +723,28 @@ function showTop() {
   d._below.textContent = under ? `, ${under} more under it` : ''
   d.title = under ? `${under} more under it: ${ST.stack.slice(0, -1).map((x) => OVS[x].title).join(', ')}` : ''
   if (!d.open) d.showModal()
-  ST.stackShown = true; d._input.focus(); drawBar()
+  // Without the keys (D21): the dialog itself holds the focus, so typing reaches no program until a click.
+  if (d.hasAttribute('data-nokeys')) { d.tabIndex = -1; d.focus() } else d._input.focus()
+  ST.stackShown = true; drawBar()
 }
-/** Open an overlay: on top of the stack, or brought to the top if it is already in it. */
-function openOverlay(id) { ST.stack = ST.stack.filter((x) => x !== id); ST.stack.push(id); showTop() }
+/** Open an overlay: on top of the stack, or brought to the top if it is already in it. One an agent or plugin
+ * opens (byAgent) pops up without the keys (D21). */
+function openOverlay(id, byAgent) { ST.stack = ST.stack.filter((x) => x !== id); ST.stack.push(id); if (byAgent) (ovEls[id] ||= overlayEl(OVS[id])).setAttribute('data-nokeys', ''); showTop() }
 function hideStack() { for (const id of ST.stack) ovEls[id]?.close(); ST.stackShown = false; drawBar(); document.querySelector('.pane.focus .al-term, .pane .al-term')?.focus() }
 function endOverlay(id, how) {
   ovEls[id]?.close(); ovEls[id]?.remove(); delete ovEls[id]
   ST.stack = ST.stack.filter((x) => x !== id)
   toast(`${OVS[id].title} ended (${how})${ST.stack.length ? `. ${OVS[topId()].title} is on top now` : ''}`)
-  if (ST.stack.length) showTop(); else hideStack()
+  if (ST.stack.length) { ovEls[topId()]?.removeAttribute('data-nokeys'); showTop() } else hideStack()
 }
 /** The quick terminal's key: show or hide the stack; with no stack, start the quick terminal. */
-function overlayKey() { if (ST.stackShown) hideStack(); else if (ST.stack.length) showTop(); else openOverlay('quick') }
+function overlayKey() { if (ST.stackShown) hideStack(); else if (ST.stack.length) personShow(); else openOverlay('quick') }
+/** The person brings the stack back themselves: the top one gets the keys. */
+function personShow() { ovEls[topId()]?.removeAttribute('data-nokeys'); showTop() }
 
 // ── The bar's small things: overlays out of sight, the guest, the panels ──
 const ovhint = document.getElementById('ovhint')
-ovhint.onclick = () => showTop()
+ovhint.onclick = () => personShow()
 function drawBar() {
   const hidden = !ST.stackShown ? ST.stack.map((id) => OVS[id]) : []
   ovhint.hidden = !hidden.length || GUEST
@@ -809,6 +824,7 @@ drawProj(); render()
 const open = params.get('open')
 if (open === 'quick') openOverlay('quick')
 if (open === 'lazygit') openOverlay('lazygit')
+if (open === 'agent') { if (params.get('over')) openOverlay('quick'); openOverlay('ask', true) }
 if (open === 'stack') { openOverlay('quick'); openOverlay('lazygit') }
 if (open === 'plus') document.getElementById('plusBtn').click()
 if (open === 'tabmenu') requestAnimationFrame(() => { const b = document.getElementById('tab-s1'); const r = b.getBoundingClientRect(); tabMenu(curTab(), { x: r.left + 40, y: r.bottom + 2 }, b) })

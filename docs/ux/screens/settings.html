@@ -94,9 +94,6 @@
   .ppic .col { fill: var(--al-surface-3); }
   .ppic .area { fill: var(--al-surface-2); stroke: var(--al-border); }
   .ppic .on { fill: var(--al-accent); }
-  .keeprow { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); }
-  .keeprow small { display: block; color: var(--al-fg-subtle); font-size: var(--al-text-s); margin-top: 2px; }
-  .keeprow:has(input:disabled) label { color: var(--al-fg-muted); }
   .krow { display: flex; gap: 8px; align-items: center; }
   .krec { flex: 1; justify-content: flex-start; height: 34px; font-weight: 400; background: var(--al-surface-1); border-style: dashed; }
   .krec.rec { border-style: solid; border-color: var(--al-accent); box-shadow: 0 0 0 3px var(--al-accent-soft); }
@@ -199,8 +196,8 @@ const CORE = [
 const TAKEN = { cmd: [], cs: [], ctrl: ['C+T', 'C+W', 'C+J', 'C+O', 'C+1…9', 'C+,', 'C+=', 'C+-', 'C+0'] }
 const CTRL_USE = { A: 'goes to the start of the line', B: 'moves back a character (and is tmux’s prefix)', E: 'goes to the end of the line', F: 'moves forward a character', K: 'deletes to the end of the line', L: 'clears the screen', N: 'goes to the next command', P: 'goes to the previous command', R: 'searches the history', T: 'swaps two characters', U: 'deletes the line', W: 'deletes a word', Y: 'pastes what was deleted', O: 'runs a command and fetches the next', J: 'is a new line', '`': 'sets a mark in Emacs' }
 const ENTRY_KEYS = () => [
-  { id: 'quick', kind: 'shell', label: 'Quick terminal', place: 'overlay', keep: true, key: S.keys.quick },
-  { id: 'lazygit', kind: 'command', label: 'lazygit', place: 'overlay', keep: false, key: S.keys.lazygit },
+  { id: 'quick', kind: 'shell', label: 'Quick terminal', place: 'overlay', key: S.keys.quick },
+  { id: 'lazygit', kind: 'command', label: 'lazygit', place: 'overlay', key: S.keys.lazygit },
   { id: 'pnpm', kind: 'command', label: 'pnpm dev', place: 'tab', key: S.keys.pnpm }
 ].filter((e) => e.key)
 function coreOwner(chord, scheme = S.schemes[OS]) { const c = CORE.find((x) => !x.from && (x.k[scheme] ?? x.k.all)?.split(' ').includes(chord)); return c?.label }
@@ -306,12 +303,12 @@ const PAGES = {
             return h('div', { class: 'kb-row', 'data-find': c.label }, h('span', {}, c.label, c.note ? h('small', {}, c.note) : null), keysEl(k), b === undefined ? h('span', { class: 'same' }, 'same') : b === null ? h('span', { class: 'same', title: 'Its Alt stand-in is another command’s key, so in a browser it has none: use the button.' }, 'button only') : keysEl(b)) })))),
       h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'From the New tab menu'), h('p', {}, 'An entry’s own shortcut is set in its dialog. Core keys win a conflict.')), h('a', { class: 'al-btn al-small', href: '#newtab' }, 'New tab menu')),
         h('div', { class: 'al-set-card' }, ENTRY_KEYS().map((e) => { const c = conflicts[e.id]
-          return h('div', { class: 'kb-row', 'data-find': e.label }, h('span', {}, agentMark(e.kind), ' ', e.label, h('small', {}, `${M.PLACES[e.place]}${e.keep ? ', keeps running when hidden' : ''}`)), h('span', { class: c ? 'keys lost' : 'keys' }, keysEl(e.key)), c ? h('span', { class: 'conf' }, h('span', { class: 'al-chip', 'data-tone': 'warn' }, icon('warn'), `Not used: ${c} has it`), h('button', { class: 'al-small', onclick: () => openEntry(e) }, 'Edit')) : h('button', { class: 'al-small al-ghost', onclick: () => openEntry(e) }, 'Edit')) }))),
+          return h('div', { class: 'kb-row', 'data-find': e.label }, h('span', {}, agentMark(e.kind), ' ', e.label, h('small', {}, M.PLACES[e.place])), h('span', { class: c ? 'keys lost' : 'keys' }, keysEl(e.key)), c ? h('span', { class: 'conf' }, h('span', { class: 'al-chip', 'data-tone': 'warn' }, icon('warn'), `Not used: ${c} has it`), h('button', { class: 'al-small', onclick: () => openEntry(e) }, 'Edit')) : h('button', { class: 'al-small al-ghost', onclick: () => openEntry(e) }, 'Edit')) }))),
       h('div', { style: { margin: '-6px 0 0' } }, notice({ tone: 'info', title: 'Holding Space is never bound', text: 'It is how you dictate. agentloft and plugins may not use bare Space or hold-Space.' }))]
   },
   newtab() {
     const rows = M.plusMenu.filter((e) => e.kind).map((e) => { const k = ENTRY_KEYS().find((x) => x.label === e.label)?.key
-      return h('div', { class: 'nt-row' }, h('span', { class: 'grip', title: 'Drag to reorder' }, icon('grip')), agentMark(e.kind), h('span', {}, e.label, h('small', { class: 'm', style: { display: 'block' } }, e.hint)), h('span', { class: 'm' }, M.PLACES[e.place || 'tab'], e.keep ? h('small', { style: { display: 'block' } }, 'keeps running') : null), h('span', { class: 'm' }, k ? keysEl(k) : e.scope === 'project' ? `${PROJ.name} only` : 'All projects'), h('button', { class: 'al-small al-ghost', onclick: () => openEntry(e) }, 'Edit')) })
+      return h('div', { class: 'nt-row' }, h('span', { class: 'grip', title: 'Drag to reorder' }, icon('grip')), agentMark(e.kind), h('span', {}, e.label, h('small', { class: 'm', style: { display: 'block' } }, e.hint)), h('span', { class: 'm' }, M.PLACES[e.place || 'tab']), h('span', { class: 'm' }, k ? keysEl(k) : e.scope === 'project' ? `${PROJ.name} only` : 'All projects'), h('button', { class: 'al-small al-ghost', onclick: () => openEntry(e) }, 'Edit')) })
     return [head('New tab menu', 'What the + button offers, in this order, and where each one opens.', [h('button', { class: 'al-primary', onclick: () => openEntry(null) }, icon('plus'), 'Add entry')]),
       h('div', { class: 'al-set-card' }, rows),
       h('div', { style: { height: '20px' } }),
@@ -478,7 +475,7 @@ function doInstall() {
 
 const stopDlg = dialog({ id: 'stop', title: 'Stop agentloft and all sessions?', body: [h('p', { style: { margin: 0 } }, '4 agents are working: auth refactor, webhook retries, api docs, sensor ingest. They stop now. Shells close. Nothing resumes until you start agentloft again.')], foot: [h('button', { class: 'al-danger', onclick: () => stopDlg.close() }, 'Stop everything'), h('button', { autofocus: true, onclick: () => stopDlg.close() }, 'Keep running')] })
 const keyDlg = dialog({ id: 'orkey', title: 'OpenRouter API key', body: [h('div', { class: 'al-field' }, h('label', { for: 'ork' }, 'Key'), h('input', { id: 'ork', type: 'password', placeholder: 'sk-or-…', autofocus: true }), h('span', { class: 'al-help' }, 'Kept in the secret store. agentloft checks it once by listing your models.'))], foot: [h('button', { onclick: () => keyDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { S.orKey = true; save(); keyDlg.close(); toast('Key works: 312 models available'); route() } }, 'Save and check')] })
-// ── The entry dialog: what it runs, where it opens, whether it keeps running when hidden, and its own shortcut. ──
+// ── The entry dialog: what it runs, where it opens, and its own shortcut. Hiding never ends a program; ✕ does (D23). ──
 const PLACE_PIC = {
   // A small picture of the window: the rail and tab list on the left, the work area, and the part this place takes.
   tab: [[22, 4, 30, 22]], split: [[38, 4, 14, 22]], bottom: [[22, 19, 30, 7]], right: [[44, 4, 8, 15]], overlay: [[26, 7, 22, 14]]
@@ -494,23 +491,18 @@ function placePic(p) {
   for (const [x, y, w, hh] of PLACE_PIC[p]) r(x, y, w, hh, 'on')
   return svg
 }
-const PLACE_HELP = { tab: 'A tab of its own in the tab row.', split: 'Beside the focused pane, to its right.', bottom: 'A tab in the bottom panel, under the work area.', right: 'A tab in the right panel.', overlay: 'Over the window. Its shortcut or ✕ hides it; Esc goes to the program.' }
+const PLACE_HELP = { tab: 'A tab of its own in the tab row.', split: 'Beside the focused pane, to its right.', bottom: 'A tab in the bottom panel, under the work area.', right: 'A tab in the right panel.', overlay: 'Over the window. Its shortcut hides it, ✕ ends it; Esc goes to the program.' }
 const entryDlg = dialog({ id: 'nt', title: 'Add to the New tab menu', wide: 560, body: [] , foot: [] })
 function openEntry(e) {
   const isNew = !e
-  const st = { place: e?.place || 'tab', keep: e?.keep ?? true, key: e ? ENTRY_KEYS().find((x) => x.label === e.label)?.key ?? null : null, kind: e?.kind === 'shell' ? 'Shell' : e?.kind === 'command' || !e ? 'Command' : 'Agent' }
+  const st = { place: e?.place || 'tab', key: e ? ENTRY_KEYS().find((x) => x.label === e.label)?.key ?? null : null, kind: e?.kind === 'shell' ? 'Shell' : e?.kind === 'command' || !e ? 'Command' : 'Agent' }
   const msg = h('div', { class: 'kmsg', id: 'kmsg', 'aria-live': 'polite' })
   const rec = h('button', { type: 'button', class: 'krec', id: 'krec', 'aria-describedby': 'kmsg' })
   const clear = h('button', { type: 'button', class: 'al-small al-ghost', onclick: () => { st.key = null; drawKey() } }, 'Clear')
-  const keepSw = sw('ntk', st.keep, (ev) => { st.keep = ev.target.checked; drawPlace() }, 'Keep running when hidden')
-  const keepHelp = h('small', { id: 'ntkHelp' })
   const tiles = h('fieldset', { class: 'places' }, h('legend', { class: 'al-sr' }, 'Opens in'), Object.entries(M.PLACES).map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: 'place', value: v, checked: v === st.place, onchange: () => { st.place = v; drawPlace() } }), placePic(v), h('span', {}, l === 'Split beside' ? 'Split' : l))))
   const placeHelp = h('span', { class: 'al-help' })
   function drawPlace() {
     placeHelp.textContent = PLACE_HELP[st.place]
-    const docked = ['bottom', 'right', 'overlay'].includes(st.place)
-    keepSw.disabled = !docked; keepSw.checked = docked ? st.keep : true
-    keepHelp.textContent = !docked ? 'A tab keeps running until you close it or the program exits.' : st.keep ? 'Hidden, it keeps running: the chip in the bar shows it. Ctrl+D or exit ends it.' : 'Hiding it ends the program, like closing a tab.'
   }
   function drawKey() {
     rec.replaceChildren(...(st.key ? [keysEl(st.key)] : [h('span', { class: 'ph' }, 'Click, then press the keys')]))
@@ -560,7 +552,6 @@ function openEntry(e) {
     h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Kind'), h('fieldset', { class: 'al-seg', style: { justifySelf: 'start' }, onchange: (ev) => { st.kind = ev.target.value; drawWhat() } }, h('legend', { class: 'al-sr' }, 'Kind'), ['Agent', 'Shell', 'Command'].map((k) => h('label', {}, h('input', { type: 'radio', name: 'k', value: k, checked: k === st.kind }), k)))),
     what,
     h('div', { class: 'al-field' }, h('span', { class: 'al-label', id: 'plL' }, 'Opens in'), tiles, placeHelp),
-    h('div', { class: 'keeprow' }, h('div', {}, h('label', { for: 'ntk' }, 'Keep running when hidden'), keepHelp), keepSw),
     h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Shortcut'), h('div', { class: 'krow' }, rec, clear), msg, h('span', { class: 'al-help' }, 'Optional. Recorded by the key’s place on the keyboard, so it works with any layout.')),
     h('div', { class: 'al-field', style: { maxWidth: '50%' } }, h('label', { for: 'nts' }, 'In'), sel('nts', ['All projects', `${PROJ.name} only`], e?.scope === 'project' ? `${PROJ.name} only` : 'All projects'))]
   entryDlg.querySelector('h1').textContent = isNew ? 'Add to the New tab menu' : `Edit “${e.label}”`
