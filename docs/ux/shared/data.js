@@ -212,8 +212,8 @@ window.MOCK = (() => {
 
   // Agents come from adapter plugins (ADR 0005).
   const adapters = [
-    { id: 'claude', name: 'Claude Code', state: 'ready', note: 'v3.4 · signed in', models: ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'], def: 'Opus 5.5' },
-    { id: 'codex', name: 'Codex', state: 'ready', note: 'v1.12 · signed in', models: ['gpt-6.2-sol', 'gpt-6.2-astra'], def: 'gpt-6.2-sol' },
+    { id: 'claude', name: 'Claude Code', state: 'ready', note: 'v3.4 · signed in', models: ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'], def: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'codex', name: 'Codex', state: 'ready', note: 'v1.12 · signed in', models: ['gpt-6.2-sol', 'gpt-6.2-astra'], def: 'gpt-6.2-sol', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
     { id: 'openrouter', name: 'OpenRouter', state: 'needs-key', note: 'No API key yet', models: ['kimi-k3', 'deepseek-v4', 'qwen3-max', 'glm-5', 'mistral-large-3'], def: 'kimi-k3' },
     { id: 'local', name: 'Ollama (local)', state: 'ready', note: 'localhost:11434 · 3 models', models: ['qwen3-coder 30B', 'llama 4 scout', 'gpt-oss 20B'], def: 'qwen3-coder 30B' },
     { id: 'lms', name: 'LM Studio (local)', state: 'down', note: 'Not running on localhost:1234', models: [], def: '' }
