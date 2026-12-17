@@ -17,7 +17,10 @@ vi.mock('./xterm.ts', () => ({
     measure: () => ({ cols: 90, rows: 30 }),
     setLook: vi.fn(() => Promise.resolve()),
     onInput: (send: (data: string) => void) => void (keys.send = send),
+    onKey: vi.fn(),
     focus: () => void keys.focus++,
+    blur: vi.fn(),
+    seen: vi.fn(),
     dispose: vi.fn(),
   }),
 }))
@@ -296,7 +299,7 @@ describe('TerminalView', () => {
     let n = 0
     const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
       fc.answerWith((m) =>
-        m === 'terminal.input' && ++n === 2 ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m),
+        m === 'terminal.input' && ++n === 2 ? Promise.reject(new ProtocolError('inputFull', 'the program is not reading its input')) : answerOf(m),
       ),
     )
     await act(async () => {})
@@ -322,7 +325,7 @@ describe('TerminalView', () => {
     let n = 0
     const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
       fc.answerWith((m) =>
-        m === 'terminal.input' && ++n >= 2 ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m),
+        m === 'terminal.input' && ++n >= 2 ? Promise.reject(new ProtocolError('inputFull', 'the program is not reading its input')) : answerOf(m),
       ),
     )
     await act(async () => {})
@@ -470,7 +473,7 @@ describe('TerminalView', () => {
   ] as const)
     it(`${what}, refused by a program that will not read, is called '${word}'`, async () => {
       const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
-        fc.answerWith((m) => (m === 'terminal.input' ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m))),
+        fc.answerWith((m) => (m === 'terminal.input' ? Promise.reject(new ProtocolError('inputFull', 'the program is not reading its input')) : answerOf(m))),
       )
       await act(async () => {})
       vi.useFakeTimers()

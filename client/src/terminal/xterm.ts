@@ -1,16 +1,21 @@
-// The one xterm.js terminal of the page, reused for whichever tab is shown, with one WebGL context (browsers cap
-// them at about 16 a page). WebGL draws where it can; the DOM renderer takes over when it cannot or loses its context.
+// One pane's xterm.js terminal. It draws with WebGL while the page's pool lends it a context (browsers cap them at
+// about 16 a page and kill the oldest past that); without one, or when the context is lost, the DOM renderer draws the
+// same buffer. Keys go through the shared resolver: the terminal's own commands act here, the app's keys never reach
+// the program.
 
 import { muteQueries } from '@agentloft/sdk/mute-queries.ts'
 import { applyResize, applySnapshot } from '@agentloft/sdk/xterm/apply.ts'
 import { forwardInput } from '@agentloft/sdk/xterm/input.ts'
-import { shortcut } from '@agentloft/sdk/xterm/keys.ts'
+import type { TerminalCommand } from '@agentloft/sdk/commands.ts'
+import { terminalKey } from '@agentloft/sdk/keymap.ts'
 import { proposeViewport } from '@agentloft/sdk/xterm/viewport.ts'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
+import { where } from '../keys.ts'
 import type { TerminalTheme } from '../look.ts'
-import { fontFamily } from './fonts.ts'
+import { fontFamily, fontReady } from './fonts.ts'
+import { pool } from './pool.ts'
 
 export interface XtermLook {
   theme: TerminalTheme
@@ -31,14 +36,21 @@ export interface Xterm {
   setLook(look: XtermLook): Promise<void>
   /** A person's keys, pastes and mouse reports. */
   onInput(send: (data: string) => void): void
+  /** Every key event that reaches the terminal, before it acts on it. */
+  onKey(cb: (e: KeyboardEvent) => void): void
   focus(): void
+  blur(): void
+  /** The pane is on screen: it keeps (or takes back) a WebGL context ahead of panes seen longer ago. */
+  seen(): void
   dispose(): void
 }
 
+export interface XtermOptions {
+  /** A text size key: the window's zoom takes it. */
+  zoom(command: Extract<TerminalCommand, 'bigger' | 'smaller' | 'normal'>): void
+}
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
-
-export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLook): Xterm {
+export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLook, opts: XtermOptions): Xterm {
   const term = new Terminal({
     allowProposedApi: true, // the unicode version switch
     macOptionIsMeta: false, // Option composes characters (dead keys); it is not Meta
@@ -51,27 +63,58 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
   term.loadAddon(new Unicode11Addon())
   term.unicode.activeVersion = '11'
   term.open(host)
-  try {
-    const webgl = new WebglAddon()
-    webgl.onContextLoss(() => webgl.dispose())
-    term.loadAddon(webgl)
-  } catch {
-    // The DOM renderer draws instead.
+  let webgl: WebglAddon | null = null
+  const drop = () => {
+    webgl?.dispose()
+    webgl = null
   }
+  const lease = pool.take({
+    grant: () => {
+      try {
+        const addon = new WebglAddon()
+        // Lost (the GPU reset, or the browser needed it): the DOM renderer draws the same buffer from here.
+        addon.onContextLoss(() => {
+          drop()
+          lease.lost()
+        })
+        term.loadAddon(addon)
+        webgl = addon
+        return true
+      } catch {
+        // No WebGL here: the DOM renderer draws instead.
+        return false
+      }
+    },
+    revoke: drop,
+  })
   // The daemon answers the program's terminal queries; xterm.js's own answers would arrive twice.
   const muted = muteQueries(term)
-  // Cmd keys belong to the page: copy and clear are handled here, the rest (paste, the browser's own) go to the
-  // browser; none reaches the program.
+  const keyListeners: ((e: KeyboardEvent) => void)[] = []
+  // The terminal's own keys act here; the app's keys (and every ⌘/Super key) are left to the window and the browser;
+  // none reaches the program.
   term.attachCustomKeyEventHandler((e) => {
-    const action = shortcut(e)
+    for (const l of keyListeners) l(e)
+    const action = terminalKey(e, where())
     if (action === null) return true
-    if (e.type !== 'keydown') return false
-    if (action === 'copy' && term.hasSelection()) {
-      void navigator.clipboard.writeText(term.getSelection()).catch(() => {})
-      e.preventDefault()
-    } else if (action === 'clear') {
-      term.clear() // local only: the next snapshot brings the scrollback back
-      e.preventDefault()
+    if (e.type !== 'keydown' || action === 'app') return false
+    switch (action) {
+      case 'copy':
+        // Taken even without a selection: under the Ctrl presets the browser's Ctrl+Shift+C opens its inspector.
+        if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => {})
+        e.preventDefault()
+        break
+      case 'paste':
+        // The browser's own paste event follows the key, and xterm.js reads it: the text arrives once, with no
+        // clipboard permission asked.
+        break
+      case 'clear':
+        term.clear() // local only: the next snapshot brings the scrollback back
+        e.preventDefault()
+        break
+      default:
+        // Not the page's zoom: only this window's terminals.
+        opts.zoom(action)
+        e.preventDefault()
     }
     return false
   })
@@ -89,7 +132,7 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
       const family = fontFamily(l.font)
       if (term.options.fontFamily === family && term.options.fontSize === l.size) return
       // Measured before the font is ready, the cells would keep the fallback's width.
-      await Promise.race([document.fonts.load(`${l.size}px ${family}`).catch(() => {}), sleep(2000)])
+      await fontReady(l.size, family)
       if (disposed) return
       term.options.fontFamily = family
       term.options.fontSize = l.size
@@ -97,10 +140,18 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
       await new Promise((r) => requestAnimationFrame(r))
     },
     onInput: (send) => void subs.push(forwardInput(term, send)),
-    focus: () => term.focus(),
+    onKey: (cb) => void keyListeners.push(cb),
+    focus: () => {
+      term.focus()
+      lease.seen()
+    },
+    blur: () => term.blur(),
+    seen: () => lease.seen(),
     dispose: () => {
       disposed = true
       for (const s of subs) s.dispose()
+      // The context goes back to the pool first, so the next pane can take it.
+      lease.release()
       term.dispose()
     },
   }
