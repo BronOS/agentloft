@@ -10,7 +10,7 @@ import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type Mous
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { navigate } from '../router.ts'
 import { focusTerminal, TerminalView } from '../terminal/TerminalView.tsx'
-import { ContextMenu, menuAt, type MenuAt } from '../ui/menu.tsx'
+import { ContextMenu, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { Notice, SecondsUntil } from '../ui/kit.tsx'
 import { Frame } from './Frame.tsx'
 import { sizesFor, type Sizes } from './sizes.ts'
@@ -265,7 +265,7 @@ function Pane({
               if (!(e.target as HTMLElement).closest('.fh')) return
               e.preventDefault()
               choose()
-              onMenu(terminal, menuAt(e))
+              openOnRelease(e, (at) => onMenu(terminal, at))
             }
       }
     >

@@ -147,6 +147,24 @@ test('the menus follow the tab', async ({ page }) => {
   await expect(caret(page, 'group')).toHaveAccessibleName('16 tabs in the group: list them')
 })
 
+test('the keys open a tab’s menu: Shift+F10 and the menu key', async ({ page }) => {
+  const s = await row('menu-keys')
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${s.project}/t/${s.t3}`)
+  const t3 = topTab(page, 't3')
+  for (const key of ['Shift+F10', 'ContextMenu']) {
+    await t3.focus()
+    await page.keyboard.press(key)
+    const m = menu(page)
+    await expect(m.getByRole('menuitem', { name: 'Split' })).toBeVisible()
+    // The focus goes into it, on its first item; Esc closes it and gives the focus back to the tab.
+    await expect(m.getByRole('menuitem', { name: 'Rename…' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(t3).toBeFocused()
+  }
+})
+
 test('two windows share the layout, not the view', async ({ browser }) => {
   const s = await row('two-windows')
   const [ca, cb] = [await browser.newContext(), await browser.newContext()]

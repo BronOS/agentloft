@@ -14,8 +14,8 @@ export default defineConfig({
   use: { trace: 'retain-on-failure' },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    // WebKit runs the CSP check, the layout check and the goals (T6: each goal in both browsers); the rest is the same
-    // code.
-    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: ['csp.spec.ts', 'layout.spec.ts', 'goals/*.spec.ts'] },
+    // WebKit runs the CSP check, the layout check, the tab row (its menus open differently there) and the goals (T6:
+    // each goal in both browsers); the rest is the same code.
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: ['csp.spec.ts', 'layout.spec.ts', 'tab-row.spec.ts', 'goals/*.spec.ts'] },
   ],
 })
