@@ -11,6 +11,11 @@ async function withProjects() {
   const s = await shell(sb)
   const a = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'a-')) })
   const b = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'b-')) })
+  const tab = async (project: string, title: string) =>
+    (await s.call('terminal.open', { project, launch: { kind: 'command', argv: ['/bin/cat'] }, title, cols: 80, rows: 24 })).terminal
+  const t1 = await tab(a.id, 'server')
+  const t2 = await tab(a.id, 'tests')
+  const tb = await tab(b.id, 'other')
   s.close()
   const app = await launch(sb)
   await stubExternal(app)
@@ -20,7 +25,7 @@ async function withProjects() {
     d.stdin?.end()
     sb.done()
   }
-  return { sb, port, app, page, a, b, done }
+  return { sb, port, app, page, a, b, t1, t2, tb, done }
 }
 
 const widen = (page: import('@playwright/test').Page, what: unknown) =>
@@ -31,7 +36,7 @@ test('the dialog must be allowed', async () => {
   try {
     for (const answer of ['no', 'throw'] as const) {
       await answerDialogs(r.app, answer)
-      expect(await widen(r.page, { kind: 'invite', project: r.a.id }), answer).toBeNull()
+      expect(await widen(r.page, { kind: 'invite', project: r.a.id, scope: 'all', tabs: [], expires: 'hour' }), answer).toBeNull()
     }
     const [q] = await asked(r.app)
     expect(q!.buttons[q!.defaultId], 'the default').toBe('Don’t Allow')
@@ -42,7 +47,7 @@ test('the dialog must be allowed', async () => {
     const base: AccessInviteParams = { project: r.a.id, name: 'Guest', scope: 'all', tabs: [], expires: 'hour' }
     await expect(c.call('access.invite', base)).rejects.toThrow()
     await answerDialogs(r.app, 'yes')
-    const approval = await widen(r.page, { kind: 'invite', project: r.a.id })
+    const approval = await widen(r.page, { kind: 'invite', project: r.a.id, scope: 'all', tabs: [], expires: 'hour' })
     expect(typeof approval).toBe('string')
     const made = await c.call('access.invite', { ...base, approval: approval! })
     expect(made.link).toContain('/join#')
@@ -56,14 +61,48 @@ test('an approval is for its project', async () => {
   const r = await withProjects()
   try {
     await answerDialogs(r.app, 'yes')
-    const approval = await widen(r.page, { kind: 'invite', project: r.a.id })
+    const approval = await widen(r.page, { kind: 'invite', project: r.a.id, scope: 'all', tabs: [], expires: 'hour' })
     const c = await asPage(r.page, r.port)
     await expect(
       c.call('access.invite', { project: r.b.id, name: 'Guest', scope: 'all', tabs: [], expires: 'hour', approval: approval! } satisfies AccessInviteParams),
     ).rejects.toThrow()
     // An unknown project is not asked about at all.
     const before = (await asked(r.app)).length
-    expect(await widen(r.page, { kind: 'invite', project: 'nope' })).toBeNull()
+    expect(await widen(r.page, { kind: 'invite', project: 'nope', scope: 'all', tabs: [], expires: 'hour' })).toBeNull()
+    expect((await asked(r.app)).length).toBe(before)
+    c.close()
+  } finally {
+    await r.done()
+  }
+})
+
+test('an approval is for its tabs and its expiry, and the dialog names them', async () => {
+  const r = await withProjects()
+  try {
+    await answerDialogs(r.app, 'yes')
+    const only = { kind: 'invite', project: r.a.id, scope: 'only', tabs: [r.t1], expires: 'hour' } as const
+    const approval = (await widen(r.page, only))!
+    const [q] = await asked(r.app)
+    expect(q!.detail).toContain('1 tab of')
+    expect(q!.detail).toContain('server')
+    expect(q!.detail).toContain('within an hour')
+    const c = await asPage(r.page, r.port)
+    // Each try spends the approval it carries, so each gets a new one for exactly the same thing.
+    const base = async () => ({ project: r.a.id, name: 'Guest', approval: (await widen(r.page, only))! })
+    expect(typeof approval).toBe('string')
+    for (const other of [
+      { scope: 'all', tabs: [], expires: 'hour' },
+      { scope: 'only', tabs: [r.t2], expires: 'hour' },
+      { scope: 'only', tabs: [r.t1, r.t2], expires: 'hour' },
+      { scope: 'only', tabs: [r.t1], expires: 'week' },
+    ] as const) {
+      await expect(c.call('access.invite', { ...(await base()), ...other, tabs: [...other.tabs] }), JSON.stringify(other)).rejects.toThrow()
+    }
+    const made = await c.call('access.invite', { ...(await base()), scope: 'only', tabs: [r.t1], expires: 'hour' })
+    expect(made.link).toContain('/join#')
+    // A tab of another project is not asked about.
+    const before = (await asked(r.app)).length
+    expect(await widen(r.page, { ...only, tabs: [r.tb] })).toBeNull()
     expect((await asked(r.app)).length).toBe(before)
     c.close()
   } finally {

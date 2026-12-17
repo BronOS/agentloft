@@ -9,7 +9,7 @@ import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
 import { CLOSE_DAEMON_STOPPED, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { ask, confirmWiden } from './confirm.ts'
+import { ask, confirmWiden, type ProjectSeen } from './confirm.ts'
 import { binaries, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { onLaunch, remember, remembered, withLog, type How } from './first-run.ts'
@@ -262,10 +262,16 @@ const handlers: Handlers = {
   },
   confirmWiden: async (e, ...[what]: [Parameters<typeof confirmWiden>[2]]) => {
     if (!main) return null
-    const name = what.kind === 'invite' ? (model.projects.find((p) => p.id === what.project)?.name ?? null) : null
-    if (what.kind === 'invite' && name === null) return null
+    // The words come from main's own model: the project's name and its tabs' titles, never the page's.
+    let seen: ProjectSeen | null = null
+    if (what.kind === 'invite') {
+      const p = model.projects.find((q) => q.id === what.project)
+      if (!p) return null
+      const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
+      seen = { name: p.name, tabs }
+    }
     const w = Windows.fromWebContents(e.sender)
-    if (!(await confirmWiden(dialog, w, what, name, mac)) || !main) return null
+    if (!(await confirmWiden(dialog, w, what, seen, mac)) || !main) return null
     return (await main.client.call('access.approve', { what })).approval
   },
   openProject: async (_e, ...[id]: [ProjectId]) => openProject(id),
