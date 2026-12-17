@@ -250,3 +250,24 @@ test('a program opened into the bottom panel is not drawn in the centre, one ope
   const row = (await state()).tabs.find((t) => t.title === 'inrow')!.terminal
   await expect(page).toHaveURL(new RegExp(`/t/${row}$`))
 })
+
+const panelEntry = (id: string, label: string, argv: string[]) => ({ id, label, launch: { kind: 'command' as const, argv }, scope: 'all' as const, place: 'bottom' as const })
+
+test('a program opened into the bottom panel becomes the one shown, and opens the panel', async ({ page }) => {
+  const menu = (await state()).settings!.newTabMenu
+  await owner.call('settings.set', { key: 'newTabMenu', value: [...menu, panelEntry('pa', 'pone', ['sleep', '600']), panelEntry('pb', 'ptwo', ['cat'])] })
+  const { bottom, button } = await open(page)
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  const plus = async (label: string) => {
+    await page.getByRole('button', { name: 'New tab', exact: true }).click()
+    await page.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: new RegExp(`^${label}`) }).click()
+  }
+
+  // The panel is closed: opening one opens it, with that one shown.
+  await plus('pone')
+  await expect(bottom.getByRole('tab', { name: 'sleep' })).toHaveAttribute('aria-selected', 'true')
+  // Another one: it is the one shown now.
+  await plus('ptwo')
+  await expect(bottom.getByRole('tab', { name: 'cat' })).toHaveAttribute('aria-selected', 'true')
+  await expect(bottom.getByRole('tab', { name: 'sleep' })).toHaveAttribute('aria-selected', 'false')
+})

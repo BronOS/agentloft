@@ -18,6 +18,7 @@ import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
 import { tabStatus } from './tabs.ts'
+import { useViewState } from './TabRow.tsx'
 import './frame.css'
 
 type Side = 'bottom' | 'right'
@@ -125,6 +126,13 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
   const { session, model, look } = useApp()
   const { project, actions, view } = useWin()
   const [pick, setPick] = useState<number | null>(null)
+  // A program opened or shown into this panel by the window (not by a click here) takes the panel's tab.
+  const { focused } = useViewState(view)
+  const [lastFocused, setLastFocused] = useState(focused)
+  if (focused !== lastFocused) {
+    setLastFocused(focused)
+    if (focused !== null && programs.some((t) => t.terminal === focused)) setPick(focused)
+  }
   const sel = programs.find((t) => t.terminal === pick) ?? programs.find((t) => t.terminal === view.focused) ?? programs[0] ?? null
   const size = side === 'right' ? { width: `${(1 - at) * 100}vw` } : { height: `calc(${1 - at} * (100dvh - var(--al-top, 0px)))` }
   const show = (t: TabInfo) => {
