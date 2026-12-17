@@ -422,25 +422,29 @@ fn run_once(daemon: &Path, args: &[&str], end: impl FnOnce(&str, &Path)) -> Stri
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
+/// A live check that cannot run here: a line on stderr, or a failure where `AGENTLOFT_REQUIRE_USER_MANAGER=1` says it
+/// must run (CI on Linux, where a skip would pass in silence).
+fn skip(why: &str) {
+    assert!(std::env::var("AGENTLOFT_REQUIRE_USER_MANAGER").as_deref() != Ok("1"), "required, but {why}");
+    eprintln!("{why}: skipped");
+}
+
 #[test]
 fn stop_stays_stopped() {
     let manager = Command::new("systemctl").args(["--user", "is-system-running"]).output();
     let up = manager.is_ok_and(|o| matches!(String::from_utf8_lossy(&o.stdout).trim(), "running" | "degraded"));
     if !cfg!(target_os = "linux") || !up || !exists("systemd-run") {
-        eprintln!("no systemd user manager here: skipped");
-        return;
+        return skip("no systemd user manager here");
     }
-    // The daemon built beside this test (target/<profile>/), as `cargo test` for the workspace builds it.
+    // The daemon built in a folder above this test binary, as `cargo test` for the workspace builds it.
     let exe = std::env::current_exe().unwrap();
     let beside = |dir: &Path| dir.join("agentloft-daemon");
     let Some(daemon) = exe.ancestors().skip(1).map(beside).find(|d| d.is_file()) else {
-        eprintln!("agentloft-daemon is not built beside {}: skipped (cargo build -p agentloft-daemon)", exe.display());
-        return;
+        return skip(&format!(
+            "agentloft-daemon is not built beside {} (cargo build -p agentloft-daemon)",
+            exe.display()
+        ));
     };
-    if !daemon.is_file() {
-        eprintln!("{} is not built: skipped (cargo build -p agentloft-daemon)", daemon.display());
-        return;
-    }
 
     // A daemon asked to stop ends with 0, as on SIGTERM, and systemd does not start it again.
     let said = run_once(&daemon, &["--port", "0"], |name, data| {
