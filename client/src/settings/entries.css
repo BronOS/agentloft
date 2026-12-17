@@ -31,3 +31,10 @@
 .nt-row .pl { color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
 .nt-row .keyish { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .nt-row .keys.lost kbd { text-decoration: line-through; color: var(--al-fg-subtle); }
+
+/* The dialog's radios (Kind, Opens in, Size) are invisible and cover their whole label, so a click anywhere on it
+   lands on the radio itself. */
+.entry-form .al-seg label { position: relative; }
+.entry-form .al-seg input,
+.places input { inset: 0; width: 100%; height: 100%; margin: 0; pointer-events: auto; cursor: pointer; }
+.places label:has(input:disabled) input { cursor: default; }
