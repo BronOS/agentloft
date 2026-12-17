@@ -61,10 +61,16 @@ impl Running {
 }
 
 fn start(dir: &Path, extra: &[&str], stderr: Stdio) -> (Child, Running) {
+    start_with(dir, extra, stderr, &[])
+}
+
+/// `start`, with `envs` added to the daemon's environment.
+fn start_with(dir: &Path, extra: &[&str], stderr: Stdio, envs: &[(&str, &str)]) -> (Child, Running) {
     let data = dir.join("data");
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
         .args(["--exit-with-stdin", "--port", "0"])
         .env("AGENTLOFT_DATA_DIR", &data)
+        .envs(envs.iter().copied())
         .args(extra)
         .env("HOME", dir)
         .stdin(Stdio::piped())
@@ -424,4 +430,34 @@ async fn already_running_is_not_a_failure() {
     assert_eq!(code, Some(2), "another program on the port: {err}");
     drop(first.stdin.take());
     assert!(exited(&mut first).success());
+}
+
+#[tokio::test]
+async fn a_tab_is_given_the_daemons_data_folder_and_no_other_of_its_variables() {
+    let dir = TempDir::new("child-env");
+    let (mut daemon, d) = start_with(&dir.0, &[], Stdio::null(), &[("AGENTLOFT_OTHER", "kept-from-children")]);
+    let project = d.project().await;
+    let mut ws = hello(&d).await;
+    let out = dir.0.join("env");
+    // `aloft` in a tab finds its daemon through AGENTLOFT_DATA_DIR: a throwaway daemon's tab must reach it, not the
+    // default data folder's daemon.
+    let script = format!(
+        "printf '%s|%s|%s\\n' \"$AGENTLOFT_DATA_DIR\" \"${{AGENTLOFT_OTHER-none}}\" \"${{AGENTLOFT_TOKEN+set}}\" > {0}.part; mv {0}.part {0}",
+        out.display()
+    );
+    let open = json!({"project": project, "launch": {"kind": "command", "argv": ["sh", "-c", script]}, "cols": 80, "rows": 24});
+    let answer = request(&mut ws, 1, "terminal.open", open).await;
+    assert!(answer["result"]["terminal"].is_number(), "{answer}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let seen = loop {
+        if let Ok(text) = std::fs::read_to_string(&out) {
+            break text;
+        }
+        assert!(Instant::now() < deadline, "the tab wrote its environment");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let expected = format!("{}|none|set\n", dir.0.join("data").display());
+    assert_eq!(seen, expected, "the data folder, no other AGENTLOFT_ variable of the daemon's, and its own token");
+    drop(daemon.stdin.take());
+    exited(&mut daemon);
 }
