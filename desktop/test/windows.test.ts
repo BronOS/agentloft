@@ -148,6 +148,9 @@ test('a window is restored only where it can be seen and with a real size', () =
   assert.equal(onScreen({ x: 99999, y: 0, width: 800, height: 600 }, areas), false, 'a display that is gone')
   assert.equal(onScreen({ x: -790, y: 0, width: 800, height: 600 }, areas), false, 'a sliver at the edge cannot be grabbed')
   assert.equal(onScreen({ x: 40, y: 50, width: 900, height: 640 }, [{ x: 0, y: 0, width: 1, height: 1 }]), true, 'no real display known')
+  assert.equal(onScreen({ x: 100, y: -500, width: 800, height: 600 }, areas), false, 'its bottom on screen, its title bar above it')
+  assert.equal(onScreen({ x: 100, y: 1180, width: 800, height: 600 }, areas), false, 'its title bar below the bottom edge')
+  assert.equal(onScreen({ x: 100, y: 0, width: 800, height: 600 }, areas), true, 'its title bar at the top edge')
 })
 
 test('windows.json: the last list wins, written whole through a temporary file', async () => {

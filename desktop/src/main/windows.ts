@@ -113,10 +113,12 @@ export function onScreen(b: Rectangle, areas: readonly Rectangle[]): boolean {
   if (b.width <= 0 || b.height <= 0) return false
   const real = areas.filter((a) => a.width >= 200 && a.height >= 200)
   if (real.length === 0) return true
+  // Its top 50 px (where the title bar is) inside one work area, and 100 px of its width: its bottom on screen is not
+  // enough, its title bar could be above the top edge.
+  const top = Math.min(50, b.height)
   return real.some((a) => {
     const w = Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x)
-    const h = Math.min(b.y + b.height, a.y + a.height) - Math.max(b.y, a.y)
-    return w >= Math.min(100, b.width) && h >= Math.min(50, b.height)
+    return w >= Math.min(100, b.width) && b.y >= a.y && b.y + top <= a.y + a.height
   })
 }
 
