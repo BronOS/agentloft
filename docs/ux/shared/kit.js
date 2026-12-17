@@ -219,6 +219,8 @@
 
   // ── Review strip: not part of the app ──
   function reviewStrip({ page, note, extra, base = '..' }) {
+    // A page drawn inside another (desktop.html puts a window behind a system dialog) shows no strip of its own.
+    if (window.top !== window) { document.documentElement.style.setProperty('--review-h', '0px'); return h('div', { hidden: true }) }
     const T = window.ALTheme
     const seg = (name, opts, now, onchange) =>
       h(

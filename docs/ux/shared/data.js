@@ -74,22 +74,28 @@ window.MOCK = (() => {
     ]
   }
 
-  // The + menu: the person's own list (Settings › New tab menu), agents first, each with its model.
+  // The + menu: the person's own list (Settings › New tab menu), agents first, each with its model. Every entry
+  // chooses where it opens (place: tab, split, bottom, right, overlay) and whether it keeps running when hidden (keep);
+  // a few have their own shortcut (key). Step 3.2.
   const plusMenu = [
     { section: 'Agents' },
-    { kind: 'claude', label: 'Claude Code', hint: 'Opus 5.5', key: '⌘T' },
-    { kind: 'codex', label: 'Codex', hint: 'gpt-6.2-sol' },
-    { kind: 'openrouter', label: 'OpenRouter', hint: 'kimi-k3' },
-    { kind: 'local', label: 'Local model', hint: 'qwen3-coder 30B' },
+    { kind: 'claude', label: 'Claude Code', hint: 'Opus 5.5', key: '⌘T', place: 'tab' },
+    { kind: 'codex', label: 'Codex', hint: 'gpt-6.2-sol', place: 'tab' },
+    { kind: 'openrouter', label: 'OpenRouter', hint: 'kimi-k3', place: 'tab' },
+    { kind: 'local', label: 'Local model', hint: 'qwen3-coder 30B', place: 'tab' },
     { more: true, label: 'Agent and model…', key: '⇧⌘T' },
     { section: 'Terminal' },
-    { kind: 'shell', label: 'Shell', hint: 'zsh', key: '⌥⌘T' },
-    { kind: 'command', label: 'pnpm dev', hint: 'project' },
-    { kind: 'command', label: 'lazygit', hint: 'app' },
-    { kind: 'command', label: 'pi', hint: 'app' },
+    { kind: 'shell', label: 'Shell', hint: 'zsh', place: 'tab' },
+    { kind: 'shell', id: 'quick', label: 'Quick terminal', hint: 'zsh', place: 'overlay', keep: true, key: '⌃`', scope: 'app' },
+    { kind: 'command', label: 'pnpm dev', hint: 'project', place: 'tab', scope: 'project' },
+    { kind: 'command', id: 'dlogs', label: 'docker logs', hint: 'project', place: 'bottom', keep: true, scope: 'project' },
+    { kind: 'command', id: 'lazygit', label: 'lazygit', hint: 'app', place: 'overlay', keep: false, key: '⌥⌘G', scope: 'app' },
+    { kind: 'command', id: 'htop', label: 'htop', hint: 'app', place: 'overlay', keep: true, scope: 'app' },
+    { kind: 'command', label: 'pi', hint: 'app', place: 'split', scope: 'app' },
     { sep: true },
     { edit: true, label: 'Edit this menu…' }
   ]
+  const PLACES = { tab: 'Tab', split: 'Split beside', bottom: 'Bottom panel', right: 'Right panel', overlay: 'Overlay' }
 
   // Terminal output. Each line is [class, text]; '' is plain text.
   const term = {
@@ -228,5 +234,5 @@ window.MOCK = (() => {
     { name: 'lab-server', addr: 'https://lab.example.net:7433', state: 'pin', projects: 0 }
   ]
 
-  return { projects, agents, tabs, otherTabs, plusMenu, term, files, room, plugins, adapters, devices, guests, servers }
+  return { projects, agents, tabs, otherTabs, plusMenu, PLACES, term, files, room, plugins, adapters, devices, guests, servers }
 })()
