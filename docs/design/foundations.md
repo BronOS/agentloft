@@ -93,7 +93,9 @@ fresh. The UI must make running work visible, since running agents use memory an
   install).
 - **Guest:** invited into one project, read or write, with the plugins shown to them.
 - **Plugin:** id, scope (`app` or `project`), and the capabilities approved at install.
-- **Agent:** an `aloft` call from inside a terminal the daemon started, identified by that terminal's token.
+- **Agent:** an `aloft` call from inside a terminal the daemon started, identified by that terminal's token. The agent
+  is that terminal, not one run of it: the overlays it opened stay its own across Run again, and count against the same
+  caps. An ended run can no longer act: its token signs nobody in, and its connections are closed.
 - **Local shell:** an `aloft` call with no token at all (the person at a prompt).
 
 **Child tokens (ADR 0011).** The daemon puts a token in the env of every child it spawns: a plugin's child (a
