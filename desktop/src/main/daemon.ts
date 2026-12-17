@@ -157,22 +157,36 @@ async function userManager(r: Run, env: Env): Promise<boolean> {
   return ['running', 'degraded'].includes(out.stdout.trim())
 }
 
+/** Closes every descriptor but 0–2, then runs its arguments. Electron's main process keeps its files, locks and
+ * sockets open without close-on-exec (Chromium closes them in the children it starts; Node's spawn does not), so a
+ * daemon started straight from it would hold the app's caches, its Local Storage lock and its pipes while it runs. */
+export const CLOSE_INHERITED = 'for f in /dev/fd/*; do n=${f##*/}; case $n in 0|1|2) ;; *) eval "exec $n>&-" 2>/dev/null ;; esac; done; exec "$@"'
+
+/** The command that starts a detached daemon: through `shell` (bash where there is one: other shells may refuse
+ * descriptors past 9) to close what it inherited, in a scope of its own when `scoped`. The shell comes first:
+ * systemd-run expands `$` in the command it is given, which would empty the script's variables. */
+export function detachedCommand(daemon: string, args: string[], o: { scoped: boolean; shell: string }): [string, string[]] {
+  const scope = o.scoped ? ['/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect', '--'] : []
+  return [o.shell, ['-c', CLOSE_INHERITED, 'agentloft-daemon', ...scope, daemon, ...args]]
+}
+
 /** Starts a daemon detached, its output to the log; on Linux in a scope of its own when the user manager answers, so
  * the session's tools, which end an app's unit with the app, leave it running. */
 async function spawnDetached(d: StartDeps): Promise<void> {
   const log = logFile(d.env, d.mac)
   await mkdir(dirname(log), { recursive: true, mode: 0o700 })
   const fd = await open(log, 'a', 0o600)
-  const args = d.port ? ['--port', String(d.port)] : []
+  // Port 0: the daemon picks a free one (a throwaway run); main learns it from the welcome.
+  const args = d.port !== undefined ? ['--port', String(d.port)] : []
   const r = d.run ?? run
-  const hasRun = await stat('/usr/bin/systemd-run').then(
-    () => true,
-    () => false,
-  )
-  const scoped = !d.mac && hasRun && (await userManager(r, d.env))
-  const [program, argv] = scoped
-    ? ['/usr/bin/systemd-run', ['--user', '--scope', '--quiet', '--collect', '--', d.daemon, ...args]]
-    : [d.daemon, args]
+  const exists = (p: string) =>
+    stat(p).then(
+      () => true,
+      () => false,
+    )
+  const scoped = !d.mac && (await exists('/usr/bin/systemd-run')) && (await userManager(r, d.env))
+  const shell = (await exists('/bin/bash')) ? '/bin/bash' : '/bin/sh'
+  const [program, argv] = detachedCommand(d.daemon, args, { scoped, shell })
   const child = spawn(program, argv, { detached: true, stdio: ['ignore', fd.fd, fd.fd], env: childEnv(d.env) })
   child.on('error', () => {})
   child.unref()

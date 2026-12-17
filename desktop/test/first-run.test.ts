@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { onLaunch, remember, remembered } from '../src/main/first-run.ts'
+import { onLaunch, plan, remember, remembered, throwaway } from '../src/main/first-run.ts'
 
 test('with nothing installed and nothing chosen, a launch only asks', () => {
   assert.equal(onLaunch(null, null), 'ask')
@@ -12,6 +12,18 @@ test('with nothing installed and nothing chosen, a launch only asks', () => {
   assert.equal(onLaunch({ file: 'ours', running: false }, null), 'service')
   assert.equal(onLaunch({ file: 'none', running: false }, 'app'), 'spawn')
   assert.equal(onLaunch({ file: 'none', running: false }, 'login'), 'ask', 'the login item was removed since')
+})
+
+test('a throwaway data folder asks at every launch and never gets a login item', () => {
+  assert.equal(throwaway({ AGENTLOFT_DATA_DIR: '/tmp/x' }), true)
+  assert.equal(throwaway({ AGENTLOFT_DATA_DIR: '' }), false)
+  assert.equal(throwaway({}), false)
+  assert.equal(onLaunch({ file: 'ours', running: true }, null, true), 'ask', 'the real login service is not this folder’s')
+  assert.equal(onLaunch(null, 'app', true), 'ask', 'a choice remembered elsewhere is not this folder’s')
+  assert.deepEqual(plan('login', true), { start: 'spawn', remember: false, skipLogin: true })
+  assert.deepEqual(plan('app', true), { start: 'spawn', remember: false, skipLogin: true })
+  assert.deepEqual(plan('login', false), { start: 'service', remember: false, skipLogin: false })
+  assert.deepEqual(plan('app', false), { start: 'spawn', remember: true, skipLogin: false })
 })
 
 test('the choice is remembered', async () => {

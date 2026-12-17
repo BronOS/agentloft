@@ -184,7 +184,11 @@ export async function windowAt(app: ElectronApplication, prefix: string): Promis
       await found.waitForLoadState('domcontentloaded')
       return found
     }
-    // A new window, or one of the open ones moving to another address.
-    await Promise.race([app.waitForEvent('window'), ...app.windows().map((w) => w.waitForEvent('framenavigated'))])
+    // A new window, or one of the open ones moving to another address; one that closes meanwhile (the first-run
+    // window, once agentloft answers) only means looking again.
+    await Promise.race([
+      app.waitForEvent('window', { timeout: 0 }),
+      ...app.windows().map((w) => w.waitForEvent('framenavigated', { timeout: 0 }).catch(() => {})),
+    ])
   }
 }

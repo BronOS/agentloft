@@ -3,12 +3,28 @@
 
 const bridge = window.agentloftFirstRun
 const mac = bridge?.platform === 'mac'
+// A throwaway data folder (AGENTLOFT_DATA_DIR) gets no login item: the choice is shown, and why it is not offered.
+const throwaway = bridge?.throwaway === true
 const $ = (id) => document.getElementById(id)
 
 for (const el of document.querySelectorAll('[data-here]')) el.textContent = mac ? 'this Mac' : 'this computer'
 for (const el of document.querySelectorAll('[data-service]')) el.textContent = mac ? 'a login item (a launchd agent)' : 'a systemd user service'
 for (const el of document.querySelectorAll('[data-file]')) {
   el.textContent = mac ? '~/Library/LaunchAgents/dev.agentloft.daemon.plist' : '~/.config/systemd/user/agentloft.service'
+}
+
+if (throwaway) {
+  const login = document.querySelector('input[name="how"][value="login"]')
+  const card = login.closest('.choice')
+  login.disabled = true
+  card.setAttribute('aria-disabled', 'true')
+  const chip = card.querySelector('.al-chip')
+  chip.removeAttribute('data-tone')
+  chip.textContent = 'Not for this folder'
+  card.querySelector('.what').textContent = 'This run uses a throwaway data folder (AGENTLOFT_DATA_DIR), which gets no login item.'
+  const app = document.querySelector('input[name="how"][value="app"]')
+  app.checked = true
+  app.closest('.choice').querySelector('.what').textContent = 'For this session only: a throwaway run is not remembered, so the next launch asks again.'
 }
 
 function show(id) {
@@ -25,10 +41,10 @@ $('back').addEventListener('click', () => show('choose'))
 
 const STEPS = {
   login: { title: 'Adding the login item', todo: '', done: mac ? 'launchd agent dev.agentloft.daemon' : 'agentloft.service, enabled' },
-  start: { title: 'Starting agentloft', todo: '', done: '' },
+  start: { title: 'Starting agentloft', todo: throwaway ? 'for this session only' : '', done: '' },
   signin: { title: 'Signing this app in', todo: 'with this computer’s own key, no link needed', done: 'with this computer’s own key, no link needed' },
 }
-const WORDS = { done: 'done', busy: 'working', failed: 'failed', todo: 'not started' }
+const WORDS = { done: 'done', busy: 'working', failed: 'failed', todo: 'not started', skipped: 'skipped' }
 const rows = new Map()
 let how = 'login'
 
@@ -37,6 +53,12 @@ function mark(state) {
     const s = document.createElement('span')
     s.className = 'ok'
     s.innerHTML = '<svg class="al-i" viewBox="0 0 24 24" role="img" aria-label="done"><path d="M5 12l5 5 9-10"/></svg>'
+    return s
+  }
+  if (state === 'skipped') {
+    const s = document.createElement('span')
+    s.className = 'skip'
+    s.innerHTML = '<svg class="al-i" viewBox="0 0 24 24" role="img" aria-label="skipped"><path d="M6 12h12"/></svg>'
     return s
   }
   const s = document.createElement('span')
@@ -59,7 +81,7 @@ function begin() {
   const list = $('progress').querySelector('.steps')
   rows.clear()
   list.replaceChildren()
-  for (const step of how === 'login' ? ['login', 'start', 'signin'] : ['start', 'signin']) {
+  for (const step of how === 'login' || throwaway ? ['login', 'start', 'signin'] : ['start', 'signin']) {
     const li = document.createElement('li')
     const t = document.createElement('span')
     t.className = 't'
@@ -96,8 +118,8 @@ function progress(p) {
     $('failed').hidden = false
     return
   }
-  setRow(p.step, p.state, p.state === 'done' && p.text ? p.text : undefined)
-  if (p.state === 'done') $('said').textContent = `${STEPS[p.step].title}: done`
+  setRow(p.step, p.state, (p.state === 'done' || p.state === 'skipped') && p.text ? p.text : undefined)
+  if (p.state === 'done' || p.state === 'skipped') $('said').textContent = `${STEPS[p.step].title}: ${WORDS[p.state]}`
 }
 
 $('how').addEventListener('submit', (e) => {
