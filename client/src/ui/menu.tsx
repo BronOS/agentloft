@@ -6,7 +6,7 @@
 
 import type { CommandId } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
-import { where } from '../keys.ts'
+import { where as here } from '../keys.ts'
 import { Icon } from './kit.tsx'
 import type { IconName } from './icons.ts'
 import {
@@ -262,7 +262,7 @@ export function MenuItem({
   command,
   ...rest
 }: { onSelect: () => void; danger?: boolean; command?: CommandId } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onSelect'>) {
-  const key = command ? keyOf(command, where()) : null
+  const key = command ? keyOf(command, here()) : null
   return (
     <button
       type="button"
