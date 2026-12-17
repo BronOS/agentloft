@@ -55,6 +55,63 @@ pub struct MenuEntry {
     pub scope: MenuScope,
 }
 
+/// Where a New tab menu entry opens. Copied when it opens, so editing the entry never moves a running program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum EntryPlace {
+    /// A tab of its own.
+    #[default]
+    Tab,
+    /// Beside the focused pane, to its right.
+    Split,
+    /// A tab in the bottom panel.
+    Bottom,
+    /// A tab in the right panel.
+    Right,
+    /// Over the window, in the stack of overlays.
+    Overlay,
+}
+
+/// A key chord, by the key's place on the keyboard (`KeyboardEvent.code`), so it works under any layout. `meta` is
+/// the preset's main key: ⌘ under the ⌘ preset, Ctrl under the Ctrl presets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Shortcut {
+    pub code: String,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+}
+
+/// A keyboard preset: which keys the app takes from programs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Preset {
+    /// ⌘ keys (the default on macOS).
+    Cmd,
+    /// Ctrl in place of ⌘ (the default elsewhere).
+    Ctrl,
+    /// Ctrl+Shift, so every Ctrl key stays with the program.
+    CtrlShift,
+}
+
+/// The keyboard preset per kind of device: a Mac's, and every other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct KeyPreset {
+    pub mac: Preset,
+    pub other: Preset,
+}
+
+/// What an explicit Quit of the desktop app does with the daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WhenAppQuits {
+    /// The daemon and every program keep running.
+    Keep,
+    /// The daemon stops, and every program with it.
+    Stop,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {

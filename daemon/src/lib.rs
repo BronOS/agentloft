@@ -16,6 +16,8 @@ pub mod handlers {
     pub mod terminal;
 }
 pub mod http;
+pub mod label;
+pub mod layout;
 pub mod outbox;
 pub mod ports;
 pub mod projects;

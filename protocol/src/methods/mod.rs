@@ -9,7 +9,10 @@ use crate::event::EventInfo;
 use crate::method::MethodInfo;
 
 mod access;
+mod agents;
 mod client;
+mod layout;
+mod overlay;
 mod project;
 mod settings;
 mod state;
@@ -17,7 +20,10 @@ mod system;
 mod terminal;
 
 pub use access::*;
+pub use agents::*;
 pub use client::*;
+pub use layout::*;
+pub use overlay::*;
 pub use project::*;
 pub use settings::*;
 pub use state::*;
@@ -180,6 +186,39 @@ registry! {
         RedeemKind,
         RedeemRequest,
         RedeemResponse,
+        NodeId,
+        EntryId,
+        Axis,
+        Split,
+        Group,
+        Item,
+        Top,
+        Docked,
+        Opener,
+        Overlay,
+        Layout,
+        ProjectLayout,
+        LayoutItem,
+        Side,
+        Zone,
+        MoveTo,
+        LayoutRefusal,
+        LayoutChangedData,
+        CoreIcon,
+        Button,
+        FrameBy,
+        Frame,
+        FrameWhat,
+        FrameEventData,
+        AgentId,
+        Choice,
+        AgentModel,
+        AgentInfo,
+        EntryPlace,
+        Shortcut,
+        Preset,
+        KeyPreset,
+        WhenAppQuits,
         crate::envelope::PrincipalKind,
         crate::envelope::ErrorCode,
         crate::envelope::WireError,
