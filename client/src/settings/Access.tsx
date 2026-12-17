@@ -63,7 +63,7 @@ function DeviceRow({ d, me }: { d: DeviceInfo; me: string | null }) {
         </small>
       </div>
       {d.id === LOCAL_DEVICE ? (
-        // This Mac holds the local token file: the daemon refuses to remove it, so nothing offers to. Another
+        // This computer holds the local token file: the daemon refuses to remove it, so nothing offers to. Another
         // trusted device can still be removed.
         <small className="hint">Always has access</small>
       ) : (
