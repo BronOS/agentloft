@@ -8,10 +8,13 @@
 .window:has(> .panel.left):has(> .panel.right) { grid-template-columns: auto minmax(0, 1fr) auto; }
 .window:has(> .panel.left) > .centre { grid-column: 2; }
 .window:has(> .panel.left) > .panel.right { grid-column: 3; }
-.panel.left { grid-column: 1; grid-row: 2; margin: 0 0 var(--gap) var(--gap); min-width: 0; }
+.panel.left { grid-column: 1; grid-row: 2 / -1; margin: 0 0 var(--gap) var(--gap); min-width: 0; }
 .window:has(> .panel.bottom) { grid-template-rows: var(--al-bar-h) minmax(0, 1fr) auto; }
 .panel.right { grid-column: 2; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
 .panel.bottom { grid-column: 1 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap); min-height: 0; }
+/* The left panel runs the window's full height; the bottom panel starts to its right. */
+.window:has(> .panel.left) > .panel.bottom { grid-column: 2 / -1; margin-left: 0; }
+.window:has(> .panel.left) > .sep[aria-orientation='horizontal'] { grid-column: 2 / -1; margin-left: 0; }
 .panel .pb { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--al-term-bg); }
 .panel .pb > .cb { flex: 1; }
 .panel-btns { display: contents; }
@@ -25,7 +28,7 @@
 .ch-tab { height: 26px; padding: 0 9px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-weight: 500; gap: 6px; white-space: nowrap; }
 .ch-tab[aria-selected='true'] { background: var(--al-surface-3); color: var(--al-fg); }
 .dtab { display: inline-flex; align-items: center; }
-.dtab .x { width: 18px; height: 18px; padding: 0; margin-left: -2px; border: 0; background: none; border-radius: 4px; color: var(--al-fg-subtle); opacity: 0; }
+.dtab .x { width: 24px; height: 24px; padding: 0; margin-left: -4px; border: 0; background: none; border-radius: 4px; color: var(--al-fg-subtle); opacity: 0; }
 .dtab:is(:hover, :focus-within) .x, .dtab:has([aria-selected='true']) .x { opacity: 1; }
 .dtab .x:hover { color: var(--al-fg); }
 .dtab .x svg { width: 12px; height: 12px; }
@@ -38,10 +41,12 @@
 
 /* ── A frame's header: the title and buttons its opener set, and agentloft's own ✕, which ends the program. ── */
 .frame { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.fh { flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); min-width: 0; }
+.fh { flex: none; overflow: hidden; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); min-width: 0; }
 .fh .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fh .meta { color: var(--al-fg-subtle); white-space: nowrap; }
 .fh .sp { flex: 1; }
+.obs { display: flex; gap: 6px; min-width: 0; overflow: hidden; flex: 0 1 auto; }
+.obs .ob { flex: 0 1 auto; min-width: 0; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
 .fh .ob { height: 20px; padding: 0 7px; font-size: var(--al-text-s); font-weight: 500; border-radius: 5px; }
 .fh .fx { flex: none; width: 20px; height: 20px; padding: 0; border: 0; background: none; color: var(--al-fg-subtle); border-radius: 4px; }
 .fh .fx:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
@@ -74,7 +79,11 @@ body.resizing { -webkit-user-select: none; user-select: none; }
 body.resizing.h { cursor: col-resize; }
 body.resizing.v { cursor: row-resize; }
 
-/* Narrow: no panels. */
+/* Narrow: the panels that show stack under the centre, one row each, so the centre keeps the window's width and the
+   docked programs stay reachable. */
 @media (max-width: 760px) {
-  .panel, .window > .sep, .panel-btns { display: none !important; }
+  .window { grid-auto-rows: minmax(0, 28dvh); }
+  .window > .centre { grid-column: 1 !important; }
+  .window > .sep { display: none !important; }
+  .window > .panel { grid-column: 1 !important; grid-row: auto !important; width: auto !important; height: auto !important; margin: 0 6px 6px !important; }
 }

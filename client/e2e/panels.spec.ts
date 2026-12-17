@@ -514,9 +514,10 @@ test('the left, right and bottom panels at once do not overlap each other or the
     // Left, centre and right side by side, in that order.
     expect(l.x + l.width).toBeLessThanOrEqual(c.x)
     expect(c.x + c.width).toBeLessThanOrEqual(r.x)
-    // The bottom panel below all three, and as wide as they are together.
-    for (const x of [l, c, r]) expect(x.y + x.height).toBeLessThanOrEqual(b.y)
-    expect(b.x).toBeLessThanOrEqual(l.x)
+    // The left panel runs full height; the bottom panel starts at its right edge, below the centre and the right panel.
+    for (const x of [c, r]) expect(x.y + x.height).toBeLessThanOrEqual(b.y)
+    expect(b.x).toBeGreaterThanOrEqual(l.x + l.width)
+    expect(l.y + l.height).toBeGreaterThanOrEqual(b.y + b.height - 1)
     expect(b.x + b.width).toBeGreaterThanOrEqual(r.x + r.width)
     // Everything inside the window.
     const vp = page.viewportSize()!

@@ -113,7 +113,7 @@ test('a right click on a tab opens its menu: Rename…, Split ›, Group ›, th
     'Move to the right panel',
     'Move to the left panel',
     'Fit to this screen',
-    'Close',
+    /^Close/,
   ])
   await expect(menu.getByRole('menuitem', { name: 'Rename…' })).toBeFocused()
   // Esc closes it, and focus goes back to the tab.
