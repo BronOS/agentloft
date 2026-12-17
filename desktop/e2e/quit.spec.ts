@@ -64,7 +64,7 @@ test('a stop closes the windows', async () => {
     await s.call('daemon.stop', {})
     expect(await exited(d)).toBe(0)
     if (process.platform !== 'darwin') await gone
-    const saved = JSON.parse(readFileSync(join(sb.home, '.config/agentloft/windows.json'), 'utf8')) as { project: string | null }[]
+    const saved = JSON.parse(readFileSync(join(sb.data, 'desktop/windows.json'), 'utf8')) as { project: string | null }[]
     expect(saved.map((w) => w.project).toSorted()).toEqual([null, p.id].toSorted())
     expect(existsSync(join(sb.data, 'run/aloft.sock')), 'nothing started it again').toBe(false)
     // The next launch, with agentloft running again, brings the windows back.
