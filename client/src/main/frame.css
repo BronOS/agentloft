@@ -38,7 +38,7 @@
 
 /* ── A frame's header: the title and buttons its opener set, and agentloft's own ✕, which ends the program. ── */
 .frame { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.fh { flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); min-width: 0; }
+.fh { flex: none; overflow: hidden; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); min-width: 0; }
 .fh .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fh .meta { color: var(--al-fg-subtle); white-space: nowrap; }
 .fh .sp { flex: 1; }

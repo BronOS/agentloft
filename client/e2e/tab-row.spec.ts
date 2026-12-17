@@ -271,3 +271,17 @@ test("an opener's long buttons never push a pane's close button out of sight", a
   const x = (await close.boundingBox())!
   expect(x.x + x.width).toBeLessThanOrEqual(f.x + f.width)
 })
+
+test("a title's stack of combining marks never draws outside its pane's header", async ({ page }) => {
+  const s = await row('marks-title')
+  await owner.call('frame.set', { terminal: s.t1, title: `a${'́'.repeat(200)}` })
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${s.project}/t/${s.t1}`)
+  const header = page.locator('.frame .fh').first()
+  await expect(header.locator('.t')).toBeVisible()
+  const h = (await header.boundingBox())!
+  const t = (await header.locator('.t').boundingBox())!
+  expect(t.y).toBeGreaterThanOrEqual(h.y)
+  expect(t.y + t.height).toBeLessThanOrEqual(h.y + h.height)
+  expect(await header.evaluate((el) => getComputedStyle(el).overflow)).toBe('hidden')
+})
