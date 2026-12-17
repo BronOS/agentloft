@@ -38,3 +38,5 @@
 .entry-form .al-seg input,
 .places input { inset: 0; width: 100%; height: 100%; margin: 0; pointer-events: auto; cursor: pointer; }
 .places label:has(input:disabled) input { cursor: default; }
+.entry-form .al-seg label:has(input:disabled) { opacity: 0.45; }
+.entry-form .al-seg label:has(input:disabled) input { cursor: default; }

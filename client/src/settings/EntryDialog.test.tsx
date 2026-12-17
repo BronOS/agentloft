@@ -188,6 +188,9 @@ describe('the entry dialog', () => {
       expect((within(dialog).getByRole('radio', { name: p }) as HTMLInputElement).disabled).toBe(true)
     }
     expect((within(dialog).getByRole('radio', { name: 'Overlay' }) as HTMLInputElement).checked).toBe(true)
+    // And always a shell.
+    for (const k of ['Agent', 'Command']) expect((within(dialog).getByRole('radio', { name: k }) as HTMLInputElement).disabled).toBe(true)
+    expect((within(dialog).getByRole('radio', { name: 'Shell' }) as HTMLInputElement).checked).toBe(true)
     expect(within(dialog).getByText('The quick terminal is always an overlay.')).toBeTruthy()
   })
 

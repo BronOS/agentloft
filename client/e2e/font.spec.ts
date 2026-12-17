@@ -45,7 +45,10 @@ test('changing the font of an open terminal changes its cell size', async ({ con
   await settings.goto(`${daemon.url}/settings/appearance`)
   const menu = settings.getByLabel('Font')
   await expect(menu).toBeEnabled()
-  const families = (await menu.locator('option').allTextContents()).filter((f) => !f.endsWith('(not installed)'))
+  // The families by value: the built-in one is labelled "(built in)", a missing saved one "(not installed)".
+  const families = await menu
+    .locator('option')
+    .evaluateAll((os) => (os as HTMLOptionElement[]).filter((o) => !o.text.endsWith('(not installed)')).map((o) => o.value))
   const [one, other] = await twoFonts(settings, families)
   const size = settings.getByLabel('Size')
   await size.fill(String(SIZE))

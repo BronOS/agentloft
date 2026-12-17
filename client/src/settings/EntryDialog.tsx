@@ -34,7 +34,7 @@ const PLACE_HELP: Record<EntryPlace, string> = {
   right: 'A tab in the right panel.',
   overlay: 'Over the window. Its shortcut hides it, ✕ ends it; Esc goes to the program.',
 }
-/** The quick terminal: always there, always an overlay; only its name, size and key change. */
+/** The quick terminal: always there, always a shell in an overlay; only its name, size and key change. */
 export const QUICK = 'quick'
 const DEFAULT = 'default'
 
@@ -189,7 +189,7 @@ export function EntryDialog({
             <legend className="al-sr">Kind</legend>
             {KINDS.map(([k, name]) => (
               <label key={k}>
-                <input type="radio" name={`${id}-k`} value={k} checked={kind === k} onChange={() => setKind(k)} />
+                <input type="radio" name={`${id}-k`} value={k} checked={kind === k} disabled={quick && k !== 'shell'} onChange={() => setKind(k)} />
                 {name}
               </label>
             ))}
