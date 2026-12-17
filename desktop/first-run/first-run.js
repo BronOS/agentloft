@@ -33,6 +33,9 @@ function show(id) {
   if (id !== 'choose') h?.focus()
 }
 
+// Enter continues, and the page stays at its top: the heading first, as it reads (autofocus would scroll to the button).
+$('continue').focus({ preventScroll: true })
+
 $('choose').addEventListener('submit', (e) => {
   e.preventDefault()
   show('how')

@@ -137,3 +137,24 @@ test('main adds no login item for a throwaway data folder, whatever the page ask
     sb.done()
   }
 })
+
+test('the first-run window shows each step whole, from its heading to its button', async () => {
+  const sb = sandbox()
+  const app = await launch(sb)
+  try {
+    const page = await windowAt(app, 'agentloft-app://first-run/')
+    const whole = async (heading: string, button: string) => {
+      const h = (await page.getByRole('heading', { name: heading }).boundingBox())!
+      const b = (await page.getByRole('button', { name: button }).boundingBox())!
+      const view = await page.evaluate(() => ({ h: innerHeight, top: scrollY }))
+      expect({ top: view.top, heading: h.y >= 0, button: b.y + b.height <= view.h }, heading).toEqual({ top: 0, heading: true, button: true })
+    }
+    await whole('Welcome to agentloft', 'Continue')
+    expect(await page.evaluate(() => document.activeElement?.textContent), 'Enter continues').toBe('Continue')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await whole('How should agentloft start?', 'Start agentloft')
+  } finally {
+    await app.close()
+    sb.done()
+  }
+})
