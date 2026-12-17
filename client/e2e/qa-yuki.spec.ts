@@ -2,6 +2,7 @@
 // on the integration tip 9fdee03 and names the rule it checks. Run: `pnpm -C client e2e --project=chromium` with
 // `qa-yuki` as a filter, e.g. `pnpm -C client exec playwright test e2e/qa-yuki.spec.ts --project=chromium`.
 
+import AxeBuilder from '@axe-core/playwright'
 import type { Client } from '@agentloft/sdk/client.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { signIn } from './pages.ts'
@@ -72,4 +73,42 @@ test('Q3: no Mac wording on a Linux daemon and a non-Mac browser', async ({ page
     .filter(([, text]) => /\bmac(os|s)?\b/i.test(text))
     .map(([where]) => where)
   expect(withMac, 'places that say Mac or macOS on Linux').toEqual([])
+})
+
+test('Q4: "Open in a new window" twice gives one window per project, not two (design §7: a named window target per project)', async ({ page, context }) => {
+  await freshProject(daemon, owner, 'windows', 2)
+  await signIn(page, daemon)
+  const openInNewWindow = async () => {
+    await page.getByRole('banner').getByRole('button', { name: /^Project/ }).click()
+    await page.getByRole('menuitem', { name: 'Open in a new window' }).click()
+    await page.waitForTimeout(1000)
+  }
+  await openInNewWindow()
+  expect(context.pages(), 'the first click opens the second window').toHaveLength(2)
+  await openInNewWindow()
+  expect(context.pages(), 'the second click goes to that window, it does not open a third').toHaveLength(2)
+})
+
+const axeRule = async (page: import('@playwright/test').Page, rule: string) =>
+  (await new AxeBuilder({ page }).withRules([rule]).exclude('.xterm-screen').analyze()).violations.flatMap((v) =>
+    v.nodes.map((n) => n.target.join(' ')),
+  )
+
+test('Q5: the ✕ on a side panel tab is a 24 px target (WCAG 2.2 AA, the bar a11y.spec.ts sets)', async ({ page }) => {
+  const { project, tabs } = await freshProject(daemon, owner, 'targets', 3)
+  const dock = (t: number, where: 'left' | 'right') =>
+    owner.call('layout.move', { project, item: { kind: 'terminal', terminal: t }, to: { kind: 'dock', where } })
+  await dock(tabs[1]!, 'left')
+  await dock(tabs[2]!, 'right')
+  await signIn(page, daemon)
+  await expect(page.getByRole('complementary', { name: 'Right panel' })).toBeVisible()
+  expect(await axeRule(page, 'target-size')).toEqual([])
+})
+
+test('Q6: the shortcut field in the entry dialog has the words it shows in its name (WCAG 2.5.3)', async ({ page }) => {
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/settings/new-tab`)
+  await page.getByRole('button', { name: 'Add entry' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  expect(await axeRule(page, 'label-content-name-mismatch')).toEqual([])
 })
