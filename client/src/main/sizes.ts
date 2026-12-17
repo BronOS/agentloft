@@ -14,7 +14,7 @@ export interface KeyStore {
 /** What a view needs to come back as it was: each group's or split's shown member, and the pane chosen. */
 export type Restore = { shown: Record<NodeId, string>; focused: number | null }
 
-type Saved = { sizes: Record<string, number>; restore?: Restore; told: number[] }
+type Saved = { sizes: Record<string, number>; restore?: Restore; told: number[]; hidden: string[] }
 
 /** This browser's storage; null where there is none (or it may not be used): then nothing outlives the page. */
 export function browserStore(): KeyStore | null {
@@ -37,11 +37,12 @@ function read(store: KeyStore | null, project: ProjectId): Saved {
   } catch {
     raw = null
   }
-  const out: Saved = { sizes: {}, told: [] }
+  const out: Saved = { sizes: {}, told: [], hidden: [] }
   if (!isRecord(raw)) return out
   if (isRecord(raw.sizes))
     for (const [k, v] of Object.entries(raw.sizes)) if (typeof v === 'number' && v >= 0 && v <= 1) out.sizes[k] = v
   if (Array.isArray(raw.told)) out.told = raw.told.filter((t): t is number => Number.isInteger(t))
+  if (Array.isArray(raw.hidden)) out.hidden = raw.hidden.filter((h): h is string => typeof h === 'string')
   const r = raw.restore
   if (isRecord(r) && isRecord(r.shown) && (r.focused === null || Number.isInteger(r.focused))) {
     const shown: Record<NodeId, string> = {}
@@ -84,6 +85,15 @@ export function loadRestore(project: ProjectId, store: KeyStore | null = browser
 
 export function saveRestore(project: ProjectId, r: Restore, store: KeyStore | null = browserStore()): void {
   write(store, project, (s) => ({ ...s, restore: { shown: { ...r.shown }, focused: r.focused } }))
+}
+
+/** The panels ("bottom", "right") this device's person hid; a panel with programs shows unless it is named here. */
+export function loadHidden(project: ProjectId, store: KeyStore | null = browserStore()): string[] {
+  return read(store, project).hidden
+}
+
+export function saveHidden(project: ProjectId, side: string, hidden: boolean, store: KeyStore | null = browserStore()): void {
+  write(store, project, (s) => ({ ...s, hidden: [...s.hidden.filter((h) => h !== side), ...(hidden ? [side] : [])] }))
 }
 
 /**

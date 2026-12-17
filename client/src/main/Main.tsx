@@ -1,10 +1,11 @@
 // The main window: a shell with slots. It holds what the window knows (its project, layout and view) and does (its
 // actions), and each part draws in a file of its own: the bar, the centre, the panels, the overlays and the dialogs.
-// The guest view is the same window with less: no rail, no + menu, no settings, the project button disabled.
+// The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
 import type { Layout, ProjectId, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
+import { panes, topOf } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { HereContext, useApp, WinContext, type Ask, type Here, type Win } from '../context.ts'
 import { listen, setWhere } from '../keys.ts'
@@ -13,15 +14,14 @@ import { focus } from '../terminal/focus.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
-import { Bar, SideContext, useSidePanel } from './Bar.tsx'
+import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
-import { Overlays } from './Overlays.tsx'
+import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
 import { panelCommands, Panels } from './Panels.tsx'
-import { loadRestore, type Restore } from './sizes.ts'
-import { guestSelection, selection } from './tabs.ts'
-
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
+import { openSwitcher } from './Switcher.tsx'
+import { guestSelection, selection, successorOf } from './tabs.ts'
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] }
 
@@ -58,12 +58,20 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   const { project, tab } = guest ? guestSelection(model, route.terminal) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
-  const side = useSidePanel()
-  const [panels, setPanels] = useState<Record<'bottom' | 'right', boolean>>({ bottom: false, right: false })
+  // A panel shows once the person opened it, or when it holds programs and this device did not hide it last time.
+  const [chosen, setChosen] = useState<Partial<Record<'bottom' | 'right', boolean>>>({})
+  const [decided, setDecided] = useState<string | null>(null)
+  const sides = (['bottom', 'right'] as const).filter((s) => layout[s].length > 0)
+  // The first layout that holds programs in a panel decides it, once per project (set while drawing, as the view is).
+  if (project && !guest && decided !== project.id && sides.length > 0) {
+    const hidden = loadHidden(project.id)
+    setDecided(project.id)
+    setChosen({ ...chosen, ...Object.fromEntries(sides.filter((s) => chosen[s] === undefined).map((s) => [s, !hidden.includes(s)])) })
+  }
+  const panels = { bottom: chosen.bottom ?? false, right: chosen.right ?? false }
   const [fresh, setFresh] = useState<number | null>(null)
 
   const go = (p: string | undefined, terminal?: number) => {
-    side.setDrawer(() => false)
     navigate(guest ? { page: 'guest', ...(terminal === undefined ? {} : { terminal }) } : { page: 'main', ...(p ? { project: p } : {}), ...(terminal === undefined ? {} : { terminal }) })
   }
 
@@ -78,11 +86,55 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     focusTerminal(terminal)
   }
 
+  /** The layout now and the one before, so a terminal just gone from it still has a place to give way from. */
+  const seen = useRef({ now: layout, was: layout })
+  /** The view's shown members as they are now. */
+  const shownNow = useRef<Readonly<Record<string, string>>>({})
+  useEffect(() => {
+    if (seen.current.now !== layout) seen.current = { now: layout, was: seen.current.now }
+  }, [layout])
+  /** What takes a terminal's place in the tab row: its group's or split's next member, else the previous, else the
+   * next tab, else the previous (the view's own rule, so the address follows what the view shows). */
+  const placeOf = (terminal: number): number | null => {
+    const { now: l, was } = seen.current
+    return successorOf(topOf(l, terminal) ? l : was, terminal, shownNow.current)
+  }
+
   // What the actions read when they run: the window as it is then, not as it was drawn.
   const now = useRef({ project, model, tab, go, pick })
   useEffect(() => {
     now.current = { project, model, tab, go, pick }
   })
+
+  /** Opens, hides or (without `open`) toggles a panel, and keeps the person's choice for this window. */
+  const setPanel = (which: 'bottom' | 'right', open?: boolean) => {
+    const p = now.current.project
+    setChosen((c) => {
+      const next = open ?? !(c[which] ?? false)
+      if (p) saveHidden(p.id, which, !next)
+      return { ...c, [which]: next }
+    })
+  }
+
+  /** A terminal this window opened and has not yet seen placed: it gets the address once the layout puts it in the
+   * tab row, and is let go once the layout puts it anywhere else. */
+  const waiting = useRef<{ terminal: number; project: string; from: number | null } | null>(null)
+  const placedNow = (l: Layout) => {
+    const w = waiting.current
+    if (!w) return
+    if (topOf(l, w.terminal)) {
+      waiting.current = null
+      cameFrom.current = w.from !== null ? { opened: w.terminal, from: w.from } : null
+      now.current.go(w.project, w.terminal)
+      focusTerminal(w.terminal)
+    } else if ([...l.left, ...l.right, ...l.bottom, ...l.overlays].some((i) => panes(i).includes(w.terminal))) {
+      waiting.current = null
+      // Opened into a panel: the panel opens.
+      for (const side of ['bottom', 'right'] as const) if (l[side].some((i) => panes(i).includes(w.terminal))) setPanel(side, true)
+    }
+  }
+  // Every drawing: cheap, and a no-op once the terminal is placed.
+  useEffect(() => placedNow(layout))
 
   // Read when an action runs, never while drawing: the actions are made once, for the window's life.
   const deps: ActionDeps = {
@@ -92,14 +144,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     shown: () => now.current.tab?.terminal ?? null,
     notice,
     ask: askDialog,
-    panel: (which, open) => setPanels((p) => ({ ...p, [which]: open ?? !p[which] })),
+    panel: setPanel,
     opened: (terminal) => {
       const { project: p, tab: from, model: m } = now.current
       setFresh(terminal)
       if (!p || !(m.settings?.switchToOpened ?? true)) return
-      cameFrom.current = from ? { opened: terminal, from: from.terminal } : null
-      now.current.go(p.id, terminal)
-      focusTerminal(terminal)
+      // Only a terminal placed in the tab row gets the address; one opened into a panel or an overlay stays there.
+      // The layout that places it may come before or after the open's answer.
+      waiting.current = { terminal, project: p.id, from: from?.terminal ?? null }
+      placedNow(seen.current.now)
     },
     closed: (terminal, next) => {
       const { project: p, tab: shown, pick: pickNow, go: goNow } = now.current
@@ -107,7 +160,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       // with the shown one.
       if (terminal !== shown?.terminal) {
         if (shown) focusTerminal(shown.terminal)
-      } else if (p && next !== null) pickNow(p.id, next)
+      } else if (p && next !== null) pickNow(p.id, placeOf(terminal) ?? next)
       else goNow(p?.id)
     },
     openProject: (id: ProjectId, newWindow: boolean) => (newWindow ? projectWindow(id) : now.current.go(id)),
@@ -129,7 +182,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       const at = was.findIndex((t) => t.terminal === shown)
       const still = (t: TabInfo) => tabs.some((x) => x.terminal === t.terminal)
       const back = cameFrom.current?.opened === shown ? tabs.find((t) => t.terminal === cameFrom.current?.from) : undefined
-      const next = back ?? was.slice(at + 1).find(still) ?? was.slice(0, Math.max(at, 0)).toReversed().find(still)
+      const inRow = placeOf(shown)
+      const next = back ?? tabs.find((t) => t.terminal === inRow) ?? was.slice(at + 1).find(still) ?? was.slice(0, Math.max(at, 0)).toReversed().find(still)
       const gone = was[at]
       const closed = gone?.state.kind === 'exited' ? gone.state.closed : null
       if (next) go(project.id, next.terminal)
@@ -144,32 +198,26 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     setViewed({ project: projectId, ...viewOf(layout, tab?.terminal ?? null, projectId ? loadRestore(projectId) : undefined) })
   useEffect(() => viewed.set(layout), [viewed, layout])
   useEffect(() => {
+    shownNow.current = viewed.view.shown
+    return viewed.view.onChange(() => (shownNow.current = viewed.view.shown))
+  }, [viewed])
+  useEffect(() => {
     if (tab) viewed.view.show(tab.terminal)
   }, [viewed, tab])
 
-  const step = (by: number) => {
-    if (!tabs.length) return
-    const at = tabs.findIndex((t) => t.terminal === tab?.terminal)
-    const next = tabs[(at + by + tabs.length) % tabs.length]!
-    go(project?.id, next.terminal)
-  }
 
   const handlers = useRef<CommandHandlers>(NONE)
-  useEffect(() => listen(() => handlers.current, (entry) => void actions.openEntry(entry)), [actions])
+  const byKey = useRef<(entry: string) => void>(() => {})
+  useEffect(() => listen(() => handlers.current, (entry) => byKey.current(entry)), [])
   useEffect(() => setWhere({ project: project?.id ?? null }), [project?.id])
 
-  // The keys a browser's column of the table has not: ⌃Tab walks the tabs, ⌘B shows or hides the tab list.
+  // The key a browser's column of the table has not: ⌃Tab opens the switcher there too.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const cmd = isMac ? e.metaKey : e.ctrlKey
       if (document.querySelector('dialog[open]')) return
-      const key = e.key.toLowerCase()
       if (e.ctrlKey && e.key === 'Tab') {
         e.preventDefault()
-        step(e.shiftKey ? -1 : 1)
-      } else if (!guest && cmd && !e.shiftKey && key === 'b') {
-        e.preventDefault()
-        side.setLeft((l) => !l)
+        openSwitcher({ ask: askDialog }, e.shiftKey)
       }
     }
     addEventListener('keydown', onKey)
@@ -197,31 +245,25 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     handlers.current = {
       ...NONE,
       ...panelCommands(win),
-      searchTabs: () => askDialog({ kind: 'find' }),
-      nextTab: () => step(1),
-      previousTab: () => step(-1),
-      settings: guest ? null : () => navigate({ page: 'settings' }),
+      ...tabCommands(win, model),
+      // Last: over an overlay without the keys, the move-focus keys give it the keys.
+      ...overlayCommands(win),
     }
+    byKey.current = (entry) => openEntryByKey(win, entry, model.settings?.newTabMenu ?? [])
   })
   const here: Here = { tab, fresh, pick }
 
   return (
     <WinContext.Provider value={win}>
       <HereContext.Provider value={here}>
-        <SideContext.Provider value={side}>
-          <div
-            className={`window${side.drawer ? ' drawer-open' : ''}`}
-            data-left={side.left ? 'open' : 'closed'}
-            data-guest={guest ? '' : undefined}
-          >
-            <Bar />
-            <Centre />
-            <Panels />
-            <Overlays />
-            <DialogHost />
-            <Toasts />
-          </div>
-        </SideContext.Provider>
+        <div className="window" data-guest={guest ? '' : undefined}>
+          <Bar />
+          <Centre />
+          <Panels />
+          <Overlays />
+          <DialogHost />
+          <Toasts />
+        </div>
       </HereContext.Provider>
     </WinContext.Provider>
   )

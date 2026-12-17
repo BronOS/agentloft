@@ -50,10 +50,7 @@ test('hiding a panel keeps its programs', async ({ page }) => {
   await dock(logs)
   const { bottom, button, keys } = await open(page)
 
-  // Closed, with a program in it: the button says so.
-  await expect(button).toHaveAttribute('aria-pressed', 'false')
-  await expect(button).toHaveAccessibleDescription(/logs running in it/)
-  await button.click()
+  // A program in it: the panel is shown at the start.
   await expect(bottom).toBeVisible()
   await expect(bottom.getByRole('tab', { name: 'logs' })).toHaveAttribute('aria-selected', 'true')
   await bottom.getByRole('tab', { name: 'logs' }).click()
@@ -80,6 +77,31 @@ test('hiding a panel keeps its programs', async ({ page }) => {
   await expect(button).not.toHaveAccessibleDescription(/running in it/)
 })
 
+test('a panel with programs is shown when the window opens, until the person hides it', async ({ page }) => {
+  await dock(await shell('kept'))
+  const { bottom, button } = await open(page)
+  await expect(bottom).toBeVisible()
+  await expect(button).toHaveAttribute('aria-pressed', 'true')
+
+  await page.reload()
+  await expect(bottom).toBeVisible()
+  await bottom.getByRole('button', { name: 'Hide the bottom panel' }).click()
+  await expect(bottom).toBeHidden()
+
+  // Hidden stays hidden for this window across reloads; the program is still there.
+  await page.reload()
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect(bottom).toBeHidden()
+  await button.click()
+  await expect(bottom.getByRole('tab', { name: 'kept' })).toBeVisible()
+})
+
+test('a panel with no programs stays closed on a fresh page', async ({ page }) => {
+  const { bottom, button } = await open(page)
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect(bottom).toBeHidden()
+})
+
 test('a misplaced terminal is told once', async ({ page }) => {
   const lost = await shell('lost')
   await signIn(page, daemon)
@@ -99,7 +121,7 @@ test('a misplaced terminal is told once', async ({ page }) => {
 
   // Again in this browser: the same terminals are not told twice. The button shows them, so the layout is in.
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Bottom panel', exact: true })).toHaveAccessibleDescription(/lost/)
+  await expect(page.getByRole('region', { name: 'Bottom panel' }).getByRole('tab', { name: /lost/ })).toBeVisible()
   await expect(told).toHaveCount(0)
 })
 
@@ -154,9 +176,9 @@ test('a splitter works without a mouse', async ({ page }) => {
   await page.keyboard.press('ArrowDown')
   await expect(splitter).toHaveAttribute('aria-valuenow', '70')
 
-  // A double click evens it out.
+  // A double click puts the panel back to its default size.
   await splitter.dblclick()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '50')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '75')
 })
 
 test('closing a docked program gives the keys back', async ({ page }) => {
@@ -164,9 +186,9 @@ test('closing a docked program gives the keys back', async ({ page }) => {
   const theirs = await shell('theirs')
   await dock(mine)
   await dock(theirs)
-  const { button, bottom, keys } = await open(page)
+  const { bottom, keys } = await open(page)
   const centre = page.getByRole('main', { name: 't1' })
-  await button.click()
+  await expect(bottom).toBeVisible()
 
   // Closed here while it has the keys: they go back to the tab on show.
   await bottom.getByRole('tab', { name: 'mine' }).click()
@@ -202,8 +224,8 @@ const job = async (title: string, code: number) =>
 test('a failed docked program says its code', async ({ page }) => {
   const fine = await job('fine-job', 0)
   const bad = await job('bad-job', 3)
-  const { button, bottom, keys } = await open(page)
-  await button.click()
+  const { bottom, keys } = await open(page)
+  await expect(bottom).toBeVisible()
   const toasts = page.getByRole('status')
   /** The person ends a job: Enter in it. */
   const end = async (title: string) => {
@@ -220,4 +242,54 @@ test('a failed docked program says its code', async ({ page }) => {
   await expect.poll(async () => (await state()).tabs.find((t) => t.terminal === bad)?.state.kind ?? 'gone').not.toBe('running')
   await expect(toasts.getByText('bad-job failed with exit code 3.')).toBeVisible()
   await expect(toasts.getByText(/fine-job/)).toHaveCount(0)
+})
+
+const entry = (id: string, label: string) => ({
+  id,
+  label,
+  launch: { kind: 'command' as const, argv: ['sh', '-c', `echo ${id}-up; exec sleep 600`] },
+  scope: 'all' as const,
+  place: 'tab' as const,
+})
+
+test('a program opened into the bottom panel is not drawn in the centre, one opened in the tab row is', async ({ page }) => {
+  const menu = (await state()).settings!.newTabMenu
+  await owner.call('settings.set', { key: 'newTabMenu', value: [...menu, entry('in-panel', 'inpanel'), entry('in-row', 'inrow')] })
+  const { bottom, button } = await open(page)
+  const centre = page.getByRole('main', { name: 't1' })
+  await button.click()
+
+  // Opened from the panel's Open here: the panel shows it; the centre and the address stay on the tab before.
+  await bottom.getByRole('button', { name: 'Open here…' }).click()
+  await page.getByRole('menuitem', { name: /^inpanel/ }).click()
+  await expect(bottom.getByRole('tab', { name: 'inpanel' })).toBeVisible()
+  await expect(centre).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/t/${first}$`))
+
+  // Opened in the tab row from +: the address follows it.
+  await page.getByRole('button', { name: 'New tab', exact: true }).click()
+  await page.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: /^inrow/ }).click()
+  const row = (await state()).tabs.find((t) => t.title === 'inrow')!.terminal
+  await expect(page).toHaveURL(new RegExp(`/t/${row}$`))
+})
+
+const panelEntry = (id: string, label: string, argv: string[]) => ({ id, label, launch: { kind: 'command' as const, argv }, scope: 'all' as const, place: 'bottom' as const })
+
+test('a program opened into the bottom panel becomes the one shown, and opens the panel', async ({ page }) => {
+  const menu = (await state()).settings!.newTabMenu
+  await owner.call('settings.set', { key: 'newTabMenu', value: [...menu, panelEntry('pa', 'pone', ['sleep', '600']), panelEntry('pb', 'ptwo', ['cat'])] })
+  const { bottom, button } = await open(page)
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  const plus = async (label: string) => {
+    await page.getByRole('button', { name: 'New tab', exact: true }).click()
+    await page.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: new RegExp(`^${label}`) }).click()
+  }
+
+  // The panel is closed: opening one opens it, with that one shown.
+  await plus('pone')
+  await expect(bottom.getByRole('tab', { name: /pone|sleep/ })).toHaveAttribute('aria-selected', 'true')
+  // Another one: it is the one shown now.
+  await plus('ptwo')
+  await expect(bottom.getByRole('tab', { name: /ptwo|cat/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(bottom.getByRole('tab', { name: /pone|sleep/ })).toHaveAttribute('aria-selected', 'false')
 })

@@ -605,12 +605,13 @@ impl InputQueue {
 }
 
 /// The child's environment from the daemon's (`base`): without the daemon's own `AGENTLOFT_*` variables (its token
-/// must not reach the program), with `TERM` and `COLORTERM` for xterm.js, and a UTF-8 character locale when the
+/// must not reach the program) but for `AGENTLOFT_DATA_DIR`, so that `aloft` in a tab of a daemon started on another
+/// data folder reaches that daemon, not the default folder's; with `TERM` and `COLORTERM` for xterm.js, and a UTF-8 character locale when the
 /// inherited one is not (dead keys and wide characters need it).
 pub fn child_env(base: &[(String, String)]) -> Vec<(String, String)> {
     const FORCED: [&str; 2] = ["TERM", "COLORTERM"];
     let mut env: Vec<(String, String)> =
-        base.iter().filter(|(k, _)| !k.starts_with("AGENTLOFT_") && !FORCED.contains(&k.as_str())).cloned().collect();
+        base.iter().filter(|(k, _)| !daemons_own(k) && !FORCED.contains(&k.as_str())).cloned().collect();
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
 
@@ -623,6 +624,11 @@ pub fn child_env(base: &[(String, String)]) -> Vec<(String, String)> {
         env.push(("LC_CTYPE".into(), UTF8_LOCALE.into()));
     }
     env
+}
+
+/// A variable of the daemon's own that no child gets: every `AGENTLOFT_` one but the data folder.
+fn daemons_own(name: &str) -> bool {
+    name.starts_with("AGENTLOFT_") && name != agentloft_protocol::paths::DATA_DIR_VAR
 }
 
 /// A UTF-8 locale every supported system has.

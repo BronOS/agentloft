@@ -52,8 +52,15 @@ export function projectId(v: unknown): v is ProjectId {
 export function approveOf(v: unknown): Approve | null {
   if (!plainObject(v)) return null
   if (v.kind === 'pair' && exactKeys(v, ['kind'])) return { kind: 'pair' }
-  if (v.kind === 'invite' && exactKeys(v, ['kind', 'project']) && projectId(v.project)) {
-    return { kind: 'invite', project: v.project }
+  if (v.kind === 'invite' && exactKeys(v, ['kind', 'project', 'scope', 'tabs', 'expires']) && projectId(v.project)) {
+    const { scope, tabs, expires } = v
+    if (scope !== 'all' && scope !== 'only') return null
+    if (expires !== 'hour' && expires !== 'day' && expires !== 'week') return null
+    if (!Array.isArray(tabs) || tabs.length > 1000 || !tabs.every((t) => Number.isInteger(t) && t >= 0 && t < 2 ** 32)) return null
+    // Sorted and each once, as the daemon compares them; "all" names no tab, "only" at least one.
+    const sorted = [...new Set(tabs as number[])].toSorted((a, b) => a - b)
+    if ((scope === 'all') !== (sorted.length === 0)) return null
+    return { kind: 'invite', project: v.project, scope, tabs: sorted, expires }
   }
   return null
 }

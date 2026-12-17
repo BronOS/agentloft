@@ -1,7 +1,11 @@
 // A menu: a `popover="auto"` list of `role=menuitem` buttons, opened by its trigger. The keys follow the mock-ups'
 // kit: Enter, Space or ArrowDown open it with the first item focused; arrows, Home and End move; Tab and Esc close it
 // and focus goes back to the trigger. Placed by CSS anchor positioning where the browser has it, else by script.
+// A submenu is a popover inside its menu, right after its item, so opening it keeps the menu open: the pointer over its
+// item, a click, Enter or → opens it; ← or Esc closes it alone and gives the focus back to its item.
 
+import { Icon } from './kit.tsx'
+import type { IconName } from './icons.ts'
 import {
   useCallback,
   useEffect,
@@ -125,7 +129,7 @@ export function Menu({
         onPointerMove={focusUnderPointer}
         onClick={(e) => {
           const it = (e.target as HTMLElement).closest<HTMLElement>('.al-mi')
-          if (it && !it.dataset.keep) close()
+          if (it && it.dataset.keep === undefined) close()
         }}
       >
         {open ? children : null}
@@ -215,7 +219,7 @@ export function ContextMenu({ at, label, onClose, children }: { at: MenuAt | nul
       onPointerMove={focusUnderPointer}
       onClick={(e) => {
         const it = (e.target as HTMLElement).closest<HTMLElement>('.al-mi')
-        if (it && !it.dataset.keep) close()
+        if (it && it.dataset.keep === undefined) close()
       }}
     >
       {children}
@@ -240,5 +244,123 @@ export function MenuItem({
     >
       {children}
     </button>
+  )
+}
+
+/** Places a submenu beside its item, on the other side when it would leave the window. */
+function placeBeside(item: HTMLElement, menu: HTMLElement): void {
+  const r = item.getBoundingClientRect()
+  const m = menu.getBoundingClientRect()
+  let left = r.right + 4
+  if (left + m.width > innerWidth - 8) left = Math.max(8, r.left - m.width - 4)
+  const top = Math.max(8, Math.min(r.top - 6, innerHeight - m.height - 8))
+  Object.assign(menu.style, { position: 'fixed', inset: 'auto', margin: '0', left: `${left}px`, top: `${top}px` })
+}
+
+/**
+ * An item that opens a submenu (Split ›, Group ›): it only opens it, it never runs a command itself. `label` is its name; the › after it
+ * is drawn but hidden from assistive tech (aria-haspopup says it leads on).
+ */
+export function SubMenu({ label, icon, children }: { label: string; icon?: IconName; children: ReactNode }) {
+  const id = useId()
+  const item = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const focusFirst = useRef(false)
+
+  useEffect(() => {
+    const m = menu.current
+    if (!m) return
+    // Read the state itself, not the event's: a press on the item light-dismisses the submenu and the click opens it
+    // again, and the browser may fold those toggles into one event.
+    const onToggle = () => setOpen(m.matches(':popover-open'))
+    m.addEventListener('toggle', onToggle)
+    return () => m.removeEventListener('toggle', onToggle)
+  }, [])
+  // Placed and, when the keys opened it, its first item focused, once its items are drawn.
+  useEffect(() => {
+    const m = menu.current
+    if (!open || !m || !item.current) return
+    placeBeside(item.current, m)
+    if (focusFirst.current) items(m)[0]?.focus()
+    focusFirst.current = false
+  }, [open])
+
+  const show = (keys: boolean) => {
+    const m = menu.current
+    if (!m) return
+    focusFirst.current = keys
+    if (!m.matches(':popover-open')) m.showPopover()
+    else if (keys) items(m)[0]?.focus()
+    setOpen(true)
+  }
+  const hide = (back: boolean) => {
+    if (back) item.current?.focus()
+    menu.current?.hidePopover()
+  }
+
+  return (
+    <>
+      <button
+        ref={item}
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        className="al-mi"
+        data-keep=""
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={(e) => show(e.detail === 0)}
+        onPointerEnter={() => show(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            e.stopPropagation()
+            show(true)
+          }
+        }}
+        onBlur={(e) => {
+          // Another item of the menu took the focus (the pointer or the arrows): the submenu goes.
+          const to = e.relatedTarget as Node | null
+          if (to && !menu.current?.contains(to) && menu.current?.parentElement?.contains(to)) hide(false)
+        }}
+      >
+        {icon ? <Icon name={icon} /> : null}
+        <span className="al-lbl">{label}</span>
+        <span className="al-key sub" aria-hidden="true">
+          <Icon name="chevr" />
+        </span>
+      </button>
+      <div
+        ref={menu}
+        id={id}
+        className="al-menu al-context al-sub"
+        popover="auto"
+        role="menu"
+        tabIndex={-1}
+        aria-label={label}
+        onKeyDown={(e) => {
+          // Its own keys only: the menu it is in must not move or close too.
+          e.stopPropagation()
+          if (e.key === 'ArrowLeft' || e.key === 'Escape') {
+            e.preventDefault()
+            hide(true)
+          } else if (e.key === 'Tab') {
+            menu.current?.closest<HTMLElement>('.al-menu:not(.al-sub)')?.hidePopover()
+          } else if (menu.current) {
+            const list = items(menu.current)
+            const at = list.indexOf(document.activeElement as HTMLElement)
+            const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[e.key]
+            if (next !== undefined && list.length) {
+              e.preventDefault()
+              list[(next + list.length) % list.length]!.focus()
+            }
+          }
+        }}
+      >
+        {open ? children : null}
+      </div>
+    </>
   )
 }

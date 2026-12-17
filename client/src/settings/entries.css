@@ -8,3 +8,35 @@
 .kmsg .al-notice { box-shadow: none; }
 .kok { display: flex; gap: 6px; align-items: center; color: var(--al-fg-muted); font-size: var(--al-text-s); }
 .kok svg { color: var(--al-status-waiting); }
+
+/* The entry dialog's place tiles, with a picture of where it opens (the mock-up's), and its two-column rows. */
+.places { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 0; padding: 0; border: 0; }
+.places label { position: relative; display: grid; justify-items: center; gap: 4px; padding: 8px 4px 6px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); font-size: var(--al-text-s); color: var(--al-fg-muted); cursor: pointer; }
+.places label:hover { color: var(--al-fg); }
+.places label:has(input:checked) { border-color: var(--al-accent); background: var(--al-accent-soft); color: var(--al-fg); font-weight: 600; }
+.places label:has(input:focus-visible) { outline: 2px solid var(--al-focus); outline-offset: 1px; }
+.places label:has(input:disabled) { opacity: 0.45; cursor: default; }
+.places input { position: absolute; opacity: 0; pointer-events: none; }
+.ppic { width: 56px; height: 30px; }
+.ppic .win { fill: var(--al-bg); stroke: var(--al-border-strong); }
+.ppic .col { fill: var(--al-surface-3); }
+.ppic .area { fill: var(--al-surface-2); stroke: var(--al-border); }
+.ppic .on { fill: var(--al-accent); }
+.entry-form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.entry-form .mde { display: grid; grid-template-columns: 1.2fr 1fr 0.9fr; gap: 12px; }
+.entry-form .al-help.reset { color: var(--al-fg); font-weight: 600; }
+
+/* The list: a row per entry, its place, and its key in this device's keys. */
+.nt-row .lbl small { display: block; }
+.nt-row .pl { color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
+.nt-row .keyish { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.nt-row .keys.lost kbd { text-decoration: line-through; color: var(--al-fg-subtle); }
+
+/* The dialog's radios (Kind, Opens in, Size) are invisible and cover their whole label, so a click anywhere on it
+   lands on the radio itself. */
+.entry-form .al-seg label { position: relative; }
+.entry-form .al-seg input,
+.places input { inset: 0; width: 100%; height: 100%; margin: 0; pointer-events: auto; cursor: pointer; }
+.places label:has(input:disabled) input { cursor: default; }
+.entry-form .al-seg label:has(input:disabled) { opacity: 0.45; }
+.entry-form .al-seg label:has(input:disabled) input { cursor: default; }

@@ -12,80 +12,16 @@ body { margin: 0; overflow: hidden; }
 .signin .al-notice { text-align: start; }
 .cmd { font: 13px var(--al-font-mono); padding: 10px 14px; border-radius: var(--al-radius-m); background: var(--al-term-bg); color: var(--al-term-fg); display: flex; gap: 12px; align-items: center; }
 
-/* ── The main window ── */
+/* ── The main window: the bar, then the centre card; the panels add a column and a row (main/frame.css). The bar
+   and the tab row are main/bar.css. ── */
 .window {
-  --gap: 8px; --head-h: 36px; position: relative; height: calc(100dvh - var(--al-top, 0px)); margin-top: var(--al-top, 0px); display: grid; background: var(--al-bg-bar);
-  grid-template-columns: 58px 268px minmax(0, 1fr); grid-template-rows: var(--al-bar-h) minmax(0, 1fr);
+  --gap: 8px; position: relative; height: calc(100dvh - var(--al-top, 0px)); margin-top: var(--al-top, 0px); display: grid; background: var(--al-bg-bar);
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--al-bar-h) minmax(0, 1fr);
 }
-.window[data-left='closed'] { grid-template-columns: 58px 0 minmax(0, 1fr); }
-.window[data-left='closed'] .side { display: none; }
-
-.rail { grid-column: 1; grid-row: 1 / 3; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; }
-.rail .sp { flex: 1; }
-/* The initials are the project colour pulled toward the text colour, so they read on the tint in both schemes (a
-   light-dark() inside a value that is itself light-dark() is invalid, so the scheme comes from --al-fg). The current
-   project is a stronger tint and a ring, not a solid fill: initials on a solid project colour fail 4.5:1. */
-.av { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; font-weight: 700; font-size: 12px;
-  color: color-mix(in srgb, var(--c) 50%, var(--al-fg)); background: color-mix(in srgb, var(--c) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent); }
-.av:hover { background: color-mix(in srgb, var(--c) 24%, transparent); }
-.av[aria-current='true'] { background: color-mix(in srgb, var(--c) 26%, transparent); box-shadow: inset 0 0 0 2px var(--c); }
-.av[aria-current='true']::before { content: ''; position: absolute; left: -11px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 3px 3px 0; background: var(--al-fg); }
-.rbtn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--al-fg-muted); }
-.rbtn:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
-
-.side { grid-column: 2; grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; padding: 0 0 var(--gap); }
-/* The panel's head is the window's top bar on the left: the same height as .bar, its line centred on the same middle. */
-.side-head { flex: none; height: var(--al-bar-h); display: flex; align-items: center; min-width: 0; }
-.proj-btn { flex: 1; display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 8px; padding: 0 8px; border: 0; background: none; border-radius: var(--al-radius-m); font-weight: 650; font-size: var(--al-text-l); justify-content: flex-start; min-width: 0; }
-.proj-btn:hover, .proj-btn[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
-.proj-btn:disabled { opacity: 1; cursor: default; background: none; }
-.proj-btn .name { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pd { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
-/* A long folder gives way first (cut with an ellipsis); the project's name keeps its room. */
-.proj-btn .path { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; font-size: var(--al-text-s); color: var(--al-fg-subtle); white-space: nowrap; }
-.proj-btn:is(:hover, [aria-expanded='true']) .path { color: var(--al-fg-muted); }
-/* The New tab button lines up with the terminal's header across the window: its edges on the card's top border and
-   the header's bottom line (the header plus the card's 1px border), so their middles are one line. */
-.newtab { flex: none; display: flex; align-items: center; gap: 8px; height: calc(var(--head-h) + 1px); margin: 0 10px 6px; padding: 0 10px; justify-content: flex-start; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 1px 2px var(--al-shadow); }
-.newtab .key { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-weight: 400; }
-.newtab[aria-expanded='true'] { border-color: var(--al-accent); box-shadow: 0 0 0 3px var(--al-accent-soft); }
-.cap { display: flex; align-items: center; gap: 6px; padding: 8px 12px 4px; font-size: var(--al-text-s); font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--al-fg-subtle); }
-.cap .n { font-weight: 500; }
-.tabs { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 0 6px; list-style: none; margin: 0; }
-.vt { width: 100%; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); white-space: nowrap; font-weight: 400; justify-content: flex-start; }
-.vt:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); color: var(--al-fg); }
-.vt .lbl { overflow: hidden; text-overflow: ellipsis; }
-.vt .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
-.vt[aria-current='true'] { background: var(--al-surface-2); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border), 0 1px 2px var(--al-shadow); }
-.vt.new { animation: flash 1.2s; }
-@keyframes flash { from { background: var(--al-accent-soft); } }
-@media (prefers-reduced-motion: reduce) { .vt.new { animation: none; } }
-.vt-row { position: relative; }
-/* The x shows on hover and focus, and always on the current tab; the label makes room for it. */
-.vt-x { position: absolute; right: 4px; top: 50%; translate: 0 -50%; opacity: 0; }
-.vt-row:is(:hover, :focus-within) .vt-x, .vt-row:has(.vt[aria-current='true']) .vt-x { opacity: 1; }
-.vt-row:has(.vt-x) .vt { padding-right: 30px; }
-.tabs .empty { padding: 8px 10px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
-
-.bar { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 4px; min-width: 0; }
-.crumb { display: flex; align-items: center; gap: 6px; color: var(--al-fg-muted); white-space: nowrap; overflow: hidden; }
-.crumb b { color: var(--al-fg); overflow: hidden; text-overflow: ellipsis; }
-.crumb .pd { width: 8px; height: 8px; border-radius: 2px; }
-.bar .sp { flex: 1; }
-.tb { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); font-weight: 500; }
-.tb:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
-.tb.icon { width: 30px; padding: 0; justify-content: center; }
-.tb[aria-pressed='true'] { color: var(--al-fg); }
-.tb .who { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; background: var(--al-surface-3); color: var(--al-fg); position: relative; }
-.tb .who::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--al-status-waiting); box-shadow: 0 0 0 2px var(--al-bg-bar); }
-.tb-sep { width: 1px; height: 16px; background: var(--al-border-strong); margin: 0 4px; }
-.tabsbtn { display: none; }
-.window[data-left='closed'] .tabsbtn { display: inline-flex; }
-
 .card { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-shadow: 0 1px 2px var(--al-shadow); }
-.centre { grid-column: 3; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; position: relative; }
-.ch { flex: none; height: var(--head-h); display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); font-weight: 600; min-width: 0; }
-.ch .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.centre { grid-column: 1; grid-row: 2; margin: 0 var(--gap) var(--gap); position: relative; background: var(--al-term-bg); }
+.ch { flex: none; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--al-border); font-weight: 600; min-width: 0; }
 .ch .meta { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch .sp { flex: 1; }
 .cb { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -108,7 +44,6 @@ body { margin: 0; overflow: hidden; }
 .finder .none { padding: 8px 12px 14px; color: var(--al-fg-subtle); }
 
 .proj-menu { min-width: 300px; max-height: min(620px, 80vh); overflow: auto; }
-.al-menu .al-mi.sub { padding-left: 30px; min-height: 26px; height: 26px; }
 
 /* "Command…": the argv as chips before it runs */
 .argv { display: flex; flex-wrap: wrap; gap: 6px; min-height: 26px; align-items: center; }
@@ -119,24 +54,6 @@ body { margin: 0; overflow: hidden; }
 .update-bar { position: fixed; inset: 0 0 auto; z-index: 40; height: var(--al-top); display: flex; align-items: center; justify-content: center; gap: 12px;
   background: var(--al-accent-soft); color: var(--al-fg); border-bottom: 1px solid var(--al-border); font-size: var(--al-text-s); }
 
-/* The guest view: no rail, no + menu, no settings */
-.window[data-guest] { grid-template-columns: 0 240px minmax(0, 1fr); }
-.window[data-guest] .rail { display: none; }
-
-/* Narrow: a phone or a small browser window. One column; the tabs are a drawer. */
-.drawerbtn { display: none; }
-@media (max-width: 760px) {
-  .window, .window[data-guest] { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: var(--al-bar-h) minmax(0, 1fr) !important; }
-  .rail { display: none !important; }
-  .bar { grid-column: 1; padding-left: 8px; }
-  .centre { grid-column: 1; margin: 0 6px 6px !important; }
-  .side { position: absolute; z-index: 25; grid-area: 2 / 1 / 3 / 2; inset: 0 auto 0 0; width: min(300px, 86vw); background: var(--al-bg-bar); border-right: 1px solid var(--al-border); box-shadow: 10px 0 40px var(--al-shadow); padding-top: 8px !important; display: none; }
-  .window.drawer-open .side { display: flex; }
-  .drawerbtn { display: inline-flex; }
-  .wide-only, .tabsbtn { display: none !important; }
-  .crumb { font-size: 0; } .crumb b { font-size: var(--al-text-m); } .crumb > :not(b) { display: none; }
-}
-
 .toasts { position: fixed; left: 50%; bottom: 24px; translate: -50% 0; z-index: 50; display: grid; gap: 8px; }
 
 /* The invite dialog */
@@ -146,8 +63,6 @@ body { margin: 0; overflow: hidden; }
 .checks label { display: flex; gap: 8px; align-items: center; }
 .link { display: flex; gap: 8px; }
 .link input { flex: 1; font-family: var(--al-font-mono); font-size: 12px; }
-.slot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.slot[hidden] { display: none; }
 
 /* ── Settings ── */
 .settings { height: calc(100dvh - var(--al-top, 0px)); margin-top: var(--al-top, 0px); display: grid; grid-template-columns: 252px minmax(0, 1fr); background: var(--al-bg); }
@@ -226,7 +141,4 @@ body { margin: 0; overflow: hidden; }
 /* A tab's menu opened by a right click sits at the pointer, placed by script. */
 .al-menu.al-context[popover] { position-area: none; }
 /* A tab's title being renamed in place: the input takes the label's room. */
-.title-edit { flex: 1; min-width: 0; height: 24px; padding: 0 6px; font: inherit; color: var(--al-fg); }
-.vt.editing { padding-right: 8px; }
-.vt.editing:hover { background: none; }
-.ch .title-edit { flex: 0 1 280px; font-weight: 650; }
+.title-edit { flex: 1; min-width: 80px; height: 22px; padding: 0 6px; font: inherit; color: var(--al-fg); }

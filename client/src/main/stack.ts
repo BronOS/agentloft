@@ -39,7 +39,7 @@ export function hide(s: Stack): Stack {
 /**
  * The daemon's stack changed. `me`: this window's connection and the terminals its person opened here; `ended`: how the
  * old top one ended, when it did.
- * - A new top that this window's person opened is shown, with the keys.
+ * - A new top that this window's person opened is shown, with the keys; so is one it raised from below.
  * - One a program or an agent opened pops up without the keys: they stay where they were until a click.
  * - One another window opened only adds to the mark: nothing here is shown or loses the keys for it, except that a top
  *   overlay in sight that is covered loses them (they never go to one out of sight).
@@ -70,7 +70,9 @@ export function onLayout(
     const keys = s.shown && s.keys && (ended === 'here' || ended === 'itself')
     return { shown: s.shown, top: top.terminal, keys }
   }
-  // Raised from below by someone: it is shown where the stack was, without the keys.
+  // Raised from below: by this window's person (an entry's key), shown with the keys; by anyone else, shown where the
+  // stack was, without them.
+  if (me.opened.has(top.terminal)) return { shown: true, top: top.terminal, keys: true }
   return { shown: s.shown, top: top.terminal, keys: false }
 }
 
@@ -80,8 +82,8 @@ export function sizeOf(o: Pick<Overlay, 'size'>, setting: number): number {
 }
 
 /**
- * What the mark in the bar counts: the overlays out of sight (all of them when the stack is hidden, those under the
- * top one when it is shown), and whether one of those needs the person.
+ * What the mark in the bar counts: the overlays out of sight, which is all of them while the stack is hidden and none
+ * while it is shown (its header tells the ones under the top), and whether one of those needs the person.
  */
 export function outOfSight(
   s: Stack,
@@ -89,7 +91,7 @@ export function outOfSight(
   tabs: ReadonlyMap<number, TabInfo>,
   needsYou: (t: TabInfo) => boolean,
 ): { count: number; needs: boolean } {
-  const hidden = s.shown ? overlays.slice(0, -1) : overlays
+  const hidden = s.shown ? [] : overlays
   const needs = hidden.some((o) => {
     const t = tabs.get(o.terminal)
     return t !== undefined && needsYou(t)

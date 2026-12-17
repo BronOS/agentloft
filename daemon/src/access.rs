@@ -235,6 +235,14 @@ pub trait Visible: Event {
     fn restates(_: &Self::Data) -> Option<String> {
         None
     }
+
+    /// For an event that changes one item of a list another event restates (`terminal.changed`: a tab of its
+    /// project's `layout.changed`): that event's topic and key. A guest's remembered list takes the item as sent, so a
+    /// later restatement does not differ by a change it was already told of, and tell it only the moment of a change
+    /// it cannot see. The item is matched by `terminal` in the list's `tabs`.
+    fn amends(_: &Self::Data) -> Option<(&'static str, String)> {
+        None
+    }
 }
 
 /// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
@@ -305,6 +313,10 @@ impl Visible for FrameEvent {
 }
 
 impl Visible for TerminalChanged {
+    fn amends(data: &Self::Data) -> Option<(&'static str, String)> {
+        Some((<LayoutChanged as agentloft_protocol::Event>::TOPIC, data.project.0.clone()))
+    }
+
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),

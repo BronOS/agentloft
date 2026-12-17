@@ -1,10 +1,12 @@
-// The main window's dialogs: the tab finder, Open a project, Command…, and Rename.
+// The main window's dialogs: the tab finder, Open a project, Command…, Rename (a tab, a split or a group), and the
+// question before a split or group closes.
 
-import type { ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { NodeId, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type FormEvent } from 'react'
-import { useApp, why } from '../context.ts'
+import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
-import { KindMark } from '../ui/kit.tsx'
+import { KindMark, Status } from '../ui/kit.tsx'
+import { label, tabStatus } from './tabs.ts'
 import { splitArgv } from './argv.ts'
 import { projectColour } from './entries.ts'
 
@@ -240,56 +242,137 @@ export function CommandDialog({
 }
 
 export function RenameDialog({ tab, onClose }: { tab: TabInfo | null; onClose: () => void }) {
-  const { session } = useApp()
-  const [title, setTitle] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { actions } = useWin()
+  return (
+    <NameDialog
+      open={tab !== null}
+      title="Rename tab"
+      field="Tab name"
+      value={tab?.title ?? ''}
+      onClose={onClose}
+      onSave={(name) => tab && actions.rename({ kind: 'terminal', terminal: tab.terminal }, name)}
+    />
+  )
+}
+
+/** Renaming a split or a group: an empty name gives it back its members' names. */
+export function RenameNode({ node, onClose }: { node: { id: NodeId; kind: 'split' | 'group'; name: string } | null; onClose: () => void }) {
+  const { actions } = useWin()
+  return (
+    <NameDialog
+      open={node !== null}
+      title={`Rename ${node?.kind ?? 'group'}`}
+      field="Name"
+      value={node?.name ?? ''}
+      empty
+      onClose={onClose}
+      onSave={(name) => node && actions.rename({ kind: 'node', node: node.id }, name)}
+    />
+  )
+}
+
+function NameDialog({
+  open,
+  title,
+  field,
+  value: start,
+  empty = false,
+  onClose,
+  onSave,
+}: {
+  open: boolean
+  title: string
+  field: string
+  value: string
+  /** An empty name may be saved. */
+  empty?: boolean
+  onClose: () => void
+  onSave: (name: string) => unknown
+}) {
+  const [typed, setTyped] = useState<string | null>(null)
   const id = useId()
-  const value = title ?? tab?.title ?? ''
+  const value = typed ?? start
   const close = () => {
-    setTitle(null)
-    setError(null)
+    setTyped(null)
     onClose()
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!tab || value.trim() === '') return
-    session
-      .call('terminal.rename', { terminal: tab.terminal, title: value.trim() })
-      .then(close)
-      .catch((err: unknown) => setError(why(err)))
+    if (!empty && value.trim() === '') return
+    void onSave(value.trim())
+    close()
   }
   return (
     <Dialog
-      open={tab !== null}
+      open={open}
       onClose={close}
-      title="Rename tab"
+      title={title}
       width={420}
       foot={
         <>
           <button type="button" onClick={close}>
             Cancel
           </button>
-          <button type="submit" form={`${id}-f`} className="al-primary" disabled={value.trim() === ''}>
+          <button type="submit" form={`${id}-f`} className="al-primary" disabled={!empty && value.trim() === ''}>
             Rename
           </button>
         </>
       }
     >
       <form id={`${id}-f`} onSubmit={submit} className="al-field">
-        <label htmlFor={`${id}-in`}>Tab name</label>
-        <input
-          id={`${id}-in`}
-          value={value}
-          maxLength={200}
-          onChange={(e) => setTitle(e.target.value)}
-          aria-describedby={error ? `${id}-h` : undefined}
-        />
-        {error ? (
-          <span className="al-help" id={`${id}-h`}>
-            {error}
-          </span>
-        ) : null}
+        <label htmlFor={`${id}-in`}>{field}</label>
+        <input id={`${id}-in`} value={value} maxLength={200} onChange={(e) => setTyped(e.target.value)} />
       </form>
+    </Dialog>
+  )
+}
+
+/** The one question before a split or group closes: every tab in it named, the busy ones said so; all or none. */
+export function CloseGroup({
+  what,
+  onCancel,
+  onClose,
+}: {
+  what: { kind: 'split' | 'group'; name: string; tabs: TabInfo[] } | null
+  onCancel: () => void
+  onClose: (tabs: TabInfo[]) => void
+}) {
+  const tabs = what?.tabs ?? []
+  const busy = tabs.filter((t) => t.kind === 'command' && t.state.kind === 'running')
+  return (
+    <Dialog
+      open={what !== null}
+      onClose={onCancel}
+      title={what ? `Close the ${what.kind} “${what.name}” and its ${tabs.length} tabs?` : ''}
+      width={440}
+      foot={
+        <>
+          <button type="button" data-autofocus onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="al-danger" onClick={() => onClose(tabs)}>
+            Close {tabs.length} tabs
+          </button>
+        </>
+      }
+    >
+      <ul className="cdl">
+        {tabs.map((t) => {
+          const st = tabStatus(t)
+          return (
+            <li key={t.terminal}>
+              {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
+              {label(t)}
+              <span className="m">{st?.label ?? (t.kind === 'command' ? 'running' : 'shell')}</span>
+            </li>
+          )
+        })}
+      </ul>
+      {busy.length ? (
+        <p className="cdw">
+          ▲ {busy.map(label).join(', ')} {busy.length > 1 ? 'are' : 'is'} still running; closing stops {busy.length > 1 ? 'them' : 'it'}.
+        </p>
+      ) : null}
     </Dialog>
   )
 }

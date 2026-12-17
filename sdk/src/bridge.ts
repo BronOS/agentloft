@@ -2,7 +2,7 @@
 // process only for the window's own page. `null` in a browser.
 
 import type { CommandId } from './commands.ts'
-import type { ProjectId } from './protocol.gen.ts'
+import type { Approve, ProjectId } from './protocol.gen.ts'
 
 /** A window of the desktop app, and which project it shows; `here`: the window asking. */
 export interface OpenWindow {
@@ -16,7 +16,7 @@ export interface Bridge {
   /** A one-time window ticket to sign in with; asked for every connection, never stored. */
   ticket(): Promise<string>
   /** Shows the system's own confirmation; the approval when the person allowed it, else `null`. */
-  confirmWiden(what: { kind: 'pair' } | { kind: 'invite'; project: ProjectId }): Promise<string | null>
+  confirmWiden(what: Approve): Promise<string | null>
   /** Opens a web or mail link in the system's browser or mail program; only during a click or a key press (a mail
    * link loses its query). */
   openLink(url: string): Promise<void>

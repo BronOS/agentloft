@@ -237,8 +237,9 @@ impl Method for AccessWindowTicket {
 pub enum Approve {
     /// Pairing a device, or opening sign-in on this machine.
     Pair,
-    /// Inviting a guest into this project.
-    Invite { project: ProjectId },
+    /// Inviting a guest into this project, to watch these tabs, with a link good for this long: what the dialog said,
+    /// compared whole with the `access.invite` call (`tabs` as a set). The guest's name is not part of it.
+    Invite { project: ProjectId, scope: ScopeKind, tabs: Vec<TerminalId>, expires: InviteExpiry },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

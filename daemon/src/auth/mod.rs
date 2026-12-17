@@ -20,7 +20,10 @@ use sha2::{Digest, Sha256};
 
 use agentloft_protocol::Approve;
 
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
 use crate::access::Identity;
+use crate::outbox::Outbox;
 use crate::ports::{AccessStore, Clock, SystemClock};
 
 /// How many random bytes a credential carries.
@@ -133,17 +136,48 @@ pub enum Transport {
     Socket,
 }
 
-/// The agent tokens of the terminals the daemon started (`AGENTLOFT_TOKEN` in each child's environment). Memory
-/// only: minted at every spawn, forgotten at exit, close and "Run again", gone at restart.
+/// The agent tokens of the terminals the daemon started (`AGENTLOFT_TOKEN` in each child's environment), and the
+/// connections each signed in. Memory only: minted at every spawn, forgotten at exit, close and "Run again", gone at
+/// restart. A run's end closes its connections (4403): missing or ended is nobody.
+///
+/// Its lock is a leaf: under it only an outbox's `is_closed` (the queue lock) is called; connections are closed after
+/// it is released.
 #[derive(Default)]
-pub struct AgentTokens {
+pub struct AgentTokens(Mutex<Runs>);
+
+#[derive(Default)]
+struct Runs {
     /// Each token's tab and run.
-    by_hash: Mutex<HashMap<[u8; 32], (TerminalId, u32)>>,
+    by_hash: HashMap<[u8; 32], (TerminalId, u32)>,
+    /// The connections a live run's token signed in.
+    signed_in: HashMap<(TerminalId, u32), Vec<Outbox>>,
 }
 
 impl AgentTokens {
     pub fn terminal(&self, hash: &[u8; 32]) -> Option<TerminalId> {
-        self.by_hash.lock().expect("agent tokens lock").get(hash).map(|(t, _)| *t)
+        self.lock().by_hash.get(hash).map(|(t, _)| *t)
+    }
+
+    /// Records a connection that signed in with `token`, to be closed when its run ends. `false` when the token is
+    /// gone already (the run ended after its `hello` was checked): the caller closes the connection.
+    pub fn join(&self, token: &str, outbox: &Outbox) -> bool {
+        let mut runs = self.lock();
+        let Some(run) = runs.by_hash.get(&hash(token)).copied() else { return false };
+        let joined = runs.signed_in.entry(run).or_default();
+        joined.retain(|o| !o.is_closed());
+        joined.push(outbox.clone());
+        true
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Runs> {
+        self.0.lock().expect("agent tokens lock")
+    }
+}
+
+/// Closes the connections of a run that ended.
+fn end_runs(outboxes: Vec<Outbox>) {
+    for outbox in outboxes {
+        outbox.close(CloseCode::from(agentloft_protocol::close::ACCESS_REMOVED), "its run ended");
     }
 }
 
@@ -155,14 +189,24 @@ impl crate::ports::AgentTokens for AgentTokens {
             eprintln!("agent token for terminal {}: the system's random generator failed", terminal.0);
             return Err("no agent token: the system's random generator failed".into());
         };
-        let mut map = self.by_hash.lock().expect("agent tokens lock");
-        map.retain(|_, (t, _)| *t != terminal);
-        map.insert(secret.hash(), (terminal, run));
+        let ended = {
+            let mut runs = self.lock();
+            runs.by_hash.retain(|_, (t, _)| *t != terminal);
+            runs.by_hash.insert(secret.hash(), (terminal, run));
+            let earlier: Vec<_> = runs.signed_in.keys().filter(|(t, _)| *t == terminal).copied().collect();
+            earlier.iter().filter_map(|k| runs.signed_in.remove(k)).flatten().collect()
+        };
+        end_runs(ended);
         Ok(secret.text().to_string())
     }
 
     fn forget(&self, terminal: TerminalId, run: u32) {
-        self.by_hash.lock().expect("agent tokens lock").retain(|_, t| *t != (terminal, run));
+        let ended = {
+            let mut runs = self.lock();
+            runs.by_hash.retain(|_, t| *t != (terminal, run));
+            runs.signed_in.remove(&(terminal, run)).unwrap_or_default()
+        };
+        end_runs(ended);
     }
 }
 
@@ -329,5 +373,34 @@ mod tests {
         let s = Secret::mint().unwrap();
         let shown = format!("{s:?}");
         assert!(!shown.contains(s.text()), "{shown}");
+    }
+}
+
+#[cfg(test)]
+mod agent_runs {
+    use super::*;
+    use crate::outbox::Limits;
+    use crate::ports::AgentTokens as _;
+
+    /// A connection whose run ended between its `hello`'s check and its joining is not recorded, and the caller is
+    /// told to close it; one that joined is closed by its run's end, and by the tab's next run.
+    #[test]
+    fn a_run_s_connections_end_with_it() {
+        let (state, _) = crate::state::fake_state(&["p1"], crate::terminal::fake::FakeScript::default());
+        let outbox = || Outbox::new(Identity::Agent { terminal: TerminalId(3) }, state.clone(), Limits::default());
+        let tokens = AgentTokens::default();
+        let first = tokens.mint(TerminalId(3), 1).unwrap();
+        let (joined, late) = (outbox(), outbox());
+        assert!(tokens.join(&first, &joined));
+        tokens.forget(TerminalId(3), 1);
+        assert!(joined.is_closed(), "the run's end closed it");
+        assert!(!tokens.join(&first, &late), "too late");
+
+        let second = tokens.mint(TerminalId(3), 2).unwrap();
+        let on_second = outbox();
+        assert!(tokens.join(&second, &on_second));
+        let _third = tokens.mint(TerminalId(3), 3).unwrap();
+        assert!(on_second.is_closed(), "the next run closed it");
+        assert!(!tokens.join(&second, &outbox()));
     }
 }

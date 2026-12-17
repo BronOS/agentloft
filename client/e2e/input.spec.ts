@@ -92,11 +92,11 @@ test('keys typed at a tab still attaching, then left, never run in it later', as
   await page.keyboard.type(`touch ${blind}`)
   await page.keyboard.press('Enter')
   // The person gives up and goes to t1, then comes back to t2 once its attach has answered.
-  await page.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 't1', exact: true }).click()
+  await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 't1', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/t/${t1}$`))
   release()
   await page.waitForTimeout(500)
-  await page.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 't2', exact: true }).click()
+  await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 't2', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/t/${t2}$`))
   // Keys typed now do run (the control), and the ones typed while it attached did not.
   const after = join(daemon.home, 'typed-after-attach')

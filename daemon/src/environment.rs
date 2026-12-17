@@ -19,7 +19,8 @@ pub type Environment = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
 /// time. `None`: no answer in time, or a failure.
 pub type Ask = Arc<dyn Fn(Duration) -> Option<String> + Send + Sync>;
 
-/// The variable the systemd unit sets; the daemon drops every `AGENTLOFT_` variable from its children's environment.
+/// The variable the systemd unit sets; the daemon drops every `AGENTLOFT_` variable but the data folder from its
+/// children's environment.
 pub const SERVICE_VAR: &str = "AGENTLOFT_SERVICE";
 
 /// The longest a start of a program waits for the manager.

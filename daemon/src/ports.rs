@@ -7,12 +7,14 @@
 //! Outer to inner; a lock is taken only while holding locks above it in this list:
 //! 0. the presence mutex: a connection count changes and `AccessStore::presence` is called under it, so presence
 //!    reaches the model in count order;
-//! 1. the emit mutex (the model's): every write commits, updates memory and emits under it, so a snapshot taken
+//! 1. the frames mutex (`State`'s): a frame's buttons and who hears them change under it, and a press reads both
+//!    under it;
+//! 2. the emit mutex (the model's): every write commits, updates memory and emits under it, so a snapshot taken
 //!    under it and the events after it never overlap;
-//! 2. a terminal's `Live` lock;
-//! 3. the model `RwLock`;
-//! 4. the open connections map: nothing under it calls the model; `hello` asks for the grant before taking it;
-//! 5. an outbox's queue lock.
+//! 3. a terminal's `Live` lock;
+//! 4. the model `RwLock`;
+//! 5. the open connections map: nothing under it calls the model; `hello` asks for the grant before taking it;
+//! 6. an outbox's queue lock.
 //!
 //! What each may call:
 //! - **The model lock is a leaf for calls.** Under it, code calls nothing outside the model, except `Outbox::close`
@@ -24,7 +26,7 @@
 //!   releases it, reads the connection's `seq`, then asks [`LiveStatus`]. `terminal.size` goes out outside the emit
 //!   mutex, so the terminal side calls [`Records::changed`] after every state change, a program's end included.
 //! - **[`LiveStatus::cut_guests`]** is called by the domain under the emit mutex, after the commit and the swap, never
-//!   under the model lock: it takes a terminal's `Live` lock (level 2).
+//!   under the model lock: it takes a terminal's `Live` lock (level 3).
 //! - **Revoking** ([`Revoke::end`]): under the model write lock the closer only closes outboxes (4403); the ended
 //!   record is committed; after the lock is released each closed connection is disconnected (which detaches it, and
 //!   so may send `terminal.size`). A closed outbox sends nothing, and a request in flight blocks on the write lock,

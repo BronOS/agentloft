@@ -94,7 +94,7 @@ test('a command that exits 0 at once, with closeOnExit "success", closes without
   await page.getByRole('dialog').getByRole('button', { name: /Start|Open|Run/ }).click()
   await expect(page.getByRole('dialog')).toBeHidden()
   await page.waitForTimeout(1500)
-  await expect(page.getByRole('list', { name: 'Tabs' }).locator('.vt .lbl')).toHaveText(['t1', 't2'])
+  await expect(page.getByRole('tablist', { name: 'Tabs' }).locator('.tab .lbl')).toHaveText(['t1', 't2'])
   await expect(page.locator('.toasts')).not.toContainText(/did not open|failed/i)
   await expect(page.getByRole('main')).toBeVisible()
   expect(errors).toEqual([])
@@ -126,7 +126,7 @@ test('an OSC 8 link to javascript: does nothing when clicked, by the owner or a 
   await page.goto(`${daemon.url}/p/${seeded.project}/t/${seeded.tabs[1]}`)
   await expect(page.getByRole('main', { name: 't2' })).toBeVisible()
   const guest = await joinAsGuest(context, await daemon.invite({ project: seeded.project, name: 'Lnk' }))
-  await guest.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 't2', exact: true }).click()
+  await guest.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 't2', exact: true }).click()
   await expect(guest.getByRole('main', { name: 't2' })).toBeVisible()
   await typeLine(
     page,

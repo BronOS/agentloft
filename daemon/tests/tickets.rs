@@ -79,10 +79,10 @@ async fn widening_from_a_window_needs_its_own_approval() {
 
     refused(&w.call("access.pairLink", json!({})).await);
     refused(&w.call("access.invite", invite(&pa, None)).await);
-    let to_a = approve(json!({"kind": "invite", "project": pa})).await;
+    let to_a = approve(json!({"kind": "invite", "project": pa, "scope": "all", "tabs": [], "expires": "hour"})).await;
     refused(&w.call("access.pairLink", json!({"approval": to_a})).await);
     refused(&w.call("access.invite", invite(&pa, Some(&to_a))).await);
-    let to_a = approve(json!({"kind": "invite", "project": pa})).await;
+    let to_a = approve(json!({"kind": "invite", "project": pa, "scope": "all", "tabs": [], "expires": "hour"})).await;
     refused(&w.call("access.invite", invite(&pb, Some(&to_a))).await);
     refused(&w.call("access.pairLink", json!({"approval": "made-up"})).await);
 
@@ -90,7 +90,7 @@ async fn widening_from_a_window_needs_its_own_approval() {
     let linked = w.call("access.pairLink", json!({"approval": pair})).await;
     assert!(linked["result"]["link"].is_string(), "{linked}");
     refused(&w.call("access.pairLink", json!({"approval": pair})).await);
-    let to_b = approve(json!({"kind": "invite", "project": pb})).await;
+    let to_b = approve(json!({"kind": "invite", "project": pb, "scope": "all", "tabs": [], "expires": "hour"})).await;
     let invited = w.call("access.invite", invite(&pb, Some(&to_b))).await;
     assert!(invited["result"]["link"].is_string(), "{invited}");
     refused(&w.call("access.invite", invite(&pb, Some(&to_b))).await);
@@ -120,7 +120,13 @@ async fn only_the_local_socket_approves() {
     for ws in [&mut mac, &mut browser, &mut guest, &mut w] {
         refused(&ws.call("access.windowTicket", json!({})).await);
         refused(&ws.call("access.approve", json!({"what": {"kind": "pair"}})).await);
-        refused(&ws.call("access.approve", json!({"what": {"kind": "invite", "project": p}})).await);
+        refused(
+            &ws.call(
+                "access.approve",
+                json!({"what": {"kind": "invite", "project": p, "scope": "all", "tabs": [], "expires": "hour"}}),
+            )
+            .await,
+        );
     }
     let mut shell = unix(&d).await;
     shell.hello("").await;

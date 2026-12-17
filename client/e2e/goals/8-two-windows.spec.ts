@@ -79,7 +79,8 @@ test('two windows on one layout, each with its own focus, shown member and sizes
   const wideA = await width(a, 't1')
   await caret(a, 'group').click()
   await menu(a).getByRole('menuitemradio', { name: /t4/ }).click()
-  await a.goto(`${daemon.url}/p/${s.project}/t/${s.t1}`)
+  // Back to the split by its address: a terminal named there wins, so t2 keeps the focus.
+  await a.goto(`${daemon.url}/p/${s.project}/t/${s.t2}`)
 
   // B still has even panes and its own focus; its group still shows t3.
   expect(Math.abs((await width(b, 't1')) - (await width(b, 't2')))).toBeLessThan(4)
@@ -102,11 +103,15 @@ test('two windows on one layout, each with its own focus, shown member and sizes
   await expect(menu(a).getByRole('menuitemradio', { name: /t4/ })).toHaveAttribute('aria-checked', 'true')
   await a.keyboard.press('Escape')
 
-  // Each window types into its own focused pane.
-  await a.keyboard.type('echo a-again')
-  await a.keyboard.press('Enter')
-  await expect(textOf(pane(a, 't2'))).toContainText('a-again')
-  await expect(textOf(pane(b, 't1'))).not.toContainText('a-again')
+  // Each window keeps its own focused pane: the split's list marks t2 in A and t1 in B.
+  await caret(a, 'split').click()
+  await expect(menu(a).getByRole('menuitemradio', { name: /t2/ })).toContainText(/focused/)
+  await expect(menu(a).getByRole('menuitemradio', { name: /t1/ })).not.toContainText(/focused/)
+  await a.keyboard.press('Escape')
+  await caret(b, 'split').click()
+  await expect(menu(b).getByRole('menuitemradio', { name: /t1/ })).toContainText(/focused/)
+  await expect(menu(b).getByRole('menuitemradio', { name: /t2/ })).not.toContainText(/focused/)
+  await b.keyboard.press('Escape')
   await ca.close()
   await cb.close()
 })

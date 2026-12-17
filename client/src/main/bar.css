@@ -1,0 +1,120 @@
+/* The bar and the tab row, and the tab on show in the centre, from the main window's mock-up (docs/ux/screens/
+   main.html): the project dropdown, then one row of tabs, +, and a few small things on the right. */
+
+/* ── The bar ── */
+.bar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; min-width: 0; }
+.bar .grow { flex: 1; }
+.proj { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--al-radius-s); background: none; font-weight: 650; color: var(--al-fg); }
+.proj:hover:not(:disabled), .proj[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+.proj:disabled { opacity: 1; cursor: default; }
+.proj .pd { width: 10px; height: 10px; border-radius: 3px; }
+.proj .name { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj > svg.al-i { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+/* Another project needs the person: a ▲ and a count on the dropdown, so it is never silent. */
+.proj .elsewhere { display: inline-flex; align-items: center; gap: 3px; font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.guestbar { flex: none; }
+.bar-sep { flex: none; width: 1px; height: 16px; background: var(--al-border-strong); margin: 0 4px; }
+
+.tb { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); font-weight: 500; position: relative; }
+.tb:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
+.tb.icon { width: 30px; padding: 0; justify-content: center; }
+.tb[aria-pressed='false'] { color: var(--al-fg-subtle); }
+.tb[aria-pressed='true'] { color: var(--al-fg); }
+.tb .who { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; background: var(--al-surface-3); color: var(--al-fg); position: relative; }
+.tb .who::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--al-status-waiting); box-shadow: 0 0 0 2px var(--al-bg-bar); }
+
+.plus, .alltabs { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); }
+.plus:hover, .alltabs:hover, .plus[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
+.alltabs { width: auto; padding: 0 6px; gap: 2px; font-size: var(--al-text-s); font-weight: 500; }
+
+/* ── The tab row: tabs keep their size up to a limit, then the row scrolls; the selected tab is raised like a card. ── */
+.tabrow { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 3px 2px; }
+.tabrow::-webkit-scrollbar { display: none; }
+.tw { position: relative; flex: none; max-width: 200px; display: flex; align-items: center; border-radius: var(--al-radius-m); scroll-margin-inline: 8px; }
+.tw.multi { max-width: 240px; padding-right: 22px; }
+.tw:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.tw:has(.tab[aria-selected='true']) { background: var(--al-bg); box-shadow: 0 0 0 1px var(--al-border), 0 1px 2px var(--al-shadow); }
+.tab { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 24px 0 10px; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); font-weight: 400; justify-content: flex-start; white-space: nowrap; -webkit-user-select: none; user-select: none; }
+.tw.multi .tab { padding-right: 4px; }
+.tab:hover, .tab[aria-selected='true'] { background: none; color: var(--al-fg); }
+.tab[aria-selected='true'] { font-weight: 500; }
+.tab .lbl { overflow: hidden; text-overflow: ellipsis; }
+.tab > svg.al-i { flex: none; width: 13px; height: 13px; color: var(--al-fg-subtle); }
+.tab.editing { padding-right: 6px; }
+.tab.fresh { animation: flash 1.2s; }
+@keyframes flash { from { background: var(--al-accent-soft); } }
+@media (prefers-reduced-motion: reduce) { .tab.fresh { animation: none; } }
+/* ▾ n: a group's or split's member list. "!" when a member out of sight needs the person: a shape, not a colour. */
+.caret { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 5px; border: 0; border-radius: 4px; background: none; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-weight: 400; font-variant-numeric: tabular-nums; }
+.caret svg { width: 11px; height: 11px; margin-right: -1px; }
+.caret:hover, .caret[aria-expanded='true'] { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+.caret .alert { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--al-status-needs-you); color: var(--al-bg); font-weight: 700; font-size: 10px; line-height: 1; }
+/* ✕ on hover (and on the selected tab): closes the tab, which ends its programs. */
+.tw .x { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--al-fg-subtle); opacity: 0; }
+.tw .x svg { width: 12px; height: 12px; }
+.tw:hover .x, .tw:has(.tab[aria-selected='true']) .x, .tw .x:focus-visible { opacity: 1; }
+.tw .x:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+.window[data-guest] .tab { padding-right: 10px; }
+.window[data-guest] .tw.multi { padding-right: 4px; }
+/* Reordering by drag: a line where the tab will land; the tab picked up is faded. Dragging only reorders. */
+.tw.drop-before::before, .tw.drop-after::after { content: ''; position: absolute; top: 2px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--al-accent); pointer-events: none; }
+.tw.drop-before::before { left: -2px; }
+.tw.drop-after::after { right: -2px; }
+.tw.lifted { opacity: .45; }
+.tabrow.dragging, .tabrow.dragging .tab { cursor: grabbing; }
+@media (forced-colors: active) { .tw.drop-before::before, .tw.drop-after::after { background: Highlight; } }
+
+/* ── Menus: the ▾ list's member rows (pick the row; its ✕ closes that one) and Split ›'s rows ── */
+.al-menu.members, .al-menu.al-sub { max-height: min(70vh, 560px); overflow-y: auto; min-width: 250px; }
+.mrow { display: flex; align-items: center; gap: 2px; }
+.mrow > .al-mi { flex: 1; min-width: 0; }
+.mrow .al-hint { white-space: nowrap; }
+.mrow .rx { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--al-fg-subtle); opacity: 0; }
+.mrow:hover .rx, .mrow:focus-within .rx, .mrow .rx:focus-visible { opacity: 1; }
+.mrow .rx:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+.mrow .rx svg { width: 12px; height: 12px; }
+.srow { display: flex; align-items: center; gap: 8px; padding: 0 0 0 10px; min-height: 30px; }
+.srow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow .sb { flex: none; width: 30px; min-width: 0; justify-content: center; padding: 0; }
+.al-mi .al-key.sub { margin-left: auto; display: inline-flex; justify-content: flex-end; }
+.al-key.sub svg { width: 13px; height: 13px; }
+/* The close question for a group or split: the tabs it ends. */
+.cdl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cdl li { display: flex; align-items: center; gap: 8px; }
+.cdl .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.cdw { margin: 12px 0 0; color: var(--al-fg-muted); }
+
+/* ── The switcher ── */
+dialog.sw { width: min(460px, calc(100vw - 32px)); padding: 6px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l, 10px); background: var(--al-surface-1); color: var(--al-fg); box-shadow: 0 12px 40px var(--al-shadow); }
+dialog.sw::backdrop { background: color-mix(in srgb, #000 18%, transparent); }
+.sw .swt { padding: 6px 8px 8px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.swl:focus { outline: none; }
+.swl { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; }
+.swl li > button { width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 8px; height: auto; padding: 6px 8px; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg); font-weight: 400; cursor: default; }
+.swl button[aria-selected='true'] { background: var(--al-accent-soft); }
+.swl .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.swl .g { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
+
+/* ── The tab on show: one terminal, or a split's panes in rows and columns, nested ── */
+.view { flex: 1; min-height: 0; display: flex; }
+.split { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.split[data-axis='row'] { flex-direction: row; }
+.split[data-axis='column'] { flex-direction: column; }
+.cell { min-width: 0; min-height: 0; display: flex; }
+.cpane { position: relative; flex: 1; min-width: 0; min-height: 0; background: var(--al-term-bg); display: flex; flex-direction: column; }
+.pane-term { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* The chosen pane of a split: a 2px accent ring inside its edge, and its header in full colour. */
+.split .cpane.focus::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--al-accent); pointer-events: none; z-index: 3; }
+.split .cpane.focus .fh { color: var(--al-fg); }
+.split .cpane.focus .fh .t { font-weight: 600; }
+
+/* Narrow: a phone or a small browser window. The dropdown keeps its colour only; splits stack. */
+@media (max-width: 760px) {
+  .window { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: var(--al-bar-h) minmax(0, 1fr) !important; }
+  .bar { padding-left: 6px; }
+  .proj .name { display: none; }
+  .wide-only, .bar-sep { display: none !important; }
+  .centre { margin: 0 6px 6px !important; }
+  .split[data-axis] { flex-direction: column; }
+  .split .sep { display: none; }
+}

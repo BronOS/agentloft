@@ -439,15 +439,15 @@ mod tests {
         };
 
         assert_eq!(on_the_wire(refused("access.pairLink", pair(None))), refusal, "no approval");
-        let for_p1 = approve(json!({"kind": "invite", "project": "p1"}));
+        let for_p1 = approve(json!({"kind": "invite", "project": "p1", "scope": "all", "tabs": [], "expires": "hour"}));
         refused("access.pairLink", pair(Some(&for_p1)));
         refused("access.invite", invite("p1", &for_p1));
         let paired = approve(json!({"kind": "pair"}));
         assert!(r.dispatch(&s, &window, "access.pairLink", pair(Some(&paired))).is_ok(), "its own approval");
         refused("access.pairLink", pair(Some(&paired)));
-        let for_p2 = approve(json!({"kind": "invite", "project": "p2"}));
+        let for_p2 = approve(json!({"kind": "invite", "project": "p2", "scope": "all", "tabs": [], "expires": "hour"}));
         refused("access.invite", invite("p1", &for_p2));
-        let for_p1 = approve(json!({"kind": "invite", "project": "p1"}));
+        let for_p1 = approve(json!({"kind": "invite", "project": "p1", "scope": "all", "tabs": [], "expires": "hour"}));
         assert!(r.dispatch(&s, &window, "access.invite", invite("p1", &for_p1)).is_ok(), "an invite to its project");
 
         let plain = caller(&s, owner());
@@ -486,14 +486,60 @@ mod tests {
         let r = crate::router();
         let shell = caller(&s, Identity::LocalShell);
         let window = caller(&s, owner()).by_ticket();
-        let unknown = json!({"what": {"kind": "invite", "project": "nope"}});
+        let unknown =
+            json!({"what": {"kind": "invite", "project": "nope", "scope": "all", "tabs": [], "expires": "hour"}});
         assert_eq!(r.dispatch(&s, &shell, "access.approve", unknown).unwrap_err().code, ErrorCode::Refused);
-        let approval = r.dispatch(&s, &shell, "access.approve", json!({"what": {"kind": "invite", "project": "p1"}}));
+        let approval = r.dispatch(
+            &s,
+            &shell,
+            "access.approve",
+            json!({"what": {"kind": "invite", "project": "p1", "scope": "all", "tabs": [], "expires": "hour"}}),
+        );
         let approval = approval.unwrap()["approval"].as_str().unwrap().to_string();
         let invite = |name: &str| json!({"project": "p1", "name": name, "scope": "all", "tabs": [], "expires": "hour", "approval": approval});
         let bad = r.dispatch(&s, &window, "access.invite", invite("  ")).unwrap_err();
         assert_eq!(bad.code, ErrorCode::BadParams);
         assert!(r.dispatch(&s, &window, "access.invite", invite("Dana")).is_ok(), "the approval was kept");
+    }
+
+    /// An invite approval is for the project, scope, tabs and expiry the dialog showed, compared whole: one tab for an
+    /// hour does not invite to every tab, another tab or for a week. The tabs' order and repeats change nothing.
+    /// `access.approve` refuses a tab of another project or none at all, and the scopes `access.invite` refuses.
+    #[tokio::test]
+    async fn an_invite_approval_covers_exactly_what_was_shown() {
+        let s = state();
+        let r = crate::router();
+        let p1 = ProjectId("p1".into());
+        let third = s.open(&p1, Launch::Shell, None, &owner(), 80, 24).unwrap().0;
+        let shell = caller(&s, Identity::LocalShell);
+        let window = caller(&s, owner()).by_ticket();
+        let what = |scope: &str, tabs: Value, expires: &str| json!({"what": {"kind": "invite", "project": "p1", "scope": scope, "tabs": tabs, "expires": expires}});
+        let approve = |params: Value| r.dispatch(&s, &shell, "access.approve", params);
+        let invite = |scope: &str, tabs: Value, expires: &str, approval: &str| {
+            let params = json!({"project": "p1", "name": "Dana", "scope": scope, "tabs": tabs, "expires": expires, "approval": approval});
+            r.dispatch(&s, &window, "access.invite", params)
+        };
+        let one_tab_an_hour =
+            || approve(what("only", json!([1]), "hour")).unwrap()["approval"].as_str().unwrap().to_string();
+        for (scope, tabs, expires) in [
+            ("all", json!([]), "hour"),
+            ("only", json!([third]), "hour"),
+            ("only", json!([1, third]), "hour"),
+            ("only", json!([1]), "week"),
+        ] {
+            let err = invite(scope, tabs.clone(), expires, &one_tab_an_hour()).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{scope} {tabs} {expires}");
+        }
+        assert!(invite("only", json!([1, 1]), "hour", &one_tab_an_hour()).is_ok(), "the same tab, given twice");
+        let two = approve(what("only", json!([third, 1]), "day")).unwrap()["approval"].as_str().unwrap().to_string();
+        assert!(invite("only", json!([1, third]), "day", &two).is_ok(), "in another order");
+
+        assert_eq!(approve(what("only", json!([2]), "hour")).unwrap_err().code, ErrorCode::Refused, "p2's tab");
+        assert_eq!(approve(what("only", json!([1, 99]), "hour")).unwrap_err().code, ErrorCode::Refused, "no such tab");
+        assert_eq!(approve(what("all", json!([1]), "hour")).unwrap_err().code, ErrorCode::BadParams);
+        assert_eq!(approve(what("only", json!([]), "hour")).unwrap_err().code, ErrorCode::BadParams);
+        let old = json!({"what": {"kind": "invite", "project": "p1"}});
+        assert_eq!(approve(old).unwrap_err().code, ErrorCode::BadParams, "the old shape");
     }
 
     #[tokio::test]

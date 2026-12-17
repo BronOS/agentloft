@@ -53,6 +53,13 @@ async function fromPlus(page: Page, label: string) {
     .click()
 }
 
+/** Shows the bottom panel. Open or closed is each view's own, and a new page starts with it closed. */
+async function showBottom(page: Page) {
+  const button = page.getByRole('button', { name: 'Bottom panel', exact: true })
+  if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click()
+  await expect(bottomPanel(page)).toBeVisible()
+}
+
 const docked = async () => (await layoutOf(owner, project)).layout.bottom
 
 test('an entry made in Settings opens in the bottom panel, once', async ({ page }) => {
@@ -99,6 +106,7 @@ test('a docked program that exits closes itself', async ({ page }) => {
   await page.goto(`${daemon.url}/p/${project}/t/${t1}`)
   const shell = (await docked()).find((d) => d.entry !== 'qa-logs')
   expect(shell, 'the shell entry from the first test runs').toBeTruthy()
+  await showBottom(page)
   const panel = bottomPanel(page)
   await typeInto(page, panel, 'exit')
   await untilLayout(
@@ -119,6 +127,8 @@ test('after a daemon restart the panel and its programs are back', async ({ page
   const before = await untilLayout(owner, project, (l) => l.bottom.length === 2, 'two programs in the bottom panel')
   const logs = before.bottom.find((d) => d.entry === 'qa-logs')!.terminal
   const shell = before.bottom.find((d) => d.entry !== 'qa-logs')!.terminal
+  // A program opened into a panel becomes the tab the panel shows.
+  await expect(bottomPanel(page).getByRole('tab', { name: /logs/ })).toHaveAttribute('aria-selected', 'true')
   await expect(textOf(bottomPanel(page))).toContainText('logs-up')
 
   await daemon.restart()

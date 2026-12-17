@@ -47,9 +47,10 @@ export function Frame(p: { tab: TabInfo; note?: string; compact?: boolean; child
   const st = compact ? null : tabStatus(tab)
   const by = setBy(tab, tabs)
   return (
-    <div className="frame">
-      {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset */}
-      <div className="fh" role="group" aria-label={tab.title}>
+    // The frame is a group named by its title: its header and the program under it.
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header and its program, not a form's fieldset
+    <div className="frame" role="group" aria-label={tab.title}>
+      <div className="fh">
         {st ? <Status st={st.st} label={st.label} /> : null}
         {compact ? null : <KindMark kind={tab.kind} />}
         {by ? <span className="meta">from {by} ·</span> : null}

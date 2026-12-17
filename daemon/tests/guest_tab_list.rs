@@ -87,3 +87,33 @@ async fn a_change_in_a_panel_is_silent_for_a_guest() {
     let got = within(&mut guest, Duration::from_millis(1000)).await;
     assert!(!got.is_empty(), "a main tab renamed: nothing sent");
 }
+
+/// A change a guest is told of (a main tab renamed) is not told again by the next change it cannot see (a panel
+/// rearranged): one event, not two, so the hidden change's moment does not reach it.
+#[tokio::test]
+async fn a_hidden_change_after_a_visible_one_is_silent() {
+    let folder = Folder::new("guest-amend");
+    let d = Daemon::start(&folder.0);
+    let mut owner = tcp(&d).await;
+    owner.hello(&d.token).await;
+    let project = owner.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let open = json!({"project": project, "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+    let main = owner.call("terminal.open", open.clone()).await["result"]["terminal"].clone();
+    let panel = owner.call("terminal.open", open).await["result"]["terminal"].clone();
+    let dock = |zone: &str| json!({"project": project, "item": {"kind": "terminal", "terminal": panel}, "to": {"kind": "dock", "where": zone}});
+    assert!(owner.call("layout.move", dock("bottom")).await["result"].is_object());
+    let invite = json!({"project": project, "name": "All", "scope": "all", "tabs": [], "expires": "hour"});
+    let invite = owner.call("access.invite", invite).await;
+    let link = invite["result"]["link"].as_str().unwrap_or_else(|| panic!("{invite}")).to_string();
+    let mut guest = tcp(&d).await;
+    assert_eq!(guest.hello(&credential(&redeem(&d, "invite", &secret(&link)).await)).await["type"], "welcome");
+    within(&mut guest, Duration::from_millis(200)).await;
+
+    owner.call("terminal.rename", json!({"terminal": main, "title": "Shared"})).await;
+    let told = within(&mut guest, Duration::from_millis(500)).await;
+    assert_eq!(told.iter().map(|e| e["topic"].clone()).collect::<Vec<_>>(), [json!("terminal.changed")], "{told:?}");
+    assert!(owner.call("layout.move", dock("right")).await["result"].is_object());
+    let got = within(&mut guest, Duration::from_millis(500)).await;
+    assert!(got.is_empty(), "a panel rearranged after a rename reached the guest: {got:?}");
+}

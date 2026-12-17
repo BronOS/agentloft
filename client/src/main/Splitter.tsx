@@ -1,4 +1,5 @@
-// The line between two parts that a person can move: dragged, moved with the arrow keys, evened out by a double click.
+// The line between two parts that a person can move: dragged, moved with the arrow keys, put back by a double click
+// (a split's line evens out; a panel's goes back to its default size).
 // `at` is where it sits along its parent, from 0 to 1. Sizes are this window's own: a move only calls `set`, nothing
 // is sent, and the caller keeps the value (sizes.ts).
 
@@ -16,8 +17,15 @@ function onLostPointerCapture(e: PointerEvent<HTMLDivElement>) {
 }
 
 /** `axis`: how the two parts sit, `row` side by side (a vertical line), `column` one above the other. */
-export function Splitter(p: { axis: 'row' | 'column'; at: number; set(at: number): void; label: string }): ReactNode {
-  const { axis, set, label } = p
+/** `reset`: where a double click or Enter puts it; a split evens out by default. */
+export function Splitter(p: {
+  axis: 'row' | 'column'
+  at: number
+  set(at: number): void
+  label: string
+  reset?: number
+}): ReactNode {
+  const { axis, set, label, reset = 0.5 } = p
   const at = clamp(p.at)
   const ref = useRef<HTMLDivElement>(null)
   const across = axis === 'row'
@@ -29,7 +37,7 @@ export function Splitter(p: { axis: 'row' | 'column'; at: number; set(at: number
     let next: number | null = step === undefined ? null : at + step
     if (e.key === 'Home') next = MIN
     else if (e.key === 'End') next = MAX
-    else if (e.key === 'Enter') next = 0.5
+    else if (e.key === 'Enter') next = reset
     if (next === null) return
     e.preventDefault()
     to(next)
@@ -73,7 +81,7 @@ export function Splitter(p: { axis: 'row' | 'column'; at: number; set(at: number
       aria-valuetext={`${now} percent`}
       title="Drag to resize · double-click to make them equal"
       onKeyDown={onKeyDown}
-      onDoubleClick={() => to(0.5)}
+      onDoubleClick={() => to(reset)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onLostPointerCapture={onLostPointerCapture}

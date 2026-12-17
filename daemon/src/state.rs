@@ -138,6 +138,9 @@ pub struct State {
     /// The tabs and projects a close or a removal has claimed: no run of theirs registers from then on, so a run
     /// that was starting meanwhile ends instead (close always wins). Changed and read under the terminals lock.
     ended: Arc<Mutex<Ended>>,
+    /// Held while a frame's buttons or who hears them change, and through a press: the two change together, so a
+    /// press reaches whoever set the buttons it was pressed on. Taken before the emit mutex (`crate::ports`).
+    frames: Mutex<()>,
     /// Who hears each frame's presses and its program's end. A leaf lock.
     setters: Setters,
     /// Terminals started without a viewport (a command line has no screen): the first owner that attaches sizes
@@ -168,6 +171,12 @@ pub struct Open {
 pub(crate) struct Setter {
     pub connection: ConnectionId,
     pub outbox: crate::outbox::Outbox,
+}
+
+impl Setter {
+    fn of(caller: &Caller) -> Setter {
+        Setter { connection: caller.connection, outbox: caller.outbox.clone() }
+    }
 }
 
 type Setters = Arc<Mutex<HashMap<TerminalId, Setter>>>;
@@ -332,21 +341,40 @@ impl State {
             restarting: Mutex::default(),
             stragglers: Mutex::default(),
             ended: Arc::default(),
+            frames: Mutex::default(),
             setters: Setters::default(),
             sizeless: Mutex::default(),
             agent_rates: Mutex::default(),
         }
     }
 
-    /// From now on `connection` hears terminal `id`'s frame: its presses and its program's end.
-    pub fn set_setter(&self, id: TerminalId, caller: &Caller) {
-        let setter = Setter { connection: caller.connection, outbox: caller.outbox.clone() };
-        self.setters.lock().expect("setters lock").insert(id, setter);
+    /// Changes terminal `id`'s frame. With buttons, `caller` hears them from now on: its presses and its program's
+    /// end.
+    pub fn set_frame(
+        &self,
+        id: TerminalId,
+        change: crate::ports::FrameChange,
+        caller: &Caller,
+    ) -> Result<(), HandlerError> {
+        let _frames = self.frames.lock().expect("frames lock");
+        let buttons = change.buttons.is_some();
+        self.records.set_frame(id, change)?;
+        if buttons {
+            self.setters.lock().expect("setters lock").insert(id, Setter::of(caller));
+        }
+        Ok(())
+    }
+
+    /// The opener of terminal `id` hears its frame, unless someone has set its buttons meanwhile.
+    pub fn hear_opened(&self, id: TerminalId, caller: &Caller) {
+        let _frames = self.frames.lock().expect("frames lock");
+        self.setters.lock().expect("setters lock").entry(id).or_insert_with(|| Setter::of(caller));
     }
 
     /// A press of button `button` on terminal `id`'s frame, for its setter only: refused for a button the frame does
     /// not have, a disabled one, or a frame nobody hears any more.
     pub fn press(&self, id: TerminalId, button: &str) -> Result<(), HandlerError> {
+        let _frames = self.frames.lock().expect("frames lock");
         let frame = self.tab(id).and_then(|t| t.frame).ok_or_else(|| HandlerError::failed("no frame"))?;
         let b = frame.buttons.iter().find(|b| b.id == button).ok_or_else(|| HandlerError::failed("no such button"))?;
         if b.disabled == Some(true) {
@@ -944,6 +972,7 @@ impl Connections for State {
         }
         self.connections.lock().expect("connections lock").remove(&connection);
         // Its frames' buttons go with it; their titles stay.
+        let _frames = self.frames.lock().expect("frames lock");
         let heard: Vec<TerminalId> = {
             let mut setters = self.setters.lock().expect("setters lock");
             let ids = setters.iter().filter(|(_, s)| s.connection == connection).map(|(id, _)| *id).collect();

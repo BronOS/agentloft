@@ -1,0 +1,49 @@
+/* The overlay stack (D16, D17): one modal dialog in the top layer, centred over the dimmed window. Its size is a
+   percent of the window's width and height; only the top overlay is drawn, the ones under it peek out above it. */
+dialog.ovl {
+  --pct: 90;
+  padding: 0;
+  margin: auto;
+  inset: 0;
+  width: calc(100vw * var(--pct) / 100);
+  height: calc(100dvh * var(--pct) / 100);
+  max-width: none;
+  max-height: none;
+  border: 1px solid var(--al-border-strong);
+  border-radius: var(--al-radius-l);
+  background: var(--al-term-bg);
+  color: var(--al-fg);
+  box-shadow: 0 24px 70px var(--al-shadow);
+  overflow: visible;
+}
+dialog.ovl[open] { display: flex; flex-direction: column; }
+dialog.ovl[data-pct='100'] { border-radius: 0; border: 0; }
+dialog.ovl::backdrop { background: rgb(0 0 0 / 0.42); }
+/* The dialog holds the focus only to keep the keys from any program: no ring, it would say the opposite. */
+dialog.ovl:focus { outline: none; }
+dialog.ovl .pile {
+  position: absolute; left: 14px; right: 14px; top: -8px; height: 12px; border-radius: 8px 8px 0 0;
+  background: color-mix(in srgb, var(--al-bg-menu) 70%, var(--al-fg)); z-index: -1;
+}
+dialog.ovl .pile + .pile { left: 28px; right: 28px; top: -13px; background: color-mix(in srgb, var(--al-bg-menu) 50%, var(--al-fg)); z-index: -2; }
+dialog.ovl > .fh { height: 32px; padding-inline: 12px 6px; background: var(--al-bg-menu); border-radius: var(--al-radius-l) var(--al-radius-l) 0 0; }
+dialog.ovl[data-pct='100'] > .fh { border-radius: 0; }
+dialog.ovl .fh .k { color: var(--al-fg-subtle); white-space: nowrap; }
+dialog.ovl .fh .fx { width: 24px; height: 24px; }
+dialog.ovl .fh .fx svg { width: 14px; height: 14px; }
+dialog.ovl .fh .agent { font-weight: 600; color: var(--al-fg); }
+/* Opened by an agent or a shell (D21): it has the screen, not the keys, until a click. */
+dialog.ovl .nokeys {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 9px;
+  font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-surface-3); white-space: nowrap;
+}
+dialog.ovl[data-nokeys] { cursor: text; }
+dialog.ovl .ob-body { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); overflow: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.ovl[open] { animation: ovl-rise 0.14s ease-out; }
+  @keyframes ovl-rise { from { scale: 0.985; opacity: 0; } }
+}
+
+/* The bar's mark of overlays out of sight: the smallest hint there is, the glyph and a number. */
+.ovhint { gap: 4px; padding: 0 7px; font-variant-numeric: tabular-nums; }
+.ovhint[data-needs] { color: var(--al-fg); }

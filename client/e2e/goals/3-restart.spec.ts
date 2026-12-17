@@ -99,7 +99,7 @@ test('a daemon restart: same projects, tabs, ids, order and settings; shells fre
   await expect(screen(page)).not.toContainText('before-restart-42')
 
   // The command is stopped, says why, and runs again on request, in the same tab.
-  await page.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 'stopped sleeper', exact: true }).click()
+  await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 'stopped sleeper', exact: true }).click()
   const main = page.getByRole('main', { name: 'sleeper' })
   await expect(main.getByText('sleeper stopped when agentloft restarted')).toBeVisible()
   const stoppedRun = after.tabs.find((t) => t.terminal === sleeper)!.run
@@ -121,11 +121,11 @@ test('after a restart the browser is still signed in, and 127.0.0.1 sends it to 
   await signIn(page, daemon)
   await daemon.restart()
   await page.reload()
-  await expect(page.getByRole('navigation', { name: 'Open projects' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: /^Project:/ })).toBeVisible({ timeout: 20_000 })
 
   const port = new URL(daemon.url).port
   await page.goto(`http://127.0.0.1:${port}/`)
   await expect(page).toHaveURL(`${daemon.url}/`)
-  await expect(page.getByRole('navigation', { name: 'Open projects' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Project:/ })).toBeVisible()
   await expect(page.getByText('Sign in to agentloft')).toHaveCount(0)
 })

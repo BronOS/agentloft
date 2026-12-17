@@ -2,13 +2,10 @@
    The panels add a column on the right of the window's grid and a row at its bottom while they show. */
 
 /* ── The window's grid with panels ── */
-.window:has(> .panel.right) { grid-template-columns: 58px 268px minmax(0, 1fr) auto; }
-.window[data-left='closed']:has(> .panel.right) { grid-template-columns: 58px 0 minmax(0, 1fr) auto; }
-.window:has(> .panel.right) > .bar { grid-column: 3 / 5; }
+.window:has(> .panel.right) { grid-template-columns: minmax(0, 1fr) auto; }
 .window:has(> .panel.bottom) { grid-template-rows: var(--al-bar-h) minmax(0, 1fr) auto; }
-.window:has(> .panel.bottom) > :is(.rail, .side) { grid-row: 1 / 4; }
-.panel.right { grid-column: 4; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
-.panel.bottom { grid-column: 3 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap) 0; min-height: 0; }
+.panel.right { grid-column: 2; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
+.panel.bottom { grid-column: 1 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap); min-height: 0; }
 .panel .pb { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--al-term-bg); }
 .panel .pb > .cb { flex: 1; }
 .panel-btns { display: contents; }
@@ -59,8 +56,8 @@
 
 /* The panels' splitters sit in the 8px gaps beside them, invisible until hovered or focused. */
 .window > .sep { background: none; }
-.window > .sep[aria-orientation='vertical'] { grid-column: 4; grid-row: 2; justify-self: start; width: 8px; margin-left: -8px; margin-bottom: var(--gap); }
-.window > .sep[aria-orientation='horizontal'] { grid-column: 3 / -1; grid-row: 3; align-self: start; height: 8px; margin-top: -8px; margin-right: var(--gap); }
+.window > .sep[aria-orientation='vertical'] { grid-column: 2; grid-row: 2; justify-self: start; width: 8px; margin-left: -8px; margin-bottom: var(--gap); }
+.window > .sep[aria-orientation='horizontal'] { grid-column: 1 / -1; grid-row: 3; align-self: start; height: 8px; margin-top: -8px; margin-inline: var(--gap); }
 .window > .sep::before { inset: 0; }
 .window > .sep[aria-orientation='vertical']::after { inset: 0 auto 0 3px; width: 2px; }
 .window > .sep[aria-orientation='horizontal']::after { inset: 3px 0 auto; height: 2px; }

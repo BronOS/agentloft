@@ -166,3 +166,61 @@ async fn every_other_method_refuses_an_agent() {
         assert!(refused(&answer), "{method} on its own terminal: {answer}");
     }
 }
+
+/// A connection lives as long as the run whose token signed it in: the program's end closes it (4403), the token then
+/// signs nobody in, and after Run again only the new run's token works.
+#[tokio::test]
+async fn a_run_s_end_closes_its_agent_s_connections() {
+    let folder = Folder::new("agent-run");
+    let d = Daemon::start(&folder.0);
+    let mut owner = tcp(&d).await;
+    owner.hello(&d.token).await;
+    let project = owner.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let (tokens, go) = (folder.0.join("tokens"), folder.0.join("go"));
+    // Each run writes its token, waits for its own go file, and fails, so the tab stays to be run again.
+    let script = format!(
+        "printf '%s\\n' \"$AGENTLOFT_TOKEN\" >> {t}; n=$(wc -l < {t}); while [ ! -e {go}$n ]; do sleep 0.05; done; exit 1",
+        t = tokens.display(),
+        go = go.display(),
+    );
+    let launch = json!({"kind": "command", "argv": ["sh", "-c", script]});
+    let open = json!({"project": project, "launch": launch, "cols": 80, "rows": 24});
+    let terminal = owner.call("terminal.open", open).await["result"]["terminal"].as_u64().unwrap();
+    let token_of = async |run: usize| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let text = std::fs::read_to_string(&tokens).unwrap_or_default();
+            if let Some(line) = text.lines().nth(run - 1) {
+                return line.to_string();
+            }
+            assert!(Instant::now() < deadline, "run {run} wrote its token");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let ended = async |ws: &mut Ws<tokio::net::UnixStream>| {
+        tokio::time::timeout(WAIT, async { while ws.next_text().await.is_some() {} })
+            .await
+            .expect("closed within 10 s");
+        ws.closed
+    };
+
+    let first = token_of(1).await;
+    let mut agent = unix(&d).await;
+    assert_eq!(agent.hello(&first).await["principal"]["kind"], "agent");
+    assert!(agent.call("system.ping", json!({})).await["result"].is_object());
+    std::fs::write(format!("{}1", go.display()), "").unwrap();
+    assert_eq!(ended(&mut agent).await, Some(4403), "the program's end closed its connection");
+    assert_eq!(unix(&d).await.hello(&first).await["error"]["code"], "unauthenticated");
+
+    let again = owner.call("terminal.restart", json!({"terminal": terminal})).await;
+    assert!(again["result"].is_object(), "{again}");
+    let second = token_of(2).await;
+    assert_ne!(first, second);
+    assert_eq!(unix(&d).await.hello(&first).await["error"]["code"], "unauthenticated", "the old run's token");
+    let mut agent = unix(&d).await;
+    assert_eq!(agent.hello(&second).await["principal"]["kind"], "agent");
+    assert!(agent.call("system.ping", json!({})).await["result"].is_object());
+    std::fs::write(format!("{}2", go.display()), "").unwrap();
+    assert_eq!(ended(&mut agent).await, Some(4403));
+}
