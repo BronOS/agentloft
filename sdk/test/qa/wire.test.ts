@@ -232,8 +232,13 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
 })
 
 describe('the child environment and folder', { timeout: 60_000 }, () => {
+  // Stopped here as well as in the test's `finally`: a test that times out never reaches its `finally`, and a daemon
+  // still running would keep the whole run alive.
+  let e: Daemon | undefined
+  after(() => e?.stop())
+
   it('strips AGENTLOFT_*, sets TERM and COLORTERM, adds a UTF-8 locale, and starts in the project folder', async () => {
-    const e = await startDaemon({
+    e = await startDaemon({
       env: {
         PATH: '/usr/bin:/bin',
         HOME: '/nonexistent-qa-home',
@@ -247,14 +252,14 @@ describe('the child environment and folder', { timeout: 60_000 }, () => {
       const owner = await connect(e.url, e.tokens.owner)
       // Each program here may exit before the attach below; with the default, a clean exit would close its tab first.
       await owner.call('settings.set', { key: 'closeOnExit', value: 'never' })
+      // Listened for before the open: the daemon may report a program's end before it answers the open that started it.
+      const ended = new Set<number>()
+      owner.on('terminal.changed', (x) => x.state.kind === 'exited' && ended.add(x.terminal))
       const out = async (argv: string[]): Promise<string> => {
-        const t = await open(owner, e.projects.p1, argv)
+        const t = await open(owner, e!.projects.p1, argv)
         const got = collect(owner, t)
-        const exited = new Promise((r) =>
-          owner.on('terminal.changed', (x) => x.terminal === t && x.state.kind === 'exited' && r(x)),
-        )
         await owner.call('terminal.attach', { terminal: t, cols: 200, rows: 50 })
-        await exited
+        await until(`the end of ${argv.join(' ')}`, () => ended.has(t))
         await sleep(100)
         return got.text()
       }
