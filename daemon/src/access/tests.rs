@@ -676,7 +676,8 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
 
 proptest! {
     /// Over any layout and scope: the guest's layout holds only main-area terminals of its scope (all of them), no
-    /// panel, overlay, entry, size or opener, no name of a node it sees only part of, rev 0 and nothing repaired.
+    /// panel, overlay, entry, size or opener, no node name unless it was invited to all tabs, rev 0 and nothing
+    /// repaired.
     /// Searched as the JSON text the guest would read.
     #[test]
     fn a_guest_layout_gives_nothing_away(full in any_full_layout(), scope in any_scope(), rev in any::<u32>()) {
@@ -693,6 +694,11 @@ proptest! {
         let text = serde_json::to_string(&seen).unwrap();
         for word in ["ENTRY-x", "\"entry\"", "\"size\"", "\"opener\"", "\"repaired\":[1"] {
             prop_assert!(!text.contains(word), "{} in {}", word, text);
+        }
+        // A guest invited to some tabs sees no name at all: a name that comes and goes would tell when a hidden tab
+        // joined its group.
+        if matches!(scope, Scope::Only(_)) {
+            prop_assert!(!text.contains("NAME-"), "a name for a guest of some tabs in {}", text);
         }
         for (name, whole) in names(&full, &scope) {
             if !whole {

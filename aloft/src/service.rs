@@ -9,7 +9,7 @@
 //!
 //! Removing the service stops nothing: the running daemon goes on until the next login.
 //!
-//! The service manager and the home folder are passed in, so the tests touch neither.
+//! The service manager and the folders ([`Dirs`]) are passed in, so the tests touch neither.
 
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -102,11 +102,33 @@ pub fn refusal(command: &str, set: impl Fn(&str) -> bool) -> Option<&'static str
     None
 }
 
+/// The folders the service's files go in: the home folder, and the user's configuration folder (systemd's user units
+/// are under it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dirs {
+    pub home: PathBuf,
+    pub config: PathBuf,
+}
+
+impl Dirs {
+    /// `XDG_CONFIG_HOME` when it is set to an absolute path (a relative one is ignored, as the XDG rules say), else
+    /// `~/.config`.
+    pub fn new(home: &Path, xdg_config_home: Option<&std::ffi::OsStr>) -> Dirs {
+        let config = xdg_config_home.map(PathBuf::from).filter(|c| c.is_absolute());
+        Dirs { home: home.to_path_buf(), config: config.unwrap_or_else(|| home.join(".config")) }
+    }
+
+    /// The folders of a home with no `XDG_CONFIG_HOME`.
+    pub fn at(home: &Path) -> Dirs {
+        Dirs::new(home, None)
+    }
+}
+
 /// Where the file goes, and its bytes.
-pub fn file(os: Os, home: &Path, daemon: &Path, s: &Session) -> (PathBuf, String) {
+pub fn file(os: Os, dirs: &Dirs, daemon: &Path, s: &Session) -> (PathBuf, String) {
     match os {
-        Os::Mac => (plist_path(home), plist(home, daemon, s.path.as_deref())),
-        Os::Linux => (unit_path(home), unit(daemon, s.graphical)),
+        Os::Mac => (plist_path(&dirs.home), plist(&dirs.home, daemon, s.path.as_deref())),
+        Os::Linux => (unit_path(dirs), unit(daemon, s.graphical)),
     }
 }
 
@@ -114,8 +136,8 @@ fn plist_path(home: &Path) -> PathBuf {
     home.join("Library/LaunchAgents").join(format!("{LABEL}.plist"))
 }
 
-fn unit_path(home: &Path) -> PathBuf {
-    home.join(".config/systemd/user").join(UNIT)
+fn unit_path(dirs: &Dirs) -> PathBuf {
+    dirs.config.join("systemd/user").join(UNIT)
 }
 
 fn logs(home: &Path) -> PathBuf {
@@ -194,9 +216,10 @@ fn xml(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
-/// One word of a systemd command line: quoted, with its own escapes, so a space or `%` stays part of the path.
+/// The executable's word of a systemd command line: quoted, with its own escapes, so a space or `%` stays part of
+/// the path. A `$` stays as it is: systemd expands variables in the arguments only, so `$$` here would be two.
 fn systemd_word(s: &str) -> String {
-    let inner = s.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$");
+    let inner = s.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
     format!("\"{inner}\"")
 }
 
@@ -284,16 +307,16 @@ fn ok(out: Result<Output, String>, what: &str) -> Result<Output, String> {
 
 /// Installs the service and starts it. Beside a daemon that already runs, the new one says so and exits 0, so neither
 /// manager loops. A failure after the file was written removes it again.
-pub fn install(os: Os, home: &Path, daemon: &Path, s: &Session, m: &dyn Manager) -> Result<(), String> {
+pub fn install(os: Os, dirs: &Dirs, daemon: &Path, s: &Session, m: &dyn Manager) -> Result<(), String> {
     check_daemon(daemon)?;
-    let (path, bytes) = file(os, home, daemon, s);
+    let (path, bytes) = file(os, dirs, daemon, s);
     if state(&path)? == FileState::Foreign {
         return Err(foreign(&path));
     }
     let dir = path.parent().ok_or_else(|| format!("{}: no folder", path.display()))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if os == Os::Mac {
-        let logs = logs(home);
+        let logs = logs(&dirs.home);
         std::fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
         std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("{}: {e}", logs.display()))?;
@@ -330,10 +353,10 @@ fn activate(os: Os, path: &Path, m: &dyn Manager) -> Result<(), String> {
 
 /// Removes the service from the next login on. It stops nothing: the daemon that runs goes on until then. `Ok(false)`
 /// when there was nothing to remove.
-pub fn uninstall(os: Os, home: &Path, m: &dyn Manager) -> Result<bool, String> {
+pub fn uninstall(os: Os, dirs: &Dirs, m: &dyn Manager) -> Result<bool, String> {
     let path = match os {
-        Os::Mac => plist_path(home),
-        Os::Linux => unit_path(home),
+        Os::Mac => plist_path(&dirs.home),
+        Os::Linux => unit_path(dirs),
     };
     match state(&path)? {
         FileState::None => return Ok(false),
@@ -352,10 +375,10 @@ pub fn uninstall(os: Os, home: &Path, m: &dyn Manager) -> Result<bool, String> {
 }
 
 /// Whether the file is ours, and whether the manager runs the service now.
-pub fn status(os: Os, home: &Path, m: &dyn Manager) -> Status {
+pub fn status(os: Os, dirs: &Dirs, m: &dyn Manager) -> Status {
     let path = match os {
-        Os::Mac => plist_path(home),
-        Os::Linux => unit_path(home),
+        Os::Mac => plist_path(&dirs.home),
+        Os::Linux => unit_path(dirs),
     };
     let file = state(&path).unwrap_or(FileState::Foreign);
     let running = match os {
@@ -414,14 +437,22 @@ impl Manager for SystemManager {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("{program}: {e}"))?;
+        // Read into a shared buffer: a child the program left behind may hold the pipe open past its end, so the
+        // readers are given up on at the deadline, keeping what came.
         let drain = |r: Option<Box<dyn Read + Send>>| {
+            let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (done, ended) = std::sync::mpsc::channel::<()>();
+            let into = buf.clone();
             std::thread::spawn(move || {
-                let mut buf = Vec::new();
                 if let Some(mut r) = r {
-                    let _ = r.read_to_end(&mut buf);
+                    let mut chunk = [0u8; 4096];
+                    while let Ok(n @ 1..) = r.read(&mut chunk) {
+                        into.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&chunk[..n]);
+                    }
                 }
-                buf
-            })
+                let _ = done.send(());
+            });
+            (buf, ended)
         };
         let out = drain(child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>));
         let err = drain(child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>));
@@ -437,6 +468,12 @@ impl Manager for SystemManager {
                 None => std::thread::sleep(Duration::from_millis(20)),
             }
         };
-        Ok(Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
+        // What the program wrote before it ended is in the pipe already: a moment past the deadline lets it be read.
+        let until = deadline.max(Instant::now() + Duration::from_millis(100));
+        let take = |(buf, ended): (std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>)| {
+            let _ = ended.recv_timeout(until.saturating_duration_since(Instant::now()));
+            std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()))
+        };
+        Ok(Output { status, stdout: take(out), stderr: take(err) })
     }
 }

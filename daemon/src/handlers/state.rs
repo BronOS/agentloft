@@ -1,6 +1,8 @@
 //! `state.sync`: the caller's snapshot and where its event stream stands (ADR 0019).
 
-use agentloft_protocol::{ErrorCode, LayoutChanged, LayoutChangedData, StateSnapshot, StateSync, WireError};
+use agentloft_protocol::{
+    ErrorCode, LayoutChanged, LayoutChangedData, StateSnapshot, StateSync, TerminalChanged, WireError,
+};
 
 use crate::access::{Grant, principal_kind, view_snapshot};
 use crate::outbox::Outbox;
@@ -22,12 +24,15 @@ pub fn register(r: &mut Router<State>) {
     });
 }
 
-/// A guest's layout and tab list as of `full`, taken at the outbox's seq, recorded as already sent: a list that has not changed
-/// for the guest is not sent again. At `hello` and at every `state.sync`, so a client that never syncs learns
+/// A guest's layout and tab list, and each of its tabs, as of `full`, taken at the outbox's seq, recorded as already
+/// sent: a list or a tab that has not changed for the guest is not sent again. At `hello` and at every `state.sync`, so a client that never syncs learns
 /// nothing from a change outside its view either.
 pub(crate) fn seed_tab_list(grant: &Grant, full: &StateSnapshot, outbox: &Outbox) {
     if let Grant::Guest { project, .. } = grant {
-        let tabs = full.tabs.iter().filter(|t| &t.project == project).cloned().collect();
+        let tabs: Vec<_> = full.tabs.iter().filter(|t| &t.project == project).cloned().collect();
+        for tab in &tabs {
+            outbox.seed::<TerminalChanged>(full.seq, tab);
+        }
         let Some(layout) = full.layouts.iter().find(|l| &l.project == project) else { return };
         let data = LayoutChangedData { project: project.clone(), rev: layout.rev, layout: layout.layout.clone(), tabs };
         outbox.seed::<LayoutChanged>(full.seq, &data);
