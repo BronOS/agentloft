@@ -195,3 +195,59 @@ describe('connect and sync', () => {
     s.stop()
   })
 })
+
+function startApp(tickets: () => Promise<string>) {
+  const keys = memoryStorage()
+  const s = new Session({ url: 'ws://x/ws', role: 'owner', keys, flags: memoryStorage(), reload: () => {}, credential: tickets })
+  s.start()
+  return { s, keys }
+}
+
+describe('in the desktop app: a window ticket for every connection', () => {
+  it('each connection has its own ticket', async () => {
+    let n = 0
+    const { s, keys } = startApp(async () => `ticket-${++n}`)
+    await until(() => StubSocket.opened.length === 1)
+    serve(0)
+    await until(() => s.view.status.kind === 'live')
+    StubSocket.opened[0]!.serverClose(1006)
+    await until(() => StubSocket.opened.length === 2)
+    serve(1)
+    await until(() => s.view.status.kind === 'live')
+    expect(StubSocket.opened.map((o) => o.hello?.token)).toEqual(['ticket-1', 'ticket-2'])
+    expect(keys.getItem(CREDENTIAL_KEY.owner), 'a ticket is never stored').toBeNull()
+    s.stop()
+  })
+
+  it('a late ticket asks for another', async () => {
+    let n = 0
+    StubSocket.hello = (h) =>
+      h.token === 'ticket-1'
+        ? { type: 'error', id: null, error: { code: 'unauthenticated', message: 'x' } }
+        : StubSocket.opened.at(-1)!.onHello(h)
+    const { s } = startApp(async () => `ticket-${++n}`)
+    await until(() => s.view.status.kind === 'reconnecting')
+    expect(s.view.status.kind).not.toBe('signedOut')
+    await until(() => StubSocket.opened.length === 2)
+    serve(1)
+    await until(() => s.view.status.kind === 'live')
+    expect(StubSocket.opened[1]!.hello?.token).toBe('ticket-2')
+    s.stop()
+  })
+
+  it('a ticket that cannot be had is reconnecting, never signed out', async () => {
+    let fail = true
+    const { s } = startApp(async () => {
+      if (fail) throw new Error('main is not connected')
+      return 'ticket'
+    })
+    await until(() => s.view.status.kind === 'reconnecting')
+    expect(StubSocket.opened.length).toBe(0)
+    fail = false
+    s.retryNow()
+    await until(() => StubSocket.opened.length === 1)
+    serve(0)
+    await until(() => s.view.status.kind === 'live')
+    s.stop()
+  })
+})

@@ -1,10 +1,16 @@
-# The TypeScript side of the repo (foundations §7): the web client and the SDK it is built on. `desktop/` stays on its
-# own npm lock (its Tauri CLI is outside CI) and reaches the SDK through a Vite alias.
+# The TypeScript side of the repo (foundations §7): the web client, the SDK it is built on, and the desktop app, which
+# takes the SDK as a workspace package.
 packages:
   - client
   - sdk
+  - desktop
+# Install scripts run only for these: Electron fetches its binary, esbuild its native build.
+allowBuilds:
+  electron: true
+  esbuild: true
 minimumReleaseAgeExclude:
   - vite@8.4.4
+  - electron@45.8.1
 
 # pnpm's hidden hoisting would let the SDK's headless xterm addons resolve the browser package `@xterm/xterm` (a
 # dependency of the client): the SDK's tests type those addons against `@xterm/headless` instead

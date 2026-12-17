@@ -9,6 +9,10 @@
 // - a close with the stopped code: the daemon was stopped on request. Said so, and retried quietly every 5 s: nothing
 //   starts it again by itself, so it is not a lost connection.
 // - anything else: reconnect, after 0.5 s doubling to 5 s.
+//
+// In the desktop app the page holds no key: `credential` (the bridge's `ticket`) gives a one-time window ticket for
+// each connection. There `unauthenticated` is a late ticket, so it asks for another after the usual backoff and never
+// signs out, and a ticket it cannot get is a reconnect.
 
 import { Client, ClosedBeforeWelcome, ProtocolError } from '@agentloft/sdk/client.ts'
 import {
@@ -57,6 +61,8 @@ export interface SessionDeps {
   flags: KeyStore
   reload: () => void
   connect?: (url: string, token: string) => Promise<LiveClient>
+  /** The desktop app's bridge `ticket`: asked for every connection, never stored. */
+  credential?: () => Promise<string>
 }
 
 /** A connection that stayed up this long resets the reconnect backoff. */
@@ -152,20 +158,35 @@ export class Session {
   }
 
   async #run(): Promise<void> {
-    const { role, keys, flags, url } = this.#deps
+    const { role, keys, flags, url, credential } = this.#deps
     const connect = this.#deps.connect ?? ((u: string, t: string) => Client.connect(u, t))
     let attempt = 0
     // The daemon was stopped on request: until it answers again, every try is a quiet one.
     let daemonStopped = false
     while (!this.#stopped) {
-      const token = readCredential(role, keys)
-      if (token === null) return this.#end()
+      let token: string | null
+      if (credential) {
+        try {
+          token = await credential()
+        } catch {
+          if (daemonStopped) await this.#waitStopped()
+          else await this.#wait(++attempt)
+          continue
+        }
+      } else {
+        token = readCredential(role, keys)
+        if (token === null) return this.#end()
+      }
       let client: LiveClient
       try {
         client = await connect(url, token)
       } catch (e) {
         const dead = e instanceof ClosedBeforeWelcome && e.closeCode === CLOSE_ACCESS_REMOVED
         if (dead || (e instanceof ProtocolError && e.code === 'unauthenticated')) {
+          if (credential) {
+            await this.#wait(++attempt)
+            continue
+          }
           forgetCredential(role, keys)
           return this.#end()
         }
@@ -192,7 +213,7 @@ export class Session {
       await live.catch(() => {})
       this.#client = null
       for (const listener of this.#clientListeners) listener(null)
-      if (code === CLOSE_ACCESS_REMOVED) {
+      if (code === CLOSE_ACCESS_REMOVED && !credential) {
         forgetCredential(role, keys)
         return this.#end()
       }

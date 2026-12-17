@@ -1,9 +1,21 @@
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Bridge } from '@agentloft/sdk/bridge.ts'
 import { renderInApp, tab } from '../../test/app.tsx'
 import { InviteDialog } from './InviteDialog.tsx'
 
-afterEach(cleanup)
+// The desktop app's bridge, when a test sets one: null is a browser.
+const app = vi.hoisted(() => ({ bridge: null as Partial<Bridge> | null }))
+vi.mock('@agentloft/sdk/bridge.ts', () => ({
+  get bridge() {
+    return app.bridge
+  },
+}))
+
+afterEach(() => {
+  cleanup()
+  app.bridge = null
+})
 
 const project = { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: '/tmp/harbor' } as const
 const tabs = [tab(1, 'zsh'), tab(2, 'pnpm dev', { kind: 'command', argv: ['pnpm', 'dev'] }), tab(3, 'logs')]
@@ -62,5 +74,39 @@ describe('InviteDialog', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create link' })))
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Revoke' })))
     expect(calls.at(-1)).toEqual({ method: 'access.revokeInvite', params: { invite: 'i1' } })
+  })
+
+  it('says that terminals in a panel or an overlay are never shared', () => {
+    open()
+    expect(screen.getByText('Terminals in a panel or an overlay are never shared.')).toBeTruthy()
+  })
+})
+
+describe('InviteDialog in the desktop app', () => {
+  it('the dialog must be allowed: no approval, no invite', async () => {
+    const asked: unknown[] = []
+    app.bridge = { platform: 'linux', confirmWiden: async (what) => (asked.push(what), null) }
+    const { calls } = open()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create link' })))
+    expect(asked).toEqual([{ kind: 'invite', project: 'p1' }])
+    expect(calls, 'nothing is made without Allow').toEqual([])
+    expect(screen.queryByLabelText('Invite link')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Create link' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('an allowed invite carries its approval, for this project', async () => {
+    app.bridge = { platform: 'mac', confirmWiden: async () => 'approval-1' }
+    const { calls } = open()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create link' })))
+    expect(calls).toEqual([
+      { method: 'access.invite', params: { project: 'p1', name: 'Guest', scope: 'all', tabs: [], expires: 'hour', approval: 'approval-1' } },
+    ])
+  })
+
+  it('a failed confirmation is a no', async () => {
+    app.bridge = { platform: 'mac', confirmWiden: async () => Promise.reject(new Error('refused')) }
+    const { calls } = open()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create link' })))
+    expect(calls).toEqual([])
   })
 })
