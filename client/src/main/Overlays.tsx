@@ -5,6 +5,7 @@
 
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
+import { panes } from '@agentloft/sdk/layout.ts'
 import type { EntryId, Methods, Overlay, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
@@ -38,7 +39,13 @@ const state = {
   /** The tab on show behind the stack: it gets the keys back when the stack hides. */
   shown: null as number | null,
   connection: () => -1,
+  /** The model as the last change left it: a docked entry is shown once it reads as placed. */
+  model: () => null as Pick<Model, 'layouts'> | null,
+  /** Docked entries opened by key, shown with the keys once the layout places them in their panel. */
+  docking: new Map<number, { side: Zone; project: string; w: Win }>(),
 }
+/** The module's state, for its tests only. */
+export const testState = state
 const listeners = new Set<() => void>()
 
 function set(stack: Stack): void {
@@ -134,11 +141,11 @@ export function openEntryByKey(w: Win, entry: EntryId, menu: readonly { id: stri
   void w.actions.openEntry(entry)
 }
 
-/** A panel entry: its panel shown, the program picked there with the keys; the tab on show stays where it is. */
+/** A panel entry: once the layout places it there, its panel shown and the program picked with the keys (D31 gives
+ * no order between the open's answer and that layout). Refused, the panels stay as they were. */
 async function openDocked(w: Win, entry: EntryId, side: Zone): Promise<void> {
   const project = w.project
   if (!project || !state.call) return
-  w.actions.panel(side, true)
   try {
     const { terminal } = await state.call('terminal.openEntry', {
       project: project.id,
@@ -147,10 +154,28 @@ async function openDocked(w: Win, entry: EntryId, side: Zone): Promise<void> {
       rows: viewportHint.rows,
     })
     openedHere.add(terminal)
-    w.view.show(terminal)
-    focus.take(terminal)
+    state.docking.set(terminal, { side, project: project.id, w })
+    const m = state.model()
+    if (m) dockedNow(m)
   } catch (e) {
     w.notice(`It did not open. ${refusalWords(e)}`, { error: true })
+  }
+}
+
+/** Shows the docked entries the model now places: in their panel, they are shown with the keys; anywhere else (moved
+ * or gone), they are let go. */
+export function dockedNow(m: Pick<Model, 'layouts'>): void {
+  for (const [terminal, d] of state.docking) {
+    const l = m.layouts[d.project]?.layout
+    if (!l) continue
+    if (l[d.side].some((i) => panes(i).includes(terminal))) {
+      state.docking.delete(terminal)
+      d.w.actions.panel(d.side, true)
+      d.w.view.show(terminal)
+      focus.take(terminal)
+    } else if ([...l.main, ...l.left, ...l.right, ...l.bottom, ...l.overlays].some((i) => panes(i).includes(terminal))) {
+      state.docking.delete(terminal)
+    }
   }
 }
 
@@ -224,7 +249,9 @@ export function Overlays(): ReactNode {
     () =>
       session.subscribe(() => {
         const m = session.view.model
-        if (m) noteExits(m)
+        if (!m) return
+        noteExits(m)
+        dockedNow(m)
       }),
     [session],
   )
@@ -232,6 +259,7 @@ export function Overlays(): ReactNode {
   // What the keys read when they act: this window's session and the tab on show.
   useEffect(() => {
     state.call = (method, params) => session.call(method, params)
+    state.model = () => session.view.model
     state.connection = () => session.client?.connection ?? -1
     state.shown = shownTab?.terminal ?? null
   })
