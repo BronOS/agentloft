@@ -17,6 +17,9 @@ export interface Bridge {
   ticket(): Promise<string>
   /** Shows the system's own confirmation; the approval when the person allowed it, else `null`. */
   confirmWiden(what: { kind: 'pair' } | { kind: 'invite'; project: ProjectId }): Promise<string | null>
+  /** Opens a web or mail link in the system's browser or mail program; only during a click or a key press (a mail
+   * link loses its query). */
+  openLink(url: string): Promise<void>
   /** Brings the project's window to the front, opening one when there is none. */
   openProject(id: ProjectId): Promise<void>
   windows(): Promise<OpenWindow[]>

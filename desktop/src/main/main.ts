@@ -1,0 +1,402 @@
+// The desktop app's main process: finds or starts the local daemon, confirms it through the local socket, keeps one
+// connection of its own there (no credential), owns the windows, the menu and the system dialogs, and answers the
+// bridge. Pages are the daemon's web client, signed in with one-time window tickets.
+
+import electron from 'electron'
+import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join, normalize, sep, extname, resolve } from 'node:path'
+import type { Client } from '@agentloft/sdk/client.ts'
+import type { CommandId } from '@agentloft/sdk/commands.ts'
+import { CLOSE_DAEMON_STOPPED, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { ask, confirmWiden } from './confirm.ts'
+import { binaries, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
+import { childEnv, importCommand } from './environment.ts'
+import { onLaunch, remember, remembered, withLog, type How } from './first-run.ts'
+import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
+import { template } from './menu.ts'
+import { quit as quitFlow, whatStops } from './quit.ts'
+import { makeWindow, parseSaved, permitted, projectOf, type Saved, type WindowKind } from './windows.ts'
+
+const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, session } = electron
+
+// An agent's token never reaches main or anything it starts; a packaged app takes no other binaries.
+delete process.env.AGENTLOFT_TOKEN
+if (electron.app.isPackaged) {
+  delete process.env.AGENTLOFT_DAEMON
+  delete process.env.AGENTLOFT_ALOFT
+}
+const env = process.env
+const mac = process.platform === 'darwin'
+
+/** `--port N`: a throwaway daemon's port, passed to a daemon the app starts. */
+function portArg(): number | undefined {
+  const i = process.argv.indexOf('--port')
+  const v = i >= 0 ? process.argv[i + 1] : process.argv.find((a) => a.startsWith('--port='))?.slice(7)
+  const n = Number(v)
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : undefined
+}
+
+app.setName('agentloft')
+app.enableSandbox()
+if (!mac) {
+  app.commandLine.appendSwitch('enable-wayland-ime')
+  if (env.AGENTLOFT_X11 === '1') app.commandLine.appendSwitch('ozone-platform', 'x11')
+}
+protocol.registerSchemesAsPrivileged([{ scheme: 'agentloft-app', privileges: { standard: true, secure: true } }])
+
+const here = __dirname
+const PRELOAD = join(here, 'preload.cjs')
+const FIRST_RUN_PRELOAD = join(here, 'first-run-preload.cjs')
+const FIRST_RUN_DIR = join(here, 'first-run')
+/** Unpackaged, the binaries are the repo's build unless the variables name others. */
+const bins = binaries(env, app.isPackaged ? resolve(process.execPath, '..') : resolve(app.getAppPath(), '../target/debug'), app.isPackaged)
+
+let where: Paths | null = null
+let main: { client: Client; port: number } | null = null
+let model: { projects: ProjectInfo[]; tabs: TabInfo[]; settings: Settings | null } = { projects: [], tabs: [], settings: null }
+const wins = new Map<number, { window: BrowserWindow; kind: WindowKind }>()
+/** Set once the app may exit; until then a quit request goes through the quit flow. */
+let quitting = false
+/** A stop is under way: windows close without being forgotten. */
+let stopping = false
+
+const origin = () => (main ? `http://localhost:${main.port}` : null)
+const userData = () => app.getPath('userData')
+
+function sender(e: IpcMainInvokeEvent): Sender | null {
+  const f = e.senderFrame
+  if (!f) return null
+  return { top: f.parent === null, url: f.url, kind: wins.get(e.sender.id)?.kind.kind ?? null }
+}
+
+// ── windows ──
+
+function open(kind: WindowKind): BrowserWindow {
+  const w = makeWindow(kind, kind.kind === 'firstRun' ? FIRST_RUN_PRELOAD : PRELOAD)
+  const id = w.webContents.id
+  wins.set(id, { window: w, kind })
+  const changed = () => {
+    broadcastWindows()
+    void saveWindows()
+  }
+  w.webContents.on('did-navigate-in-page', changed)
+  w.webContents.on('did-navigate', changed)
+  w.on('moved', changed)
+  w.on('resized', changed)
+  w.on('closed', () => {
+    wins.delete(id)
+    if (!stopping && !quitting) changed()
+  })
+  return w
+}
+
+/** At most this many project windows: a page cannot open windows without end. */
+const MAX_WINDOWS = 32
+
+function projectWindows(): { window: BrowserWindow; project: ProjectId | null; port: number }[] {
+  return [...wins.values()]
+    .filter((r) => r.kind.kind === 'project' && !r.window.isDestroyed())
+    .map((r) => ({
+      window: r.window,
+      project: projectOf(r.window.webContents.getURL()),
+      port: r.kind.kind === 'project' ? r.kind.port : 0,
+    }))
+}
+
+function windowList(asking: number) {
+  return projectWindows().map(({ window, project }) => ({ window: window.id, project, here: window.webContents.id === asking }))
+}
+
+function broadcastWindows(): void {
+  for (const { window } of projectWindows()) window.webContents.send(EVENTS.windows, windowList(window.webContents.id))
+  if (mac) buildMenu()
+}
+
+async function saveWindows(): Promise<void> {
+  if (stopping && wins.size === 0) return
+  const list: Saved[] = projectWindows().map(({ window, project }) => ({ project, bounds: window.getBounds() }))
+  await mkdir(userData(), { recursive: true }).catch(() => {})
+  await writeFile(join(userData(), 'windows.json'), JSON.stringify(list) + '\n', { mode: 0o600 }).catch(() => {})
+}
+
+async function savedWindows(): Promise<Saved[]> {
+  return parseSaved(await readFile(join(userData(), 'windows.json'), 'utf8').catch(() => ''))
+}
+
+function openProject(id: ProjectId | null): void {
+  if (!main) return
+  // Only a project agentloft has, and a window on the daemon as it is now (one left from an earlier port is dead).
+  if (id !== null && !model.projects.some((p) => p.id === id)) return
+  const found = projectWindows().find((w) => w.project === id && w.port === main!.port)
+  if (found) {
+    if (found.window.isMinimized()) found.window.restore()
+    found.window.focus()
+    return
+  }
+  if (projectWindows().length >= MAX_WINDOWS) return
+  open({ kind: 'project', project: id, port: main.port })
+}
+
+function focused(): BrowserWindow | null {
+  return Windows.getFocusedWindow() ?? projectWindows()[0]?.window ?? null
+}
+
+function command(id: CommandId): void {
+  const w = focused()
+  if (w && wins.get(w.webContents.id)?.kind.kind === 'project') w.webContents.send(EVENTS.command, id)
+}
+
+function buildMenu(): void {
+  if (!mac) return Menu.setApplicationMenu(null)
+  const preset = model.settings?.keyPreset.mac ?? 'cmd'
+  const otherPreset = model.settings?.keyPreset.other ?? 'ctrl'
+  const projects = model.projects.filter((p) => p.open).map((p) => ({ id: p.id, name: p.name }))
+  const t = template({ preset, otherPreset, projects, command, openProject, quit: () => void explicitQuit() })
+  Menu.setApplicationMenu(Menu.buildFromTemplate(t))
+}
+
+// ── the daemon ──
+
+function startDeps(onStep?: (s: Step) => void) {
+  return { env, mac, daemon: bins.daemon, aloft: bins.aloft, socket: where!.socket, port: portArg(), onStep }
+}
+
+/** Main's connection is up: keep the state current, and open the windows. */
+async function connected(m: { client: Client; port: number }, windows: 'restore' | 'none'): Promise<void> {
+  main = m
+  const c = m.client
+  const sync = async () => {
+    const s = await c.sync()
+    model = { projects: s.projects, tabs: s.tabs, settings: s.settings }
+    buildMenu()
+  }
+  c.on('project.changed', (p) => {
+    model.projects = [...model.projects.filter((q) => q.id !== p.id), p]
+    buildMenu()
+  })
+  c.on('project.removed', (p) => void (model.projects = model.projects.filter((q) => q.id !== p.project)))
+  c.on('terminal.changed', (t) => void (model.tabs = [...model.tabs.filter((u) => u.terminal !== t.terminal), t]))
+  c.on('settings.changed', (s) => {
+    model.settings = s
+    buildMenu()
+  })
+  c.onResync(() => void sync().catch(() => {}))
+  await sync()
+  void c.closed.then(({ code }) => onMainClosed(c, code))
+  if (windows === 'restore') {
+    // Only windows of projects that still exist come back.
+    const saved = (await savedWindows()).filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
+    if (saved.length === 0) open({ kind: 'project', project: null, port: m.port })
+    for (const s of saved.slice(0, MAX_WINDOWS)) open({ kind: 'project', project: s.project, port: m.port, bounds: s.bounds })
+  }
+}
+
+function onMainClosed(c: Client, code: number): void {
+  if (main?.client !== c) return
+  main = null
+  if (code === CLOSE_DAEMON_STOPPED) return void stopped()
+  if (quitting) return
+  // The daemon restarted or went away: look for it again; the pages reconnect by themselves.
+  const again = async () => {
+    if (quitting || stopping || main || !where) return
+    const m = await connectMain(where.socket)
+    if (m) await connected(m, 'none').catch(() => {})
+    else setTimeout(() => void again(), 1000)
+  }
+  setTimeout(() => void again(), 500)
+}
+
+/** After a stop, whoever asked: the windows are remembered and closed; nothing starts by itself. On Linux the app
+ * ends; on macOS it stays in the Dock, and a click on it starts agentloft again. */
+function stopped(): void {
+  stopping = true
+  void saveWindows().finally(() => {
+    for (const { window } of wins.values()) if (!window.isDestroyed()) window.close()
+    if (!mac) {
+      quitting = true
+      app.exit(0)
+    }
+  })
+}
+
+async function boot(): Promise<void> {
+  stopping = false
+  const p = await paths(bins.daemon, env)
+  if (typeof p === 'string') {
+    open({ kind: 'firstRun' })
+    return
+  }
+  where = p
+  const m = await connectMain(p.socket)
+  if (m) return connected(m, 'restore')
+  const how = onLaunch(await serviceStatus(bins.aloft, env), await remembered(userData()))
+  if (how === 'ask') {
+    open({ kind: 'firstRun' })
+    return
+  }
+  const r = await start(how, startDeps())
+  const up = 'port' in r ? await connectMain(p.socket) : null
+  if (up) await connected(up, 'restore')
+  else open({ kind: 'firstRun' })
+}
+
+// ── the bridge ──
+
+async function loginItem(): Promise<'on' | 'off' | 'foreign'> {
+  const s = await serviceStatus(bins.aloft, env)
+  return s?.file === 'ours' ? 'on' : s?.file === 'foreign' ? 'foreign' : 'off'
+}
+
+const handlers: Handlers = {
+  ticket: async () => {
+    if (!main) throw new Error('not connected')
+    return (await main.client.call('access.windowTicket', {})).ticket
+  },
+  confirmWiden: async (e, ...[what]: [Parameters<typeof confirmWiden>[2]]) => {
+    if (!main) return null
+    const name = what.kind === 'invite' ? (model.projects.find((p) => p.id === what.project)?.name ?? null) : null
+    if (what.kind === 'invite' && name === null) return null
+    const w = Windows.fromWebContents(e.sender)
+    if (!(await confirmWiden(dialog, w, what, name, mac)) || !main) return null
+    return (await main.client.call('access.approve', { what })).approval
+  },
+  openProject: async (_e, ...[id]: [ProjectId]) => openProject(id),
+  // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
+  openLink: async (_e, ...[url]: [string]) => {
+    const target = linkTarget(url)
+    if (target) await electron.shell.openExternal(target)
+  },
+  windows: async (e) => windowList(e.sender.id),
+  quit: async () => void explicitQuit(),
+  loginItem: async () => loginItem(),
+  setLoginItem: async (e, ...[on]: [boolean]) => {
+    if (on) {
+      const where = mac ? 'a login item (a launchd agent)' : 'a systemd user service'
+      const yes = await ask(dialog, Windows.fromWebContents(e.sender), {
+        message: 'Start agentloft when you log in?',
+        detail: `Adds ${where}, so your sessions are there whenever you open the app. Remove it any time here.`,
+        yes: 'Start at login',
+        no: 'Cancel',
+      }, mac)
+      if (!yes) return 'denied'
+      const imp = mac ? null : importCommand(env)
+      if (imp) await run(imp.program, imp.args, imp.env)
+      await run(bins.aloft, ['service', 'install', ...(env.AGENTLOFT_DAEMON ? ['--daemon', bins.daemon] : [])], childEnv(env))
+    } else {
+      // Off never stops the running daemon: it takes effect at the next login.
+      await run(bins.aloft, ['service', 'uninstall'], childEnv(env))
+    }
+    return loginItem()
+  },
+}
+
+async function firstRunStart(e: IpcMainInvokeEvent, how: How): Promise<void> {
+  const progress = (p: { step: string; state: string; text?: string }) => {
+    if (!e.sender.isDestroyed()) e.sender.send(EVENTS.progress, p)
+  }
+  if (!where) {
+    const p = await paths(bins.daemon, env)
+    if (typeof p === 'string') return progress({ step: 'start', state: 'failed', text: p })
+    where = p
+  }
+  const service = how === 'login'
+  let last: Step['step'] = service ? 'login' : 'start'
+  const r = await start(service ? 'service' : 'spawn', startDeps((s) => {
+    last = s.step
+    if (s.state !== 'failed') progress(s)
+  }))
+  if ('failed' in r) return progress({ step: last, state: 'failed', text: await withLog(r.failed, logFile(env, mac), mac, service) })
+  if (!service) await remember(userData(), 'app')
+  progress({ step: 'signin', state: 'busy' })
+  const m = await connectMain(where.socket)
+  if (!m) return progress({ step: 'signin', state: 'failed', text: 'agentloft started but did not let the app in' })
+  progress({ step: 'signin', state: 'done' })
+  await connected(m, 'restore')
+  for (const { window, kind } of wins.values()) if (kind.kind === 'firstRun') window.close()
+}
+
+// ── quit ──
+
+async function explicitQuit(): Promise<void> {
+  const name = (id: string) => model.projects.find((p) => p.id === id)?.name ?? id
+  await quitFlow({
+    setting: () => (main ? (model.settings?.whenAppQuits ?? 'keep') : 'keep'),
+    lines: () => whatStops(model.tabs, name),
+    ask: (words) => ask(dialog, focused(), words, mac),
+    stop: async () => {
+      const m = main
+      if (!m) return
+      stopping = true
+      await saveWindows()
+      await m.client.call('daemon.stop', {}).catch(() => {})
+      await Promise.race([m.client.closed, new Promise((r) => setTimeout(r, 10_000))])
+    },
+    exit: () => {
+      quitting = true
+      void saveWindows().finally(() => app.quit())
+    },
+  })
+}
+
+// ── start ──
+
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0)
+} else {
+  app.on('second-instance', () => focused()?.focus())
+
+  app.on('web-contents-created', (_e, wc) => {
+    wc.on('will-attach-webview', (ev) => ev.preventDefault())
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  })
+
+  app.on('before-quit', (e) => {
+    if (quitting) return
+    e.preventDefault()
+    void explicitQuit()
+  })
+
+  // Closing windows stops nothing. On Linux closing the last one ends the app, never with "stop".
+  app.on('window-all-closed', () => {
+    if (mac || stopping) return
+    quitting = true
+    app.quit()
+  })
+
+  app.on('activate', () => {
+    if (wins.size > 0) return
+    if (main) openProject(null)
+    else void boot()
+  })
+
+  void app.whenReady().then(async () => {
+    const s = session.defaultSession
+    // Only the daemon's own pages may use the clipboard; nothing may use anything else.
+    s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permitted(permission, details.requestingUrl, origin())))
+    s.setPermissionCheckHandler((_wc, permission, requestingOrigin) => permitted(permission, requestingOrigin, origin()))
+    s.setDevicePermissionHandler(() => false)
+    s.on('will-download', (e) => e.preventDefault())
+
+    protocol.handle('agentloft-app', async (req) => {
+      const u = new URL(req.url)
+      const rel = normalize(decodeURIComponent(u.pathname)).replace(/^[/\\]+/, '')
+      const file = join(FIRST_RUN_DIR, rel)
+      if (u.host !== 'first-run' || !file.startsWith(FIRST_RUN_DIR + sep)) return new Response('', { status: 404 })
+      const body = await readFile(file).catch(() => null)
+      if (!body) return new Response('', { status: 404 })
+      const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2' }[extname(file)]
+      return new Response(body, {
+        headers: {
+          'content-type': type ?? 'application/octet-stream',
+          'content-security-policy':
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        },
+      })
+    })
+
+    serve(ipcMain, sender, origin, handlers, { start: firstRunStart })
+    buildMenu()
+    await boot()
+  })
+}

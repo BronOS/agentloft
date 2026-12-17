@@ -1,0 +1,34 @@
+/* The first-run page (docs/ux/screens/desktop.html). Colours only from the theme variables; al.css draws the
+   buttons, chips, notices and status marks. */
+html, body { height: 100%; }
+body { margin: 0; background: var(--al-bg); color: var(--al-fg); font: var(--al-text-m) / 1.4 Inter, system-ui, sans-serif; }
+.first { min-height: 100%; box-sizing: border-box; overflow: auto; display: grid; place-items: center; padding: 32px; }
+.col { width: min(600px, 100%); display: grid; gap: 18px; }
+.col h1 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+.col h1:focus { outline: none; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.mark { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--al-accent); color: var(--al-accent-fg); font-weight: 800; font-size: 17px; letter-spacing: -.02em; }
+.lede { margin: 0; color: var(--al-fg-muted); font-size: 14px; line-height: 1.5; max-width: 62ch; }
+.choices { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.choice { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 14px 16px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-surface-1); cursor: pointer; }
+.choice .ic { grid-row: span 2; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; background: var(--al-surface-3); color: var(--al-fg-muted); }
+.choice b { font-size: 14px; }
+.choice p { grid-column: 2; margin: 0; color: var(--al-fg-muted); line-height: 1.45; }
+.choice:has(input:checked) { border-color: var(--al-accent); background: var(--al-accent-soft); }
+.choice:has(input:checked) .ic { background: var(--al-accent); color: var(--al-accent-fg); }
+.choice:has(input:focus-visible) { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.choice[aria-disabled='true'] { cursor: default; border-style: dashed; background: none; }
+.choice[aria-disabled='true'] b { color: var(--al-fg-muted); }
+.choice .what { grid-column: 2; margin-top: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.choice .what code { font: 11px 'JetBrains Mono', monospace; background: var(--al-surface-2); padding: 1px 4px; border-radius: 4px; color: var(--al-fg-muted); overflow-wrap: anywhere; }
+.foot { display: flex; align-items: center; gap: 8px; }
+.foot .note { margin-right: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
+.steps li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+.steps li + li { border-top: 1px solid var(--al-border); }
+.steps li .t { flex: 1; min-width: 0; }
+.steps li small { color: var(--al-fg-subtle); font-size: var(--al-text-s); overflow-wrap: anywhere; }
+.steps li[data-st='todo'] { color: var(--al-fg-subtle); }
+.steps .ok { color: var(--al-status-waiting); display: inline-flex; }
+.log { margin: 8px 0 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: var(--al-radius-s); background: var(--al-surface-2); color: var(--al-fg-muted); font: 11px / 1.5 'JetBrains Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

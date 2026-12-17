@@ -63,9 +63,16 @@ export function handle(e: Press, hit: Hit | null, handlers: () => CommandHandler
   return hit
 }
 
-/** One capture listener on the window for the app's keys; returns its removal. */
+/** One capture listener on the window for the app's keys, and in the desktop app its menu's commands, which run the
+ * same handlers (the menu shows a key but never takes it, so each reaches the page once); returns their removal. */
 export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => void): () => void {
   const onKey = (e: KeyboardEvent) => void handle(e, resolve(e, current), handlers, entry)
   addEventListener('keydown', onKey, { capture: true })
-  return () => removeEventListener('keydown', onKey, { capture: true })
+  const offMenu = bridge?.onCommand((id) => {
+    if (!isTerminalCommand(id) && !ownDialogOpen()) handlers()[id]?.()
+  })
+  return () => {
+    removeEventListener('keydown', onKey, { capture: true })
+    offMenu?.()
+  }
 }

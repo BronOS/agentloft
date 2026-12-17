@@ -1,6 +1,5 @@
 node_modules/
 dist/
-src-tauri/target/
-src-tauri/gen/
+test-results/
 driver/target/
 driver/build/

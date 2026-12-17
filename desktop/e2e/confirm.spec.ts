@@ -1,0 +1,72 @@
+import { expect, test } from '@playwright/test'
+import type { AccessInviteParams } from '@agentloft/sdk/protocol.gen.ts'
+import { mkdtempSync } from 'node:fs'
+import { join } from 'node:path'
+import { answerDialogs, asked, asPage, daemon, freePort, launch, sandbox, shell, stubExternal, windowAt } from './fixture.ts'
+
+async function withProjects() {
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  const s = await shell(sb)
+  const a = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'a-')) })
+  const b = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'b-')) })
+  s.close()
+  const app = await launch(sb)
+  await stubExternal(app)
+  const page = await windowAt(app, `http://localhost:${port}/`)
+  const done = async () => {
+    await app.close().catch(() => {})
+    d.stdin?.end()
+    sb.done()
+  }
+  return { sb, port, app, page, a, b, done }
+}
+
+const widen = (page: import('@playwright/test').Page, what: unknown) =>
+  page.evaluate((w) => (window as unknown as { agentloft: { confirmWiden(w: unknown): Promise<string | null> } }).agentloft.confirmWiden(w), what)
+
+test('the dialog must be allowed', async () => {
+  const r = await withProjects()
+  try {
+    for (const answer of ['no', 'throw'] as const) {
+      await answerDialogs(r.app, answer)
+      expect(await widen(r.page, { kind: 'invite', project: r.a.id }), answer).toBeNull()
+    }
+    const [q] = await asked(r.app)
+    expect(q!.buttons[q!.defaultId], 'the default').toBe('Don’t Allow')
+    expect(q!.cancelId).toBe(q!.defaultId)
+    expect(q!.message).toContain(r.a.name)
+    // Without an approval, a window cannot invite.
+    const c = await asPage(r.page, r.port)
+    const base: AccessInviteParams = { project: r.a.id, name: 'Guest', scope: 'all', tabs: [], expires: 'hour' }
+    await expect(c.call('access.invite', base)).rejects.toThrow()
+    await answerDialogs(r.app, 'yes')
+    const approval = await widen(r.page, { kind: 'invite', project: r.a.id })
+    expect(typeof approval).toBe('string')
+    const made = await c.call('access.invite', { ...base, approval: approval! })
+    expect(made.link).toContain('/join#')
+    c.close()
+  } finally {
+    await r.done()
+  }
+})
+
+test('an approval is for its project', async () => {
+  const r = await withProjects()
+  try {
+    await answerDialogs(r.app, 'yes')
+    const approval = await widen(r.page, { kind: 'invite', project: r.a.id })
+    const c = await asPage(r.page, r.port)
+    await expect(
+      c.call('access.invite', { project: r.b.id, name: 'Guest', scope: 'all', tabs: [], expires: 'hour', approval: approval! } satisfies AccessInviteParams),
+    ).rejects.toThrow()
+    // An unknown project is not asked about at all.
+    const before = (await asked(r.app)).length
+    expect(await widen(r.page, { kind: 'invite', project: 'nope' })).toBeNull()
+    expect((await asked(r.app)).length).toBe(before)
+    c.close()
+  } finally {
+    await r.done()
+  }
+})

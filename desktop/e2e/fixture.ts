@@ -1,0 +1,176 @@
+// Starts the built app (dist/) under Playwright on throwaway data: a new 0700 folder under /tmp with HOME, the
+// config folder and the daemon's data inside it. On Linux the windows are drawn offscreen unless AGENTLOFT_E2E_SHOW
+// is set (CI runs under xvfb either way). `daemon()` starts a real daemon on that data, tied to the test's stdin.
+
+import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { Client } from '@agentloft/sdk/client.ts'
+import WebSocket from 'ws'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { join, resolve } from 'node:path'
+
+const repo = resolve(import.meta.dirname, '../..')
+export const BIN = {
+  daemon: process.env.AGENTLOFT_DAEMON ?? join(repo, 'target/debug/agentloft-daemon'),
+  aloft: process.env.AGENTLOFT_ALOFT ?? join(repo, 'target/debug/aloft'),
+}
+
+export interface Sandbox {
+  dir: string
+  home: string
+  data: string
+  env: Record<string, string>
+  done(): void
+}
+
+export function sandbox(): Sandbox {
+  const dir = mkdtempSync('/tmp/al-e2e-')
+  const home = join(dir, 'h')
+  const data = join(dir, 'd')
+  mkdirSync(home, { mode: 0o700 })
+  mkdirSync(data, { mode: 0o700 })
+  const keep = ['PATH', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'LANG']
+  const env: Record<string, string> = Object.fromEntries(keep.flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])))
+  Object.assign(env, {
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_STATE_HOME: join(home, '.local/state'),
+    AGENTLOFT_DATA_DIR: data,
+    AGENTLOFT_DAEMON: BIN.daemon,
+    AGENTLOFT_ALOFT: BIN.aloft,
+  })
+  return { dir, home, data, env, done: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+export async function freePort(): Promise<number> {
+  return new Promise((ok, fail) => {
+    const s = createServer()
+    s.once('error', fail)
+    s.listen(0, '127.0.0.1', () => {
+      const port = (s.address() as { port: number }).port
+      s.close(() => ok(port))
+    })
+  })
+}
+
+/** A daemon on the sandbox's data; it ends with the test (its stdin closes). */
+export async function daemon(sb: Sandbox, port: number): Promise<ChildProcess & { log(): string }> {
+  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin'], { env: sb.env, stdio: ['pipe', 'ignore', 'pipe'] })
+  let err = ''
+  child.stderr!.on('data', (b: Buffer) => (err += b.toString()))
+  Object.assign(child, { log: () => err })
+  for (let i = 0; i < 200; i++) {
+    if (child.exitCode !== null) throw new Error(`the daemon exited ${child.exitCode}: ${err}`)
+    const up = await fetch(`http://localhost:${port}/`).then(() => true, () => false)
+    if (up) return child as ChildProcess & { log(): string }
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  child.kill()
+  throw new Error('the daemon did not answer')
+}
+
+export async function launch(sb: Sandbox, args: string[] = []): Promise<ElectronApplication> {
+  const show = process.env.AGENTLOFT_E2E_SHOW === '1' || process.platform === 'darwin'
+  return electron.launch({
+    args: [join(import.meta.dirname, '..'), ...(show ? [] : ['--ozone-platform=headless']), ...args],
+    env: sb.env,
+    cwd: sb.dir,
+  })
+}
+
+/** A connection of the test's own on the daemon's socket, as the local shell (no token). */
+export async function shell(sb: Sandbox): Promise<Client> {
+  const socket = join(sb.data, 'run/aloft.sock')
+  return Client.connect('ws://localhost/ws', '', 5000, () => new WebSocket(`ws+unix:${socket}:/ws`) as unknown as globalThis.WebSocket)
+}
+
+/** A connection signed in the way the app's pages are: with a window ticket the page asked the app for. */
+export async function asPage(page: Page, port: number): Promise<Client> {
+  const ticket = await page.evaluate(() => (window as unknown as { agentloft: { ticket(): Promise<string> } }).agentloft.ticket())
+  return Client.connect(`ws://localhost:${port}/ws`, ticket, 5000, (u) => new WebSocket(u) as unknown as globalThis.WebSocket)
+}
+
+/** Answers every system dialog of the app the way `answer` says, and records what was asked. "yes" picks the
+ * button that says yes; "no" what Esc would give (the cancel id); "throw" a dialog that fails. */
+export async function answerDialogs(app: ElectronApplication, answer: 'yes' | 'no' | 'throw'): Promise<void> {
+  await app.evaluate(({ dialog }, a) => {
+    const g = globalThis as { asked?: unknown[] }
+    g.asked = []
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const o = args.at(-1) as { buttons: string[]; cancelId: number; defaultId: number }
+      g.asked!.push(o)
+      if (a === 'throw') throw new Error('the dialog crashed')
+      const yes = o.buttons.findIndex((b) => ['Allow', 'Stop and quit', 'Start at login'].includes(b))
+      return { response: a === 'yes' ? yes : o.cancelId, checkboxChecked: false }
+    }) as typeof dialog.showMessageBox
+  }, answer)
+}
+
+export async function asked(app: ElectronApplication): Promise<{ buttons: string[]; cancelId: number; defaultId: number; message: string; detail: string }[]> {
+  return app.evaluate(() => (globalThis as { asked?: never[] }).asked ?? [])
+}
+
+/** Keeps the system's browser shut: records what the app would have handed to it. */
+export async function stubExternal(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as { opened?: string[] }
+    g.opened = []
+    shell.openExternal = async (url: string) => void g.opened!.push(url)
+  })
+}
+
+export async function opened(app: ElectronApplication): Promise<string[]> {
+  return app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? [])
+}
+
+/** A sandbox, a daemon on it, and the app showing its first project window. */
+export async function running(): Promise<{
+  sb: Sandbox
+  port: number
+  d: ChildProcess & { log(): string }
+  app: ElectronApplication
+  page: Page
+  done(): Promise<void>
+}> {
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  const app = await launch(sb)
+  let page: Page
+  try {
+    await stubExternal(app)
+    page = await windowAt(app, `http://localhost:${port}/`)
+  } catch (e) {
+    await app.close().catch(() => {})
+    d.stdin?.end()
+    sb.done()
+    throw e
+  }
+  return {
+    sb,
+    port,
+    d,
+    app,
+    page,
+    done: async () => {
+      await app.close().catch(() => {})
+      d.stdin?.end()
+      await exited(d)
+      sb.done()
+    },
+  }
+}
+
+export function exited(p: ChildProcess): Promise<number | null> {
+  return p.exitCode !== null ? Promise.resolve(p.exitCode) : new Promise((r) => p.once('exit', (code) => r(code)))
+}
+
+/** The app's window whose URL starts with `prefix`. */
+export async function windowAt(app: ElectronApplication, prefix: string): Promise<Page> {
+  for (;;) {
+    const found = app.windows().find((w) => w.url().startsWith(prefix))
+    if (found) return found
+    await app.waitForEvent('window')
+  }
+}

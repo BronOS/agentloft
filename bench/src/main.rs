@@ -5,6 +5,9 @@
 //!   holds its echo; letters a to z in turn, a newline every 64 keys, the first keys a warm-up left out.
 //! - **Ping under a flood:** `system.ping` from a second connection while a viewer takes a terminal's flood of output.
 //!
+//! `--terminals N` measures with N terminals open: N - 1 more idle shells, each attached by a watcher that keeps
+//! taking their frames, beside the one a measure opens.
+//!
 //! One line per measure, with its budget and `pass`, `FAIL` or `report`. Exit 0 when every gate passes, 1 when one
 //! fails, 2 when the bench could not run. Budgets are flags, so each gate can be shown failing.
 
@@ -23,7 +26,8 @@ use crate::daemon::Daemon;
 use crate::stats::{EchoModel, key, ms, percentile};
 
 const USAGE: &str = "usage: agentloft-bench [--daemon <path>] [--only rss,echo,flood] [--rss-budget-mb <n>] \
-[--echo-p99-ms <n>] [--echo-target-ms <n>] [--flood-ping-p99-ms <n>] [--time-limit-secs <n>] [--memory-cap-mb <n>]";
+[--echo-p99-ms <n>] [--echo-target-ms <n>] [--flood-ping-p99-ms <n>] [--terminals <n>] [--time-limit-secs <n>] \
+[--memory-cap-mb <n>]";
 
 /// How long a measured sample may take before it counts as a failure.
 const SAMPLE_DEADLINE: Duration = Duration::from_secs(2);
@@ -46,6 +50,8 @@ struct Options {
     flood_ping_p99_ms: Option<f64>,
     time_limit: Duration,
     memory_cap_mb: u64,
+    /// Terminals open while measuring, the measure's own included: the rest are idle, watched shells.
+    terminals: u32,
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
@@ -61,6 +67,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
         flood_ping_p99_ms: None,
         time_limit: Duration::from_secs(300),
         memory_cap_mb: 1000,
+        terminals: 1,
     };
     let mut it = args.into_iter();
     let number = |flag: &str, v: Option<String>| -> Result<f64, String> {
@@ -88,6 +95,13 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
             "--flood-ping-p99-ms" => o.flood_ping_p99_ms = Some(number(&arg, it.next())?),
             "--time-limit-secs" => o.time_limit = Duration::from_secs_f64(number(&arg, it.next())?),
             "--memory-cap-mb" => o.memory_cap_mb = number(&arg, it.next())? as u64,
+            "--terminals" => {
+                let n = number(&arg, it.next())?;
+                if n.fract() != 0.0 || !(1.0..=64.0).contains(&n) {
+                    return Err(format!("--terminals: a whole number from 1 to 64, not {n}"));
+                }
+                o.terminals = n as u32;
+            }
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -124,6 +138,20 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let others = match idle_shells(&daemon, options.terminals - 1).await {
+        Ok(w) => w,
+        Err(e) => {
+            println!("terminals: could not open the idle shells: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if options.terminals > 1 {
+        println!(
+            "terminals: {} open while measuring ({} idle shells, each watched)",
+            options.terminals,
+            options.terminals - 1
+        );
+    }
     let mut passed = true;
     let mut ran = true;
     let measures: [(bool, &str); 3] = [(options.rss, "rss"), (options.echo, "echo"), (options.flood, "flood")];
@@ -149,6 +177,9 @@ async fn main() -> ExitCode {
                 break;
             }
         }
+    }
+    if let Some(w) = others {
+        w.close().await;
     }
     drop(daemon);
     if !ran {
@@ -213,6 +244,19 @@ async fn open(client: &mut Client, daemon: &Daemon, argv: &[&str]) -> Result<u32
         )
         .await?;
     opened.get("terminal").and_then(Value::as_u64).map(|t| t as u32).ok_or(format!("terminal.open answered {opened}"))
+}
+
+/// `n` idle shells, each attached by one watcher connection whose reader keeps taking their frames; `None` for 0.
+async fn idle_shells(daemon: &Daemon, n: u32) -> Result<Option<Client>, String> {
+    if n == 0 {
+        return Ok(None);
+    }
+    let mut watcher = Client::connect(daemon.addr, &daemon.token).await?;
+    for _ in 0..n {
+        let terminal = open(&mut watcher, daemon, &["/bin/sh"]).await?;
+        attach(&mut watcher, terminal).await?;
+    }
+    Ok(Some(watcher))
 }
 
 /// Attaches and waits for the snapshot, so every output frame after it is new output.
@@ -395,6 +439,16 @@ mod tests {
         assert_eq!(flood_verdict(None, 2000.0), ("reported, target < 50 ms".to_string(), "report", true));
         assert_eq!(flood_verdict(Some(50.0), 2000.0), ("budget < 50 ms".to_string(), "FAIL", false));
         assert_eq!(flood_verdict(Some(50.0), 3.0), ("budget < 50 ms".to_string(), "pass", true));
+    }
+
+    #[test]
+    fn terminals_is_a_count_from_one() {
+        let with = |v: &str| parse(["--daemon", "/bin/sh", "--terminals", v].map(String::from));
+        assert_eq!(parse(["--daemon", "/bin/sh"].map(String::from)).map(|o| o.terminals), Ok(1));
+        assert_eq!(with("11").map(|o| o.terminals), Ok(11));
+        for bad in ["0", "2.5", "65", "x"] {
+            assert!(with(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

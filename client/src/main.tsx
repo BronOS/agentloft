@@ -10,8 +10,11 @@ import { routePath, startRoute } from './session/routes.ts'
 import { LinkFailed, Redeeming, redeemLink } from './session/pair.tsx'
 import { Session } from './session/session.ts'
 import { resetRouter } from './router.ts'
+import { bridge } from '@agentloft/sdk/bridge.ts'
 
 const root = createRoot(document.getElementById('app')!)
+
+const app = bridge
 
 function start(role: 'owner' | 'guest'): void {
   resetRouter()
@@ -21,6 +24,8 @@ function start(role: 'owner' | 'guest'): void {
     keys: localStorage,
     flags: sessionStorage,
     reload: () => location.reload(),
+    // In the desktop app: a one-time window ticket from the app for each connection, never a stored key.
+    ...(app ? { credential: () => app.ticket() } : {}),
   })
   session.start()
   root.render(
@@ -31,6 +36,7 @@ function start(role: 'owner' | 'guest'): void {
 }
 
 async function boot(): Promise<void> {
+  if (app) return start('owner')
   const route = startRoute(location.pathname, localStorage)
   if (route.page === 'open' || route.page === 'join') {
     const kind = route.page === 'open' ? 'pair' : 'invite'
