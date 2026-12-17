@@ -45,6 +45,17 @@ function inputFor(session: Session): Input {
   return input
 }
 
+/** Keys typed for a terminal in the moment before any view of it is made (an overlay's first frames: its view is made
+ * once the dialog is drawn). The terminal's next view sends them first, as if typed into it. */
+const typedBefore = new Map<number, string[]>()
+export function typeBeforeView(terminal: number, data: string): void {
+  const held = typedBefore.get(terminal)
+  if (held) held.push(data)
+  else typedBefore.set(terminal, [data])
+}
+/** A terminal gone before a view of it was made: its early keys go too. */
+export const dropTypedBefore = (terminal: number): void => void typedBefore.delete(terminal)
+
 /** Terminals this page opened and has not shown yet: opening a tab is the gesture that sizes it, so its first attach
  * here takes the size (as `terminal.fit`), once the pane has a real size to give. */
 export const openedHere = new Set<number>()
@@ -320,6 +331,12 @@ export function TerminalView({
       if (held && !sameRun(held.target, target)) held = null
       if (target) mount()
       visible.show(target)
+      // Keys typed for this terminal before a view of it was made: first, ahead of anything typed into this view.
+      const before = target && owner ? typedBefore.get(target.terminal) : undefined
+      if (target && before) {
+        typedBefore.delete(target.terminal)
+        for (const data of before) onInput(data)
+      }
       if (!target && xterm) {
         // Hidden or empty: the view and its WebGL context go; the next show redraws from a snapshot.
         xterm.dispose()

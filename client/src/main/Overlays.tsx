@@ -10,7 +10,7 @@ import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type React
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
-import { focusTerminal, openedHere, TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
+import { dropTypedBefore, focusTerminal, openedHere, TerminalView, typeBeforeView, viewportHint } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
 import { refusalWords } from './actions.ts'
 import { FrameButtons } from './Frame.tsx'
@@ -219,6 +219,7 @@ export function Overlays(): ReactNode {
     }
     const same = was.overlays.length === layout.overlays.length && was.overlays.every((o, i) => o.terminal === layout.overlays[i]?.terminal)
     if (same) return
+    for (const o of was.overlays) if (!layout.overlays.some((n) => n.terminal === o.terminal)) dropTypedBefore(o.terminal)
     const s = state.stack
     const ended = s.top !== null && !layout.overlays.some((o) => o.terminal === s.top) ? endedOf(s.top, was.tabs, tabs) : null
     const next = onLayout(s, was.overlays, layout.overlays, { connection: state.connection(), opened: state.mine }, ended)
@@ -299,11 +300,11 @@ export function Overlays(): ReactNode {
         if (e.target !== e.currentTarget) return
         if (e.key === 'Escape') e.preventDefault()
         // With the keys, the dialog holds the focus only until the program's view is made (it is drawn after the
-        // dialog shows): what is typed meanwhile is the program's, in order, before anything its view sends.
+        // dialog shows): what is typed meanwhile is the program's, and the view sends it first, once attached.
         const data = stack.keys && top ? typedEarly(e) : null
         if (data === null || !top) return
         e.preventDefault()
-        void state.call?.('terminal.input', { terminal: top.terminal, data }).catch(() => {})
+        typeBeforeView(top.terminal, data)
       }}
       onClose={() => {
         // Closed by the browser, not here: the stack is out of sight, so it is hidden.
