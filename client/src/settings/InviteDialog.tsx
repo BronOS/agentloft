@@ -16,6 +16,10 @@ const EXPIRES: [InviteExpiry, string][] = [
   ['week', 'In 7 days'],
 ]
 
+/** In the app, the system's "Allow?" names each tab of an invite, at most this many (desktop/src/main/confirm.ts
+ * MAX_LISTED): more gets no approval, so the form stops at it and offers all tabs instead. */
+const NAMED_MAX = 8
+
 function until(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
@@ -60,7 +64,8 @@ export function InviteDialog({
   }
   const chosen = tabs.filter((t) => checked.has(t.terminal))
   const what = scope === 'all' ? 'all tabs, and new ones' : chosen.map((t) => t.title).join(', ')
-  const canCreate = name.trim() !== '' && (scope === 'all' || chosen.length > 0) && !busy
+  const full = bridge != null && chosen.length >= NAMED_MAX
+  const canCreate = name.trim() !== '' && (scope === 'all' || (chosen.length > 0 && (!bridge || chosen.length <= NAMED_MAX))) && !busy
 
   const create = async (e: FormEvent) => {
     e.preventDefault()
@@ -179,6 +184,8 @@ export function InviteDialog({
                     <input
                       type="checkbox"
                       checked={checked.has(t.terminal)}
+                      disabled={full && !checked.has(t.terminal)}
+                      aria-describedby={full && !checked.has(t.terminal) ? `${id}-max` : undefined}
                       onChange={(e) => {
                         const next = new Set(checked)
                         if (e.target.checked) next.add(t.terminal)
@@ -190,6 +197,14 @@ export function InviteDialog({
                     {t.title}
                   </label>
                 ))}
+                {full ? (
+                  <span className="al-help" id={`${id}-max`}>
+                    The app names at most {NAMED_MAX} tabs by name when it asks you to allow the link.{' '}
+                    <button type="button" className="al-ghost" onClick={() => setScope('all')}>
+                      Share all tabs instead
+                    </button>
+                  </span>
+                ) : null}
               </div>
             ) : null}
             <span className="al-help">Terminals in a panel or an overlay are never shared.</span>
