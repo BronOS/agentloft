@@ -90,6 +90,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     return successorOf(topOf(l, terminal) ? l : was, terminal, shownNow.current)
   }
 
+  // What the actions read when they run: the window as it is then, not as it was drawn.
+  const now = useRef({ project, model, tab, go, pick })
+  useEffect(() => {
+    now.current = { project, model, tab, go, pick }
+  })
+
   /** A terminal this window opened and has not yet seen placed: it gets the address once the layout puts it in the
    * tab row, and is let go once the layout puts it anywhere else. */
   const waiting = useRef<{ terminal: number; project: string; from: number | null } | null>(null)
@@ -105,13 +111,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       waiting.current = null
     }
   }
-  useEffect(() => placedNow(layout), [layout])
-
-  // What the actions read when they run: the window as it is then, not as it was drawn.
-  const now = useRef({ project, model, tab, go, pick })
-  useEffect(() => {
-    now.current = { project, model, tab, go, pick }
-  })
+  // Every drawing: cheap, and a no-op once the terminal is placed.
+  useEffect(() => placedNow(layout))
 
   // Read when an action runs, never while drawing: the actions are made once, for the window's life.
   const deps: ActionDeps = {

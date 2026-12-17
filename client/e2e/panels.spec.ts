@@ -221,3 +221,32 @@ test('a failed docked program says its code', async ({ page }) => {
   await expect(toasts.getByText('bad-job failed with exit code 3.')).toBeVisible()
   await expect(toasts.getByText(/fine-job/)).toHaveCount(0)
 })
+
+const entry = (id: string, label: string) => ({
+  id,
+  label,
+  launch: { kind: 'command' as const, argv: ['sh', '-c', `echo ${id}-up; exec sleep 600`] },
+  scope: 'all' as const,
+  place: 'tab' as const,
+})
+
+test('a program opened into the bottom panel is not drawn in the centre, one opened in the tab row is', async ({ page }) => {
+  const menu = (await state()).settings!.newTabMenu
+  await owner.call('settings.set', { key: 'newTabMenu', value: [...menu, entry('in-panel', 'inpanel'), entry('in-row', 'inrow')] })
+  const { bottom, button } = await open(page)
+  const centre = page.getByRole('main', { name: 't1' })
+  await button.click()
+
+  // Opened from the panel's Open here: the panel shows it; the centre and the address stay on the tab before.
+  await bottom.getByRole('button', { name: 'Open here…' }).click()
+  await page.getByRole('menuitem', { name: /^inpanel/ }).click()
+  await expect(bottom.getByRole('tab', { name: 'inpanel' })).toBeVisible()
+  await expect(centre).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/t/${first}$`))
+
+  // Opened in the tab row from +: the address follows it.
+  await page.getByRole('button', { name: 'New tab', exact: true }).click()
+  await page.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: /^inrow/ }).click()
+  const row = (await state()).tabs.find((t) => t.title === 'inrow')!.terminal
+  await expect(page).toHaveURL(new RegExp(`/t/${row}$`))
+})
