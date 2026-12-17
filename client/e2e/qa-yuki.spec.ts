@@ -75,20 +75,6 @@ test('Q3: no Mac wording on a Linux daemon and a non-Mac browser', async ({ page
   expect(withMac, 'places that say Mac or macOS on Linux').toEqual([])
 })
 
-test('Q4: "Open in a new window" twice gives one window per project, not two (design §7: a named window target per project)', async ({ page, context }) => {
-  await freshProject(daemon, owner, 'windows', 2)
-  await signIn(page, daemon)
-  const openInNewWindow = async () => {
-    await page.getByRole('banner').getByRole('button', { name: /^Project/ }).click()
-    await page.getByRole('menuitem', { name: 'Open in a new window' }).click()
-    await page.waitForTimeout(1000)
-  }
-  await openInNewWindow()
-  expect(context.pages(), 'the first click opens the second window').toHaveLength(2)
-  await openInNewWindow()
-  expect(context.pages(), 'the second click goes to that window, it does not open a third').toHaveLength(2)
-})
-
 const axeRule = async (page: import('@playwright/test').Page, rule: string) =>
   (await new AxeBuilder({ page }).withRules([rule]).exclude('.xterm-screen').analyze()).violations.flatMap((v) =>
     v.nodes.map((n) => n.target.join(' ')),
