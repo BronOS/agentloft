@@ -41,3 +41,27 @@ test('windows come back', async () => {
     sb.done()
   }
 })
+
+test('Open in a new window opens one more window onto the same project', async () => {
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  try {
+    const s = await shell(sb)
+    const p = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'p-')) })
+    s.close()
+    const app = await launch(sb)
+    const first = await windowAt(app, `http://localhost:${port}/`)
+    await openProject(first, p.id)
+    const win = await windowAt(app, `http://localhost:${port}/p/${p.id}`)
+    const onIt = () => app.windows().filter((w) => w.url().startsWith(`http://localhost:${port}/p/${p.id}`)).length
+    expect(onIt()).toBe(1)
+    await win.getByRole('button', { name: /^Project: / }).click()
+    await win.getByRole('menuitem', { name: 'Open in a new window' }).click()
+    await expect.poll(onIt).toBe(2)
+    await app.close()
+  } finally {
+    d.stdin?.end()
+    sb.done()
+  }
+})

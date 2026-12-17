@@ -128,11 +128,12 @@ async function savedWindows(): Promise<Saved[]> {
   return parseSaved(await readFile(join(userData(), 'windows.json'), 'utf8').catch(() => ''))
 }
 
-function openProject(id: ProjectId | null): void {
+/** Brings the project's window forward, else opens one; `another`: always one more ("Open in a new window"). */
+function openProject(id: ProjectId | null, another = false): void {
   if (!main) return
   // Only a project agentloft has, and a window on the daemon as it is now (one left from an earlier port is dead).
   if (id !== null && !model.projects.some((p) => p.id === id)) return
-  const found = projectWindows().find((w) => w.project === id && w.port === main!.port)
+  const found = another ? undefined : projectWindows().find((w) => w.project === id && w.port === main!.port)
   if (found) {
     if (found.window.isMinimized()) found.window.restore()
     found.window.focus()
@@ -277,6 +278,7 @@ const handlers: Handlers = {
     return (await main.client.call('access.approve', { what })).approval
   },
   openProject: async (_e, ...[id]: [ProjectId]) => openProject(id),
+  openWindow: async (_e, ...[id]: [ProjectId]) => openProject(id, true),
   // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
   openLink: async (_e, ...[url]: [string]) => {
     const target = linkTarget(url)
