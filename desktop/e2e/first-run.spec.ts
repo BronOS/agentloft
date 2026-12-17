@@ -108,7 +108,7 @@ test('a throwaway data folder starts agentloft for this session, with no login i
     expect(new URL(win.url()).port).not.toBe('7433')
     expect(existsSync(join(sb.home, '.config/systemd/user/agentloft.service'))).toBe(false)
     expect(existsSync(join(sb.home, 'Library/LaunchAgents/dev.agentloft.daemon.plist'))).toBe(false)
-    expect(existsSync(join(sb.home, '.config/agentloft/start.json')), 'a throwaway run is not remembered').toBe(false)
+    expect(existsSync(join(sb.data, 'desktop/start.json')), 'a throwaway run is not remembered').toBe(false)
   } finally {
     // The daemon first: the app ends with it (Linux) or stays in the Dock (macOS), and closes either way.
     await stopDaemon(sb)
@@ -127,7 +127,7 @@ test('main adds no login item for a throwaway data folder, whatever the page ask
     await windowAt(app, 'http://localhost:')
     // A daemon started from the app holds none of the app's files, locks or pipes.
     const files = daemonFiles(sb)
-    if (files) expect(files.filter((f) => f.startsWith(join(sb.home, '.config/agentloft'))), 'the app’s own files').toEqual([])
+    if (files) expect(files.filter((f) => f.startsWith(join(sb.data, 'desktop'))), 'the app’s own files').toEqual([])
     expect(existsSync(join(sb.home, '.config/systemd/user/agentloft.service'))).toBe(false)
     expect(existsSync(join(sb.home, 'Library/LaunchAgents/dev.agentloft.daemon.plist'))).toBe(false)
   } finally {

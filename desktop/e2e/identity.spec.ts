@@ -34,7 +34,8 @@ for (const mode of [0o755, 0o700]) {
       expect(app.windows()).toHaveLength(1)
       expect(pageHits, 'no page load from the port').toBe(0)
       if (mode !== 0o700) expect(socketHits, 'a folder that is not 0700 is not even tried').toBe(0)
-      expect(readdirSync(sb.data)).toEqual(['run'])
+      // Only the folder the squatter sat in, and the app's own profile (a throwaway run keeps it beside the data).
+      expect(readdirSync(sb.data).filter((n) => n !== 'desktop')).toEqual(['run'])
     } finally {
       await app.close()
       fake.close()
