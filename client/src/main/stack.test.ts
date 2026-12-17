@@ -9,6 +9,7 @@ const ov = (terminal: number, opener: Opener = { kind: 'client', connection: ME 
 const other: Opener = { kind: 'client', connection: 99 }
 const agent: Opener = { kind: 'agent', terminal: 3 }
 const none = () => false
+const tab = (terminal: number) => ({ terminal }) as TabInfo
 const sixNeeds = (t: TabInfo) => t.terminal === 6
 
 describe('the overlay key', () => {
@@ -94,7 +95,6 @@ describe('sizes and the mark', () => {
   })
 
   it('the mark counts what is out of sight, with ▲ only for one that needs the person', () => {
-    const tab = (terminal: number) => ({ terminal }) as TabInfo
     const tabs = new Map([4, 5, 6].map((t) => [t, tab(t)]))
     const overlays = [ov(4), ov(5), ov(6)]
     expect(outOfSight({ shown: false, top: 6, keys: false }, overlays, tabs, none)).toEqual({ count: 3, needs: false })
