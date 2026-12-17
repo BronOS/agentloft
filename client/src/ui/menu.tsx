@@ -170,14 +170,35 @@ export interface MenuAt {
   back: HTMLElement | null
 }
 
+/** A menu under an element, as the keys open it (Shift+F10, the menu key). */
+export function menuUnder(el: HTMLElement): MenuAt {
+  const r = el.getBoundingClientRect()
+  return { x: r.left + 8, y: r.bottom, back: el }
+}
+
 /** Where a `contextmenu` event asks for a menu: at the pointer, or under the element when it came from the keyboard. */
 export function menuAt(e: MouseEvent<HTMLElement>): MenuAt {
   const el = e.currentTarget
-  if (e.clientX === 0 && e.clientY === 0) {
-    const r = el.getBoundingClientRect()
-    return { x: r.left + 8, y: r.bottom, back: el }
-  }
+  if (e.clientX === 0 && e.clientY === 0) return menuUnder(el)
   return { x: e.clientX, y: e.clientY, back: el }
+}
+
+/**
+ * Opens a context menu for a `contextmenu` event (the caller prevents the browser's own). WebKit, Safari and Chromium
+ * off Windows fire it on the press, with the button still down; the menu then opens on the release, as a menu opened
+ * before it would be closed at once by the release's popover light dismiss (WebKit does that; the press was outside
+ * any popover). From the keys, or fired on the release, it opens now.
+ */
+export function openOnRelease(e: MouseEvent<HTMLElement>, open: (at: MenuAt) => void): void {
+  const at = menuAt(e)
+  if (e.buttons === 0) return open(at)
+  const release = () => {
+    removeEventListener('pointerup', release, true)
+    removeEventListener('pointercancel', release, true)
+    open(at)
+  }
+  addEventListener('pointerup', release, true)
+  addEventListener('pointercancel', release, true)
 }
 
 /** The same menu as `Menu`, opened at a place (a right click) instead of from a trigger; first item focused. */
@@ -194,7 +215,7 @@ export function ContextMenu({ at, label, onClose, children }: { at: MenuAt | nul
       if ((e as ToggleEvent).newState === 'closed') closed.current()
     }
     menu.addEventListener('toggle', onToggle)
-    menu.showPopover()
+    if (!menu.matches(':popover-open')) menu.showPopover()
     const m = menu.getBoundingClientRect()
     const left = Math.max(8, Math.min(at.x, innerWidth - m.width - 8))
     const top = Math.max(8, Math.min(at.y, innerHeight - m.height - 8))

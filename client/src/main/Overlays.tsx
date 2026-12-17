@@ -311,13 +311,15 @@ export function Overlays(): ReactNode {
       onCancel={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return
-        const data = stack.keys && top ? typedEarly(e) : null
+        // The dialog holds the focus only for a moment: open with the keys, until the program's view is made (it is
+        // drawn after the dialog shows); closed, until the terminal it reveals takes the focus (WebKit leaves it on
+        // the closed dialog for a frame or more). What is typed meanwhile goes to the terminal with the keys, if any.
+        const to = open ? (stack.keys && top ? top.terminal : null) : focus.terminal
+        const data = to === null ? null : typedEarly(e)
         if (e.key === 'Escape') e.preventDefault()
-        // With the keys, the dialog holds the focus only until the program's view is made (it is drawn after the
-        // dialog shows): what is typed meanwhile is the program's, and the view sends it first, once attached.
-        if (data === null || !top) return
+        if (data === null || to === null) return
         e.preventDefault()
-        typeBeforeView(top.terminal, data)
+        typeBeforeView(to, data)
       }}
       onClose={() => {
         // Closed by the browser, not here: the stack is out of sight, so it is hidden.

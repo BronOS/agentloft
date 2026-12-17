@@ -11,7 +11,7 @@ import { useApp, useHere, useWin } from '../context.ts'
 import { navigate } from '../router.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark, Status } from '../ui/kit.tsx'
-import { menuAt, type MenuAt } from '../ui/menu.tsx'
+import { menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { createPending, dropMove, dropSpot, type Pending } from './drag.ts'
 import { MemberList } from './MemberList.tsx'
 import { TitleEditor } from './rename.tsx'
@@ -236,10 +236,17 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                           // As in a browser's tab strip, the menu does not pick the tab: the keys stay where they are.
                           e.preventDefault()
                           e.currentTarget.focus()
-                          setMenu({ key, at: menuAt(e) })
+                          openOnRelease(e, (at) => setMenu({ key, at }))
                         }
                   }
                   onKeyDown={(e) => {
+                    // Shift+F10 and the menu key open the tab's menu, as a right click does: not every browser turns
+                    // them into a `contextmenu` (WebKit does not).
+                    if (!guest && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) {
+                      e.preventDefault()
+                      setMenu({ key, at: menuUnder(e.currentTarget) })
+                      return
+                    }
                     // ⌥↓ opens a group's or split's member list.
                     if (e.altKey && !e.shiftKey && e.key === 'ArrowDown' && top.kind !== 'pane') {
                       e.preventDefault()
