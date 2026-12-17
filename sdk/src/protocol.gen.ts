@@ -283,6 +283,117 @@ export type RedeemRequest = { kind: RedeemKind, secret: string, };
 
 export type RedeemResponse = { credential: string, };
 
+export type NodeId = string;
+
+export type EntryId = string;
+
+export type Axis = "row" | "column";
+
+export type Split = { id: NodeId, 
+/**
+ * A person's name for it; without one the client joins its members' titles.
+ */
+name?: string, axis: Axis, children: Array<Item>, };
+
+export type Group = { id: NodeId, 
+/**
+ * A person's name for it; without one the client shows its first member's title.
+ */
+name?: string, members: Array<Item>, };
+
+export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "split" } & Split;
+
+export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
+
+export type Docked = { terminal: TerminalId, entry?: EntryId, };
+
+export type Opener = { "kind": "client", connection: number, } | { "kind": "shell" } | { "kind": "agent", terminal: TerminalId, };
+
+export type Overlay = { terminal: TerminalId, entry?: EntryId, 
+/**
+ * Percent of the window's width and height, 40 to 100; without it the `overlaySize` setting applies.
+ */
+size?: number, opener: Opener, };
+
+export type Layout = { 
+/**
+ * The tab row, in order.
+ */
+main: Array<Top>, 
+/**
+ * For plugin views (Step 3.3); no terminal docks here yet.
+ */
+left: Array<Docked>, right: Array<Docked>, bottom: Array<Docked>, 
+/**
+ * In the order they opened: the last one is on top, and the only one shown.
+ */
+overlays: Array<Overlay>, };
+
+export type ProjectLayout = { project: ProjectId, 
+/**
+ * Counts the project's layout changes; an intent answers the `rev` that holds it. A guest's is always 0.
+ */
+rev: number, layout: Layout, 
+/**
+ * The terminals the daemon put in the bottom panel at its start because they had no place, so a client can say
+ * so. A guest's is always empty.
+ */
+repaired: Array<TerminalId>, };
+
+export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "node", node: NodeId, };
+
+export type Side = "left" | "right" | "up" | "down";
+
+export type Zone = "left" | "right" | "bottom";
+
+export type MoveTo = { "kind": "tab", before?: LayoutItem, } | { "kind": "beside", pane: TerminalId, side: Side, } | { "kind": "into", target: LayoutItem, before?: LayoutItem, } | { "kind": "dock", where: Zone, before?: TerminalId, };
+
+export type LayoutRefusal = { "kind": "gone" } | { "kind": "full", cap: number, } | { "kind": "nested" } | { "kind": "noHost" };
+
+export type LayoutChangedData = { project: ProjectId, rev: number, layout: Layout, 
+/**
+ * Every terminal of the project the receiver may see.
+ */
+tabs: Array<TabInfo>, };
+
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info";
+
+export type Button = { 
+/**
+ * `[A-Za-z0-9._-]{1,40}`, unique in its frame.
+ */
+id: string, label: string, icon?: CoreIcon, pressed?: boolean, disabled?: boolean, };
+
+export type FrameBy = { "kind": "person" } | { "kind": "shell" } | { "kind": "agent", terminal: TerminalId, };
+
+export type Frame = { title?: string, 
+/**
+ * Live as long as the connection that set them.
+ */
+buttons: Array<Button>, by: FrameBy, };
+
+export type FrameWhat = { "kind": "pressed", button: string, } | { "kind": "ended", code: number | null, };
+
+export type FrameEventData = { terminal: TerminalId, what: FrameWhat, };
+
+export type AgentId = string;
+
+export type Choice = { id: string, label: string, };
+
+export type AgentModel = { id: string, label: string, efforts: Array<Choice>, };
+
+export type AgentInfo = { id: AgentId, label: string, efforts: Array<Choice>, models: Array<AgentModel>, };
+
+export type EntryPlace = "tab" | "split" | "bottom" | "right" | "overlay";
+
+export type Shortcut = { code: string, ctrl: boolean, alt: boolean, shift: boolean, meta: boolean, };
+
+export type Preset = "cmd" | "ctrl" | "ctrlShift";
+
+export type KeyPreset = { mac: Preset, other: Preset, };
+
+export type WhenAppQuits = "keep" | "stop";
+
 export type PrincipalKind = { "kind": "owner", device: DeviceId, trusted: boolean, } | { "kind": "guest", guest: GuestId, project: ProjectId, } | { "kind": "localShell" } | { "kind": "agent", terminal: TerminalId, };
 
 export type ErrorCode = "notHello" | "unauthenticated" | "protocolMismatch" | "badMessage" | "unknownMethod" | "badParams" | "refused" | "limited" | "failed";
