@@ -64,9 +64,15 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
   term.unicode.activeVersion = '11'
   term.open(host)
   let webgl: WebglAddon | null = null
-  const drop = () => {
+  /** The canvases the WebGL renderer made. */
+  let drawnOn: HTMLCanvasElement[] = []
+  const drop = (lost = false) => {
     webgl?.dispose()
     webgl = null
+    // Disposing the addon leaves its context alive until it is collected, and the browser counts it against its
+    // limit, killing the oldest live one when it is reached: the pool's bound holds only if the context goes now.
+    if (!lost) for (const c of drawnOn) c.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+    drawnOn = []
   }
   const lease = pool.take({
     grant: () => {
@@ -74,10 +80,12 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
         const addon = new WebglAddon()
         // Lost (the GPU reset, or the browser needed it): the DOM renderer draws the same buffer from here.
         addon.onContextLoss(() => {
-          drop()
+          drop(true)
           lease.lost()
         })
+        const before = new Set(host.querySelectorAll('canvas'))
         term.loadAddon(addon)
+        drawnOn = [...host.querySelectorAll('canvas')].filter((c) => !before.has(c))
         webgl = addon
         return true
       } catch {
@@ -85,7 +93,7 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
         return false
       }
     },
-    revoke: drop,
+    revoke: () => drop(),
   })
   // The daemon answers the program's terminal queries; xterm.js's own answers would arrive twice.
   const muted = muteQueries(term)

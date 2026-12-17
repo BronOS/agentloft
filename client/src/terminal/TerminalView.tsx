@@ -187,8 +187,9 @@ export function TerminalView({
   /** The terminal a guest tried to type into; the notice shows while that terminal is shown. */
   const [typedOn, setTypedOn] = useState<number | null>(null)
   const [connection, setConnection] = useState<number | null>(session.client?.connection ?? null)
-  /** The pane is on screen; hidden, it holds no xterm.js view and is not attached. */
-  const [drawn, setDrawn] = useState(true)
+  /** The pane is on screen; hidden, it holds no xterm.js view and is not attached. Not known before it mounts: a pane
+   * mounted inside something hidden must not attach once and then let go. */
+  const [drawn, setDrawn] = useState(false)
   /** Counts xterm.js views made, so the keys are given again to a view made anew. */
   const [made, setMade] = useState(0)
   const project = tab?.project ?? null
@@ -366,6 +367,7 @@ export function TerminalView({
       }),
     )
     visible.setClient(session.client)
+    setDrawn(onScreen(pane))
     let timer: ReturnType<typeof setTimeout> | undefined
     const ro = new ResizeObserver(() => {
       // Hidden (display: none somewhere above) measures as nothing; the view goes until it is drawn again.
