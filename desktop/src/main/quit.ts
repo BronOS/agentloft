@@ -22,6 +22,13 @@ export function stopWords(lines: string[]): { message: string; detail: string; y
   return { message: 'Quit and stop agentloft and all sessions?', detail, yes: 'Stop and quit', no: 'Cancel' }
 }
 
+/** Waits for `work` at most `ms`; its failure counts as done. */
+export async function within(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([work.then(() => {}, () => {}), new Promise<void>((r) => (timer = setTimeout(r, ms)))])
+  clearTimeout(timer)
+}
+
 export interface QuitDeps {
   setting(): WhenAppQuits
   lines(): string[]

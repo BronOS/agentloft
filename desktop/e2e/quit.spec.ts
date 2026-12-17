@@ -80,3 +80,28 @@ test('a stop closes the windows', async () => {
     sb.done()
   }
 })
+
+test('Quit and stop gives a daemon that does not answer a bounded time, then quits', async () => {
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  try {
+    const s = await shell(sb)
+    await s.call('settings.set', { key: 'whenAppQuits', value: 'stop' })
+    s.close()
+    const app = await launch(sb)
+    const page = await windowAt(app, `http://localhost:${port}/`)
+    await answerDialogs(app, 'yes')
+    // The daemon hangs: it takes the request and never answers.
+    d.kill('SIGSTOP')
+    const bye = exited(app.process())
+    await quit(page)
+    const ended = await Promise.race([bye.then(() => 'quit'), new Promise((r) => setTimeout(() => r('still there'), 30_000))])
+    expect(ended).toBe('quit')
+  } finally {
+    d.kill('SIGCONT')
+    d.stdin?.end()
+    await exited(d)
+    sb.done()
+  }
+})

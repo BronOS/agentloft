@@ -15,7 +15,7 @@ import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
-import { quit as quitFlow, whatStops } from './quit.ts'
+import { quit as quitFlow, whatStops, within } from './quit.ts'
 import { makeWindow, onScreen, readSaved, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
@@ -379,8 +379,11 @@ async function explicitQuit(): Promise<void> {
       if (!m) return
       stopping = true
       await saveWindows(true)
-      await m.client.call('daemon.stop', {}).catch(() => {})
-      await Promise.race([m.client.closed, new Promise((r) => setTimeout(r, 10_000))])
+      // One deadline over the request and the wait: a daemon that hangs does not hang Quit.
+      await within((async () => {
+        await m.client.call('daemon.stop', {}).catch(() => {})
+        await m.client.closed
+      })(), 10_000)
     },
     exit: () => {
       quitting = true

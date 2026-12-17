@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { quit, stopWords, whatStops } from '../src/main/quit.ts'
+import { quit, stopWords, whatStops, within } from '../src/main/quit.ts'
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 
 const tab = (title: string, running: boolean): TabInfo =>
@@ -19,6 +19,11 @@ function deps(setting: 'keep' | 'stop', answer: boolean) {
     },
   }
 }
+
+test('within: a call that never answers ends at the deadline; a failure counts as done', async () => {
+  await within(new Promise(() => {}), 5)
+  await within(Promise.reject(new Error('gone')), 1000)
+})
 
 test('keep: quit exits and stops nothing', async () => {
   const { did, d } = deps('keep', true)
