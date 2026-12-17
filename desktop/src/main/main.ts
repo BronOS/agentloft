@@ -81,6 +81,8 @@ function sender(e: IpcMainInvokeEvent): Sender | null {
 function open(kind: WindowKind): BrowserWindow {
   const w = kind.kind === 'firstRun' ? makeWindow(kind, FIRST_RUN_PRELOAD, scratch ? ['--agentloft-throwaway'] : []) : makeWindow(kind, PRELOAD)
   const id = w.webContents.id
+  // First run is over once a project window is there.
+  if (kind.kind === 'project') for (const r of wins.values()) if (r.kind.kind === 'firstRun') r.window.close()
   wins.set(id, { window: w, kind })
   const changed = () => {
     broadcastWindows()
@@ -408,8 +410,9 @@ async function firstRunStart(e: IpcMainInvokeEvent, how: How): Promise<void> {
   const m = await connectMain(where.socket)
   if (!m) return progress({ step: 'signin', state: 'failed', text: 'agentloft started but did not let the app in' })
   progress({ step: 'signin', state: 'done' })
+  // The first-run window goes when a project window opens (open), not here: a daemon gone before its state leaves
+  // main looking again, and closing the last window now would end the app.
   await connected(m, 'restore')
-  for (const { window, kind } of wins.values()) if (kind.kind === 'firstRun') window.close()
 }
 
 // ── quit ──
