@@ -140,10 +140,14 @@ test('Esc reaches the program in an overlay, and the overlay stays', async ({ pa
   await page.keyboard.press(KEY)
   const quick = overlay(page, 'Quick terminal')
   await expect(quick).toBeVisible()
-  // od shows each byte it reads: Esc arrives as 033.
-  await type(page, 'od -c')
+  // od shows each byte it reads: Esc arrives as 033. It prints a short line only at the end of its input: Ctrl+D.
+  // Keys typed while the shell still reads its own line can be lost, so they wait until "ready" is printed: only the
+  // running command prints that word (its typed line reads "r%sy ead").
+  await type(page, "printf 'r%sy\\n' ead; od -c")
+  await expect(textOf(quick)).toContainText('ready')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Enter')
+  await page.keyboard.press('Control+KeyD')
   await expect(textOf(quick)).toContainText('033')
   await expect(quick).toBeVisible()
 })
@@ -151,30 +155,35 @@ test('Esc reaches the program in an overlay, and the overlay stays', async ({ pa
 test('aloft overlay --wait typed in a tab pops up without the keys, and a press answers the caller', async ({
   page,
 }) => {
-  await type(page, `'${BIN}/aloft' overlay --title Review --wait --button done=Done -- cat`)
+  // The throwaway daemon's data folder is not the default one, so `aloft` in its tab is told where it is.
+  await type(
+    page,
+    `AGENTLOFT_DATA_DIR='${daemon.dataDir}' '${BIN}/aloft' overlay --title Review --wait --button done=Done -- cat`,
+  )
   const review = overlay(page, 'Review')
   await expect(review).toBeVisible()
   await expect(review).toContainText('click to type')
   const l = await untilLayout(owner, project, (x) => x.overlays.length === 1, 'the overlay is open')
   const o = l.overlays[0]!
   expect(o.opener).toEqual({ kind: 'agent', terminal: t1 })
-  await expect(page.getByRole('tabpanel')).toContainText(`"terminal": ${o.terminal}`)
+  // One JSON line each: what it opened, then what ended the wait (spacing is JSON's own business).
+  await expect(tabText(page)).toContainText(new RegExp(`\\{"terminal": ?${o.terminal}\\}`))
 
   // Without the keys: typing reaches neither the overlay's program nor the tab behind it.
   await page.keyboard.type('lost')
   // A click inside is a person's act: now the keys are there.
-  await textOf(review).click()
+  await review.locator('.xterm').click()
   await type(page, 'kept')
   await expect(textOf(review)).toContainText('kept')
   await expect(textOf(review)).not.toContainText('lost')
 
   // A press is an event to the caller: `aloft` prints it and exits; the program goes on.
   await review.getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByRole('tabpanel')).toContainText('{"button": "done"}')
+  await expect(tabText(page)).toContainText(/\{"button": ?"done"\}/)
   expect((await tabOf(owner, o.terminal))?.state.kind).toBe('running')
   await expect(review).toBeVisible()
   // The tab behind got none of the keys typed while the overlay had none.
-  await expect(page.getByRole('tabpanel')).not.toContainText('lost')
+  await expect(tabText(page)).not.toContainText('lost')
 
   // The caller closes it.
   await owner.call('overlay.close', { terminal: o.terminal })
