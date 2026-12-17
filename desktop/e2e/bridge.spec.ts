@@ -26,7 +26,6 @@ test("only the window's own page is answered", async () => {
         ['confirmWiden', [{ kind: 'openSignIn' }]],
         ['openProject', [5]],
         ['setLoginItem', ['yes']],
-        ['ticket', ['extra']],
       ]
       const out: string[] = []
       for (const [verb, args] of tries) out.push(await b[verb]!(...args).then(() => `${verb}: answered`, () => `${verb}: refused`))

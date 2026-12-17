@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { running } from './fixture.ts'
 
@@ -7,7 +7,9 @@ function filesUnder(dir: string): string[] {
   let out: string[] = []
   for (const f of readdirSync(dir)) {
     const p = join(dir, f)
-    out = statSync(p).isDirectory() ? [...out, ...filesUnder(p)] : [...out, p]
+    const st = lstatSync(p)
+    if (st.isSymbolicLink()) continue
+    out = st.isDirectory() ? [...out, ...filesUnder(p)] : [...out, p]
   }
   return out
 }

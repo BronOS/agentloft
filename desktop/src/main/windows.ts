@@ -128,6 +128,8 @@ export function makeWindow(o: WindowKind, preload: string): BrowserWindow {
     if (o.kind === 'project' && external(url)) void electron.shell.openExternal(url)
     return { action: 'deny' }
   })
+  // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
+  if (bounds) w.setBounds(bounds)
   w.once('ready-to-show', () => w.show())
   void w.loadURL(startUrl(o)).catch(() => {})
   return w
