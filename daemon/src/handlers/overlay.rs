@@ -176,10 +176,12 @@ pub fn register(r: &mut Router<State>) {
         };
         let (terminal, _) = state.open_at(caller, open)?;
         // Its opener hears its end, and its buttons' presses.
-        state.set_setter(terminal, caller);
-        if let Some(buttons) = buttons {
-            let change = FrameChange { title: None, buttons: Some(buttons), by: frame_by(&caller.identity) };
-            state.records.set_frame(terminal, change)?;
+        match buttons {
+            Some(buttons) => {
+                let change = FrameChange { title: None, buttons: Some(buttons), by: frame_by(&caller.identity) };
+                state.set_frame(terminal, change, caller)?;
+            }
+            None => state.hear_opened(terminal, caller),
         }
         Ok(OverlayOpenResult { terminal })
     });
