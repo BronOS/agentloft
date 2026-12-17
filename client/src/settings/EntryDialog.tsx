@@ -23,6 +23,7 @@ const KINDS: readonly [Kind, string][] = [
 export const PLACES: Record<EntryPlace, string> = {
   tab: 'Tab',
   split: 'Split beside',
+  left: 'Left panel',
   bottom: 'Bottom panel',
   right: 'Right panel',
   overlay: 'Overlay',
@@ -30,6 +31,7 @@ export const PLACES: Record<EntryPlace, string> = {
 const PLACE_HELP: Record<EntryPlace, string> = {
   tab: 'A tab of its own in the tab row.',
   split: 'Beside the focused pane, to its right.',
+  left: 'A tab in the left panel.',
   bottom: 'A tab in the bottom panel, under the work area.',
   right: 'A tab in the right panel.',
   overlay: 'Over the window. Its shortcut hides it, ✕ ends it; Esc goes to the program.',
@@ -43,12 +45,13 @@ function PlacePic({ place }: { place: EntryPlace }): ReactNode {
   const on: Record<EntryPlace, [number, number, number, number]> = {
     tab: [22, 4, 30, 22],
     split: [38, 4, 14, 22],
+    left: [4, 4, 15, 22],
     bottom: [22, 19, 30, 7],
     right: [44, 4, 8, 15],
     overlay: [26, 7, 22, 14],
   }
   const area: [number, number, number, number] | null =
-    place === 'split' ? [22, 4, 14, 22] : place === 'bottom' ? [22, 4, 30, 13] : place === 'right' ? [22, 4, 20, 22] : place === 'overlay' ? [22, 4, 30, 22] : null
+    place === 'split' ? [22, 4, 14, 22] : place === 'bottom' ? [22, 4, 30, 13] : place === 'right' ? [22, 4, 20, 22] : place === 'left' || place === 'overlay' ? [22, 4, 30, 22] : null
   const [x, y, w, h] = on[place]
   return (
     <svg className="ppic" viewBox="0 0 56 30" aria-hidden="true">

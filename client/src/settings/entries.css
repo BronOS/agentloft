@@ -10,7 +10,7 @@
 .kok svg { color: var(--al-status-waiting); }
 
 /* The entry dialog's place tiles, with a picture of where it opens (the mock-up's), and its two-column rows. */
-.places { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 0; padding: 0; border: 0; }
+.places { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0; padding: 0; border: 0; }
 .places label { position: relative; display: grid; justify-items: center; gap: 4px; padding: 8px 4px 6px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); font-size: var(--al-text-s); color: var(--al-fg-muted); cursor: pointer; }
 .places label:hover { color: var(--al-fg); }
 .places label:has(input:checked) { border-color: var(--al-accent); background: var(--al-accent-soft); color: var(--al-fg); font-weight: 600; }
