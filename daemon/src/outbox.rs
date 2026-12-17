@@ -255,18 +255,20 @@ impl Outbox {
         if q.closed {
             return false;
         }
-        if let Some(key) = key {
+        let same = key.is_some_and(|key| {
             let key = (E::TOPIC, key);
-            if q.restated.get(&key) == Some(&data) {
-                return false;
-            }
+            let same = q.restated.get(&key) == Some(&data);
             q.restated.insert(key, data.clone());
-        }
+            same
+        });
         if let Some(list) = amends.and_then(|key| q.restated.get_mut(&key))
             && let Some(item) =
                 list["tabs"].as_array_mut().and_then(|tabs| tabs.iter_mut().find(|t| t["terminal"] == data["terminal"]))
         {
             *item = data.clone();
+        }
+        if same {
+            return false;
         }
         let seq = q.seq.wrapping_add(1);
         let msg = ServerMessage::Event { topic: E::TOPIC.to_string(), seq, data };

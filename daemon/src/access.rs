@@ -229,9 +229,9 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
 pub trait Visible: Event {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data>;
 
-    /// For an event that restates a whole list: what names the list (`tabs.changed`: its project). A guest is not
-    /// sent the event when its projection equals the last one sent for that key, which would only tell it that
-    /// something it cannot see changed.
+    /// For an event that restates a whole list or a whole item: what names it (`layout.changed`: its project;
+    /// `terminal.changed`: its terminal). A guest is not sent the event when its projection equals the last one sent
+    /// for that key, which would only tell it that something it cannot see changed.
     fn restates(_: &Self::Data) -> Option<String> {
         None
     }
@@ -313,6 +313,10 @@ impl Visible for FrameEvent {
 }
 
 impl Visible for TerminalChanged {
+    fn restates(data: &Self::Data) -> Option<String> {
+        Some(data.terminal.0.to_string())
+    }
+
     fn amends(data: &Self::Data) -> Option<(&'static str, String)> {
         Some((<LayoutChanged as agentloft_protocol::Event>::TOPIC, data.project.0.clone()))
     }

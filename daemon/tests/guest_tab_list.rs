@@ -117,3 +117,52 @@ async fn a_hidden_change_after_a_visible_one_is_silent() {
     let got = within(&mut guest, Duration::from_millis(500)).await;
     assert!(got.is_empty(), "a panel rearranged after a rename reached the guest: {got:?}");
 }
+
+/// What a guest's projection of a tab drops (its frame, the title its program set) changes nothing it sees, so a
+/// change to it alone sends the guest nothing: an identical `terminal.changed` would tell it the moment of a change it
+/// cannot see.
+#[tokio::test]
+async fn a_change_a_guest_cannot_see_on_its_tab_is_silent() {
+    let folder = Folder::new("guest-same");
+    let d = Daemon::start(&folder.0);
+    let mut owner = tcp(&d).await;
+    owner.hello(&d.token).await;
+    let project = owner.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let go = folder.0.join("go");
+    // The program sets its title when the test says so, after the guest is in.
+    let script = format!(
+        "while [ ! -e {go} ]; do sleep 0.05; done; printf '\\033]0;Program title\\007'; exec sleep 30",
+        go = go.display()
+    );
+    let launch = json!({"kind": "command", "argv": ["sh", "-c", script]});
+    let open = json!({"project": project, "launch": launch, "cols": 80, "rows": 24});
+    let main = owner.call("terminal.open", open).await["result"]["terminal"].clone();
+    let invite = json!({"project": project, "name": "All", "scope": "all", "tabs": [], "expires": "hour"});
+    let invite = owner.call("access.invite", invite).await;
+    let link = invite["result"]["link"].as_str().unwrap_or_else(|| panic!("{invite}")).to_string();
+    let mut guest = tcp(&d).await;
+    assert_eq!(guest.hello(&credential(&redeem(&d, "invite", &secret(&link)).await)).await["type"], "welcome");
+    within(&mut guest, Duration::from_millis(200)).await;
+
+    std::fs::write(&go, "").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let seen = owner.call("state.sync", json!({})).await;
+        let tabs = seen["result"]["tabs"].as_array().unwrap().clone();
+        if tabs.iter().any(|t| t["terminal"] == main && t["title"] == "Program title") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the program sets its title: {tabs:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let framed = owner.call("frame.set", json!({"terminal": main, "title": "Working"})).await;
+    assert!(framed["result"].is_object(), "{framed}");
+    let got = within(&mut guest, Duration::from_millis(800)).await;
+    assert!(got.is_empty(), "a program title and a frame reached the guest: {got:?}");
+
+    // Positive control: what it sees changing is still sent.
+    owner.call("terminal.rename", json!({"terminal": main, "title": "Renamed"})).await;
+    let got = within(&mut guest, Duration::from_millis(1000)).await;
+    assert!(got.iter().any(|e| e["topic"] == "terminal.changed"), "a rename: {got:?}");
+}
