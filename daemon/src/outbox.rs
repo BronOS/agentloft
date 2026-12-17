@@ -200,11 +200,6 @@ impl Outbox {
         self.lock().seq
     }
 
-    /// Sends event `E` if this connection may see it, projected for its grant, assigning the next `seq`. Returns
-    /// whether it was queued: `false` when there is no grant (an ended guest), the grant rule or the projection
-    /// withholds it (an unknown target included), or the connection is closing. Choosing which connections to offer
-    /// an event to (a terminal's viewers) is the caller's; whether and what may go out is decided here, before the
-    /// queue lock is taken.
     /// Whether this connection's live grant allows `capability` on `target` now, as `send_event` asks it: no grant,
     /// a target that does not resolve, or the rule's no all answer `false`. A viewer asks it after its attach and
     /// before each frame to a guest.
@@ -236,6 +231,11 @@ impl Outbox {
         }
     }
 
+    /// Sends event `E` if this connection may see it, projected for its grant, assigning the next `seq`. Returns
+    /// whether it was queued: `false` when there is no grant (an ended guest), the grant rule or the projection
+    /// withholds it (an unknown target included), or the connection is closing. Choosing which connections to offer
+    /// an event to (a terminal's viewers) is the caller's; whether and what may go out is decided here, before the
+    /// queue lock is taken.
     pub fn send_event<E: Visible>(&self, data: &E::Data) -> bool {
         let Some(grant) = self.inner.lookup.grant(&self.inner.identity) else {
             return false;

@@ -119,6 +119,33 @@ fn identity_from(text: &str) -> Option<Identity> {
     })
 }
 
+/// Who opened a stored terminal. The opener is part of a grant (an agent edits the frames of what it opened), so an
+/// unreadable one fails closed: an identity no grant rule names as an opener, never the owner.
+fn opener_from(terminal: u32, text: &str) -> Identity {
+    identity_from(text).unwrap_or_else(|| {
+        eprintln!("store: terminal {terminal} has an unreadable opener; it grants nothing");
+        Identity::Guest { id: GuestId(String::new()) }
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn an_unreadable_opener_grants_nothing() {
+    use crate::access::{Grant, Place, Resolved, allows};
+    use agentloft_protocol::{Capability, ProjectId};
+    for bad in ["", "not json", r#"{"kind":"agent"}"#, r#"{"kind":"owner"}"#, r#"{"kind":"someone"}"#] {
+        let opener = opener_from(1, bad);
+        assert_ne!(opener, Identity::LocalShell, "{bad}");
+        let target =
+            Resolved::Terminal { id: TerminalId(1), project: ProjectId("p".into()), opener, place: Place::Overlay };
+        for terminal in [0, 2, u32::MAX] {
+            let agent = Grant::Agent { terminal: TerminalId(terminal), project: ProjectId("p".into()) };
+            assert!(!allows(&agent, Capability::FrameEdit, &target), "{bad}");
+        }
+    }
+    assert_eq!(opener_from(1, r#"{"kind":"localShell"}"#), Identity::LocalShell);
+}
+
 /// A 32-byte hash from a blob column.
 fn hash_from(blob: Vec<u8>) -> Option<[u8; 32]> {
     blob.try_into().ok()
@@ -409,7 +436,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
             },
             _ => Launch::Shell,
         };
-        let opened_by = identity_from(&opened_by).unwrap_or(Identity::LocalShell);
+        let opened_by = opener_from(id, &opened_by);
         m.terminals.push(TerminalRecord {
             id: TerminalId(id),
             project: ProjectId(project),

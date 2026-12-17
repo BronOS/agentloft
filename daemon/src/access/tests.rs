@@ -425,24 +425,42 @@ fn layout_changed_is_projected_to_scope() {
     assert_eq!(LayoutChanged::view(&Grant::Owner { trusted: false }, &data), Some(data.clone()));
     assert_eq!(LayoutChanged::view(&Grant::Agent { terminal: TerminalId(1), project: p("p1") }, &data), None);
     assert_eq!(TerminalChanged::view(&guest("p1", only(&[2])), &tab(1, "p1")), None, "outside the scope");
+    // A docked terminal and an overlay are not in a guest's tabs, whatever its scope.
+    let mut placed = changed(&[1]);
+    placed.layout.bottom = vec![agentloft_protocol::Docked { terminal: TerminalId(2), entry: None }];
+    placed.layout.overlays = vec![agentloft_protocol::Overlay {
+        terminal: TerminalId(3),
+        entry: None,
+        size: None,
+        opener: agentloft_protocol::Opener::Shell,
+    }];
+    placed.tabs = vec![tab(1, "p1"), tab(2, "p1"), tab(3, "p1")];
+    let seen = LayoutChanged::view(&guest("p1", Scope::All), &placed).unwrap();
+    assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), vec![TerminalId(1)], "only the main area's");
     assert_eq!(TerminalChanged::view(&guest("p1", only(&[1])), &tab(1, "p1")).unwrap().argv, None);
 }
 
+/// Snapshots whose layouts hold docked and overlay terminals as well as tabs and splits, with a tab for every
+/// terminal in them, and some tabs no layout places.
 fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
     let projects = proptest::sample::subsequence(vec!["p1", "p2", "p3"], 0..=3);
-    let tabs = proptest::collection::vec((1u32..8, prop_oneof![Just("p1"), Just("p2"), Just("p3")]), 0..8);
-    (projects, tabs, any::<u32>(), any::<bool>()).prop_map(|(projects, tabs, seq, open)| {
+    let layouts = proptest::collection::vec(any_full_layout(), 3);
+    let stray = proptest::collection::vec((20u32..40, prop_oneof![Just("p1"), Just("p2"), Just("p3")]), 0..4);
+    (projects, layouts, stray, any::<u32>(), any::<bool>()).prop_map(|(projects, layouts, stray, seq, open)| {
         let mut full = full_snapshot();
         full.seq = seq;
         full.projects = projects.into_iter().map(|id| ProjectInfo { open, ..info(id) }).collect();
-        full.tabs = tabs.into_iter().map(|(id, project)| tab(id, project)).collect();
         full.layouts = full
             .projects
             .iter()
-            .map(|pr| {
-                let ids: Vec<u32> = full.tabs.iter().filter(|t| t.project == pr.id).map(|t| t.terminal.0).collect();
-                layout(&pr.id.0, &ids)
-            })
+            .zip(layouts)
+            .map(|(pr, layout)| ProjectLayout { project: pr.id.clone(), rev: 5, layout, repaired: Vec::new() })
+            .collect();
+        full.tabs = full
+            .layouts
+            .iter()
+            .flat_map(|l| crate::layout::terminals(&l.layout).into_iter().map(|t| tab(t.0, &l.project.0)))
+            .chain(stray.into_iter().map(|(id, project)| tab(id, project)))
             .collect();
         full
     })
@@ -465,12 +483,12 @@ proptest! {
         prop_assert!(seen.projects.len() <= 1);
         prop_assert!(seen.projects.iter().all(|p| &p.id == project && p.folder.is_none()));
         prop_assert_eq!(seen.projects.len(), full.projects.iter().filter(|p| &p.id == project).count());
-        // Its tabs are those its layout shows: no layout for its project, no tabs.
+        // Its tabs are those of its project's main area: no layout for its project, no tabs.
         let shown: std::collections::BTreeSet<TerminalId> = full
             .layouts
             .iter()
             .filter(|l| &l.project == project)
-            .flat_map(|l| crate::layout::terminals(&l.layout))
+            .flat_map(|l| crate::layout::terminals(&Layout { main: l.layout.main.clone(), ..Layout::default() }))
             .collect();
         let expected: Vec<TerminalId> = full
             .tabs

@@ -155,15 +155,10 @@ pub fn approved(by: &Identity, what: &Approve) {
     always("approved", fields);
 }
 
-/// A window's widening call presented an approval: spent for `method`, or refused (missing, used, late or for
-/// something else; which one is not told). Refusals are rate-limited per identity. Never the approval.
-pub fn approval_spent(by: &Identity, method: &str, spent: bool) {
-    let fields = object([("method", method.into()), ("by", name(by).into())]);
-    if spent {
-        always("approval-spent", fields);
-    } else {
-        limited(Source::Who(by.clone()), "approval-refused", fields);
-    }
+/// A window's widening call spent its approval for `method`. A refused one is a `refused` line, as every refusal.
+/// Never the approval.
+pub fn approval_spent(by: &Identity, method: &str) {
+    always("approval-spent", object([("method", method.into()), ("by", name(by).into())]));
 }
 
 /// `daemon.stop`: a person stopped agentloft and every session.
