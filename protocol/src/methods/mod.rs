@@ -43,7 +43,7 @@ pub struct TerminalId(pub u32);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct GuestId(pub String);
 
-/// An owner device's id. The device behind the local token file is always `local` ("This Mac").
+/// An owner device's id. The device behind the local token file is always `local` ("This computer").
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct DeviceId(pub String);
 

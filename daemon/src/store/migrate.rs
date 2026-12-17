@@ -27,6 +27,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 1, sql: include_str!("../../migrations/0001_init.sql"), then: None },
     Migration { version: 2, sql: include_str!("../../migrations/0002_created_by.sql"), then: None },
     Migration { version: 3, sql: include_str!("../../migrations/0003_layouts.sql"), then: Some(v3_settings) },
+    Migration { version: 4, sql: include_str!("../../migrations/0004_this_computer.sql"), then: None },
 ];
 
 /// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a
@@ -442,6 +443,25 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         assert_eq!(store.read(version).unwrap(), NOW);
         assert!(!store.read(|c| Ok(tables(c))).unwrap().contains(&"test_extra".to_string()), "rolled back whole");
+    }
+
+    /// The local device was seeded as "This Mac", wrong on Linux: a store at version 3 has it renamed to "This
+    /// computer", unless the person named it otherwise.
+    #[test]
+    fn the_local_device_s_seeded_name_becomes_this_computer() {
+        for (named, now) in [("This Mac", "This computer"), ("Studio", "Studio")] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = dir.path().join(DB_FILE);
+            {
+                let mut raw = Connection::open(&db).unwrap();
+                run(&mut raw, Some(&db), &MIGRATIONS[..3]).unwrap();
+                raw.execute("UPDATE devices SET name = ?1 WHERE id = 'local'", [named]).unwrap();
+            }
+            let store = Store::open(dir.path()).unwrap();
+            let name: String =
+                store.read(|c| c.query_row("SELECT name FROM devices WHERE id = 'local'", [], |r| r.get(0))).unwrap();
+            assert_eq!(name, now, "named {named:?}");
+        }
     }
 
     #[test]
