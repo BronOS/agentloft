@@ -1,13 +1,28 @@
 //! `aloft`'s entry point; `lib.rs` says what each command does.
 
-const USAGE: &str = "usage: aloft open [--print]";
+const USAGE: &str = "usage: aloft open [--print]
+       aloft overlay ... -- <argv...>
+       aloft service install [--daemon <path>] | uninstall | status";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("open") => open(&args[1..]).await,
+        Some("overlay") => {
+            if let Err(e) = aloft::overlay::run(&args[1..]).await {
+                fail(&e);
+            }
+        }
+        Some("service") => service(&args[1..]),
+        _ => fail(USAGE),
+    }
+}
+
+async fn open(args: &[String]) {
     let print_only = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["open"] => false,
-        ["open", "--print"] => true,
+        [] => false,
+        ["--print"] => true,
         _ => fail(USAGE),
     };
     let data = agentloft_protocol::paths::data_dir().unwrap_or_else(|e| fail(&e));
@@ -17,6 +32,51 @@ async fn main() {
     if let Err(e) = aloft::open(&socket, &token, print_only, &aloft::SystemOpener, &mut |link| println!("{link}")).await
     {
         fail(&e);
+    }
+}
+
+fn service(args: &[String]) {
+    use aloft::service::{self, Os, SystemManager};
+    use std::time::Duration;
+
+    let command = args.first().map(String::as_str).unwrap_or_default();
+    if !matches!(command, "install" | "uninstall" | "status") {
+        fail(USAGE);
+    }
+    // First, before any file or variable is read: an agent never touches the service.
+    if let Some(why) = service::refusal(command, |k| std::env::var_os(k).is_some()) {
+        fail(why);
+    }
+    let os = Os::current().unwrap_or_else(|| fail("aloft service is built for macOS and Linux only"));
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|h| h.is_absolute())
+        .unwrap_or_else(|| fail("HOME is not set to an absolute path"));
+    let manager = SystemManager { limit: Duration::from_secs(10) };
+    match args.iter().skip(1).map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] if command == "status" => println!("{}", service::status(os, &home, &manager).json()),
+        [] if command == "uninstall" => match service::uninstall(os, &home, &manager) {
+            Ok(true) => println!("removed: agentloft no longer starts at login; the running daemon goes on until then"),
+            Ok(false) => println!("nothing to remove"),
+            Err(e) => fail(&e),
+        },
+        rest if command == "install" => {
+            let daemon = match rest {
+                [] => std::env::current_exe()
+                    .map(|exe| exe.with_file_name("agentloft-daemon"))
+                    .unwrap_or_else(|e| fail(&format!("where is aloft? {e}"))),
+                ["--daemon", path] => std::path::absolute(path).unwrap_or_else(|e| fail(&format!("{path}: {e}"))),
+                _ => fail(USAGE),
+            };
+            // The login shell gets 5 s to say its PATH (macOS); a slow profile leaves launchd's own.
+            let shell = std::env::var("SHELL").ok();
+            let session = service::session(os, shell.as_deref(), &SystemManager { limit: Duration::from_secs(5) });
+            if let Err(e) = service::install(os, &home, &daemon, &session, &manager) {
+                fail(&e);
+            }
+            println!("installed: agentloft starts at login, and now");
+        }
+        _ => fail(USAGE),
     }
 }
 
