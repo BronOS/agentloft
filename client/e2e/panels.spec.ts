@@ -325,8 +325,6 @@ test('a program in a panel has a menu on its tab: right click, Shift+F10 and the
   await expect(page.getByRole('tablist').getByRole('tab', { name: 'logs' })).toBeVisible()
 })
 
-// The daemon does not yet accept a dock on the left (layout/mod.rs refuses it), so no program can be there: these
-// tests cover the panel itself, empty, and the menu words.
 test('a left panel: its button, its splitter, its size per project', async ({ page }) => {
   const { bottom } = await open(page)
   const left = page.getByRole('complementary', { name: 'Left panel' })
@@ -370,4 +368,158 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   await expect(centre).toBeVisible()
   await button.click()
   await expect(splitter).toHaveAttribute('aria-valuenow', '30')
+})
+
+const leftPanel = (page: Page) => page.getByRole('complementary', { name: 'Left panel' })
+const row = (page: Page) => page.getByRole('tablist', { name: 'Tabs' })
+
+test('a tab moves to the left panel from its menu, between the panels, and back to the row', async ({ page }) => {
+  const side = await shell('side')
+  await open(page)
+  const left = leftPanel(page)
+  const right = page.getByRole('complementary', { name: 'Right panel' })
+  await expect(left).toHaveCount(0)
+
+  // From the tab row: the left panel opens and shows it; the row no longer has it.
+  await row(page).getByRole('tab', { name: 'side' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to the left panel' }).click()
+  await expect(left.getByRole('tab', { name: 'side' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: 'Left panel', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(row(page).getByRole('tab', { name: 'side' })).toHaveCount(0)
+  await expect.poll(() => docked('left')).toEqual([side])
+
+  // Its panel tab's menu: the other panels and the row, not the left panel it is in.
+  const menuOf = async (where: typeof left) => {
+    await where.getByRole('tab', { name: 'side' }).click({ button: 'right' })
+    return page.getByRole('menu', { name: 'side: panel tab' })
+  }
+  let menu = await menuOf(left)
+  await expect(menu.getByRole('menuitem')).toHaveText(['Move to tabs', 'Move to the bottom panel', 'Move to the right panel', 'Close'])
+  await menu.getByRole('menuitem', { name: 'Move to the right panel' }).click()
+  await expect(right.getByRole('tab', { name: 'side' })).toBeVisible()
+  await expect(left.getByText('The left panel is empty')).toBeVisible()
+  await expect.poll(() => docked('left')).toEqual([])
+  await expect.poll(() => docked('right')).toEqual([side])
+
+  // And back from the right to the left.
+  menu = await menuOf(right)
+  await menu.getByRole('menuitem', { name: 'Move to the left panel' }).click()
+  await expect(left.getByRole('tab', { name: 'side' })).toBeVisible()
+  await expect.poll(() => docked('left')).toEqual([side])
+
+  // Move to tabs: a tab of the row again, and gone from the panel.
+  menu = await menuOf(left)
+  await menu.getByRole('menuitem', { name: 'Move to tabs' }).click()
+  await expect(row(page).getByRole('tab', { name: 'side' })).toBeVisible()
+  await expect(left.getByText('The left panel is empty')).toBeVisible()
+  await expect.poll(() => docked('left')).toEqual([])
+})
+
+test('the left panel with a program comes back after a reload: shown, hidden as the person left it, its size', async ({ page }) => {
+  await dock(await shell('kept'), 'left')
+  await open(page)
+  const left = leftPanel(page)
+  const button = page.getByRole('button', { name: 'Left panel', exact: true })
+  const splitter = page.getByRole('separator', { name: 'Resize the left panel' })
+  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(button).toHaveAttribute('aria-pressed', 'true')
+
+  // Dragged wider.
+  await expect(splitter).toHaveAttribute('aria-valuenow', '25')
+  const box = (await splitter.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 150, box.y + box.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect(splitter).not.toHaveAttribute('aria-valuenow', '25')
+  const size = (await splitter.getAttribute('aria-valuenow'))!
+  const width = (await left.boundingBox())!.width
+
+  // A reload: shown again, at that size.
+  await page.reload()
+  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(splitter).toHaveAttribute('aria-valuenow', size)
+  await expect.poll(async () => Math.round((await left.boundingBox())!.width)).toBe(Math.round(width))
+
+  // Hidden, then a reload: it stays hidden, and the program is still in it.
+  await left.getByRole('button', { name: 'Hide the left panel' }).click()
+  await expect(left).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('main', { name: 't1' })).toBeVisible()
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect(button).toHaveAccessibleDescription(/kept running in it/)
+  await expect(left).toHaveCount(0)
+  await button.click()
+  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(splitter).toHaveAttribute('aria-valuenow', size)
+})
+
+test('after a daemon restart the program is still on the left and the panel shows it', async ({ page }) => {
+  const kept = await shell('kept')
+  await dock(kept, 'left')
+  await open(page)
+  const left = leftPanel(page)
+  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+
+  await daemon.restart()
+  owner = await daemon.owner()
+  expect(await docked('left')).toEqual([kept])
+
+  // The open page draws it again once it is back.
+  await expect(page.getByText('Reconnecting to agentloft…')).toBeHidden({ timeout: 20_000 })
+  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await left.getByRole('tab', { name: 'kept' }).click()
+  await expect(left.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+  await page.keyboard.type('echo left-$((6*7))')
+  await page.keyboard.press('Enter')
+  await expect(left).toContainText('left-42')
+
+  // A page opened now shows it too.
+  await page.goto(`${daemon.url}/p/${project}/t/${first}`)
+  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(row(page).getByRole('tab', { name: 'kept' })).toHaveCount(0)
+})
+
+test('the left, right and bottom panels at once do not overlap each other or the centre', async ({ page }) => {
+  await dock(await shell('on-left'), 'left')
+  await dock(await shell('on-right'), 'right')
+  await dock(await shell('below'), 'bottom')
+  const { bottom } = await open(page)
+  const left = leftPanel(page)
+  const right = page.getByRole('complementary', { name: 'Right panel' })
+  const centre = page.getByRole('main', { name: 't1' })
+  for (const [panel, name] of [[left, 'on-left'], [right, 'on-right'], [bottom, 'below']] as const)
+    await expect(panel.getByRole('tab', { name })).toBeVisible()
+
+  const boxes = async () => {
+    const [l, c, r, b] = await Promise.all([left, centre, right, bottom].map(async (x) => (await x.boundingBox())!))
+    return { l: l!, c: c!, r: r!, b: b! }
+  }
+  const check = async () => {
+    const { l, c, r, b } = await boxes()
+    for (const x of [l, c, r, b]) expect(x.width * x.height).toBeGreaterThan(0)
+    // Left, centre and right side by side, in that order.
+    expect(l.x + l.width).toBeLessThanOrEqual(c.x)
+    expect(c.x + c.width).toBeLessThanOrEqual(r.x)
+    // The bottom panel below all three, and as wide as they are together.
+    for (const x of [l, c, r]) expect(x.y + x.height).toBeLessThanOrEqual(b.y)
+    expect(b.x).toBeLessThanOrEqual(l.x)
+    expect(b.x + b.width).toBeGreaterThanOrEqual(r.x + r.width)
+    // Everything inside the window.
+    const vp = page.viewportSize()!
+    expect(b.y + b.height).toBeLessThanOrEqual(vp.height)
+    expect(r.x + r.width).toBeLessThanOrEqual(vp.width)
+  }
+  await check()
+
+  // Wider panels on both sides still leave the centre between them.
+  const leftSplitter = page.getByRole('separator', { name: 'Resize the left panel' })
+  await leftSplitter.focus()
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
+  await expect(leftSplitter).toHaveAttribute('aria-valuenow', '45')
+  const rightSplitter = page.getByRole('separator', { name: 'Resize the right panel' })
+  await rightSplitter.focus()
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')
+  await expect(rightSplitter).toHaveAttribute('aria-valuenow', '55')
+  await check()
 })
