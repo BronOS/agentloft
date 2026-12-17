@@ -48,7 +48,7 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     tabs: new Map(tabs.map((t) => [t.terminal, t])),
     view,
     guest: o.guest ?? false,
-    panels: { bottom: false, right: false },
+    panels: { left: false, bottom: false, right: false },
     actions: {} as Actions,
     ask: () => {},
     notice: () => {},

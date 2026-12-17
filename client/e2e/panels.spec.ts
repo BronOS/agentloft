@@ -25,10 +25,10 @@ test.afterEach(() => daemon?.stop())
 
 const shell = async (title: string) =>
   (await owner.call('terminal.open', { project, launch: { kind: 'shell' }, title, cols: 100, rows: 30 })).terminal
-const dock = (terminal: TerminalId, where: 'bottom' | 'right' = 'bottom') =>
+const dock = (terminal: TerminalId, where: 'bottom' | 'right' | 'left' = 'bottom') =>
   owner.call('layout.move', { project, item: { kind: 'terminal', terminal }, to: { kind: 'dock', where } })
 const state = () => owner.call('state.sync', {})
-const docked = async (where: 'bottom' | 'right' = 'bottom') =>
+const docked = async (where: 'bottom' | 'right' | 'left' = 'bottom') =>
   (await state()).layouts.find((l) => l.project === project)!.layout[where].map((d) => d.terminal)
 
 /** The window on the first tab, with the bottom panel's parts. */
@@ -303,7 +303,7 @@ test('a program in a panel has a menu on its tab: right click, Shift+F10 and the
   // Right click: back to the tab row, or to another panel; no move to the panel it is in.
   await tab.click({ button: 'right' })
   const menu = page.getByRole('menu', { name: 'logs: panel tab' })
-  await expect(menu.getByRole('menuitem')).toHaveText(['Move to tabs', 'Move to the right panel', 'Close'])
+  await expect(menu.getByRole('menuitem')).toHaveText(['Move to tabs', 'Move to the right panel', 'Move to the left panel', 'Close'])
   await menu.getByRole('menuitem', { name: 'Move to the right panel' }).click()
   await expect.poll(() => docked('right')).toEqual([logs])
   await expect.poll(() => docked('bottom')).toEqual([])
@@ -323,4 +323,51 @@ test('a program in a panel has a menu on its tab: right click, Shift+F10 and the
   await page.getByRole('menuitem', { name: 'Move to tabs' }).click()
   await expect.poll(() => docked('right')).toEqual([])
   await expect(page.getByRole('tablist').getByRole('tab', { name: 'logs' })).toBeVisible()
+})
+
+// The daemon does not yet accept a dock on the left (layout/mod.rs refuses it), so no program can be there: these
+// tests cover the panel itself, empty, and the menu words.
+test('a left panel: its button, its splitter, its size per project', async ({ page }) => {
+  const { bottom } = await open(page)
+  const left = page.getByRole('complementary', { name: 'Left panel' })
+  const centre = page.getByRole('main', { name: 't1' })
+  const button = page.getByRole('button', { name: 'Left panel', exact: true })
+  await expect(left).toHaveCount(0)
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+
+  // Shown on the left of the centre, with its splitter at 25% of the window.
+  await button.click()
+  await expect(left.getByText('The left panel is empty')).toBeVisible()
+  await expect(bottom).toHaveCount(0)
+  const l = (await left.boundingBox())!
+  const c = (await centre.boundingBox())!
+  expect(l.x + l.width).toBeLessThanOrEqual(c.x)
+  const splitter = page.getByRole('separator', { name: 'Resize the left panel' })
+  await expect(splitter).toHaveAttribute('aria-orientation', 'vertical')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '25')
+
+  // The keys move it, and a double click puts it back at 25%.
+  await splitter.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '30')
+  await expect.poll(async () => (await left.boundingBox())!.width).toBeGreaterThan(l.width)
+  await splitter.dblclick()
+  await expect(splitter).toHaveAttribute('aria-valuenow', '25')
+  await page.keyboard.press('ArrowRight')
+
+  // The right and left panels at once leave the centre between them.
+  await page.getByRole('button', { name: 'Right panel', exact: true }).click()
+  const right = page.getByRole('complementary', { name: 'Right panel' })
+  const r = (await right.boundingBox())!
+  const c2 = (await centre.boundingBox())!
+  expect(c2.x + c2.width).toBeLessThanOrEqual(r.x)
+  await page.getByRole('button', { name: 'Right panel', exact: true }).click()
+
+  // Hidden and shown again, then after a reload: the size is the one kept for this project.
+  await left.getByRole('button', { name: 'Hide the left panel' }).click()
+  await expect(left).toHaveCount(0)
+  await page.reload()
+  await expect(centre).toBeVisible()
+  await button.click()
+  await expect(splitter).toHaveAttribute('aria-valuenow', '30')
 })

@@ -1,7 +1,7 @@
 // What every screen reads: the session (to call the daemon), the model, and the look. The main window adds its own:
 // its project, layout and view, the calls it makes, and the dialogs it asks for.
 
-import type { Layout, LayoutItem, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, LayoutItem, ProjectInfo, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
@@ -45,8 +45,8 @@ export interface Win {
   /** This window's own selection in the layout; nothing in it is sent. */
   view: ClientView
   guest: boolean
-  /** The bottom and right panels, open or hidden in this window. */
-  panels: Record<'bottom' | 'right', boolean>
+  /** The left, bottom and right panels, open or hidden in this window. */
+  panels: Record<Zone, boolean>
   actions: Actions
   ask(d: Ask): void
   notice(text: string, opts?: { error?: boolean }): void

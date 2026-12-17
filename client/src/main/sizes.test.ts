@@ -88,6 +88,19 @@ describe('hidden panels', () => {
   })
 })
 
+describe('the left panel', () => {
+  it('keeps its size and its hide per project, apart from the other panels', () => {
+    const store = memory()
+    sizesFor('p1', store).set('left', 0.3)
+    saveHidden('p1', 'left', true, store)
+    expect(sizesFor('p1', store).get('left', 0.25)).toBe(0.3)
+    expect(sizesFor('p1', store).get('right', 0.75)).toBe(0.75)
+    expect(sizesFor('p2', store).get('left', 0.25)).toBe(0.25)
+    expect(loadHidden('p1', store)).toEqual(['left'])
+    expect(loadHidden('p2', store)).toEqual([])
+  })
+})
+
 describe('misplaced terminals', () => {
   it('are told once each', () => {
     const store = memory()

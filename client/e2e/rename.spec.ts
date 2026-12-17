@@ -111,6 +111,7 @@ test('a right click on a tab opens its menu: Rename…, Split ›, Group ›, th
     'Group',
     'Move to the bottom panel',
     'Move to the right panel',
+    'Move to the left panel',
     'Fit to this screen',
     'Close',
   ])
