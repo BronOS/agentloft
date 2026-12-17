@@ -105,7 +105,7 @@ pub fn register(r: &mut Router<State>) {
         };
         let (terminal, existing) = state.open_at(caller, open)?;
         if overlay && !existing {
-            state.set_setter(terminal, caller);
+            state.hear_opened(terminal, caller);
         }
         Ok(TerminalOpenEntryResult { terminal, existing })
     });
