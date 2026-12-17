@@ -155,11 +155,8 @@ test('Esc reaches the program in an overlay, and the overlay stays', async ({ pa
 test('aloft overlay --wait typed in a tab pops up without the keys, and a press answers the caller', async ({
   page,
 }) => {
-  // The throwaway daemon's data folder is not the default one, so `aloft` in its tab is told where it is.
-  await type(
-    page,
-    `AGENTLOFT_DATA_DIR='${daemon.dataDir}' '${BIN}/aloft' overlay --title Review --wait --button done=Done -- cat`,
-  )
+  // No data folder given: `aloft` in a tab reaches the daemon that runs the tab, even a throwaway one.
+  await type(page, `'${BIN}/aloft' overlay --title Review --wait --button done=Done -- cat`)
   const review = overlay(page, 'Review')
   await expect(review).toBeVisible()
   await expect(review).toContainText('click to type')
