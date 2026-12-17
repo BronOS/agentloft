@@ -1,7 +1,284 @@
-// The bottom and right panels: the programs docked there. Nothing is docked yet, so nothing is drawn.
+// The bottom and right panels: the programs docked there, a tab each with its ✕, the buttons of the one on show, and a
+// button that hides the panel. Hiding ends nothing; ✕ ends the program. A panel's size is this window's own (sizes.ts).
+// Also the window's word about programs out of the tab row: a terminal the daemon put in the bottom panel because it
+// had no place is told once, and a docked or overlay program that failed is told with its code.
 
-import type { ReactNode } from 'react'
+import type { CommandHandlers, PanelCommand } from '@agentloft/sdk/commands.ts'
+import { keyOf as keyLabel } from '@agentloft/sdk/keymap.ts'
+import type { Layout, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { useApp, useHere, useWin, type Win } from '../context.ts'
+import { where } from '../keys.ts'
+import { focus } from '../terminal/focus.ts'
+import { TerminalView } from '../terminal/TerminalView.tsx'
+import { Icon, KindMark, Status } from '../ui/kit.tsx'
+import { Menu, MenuItem } from '../ui/menu.tsx'
+import { entriesFor, launchHint } from './entries.ts'
+import { FrameButtons } from './Frame.tsx'
+import { saveRestore, sizesFor, untold } from './sizes.ts'
+import { Splitter } from './Splitter.tsx'
+import { tabStatus } from './tabs.ts'
+import './frame.css'
+
+type Side = 'bottom' | 'right'
+const SIDES: readonly Side[] = ['bottom', 'right']
+const NAME: Record<Side, string> = { bottom: 'Bottom panel', right: 'Right panel' }
+const COMMAND: Record<Side, PanelCommand> = { bottom: 'bottomPanel', right: 'rightPanel' }
+
+/** Where a panel's splitter sits along the window by default, and how far it may go: a panel takes 10% to 60%. */
+const AT = 0.75
+const clampPanel = (at: number) => Math.min(0.9, Math.max(0.4, at))
+
+/** The keys that show or hide the panels; a guest has no panels. */
+export function panelCommands(w: Win): Pick<CommandHandlers, PanelCommand> {
+  if (w.guest || !w.project) return { bottomPanel: null, rightPanel: null }
+  return { bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
+}
+
+/** The terminals docked on a side that the window knows, in the layout's order. */
+function docked(layout: Layout, tabs: ReadonlyMap<number, TabInfo>, side: Zone): TabInfo[] {
+  return layout[side].flatMap((d) => tabs.get(d.terminal) ?? [])
+}
+
+/** What a program that ended by itself, and not well, is told with; null for a clean end or any other state. */
+export function failure(t: TabInfo): string | null {
+  if (t.state.kind !== 'exited' || t.state.closed || t.state.code === 0) return null
+  return t.state.code === null ? `${t.title} was ended by a signal.` : `${t.title} failed with exit code ${t.state.code}.`
+}
 
 export function Panels(): ReactNode {
-  return null
+  const w = useWin()
+  const { model } = useApp()
+  const { tab: shown } = useHere()
+  const { project, layout, tabs, view, guest, panels, actions, notice } = w
+  const id = project?.id ?? null
+  const sizes = useMemo(() => (id ? sizesFor(id) : null), [id])
+  const read = () => ({ sizes, bottom: sizes?.get('bottom', AT) ?? AT, right: sizes?.get('right', AT) ?? AT })
+  const [at, setAt] = useState(read)
+  // Another project: its own sizes.
+  if (at.sizes !== sizes) setAt(read())
+  const move = (side: Side) => (v: number) => {
+    const next = clampPanel(v)
+    setAt((a) => ({ ...a, [side]: next }))
+    sizes?.set(side, next)
+  }
+
+  // What this device's view last showed, for the next start of this project here.
+  useEffect(() => {
+    if (!id) return
+    return view.onChange(() => saveRestore(id, { shown: view.shown, focused: view.focused }))
+  }, [id, view])
+
+  // Terminals the daemon put in the bottom panel because they had no place: told once in this browser.
+  const repaired = id ? model.repaired[id] : undefined
+  useEffect(() => {
+    if (!id || guest || !repaired?.length) return
+    const fresh = untold(id, repaired)
+    if (fresh.length === 0) return
+    const names = fresh.map((t) => tabs.get(t)?.title ?? `Terminal ${t}`)
+    notice(
+      `${names.join(', ')} had no place in the layout, so ${fresh.length === 1 ? 'it is' : 'they are'} in the bottom panel now.`,
+    )
+    actions.panel('bottom', true)
+  }, [id, guest, repaired, tabs, notice, actions])
+
+  // Programs out of the tab row (docked, or in the stack) as they were: a failed end is told, and the keys of one that
+  // went away are handed on.
+  const outside = useMemo(() => {
+    const ids = [...layout.bottom, ...layout.right, ...layout.left, ...layout.overlays].map((d) => d.terminal)
+    return new Map(ids.flatMap((t) => (tabs.has(t) ? [[t, tabs.get(t)!] as const] : [])))
+  }, [layout, tabs])
+  const before = useRef<{ project: string | null; tabs: ReadonlyMap<number, TabInfo> }>({ project: id, tabs: outside })
+  useEffect(() => {
+    const was = before.current
+    before.current = { project: id, tabs: outside }
+    if (was.project !== id || guest) return
+    for (const [t, then] of was.tabs) {
+      const now = outside.get(t) ?? (tabs.has(t) ? null : undefined)
+      if (now) {
+        // The same run going from running to a failed end, seen here: told once.
+        if (then.state.kind === 'running' && now.run === then.run) {
+          const failed = failure(now)
+          if (failed) notice(failed, { error: true })
+        }
+      } else if (now === undefined) {
+        // Gone: the keys go back to the tab on show when this window's person closed it or it ended by itself.
+        const closed = then.state.kind === 'exited' ? then.state.closed : null
+        focus.ended(t, shown?.terminal ?? null, closed)
+      }
+    }
+  })
+
+  if (!project || guest) return null
+  return (
+    <>
+      <PanelButtons />
+      {SIDES.map((side) =>
+        panels[side] ? (
+          <PanelSide key={side} side={side} at={at[side]} set={move(side)} programs={docked(layout, tabs, side)} />
+        ) : null,
+      )}
+    </>
+  )
+}
+
+function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at: number): void; programs: TabInfo[] }) {
+  const { session, model, look } = useApp()
+  const { project, actions, view } = useWin()
+  const [pick, setPick] = useState<number | null>(null)
+  const sel = programs.find((t) => t.terminal === pick) ?? programs.find((t) => t.terminal === view.focused) ?? programs[0] ?? null
+  const size = side === 'right' ? { width: `${(1 - at) * 100}vw` } : { height: `calc(${1 - at} * (100dvh - var(--al-top, 0px)))` }
+  const show = (t: TabInfo) => {
+    setPick(t.terminal)
+    view.show(t.terminal)
+    // A person's pick: the program on show gets the keys.
+    focus.take(t.terminal)
+  }
+  const Tag = side === 'right' ? 'aside' : 'section'
+  return (
+    <>
+      <Splitter axis={side === 'right' ? 'row' : 'column'} at={at} set={set} label={`Resize the ${side} panel`} />
+      <Tag className={`card panel ${side}`} aria-label={NAME[side]} style={size}>
+        <div className="ch">
+          {programs.length ? (
+            <div className="ch-tabs" role="tablist" aria-label={NAME[side]}>
+              {programs.map((t) => {
+                const st = tabStatus(t)
+                return (
+                  <span className="dtab" role="presentation" key={t.terminal}>
+                    <button type="button" className="ch-tab" role="tab" aria-selected={t === sel} onClick={() => show(t)}>
+                      {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
+                      {t.title}
+                    </button>
+                    <button
+                      type="button"
+                      className="x"
+                      aria-label={`Close ${t.title} (ends it)`}
+                      title="Close: ends the program"
+                      onClick={() => actions.close([t.terminal])}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </span>
+                )
+              })}
+            </div>
+          ) : (
+            <span className="meta">{NAME[side]}</span>
+          )}
+          <span className="sp" />
+          {sel ? <FrameButtons tab={sel} /> : null}
+          <button
+            type="button"
+            className="al-ghost al-icon al-small"
+            aria-label={`Hide the ${side} panel`}
+            title={`Hide${keyHint(side)}. Programs here keep running.`}
+            onClick={() => actions.panel(side, false)}
+          >
+            <Icon name="minus" />
+          </button>
+        </div>
+        <div className="pb">
+          {sel ? (
+            <TerminalView
+              key={sel.terminal}
+              session={session}
+              tab={sel}
+              owner
+              look={look}
+              settings={model.settings}
+              folder={project?.folder ?? null}
+              active
+              onClose={(t) => actions.close([t.terminal])}
+            />
+          ) : (
+            <Empty side={side} />
+          )}
+        </div>
+      </Tag>
+    </>
+  )
+}
+
+/** An empty panel says what can go there and offers one way to put something there. */
+function Empty({ side }: { side: Side }) {
+  const { model } = useApp()
+  const { project, actions } = useWin()
+  const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
+  return (
+    <div className="pempty">
+      <b>The {side} panel is empty</b>
+      <p>
+        Move a tab here from its right-click menu, or open a program here.{side === 'right' ? ' Plugins put their views here too.' : ''}
+      </p>
+      <Menu
+        label={`Open in the ${side} panel`}
+        where={side === 'bottom' ? 'up' : 'down'}
+        trigger={(t) => (
+          <button type="button" className="al-small" {...t}>
+            <Icon name="plus" />
+            Open here…
+          </button>
+        )}
+      >
+        {entries.map((e) => (
+          <MenuItem
+            key={e.id}
+            onSelect={() =>
+              void actions.open(e.launch, {
+                ...(e.launch.kind === 'shell' ? {} : { title: e.label }),
+                place: { kind: 'dock', where: side },
+              })
+            }
+          >
+            <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
+            <span className="al-lbl">{e.label}</span>
+            <span className="al-hint">{launchHint(e.launch)}</span>
+          </MenuItem>
+        ))}
+      </Menu>
+    </div>
+  )
+}
+
+const keyHint = (side: Side) => {
+  const k = keyLabel(COMMAND[side], where())
+  return k ? ` (${k})` : ''
+}
+
+/**
+ * The bar's two panel buttons: pressed while the panel shows; a closed panel with programs in it shows a dot, and says
+ * which. They belong at the bar's right end, so they are drawn into it.
+ */
+function PanelButtons() {
+  const { layout, tabs, panels, actions } = useWin()
+  const [bar, setBar] = useState<Element | null>(null)
+  // The bar is another part's, drawn in the same commit: it is in the page only once this part is.
+  // oxlint-disable-next-line react/set-state-in-effect
+  useEffect(() => setBar(document.querySelector('.window > header.bar')), [])
+  if (!bar) return null
+  return createPortal(
+    <span className="panel-btns">
+      {SIDES.map((side) => {
+        const open = panels[side]
+        const running = open ? [] : docked(layout, tabs, side)
+        return (
+          <button
+            key={side}
+            type="button"
+            className="tb icon wide-only"
+            aria-pressed={open}
+            aria-label={NAME[side]}
+            title={`${NAME[side]}${keyHint(side)}${running.length ? `: ${running.map((t) => t.title).join(', ')} running in it` : ''}`}
+            onClick={() => actions.panel(side)}
+          >
+            <Icon name={side === 'bottom' ? 'panelB' : 'panelR'} />
+            {running.length ? <span className="run" aria-hidden="true" /> : null}
+          </button>
+        )
+      })}
+    </span>,
+    bar,
+  )
 }
