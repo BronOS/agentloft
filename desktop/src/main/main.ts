@@ -178,9 +178,9 @@ function startDeps(onStep?: (s: Step) => void) {
   return { env, mac, daemon: bins.daemon, aloft: bins.aloft, socket: where!.socket, port: portArg() ?? (scratch ? 0 : undefined), onStep }
 }
 
-/** Main's connection is up: keep the state current, and open the windows. */
+/** Main's connection is up: keep the state current, and open the windows. It becomes main's only once its state has
+ * come: a connection that drops before (the daemon restarting meanwhile) is let go, and main looks again. */
 async function connected(m: { client: Client; port: number }, windows: 'restore' | 'none'): Promise<void> {
-  main = m
   const c = m.client
   const sync = async () => {
     const s = await c.sync()
@@ -198,13 +198,21 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     buildMenu()
   })
   c.onResync(() => void sync().catch(() => {}))
-  await sync()
+  // Watched before the state is asked for, so a close at any point is seen.
+  void c.closed.then(({ code }) => onMainClosed(c, code))
+  try {
+    await sync()
+  } catch {
+    c.close()
+    lookAgain(windows)
+    return
+  }
+  main = m
   for (const id of refused) {
     const r = wins.get(id)
     if (r && !r.window.isDestroyed()) r.window.webContents.reload()
   }
   refused.clear()
-  void c.closed.then(({ code }) => onMainClosed(c, code))
   if (windows === 'restore') {
     // Only windows of projects that still exist come back.
     const saved = (await savedWindows()).filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
@@ -223,10 +231,15 @@ function onMainClosed(c: Client, code: number): void {
   if (code === CLOSE_DAEMON_STOPPED) return void stopped()
   if (quitting) return
   // The daemon restarted or went away: look for it again; the pages reconnect by themselves.
+  lookAgain('none')
+}
+
+/** Looks for the daemon again, every second, until main has a connection; `windows`: what to open once it has. */
+function lookAgain(windows: 'restore' | 'none'): void {
   const again = async () => {
     if (quitting || stopping || main || !where) return
     const m = await connectMain(where.socket)
-    if (m) await connected(m, 'none').catch(() => {})
+    if (m) await connected(m, windows).catch(() => {})
     else setTimeout(() => void again(), 1000)
   }
   setTimeout(() => void again(), 500)
