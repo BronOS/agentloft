@@ -15,6 +15,9 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
+pub mod overlay;
+pub mod service;
+
 /// Every wait on the daemon is bounded.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
@@ -85,10 +88,16 @@ pub fn opens(print_only: bool) -> bool {
     cfg!(target_os = "macos") && !print_only
 }
 
-type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
+/// A WebSocket connection to the daemon over its local socket.
+pub type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
 
 /// A connection to the daemon on `socket`, past `hello`.
 pub async fn connect(socket: &Path, token: &str) -> Result<Ws, String> {
+    connect_as(socket, token).await.map(|(ws, _)| ws)
+}
+
+/// A connection to the daemon on `socket`, past `hello`, and the daemon's `welcome` (who this caller is).
+pub async fn connect_as(socket: &Path, token: &str) -> Result<(Ws, Value), String> {
     let stream = tokio::net::UnixStream::connect(socket)
         .await
         .map_err(|e| format!("the daemon is not running ({}: {e})", socket.display()))?;
@@ -99,9 +108,9 @@ pub async fn connect(socket: &Path, token: &str) -> Result<Ws, String> {
         .map_err(|e| format!("connecting to the daemon: {e}"))?;
     let hello = ClientMessage::Hello { token: token.to_string(), protocol: PROTOCOL_VERSION };
     send(&mut ws, &serde_json::to_value(&hello).expect("hello serialises")).await?;
-    let first = next(&mut ws).await?;
+    let first = next(&mut ws, Some(ANSWER_WAIT)).await?;
     match first["type"].as_str() {
-        Some("welcome") => Ok(ws),
+        Some("welcome") => Ok((ws, first)),
         _ => Err(describe(&first)),
     }
 }
@@ -110,13 +119,16 @@ async fn send(ws: &mut Ws, msg: &Value) -> Result<(), String> {
     ws.send(Message::text(msg.to_string())).await.map_err(|e| format!("talking to the daemon: {e}"))
 }
 
-async fn next(ws: &mut Ws) -> Result<Value, String> {
+/// The next text message from the daemon, waiting at most `wait` (`None`: as long as it takes).
+pub async fn next(ws: &mut Ws, wait: Option<Duration>) -> Result<Value, String> {
     loop {
-        let msg = tokio::time::timeout(ANSWER_WAIT, ws.next())
-            .await
-            .map_err(|_| "the daemon did not answer".to_string())?
-            .ok_or("the daemon closed the connection")?
-            .map_err(|e| format!("talking to the daemon: {e}"))?;
+        let msg = match wait {
+            Some(wait) => {
+                tokio::time::timeout(wait, ws.next()).await.map_err(|_| "the daemon did not answer".to_string())?
+            }
+            None => ws.next().await,
+        };
+        let msg = msg.ok_or("the daemon closed the connection")?.map_err(|e| format!("talking to the daemon: {e}"))?;
         match msg {
             Message::Text(t) => return serde_json::from_str(t.as_str()).map_err(|e| e.to_string()),
             Message::Close(_) => return Err("the daemon closed the connection".into()),
@@ -137,7 +149,7 @@ fn describe(answer: &Value) -> String {
 pub async fn call(ws: &mut Ws, method: &str, params: Value) -> Result<Value, String> {
     send(ws, &json!({"type": "request", "id": 1, "method": method, "params": params})).await?;
     loop {
-        let answer = next(ws).await?;
+        let answer = next(ws, Some(ANSWER_WAIT)).await?;
         if answer["id"] != 1 {
             continue;
         }
@@ -174,7 +186,12 @@ mod tests {
     #[test]
     fn no_process_is_started_with_the_link() {
         let spawn = concat!("Command", "::new");
-        for (file, text) in [("lib.rs", include_str!("lib.rs")), ("main.rs", include_str!("main.rs"))] {
+        let files = [
+            ("lib.rs", include_str!("lib.rs")),
+            ("main.rs", include_str!("main.rs")),
+            ("overlay.rs", include_str!("overlay.rs")),
+        ];
+        for (file, text) in files {
             assert!(!text.contains(spawn), "{file} starts a process");
         }
     }
