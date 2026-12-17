@@ -214,7 +214,7 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
   )
 }
 
-async function dock(w: Win, terminal: number, where: 'bottom' | 'right') {
+export async function dock(w: Win, terminal: number, where: 'bottom' | 'right') {
   if ((await w.actions.move({ kind: 'terminal', terminal }, { kind: 'dock', where })) !== null) w.actions.panel(where, true)
 }
 

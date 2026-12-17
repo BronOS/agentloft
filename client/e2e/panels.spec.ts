@@ -293,3 +293,34 @@ test('a program opened into the bottom panel becomes the one shown, and opens th
   await expect(bottom.getByRole('tab', { name: /ptwo|cat/ })).toHaveAttribute('aria-selected', 'true')
   await expect(bottom.getByRole('tab', { name: /pone|sleep/ })).toHaveAttribute('aria-selected', 'false')
 })
+
+test('a program in a panel has a menu on its tab: right click, Shift+F10 and the menu key', async ({ page }) => {
+  const logs = await shell('logs')
+  await dock(logs)
+  const { bottom } = await open(page)
+  const tab = bottom.getByRole('tab', { name: 'logs' })
+
+  // Right click: back to the tab row, or to another panel; no move to the panel it is in.
+  await tab.click({ button: 'right' })
+  const menu = page.getByRole('menu', { name: 'logs: panel tab' })
+  await expect(menu.getByRole('menuitem')).toHaveText(['Move to tabs', 'Move to the right panel', 'Close'])
+  await menu.getByRole('menuitem', { name: 'Move to the right panel' }).click()
+  await expect.poll(() => docked('right')).toEqual([logs])
+  await expect.poll(() => docked('bottom')).toEqual([])
+
+  // The keys open it too, on the right panel's tab; Esc gives the focus back to the tab.
+  const right = page.getByRole('complementary', { name: 'Right panel' })
+  for (const key of ['Shift+F10', 'ContextMenu']) {
+    await right.getByRole('tab', { name: 'logs' }).focus()
+    await page.keyboard.press(key)
+    await expect(page.getByRole('menu', { name: 'logs: panel tab' }).getByRole('menuitem', { name: 'Move to tabs' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(right.getByRole('tab', { name: 'logs' })).toBeFocused()
+  }
+
+  // Move to tabs: the program is a tab of the row again, and leaves the panel.
+  await right.getByRole('tab', { name: 'logs' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to tabs' }).click()
+  await expect.poll(() => docked('right')).toEqual([])
+  await expect(page.getByRole('tablist').getByRole('tab', { name: 'logs' })).toBeVisible()
+})

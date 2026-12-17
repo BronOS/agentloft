@@ -12,11 +12,12 @@ import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
 import { TerminalView } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark, Status } from '../ui/kit.tsx'
-import { Menu, MenuItem } from '../ui/menu.tsx'
+import { ContextMenu, Menu, MenuItem, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
+import { dock } from './TabMenu.tsx'
 import { tabStatus } from './tabs.ts'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
@@ -24,6 +25,7 @@ import './frame.css'
 type Side = 'bottom' | 'right'
 const SIDES: readonly Side[] = ['bottom', 'right']
 const NAME: Record<Side, string> = { bottom: 'Bottom panel', right: 'Right panel' }
+const ICON = { bottom: 'panelB', right: 'panelR' } as const
 const COMMAND: Record<Side, PanelCommand> = { bottom: 'bottomPanel', right: 'rightPanel' }
 
 /** Where a panel's splitter sits along the window by default, and how far it may go: a panel takes 10% to 60%. */
@@ -126,6 +128,8 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
   const { session, model, look } = useApp()
   const { project, actions, view } = useWin()
   const [pick, setPick] = useState<number | null>(null)
+  // The program whose tab's menu is open, and where.
+  const [menu, setMenu] = useState<{ terminal: number; at: MenuAt } | null>(null)
   // A program opened or shown into this panel by the window (not by a click here) takes the panel's tab.
   const { focused } = useViewState(view)
   const [lastFocused, setLastFocused] = useState(focused)
@@ -153,7 +157,24 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                 const st = tabStatus(t)
                 return (
                   <span className="dtab" role="presentation" key={t.terminal}>
-                    <button type="button" className="ch-tab" role="tab" aria-selected={t === sel} onClick={() => show(t)}>
+                    <button
+                      type="button"
+                      className="ch-tab"
+                      role="tab"
+                      aria-selected={t === sel}
+                      onClick={() => show(t)}
+                      onContextMenu={(e) => {
+                        // Opens on the release, as a tab's does (WebKit fires this on the press).
+                        e.preventDefault()
+                        openOnRelease(e, (at) => setMenu({ terminal: t.terminal, at }))
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+                          e.preventDefault()
+                          setMenu({ terminal: t.terminal, at: menuUnder(e.currentTarget) })
+                        }
+                      }}
+                    >
                       {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
                       {t.title}
                     </button>
@@ -173,6 +194,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
           ) : (
             <span className="meta">{NAME[side]}</span>
           )}
+          <PanelTabMenu side={side} tab={programs.find((t) => t.terminal === menu?.terminal) ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <span className="sp" />
           {sel ? <FrameButtons tab={sel} /> : null}
           <button
@@ -204,6 +226,34 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
         </div>
       </Tag>
     </>
+  )
+}
+
+/** The menu of a docked program's tab: back to the tab row, or to another panel. */
+function PanelTabMenu({ side, tab, at, onClose }: { side: Side; tab: TabInfo | null; at: MenuAt | null; onClose: () => void }) {
+  const w = useWin()
+  return (
+    <ContextMenu at={tab ? at : null} label={`${tab?.title ?? ''}: panel tab`} onClose={onClose}>
+      {tab ? (
+        <>
+          <MenuItem onSelect={() => void w.actions.move({ kind: 'terminal', terminal: tab.terminal }, { kind: 'tab' })}>
+            <Icon name="ungroup" />
+            <span className="al-lbl">Move to tabs</span>
+          </MenuItem>
+          {SIDES.filter((s) => s !== side).map((s) => (
+            <MenuItem key={s} onSelect={() => void dock(w, tab.terminal, s)}>
+              <Icon name={ICON[s]} />
+              <span className="al-lbl">Move to the {s} panel</span>
+            </MenuItem>
+          ))}
+          <hr />
+          <MenuItem danger onSelect={() => w.actions.close([tab.terminal])}>
+            <Icon name="close" />
+            <span className="al-lbl">Close</span>
+          </MenuItem>
+        </>
+      ) : null}
+    </ContextMenu>
   )
 }
 
