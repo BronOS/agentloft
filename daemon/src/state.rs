@@ -166,7 +166,7 @@ pub struct Open {
     pub colours: Colours,
 }
 
-/// The connection that hears a frame: the one that opened the overlay, or last set its buttons.
+/// A connection that hears a frame.
 #[derive(Clone)]
 pub(crate) struct Setter {
     pub connection: ConnectionId,
@@ -179,13 +179,22 @@ impl Setter {
     }
 }
 
-type Setters = Arc<Mutex<HashMap<TerminalId, Setter>>>;
+/// Who hears a frame. Its opener hears its program's end, whoever sets buttons later; whoever last set its buttons
+/// hears their presses, and the end too.
+#[derive(Clone, Default)]
+pub(crate) struct Hearers {
+    opener: Option<Setter>,
+    buttons: Option<Setter>,
+}
 
-/// Tells a frame's setter its program ended, through the grant check (`send_event`). Before the terminal is forgotten,
-/// so it still resolves.
+type Setters = Arc<Mutex<HashMap<TerminalId, Hearers>>>;
+
+/// Tells a frame's opener and its buttons' setter (once, if they are one connection) that its program ended, through
+/// the grant check (`send_event`). Before the terminal is forgotten, so it still resolves.
 fn tell_ended(setters: &Setters, id: TerminalId, code: Option<i32>) {
-    let setter = setters.lock().expect("setters lock").get(&id).cloned();
-    if let Some(s) = setter {
+    let Some(Hearers { opener, buttons }) = setters.lock().expect("setters lock").get(&id).cloned() else { return };
+    let buttons = buttons.filter(|b| opener.as_ref().is_none_or(|o| o.connection != b.connection));
+    for s in opener.into_iter().chain(buttons) {
         s.outbox.send_event::<FrameEvent>(&FrameEventData { terminal: id, what: FrameWhat::Ended { code } });
     }
 }
@@ -348,7 +357,7 @@ impl State {
         }
     }
 
-    /// Changes terminal `id`'s frame. With buttons, `caller` hears them from now on: its presses and its program's
+    /// Changes terminal `id`'s frame. With buttons, `caller` hears them from now on: their presses and its program's
     /// end.
     pub fn set_frame(
         &self,
@@ -360,15 +369,16 @@ impl State {
         let buttons = change.buttons.is_some();
         self.records.set_frame(id, change)?;
         if buttons {
-            self.setters.lock().expect("setters lock").insert(id, Setter::of(caller));
+            self.setters.lock().expect("setters lock").entry(id).or_default().buttons = Some(Setter::of(caller));
         }
         Ok(())
     }
 
-    /// The opener of terminal `id` hears its frame, unless someone has set its buttons meanwhile.
+    /// The opener of terminal `id` hears its program's end, whoever sets its buttons.
     pub fn hear_opened(&self, id: TerminalId, caller: &Caller) {
         let _frames = self.frames.lock().expect("frames lock");
-        self.setters.lock().expect("setters lock").entry(id).or_insert_with(|| Setter::of(caller));
+        let mut setters = self.setters.lock().expect("setters lock");
+        setters.entry(id).or_default().opener.get_or_insert_with(|| Setter::of(caller));
     }
 
     /// A press of button `button` on terminal `id`'s frame, for its setter only: refused for a button the frame does
@@ -380,7 +390,7 @@ impl State {
         if b.disabled == Some(true) {
             return Err(HandlerError::failed("the button is disabled"));
         }
-        let setter = self.setters.lock().expect("setters lock").get(&id).cloned();
+        let setter = self.setters.lock().expect("setters lock").get(&id).and_then(|h| h.buttons.clone());
         let heard = setter.is_some_and(|s| {
             let what = FrameWhat::Pressed { button: button.to_string() };
             s.outbox.send_event::<FrameEvent>(&FrameEventData { terminal: id, what })
@@ -975,8 +985,18 @@ impl Connections for State {
         let _frames = self.frames.lock().expect("frames lock");
         let heard: Vec<TerminalId> = {
             let mut setters = self.setters.lock().expect("setters lock");
-            let ids = setters.iter().filter(|(_, s)| s.connection == connection).map(|(id, _)| *id).collect();
-            setters.retain(|_, s| s.connection != connection);
+            let mut ids = Vec::new();
+            setters.retain(|id, h| {
+                let is = |s: &Option<Setter>| s.as_ref().is_some_and(|s| s.connection == connection);
+                if is(&h.opener) {
+                    h.opener = None;
+                }
+                if is(&h.buttons) {
+                    h.buttons = None;
+                    ids.push(*id);
+                }
+                h.opener.is_some() || h.buttons.is_some()
+            });
             ids
         };
         if !heard.is_empty() {

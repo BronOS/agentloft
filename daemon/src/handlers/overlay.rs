@@ -175,13 +175,11 @@ pub fn register(r: &mut Router<State>) {
             colours: state.appearance(caller.connection).unwrap_or_default(),
         };
         let (terminal, _) = state.open_at(caller, open)?;
-        // Its opener hears its end, and its buttons' presses.
-        match buttons {
-            Some(buttons) => {
-                let change = FrameChange { title: None, buttons: Some(buttons), by: frame_by(&caller.identity) };
-                state.set_frame(terminal, change, caller)?;
-            }
-            None => state.hear_opened(terminal, caller),
+        // Its opener hears its end, and the presses of buttons it sets.
+        state.hear_opened(terminal, caller);
+        if let Some(buttons) = buttons {
+            let change = FrameChange { title: None, buttons: Some(buttons), by: frame_by(&caller.identity) };
+            state.set_frame(terminal, change, caller)?;
         }
         Ok(OverlayOpenResult { terminal })
     });
