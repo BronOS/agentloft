@@ -36,6 +36,19 @@ jobs:
       - run: pnpm -C client test
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+      # The live service test (`aloft service`) needs a systemd user manager. It skips without one, so the switch
+      # makes a missing manager a failure here instead. Starting `user@` is a no-op when lingering already started it.
+      - name: a systemd user manager for the live service test
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          uid=$(id -u)
+          sudo systemctl start "user@$uid.service"
+          for _ in $(seq 100); do [ -S "/run/user/$uid/bus" ] && break; sleep 0.1; done
+          test -S "/run/user/$uid/bus"
+          echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
+          echo "AGENTLOFT_REQUIRE_USER_MANAGER=1" >> "$GITHUB_ENV"
       - run: cargo test --locked --no-fail-fast
       - run: pnpm -C sdk typecheck
       - run: pnpm -C sdk test
