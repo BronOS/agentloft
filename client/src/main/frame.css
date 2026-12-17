@@ -8,10 +8,13 @@
 .window:has(> .panel.left):has(> .panel.right) { grid-template-columns: auto minmax(0, 1fr) auto; }
 .window:has(> .panel.left) > .centre { grid-column: 2; }
 .window:has(> .panel.left) > .panel.right { grid-column: 3; }
-.panel.left { grid-column: 1; grid-row: 2; margin: 0 0 var(--gap) var(--gap); min-width: 0; }
+.panel.left { grid-column: 1; grid-row: 2 / -1; margin: 0 0 var(--gap) var(--gap); min-width: 0; }
 .window:has(> .panel.bottom) { grid-template-rows: var(--al-bar-h) minmax(0, 1fr) auto; }
 .panel.right { grid-column: 2; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
 .panel.bottom { grid-column: 1 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap); min-height: 0; }
+/* The left panel runs the window's full height; the bottom panel starts to its right. */
+.window:has(> .panel.left) > .panel.bottom { grid-column: 2 / -1; margin-left: 0; }
+.window:has(> .panel.left) > .sep[aria-orientation='horizontal'] { grid-column: 2 / -1; margin-left: 0; }
 .panel .pb { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--al-term-bg); }
 .panel .pb > .cb { flex: 1; }
 .panel-btns { display: contents; }
