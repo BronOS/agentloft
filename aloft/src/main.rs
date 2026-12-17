@@ -1,7 +1,9 @@
 //! `aloft`'s entry point; `lib.rs` says what each command does.
 
 const USAGE: &str = "usage: aloft open [--print]
-       aloft overlay ... -- <argv...>
+       aloft overlay [--size 40-100] [--title <t>] [--project <path>] [--wait [--button id=Label]...] -- <argv...>
+       aloft overlay [...] --agent <id> [--model <m>] [--effort <e>]
+       aloft overlay close <terminal>
        aloft service install [--daemon <path>] | uninstall | status";
 
 #[tokio::main(flavor = "current_thread")]
@@ -10,9 +12,9 @@ async fn main() {
     match args.first().map(String::as_str) {
         Some("open") => open(&args[1..]).await,
         Some("overlay") => {
-            if let Err(e) = aloft::overlay::run(&args[1..]).await {
-                fail(&e);
-            }
+            let (socket, token) = daemon();
+            let code = aloft::overlay::run(&args[1..], &socket, &token, &mut |line| println!("{line}")).await;
+            std::process::exit(code);
         }
         Some("service") => service(&args[1..]),
         _ => fail(USAGE),
@@ -25,14 +27,20 @@ async fn open(args: &[String]) {
         ["--print"] => true,
         _ => fail(USAGE),
     };
-    let data = agentloft_protocol::paths::data_dir().unwrap_or_else(|e| fail(&e));
-    let socket = agentloft_protocol::paths::socket_path(&data).unwrap_or_else(|e| fail(&e.to_string()));
-    // Inside a terminal the daemon started this is the terminal's agent token; elsewhere, none: the local shell.
-    let token = std::env::var("AGENTLOFT_TOKEN").unwrap_or_default();
+    let (socket, token) = daemon();
     if let Err(e) = aloft::open(&socket, &token, print_only, &aloft::SystemOpener, &mut |link| println!("{link}")).await
     {
         fail(&e);
     }
+}
+
+/// The daemon's socket, and who this caller is to it.
+fn daemon() -> (std::path::PathBuf, String) {
+    let data = agentloft_protocol::paths::data_dir().unwrap_or_else(|e| fail(&e));
+    let socket = agentloft_protocol::paths::socket_path(&data).unwrap_or_else(|e| fail(&e.to_string()));
+    // Inside a terminal the daemon started this is the terminal's agent token; elsewhere, none: the local shell.
+    let token = std::env::var("AGENTLOFT_TOKEN").unwrap_or_default();
+    (socket, token)
 }
 
 fn service(args: &[String]) {

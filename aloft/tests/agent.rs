@@ -129,3 +129,52 @@ async fn aloft_in_a_tab_is_its_agent_and_is_refused_a_link() {
     let link = aloft::call(&mut shell, "access.pairLink", json!({})).await.unwrap();
     assert!(link["link"].as_str().is_some_and(|l| l.contains("/open#")), "{link}");
 }
+
+/// An agent's overlay is in its own project: `aloft overlay` in a tab opens there and waits as at a shell, `--project` is a usage
+/// error, and the daemon refuses its own `overlay.open` naming another project, sent raw past `aloft`'s checks.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_cannot_name_another_project() {
+    let folder = Folder::new();
+    let socket = start_daemon(&folder.0.join("data")).await;
+    let mut shell = aloft::connect(&socket, "").await.unwrap();
+    let add = async |shell: &mut aloft::Ws, name: &str| {
+        std::fs::create_dir(folder.0.join(name)).unwrap();
+        let p = aloft::call(shell, "project.add", json!({"folder": folder.0.join(name)})).await.unwrap();
+        p["id"].as_str().unwrap().to_string()
+    };
+    let (mine, other) = (add(&mut shell, "mine").await, add(&mut shell, "other").await);
+    let (usage, waited, token, go) =
+        (folder.0.join("usage"), folder.0.join("waited"), folder.0.join("token"), folder.0.join("go"));
+    let script = format!(
+        "{aloft} overlay --project {other} -- true > {usage} 2>&1; echo \"exit=$?\" >> {usage}; \
+         {aloft} overlay --wait -- sh -c 'exit 4' > {waited} 2>&1; echo \"exit=$?\" >> {waited}; \
+         printf '%s\\n' \"$AGENTLOFT_TOKEN\" > {token}; while [ ! -e {go} ]; do sleep 0.05; done",
+        aloft = env!("CARGO_BIN_EXE_aloft"),
+        other = folder.0.join("other").display(),
+        usage = usage.display(),
+        waited = waited.display(),
+        token = token.display(),
+        go = go.display(),
+    );
+    let launch = json!({"kind": "command", "argv": ["/bin/sh", "-c", script]});
+    let open = json!({"project": mine, "launch": launch, "cols": 80, "rows": 24});
+    aloft::call(&mut shell, "terminal.open", open).await.unwrap();
+
+    let said = read_when(&usage, "exit=").await;
+    assert!(said.contains("exit=2") && said.contains("--project"), "a usage error: {said}");
+    let said = read_when(&waited, "exit=").await;
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 3, "{said}");
+    assert!(lines[0].starts_with("{\"terminal\":"), "{said}");
+    assert_eq!(lines[1..], ["{\"code\":4}", "exit=0"], "{said}");
+
+    let token = read_when(&token, "\n").await.trim().to_string();
+    let mut agent = aloft::connect(&socket, &token).await.unwrap();
+    let launch = json!({"kind": "command", "argv": ["sleep", "300"]});
+    let err = aloft::call(&mut agent, "overlay.open", json!({"project": other, "launch": launch})).await.unwrap_err();
+    assert!(err.starts_with("refused:"), "{err}");
+    let opened = aloft::call(&mut agent, "overlay.open", json!({"project": mine, "launch": launch})).await;
+    let terminal = opened.unwrap_or_else(|e| panic!("its own project: {e}"))["terminal"].clone();
+    assert!(aloft::call(&mut agent, "overlay.close", json!({"terminal": terminal})).await.is_ok());
+    std::fs::write(&go, "").unwrap();
+}
