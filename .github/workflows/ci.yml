@@ -58,6 +58,16 @@ jobs:
       - run: pnpm -C client exec playwright install --with-deps chromium webkit
       - run: pnpm -C client e2e
         timeout-minutes: 25
+      # A failed e2e keeps its traces and page snapshots for a few days, per system: the only way to read a failure that
+      # happens on one runner's system and nowhere else.
+      - name: keep the e2e results of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results-${{ matrix.os }}
+          path: client/test-results/
+          retention-days: 5
+          if-no-files-found: ignore
       # The bench runs the release daemon. Memory and the echo ceiling are gates; ping under a flood is reported,
       # since shared runners are too noisy for it.
       - run: cargo build --release --locked -p agentloft-daemon -p agentloft-bench
