@@ -22,6 +22,7 @@ const DEFAULT: Record<'mac' | 'other', Preset> = { mac: 'cmd', other: 'ctrl' }
 export const PLACES: Record<EntryPlace, string> = {
   tab: 'Tab',
   split: 'Split beside',
+  left: 'Left panel',
   bottom: 'Bottom panel',
   right: 'Right panel',
   overlay: 'Overlay',

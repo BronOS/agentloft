@@ -181,10 +181,22 @@ describe('the entry dialog', () => {
     expect(sized.onSave.mock.calls.at(-1)![0]).not.toHaveProperty('size')
   })
 
+  it('the left panel is a place, as the others', async () => {
+    const lg: MenuEntry = { id: 'lg', label: 'lazygit', launch: { kind: 'command', argv: ['lazygit'] }, scope: 'all', place: 'overlay', size: 60 }
+    const { dialog, onSave } = dialogFor(lg)
+    const tiles = within(dialog).getByRole('group', { name: 'Opens in' })
+    expect(within(tiles).getAllByRole('radio').map((r) => r.parentElement?.textContent)).toEqual(['Tab', 'Split', 'Left panel', 'Bottom panel', 'Right panel', 'Overlay'])
+    fireEvent.click(within(tiles).getByRole('radio', { name: 'Left panel' }))
+    expect(within(dialog).getByText('A tab in the left panel.')).toBeTruthy()
+    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
+    expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ place: 'left' }))
+    expect(onSave.mock.lastCall?.[0]).not.toHaveProperty('size')
+  })
+
   it('the quick terminal stays', () => {
     const { dialog } = dialogFor(settings.newTabMenu[1]!, vi.fn(), () => {})
     expect(within(dialog).queryByRole('button', { name: 'Remove' })).toBeNull()
-    for (const p of ['Tab', 'Split', 'Bottom panel', 'Right panel']) {
+    for (const p of ['Tab', 'Split', 'Left panel', 'Bottom panel', 'Right panel']) {
       expect((within(dialog).getByRole('radio', { name: p }) as HTMLInputElement).disabled).toBe(true)
     }
     expect((within(dialog).getByRole('radio', { name: 'Overlay' }) as HTMLInputElement).checked).toBe(true)

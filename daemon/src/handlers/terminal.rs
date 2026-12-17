@@ -90,6 +90,7 @@ pub fn register(r: &mut Router<State>) {
             }
             EntryPlace::Bottom => (At::Main(MoveTo::Dock { zone: Zone::Bottom, before: None }), true),
             EntryPlace::Right => (At::Main(MoveTo::Dock { zone: Zone::Right, before: None }), true),
+            EntryPlace::Left => (At::Main(MoveTo::Dock { zone: Zone::Left, before: None }), true),
             EntryPlace::Overlay => (At::Overlay { size: entry.size, opener: opener(caller) }, true),
         };
         let overlay = entry.place == EntryPlace::Overlay;
