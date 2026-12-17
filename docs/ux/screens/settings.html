@@ -167,8 +167,8 @@ S.keys ??= { quick: 'C+`', lazygit: 'A+M+G', pnpm: 'M+J' }
 const OS = params.get('os') === 'linux' ? 'other' : 'mac'
 const SCHEMES = {
   cmd: { name: '⌘ keys', help: 'App keys use ⌘ (Super on Linux), so every Ctrl key stays with the program.' },
-  ctrl: { name: 'Ctrl (like cc-cockpit)', help: 'App keys use Ctrl. Some Ctrl keys no longer reach the program (listed below).' },
-  cs: { name: 'Ctrl+Shift (like Kitty)', help: 'App keys use Ctrl+Shift, so every plain Ctrl key stays with the program.' }
+  ctrl: { name: 'Ctrl keys', help: 'App keys use Ctrl. Some Ctrl keys no longer reach the program (listed below).' },
+  cs: { name: 'Ctrl+Shift keys', help: 'App keys use Ctrl+Shift, so every plain Ctrl key stays with the program.' }
 }
 const DEFAULT_SCHEME = { mac: 'cmd', other: 'ctrl' }
 const CORE = [
