@@ -21,7 +21,7 @@ export type TabCommand =
   | 'focusRight'
   | 'focusUp'
   | 'focusDown'
-export type PanelCommand = 'bottomPanel' | 'rightPanel'
+export type PanelCommand = 'leftPanel' | 'bottomPanel' | 'rightPanel'
 export type OverlayCommand = 'overlays'
 export type AppCommand = 'settings' | 'openProject'
 /** Acted on by the focused terminal itself, never by the window. */
@@ -118,6 +118,13 @@ export const COMMANDS: Record<CommandId, Command> = {
   focusRight: focus('right', 'ArrowRight'),
   focusUp: focus('above', 'ArrowUp'),
   focusDown: focus('below', 'ArrowDown'),
+  // The left panel: ⌘B, as editors' left sidebar; under the Ctrl schemes Ctrl+Shift+B, since a plain Ctrl+B is the
+  // program's (tmux's prefix) and Ctrl+Alt+L locks the screen on many Linux desktops.
+  leftPanel: {
+    area: 'Panels and overlays',
+    label: 'Left panel',
+    keys: three('Meta+KeyB', 'Ctrl+Shift+KeyB', 'Ctrl+Shift+KeyB'),
+  },
   bottomPanel: {
     area: 'Panels and overlays',
     label: 'Bottom panel',

@@ -12,6 +12,7 @@ import { setWhere, where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
 import { dropTypedBefore, focusTerminal, openedHere, TerminalView, typeBeforeView, viewportHint } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
+import type { Model } from '../session/model.ts'
 import { refusalWords } from './actions.ts'
 import { FrameButtons } from './Frame.tsx'
 import { act, EMPTY, hide, onLayout, pressEntry, pressKey, sizeOf, type Ended, type Stack } from './stack.ts'
@@ -30,6 +31,9 @@ const state = {
   mine: new Set<number>(),
   /** Closes asked here (✕), so the overlay's end reads as this window's. */
   closing: new Set<number>(),
+  /** How each overlay's program ended, as each change arrives (closed: ended for it, not by itself). A render can see
+   * the end and the tab's removal at once, so the tabs it had before may never show the end. */
+  exits: new Map<number, boolean>(),
   call: null as Call | null,
   /** The tab on show behind the stack: it gets the keys back when the stack hides. */
   shown: null as number | null,
@@ -151,12 +155,24 @@ async function openDocked(w: Win, entry: EntryId, side: 'bottom' | 'right'): Pro
 }
 
 /** How the top overlay ended: from its tab's last state, and whether this window asked for the close. */
-function endedOf(terminal: number | null, was: ReadonlyMap<number, TabInfo>, now: ReadonlyMap<number, TabInfo>): Ended | null {
+/** Notes how each overlay's program ended, from the model as one change left it. */
+export function noteExits(m: Pick<Model, 'layouts' | 'tabs'>): void {
+  for (const [p, { layout: l }] of Object.entries(m.layouts)) {
+    for (const o of l.overlays) {
+      const t = m.tabs[p]?.find((x) => x.terminal === o.terminal)
+      if (t?.state.kind === 'exited') state.exits.set(o.terminal, t.state.closed)
+    }
+  }
+}
+
+export function endedOf(terminal: number | null, was: ReadonlyMap<number, TabInfo>, now: ReadonlyMap<number, TabInfo>): Ended | null {
   if (terminal === null) return null
   const here = state.closing.delete(terminal)
   const t = now.get(terminal) ?? was.get(terminal)
-  if (t?.state.kind !== 'exited') return here ? 'here' : null
-  if (!t.state.closed) return 'itself'
+  const closed = t?.state.kind === 'exited' ? t.state.closed : state.exits.get(terminal)
+  state.exits.delete(terminal)
+  if (closed === undefined) return here ? 'here' : null
+  if (!closed) return 'itself'
   return here ? 'here' : 'elsewhere'
 }
 
@@ -202,6 +218,16 @@ export function Overlays(): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null)
   /** The dialog is being closed here (the stack hid, or its top went away), not by the browser. */
   const closingHere = useRef(false)
+
+  // Each change as it arrives, before React draws: an overlay's program that ended, and how.
+  useEffect(
+    () =>
+      session.subscribe(() => {
+        const m = session.view.model
+        if (m) noteExits(m)
+      }),
+    [session],
+  )
 
   // What the keys read when they act: this window's session and the tab on show.
   useEffect(() => {

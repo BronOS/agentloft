@@ -84,6 +84,7 @@ const MOCKUP: Record<Exclude<CommandId, 'overlays'>, Row> = {
   focusRight: { k: ['A+M+→', 'C+A+→', 'C+A+→'], bMac: ['C+A+M+→'] },
   focusUp: { k: ['A+M+↑', 'C+A+↑', 'C+A+↑'], bMac: ['C+A+M+↑'] },
   focusDown: { k: ['A+M+↓', 'C+A+↓', 'C+A+↓'], bMac: ['C+A+M+↓'] },
+  leftPanel: { k: ['M+B', 'C+S+B', 'C+S+B'] },
   bottomPanel: { k: ['M+J', 'C+J', 'C+S+J'] },
   rightPanel: { k: ['A+M+B', 'C+A+B', 'C+A+S+B'] },
   settings: { k: ['M+,', 'C+,', 'C+S+,'] },
