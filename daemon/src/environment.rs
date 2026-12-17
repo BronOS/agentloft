@@ -53,8 +53,16 @@ pub fn source(base: Vec<(String, String)>, service: bool, ask: Ask) -> Environme
     }
     let last: Mutex<BTreeMap<String, String>> = Mutex::default();
     Arc::new(move || {
+        // Asked with no lock held, so starts at the same time do not queue behind each other's answer; and, on a
+        // worker of the runtime, as blocking work, so the worker's other tasks go on meanwhile.
+        let answer = match tokio::runtime::Handle::try_current() {
+            Ok(rt) if rt.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| ask(ASK_LIMIT))
+            }
+            _ => ask(ASK_LIMIT),
+        };
         let mut last = last.lock().expect("environment lock");
-        if let Some(text) = ask(ASK_LIMIT) {
+        if let Some(text) = answer {
             *last = listed(&text);
         }
         let mut env: Vec<(String, String)> = base.iter().filter(|(k, _)| !last.contains_key(k)).cloned().collect();
@@ -180,6 +188,58 @@ mod tests {
         assert_eq!(get(&fourth, "PATH").as_deref(), Some("/usr/bin:/bin"), "back to the daemon's own");
 
         assert_eq!(*limits.lock().unwrap(), vec![ASK_LIMIT; 4], "asked once per start, with the limit each time");
+    }
+
+    /// Two programs starting at once ask the manager at once: neither waits for the other's answer.
+    #[test]
+    fn starts_do_not_wait_on_each_other() {
+        let (inside, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let rx = Mutex::new(rx);
+        let (i, m) = (inside.clone(), most.clone());
+        let ask: Ask = Arc::new(move |_| {
+            let now = i.fetch_add(1, Ordering::SeqCst) + 1;
+            m.fetch_max(now, Ordering::SeqCst);
+            if now == 2 {
+                let _ = tx.send(());
+            } else {
+                // Waits for the other start to be asking too (at most 5 s: a lock held across the ask never lets it).
+                let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+            }
+            i.fetch_sub(1, Ordering::SeqCst);
+            Some("PATH=/x\n".to_string())
+        });
+        let env = source(Vec::new(), true, ask);
+        let (a, b) = (env.clone(), env.clone());
+        let one = std::thread::spawn(move || a());
+        let two = std::thread::spawn(move || b());
+        one.join().unwrap();
+        two.join().unwrap();
+        assert_eq!(most.load(Ordering::SeqCst), 2, "the second start waited for the first's answer");
+    }
+
+    /// A start asks from a worker of the runtime: the wait hands the worker's other tasks on, so they go on meanwhile.
+    #[test]
+    fn the_ask_does_not_hold_up_the_runtime() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let rx = Mutex::new(rx);
+        let ask: Ask = Arc::new(move |_| {
+            // Answers once another task of the runtime ran (at most 5 s).
+            rx.lock().unwrap().recv_timeout(Duration::from_secs(5)).ok().map(|()| "PATH=/answered\n".to_string())
+        });
+        let env = source(Vec::new(), true, ask);
+        let got = rt.block_on(async move {
+            let start = tokio::spawn(async move { env() });
+            tokio::task::yield_now().await;
+            let other = tokio::spawn(async move {
+                let _ = tx.send(());
+            });
+            let got = start.await.unwrap();
+            other.await.unwrap();
+            got
+        });
+        assert_eq!(get(&got, "PATH").as_deref(), Some("/answered"), "the other task never ran while the start asked");
     }
 
     #[test]
