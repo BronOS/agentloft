@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { onLaunch, plan, remember, remembered, throwaway } from '../src/main/first-run.ts'
+import { onLaunch, plan, remember, remembered, throwaway, withLog } from '../src/main/first-run.ts'
 
 test('with nothing installed and nothing chosen, a launch only asks', () => {
   assert.equal(onLaunch(null, null), 'ask')
@@ -32,6 +32,24 @@ test('the choice is remembered', async () => {
     assert.equal(await remembered(dir), null)
     await remember(dir, 'app')
     assert.equal(await remembered(dir), 'app')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('"Show the log" reads only the end of a log that is never rotated', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'al-'))
+  try {
+    // A sparse 4 GB log (no disk used) whose last lines are real: read whole, it would not even fit in a string.
+    const log = join(dir, 'daemon.log')
+    const f = await open(log, 'w')
+    const tail = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n') + '\n'
+    await f.write(tail, 4 * 1024 ** 3)
+    await f.close()
+    const text = await withLog('agentloft did not answer', log, false, false)
+    assert.match(text, /line 29$/)
+    assert.match(text, /line 11\n/)
+    assert.doesNotMatch(text, /line 10\n/, 'the last lines only (the final newline counts as one)')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

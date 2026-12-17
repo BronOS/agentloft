@@ -232,6 +232,15 @@ export async function start(how: 'service' | 'spawn', d: StartDeps): Promise<{ p
   return { failed }
 }
 
+/** `fn`, with the calls made while one is under way sharing its answer. */
+export function coalesce<T>(fn: () => Promise<T>): () => Promise<T> {
+  let running: Promise<T> | null = null
+  return () =>
+    (running ??= fn().finally(() => {
+      running = null
+    }))
+}
+
 export type ServiceStatus = { file: 'ours' | 'foreign' | 'none'; running: boolean }
 
 /** `aloft service status`: whether the login service is ours, someone else's or absent, and whether it runs. */

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { answerDialogs, asked, daemon, exited, freePort, launch, sandbox, shell, stubExternal, windowAt } from './fixture.ts'
+import { answerDialogs, asClick, asked, daemon, exited, freePort, launch, sandbox, shell, stubExternal, windowAt } from './fixture.ts'
 
 const quit = (page: import('@playwright/test').Page) =>
   page.evaluate(() => void (window as unknown as { agentloft: { quit(): Promise<void> } }).agentloft.quit())
@@ -56,7 +56,7 @@ test('a stop closes the windows', async () => {
     let app = await launch(sb)
     await stubExternal(app)
     const page = await windowAt(app, `http://localhost:${port}/`)
-    await page.evaluate((id) => (window as unknown as { agentloft: { openProject(id: string): Promise<void> } }).agentloft.openProject(id), p.id)
+    await asClick(page, (id) => (window as unknown as { agentloft: { openProject(id: string): Promise<void> } }).agentloft.openProject(id), p.id)
     await windowAt(app, `http://localhost:${port}/p/${p.id}`)
     expect(app.windows()).toHaveLength(2)
     // Another device stops agentloft.
@@ -64,7 +64,7 @@ test('a stop closes the windows', async () => {
     await s.call('daemon.stop', {})
     expect(await exited(d)).toBe(0)
     if (process.platform !== 'darwin') await gone
-    const saved = JSON.parse(readFileSync(join(sb.home, '.config/agentloft/windows.json'), 'utf8')) as { project: string | null }[]
+    const saved = JSON.parse(readFileSync(join(sb.data, 'desktop/windows.json'), 'utf8')) as { project: string | null }[]
     expect(saved.map((w) => w.project).toSorted()).toEqual([null, p.id].toSorted())
     expect(existsSync(join(sb.data, 'run/aloft.sock')), 'nothing started it again').toBe(false)
     // The next launch, with agentloft running again, brings the windows back.
@@ -77,6 +77,31 @@ test('a stop closes the windows', async () => {
     await app.close()
   } finally {
     d.stdin?.end()
+    sb.done()
+  }
+})
+
+test('Quit and stop gives a daemon that does not answer a bounded time, then quits', async () => {
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  try {
+    const s = await shell(sb)
+    await s.call('settings.set', { key: 'whenAppQuits', value: 'stop' })
+    s.close()
+    const app = await launch(sb)
+    const page = await windowAt(app, `http://localhost:${port}/`)
+    await answerDialogs(app, 'yes')
+    // The daemon hangs: it takes the request and never answers.
+    d.kill('SIGSTOP')
+    const bye = exited(app.process())
+    await quit(page)
+    const ended = await Promise.race([bye.then(() => 'quit'), new Promise((r) => setTimeout(() => r('still there'), 30_000))])
+    expect(ended).toBe('quit')
+  } finally {
+    d.kill('SIGCONT')
+    d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })

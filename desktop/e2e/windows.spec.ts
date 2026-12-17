@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
-import { daemon, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
+import { asClick, asScript, daemon, freePort, launch, running, sandbox, shell, windowAt } from './fixture.ts'
 
+type Opens = { agentloft: { openProject(id: string): Promise<void>; openWindow(id: string): Promise<void> } }
+/** As the project list does: on a click. */
 const openProject = (page: import('@playwright/test').Page, id: string) =>
-  page.evaluate((i) => (window as unknown as { agentloft: { openProject(id: string): Promise<void> } }).agentloft.openProject(i), id)
+  asClick(page, (i) => (window as unknown as Opens).agentloft.openProject(i), id)
 
 test('windows come back', async () => {
   const sb = sandbox()
@@ -63,5 +65,71 @@ test('Open in a new window opens one more window onto the same project', async (
   } finally {
     d.stdin?.end()
     sb.done()
+  }
+})
+
+test('a throwaway run keeps its windows in its own data folder, and shows no login item', async () => {
+  const r = await running()
+  try {
+    // The person's real profile (here the sandbox's HOME) is never written: windows.json goes beside the data.
+    await expect.poll(() => existsSync(join(r.sb.data, 'desktop/windows.json'))).toBe(true)
+    expect(existsSync(join(r.sb.home, '.config/agentloft')), 'the real profile').toBe(false)
+    const asked = await r.page.evaluate(async () => {
+      const b = (window as unknown as { agentloft: { loginItem(): Promise<unknown>; setLoginItem(on: boolean): Promise<unknown> } }).agentloft
+      const outcome = (p: Promise<unknown>) => p.then(() => 'answered', () => 'refused')
+      return { status: await outcome(b.loginItem()), off: await outcome(b.setLoginItem(false)), on: await outcome(b.setLoginItem(true)) }
+    })
+    expect(asked).toEqual({ status: 'refused', off: 'refused', on: 'refused' })
+  } finally {
+    await r.done()
+  }
+})
+
+test('closing the last window on Linux remembers the windows as they were', async () => {
+  test.skip(process.platform === 'darwin', 'on macOS a closed window is a forgotten one; the app stays')
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  try {
+    const s = await shell(sb)
+    const p = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'p-')) })
+    s.close()
+    let app = await launch(sb)
+    const first = await windowAt(app, `http://localhost:${port}/`)
+    await openProject(first, p.id)
+    await windowAt(app, `http://localhost:${port}/p/${p.id}`)
+    // The person closes the start window, then the project's: the app ends with the last one.
+    const ended = new Promise((r) => app.process().once('exit', r))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('/p/'))!.close())
+    await expect.poll(() => app.windows().length).toBe(1)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close())
+    await ended
+    app = await launch(sb)
+    await windowAt(app, `http://localhost:${port}/p/${p.id}`)
+    await app.close()
+  } finally {
+    d.stdin?.end()
+    sb.done()
+  }
+})
+
+test('a script cannot open windows by itself: only a click or a key does', async () => {
+  const r = await running()
+  try {
+    const s = await shell(r.sb)
+    const p = await s.call('project.add', { folder: mkdtempSync(join(r.sb.dir, 'p-')) })
+    s.close()
+    const count = () => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+    const bySelf = await asScript(r.page, async (id: string) => {
+      const b = (window as unknown as Opens).agentloft
+      const outcome = (x: Promise<unknown>) => x.then(() => 'answered', () => 'refused')
+      return [await outcome(b.openWindow(id)), await outcome(b.openProject(id))]
+    }, p.id)
+    expect(bySelf).toEqual(['refused', 'refused'])
+    expect(await count()).toBe(1)
+    await openProject(r.page, p.id)
+    expect(await count()).toBe(2)
+  } finally {
+    await r.done()
   }
 })

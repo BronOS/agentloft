@@ -6,10 +6,10 @@ import type { Approve } from '@agentloft/sdk/protocol.gen.ts'
 
 /** A name the page or the daemon gave, made safe for a system dialog: one line, no control, bidi or zero-width
  * characters, at most 64 characters. */
-export function clean(name: string): string {
+export function clean(name: string, empty = 'this project'): string {
   const one = name.replace(/[\x00-\x1f\x7f-\x9f\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{feff}]/gu, ' ')
   const t = one.replace(/\s+/g, ' ').trim()
-  return t.length > 64 ? `${t.slice(0, 63)}…` : t || 'this project'
+  return t.length > 64 ? `${t.slice(0, 63)}…` : t || empty
 }
 
 /** What main itself holds for the project an invite names: its name and its tabs' titles. */
@@ -17,6 +17,9 @@ export interface ProjectSeen {
   name: string
   tabs: readonly { terminal: number; title: string }[]
 }
+
+/** The most tabs one invite dialog lists; an invite for more asks for every tab instead. */
+export const MAX_LISTED = 8
 
 const WITHIN = { hour: 'within an hour', day: 'within a day', week: 'within a week' } as const
 
@@ -36,18 +39,23 @@ export function widenWords(what: Approve, project: ProjectSeen | null): { messag
   let watch: string
   if (what.scope === 'all') watch = `They can watch every tab of ${name}, including ones you open later.`
   else {
-    const titles: string[] = []
-    for (const t of [...new Set(what.tabs)].toSorted((a, b) => a - b)) {
+    const ids = [...new Set(what.tabs)].toSorted((a, b) => a - b)
+    // Every tab the approval covers is named: more than a dialog can list is not asked about at all.
+    if (ids.length > MAX_LISTED) return null
+    const named: { terminal: number; title: string }[] = []
+    for (const t of ids) {
       const tab = project.tabs.find((x) => x.terminal === t)
       if (!tab) return null
-      titles.push(clean(tab.title || `tab ${t}`))
+      named.push({ terminal: t, title: clean(tab.title, `tab ${t}`) })
     }
-    const shown = titles.length > 5 ? `${titles.slice(0, 5).join(', ')} and ${titles.length - 5} more` : titles.join(', ')
-    watch = `They can watch ${titles.length} ${titles.length === 1 ? 'tab' : 'tabs'} of ${name}: ${shown}.`
+    // A program sets its own title: two the same are told apart by their numbers.
+    const twice = (title: string) => named.filter((n) => n.title === title).length > 1
+    const lines = named.map((n) => `• ${n.title}${twice(n.title) ? ` #${n.terminal}` : ''}`)
+    watch = `They can watch ${ids.length} ${ids.length === 1 ? 'tab' : 'tabs'} of ${name}:\n${lines.join('\n')}\n`
   }
   return {
     message: `Allow agentloft to invite a guest to ${name}?`,
-    detail: `${watch} The link works once, ${WITHIN[what.expires]}. Allow it only if you just chose “Invite”.`,
+    detail: `${watch}${watch.endsWith('\n') ? '' : ' '}The link works once, ${WITHIN[what.expires]}. Allow it only if you just chose “Invite”.`,
   }
 }
 
