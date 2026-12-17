@@ -4,7 +4,7 @@
 
 import type { EntryId, MenuScope, Preset, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { COMMANDS } from '@agentloft/sdk/commands.ts'
-import { chord, conflicts, raw, show, type Found, type Where } from '@agentloft/sdk/keymap.ts'
+import { conflicts, raw, show, type Found, type Where } from '@agentloft/sdk/keymap.ts'
 import { useId, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Icon, Notice, type Tone } from '../ui/kit.tsx'
 import './entries.css'
@@ -140,7 +140,7 @@ function hereNote(
 
 function otherNote(f: Found, s: Shortcut, w: Where, labelOf: (entry: EntryId) => string): Note {
   const there = { mac: !w.mac, preset: w.otherPreset }
-  const k = show(chord(s, w.otherPreset) ?? { ...s, meta: false, ctrl: true }, { mac: there.mac, preset: 'cmd' })
+  const k = show(s, there)
   const head = `With ${PRESET_WORDS[w.otherPreset]} this is ${k}`
   const title = w.mac ? 'On Linux and other computers' : 'On Macs'
   const c = f.what

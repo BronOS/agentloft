@@ -109,10 +109,15 @@ function coreKeys(id: CommandId, preset: Preset, mac: boolean, desktop: boolean)
  * `null`: it would be Ctrl+C, D or Z, which always reach the program.
  */
 export function chord(s: Shortcut, p: Preset): Shortcut | null {
-  let out = s
-  if (s.meta && p === 'ctrl') out = { ...s, meta: false, ctrl: true }
-  if (s.meta && p === 'ctrlShift') out = { ...s, meta: false, ctrl: true, shift: true }
+  const out = mapped(s, p)
   return signal(out) ? null : out
+}
+
+/** The keys a stored shortcut means under a preset, even when that is Ctrl+C, D or Z (to say so). */
+function mapped(s: Shortcut, p: Preset): Shortcut {
+  if (s.meta && p === 'ctrl') return { ...s, meta: false, ctrl: true }
+  if (s.meta && p === 'ctrlShift') return { ...s, meta: false, ctrl: true, shift: true }
+  return s
 }
 
 /** Ctrl+C, Ctrl+D and Ctrl+Z: interrupt, end of input, pause. No preset and no entry ever takes them. */
@@ -207,7 +212,7 @@ function keyName(code: string): string {
 
 /** A chord in the device's words: "⇧⌘D" on a Mac, "Ctrl+Shift+D" elsewhere. A stored shortcut shows as it acts here. */
 export function show(s: Shortcut | string, w: Pick<Where, 'mac' | 'preset'>): string {
-  const k = typeof s === 'string' ? parse(s) : (chord(s, w.preset) ?? s)
+  const k = typeof s === 'string' ? parse(s) : mapped(s, w.preset)
   const key = keyName(k.code)
   if (w.mac) return `${k.ctrl ? '⌃' : ''}${k.alt ? '⌥' : ''}${k.shift ? '⇧' : ''}${k.meta ? '⌘' : ''}${key}`
   return [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.meta && 'Super', key].filter(Boolean).join('+')

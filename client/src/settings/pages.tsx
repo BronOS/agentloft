@@ -1,4 +1,4 @@
-// Appearance, Keyboard and Projects.
+// Appearance and Projects.
 
 import type { CloseOnExit, ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type CSSProperties } from 'react'
@@ -6,8 +6,8 @@ import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
 import { useApp, why } from '../context.ts'
 import { shortPath } from '../main/tabs.ts'
+import { BUILT_IN } from '../terminal/fonts.ts'
 import { Dialog } from '../ui/dialog.tsx'
-import { Notice } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
 import { Group, Head, Row, Switch, useSet } from './parts.tsx'
 import { useSystemFonts, type Fonts } from './system-fonts.ts'
@@ -28,20 +28,21 @@ function Preview({ v }: { v: Record<string, string> }) {
   )
 }
 
-/** The terminal font: a menu of the monospace fonts this computer has. A saved font it no longer has stays first in
- * the menu, marked, so the menu never shows a font that is not the one in use. */
+/** The terminal font: the one the app ships first, then the monospace fonts this computer has. A saved font it no
+ * longer has stays first in the menu, marked, so the menu never shows a font that is not the one in use. */
 export function FontRow({ id, saved, fonts, save }: { id: string; saved: string; fonts: Fonts; save: (font: string) => void }) {
-  const families = fonts.state === 'ready' ? fonts.families : []
-  const missing = fonts.state === 'ready' && !families.includes(saved)
+  // The system's own copy of the built-in font is the same font: listed once, as the built-in one.
+  const families = fonts.state === 'ready' ? fonts.families.filter((f) => f !== BUILT_IN) : []
+  const missing = fonts.state === 'ready' && saved !== BUILT_IN && !families.includes(saved)
   const help =
     fonts.state === 'failed' ? (
       'The fonts on this computer could not be listed.'
     ) : missing ? (
       <output>
-        <b>Not installed on this computer.</b> The terminal draws in Menlo or the system's monospace font instead.
+        <b>Not installed on this computer.</b> The terminal draws in {BUILT_IN} instead.
       </output>
     ) : (
-      'The monospace fonts on this computer.'
+      `${BUILT_IN} comes with agentloft; the others are this computer's monospace fonts.`
     )
   return (
     <Row id={id} label="Font" help={help}>
@@ -54,7 +55,8 @@ export function FontRow({ id, saved, fonts, save }: { id: string; saved: string;
           if (e.target.value !== saved) save(e.target.value)
         }}
       >
-        {families.includes(saved) ? null : <option value={saved}>{missing ? `${saved} (not installed)` : saved}</option>}
+        {saved === BUILT_IN || families.includes(saved) ? null : <option value={saved}>{missing ? `${saved} (not installed)` : saved}</option>}
+        <option value={BUILT_IN}>{BUILT_IN} (built in)</option>
         {families.map((f) => (
           <option key={f} value={f}>
             {f}
@@ -64,6 +66,9 @@ export function FontRow({ id, saved, fonts, save }: { id: string; saved: string;
     </Row>
   )
 }
+
+/** The overlay size setting's steps, in percent of the window. */
+export const OVERLAY_SIZES = [100, 90, 80, 70, 60] as const
 
 const ON_EXIT_HELP: Record<CloseOnExit, string> = {
   always: 'A tab closes when its program ends, however it ended.',
@@ -120,6 +125,19 @@ export function Appearance() {
           </fieldset>
         </Row>
       </Group>
+      <Group title="Overlays" desc="A terminal opened over the window: the quick terminal, or one a command, plugin or Claude opens.">
+        <Row label="Size" help="Of the window’s width and height. A command or plugin can open one at its own size (aloft overlay --size 60).">
+          <fieldset className="al-seg">
+            <legend className="al-sr">Overlay size</legend>
+            {OVERLAY_SIZES.map((v) => (
+              <label key={v}>
+                <input type="radio" name={`${id}-ovs`} checked={s.overlaySize === v} onChange={() => set({ key: 'overlaySize', value: v })} />
+                {v}%
+              </label>
+            ))}
+          </fieldset>
+        </Row>
+      </Group>
       <Group title="Terminal">
         <FontRow id={`${id}-tf`} saved={s.termFont} fonts={fonts} save={(value) => set({ key: 'termFont', value })} />
         <Row id={`${id}-ts`} label="Size">
@@ -152,43 +170,6 @@ export function Appearance() {
           </select>
         </Row>
       </Group>
-    </>
-  )
-}
-
-const KEYS: [string, string[]][] = [
-  ['Search all tabs', ['⇧', '⌘', 'A']],
-  ['Show or hide the tab list', ['⌘', 'B']],
-  ['Next tab (previous with ⇧)', ['⌃', 'Tab']],
-  ['Settings', ['⌘', ',']],
-  ['Search settings', ['⌘', 'F']],
-  ['Back from settings', ['Esc']],
-  ['Copy the terminal’s selection', ['⌘', 'C']],
-  ['Clear the terminal (this window only)', ['⌘', 'K']],
-]
-
-export function Keyboard() {
-  return (
-    <>
-      <Head title="Keyboard" sub="Everything here also works with the mouse; no chord is required to reach anything." />
-      <div style={{ margin: '-8px 0 18px' }}>
-        <Notice tone="info" title="Some keys belong to the browser">
-          In a browser tab, keys like ⌘T, ⌘W and ⌃Tab may open, close or switch browser tabs instead. Each has a button
-          here. Holding Space is never bound: it is how you dictate.
-        </Notice>
-      </div>
-      <div className="al-set-card">
-        {KEYS.map(([what, keys]) => (
-          <div key={what} className="kb-row">
-            <span>{what}</span>
-            <span className="keys">
-              {keys.map((k) => (
-                <kbd key={k}>{k}</kbd>
-              ))}
-            </span>
-          </div>
-        ))}
-      </div>
     </>
   )
 }
