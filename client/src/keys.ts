@@ -1,0 +1,71 @@
+// The window's app keys: one capture-phase listener, ahead of every terminal and field, asking the shared resolver
+// (`@agentloft/sdk/keymap.ts`) with this window's `Where`. The App keeps `Where` up to date from the settings; the
+// terminal's own key handler reads the same one, so the two never disagree about a key.
+
+import { bridge } from '@agentloft/sdk/bridge.ts'
+import { isTerminalCommand, type CommandHandlers, type EntryId } from '@agentloft/sdk/commands.ts'
+import { resolve, type Hit, type Where } from '@agentloft/sdk/keymap.ts'
+
+function onMac(): boolean {
+  if (bridge) return bridge.platform === 'mac'
+  if (typeof navigator === 'undefined') return false
+  const data = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
+  return /mac|iphone|ipad/i.test(data?.platform || navigator.platform)
+}
+
+const mac = onMac()
+
+let current: Where = {
+  mac,
+  desktop: bridge !== null,
+  // The defaults until the settings arrive: ⌘ on a Mac, Ctrl elsewhere.
+  preset: mac ? 'cmd' : 'ctrl',
+  otherPreset: mac ? 'ctrl' : 'cmd',
+  entries: [],
+  overlay: 'none',
+}
+
+export function where(): Where {
+  return current
+}
+
+export function setWhere(w: Partial<Where>): void {
+  current = { ...current, ...w }
+}
+
+/** A dialog of the app's own is open: its fields have the keys, and no command acts (the overlays are not one). */
+function ownDialogOpen(): boolean {
+  return typeof document !== 'undefined' && document.querySelector('dialog[open]:not([data-overlay])') !== null
+}
+
+type Press = Pick<KeyboardEvent, 'isTrusted' | 'isComposing' | 'repeat' | 'preventDefault' | 'stopPropagation'>
+
+/**
+ * What one key press does: `null` when it is not the app's here (it goes on to the terminal or the field). A key of the
+ * app is stopped before anything below sees it, held down or not; it acts once, on the first press.
+ */
+export function handle(e: Press, hit: Hit | null, handlers: () => CommandHandlers, entry: (id: EntryId) => void): Hit | null {
+  // Only a person's key: a paste or a program's output carrying a chord's bytes is no key press at all, and a script's
+  // synthetic event is not trusted. Nor a key that confirms an IME's composition.
+  if (!e.isTrusted || e.isComposing || hit === null || ownDialogOpen()) return null
+  let run: (() => void) | null
+  if (hit.kind === 'entry') {
+    run = () => entry(hit.entry)
+  } else {
+    // The focused terminal acts on its own keys (copy, paste, clear, text size).
+    if (isTerminalCommand(hit.id)) return null
+    run = handlers()[hit.id]
+    if (run === null) return null
+  }
+  e.preventDefault()
+  e.stopPropagation()
+  if (!e.repeat) run()
+  return hit
+}
+
+/** One capture listener on the window for the app's keys; returns its removal. */
+export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => void): () => void {
+  const onKey = (e: KeyboardEvent) => void handle(e, resolve(e, current), handlers, entry)
+  addEventListener('keydown', onKey, { capture: true })
+  return () => removeEventListener('keydown', onKey, { capture: true })
+}

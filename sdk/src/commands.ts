@@ -1,0 +1,157 @@
+// The app's commands, each with an id and its keys under every keyboard preset: one table for the web client and the
+// desktop app (its menu is built from it). The keys are Settings › Keyboard's; a browser column where a browser keeps
+// the app's key for itself. Entries of the New tab menu bring their own shortcuts as data (keymap.ts).
+
+import type { EntryId, Preset, Shortcut } from './protocol.gen.ts'
+
+export type { EntryId, Preset, Shortcut }
+
+export type ProjectCommand = `project${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
+export type TabCommand =
+  | 'newTab'
+  | 'newTabMenu'
+  | 'closeTab'
+  | 'nextTab'
+  | 'previousTab'
+  | 'searchTabs'
+  | ProjectCommand
+  | 'splitRight'
+  | 'splitDown'
+  | 'focusLeft'
+  | 'focusRight'
+  | 'focusUp'
+  | 'focusDown'
+export type PanelCommand = 'bottomPanel' | 'rightPanel'
+export type OverlayCommand = 'overlays'
+export type AppCommand = 'settings' | 'openProject'
+/** Acted on by the focused terminal itself, never by the window. */
+export type TerminalCommand = 'copy' | 'paste' | 'clear' | 'bigger' | 'smaller' | 'normal'
+export type CommandId = TabCommand | PanelCommand | OverlayCommand | AppCommand | TerminalCommand
+
+/** Every command the window acts on, each with its handler; `null`: not for this caller (a guest opens no tab). */
+export type CommandHandlers = Record<Exclude<CommandId, TerminalCommand>, (() => void) | null>
+
+/**
+ * A chord: modifiers then the key's `code`, joined by `+` ("Shift+Meta+KeyD"). `null`: no key, the button only.
+ */
+export type Chord = string | null
+
+export interface Command {
+  area: 'Tabs' | 'Splits' | 'Panels and overlays' | 'App' | 'In a terminal'
+  label: string
+  note?: string
+  keys: Record<Preset, Chord>
+  /** In a browser, where it differs: the browser keeps the app's key (⌘T, Ctrl+Tab). */
+  browser?: Partial<Record<Preset, Chord>>
+  /** As `browser`, on a Mac only. */
+  browserMac?: Partial<Record<Preset, Chord>>
+}
+
+const all = (k: Chord): Record<Preset, Chord> => ({ cmd: k, ctrl: k, ctrlShift: k })
+const three = (cmd: Chord, ctrl: Chord, ctrlShift: Chord): Record<Preset, Chord> => ({ cmd, ctrl, ctrlShift })
+
+const project = (n: number): Command => ({
+  area: 'Tabs',
+  label: `Go to project ${n}`,
+  keys: three(`Meta+Digit${n}`, `Ctrl+Digit${n}`, `Ctrl+Shift+Digit${n}`),
+})
+
+const focus = (label: string, arrow: string): Command => ({
+  area: 'Splits',
+  label: `Focus the pane ${label}`,
+  keys: three(`Alt+Meta+${arrow}`, `Ctrl+Alt+${arrow}`, `Ctrl+Alt+${arrow}`),
+  // A Mac's browsers keep ⌥⌘← and ⌥⌘→ for their own tabs.
+  browserMac: { cmd: `Ctrl+Alt+Meta+${arrow}` },
+})
+
+export const COMMANDS: Record<CommandId, Command> = {
+  newTab: {
+    area: 'Tabs',
+    label: 'New tab',
+    note: 'The default entry',
+    keys: three('Meta+KeyT', 'Ctrl+KeyT', 'Ctrl+Shift+KeyT'),
+    browser: { cmd: 'Alt+Meta+KeyT', ctrl: 'Ctrl+Alt+KeyT', ctrlShift: 'Ctrl+Alt+Shift+KeyT' },
+  },
+  newTabMenu: {
+    area: 'Tabs',
+    label: 'Open the New tab menu',
+    keys: three('Shift+Meta+KeyT', 'Ctrl+Shift+KeyT', 'Ctrl+Alt+Shift+KeyT'),
+    browser: { cmd: 'Alt+Shift+Meta+KeyT', ctrl: 'Ctrl+Alt+Shift+KeyT', ctrlShift: null },
+  },
+  closeTab: {
+    area: 'Tabs',
+    label: 'Close tab',
+    keys: three('Meta+KeyW', 'Ctrl+KeyW', 'Ctrl+Shift+KeyW'),
+    browser: { cmd: 'Alt+Meta+KeyW', ctrl: 'Ctrl+Alt+KeyW', ctrlShift: 'Ctrl+Alt+Shift+KeyW' },
+  },
+  nextTab: {
+    area: 'Tabs',
+    label: 'Switch tab',
+    note: 'Every tab, members of groups and splits too, most recent first',
+    keys: all('Ctrl+Tab'),
+    browser: all('Ctrl+Shift+BracketRight'),
+  },
+  previousTab: {
+    area: 'Tabs',
+    label: 'Previous tab',
+    keys: all('Ctrl+Shift+Tab'),
+    browser: all('Ctrl+Shift+BracketLeft'),
+  },
+  searchTabs: { area: 'Tabs', label: 'Search all tabs', keys: three('Shift+Meta+KeyA', 'Ctrl+Shift+KeyA', 'Ctrl+Shift+KeyA') },
+  project1: project(1),
+  project2: project(2),
+  project3: project(3),
+  project4: project(4),
+  project5: project(5),
+  project6: project(6),
+  project7: project(7),
+  project8: project(8),
+  project9: project(9),
+  splitRight: {
+    area: 'Splits',
+    label: 'Split right',
+    note: 'A new tab beside the focused pane',
+    keys: three('Shift+Meta+KeyD', 'Ctrl+Shift+KeyD', 'Ctrl+Shift+KeyD'),
+  },
+  splitDown: { area: 'Splits', label: 'Split down', keys: three('Alt+Shift+Meta+KeyD', 'Ctrl+Alt+Shift+KeyD', 'Ctrl+Alt+Shift+KeyD') },
+  focusLeft: focus('left', 'ArrowLeft'),
+  focusRight: focus('right', 'ArrowRight'),
+  focusUp: focus('above', 'ArrowUp'),
+  focusDown: focus('below', 'ArrowDown'),
+  bottomPanel: {
+    area: 'Panels and overlays',
+    label: 'Bottom panel',
+    keys: three('Meta+KeyJ', 'Ctrl+KeyJ', 'Ctrl+Shift+KeyJ'),
+  },
+  rightPanel: {
+    area: 'Panels and overlays',
+    label: 'Right panel',
+    keys: three('Alt+Meta+KeyB', 'Ctrl+Alt+KeyB', 'Ctrl+Alt+Shift+KeyB'),
+  },
+  overlays: {
+    area: 'Panels and overlays',
+    label: 'Hide or show the overlays',
+    note: 'The quick terminal’s key. A click outside hides them too; Esc stays with the program.',
+    // Its key is the quick terminal entry's (keymap.ts), whatever the person set there.
+    keys: all(null),
+  },
+  settings: { area: 'App', label: 'Settings', keys: three('Meta+Comma', 'Ctrl+Comma', 'Ctrl+Shift+Comma') },
+  openProject: { area: 'App', label: 'Open a project', keys: three('Meta+KeyO', 'Ctrl+KeyO', 'Ctrl+Shift+KeyO') },
+  copy: { area: 'In a terminal', label: 'Copy', keys: three('Meta+KeyC', 'Ctrl+Shift+KeyC', 'Ctrl+Shift+KeyC') },
+  paste: { area: 'In a terminal', label: 'Paste', keys: three('Meta+KeyV', 'Ctrl+Shift+KeyV', 'Ctrl+Shift+KeyV') },
+  clear: { area: 'In a terminal', label: 'Clear the screen', keys: three('Meta+KeyK', 'Ctrl+Shift+KeyK', 'Ctrl+Shift+KeyK') },
+  bigger: { area: 'In a terminal', label: 'Text bigger', keys: three('Meta+Equal', 'Ctrl+Equal', 'Ctrl+Shift+Equal') },
+  smaller: { area: 'In a terminal', label: 'Text smaller', keys: three('Meta+Minus', 'Ctrl+Minus', 'Ctrl+Shift+Minus') },
+  normal: { area: 'In a terminal', label: 'Text back to normal', keys: three('Meta+Digit0', 'Ctrl+Digit0', 'Ctrl+Shift+Digit0') },
+}
+
+export const COMMAND_IDS = Object.keys(COMMANDS) as CommandId[]
+
+const TERMINAL: ReadonlySet<CommandId> = new Set<TerminalCommand>(['copy', 'paste', 'clear', 'bigger', 'smaller', 'normal'])
+
+export function isTerminalCommand(id: CommandId): id is TerminalCommand {
+  return TERMINAL.has(id)
+}
+
+/** The fixed id of the quick terminal's entry: its shortcut is the overlay key. */
+export const QUICK: EntryId = 'quick'
