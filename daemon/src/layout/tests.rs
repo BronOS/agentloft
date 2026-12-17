@@ -83,9 +83,6 @@ fn valid(l: &Layout, live: &BTreeSet<TerminalId>) -> Result<(), String> {
     if &set != live {
         return Err(format!("placed {set:?}, live {live:?}"));
     }
-    if !l.left.is_empty() {
-        return Err("a terminal in the left panel".into());
-    }
     if normalize(l.clone()) != *l {
         return Err("not normalized".into());
     }
@@ -292,7 +289,7 @@ fn random_intents_reach_every_shape() {
         seed ^= seed << 17;
         (seed >> 24) as u8
     };
-    let (mut groups, mut split_members, mut docked, mut overlays, mut depth) = (0, 0, 0, 0, 0);
+    let (mut groups, mut split_members, mut docked, mut left, mut overlays, mut depth) = (0, 0, 0, 0, 0, 0);
     let mut refusals = BTreeSet::new();
     for _ in 0..40 {
         let mut w = World::new();
@@ -309,12 +306,13 @@ fn random_intents_reach_every_shape() {
                 }
             }
             docked += w.l.right.len() + w.l.bottom.len();
+            left += w.l.left.len();
             overlays += w.l.overlays.len();
         }
     }
     assert!(
-        groups > 0 && split_members > 0 && docked > 0 && overlays > 0,
-        "{groups} {split_members} {docked} {overlays}"
+        groups > 0 && split_members > 0 && docked > 0 && left > 0 && overlays > 0,
+        "{groups} {split_members} {docked} {left} {overlays}"
     );
     assert!(depth >= 3, "deepest {depth}");
     for kind in ["Gone", "Full", "Nested", "NoHost"] {
@@ -594,12 +592,36 @@ fn a_group_into_a_group_brings_its_members() {
 }
 
 #[test]
-fn docking_left_has_no_host_yet() {
-    let l = flat(&[t(1), t(2)]);
-    assert_eq!(mv(&l, &term(1), &dock(Zone::Left)), Err(LayoutRefusal::NoHost));
-    assert_eq!(insert(&l, docked(3), &dock(Zone::Left), &mut counter()), Err(LayoutRefusal::NoHost));
-    let out = mv(&l, &term(1), &dock(Zone::Bottom)).unwrap();
-    assert_eq!((out.main, out.bottom), (vec![top(2)], vec![docked(1)]));
+fn the_left_panel_docks_like_the_right() {
+    let l = flat(&[t(1), t(2), t(3)]);
+    let out = mv(&l, &term(1), &dock(Zone::Left)).unwrap();
+    assert_eq!((&out.main, &out.left), (&vec![top(2), top(3)], &vec![docked(1)]));
+    // Before a tab of the panel, and an opened terminal straight into it.
+    let out = mv(&out, &term(2), &MoveTo::Dock { zone: Zone::Left, before: Some(t(1)) }).unwrap();
+    assert_eq!(out.left, vec![docked(2), docked(1)]);
+    let out = insert(&out, docked(4), &dock(Zone::Left), &mut counter()).unwrap();
+    assert_eq!(out.left, vec![docked(2), docked(1), docked(4)]);
+    // Out again: to the tab row, and to another panel.
+    let out = mv(&out, &term(1), &MoveTo::Tab { before: None }).unwrap();
+    let out = mv(&out, &term(2), &dock(Zone::Right)).unwrap();
+    assert_eq!((out.main, out.left, out.right), (vec![top(3), top(1)], vec![docked(4)], vec![docked(2)]));
+    // A split or a group is nested there, as in any panel; a panel's tab is no anchor for the main area.
+    let l = Layout { main: vec![group("g", vec![pane(1), pane(2)])], left: vec![docked(3)], ..Layout::default() };
+    assert_eq!(mv(&l, &node("g"), &dock(Zone::Left)), Err(LayoutRefusal::Nested));
+    assert_eq!(mv(&l, &term(1), &into(term(3))), Err(LayoutRefusal::NoHost));
+    assert_eq!(mv(&l, &term(1), &beside(3, Side::Right)), Err(LayoutRefusal::NoHost));
+}
+
+#[test]
+fn a_stored_left_panel_is_restored_in_place() {
+    let l = Layout {
+        main: vec![top(1)],
+        left: vec![Docked { terminal: t(2), entry: Some(EntryId("files".into())) }, docked(3)],
+        right: vec![docked(4)],
+        ..Layout::default()
+    };
+    let (out, moved) = repair(&doc(&l), &[t(1), t(2), t(3), t(4)], &mut counter());
+    assert_eq!((out, moved), (l, vec![]));
 }
 
 #[test]

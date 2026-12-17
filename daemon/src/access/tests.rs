@@ -574,7 +574,8 @@ fn a_guest_tab_has_no_frame() {
 fn any_full_layout() -> impl Strategy<Value = Layout> {
     use agentloft_protocol::{Axis, Docked, EntryId, Group, Item, NodeId, Opener, Overlay, Split, Top};
     let shape = (0u8..4, 1usize..4, any::<bool>());
-    (proptest::collection::vec(shape, 0..6), 0usize..3, 0usize..3, 0usize..3).prop_map(|(tops, left, bottom, over)| {
+    let panels = (0usize..3, 0usize..3, 0usize..3);
+    (proptest::collection::vec(shape, 0..6), panels, 0usize..3).prop_map(|(tops, (left, right, bottom), over)| {
         let mut next = 0u32;
         let mut take = || {
             next += 1;
@@ -623,7 +624,7 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
         let mut docked = |count: usize| -> Vec<Docked> {
             (0..count).map(|_| Docked { terminal: take(), entry: entry.clone() }).collect()
         };
-        let (right, bottom) = (docked(left), docked(bottom));
+        let (left, right, bottom) = (docked(left), docked(right), docked(bottom));
         let overlays = (0..over)
             .map(|_| Overlay {
                 terminal: take(),
@@ -632,7 +633,7 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
                 opener: Opener::Agent { terminal: TerminalId(1) },
             })
             .collect();
-        Layout { main, left: Vec::new(), right, bottom, overlays }
+        Layout { main, left, right, bottom, overlays }
     })
 }
 
