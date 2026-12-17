@@ -141,7 +141,10 @@ test('Esc reaches the program in an overlay, and the overlay stays', async ({ pa
   const quick = overlay(page, 'Quick terminal')
   await expect(quick).toBeVisible()
   // od shows each byte it reads: Esc arrives as 033. It prints a short line only at the end of its input: Ctrl+D.
-  await type(page, 'od -c')
+  // Keys typed while the shell still reads its own line can be lost, so they wait until "ready" is printed: only the
+  // running command prints that word (its typed line reads "r%sy ead").
+  await type(page, "printf 'r%sy\\n' ead; od -c")
+  await expect(textOf(quick)).toContainText('ready')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Control+KeyD')
