@@ -8,6 +8,7 @@ pub mod access;
 pub mod audit;
 pub mod auth;
 pub mod domain;
+pub mod environment;
 pub mod handlers {
     pub mod access;
     pub mod agents;

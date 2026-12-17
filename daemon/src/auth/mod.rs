@@ -3,10 +3,12 @@
 //! presents, and looks a caller up by that hash. No type here prints a secret: [`Secret`]'s `Debug` is redacted, so
 //! a `{:?}` in a log line cannot leak one.
 
+pub mod approvals;
 pub mod end;
 pub mod front_door;
 pub mod pairing;
 pub mod socket;
+pub mod tickets;
 pub mod token_file;
 
 use std::collections::HashMap;
