@@ -60,10 +60,11 @@ fn service(args: &[String]) {
         .map(std::path::PathBuf::from)
         .filter(|h| h.is_absolute())
         .unwrap_or_else(|| fail("HOME is not set to an absolute path"));
+    let dirs = service::Dirs::new(&home, std::env::var_os("XDG_CONFIG_HOME").as_deref());
     let manager = SystemManager { limit: Duration::from_secs(10) };
     match args.iter().skip(1).map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] if command == "status" => println!("{}", service::status(os, &home, &manager).json()),
-        [] if command == "uninstall" => match service::uninstall(os, &home, &manager) {
+        [] if command == "status" => println!("{}", service::status(os, &dirs, &manager).json()),
+        [] if command == "uninstall" => match service::uninstall(os, &dirs, &manager) {
             Ok(true) => println!("removed: agentloft no longer starts at login; the running daemon goes on until then"),
             Ok(false) => println!("nothing to remove"),
             Err(e) => fail(&e),
@@ -79,7 +80,7 @@ fn service(args: &[String]) {
             // The login shell gets 5 s to say its PATH (macOS); a slow profile leaves launchd's own.
             let shell = std::env::var("SHELL").ok();
             let session = service::session(os, shell.as_deref(), &SystemManager { limit: Duration::from_secs(5) });
-            if let Err(e) = service::install(os, &home, &daemon, &session, &manager) {
+            if let Err(e) = service::install(os, &dirs, &daemon, &session, &manager) {
                 fail(&e);
             }
             println!("installed: agentloft starts at login, and now");
