@@ -325,6 +325,19 @@ test('a program in a panel has a menu on its tab: right click, Shift+F10 and the
   await expect(page.getByRole('tablist').getByRole('tab', { name: 'logs' })).toBeVisible()
 })
 
+test('the left panel key shows and hides it, as its button does', async ({ page }) => {
+  await open(page)
+  const left = page.getByRole('complementary', { name: 'Left panel' })
+  const button = page.getByRole('button', { name: 'Left panel', exact: true })
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('Control+Shift+KeyB')
+  await expect(button).toHaveAttribute('aria-pressed', 'true')
+  await expect(left).toBeVisible()
+  await page.keyboard.press('Control+Shift+KeyB')
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect(left).toHaveCount(0)
+})
+
 test('a left panel: its button, its splitter, its size per project', async ({ page }) => {
   const { bottom } = await open(page)
   const left = page.getByRole('complementary', { name: 'Left panel' })

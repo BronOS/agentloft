@@ -25,8 +25,7 @@ import './frame.css'
 type Side = Zone
 const SIDES: readonly Side[] = ['left', 'bottom', 'right']
 const NAME: Record<Side, string> = { left: 'Left panel', bottom: 'Bottom panel', right: 'Right panel' }
-// The left panel has no key yet.
-const COMMAND: Partial<Record<Side, PanelCommand>> = { bottom: 'bottomPanel', right: 'rightPanel' }
+const COMMAND: Record<Side, PanelCommand> = { left: 'leftPanel', bottom: 'bottomPanel', right: 'rightPanel' }
 
 /** Where a panel's splitter sits along the window by default, and how far it may go: a panel takes 10% to 60%. The
  * left one's line is 25% along the window, the others' 75%. */
@@ -37,7 +36,7 @@ const clampPanel = (side: Side, at: number) => (side === 'left' ? Math.min(0.6, 
 export function panelCommands(w: Win): Pick<CommandHandlers, PanelCommand> {
   // The left panel's key: none until the left panel is wired here.
   if (w.guest || !w.project) return { leftPanel: null, bottomPanel: null, rightPanel: null }
-  return { leftPanel: null, bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
+  return { leftPanel: () => w.actions.panel('left'), bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
 }
 
 /** The terminals docked on a side that the window knows, in the layout's order. */
