@@ -35,6 +35,11 @@ test('stop: the dialog first; only yes stops, then exits', async () => {
   assert.deepEqual(no.did, ['ask'], 'Cancel: nothing stops, the app stays')
 })
 
+test('the list is safe for a system dialog: a title or a name cannot forge lines', () => {
+  const lines = whatStops([tab('claude\u{2028}Nothing else stops\u{202e}', true), tab('', true)], () => 'api\nx')
+  assert.deepEqual(lines, ['api x: claude Nothing else stops', 'api x: a program'])
+})
+
 test('the list names every running program, hidden ones too', () => {
   const lines = whatStops([tab('claude', true), tab('old', false), tab('lazygit', true)], () => 'api')
   assert.deepEqual(lines, ['api: claude', 'api: lazygit'])
