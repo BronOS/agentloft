@@ -294,7 +294,9 @@ WebSocket per client view:
   gets 10 s to say it;
 - request `{ id, method, params }` → `response { id, result }` or `error { id, error: { code, message } }`; every
   request is answered, a refusal included (`refused`, `badParams`, `unknownMethod`, `failed`), each with a deadline;
-- event `{ topic, seq, data }`;
+- event `{ topic, seq, data }`; nothing orders an answer against the events about what it did: an event about a
+  terminal can come before the answer that names it, so a client keeps an event it cannot place yet, or takes the
+  next snapshot (`state.sync` does);
 - binary frame `[terminal id, chunk number, bytes]`, terminal output only.
 
 Each connection's outgoing queue is capped: past it, terminal streams pause and resync; a single oversized message is
