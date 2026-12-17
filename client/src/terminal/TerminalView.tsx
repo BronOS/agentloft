@@ -45,10 +45,14 @@ function inputFor(session: Session): Input {
   return input
 }
 
-/** Keys typed for a terminal in the moment before any view of it is made (an overlay's first frames: its view is made
- * once the dialog is drawn). The terminal's next view sends them first, as if typed into it. */
+/** Keys typed for a terminal while its view does not have the focus yet (an overlay's first frames: its view is made
+ * once the dialog is drawn, and focused a frame after). A view showing the terminal takes them as typed into it; with
+ * none yet, the next one takes them first. */
 const typedBefore = new Map<number, string[]>()
+const takers = new Map<number, (data: string) => void>()
 export function typeBeforeView(terminal: number, data: string): void {
+  const take = takers.get(terminal)
+  if (take) return take(data)
   const held = typedBefore.get(terminal)
   if (held) held.push(data)
   else typedBefore.set(terminal, [data])
@@ -332,10 +336,12 @@ export function TerminalView({
       if (target) mount()
       visible.show(target)
       // Keys typed for this terminal before a view of it was made: first, ahead of anything typed into this view.
-      const before = target && owner ? typedBefore.get(target.terminal) : undefined
-      if (target && before) {
+      for (const [t, take] of takers) if (take === onInput && t !== target?.terminal) takers.delete(t)
+      if (target && owner) {
+        takers.set(target.terminal, onInput)
+        const before = typedBefore.get(target.terminal)
         typedBefore.delete(target.terminal)
-        for (const data of before) onInput(data)
+        for (const data of before ?? []) onInput(data)
       }
       if (!target && xterm) {
         // Hidden or empty: the view and its WebGL context go; the next show redraws from a snapshot.
@@ -402,6 +408,7 @@ export function TerminalView({
       clearTimeout(timer)
       ro.disconnect()
       for (const off of offs) off()
+      for (const [t, take] of takers) if (take === onInput) takers.delete(t)
       visible.dispose()
       xterm?.dispose()
       xterm = null

@@ -140,6 +140,9 @@ test('one overlay over another', async ({ page }) => {
   await page.getByRole('dialog', { name: /^Close Second/ }).getByRole('button', { name: 'Close tab' }).click()
   await expect(overlay(page).locator('.xterm-rows')).toContainText('first-one')
   await expect(overlay(page).getByText('more under it')).toHaveCount(0)
+  // It has the keys: the close and its question hand them back to the tab behind, and the overlay takes them.
+  await line(page, 'echo after-$((40+4))')
+  await expect(overlay(page).locator('.xterm-rows')).toContainText('after-44')
 })
 
 test('the overlay key hides and shows the stack', async ({ page }) => {

@@ -174,10 +174,20 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
   }
 }
 
-/** A key typed before the overlay's view is made, as the terminal reads it; null for a key the app's own keys or no
- * one take (anything with Ctrl, Alt or ⌘, arrows, function keys). */
-function typedEarly(e: { key: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean; isComposing?: boolean }): string | null {
-  if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return null
+/** A key typed before the overlay's view has the focus, as the terminal reads it: text, Enter, Backspace, Tab, Esc and
+ * Ctrl with a letter (Ctrl+D ends a shell). Null for a key the app's keys took, or one with Alt or ⌘, arrows and the
+ * like: those wait for the view. */
+function typedEarly(e: {
+  key: string
+  code: string
+  ctrlKey: boolean
+  altKey: boolean
+  metaKey: boolean
+  defaultPrevented: boolean
+  nativeEvent: { isComposing: boolean }
+}): string | null {
+  if (e.defaultPrevented || e.altKey || e.metaKey || e.nativeEvent.isComposing) return null
+  if (e.ctrlKey) return /^Key[A-Z]$/.test(e.code) ? String.fromCharCode(e.code.charCodeAt(3) - 64) : null
   if ([...e.key].length === 1) return e.key
   return EARLY_KEYS[e.key] ?? null
 }
@@ -242,6 +252,9 @@ export function Overlays(): ReactNode {
       focus.onChange(() => {
         const s = state.stack
         if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
+        // The tab behind is out of reach while the stack shows: keys handed to it then are a close's or a dialog's
+        // hand-back (a ✕ ends the top one, the ask before it closes), and belong to the overlay now on top.
+        else if (s.shown && s.keys && s.top !== null && focus.terminal !== null && focus.terminal === state.shown) focus.take(s.top)
         else if (s.shown && s.keys && focus.terminal !== s.top) set({ ...s, keys: false })
       }),
     [],
@@ -298,10 +311,10 @@ export function Overlays(): ReactNode {
       onCancel={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return
+        const data = stack.keys && top ? typedEarly(e) : null
         if (e.key === 'Escape') e.preventDefault()
         // With the keys, the dialog holds the focus only until the program's view is made (it is drawn after the
         // dialog shows): what is typed meanwhile is the program's, and the view sends it first, once attached.
-        const data = stack.keys && top ? typedEarly(e) : null
         if (data === null || !top) return
         e.preventDefault()
         typeBeforeView(top.terminal, data)
