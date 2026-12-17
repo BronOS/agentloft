@@ -45,7 +45,9 @@ test('after a restart the page says agentloft was updated only when the daemon s
   newer = true
   await daemon.restart()
   await expect(bar).toBeVisible({ timeout: 15_000 })
-  await page.getByRole('button', { name: 'Settings' }).click()
+  // Settings is an item of the project menu.
+  await page.getByRole('button', { name: /^Project:/ }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
   await expect(page.getByRole('complementary', { name: 'Settings' })).toBeVisible()
   await expect(bar).toBeVisible()
   await page.getByRole('button', { name: 'Reload' }).click()
