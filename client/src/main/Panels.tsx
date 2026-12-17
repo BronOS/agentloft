@@ -326,7 +326,7 @@ export function PanelButtons(): ReactNode {
           <button
             key={side}
             type="button"
-            className="tb icon wide-only"
+            className="tb icon"
             aria-pressed={open}
             aria-label={NAME[side]}
             title={`${NAME[side]}${keyHint(side)}${running.length ? `: ${running.map((t) => t.title).join(', ')} running in it` : ''}`}
