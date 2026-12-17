@@ -9,12 +9,28 @@ import type { ServiceStatus } from './daemon.ts'
 
 export type How = 'login' | 'app'
 
+/** A throwaway data folder (`AGENTLOFT_DATA_DIR`): `aloft service` installs no login item for one, so the app starts
+ * agentloft for this session only, remembers nothing, and asks again at the next launch. */
+export function throwaway(env: Record<string, string | undefined>): boolean {
+  return !!env.AGENTLOFT_DATA_DIR
+}
+
 /** What a launch does when no daemon answers. */
-export function onLaunch(status: ServiceStatus | null, remembered: How | null): 'service' | 'spawn' | 'ask' {
+export function onLaunch(status: ServiceStatus | null, remembered: How | null, scratch = false): 'service' | 'spawn' | 'ask' {
+  if (scratch) return 'ask'
   if (status?.file === 'ours') return 'service'
   if (remembered === 'app') return 'spawn'
   return 'ask'
 }
+
+/** What the first-run page's choice does. A throwaway folder starts for this session only, whatever the page sent:
+ * the login item is skipped, and saying so is the step list's first row. */
+export function plan(how: How, scratch: boolean): { start: 'service' | 'spawn'; remember: boolean; skipLogin: boolean } {
+  if (scratch) return { start: 'spawn', remember: false, skipLogin: true }
+  return how === 'login' ? { start: 'service', remember: false, skipLogin: false } : { start: 'spawn', remember: true, skipLogin: false }
+}
+
+export const SKIPPED_LOGIN = 'Skipped: this data folder (AGENTLOFT_DATA_DIR) is a throwaway one, so agentloft runs for this session only'
 
 const FILE = 'start.json'
 

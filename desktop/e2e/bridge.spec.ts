@@ -12,7 +12,7 @@ test("only the window's own page is answered", async () => {
       node: typeof (window as { require?: unknown }).require,
     }))
     expect(seen).toEqual({
-      verbs: ['confirmWiden', 'loginItem', 'onCommand', 'onWindows', 'openLink', 'openProject', 'platform', 'quit', 'setLoginItem', 'ticket', 'windows'],
+      verbs: ['confirmWiden', 'loginItem', 'onCommand', 'onWindows', 'openLink', 'openProject', 'openWindow', 'platform', 'quit', 'setLoginItem', 'ticket', 'windows'],
       firstRun: 'undefined',
       node: 'undefined',
     })
@@ -25,6 +25,7 @@ test("only the window's own page is answered", async () => {
         ['confirmWiden', [{ kind: 'pair', also: 'invite' }]],
         ['confirmWiden', [{ kind: 'openSignIn' }]],
         ['openProject', [5]],
+        ['openWindow', ['p 1']],
         ['setLoginItem', ['yes']],
       ]
       const out: string[] = []

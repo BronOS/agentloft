@@ -14,15 +14,15 @@ import { Group, Head, Row, useSet } from './parts.tsx'
 
 export const SCHEMES: Record<Preset, { name: string; help: string }> = {
   cmd: { name: '⌘ keys', help: 'App keys use ⌘ (Super on Linux), so every Ctrl key stays with the program.' },
-  ctrl: { name: 'Ctrl (like cc-cockpit)', help: 'App keys use Ctrl. Some Ctrl keys no longer reach the program (listed below).' },
-  ctrlShift: { name: 'Ctrl+Shift (like Kitty)', help: 'App keys use Ctrl+Shift, so every plain Ctrl key stays with the program.' },
+  ctrl: { name: 'Ctrl keys', help: 'App keys use Ctrl. Some Ctrl keys no longer reach the program (listed below).' },
+  ctrlShift: { name: 'Ctrl+Shift keys', help: 'App keys use Ctrl+Shift, so every plain Ctrl key stays with the program.' },
 }
 const DEFAULT: Record<'mac' | 'other', Preset> = { mac: 'cmd', other: 'ctrl' }
-const KIND_LABEL = { mac: 'On Macs', other: 'On Linux and other computers' } as const
 
 export const PLACES: Record<EntryPlace, string> = {
   tab: 'Tab',
   split: 'Split beside',
+  left: 'Left panel',
   bottom: 'Bottom panel',
   right: 'Right panel',
   overlay: 'Overlay',
@@ -38,6 +38,7 @@ const ROWS: TableRow[] = [
   one('splitRight'),
   one('splitDown'),
   { label: 'Focus the pane left, right, above or below', ids: ['focusLeft', 'focusRight', 'focusUp', 'focusDown'], join: 'arrows' },
+  one('leftPanel'),
   one('bottomPanel'),
   one('rightPanel'),
   one('overlays'),
@@ -104,17 +105,17 @@ export function entryKey(e: MenuEntry, w: Where, labelOf: (id: string) => string
   if (!e.shortcut) return { keys: null, lost: null, takes: null }
   const k = chord(e.shortcut, w.preset)
   const keys = show(e.shortcut, w)
-  if (!k) return { keys, lost: `No key here: ${keys} always reaches the program`, takes: null }
+  if (!k) return { keys, lost: `${keys} always goes to the program, so this entry has no key here.`, takes: null }
   const here = conflicts(e.shortcut, w, e.id).filter((f) => f.on === 'here')
   const order = w.entries.map((x) => x.entry)
   let lost: string | null = null
   let takes: string | null = null
   for (const { what } of here) {
-    if (what.kind === 'core' && lost === null) lost = `Not used: ${COMMANDS[what.id].label} has it`
+    if (what.kind === 'core' && lost === null) lost = `${COMMANDS[what.id].label} already uses ${keys}.`
     if (what.kind === 'entry' && lost === null && order.indexOf(what.entry) < order.indexOf(e.id)) {
-      lost = `Not used: “${labelOf(what.entry)}” has it`
+      lost = `“${labelOf(what.entry)}” already uses ${keys}.`
     }
-    if (what.kind === 'program') takes = `Programs no longer get ${keys}: in a shell it ${what.does}`
+    if (what.kind === 'program') takes = `Programs in the terminal no longer get ${keys} (in a shell it ${what.does}).`
   }
   return { keys, lost, takes }
 }
@@ -125,20 +126,10 @@ export function Keyboard() {
   const s = model.settings
   if (!s) return null
   const w = whereFrom(s)
+  // Stored per kind of computer (a Mac, or Linux and the rest), so a Mac and a Linux device never change each other's.
   const mine: 'mac' | 'other' = w.mac ? 'mac' : 'other'
-  const theirs: 'mac' | 'other' = w.mac ? 'other' : 'mac'
-  const choose = (kind: 'mac' | 'other', p: Preset) => set({ key: 'keyPreset', value: { ...s.keyPreset, [kind]: p } })
+  const choose = (p: Preset) => set({ key: 'keyPreset', value: { ...s.keyPreset, [mine]: p } })
   const taken = takenWords(w.preset, w.mac)
-  const schemeSelect = (kind: 'mac' | 'other') => (
-    <select id={`sch-${kind}`} value={s.keyPreset[kind]} onChange={(e) => choose(kind, e.target.value as Preset)} style={{ minWidth: 250 }}>
-      {(Object.keys(SCHEMES) as Preset[]).map((p) => (
-        <option key={p} value={p}>
-          {SCHEMES[p].name}
-          {p === DEFAULT[kind] ? ' · default' : ''}
-        </option>
-      ))}
-    </select>
-  )
   const areas = [...new Set(ROWS.map((r) => COMMANDS[r.ids[0]!].area))]
   const browser = { ...w, desktop: false }
   const app = { ...w, desktop: true }
@@ -147,32 +138,33 @@ export function Keyboard() {
   return (
     <>
       <Head title="Keyboard" sub="Every key here also has a button or a menu item: no chord is required to reach anything." />
-      <Group
-        title="Scheme"
-        desc="A scheme is a whole set of keys. Each kind of computer keeps its own, so a Mac browser gets ⌘ keys even from agentloft on Linux."
-      >
-        <Row id={`sch-${mine}`} label={KIND_LABEL[mine]} help={`${w.mac ? 'This Mac.' : 'This computer.'} ${SCHEMES[w.preset].help}`}>
-          {schemeSelect(mine)}
+      <Group title="Scheme" desc="A scheme is a whole set of keys.">
+        <Row
+          id="sch-here"
+          label="Scheme on this computer"
+          help={`${SCHEMES[w.preset].help} ${w.mac ? 'Every Mac you use' : 'Every Linux or Windows computer you use'} shares it; ${w.mac ? 'Linux and Windows keep their own' : 'Macs keep their own'}.`}
+        >
+          <select id="sch-here" value={s.keyPreset[mine]} onChange={(e) => choose(e.target.value as Preset)} style={{ minWidth: 250 }}>
+            {(Object.keys(SCHEMES) as Preset[]).map((p) => (
+              <option key={p} value={p}>
+                {SCHEMES[p].name}
+                {p === DEFAULT[mine] ? ' · default' : ''}
+              </option>
+            ))}
+          </select>
         </Row>
         {taken.length ? (
           <div style={{ padding: '0 14px 14px' }}>
             <Notice
               tone="warn"
               title={`This scheme takes ${taken.length} Ctrl keys from programs`}
-              actions={[{ label: 'Use Ctrl+Shift', onClick: () => choose(mine, 'ctrlShift') }]}
+              actions={[{ label: 'Use Ctrl+Shift', onClick: () => choose('ctrlShift') }]}
             >
               {taken.join(', ')} go to agentloft, not to the program in the terminal (for example, Ctrl+W no longer deletes a word
               in the shell). Ctrl+C, Ctrl+D and Ctrl+Z always reach the program. “Ctrl+Shift” takes none.
             </Notice>
           </div>
         ) : null}
-        <Row
-          id={`sch-${theirs}`}
-          label={KIND_LABEL[theirs]}
-          help={`Used when you open agentloft on ${theirs === 'mac' ? 'a Mac' : 'Linux or another computer'}.`}
-        >
-          {schemeSelect(theirs)}
-        </Row>
       </Group>
       <div style={{ margin: '-8px 0 26px' }}>
         <Notice tone="info" title="In a browser, some keys stay with the browser">
@@ -221,21 +213,18 @@ export function Keyboard() {
                 <span>
                   {e.label}
                   <small>{PLACES[e.place]}</small>
+                  {k.lost || k.takes ? <small className="why">{k.lost ?? k.takes}</small> : null}
                 </span>
                 {k.keys ? <Keys keys={[k.keys]} lost={k.lost !== null} /> : <span />}
                 <span className="conf">
-                  {k.lost ? <Chip tone="warn">{k.lost}</Chip> : k.takes ? <Chip tone="warn">{k.takes}</Chip> : null}
+                  {k.lost ? <Chip tone="warn">Not used here</Chip> : k.takes ? <Chip tone="warn">Programs lose it</Chip> : null}
                 </span>
               </div>
             )
           })}
         </div>
       </section>
-      <div style={{ margin: '-6px 0 0' }}>
-        <Notice tone="info" title="Holding Space is never bound">
-          It is how you dictate. agentloft and plugins may not use bare Space or hold-Space.
-        </Notice>
-      </div>
+      <p className="kb-note">agentloft never uses a held Space, so dictation in Claude Code keeps working.</p>
     </>
   )
 }

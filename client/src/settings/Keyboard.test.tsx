@@ -41,9 +41,11 @@ describe('the scheme is this kind of device’s', () => {
   it('on a Mac it changes only keyPreset.mac', async () => {
     setWhere({ mac: true })
     const { calls } = renderInApp(<Keyboard />, { settings: base })
-    const mine = screen.getByRole('combobox', { name: 'On Macs' }) as HTMLSelectElement
+    // One scheme: this computer's.
+    expect(screen.getAllByRole('combobox')).toHaveLength(1)
+    const mine = screen.getByRole('combobox', { name: 'Scheme on this computer' }) as HTMLSelectElement
     expect(mine.value).toBe('cmd')
-    expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys · default', 'Ctrl (like cc-cockpit)', 'Ctrl+Shift (like Kitty)'])
+    expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys · default', 'Ctrl keys', 'Ctrl+Shift keys'])
     await act(async () => fireEvent.change(mine, { target: { value: 'ctrlShift' } }))
     expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'keyPreset', value: { mac: 'ctrlShift', other: 'ctrl' } } })
   })
@@ -51,15 +53,16 @@ describe('the scheme is this kind of device’s', () => {
   it('elsewhere it changes only keyPreset.other, and the Ctrl keys it takes are told', async () => {
     setWhere({ mac: false })
     const { calls } = renderInApp(<Keyboard />, { settings: base })
-    const mine = screen.getByRole('combobox', { name: 'On Linux and other computers' }) as HTMLSelectElement
+    expect(screen.getAllByRole('combobox')).toHaveLength(1)
+    const mine = screen.getByRole('combobox', { name: 'Scheme on this computer' }) as HTMLSelectElement
     expect(mine.value).toBe('ctrl')
+    expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys', 'Ctrl keys · default', 'Ctrl+Shift keys'])
     expect(screen.getByText('This scheme takes 9 Ctrl keys from programs')).toBeTruthy()
     expect(screen.getByText(/Ctrl\+T, Ctrl\+W, Ctrl\+J, Ctrl\+O, Ctrl\+1…9, Ctrl\+,, Ctrl\+=, Ctrl\+-, Ctrl\+0 go to agentloft/)).toBeTruthy()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Use Ctrl+Shift' })))
     expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'keyPreset', value: { mac: 'cmd', other: 'ctrlShift' } } })
-    // The other kind's own menu changes only its half.
-    await act(async () => fireEvent.change(screen.getByRole('combobox', { name: 'On Macs' }), { target: { value: 'ctrl' } }))
-    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'keyPreset', value: { mac: 'ctrl', other: 'ctrl' } } })
+    // A Mac's scheme is not on this computer's page: a Mac keeps its own.
+    expect(screen.queryByRole('combobox', { name: /Mac/ })).toBeNull()
   })
 
   it('Ctrl+Shift takes none', () => {
@@ -103,7 +106,8 @@ describe('the page is the table', () => {
     renderInApp(<Keyboard />, { settings: { ...base, newTabMenu: menu } })
     const logs = rowOf('Logs')
     expect(logs.querySelector('.keys.lost')).toBeTruthy()
-    expect(within(logs).getByText('Not used: Bottom panel has it')).toBeTruthy()
+    expect(within(logs).getByText('Not used here')).toBeTruthy()
+    expect(within(logs).getByText('Bottom panel already uses Ctrl+J.')).toBeTruthy()
     const git = rowOf('lazygit')
     expect(git.querySelector('.keys.lost')).toBeNull()
     expect(kbds(git)).toEqual(['Ctrl+Alt+G'])
@@ -112,12 +116,14 @@ describe('the page is the table', () => {
 
 describe('an entry’s key is told in this device’s words', () => {
   const menu = [...base.newTabMenu, entry('l', 'Logs', sc('KeyL', { meta: true })), entry('d', 'Deploy', sc('KeyD', { meta: true }))]
+  const TAKES = 'Programs lose it'
+  const LOST = 'Not used here'
   const cases: [boolean, 'cmd' | 'ctrl' | 'ctrlShift', string, string | null, string, string | null][] = [
-    // mac, preset, ⌘L shown, ⌘L flag, ⌘D shown, ⌘D flag
+    // mac, preset, ⌘L shown, ⌘L flag and why, ⌘D shown, ⌘D flag and why
     [true, 'cmd', '⌘L', null, '⌘D', null],
-    [false, 'ctrl', 'Ctrl+L', 'Programs no longer get Ctrl+L: in a shell it clears the screen', 'Ctrl+D', 'No key here: Ctrl+D always reaches the program'],
-    [false, 'ctrlShift', 'Ctrl+Shift+L', null, 'Ctrl+Shift+D', 'Not used: Split right has it'],
-    [true, 'ctrl', '⌃L', 'Programs no longer get ⌃L: in a shell it clears the screen', '⌃D', 'No key here: ⌃D always reaches the program'],
+    [false, 'ctrl', 'Ctrl+L', `${TAKES}|Programs in the terminal no longer get Ctrl+L (in a shell it clears the screen).`, 'Ctrl+D', `${LOST}|Ctrl+D always goes to the program, so this entry has no key here.`],
+    [false, 'ctrlShift', 'Ctrl+Shift+L', null, 'Ctrl+Shift+D', `${LOST}|Split right already uses Ctrl+Shift+D.`],
+    [true, 'ctrl', '⌃L', `${TAKES}|Programs in the terminal no longer get ⌃L (in a shell it clears the screen).`, '⌃D', `${LOST}|⌃D always goes to the program, so this entry has no key here.`],
   ]
   for (const [mac, preset, l, lFlag, d, dFlag] of cases) {
     it(`${mac ? 'a Mac' : 'Linux'} under ${preset}`, () => {
@@ -126,7 +132,10 @@ describe('an entry’s key is told in this device’s words', () => {
       renderInApp(<Keyboard />, { settings: { ...base, newTabMenu: menu, keyPreset } })
       expect(kbds(rowOf('Logs'))).toEqual([l])
       expect(kbds(rowOf('Deploy'))).toEqual([d])
-      const flag = (label: string) => rowOf(label).querySelector('.conf')?.textContent || null
+      const flag = (label: string) => {
+        const chip = rowOf(label).querySelector('.conf')?.textContent
+        return chip ? `${chip}|${rowOf(label).querySelector('small.why')?.textContent}` : null
+      }
       expect(flag('Logs')).toBe(lFlag)
       expect(flag('Deploy')).toBe(dFlag)
     })

@@ -61,17 +61,18 @@ test('a scheme switch takes effect in the open window: Ctrl+J is the app’s und
   await page.keyboard.press('Enter')
   await expect(term).toContainText('ctrl-42-same-line')
 
-  // Settings › Keyboard in another page of this browser: Ctrl+Shift for both kinds of device.
+  // Settings › Keyboard in another page of this browser: Ctrl+Shift for this kind of device (its one scheme row),
+  // and for the other kind through the sdk.
   const settings = await context.newPage()
   await settings.goto(`${daemon.url}/settings/keyboard`)
-  for (const row of ['On Macs', 'On Linux and other computers']) {
-    const select = settings.getByRole('combobox', { name: row })
-    const value = await select.locator('option', { hasText: /^Ctrl\+Shift/ }).getAttribute('value')
-    await select.selectOption(value!)
-  }
+  const select = settings.getByRole('combobox', { name: 'Scheme on this computer' })
+  const value = await select.locator('option', { hasText: /^Ctrl\+Shift/ }).getAttribute('value')
+  await select.selectOption(value!)
+  const mac = await settings.evaluate(() => /mac/i.test(navigator.platform))
   await expect
-    .poll(async () => (await owner.call('state.sync', {})).settings!.keyPreset)
-    .toEqual({ mac: 'ctrlShift', other: 'ctrlShift' })
+    .poll(async () => (await owner.call('state.sync', {})).settings!.keyPreset[mac ? 'mac' : 'other'])
+    .toBe('ctrlShift')
+  await owner.call('settings.set', { key: 'keyPreset', value: { mac: 'ctrlShift', other: 'ctrlShift' } })
   await settings.close()
 
   // The open window, not reloaded: Ctrl+J is a line feed for the shell, which runs the line; the panel stays.

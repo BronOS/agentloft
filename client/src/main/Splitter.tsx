@@ -24,6 +24,8 @@ export function Splitter(p: {
   set(at: number): void
   label: string
   reset?: number
+  /** The panel it belongs to, for the stylesheet to place it. */
+  side?: string
 }): ReactNode {
   const { axis, set, label, reset = 0.5 } = p
   const at = clamp(p.at)
@@ -75,11 +77,12 @@ export function Splitter(p: {
       tabIndex={0}
       aria-orientation={across ? 'vertical' : 'horizontal'}
       aria-label={label}
+      data-side={p.side}
       aria-valuemin={MIN * 100}
       aria-valuemax={MAX * 100}
       aria-valuenow={now}
       aria-valuetext={`${now} percent`}
-      title="Drag to resize · double-click to make them equal"
+      title={reset === 0.5 ? 'Drag to resize · double-click to make them equal' : 'Drag to resize · double-click to reset'}
       onKeyDown={onKeyDown}
       onDoubleClick={() => to(reset)}
       onPointerDown={onPointerDown}

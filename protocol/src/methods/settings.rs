@@ -79,6 +79,8 @@ pub enum EntryPlace {
     Bottom,
     /// A tab in the right panel.
     Right,
+    /// A tab in the left panel.
+    Left,
     /// Over the window, in the stack of overlays.
     Overlay,
 }

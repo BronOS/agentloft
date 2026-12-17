@@ -1,8 +1,14 @@
 /* Frames, splitters and the bottom and right panels, from the main window's mock-up (docs/ux/screens/main.html).
-   The panels add a column on the right of the window's grid and a row at its bottom while they show. */
+   The panels add a column on the left and one on the right of the window's grid and a row at its bottom while they
+   show; the centre is the middle column. */
 
 /* ── The window's grid with panels ── */
 .window:has(> .panel.right) { grid-template-columns: minmax(0, 1fr) auto; }
+.window:has(> .panel.left) { grid-template-columns: auto minmax(0, 1fr); }
+.window:has(> .panel.left):has(> .panel.right) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.window:has(> .panel.left) > .centre { grid-column: 2; }
+.window:has(> .panel.left) > .panel.right { grid-column: 3; }
+.panel.left { grid-column: 1; grid-row: 2; margin: 0 0 var(--gap) var(--gap); min-width: 0; }
 .window:has(> .panel.bottom) { grid-template-rows: var(--al-bar-h) minmax(0, 1fr) auto; }
 .panel.right { grid-column: 2; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
 .panel.bottom { grid-column: 1 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap); min-height: 0; }
@@ -57,6 +63,8 @@
 /* The panels' splitters sit in the 8px gaps beside them, invisible until hovered or focused. */
 .window > .sep { background: none; }
 .window > .sep[aria-orientation='vertical'] { grid-column: 2; grid-row: 2; justify-self: start; width: 8px; margin-left: -8px; margin-bottom: var(--gap); }
+.window > .sep[data-side='left'] { grid-column: 2; margin-left: 0; }
+.window:has(> .panel.left) > .sep[data-side='right'] { grid-column: 3; }
 .window > .sep[aria-orientation='horizontal'] { grid-column: 1 / -1; grid-row: 3; align-self: start; height: 8px; margin-top: -8px; margin-inline: var(--gap); }
 .window > .sep::before { inset: 0; }
 .window > .sep[aria-orientation='vertical']::after { inset: 0 auto 0 3px; width: 2px; }

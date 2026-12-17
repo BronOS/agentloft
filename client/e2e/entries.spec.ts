@@ -15,6 +15,8 @@ test.beforeAll(async () => {
 test.afterAll(() => daemon?.stop())
 test.use({ launchOptions: { args: ['--disable-webgl', '--disable-webgl2'] } })
 
+/** The middle of a box, top to bottom. */
+const mid = (b: { y: number; height: number } | null) => (b ? b.y + b.height / 2 : NaN)
 const ctrlAlt = (code: string): Shortcut => ({ code, ctrl: true, alt: true, shift: false, meta: false })
 const entry = (id: string, place: MenuEntry['place'], code: string, text: string): MenuEntry => ({
   id,
@@ -79,4 +81,36 @@ test('an entry opens where it says', async ({ page }) => {
   const after = await layout()
   expect(after.bottom.map((d) => d.terminal)).toContain(below)
   expect(after.right.map((d) => d.terminal)).not.toContain(below)
+})
+
+test('Settings rows line up: the New tab menu’s columns, the project colours, the key warnings', async ({ page }) => {
+  // The quick terminal's Ctrl+` takes a program's key under the Ctrl scheme, wherever this runs.
+  const owner = await daemon.owner()
+  await owner.call('settings.set', { key: 'keyPreset', value: { mac: 'ctrl', other: 'ctrl' } })
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await signIn(page, daemon)
+
+  await page.goto(`${daemon.url}/settings/new-tab`)
+  const places = page.getByRole('list', { name: 'Entries' }).locator('.nt-row > .pl')
+  await expect(places.first()).toBeVisible()
+  const xs = await places.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)))
+  expect(xs.length).toBeGreaterThan(1)
+  expect(new Set(xs).size).toBe(1)
+
+  await page.goto(`${daemon.url}/settings/projects`)
+  const name = page.getByRole('textbox', { name: 'Name' }).first()
+  await expect(name).toBeVisible()
+  const field = mid(await name.boundingBox())
+  const colours = mid(await page.locator('.swatches').first().boundingBox())
+  const remove = mid(await page.getByRole('button', { name: 'Remove' }).first().boundingBox())
+  expect(Math.abs(colours - field)).toBeLessThanOrEqual(1)
+  expect(Math.abs(remove - field)).toBeLessThanOrEqual(1)
+
+  await page.goto(`${daemon.url}/settings/keyboard`)
+  const chip = page.locator('[data-entry="quick"] .al-chip')
+  await expect(chip).toHaveText('Programs lose it')
+  // One line, inside its outline.
+  expect(await chip.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getClientRects().length === 1)).toBe(true)
+  await expect(page.locator('[data-entry="quick"] small.why')).toHaveText(/^Programs in the terminal no longer get Ctrl\+` \(in a shell it /)
+  await expect(page.getByText('agentloft never uses a held Space, so dictation in Claude Code keeps working.')).toBeVisible()
 })

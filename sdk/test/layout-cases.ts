@@ -216,15 +216,18 @@ export const METHODS: Record<LayoutMethod, Cases> = {
           rows: 24,
           place: { kind: 'beside', pane: t1, side: 'down' },
         })
+        await move(a, w, await w.open('docked'), { kind: 'dock', where: 'bottom' })
       },
       refused: {
+        // A docked pane is not in the top row: nothing opens into it.
         async run(a, w) {
+          const { layout } = await w.layout()
           return a.call('terminal.open', {
             project: w.project,
             launch: shell,
             cols: 80,
             rows: 24,
-            place: { kind: 'dock', where: 'left' },
+            place: { kind: 'into', target: term(layout.bottom[0]!.terminal) },
           })
         },
         code: 'failed',
@@ -459,16 +462,19 @@ export const TO: Record<MoveTo['kind'], Cases> = {
         await move(a, w, t1, { kind: 'dock', where: 'bottom' })
         await move(a, w, t2, { kind: 'dock', where: 'bottom', before: t1 })
         await move(a, w, t3, { kind: 'dock', where: 'right' })
-        await w.open('left')
+        await move(a, w, await w.open('t4'), { kind: 'dock', where: 'left' })
+        await group(a, w)
       },
       refused: {
-        // The left panel is for views (a later step): no terminal docks there.
+        // A panel holds terminals: a whole group does not dock.
         async run(a, w) {
           const { layout } = await w.layout()
-          return move(a, w, terminalsOf(layout.main[0]!)[0]!, { kind: 'dock', where: 'left' })
+          const g = layout.main.find((t) => t.kind === 'group')!
+          if (g.kind !== 'group') throw new Error('no group')
+          return a.call('layout.move', { project: w.project, item: node(g.id), to: { kind: 'dock', where: 'bottom' } })
         },
         code: 'failed',
-        why: 'noHost',
+        why: 'nested',
       },
     },
   ],

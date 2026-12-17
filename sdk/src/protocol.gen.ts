@@ -396,7 +396,7 @@ export type Layout = {
  */
 main: Array<Top>, 
 /**
- * For plugin views (Step 3.3); no terminal docks here yet.
+ * The left, right and bottom panels: a tab each, in order.
  */
 left: Array<Docked>, right: Array<Docked>, bottom: Array<Docked>, 
 /**
@@ -507,7 +507,7 @@ export type AgentModel = { id: string, label: string, efforts: Array<Choice>, };
 
 export type AgentInfo = { id: AgentId, label: string, efforts: Array<Choice>, models: Array<AgentModel>, };
 
-export type EntryPlace = "tab" | "split" | "bottom" | "right" | "overlay";
+export type EntryPlace = "tab" | "split" | "bottom" | "right" | "left" | "overlay";
 
 export type Shortcut = { code: string, ctrl: boolean, alt: boolean, shift: boolean, meta: boolean, };
 

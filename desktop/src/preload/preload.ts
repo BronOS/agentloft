@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('agentloft', {
   ticket: () => call('ticket'),
   confirmWiden: (what: unknown) => call('confirmWiden', what),
   openProject: (id: unknown) => call('openProject', id),
+  openWindow: (id: unknown) => call('openWindow', id),
   // Only during a click or a key press: a script cannot open links by itself.
   openLink: (url: unknown) =>
     navigator.userActivation.isActive ? call('openLink', url) : Promise.reject(new Error('a link opens only on a click')),

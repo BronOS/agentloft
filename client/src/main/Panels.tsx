@@ -12,28 +12,31 @@ import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
 import { TerminalView } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark, Status } from '../ui/kit.tsx'
-import { Menu, MenuItem } from '../ui/menu.tsx'
+import { ContextMenu, Menu, MenuItem, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
+import { dock, DOCK_ICON, DOCKS } from './TabMenu.tsx'
 import { tabStatus } from './tabs.ts'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
 
-type Side = 'bottom' | 'right'
-const SIDES: readonly Side[] = ['bottom', 'right']
-const NAME: Record<Side, string> = { bottom: 'Bottom panel', right: 'Right panel' }
-const COMMAND: Record<Side, PanelCommand> = { bottom: 'bottomPanel', right: 'rightPanel' }
+type Side = Zone
+const SIDES: readonly Side[] = ['left', 'bottom', 'right']
+const NAME: Record<Side, string> = { left: 'Left panel', bottom: 'Bottom panel', right: 'Right panel' }
+const COMMAND: Record<Side, PanelCommand> = { left: 'leftPanel', bottom: 'bottomPanel', right: 'rightPanel' }
 
-/** Where a panel's splitter sits along the window by default, and how far it may go: a panel takes 10% to 60%. */
-const AT = 0.75
-const clampPanel = (at: number) => Math.min(0.9, Math.max(0.4, at))
+/** Where a panel's splitter sits along the window by default, and how far it may go: a panel takes 10% to 60%. The
+ * left one's line is 25% along the window, the others' 75%. */
+const AT: Record<Side, number> = { left: 0.25, bottom: 0.75, right: 0.75 }
+const clampPanel = (side: Side, at: number) => (side === 'left' ? Math.min(0.6, Math.max(0.1, at)) : Math.min(0.9, Math.max(0.4, at)))
 
 /** The keys that show or hide the panels; a guest has no panels. */
 export function panelCommands(w: Win): Pick<CommandHandlers, PanelCommand> {
-  if (w.guest || !w.project) return { bottomPanel: null, rightPanel: null }
-  return { bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
+  // The left panel's key: none until the left panel is wired here.
+  if (w.guest || !w.project) return { leftPanel: null, bottomPanel: null, rightPanel: null }
+  return { leftPanel: () => w.actions.panel('left'), bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
 }
 
 /** The terminals docked on a side that the window knows, in the layout's order. */
@@ -54,12 +57,17 @@ export function Panels(): ReactNode {
   const { project, layout, tabs, view, guest, panels, actions, notice } = w
   const id = project?.id ?? null
   const sizes = useMemo(() => (id ? sizesFor(id) : null), [id])
-  const read = () => ({ sizes, bottom: sizes?.get('bottom', AT) ?? AT, right: sizes?.get('right', AT) ?? AT })
+  const read = () => ({
+    sizes,
+    left: sizes?.get('left', AT.left) ?? AT.left,
+    bottom: sizes?.get('bottom', AT.bottom) ?? AT.bottom,
+    right: sizes?.get('right', AT.right) ?? AT.right,
+  })
   const [at, setAt] = useState(read)
   // Another project: its own sizes.
   if (at.sizes !== sizes) setAt(read())
   const move = (side: Side) => (v: number) => {
-    const next = clampPanel(v)
+    const next = clampPanel(side, v)
     setAt((a) => ({ ...a, [side]: next }))
     sizes?.set(side, next)
   }
@@ -126,6 +134,8 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
   const { session, model, look } = useApp()
   const { project, actions, view } = useWin()
   const [pick, setPick] = useState<number | null>(null)
+  // The program whose tab's menu is open, and where.
+  const [menu, setMenu] = useState<{ terminal: number; at: MenuAt } | null>(null)
   // A program opened or shown into this panel by the window (not by a click here) takes the panel's tab.
   const { focused } = useViewState(view)
   const [lastFocused, setLastFocused] = useState(focused)
@@ -134,17 +144,17 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
     if (focused !== null && programs.some((t) => t.terminal === focused)) setPick(focused)
   }
   const sel = programs.find((t) => t.terminal === pick) ?? programs.find((t) => t.terminal === view.focused) ?? programs[0] ?? null
-  const size = side === 'right' ? { width: `${(1 - at) * 100}vw` } : { height: `calc(${1 - at} * (100dvh - var(--al-top, 0px)))` }
+  const size = side === 'left' ? { width: `${at * 100}vw` } : side === 'right' ? { width: `${(1 - at) * 100}vw` } : { height: `calc(${1 - at} * (100dvh - var(--al-top, 0px)))` }
   const show = (t: TabInfo) => {
     setPick(t.terminal)
     view.show(t.terminal)
     // A person's pick: the program on show gets the keys.
     focus.take(t.terminal)
   }
-  const Tag = side === 'right' ? 'aside' : 'section'
+  const Tag = side === 'bottom' ? 'section' : 'aside'
   return (
     <>
-      <Splitter axis={side === 'right' ? 'row' : 'column'} at={at} set={set} reset={AT} label={`Resize the ${side} panel`} />
+      <Splitter axis={side === 'bottom' ? 'column' : 'row'} side={side} at={at} set={set} reset={AT[side]} label={`Resize the ${side} panel`} />
       <Tag className={`card panel ${side}`} aria-label={NAME[side]} style={size}>
         <div className="ch">
           {programs.length ? (
@@ -153,7 +163,24 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                 const st = tabStatus(t)
                 return (
                   <span className="dtab" role="presentation" key={t.terminal}>
-                    <button type="button" className="ch-tab" role="tab" aria-selected={t === sel} onClick={() => show(t)}>
+                    <button
+                      type="button"
+                      className="ch-tab"
+                      role="tab"
+                      aria-selected={t === sel}
+                      onClick={() => show(t)}
+                      onContextMenu={(e) => {
+                        // Opens on the release, as a tab's does (WebKit fires this on the press).
+                        e.preventDefault()
+                        openOnRelease(e, (here) => setMenu({ terminal: t.terminal, at: here }))
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+                          e.preventDefault()
+                          setMenu({ terminal: t.terminal, at: menuUnder(e.currentTarget) })
+                        }
+                      }}
+                    >
                       {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
                       {t.title}
                     </button>
@@ -173,6 +200,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
           ) : (
             <span className="meta">{NAME[side]}</span>
           )}
+          <PanelTabMenu side={side} tab={programs.find((t) => t.terminal === menu?.terminal) ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <span className="sp" />
           {sel ? <FrameButtons tab={sel} /> : null}
           <button
@@ -204,6 +232,34 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
         </div>
       </Tag>
     </>
+  )
+}
+
+/** The menu of a docked program's tab: back to the tab row, or to another panel. */
+function PanelTabMenu({ side, tab, at: placed, onClose }: { side: Side; tab: TabInfo | null; at: MenuAt | null; onClose: () => void }) {
+  const w = useWin()
+  return (
+    <ContextMenu at={tab ? placed : null} label={`${tab?.title ?? ''}: panel tab`} onClose={onClose}>
+      {tab ? (
+        <>
+          <MenuItem onSelect={() => void w.actions.move({ kind: 'terminal', terminal: tab.terminal }, { kind: 'tab' })}>
+            <Icon name="ungroup" />
+            <span className="al-lbl">Move to tabs</span>
+          </MenuItem>
+          {DOCKS.filter((s) => s !== side).map((s) => (
+            <MenuItem key={s} onSelect={() => void dock(w, tab.terminal, s)}>
+              <Icon name={DOCK_ICON[s]} />
+              <span className="al-lbl">Move to the {s} panel</span>
+            </MenuItem>
+          ))}
+          <hr />
+          <MenuItem danger onSelect={() => w.actions.close([tab.terminal])}>
+            <Icon name="close" />
+            <span className="al-lbl">Close</span>
+          </MenuItem>
+        </>
+      ) : null}
+    </ContextMenu>
   )
 }
 
@@ -249,7 +305,8 @@ function Empty({ side }: { side: Side }) {
 }
 
 const keyHint = (side: Side) => {
-  const k = keyLabel(COMMAND[side], where())
+  const command = COMMAND[side]
+  const k = command ? keyLabel(command, where()) : null
   return k ? ` (${k})` : ''
 }
 
@@ -275,7 +332,7 @@ export function PanelButtons(): ReactNode {
             title={`${NAME[side]}${keyHint(side)}${running.length ? `: ${running.map((t) => t.title).join(', ')} running in it` : ''}`}
             onClick={() => actions.panel(side)}
           >
-            <Icon name={side === 'bottom' ? 'panelB' : 'panelR'} />
+            <Icon name={DOCK_ICON[side]} />
             {running.length ? <span className="run" aria-hidden="true" /> : null}
           </button>
         )

@@ -12,7 +12,7 @@ import { CLOSE_DAEMON_STOPPED, type ProjectId, type ProjectInfo, type Settings, 
 import { ask, confirmWiden, type ProjectSeen } from './confirm.ts'
 import { binaries, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
-import { onLaunch, remember, remembered, withLog, type How } from './first-run.ts'
+import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops } from './quit.ts'
@@ -28,6 +28,8 @@ if (electron.app.isPackaged) {
 }
 const env = process.env
 const mac = process.platform === 'darwin'
+/** A throwaway data folder: no login item, nothing remembered, and a port of the daemon's choosing. */
+const scratch = throwaway(env)
 
 /** `--port N`: a throwaway daemon's port, passed to a daemon the app starts. */
 function portArg(): number | undefined {
@@ -75,7 +77,7 @@ function sender(e: IpcMainInvokeEvent): Sender | null {
 // ── windows ──
 
 function open(kind: WindowKind): BrowserWindow {
-  const w = makeWindow(kind, kind.kind === 'firstRun' ? FIRST_RUN_PRELOAD : PRELOAD)
+  const w = kind.kind === 'firstRun' ? makeWindow(kind, FIRST_RUN_PRELOAD, scratch ? ['--agentloft-throwaway'] : []) : makeWindow(kind, PRELOAD)
   const id = w.webContents.id
   wins.set(id, { window: w, kind })
   const changed = () => {
@@ -126,11 +128,12 @@ async function savedWindows(): Promise<Saved[]> {
   return parseSaved(await readFile(join(userData(), 'windows.json'), 'utf8').catch(() => ''))
 }
 
-function openProject(id: ProjectId | null): void {
+/** Brings the project's window forward, else opens one; `another`: always one more ("Open in a new window"). */
+function openProject(id: ProjectId | null, another = false): void {
   if (!main) return
   // Only a project agentloft has, and a window on the daemon as it is now (one left from an earlier port is dead).
   if (id !== null && !model.projects.some((p) => p.id === id)) return
-  const found = projectWindows().find((w) => w.project === id && w.port === main!.port)
+  const found = another ? undefined : projectWindows().find((w) => w.project === id && w.port === main!.port)
   if (found) {
     if (found.window.isMinimized()) found.window.restore()
     found.window.focus()
@@ -161,7 +164,7 @@ function buildMenu(): void {
 // ── the daemon ──
 
 function startDeps(onStep?: (s: Step) => void) {
-  return { env, mac, daemon: bins.daemon, aloft: bins.aloft, socket: where!.socket, port: portArg(), onStep }
+  return { env, mac, daemon: bins.daemon, aloft: bins.aloft, socket: where!.socket, port: portArg() ?? (scratch ? 0 : undefined), onStep }
 }
 
 /** Main's connection is up: keep the state current, and open the windows. */
@@ -237,7 +240,7 @@ async function boot(): Promise<void> {
   where = p
   const m = await connectMain(p.socket)
   if (m) return connected(m, 'restore')
-  const how = onLaunch(await serviceStatus(bins.aloft, env), await remembered(userData()))
+  const how = onLaunch(scratch ? null : await serviceStatus(bins.aloft, env), await remembered(userData()), scratch)
   if (how === 'ask') {
     open({ kind: 'firstRun' })
     return
@@ -275,6 +278,7 @@ const handlers: Handlers = {
     return (await main.client.call('access.approve', { what })).approval
   },
   openProject: async (_e, ...[id]: [ProjectId]) => openProject(id),
+  openWindow: async (_e, ...[id]: [ProjectId]) => openProject(id, true),
   // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
   openLink: async (_e, ...[url]: [string]) => {
     const target = linkTarget(url)
@@ -313,14 +317,16 @@ async function firstRunStart(e: IpcMainInvokeEvent, how: How): Promise<void> {
     if (typeof p === 'string') return progress({ step: 'start', state: 'failed', text: p })
     where = p
   }
-  const service = how === 'login'
+  const p = plan(how, scratch)
+  const service = p.start === 'service'
+  if (p.skipLogin) progress({ step: 'login', state: 'skipped', text: SKIPPED_LOGIN })
   let last: Step['step'] = service ? 'login' : 'start'
-  const r = await start(service ? 'service' : 'spawn', startDeps((s) => {
+  const r = await start(p.start, startDeps((s) => {
     last = s.step
     if (s.state !== 'failed') progress(s)
   }))
   if ('failed' in r) return progress({ step: last, state: 'failed', text: await withLog(r.failed, logFile(env, mac), mac, service) })
-  if (!service) await remember(userData(), 'app')
+  if (p.remember) await remember(userData(), 'app')
   progress({ step: 'signin', state: 'busy' })
   const m = await connectMain(where.socket)
   if (!m) return progress({ step: 'signin', state: 'failed', text: 'agentloft started but did not let the app in' })

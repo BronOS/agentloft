@@ -69,9 +69,8 @@ test('a scheme takes effect at once', async ({ page }) => {
   // Switched in Settings, in this window: Ctrl+Shift leaves every plain Ctrl key to the program.
   await page.keyboard.press('Control+Comma')
   await page.getByRole('link', { name: 'Keyboard' }).click()
-  const kind = (await page.evaluate(() => /mac/i.test(navigator.platform))) ? 'On Macs' : 'On Linux and other computers'
-  const scheme = page.getByRole('combobox', { name: kind })
-  await scheme.selectOption({ label: 'Ctrl+Shift (like Kitty)' })
+  const scheme = page.getByRole('combobox', { name: 'Scheme on this computer' })
+  await scheme.selectOption({ label: 'Ctrl+Shift keys' })
   await expect(page.getByText('This scheme takes 9 Ctrl keys from programs')).toBeHidden()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Run again' }).click()
