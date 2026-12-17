@@ -11,9 +11,10 @@ import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; bounds?: Rectangle } | { kind: 'firstRun' }
 
 /** What every window's page gets: the sandbox, isolation, no Node anywhere, no webview, web security on. */
-export function preferences(preload: string): WebPreferences {
+export function preferences(preload: string, args: string[] = []): WebPreferences {
   return {
     preload,
+    ...(args.length ? { additionalArguments: args } : {}),
     sandbox: true,
     contextIsolation: true,
     nodeIntegration: false,
@@ -129,8 +130,9 @@ export interface Made {
   kind: WindowKind
 }
 
-/** The one way a window is made. `preload` is the bridge for its kind. */
-export function makeWindow(o: WindowKind, preload: string): BrowserWindow {
+/** The one way a window is made. `preload` is the bridge for its kind; `args`, extra switches it reads from its
+ * `process.argv`. */
+export function makeWindow(o: WindowKind, preload: string, args: string[] = []): BrowserWindow {
   const size = o.kind === 'firstRun' ? { width: 760, height: 620 } : { width: 1280, height: 820 }
   const bounds = o.kind === 'project' ? o.bounds : undefined
   const w = new electron.BrowserWindow({
@@ -142,7 +144,7 @@ export function makeWindow(o: WindowKind, preload: string): BrowserWindow {
     title: 'agentloft',
     backgroundColor: '#16161a',
     autoHideMenuBar: true,
-    webPreferences: preferences(preload),
+    webPreferences: preferences(preload, args),
   })
   guard(w.webContents, o)
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.

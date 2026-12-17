@@ -1,12 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   binaries,
   checkRunFolder,
+  detachedCommand,
   logFile,
   parsePaths,
   serviceStatus,
@@ -14,6 +16,21 @@ import {
   welcomePort,
   type Run,
 } from '../src/main/daemon.ts'
+
+test('a detached daemon keeps only its stdin, stdout and stderr of what it inherits', async () => {
+  // Stands in for the daemon: lists its own descriptors (and the one the listing opens).
+  const [program, argv] = detachedCommand('/bin/sh', ['-c', 'ls /dev/fd'], { scoped: false, shell: '/bin/sh' })
+  // Three more open descriptors, as Electron's main process leaves them.
+  const child = spawn(program, argv, { stdio: ['ignore', 'pipe', 'ignore', 'pipe', 'pipe', 'pipe'] })
+  let out = ''
+  child.stdout!.on('data', (b: Buffer) => (out += b.toString()))
+  await new Promise((r) => child.once('close', r))
+  assert.deepEqual(out.trim().split(/\s+/).map(Number).toSorted((a, b) => a - b), [0, 1, 2, 3])
+  // In a scope, systemd-run comes after the shell: it would expand the script's `$`.
+  const [shell, rest] = detachedCommand('/d', ['--port', '0'], { scoped: true, shell: '/bin/bash' })
+  assert.equal(shell, '/bin/bash')
+  assert.deepEqual(rest.slice(2), ['agentloft-daemon', '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect', '--', '/d', '--port', '0'])
+})
 
 test('--paths must name absolute paths and a port', () => {
   const good = '{"data":"/d","socket":"/d/run/aloft.sock","port":7433}'

@@ -31,4 +31,6 @@ body { margin: 0; background: var(--al-bg); color: var(--al-fg); font: var(--al-
 .steps li small { color: var(--al-fg-subtle); font-size: var(--al-text-s); overflow-wrap: anywhere; }
 .steps li[data-st='todo'] { color: var(--al-fg-subtle); }
 .steps .ok { color: var(--al-status-waiting); display: inline-flex; }
+.steps li[data-st='skipped'] { color: var(--al-fg-subtle); }
+.steps .skip { color: var(--al-fg-subtle); display: inline-flex; }
 .log { margin: 8px 0 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: var(--al-radius-s); background: var(--al-surface-2); color: var(--al-fg-muted); font: 11px / 1.5 'JetBrains Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
