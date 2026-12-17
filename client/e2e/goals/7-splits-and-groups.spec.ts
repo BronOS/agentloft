@@ -55,7 +55,7 @@ test('a split from the tab menu, then another by key', async ({ page }) => {
 
   // Right-click t1 › Split › New shell to the right.
   await tabMenu(page, 't1')
-  const split = await submenu(page, /^Split/)
+  const split = await submenu(page, /^Split$/)
   await split.getByRole('menuitem', { name: /New shell to the right/ }).click()
 
   const one = await untilLayout(owner, p.project, (l) => splitOf(l, t1) !== null, 't1 is in a split')
@@ -102,7 +102,7 @@ test('a group from the tab menu, and ▾ lists its members and picks the one sho
 
   // Right-click t2 › Group › New group with › t3.
   await tabMenu(page, 't2')
-  const group = await submenu(page, /^Group/)
+  const group = await submenu(page, /^Group$/)
   await group.getByRole('menuitem', { name: 't3' }).click()
   const l = await untilLayout(owner, p.project, (x) => groupOf(x, t2) !== null, 't2 and t3 are a group')
   expect(terminalsOf(groupOf(l, t2)!)).toEqual([t2, t3])
@@ -162,7 +162,7 @@ test('Ungroup takes one member out; Ungroup all takes every one out', async ({ p
   // A member's own menu has Ungroup instead of Group ›.
   await tabMenu(page, 't1')
   await expect(menu(page).getByRole('menuitem', { name: /^Ungroup$/ })).toBeVisible()
-  await expect(menu(page).getByRole('menuitem', { name: /^Group/ })).toHaveCount(0)
+  await expect(menu(page).getByRole('menuitem', { name: /^Group$/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
   // ▾ › Ungroup all: both members become tabs where the group was, in its order.
