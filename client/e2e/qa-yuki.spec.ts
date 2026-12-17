@@ -112,3 +112,25 @@ test('Q6: the shortcut field in the entry dialog has the words it shows in its n
   await expect(page.getByRole('dialog')).toBeVisible()
   expect(await axeRule(page, 'label-content-name-mismatch')).toEqual([])
 })
+
+test('Q7: the + menu says where an entry opens and which key it has (mock-up main.html?open=plus)', async ({ page }) => {
+  await freshProject(daemon, owner, 'plusmenu', 1)
+  await signIn(page, daemon)
+  await page.getByRole('button', { name: 'New tab' }).click()
+  const quick = page.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: /Quick terminal/ })
+  await expect(quick).toBeVisible()
+  const text = await quick.innerText()
+  expect(text, 'the row says it opens as an overlay').toMatch(/overlay/i)
+  expect(text, "the row shows the entry's key").toMatch(/Ctrl\+`/)
+})
+
+test("Q8: the tab menu shows its commands' keys (mock-up main.html?open=split: Close ⌘W, New shell to the right ⇧⌘D)", async ({ page }) => {
+  await freshProject(daemon, owner, 'menukeys', 2)
+  await signIn(page, daemon)
+  await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: /t1/ }).click({ button: 'right' })
+  const m = page.getByRole('menu').last()
+  expect(await m.getByRole('menuitem', { name: 'Close' }).innerText(), 'Close shows its key').toMatch(/Ctrl\+/)
+  await m.getByRole('menuitem', { name: /^Split/ }).click()
+  const right = page.getByRole('menu').last().getByRole('menuitem', { name: 'New shell to the right' })
+  expect(await right.innerText(), 'New shell to the right shows its key').toMatch(/Ctrl\+(Alt\+)?Shift\+D/)
+})
