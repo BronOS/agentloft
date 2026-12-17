@@ -7,6 +7,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+/// A number no other call in this process gets: the clock alone can repeat (macOS counts microseconds), so two tests
+/// running at once could name the same folder.
+fn unique() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A private folder under /tmp (short, for the socket path), removed on drop.
 struct Folder(PathBuf);
 
@@ -14,7 +21,7 @@ impl Folder {
     fn new() -> Folder {
         use std::os::unix::fs::PermissionsExt;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = PathBuf::from(format!("/tmp/aloft-ov-{}-{nanos}", std::process::id()));
+        let dir = PathBuf::from(format!("/tmp/aloft-ov-{}-{nanos}-{}", std::process::id(), unique()));
         std::fs::create_dir(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         Folder(dir.canonicalize().unwrap())
