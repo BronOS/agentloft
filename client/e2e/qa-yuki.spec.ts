@@ -11,11 +11,11 @@ import { freshProject } from './goals/layout-helpers.ts'
 
 let daemon: Daemon
 let owner: Client
-test.beforeAll(async () => {
+test.beforeEach(async () => {
   daemon = await startDaemon()
   owner = await daemon.owner()
 })
-test.afterAll(() => daemon?.stop())
+test.afterEach(() => daemon?.stop())
 test.use({ viewport: { width: 1440, height: 900 } })
 
 const box = async (l: import('@playwright/test').Locator) => (await l.boundingBox())!
