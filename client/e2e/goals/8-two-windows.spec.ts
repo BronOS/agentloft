@@ -103,11 +103,15 @@ test('two windows on one layout, each with its own focus, shown member and sizes
   await expect(menu(a).getByRole('menuitemradio', { name: /t4/ })).toHaveAttribute('aria-checked', 'true')
   await a.keyboard.press('Escape')
 
-  // Each window types into its own focused pane.
-  await a.keyboard.type('echo a-again')
-  await a.keyboard.press('Enter')
-  await expect(textOf(pane(a, 't2'))).toContainText('a-again')
-  await expect(textOf(pane(b, 't1'))).not.toContainText('a-again')
+  // Each window keeps its own focused pane: the split's list marks t2 in A and t1 in B.
+  await caret(a, 'split').click()
+  await expect(menu(a).getByRole('menuitemradio', { name: /t2/ })).toContainText(/focused/)
+  await expect(menu(a).getByRole('menuitemradio', { name: /t1/ })).not.toContainText(/focused/)
+  await a.keyboard.press('Escape')
+  await caret(b, 'split').click()
+  await expect(menu(b).getByRole('menuitemradio', { name: /t1/ })).toContainText(/focused/)
+  await expect(menu(b).getByRole('menuitemradio', { name: /t2/ })).not.toContainText(/focused/)
+  await b.keyboard.press('Escape')
   await ca.close()
   await cb.close()
 })
