@@ -516,7 +516,7 @@ fn put(mut l: Layout, taken: Taken, to: &MoveTo, missing: Missing, mint: Mint) -
                 Taken::Split(_) | Taken::Group(_) => return Err(LayoutRefusal::Nested),
             };
             let list = match zone {
-                Zone::Left => return Err(LayoutRefusal::NoHost),
+                Zone::Left => &mut l.left,
                 Zone::Right => &mut l.right,
                 Zone::Bottom => &mut l.bottom,
             };
@@ -598,7 +598,7 @@ fn replace_pane(l: &mut Layout, t: TerminalId, f: &mut dyn FnMut(Item) -> Item) 
 /// - `beside`: a split with that pane, on that side; a group cannot go in a split (`nested`);
 /// - `into`: the top tab that is or holds the target becomes a group with the item, the target first; a group joins
 ///   its members; a group moved there brings its members;
-/// - `dock`: a terminal into the right or bottom panel; the left one has no host yet (`noHost`).
+/// - `dock`: a terminal into the left, right or bottom panel.
 ///
 /// Nothing moves into the stack. An item moved into, beside or before itself or something inside it is `nested`; a
 /// panel's or the stack's terminal named as an anchor is `noHost`; an item or anchor not in the layout is `gone`.
@@ -786,8 +786,8 @@ pub fn doc(l: &Layout) -> String {
 
 /// Reads a stored document against the terminals that exist (`live`), and answers a valid layout whatever the bytes:
 /// panes of terminals that are gone, or already placed, are dropped; a node id seen twice gets a fresh one; names are
-/// cleaned (too long: dropped); a top tab past a cap gives its panes back as plain tabs; the left panel's terminals and
-/// overlays past their caps go to the bottom panel. Every live terminal with no place then goes to the bottom panel,
+/// cleaned (too long: dropped); a top tab past a cap gives its panes back as plain tabs; overlays past their caps go to
+/// the bottom panel. Every live terminal with no place then goes to the bottom panel,
 /// and is named in the second value, so the person can be told. An unreadable document places every terminal so.
 pub fn repair(doc: &str, live: &[TerminalId], mint: Mint) -> (Layout, Vec<TerminalId>) {
     #[derive(serde::Deserialize)]
@@ -811,13 +811,7 @@ pub fn repair(doc: &str, live: &[TerminalId], mint: Mint) -> (Layout, Vec<Termin
                 out.main.push(top);
             }
         }
-        for d in l.left {
-            if r.claim(d.terminal) {
-                moved.push(d.terminal);
-                out.bottom.push(d);
-            }
-        }
-        for (from, to) in [(l.right, &mut out.right), (l.bottom, &mut out.bottom)] {
+        for (from, to) in [(l.left, &mut out.left), (l.right, &mut out.right), (l.bottom, &mut out.bottom)] {
             to.extend(from.into_iter().filter(|d| r.claim(d.terminal)));
         }
         for mut o in l.overlays {

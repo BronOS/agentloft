@@ -117,7 +117,7 @@ pub struct Overlay {
 pub struct Layout {
     /// The tab row, in order.
     pub main: Vec<Top>,
-    /// For plugin views (Step 3.3); no terminal docks here yet.
+    /// The left, right and bottom panels: a tab each, in order.
     pub left: Vec<Docked>,
     pub right: Vec<Docked>,
     pub bottom: Vec<Docked>,

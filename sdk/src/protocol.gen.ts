@@ -396,7 +396,7 @@ export type Layout = {
  */
 main: Array<Top>, 
 /**
- * For plugin views (Step 3.3); no terminal docks here yet.
+ * The left, right and bottom panels: a tab each, in order.
  */
 left: Array<Docked>, right: Array<Docked>, bottom: Array<Docked>, 
 /**
