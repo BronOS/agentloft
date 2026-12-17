@@ -29,3 +29,7 @@ pnpm -C client e2e         # builds the client, then the daemon embedding it, th
 
 Once, for the e2e run: `pnpm -C client exec playwright install chromium webkit`.
 
+The Chromium project uses Playwright's `Desktop Chrome`, which sends a Windows user agent on every system, while
+`navigator.platform` stays the real one (`MacIntel` on a Mac). A spec that needs to know the platform must not read one
+signal and expect the app to have read the other: on CI's Mac runner they disagree.
+
