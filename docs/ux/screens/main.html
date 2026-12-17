@@ -9,7 +9,9 @@
 <link rel="stylesheet" href="../shared/review.css">
 <style>
 /* The main window (D14): the project dropdown, then one row of tabs, as in cc-cockpit. A tab holds one terminal or a
-   split of several. The bottom and right panels stay. Overlays are centred over the window, one stack (D16, D17).
+   split of several. The left, bottom and right panels dock terminals alike (D33); this mock-up draws the bottom and
+   right ones, and a list of the tabs in the left panel is a later sessions plugin. Overlays are centred over the
+   window, one stack (D16, D17).
    Few things are visible; the rest is in a tab's right-click menu and on keys. Built from al.css plus this layout.
    Sizes are per window (never shared): CSS variables on <html>, so the overlays in the top layer read them too. */
 :root { --right-w: 300px; --bottom-h: 190px; }
