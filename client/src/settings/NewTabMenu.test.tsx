@@ -98,16 +98,17 @@ describe('the list', () => {
     expect(within(row('lazygit')).getByText('⌘L')).toBeTruthy()
     expect(within(row('lazygit')).getByText('Overlay')).toBeTruthy()
     expect(within(row('Logs')).getByText('Bottom panel')).toBeTruthy()
-    expect(row('lazygit').querySelector('.al-chip')).toBeNull()
+    expect(row('lazygit').querySelector('.why')).toBeNull()
     cleanup()
     // Linux with the Ctrl keys: ⌘L is Ctrl+L, which takes a key from programs; ⌘D would be Ctrl+D, so it is no key.
     setWhere({ mac: false })
     renderInApp(<NewTabMenu />, { settings: keyed })
     expect(within(row('lazygit')).getByText('Ctrl+L')).toBeTruthy()
-    expect(within(row('lazygit')).getByText(/Takes a program’s key/)).toBeTruthy()
-    expect(row('lazygit').textContent).toContain('Programs no longer get Ctrl+L')
+    expect(row('lazygit').querySelector('.why')?.textContent).toBe('Programs in the terminal no longer get Ctrl+L (in a shell it clears the screen).')
     expect(row('Logs').querySelector('.keys.lost')).toBeTruthy()
-    expect(row('Logs').textContent).toContain('No key here: Ctrl+D always reaches the program')
+    expect(row('Logs').querySelector('.why')?.textContent).toBe('Ctrl+D always goes to the program, so this entry has no key here.')
+    // The same columns as a row without a key: name, place, key or scope, actions.
+    expect(row('lazygit').children).toHaveLength(row('Shell').children.length)
     // The dialog says the same in the same words.
     fireEvent.click(within(row('lazygit')).getByRole('button', { name: 'Edit' }))
     const dialog = screen.getByRole('dialog')

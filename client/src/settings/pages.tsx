@@ -4,6 +4,7 @@ import type { CloseOnExit, ProjectColor, ProjectInfo } from '@agentloft/sdk/prot
 import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
+import './keyboard.css'
 import { useApp, why } from '../context.ts'
 import { shortPath } from '../main/tabs.ts'
 import { BUILT_IN } from '../terminal/fonts.ts'

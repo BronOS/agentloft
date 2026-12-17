@@ -40,3 +40,10 @@
 .places label:has(input:disabled) input { cursor: default; }
 .entry-form .al-seg label:has(input:disabled) { opacity: 0.45; }
 .entry-form .al-seg label:has(input:disabled) input { cursor: default; }
+
+/* The New tab menu's rows share their columns, as the mock-up's: name, place, key or scope, actions. */
+@media (min-width: 761px) {
+  .nt-list > .nt-row { grid-template-columns: 16px 18px minmax(0, 1fr) 110px 140px auto; }
+}
+.nt-row .lbl small.why { display: flex; gap: 4px; align-items: center; color: var(--al-fg-muted); font-size: var(--al-text-s); white-space: normal; }
+.nt-row .lbl small.why svg { flex: none; inline-size: 12px; block-size: 12px; color: var(--al-status-needs-you); }
