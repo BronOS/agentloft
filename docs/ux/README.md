@@ -18,7 +18,7 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
 - `index.html`: start here. It links every screen and Oleg's flows, one click each.
 - `system/`: the design system. `themes.js` holds the themes as data, `al.css` is the component stylesheet, and
   `plugin-view.js` passes the colours into a plugin iframe. `index.html` shows every component once.
-- `screens/`: `main.html` (the window: tabs on top, splits inside a tab, the panels, the overlay stack), `settings.html` (settings
+- `screens/`: `main.html` (the window: tabs on top, a split or a tab group as one tab with a ▾ list, the panels, the overlay stack), `settings.html` (settings
   and plugins), `access.html` (machines, devices, sign-in, guests), `browser.html` and `desktop.html` (the desktop
   app's first run and the system's confirmation).
 - `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip.

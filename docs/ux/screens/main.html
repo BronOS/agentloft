@@ -43,10 +43,20 @@ body { overflow: hidden; }
 .tabrow { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); padding: 3px 2px; }
 .tabrow::-webkit-scrollbar { display: none; }
 .tabrow.fits { mask-image: none; }
-.tw { position: relative; flex: none; max-width: 200px; display: flex; }
+.tw { position: relative; flex: none; max-width: 200px; display: flex; align-items: center; border-radius: var(--al-radius-m); }
+.tw.multi { max-width: 240px; padding-right: 22px; }
+.tw:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.tw:has(.tab[aria-selected='true']) { background: var(--al-bg); box-shadow: 0 0 0 1px var(--al-border), 0 1px 2px var(--al-shadow); }
 .tab { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 24px 0 10px; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); font-weight: 400; justify-content: flex-start; white-space: nowrap; }
-.tab:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); color: var(--al-fg); }
-.tab[aria-selected='true'] { background: var(--al-bg); color: var(--al-fg); font-weight: 500; box-shadow: 0 0 0 1px var(--al-border), 0 1px 2px var(--al-shadow); }
+.tw.multi .tab { padding-right: 4px; }
+.tab:hover, .tab[aria-selected='true'] { background: none; color: var(--al-fg); }
+.tab[aria-selected='true'] { font-weight: 500; }
+/* ▾ n: a group's or split's member list. "!" when a member out of sight needs permission: a shape, not a colour. */
+.caret { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 5px; border: 0; border-radius: 4px; background: none; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-weight: 400; font-variant-numeric: tabular-nums; }
+.caret svg { width: 11px; height: 11px; margin-right: -1px; }
+.al-key.sub svg { width: 13px; height: 13px; }
+.caret:hover, .caret[aria-expanded='true'] { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+.caret .alert { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--al-status-needs-you); color: var(--al-bg); font-weight: 700; font-size: 10px; line-height: 1; }
 .tab .lbl { overflow: hidden; text-overflow: ellipsis; }
 .tab > svg.al-i { flex: none; width: 13px; height: 13px; color: var(--al-fg-subtle); }
 .tab.fresh { animation: flash 1.2s; }
@@ -56,6 +66,33 @@ body { overflow: hidden; }
 .tw .x svg { width: 12px; height: 12px; }
 .tw:hover .x, .tw:has(.tab[aria-selected='true']) .x, .tw .x:focus-visible { opacity: 1; }
 .tw .x:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+/* The ▾ list's member rows: pick the row; its ✕ closes that one. Split ▸'s rows: a tab, then right or below. */
+#ctx-menu, #sub-menu { max-height: min(70vh, 560px); overflow-y: auto; }
+.mrow { display: flex; align-items: center; gap: 2px; }
+.mrow > .al-mi { flex: 1; min-width: 0; }
+.mrow .al-hint { white-space: nowrap; }
+.mrow .rx { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--al-fg-subtle); opacity: 0; }
+.mrow:hover .rx, .mrow:focus-within .rx { opacity: 1; }
+.mrow .rx:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+.mrow .rx svg { width: 12px; height: 12px; }
+.srow { display: flex; align-items: center; gap: 8px; padding: 0 0 0 10px; min-height: 30px; }
+.srow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow .sb { flex: none; width: 30px; min-width: 0; justify-content: center; padding: 0; }
+/* The close question for a group or split: the tabs it ends. */
+.cdl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cdl li { display: flex; align-items: center; gap: 8px; }
+.cdl .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.cdw { margin: 12px 0 0; color: var(--al-fg-muted); }
+/* Ctrl+Tab */
+dialog.sw { width: min(460px, calc(100vw - 32px)); padding: 6px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l, 10px); background: var(--al-surface-1); color: var(--al-fg); box-shadow: 0 12px 40px var(--al-shadow); }
+dialog.sw::backdrop { background: color-mix(in srgb, #000 18%, transparent); }
+.sw .swt { padding: 6px 8px 8px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.swl:focus { outline: none; }
+.swl { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; }
+.swl li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--al-radius-m); cursor: default; }
+.swl li[aria-selected='true'] { background: var(--al-accent-soft); }
+.swl .nm { white-space: nowrap; }
+.swl .g { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
 /* Reordering by drag: a line where the tab will land. Dragging only reorders (D14). */
 .tw.drop-before::before, .tw.drop-after::after { content: ''; position: absolute; top: 2px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--al-accent); }
 .tw.drop-before::before { left: -2px; } .tw.drop-after::after { right: -2px; }
@@ -221,6 +258,7 @@ dialog.ov::backdrop { background: rgb(0 0 0 / .42); }
 .window[data-guest] { grid-template-columns: minmax(0, 1fr) 0; grid-template-rows: var(--al-bar-h) minmax(0, 1fr) 0; }
 .window[data-guest] .centre { grid-column: 1 / 3; }
 .window[data-guest] .tab { padding-right: 10px; }
+.window[data-guest] .tw.multi { padding-right: 4px; }
 
 /* Narrow: a phone or a small browser window. The dropdown keeps its colour only; splits stack; no panels. */
 @media (max-width: 760px) {
@@ -272,22 +310,23 @@ if (GUEST) win.dataset.guest = '1'
 if (params.get('client') === 'web' || GUEST) win.dataset.client = 'web'
 
 const flows = h('span', { class: 'rv-links' }, [
-  ['Desktop', 'main.html'], ['Web', 'main.html?client=web'], ['Tab menu', 'main.html?open=tabmenu'], ['Overlay 90%', 'main.html?open=quick'], ['60%', 'main.html?open=lazygit'],
-  ['Two', 'main.html?open=stack'], ['From Claude', 'main.html?open=agent'], ['Hidden', 'main.html?hidden=many'], ['Empty panels', 'main.html?panels=empty'], ['Guest', 'main.html?guest=sam']].map(([l, u]) => h('a', { href: u }, l)))
-document.getElementById('review').replaceWith(reviewStrip({ page: 'Main window', note: 'Right-click a tab; drag one; Ctrl+`, ⌥⌘G; click the dim.', extra: flows }))
+  ['Desktop', 'main.html'], ['Web', 'main.html?client=web'], ['Members', 'main.html?open=list'], ['Menu', 'main.html?open=tabmenu'], ['Split menu', 'main.html?open=split'], ['Ctrl+Tab', 'main.html?open=switcher'],
+  ['Overlay', 'main.html?open=quick'], ['Two', 'main.html?open=stack'], ['Agent', 'main.html?open=agent'], ['Hidden', 'main.html?hidden=many'], ['Guest', 'main.html?guest=sam']].map(([l, u]) => h('a', { href: u }, l)))
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Main window', note: 'Right-click a tab.', extra: flows }))
 
 // ── State. Shared (the daemon's layout): TABS, DOCK. Per window, never shared: ST. ──
 // The overlay size: Settings › Appearance (one percent for width and height), 90 until set (D16).
 const SETTINGS = JSON.parse(sessionStorage.getItem('al-settings') || '{}')
 const OV_DEFAULT = SETTINGS.ovsize ?? 90
-const ST = { proj: 'harbor', sel: 's1', focus: {}, grow: {}, newN: 0, right: 'room', bottomSel: 'b1', rightSel: null, stack: [], stackShown: false }
-// The made-up data has tab groups; the foundation's window has none (D14): their members become tabs. The split
-// "webhooks" becomes right + down: the agent on the left, a shell above a test watcher on the right.
+const ST = { proj: 'harbor', sel: 's1', focus: {}, grow: {}, newN: 0, right: 'room', bottomSel: 'b1', rightSel: null, stack: [], stackShown: false, mru: [] }
+// A top tab is a plain tab, a split or a tab group (D24, as cc-cockpit's tab groups). A split: { axis, children }, its
+// tabs side by side. A tab group: { title, members, shown }, one member at a time; a member is a tab or a split.
+// "webhooks" is right + down: the agent on the left, a shell above a test watcher on the right. "Lead" is a team's tabs.
 const L = (id, kind, title, st, extra = {}) => ({ id, kind, title, status: st, ...extra })
 function harborTabs() {
   const out = []
   for (const n of structuredClone(M.tabs)) {
-    if (n.group === 'tabs') out.push(...n.members)
+    if (n.group === 'tabs') out.push({ id: n.id, title: 'Lead', shown: 't3', members: [L('t3', 'claude', 'lead', 'waiting', { model: 'Opus 5.5' }), L('t4', 'claude', 'dev-1', 'busy', { model: 'Sonnet 5.5' }), L('t5', 'codex', 'dev-2', 'needs-you', { model: 'gpt-6.2-sol' })] })
     else if (n.group === 'split') out.push({ id: n.id, title: n.title, axis: 'row', children: [n.members[0], { id: 's1b', axis: 'column', children: [n.members[1], L('t21', 'command', 'pnpm test --watch', 'busy', { buttons: ['Re-run'] })] }] })
     else out.push(n)
   }
@@ -303,19 +342,40 @@ const OVS = {
   htop: { id: 'htop', kind: 'command', title: 'htop', status: 'busy', by: 'the htop entry' },
   ask: { id: 'ask', kind: 'claude', title: 'quick question', status: 'needs-you', model: 'Sonnet 5.5', by: 'Claude, from “migrations”', from: 'claude' }
 }
-const SHARED = ['s1', 't3', 't12']
+const SHARED = ['s1', 'g1', 't12']
 const proj = () => M.projects.find((p) => p.id === ST.proj)
 const otherWindow = { tide: 2 }
 
-// ── The layout tree inside a tab ──
+// ── The layout: top tabs, their members, the split tree inside a split ──
 const isSplit = (n) => !!n?.children
-const leaves = (n) => (isSplit(n) ? n.children.flatMap(leaves) : [n])
+const isGroup = (n) => !!n?.members
+const kindOf = (t) => (isGroup(t) ? 'group' : isSplit(t) ? 'split' : 'tab')
+const leaves = (n) => (isSplit(n) ? n.children.flatMap(leaves) : isGroup(n) ? n.members.flatMap(leaves) : [n])
 const list = () => (GUEST ? TABS.harbor.filter((t) => SHARED.includes(t.id)) : TABS[ST.proj])
-const tabOf = (id) => TABS[ST.proj].find((t) => t.id === id || leaves(t).some((x) => x.id === id))
 const curTab = () => list().find((t) => t.id === ST.sel) || list()[0]
-const focusedLeaf = (t) => { const ls = leaves(t); return ls.find((x) => x.id === ST.focus[t.id]) || ls[0] }
+const shownOf = (g) => g.members.find((m) => m.id === g.shown) || g.members[0]
+/** What a top tab draws: a group's shown member, else itself. */
+const view = (t) => (isGroup(t) ? shownOf(t) : t)
+const focusedLeaf = (t) => { const v = view(t); const ls = leaves(v); return ls.find((x) => x.id === ST.focus[v.id]) || ls[0] }
+/** The member a top tab is on now: a group's shown one, a split's focused pane. */
+const curMember = (t) => (isGroup(t) ? shownOf(t) : focusedLeaf(t))
+/** Where a tab sits: the top row or a group's members (arr[i]), and its top tab's index. */
+function slot(id) {
+  const top = TABS[ST.proj]
+  for (let i = 0; i < top.length; i++) {
+    const u = top[i]
+    if (u.id === id) return { arr: top, i, top: i }
+    if (isGroup(u)) { const j = u.members.findIndex((m) => m.id === id || leaves(m).some((x) => x.id === id)); if (j >= 0) return { arr: u.members, i: j, top: i, grp: u } }
+    else if (leaves(u).some((x) => x.id === id)) return { arr: top, i, top: i }
+  }
+  return null
+}
+const tabOf = (id) => { const s = slot(id); return s && TABS[ST.proj][s.top] }
 function parentOf(id, n) { if (!isSplit(n)) return null; for (const c of n.children) { if (c.id === id) return n; const p = parentOf(id, c); if (p) return p } return null }
-const worst = (t) => { const s = leaves(t).map((x) => x.status); return ['needs-you', 'busy', 'starting', 'waiting', 'unknown', 'exited'].find((x) => s.includes(x)) }
+const RANK = ['needs-you', 'busy', 'starting', 'waiting', 'unknown', 'exited']
+const worst = (t) => { const s = leaves(t).map((x) => x.status); return RANK.find((x) => s.includes(x)) }
+const WORDS = { 'needs-you': 'needs you', busy: 'working', starting: 'starting', waiting: 'waiting', unknown: 'unknown', exited: 'exited' }
+const nameOf = (n) => n.title || leaves(n).map((x) => x.title).join(' + ')
 const say = (text) => { const sr = document.getElementById('sr'); sr.textContent = ''; requestAnimationFrame(() => (sr.textContent = text)) }
 // A one-child split becomes its child; a split inside a same-axis split flattens (design §1).
 function normalize(n) {
@@ -323,43 +383,81 @@ function normalize(n) {
   n.children = n.children.map(normalize).flatMap((c) => (isSplit(c) && c.axis === n.axis ? c.children : [c]))
   return n.children.length === 1 ? n.children[0] : n
 }
-function setTab(i, n) { const was = TABS[ST.proj][i]; const t = normalize(n); TABS[ST.proj][i] = t; if (ST.sel === was.id) ST.sel = t.id; return t }
-/** A new pane beside a leaf, to its right or below it. A lone tab becomes a split tab named after it. Cap: 8 panes. */
+function setAt(s, n) {
+  const was = s.arr[s.i]; const t = normalize(n); s.arr[s.i] = t
+  if (s.grp && s.grp.shown === was.id) s.grp.shown = t.id
+  if (ST.sel === was.id) ST.sel = t.id
+  if (was.id !== t.id && ST.focus[was.id]) ST.focus[t.id] = ST.focus[was.id]
+  return t
+}
+/** After a change, keep a selection: the tab at the same place, or the one before it. */
+function keepSel(fn) {
+  const top = TABS[ST.proj]; const at = top.findIndex((u) => u.id === ST.sel)
+  const r = fn()
+  if (!top.some((u) => u.id === ST.sel)) ST.sel = top[Math.min(Math.max(at, 0), top.length - 1)]?.id
+  return r
+}
+/** A group left with one member is that member, plain; an empty one goes; a gone shown member gives way to the next. */
+function tidyGroup(g, at = 0) {
+  const top = TABS[ST.proj]; const gi = top.indexOf(g); if (gi < 0) return
+  if (!g.members.length) top.splice(gi, 1)
+  else if (g.members.length === 1) { top[gi] = g.members[0]; if (ST.sel === g.id) ST.sel = top[gi].id }
+  else if (!g.members.some((m) => m.id === g.shown)) g.shown = g.members[Math.min(at, g.members.length - 1)].id
+}
+/** A new pane beside a tab, to its right or below it. A tab becomes a split; a group member stays in its group as a
+ * split (cc-cockpit §12). Cap: 8 panes a split. */
 function placeBeside(leafId, node, side) {
-  const i = TABS[ST.proj].indexOf(tabOf(leafId)); const tab = TABS[ST.proj][i]
-  if (leaves(tab).length >= 8) { toast('A tab holds at most 8 panes. Open it as a new tab instead.'); return false }
+  const s = slot(leafId); const m = s.arr[s.i]
+  if (leaves(m).length >= 8) { toast('A split holds at most 8 panes. Open it as a new tab instead.'); return false }
   const axis = side === 'right' ? 'row' : 'column'
-  if (!isSplit(tab)) setTab(i, { id: `sp${++ST.newN}`, title: tab.title, axis, children: [tab, node] })
+  if (!isSplit(m)) setAt(s, { id: `sp${++ST.newN}`, axis, children: [m, node] })
   else {
-    const p = parentOf(leafId, tab); const j = p.children.findIndex((c) => c.id === leafId)
+    const p = parentOf(leafId, m); const j = p.children.findIndex((c) => c.id === leafId)
     if (p.axis === axis) p.children.splice(j + 1, 0, node)
     else p.children[j] = { id: `sp${++ST.newN}`, axis, children: [p.children[j], node] }
-    setTab(i, tab)
+    setAt(s, m)
   }
-  const t = TABS[ST.proj][i]; ST.sel = t.id; ST.focus[t.id] = node.id
+  const nm = s.arr[s.i]; ST.sel = TABS[ST.proj][s.top].id; ST.focus[nm.id] = node.id
+  if (s.grp) s.grp.shown = nm.id
   return true
 }
-/** Take a leaf out of its tab; the tab closes when it was its only pane. Returns the leaf. */
+/** Take a tab out of wherever it is. A split left with one pane is that tab; a group left with one member is that
+ * member. Returns the tab. */
 function detach(leafId) {
-  const i = TABS[ST.proj].indexOf(tabOf(leafId)); const tab = TABS[ST.proj][i]
-  if (!isSplit(tab)) { TABS[ST.proj].splice(i, 1); if (ST.sel === tab.id) ST.sel = (TABS[ST.proj][i] || TABS[ST.proj][i - 1])?.id; return tab }
-  const p = parentOf(leafId, tab); const leaf = p.children.find((c) => c.id === leafId)
-  p.children = p.children.filter((c) => c.id !== leafId)
-  // Keep the tab's name when it is left with one pane: that pane takes it only if it had none of its own.
-  const t = setTab(i, tab); if (ST.focus[t.id] === leafId) delete ST.focus[t.id]
-  return leaf
+  return keepSel(() => {
+    const s = slot(leafId); const m = s.arr[s.i]; let leaf
+    if (!isSplit(m)) { leaf = m; s.arr.splice(s.i, 1) }
+    else {
+      const p = parentOf(leafId, m); leaf = p.children.find((c) => c.id === leafId)
+      p.children = p.children.filter((c) => c.id !== leafId)
+      const t = setAt(s, m); if (ST.focus[t.id] === leafId) delete ST.focus[t.id]
+    }
+    if (s.grp) tidyGroup(s.grp, s.i)
+    return leaf
+  })
 }
 
-// ── The tab row ──
+// ── The tab row: one tab each for a plain tab, a split (◫) and a tab group (❐) ──
 const tabrow = document.getElementById('tabrow')
 let dragId = null
 function tabEl(t) {
-  const sel = t.id === curTab()?.id
-  const n = leaves(t).length
-  const b = h('button', { class: `tab${t.fresh ? ' fresh' : ''}`, role: 'tab', id: `tab-${t.id}`, 'aria-selected': String(sel), tabindex: sel ? '0' : '-1', 'aria-controls': 'centre', title: isSplit(t) ? `${t.title}: ${leaves(t).map((x) => x.title).join(', ')}. Right-click for more.` : `${[t.title, t.model].filter(Boolean).join(' · ')}. Right-click for more.`, onclick: () => select(t.id) },
-    status(worst(t)), h('span', { class: 'lbl' }, t.title), isSplit(t) ? icon('split', `split, ${n} panes`) : null)
-  const x = h('button', { class: 'x', tabindex: '-1', 'aria-label': `Close ${t.title}`, title: `Close (⌘W): ends ${isSplit(t) ? `its ${n} programs` : 'the program'}`, onclick: (e) => { e.stopPropagation(); closeTab(t.id) } }, icon('close'))
-  const w = h('div', { class: 'tw', role: 'presentation', 'data-id': t.id }, b, x)
+  const sel = t.id === curTab()?.id; const k = kindOf(t); const n = isGroup(t) ? t.members.length : leaves(t).length
+  const cur = k === 'tab' ? t : curMember(t)
+  // The name: a group's, plus " · member" when it shows another than the first; a split's, else its tabs joined.
+  const label = k === 'group' ? (t.shown === t.members[0].id ? t.title : `${t.title} · ${nameOf(cur)}`) : nameOf(t)
+  // "!" on ▾: a member this view does not show needs permission (a split's, while it is not the tab on show).
+  const hidden = k === 'group' ? t.members.filter((m) => m.id !== cur.id).flatMap(leaves) : k === 'split' && !sel ? leaves(t) : []
+  const alerts = hidden.filter((x) => x.status === 'needs-you')
+  const desc = k === 'tab' ? [t.title, t.model].filter(Boolean).join(' · ') : `${k === 'group' ? 'Tab group' : 'Split'} “${nameOf(t)}”, ${n} ${k === 'group' ? 'tabs' : 'panes'}, ${k === 'group' ? 'shows' : 'focused:'} ${nameOf(cur)}.${alerts.length ? ` ${alerts.map((x) => x.title).join(', ')} need${alerts.length > 1 ? '' : 's'} you.` : ''}`
+  const b = h('button', { class: `tab${t.fresh ? ' fresh' : ''}`, role: 'tab', id: `tab-${t.id}`, 'aria-selected': String(sel), tabindex: sel ? '0' : '-1', 'aria-controls': 'centre', title: `${desc} Right-click for more.`, 'aria-description': k === 'tab' ? null : desc, onclick: () => select(t.id) },
+    k === 'group' ? icon('stack', 'tab group') : k === 'split' ? icon('split', 'split') : null,
+    k === 'split' ? null : status(k === 'group' ? worst(cur) : t.status), h('span', { class: 'lbl' }, label))
+  const caret = k === 'tab' ? null : h('button', { class: 'caret', tabindex: '-1', 'aria-label': `${n} ${k === 'group' ? 'tabs in the group' : 'panes in the split'}: list them`, title: `The ${k === 'group' ? 'group' : 'split'}’s ${n} tabs`, 'aria-haspopup': 'menu', onclick: (e) => { e.stopPropagation(); if (!sel) select(t.id); openList(tabOf(t.id)) } },
+    icon('chev'), String(n), alerts.length ? h('span', { class: 'alert', 'aria-hidden': 'true' }, '!') : null)
+  const x = h('button', { class: 'x', tabindex: '-1', 'aria-label': `Close ${nameOf(t)}`, title: k === 'tab' ? 'Close (⌘W): ends the program' : `Close all ${leaves(t).length} tabs: asks first`, onclick: (e) => { e.stopPropagation(); closeTab(t.id) } }, icon('close'))
+  const w = h('div', { class: `tw${k === 'tab' ? '' : ' multi'}`, role: 'presentation', 'data-id': t.id }, b, caret, x)
+  // The keyboard: ⌥↓ on the tab opens its ▾ list.
+  if (caret) b.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); select(t.id); openList(tabOf(t.id), true) } })
   if (!GUEST) {
     b.draggable = true
     b.addEventListener('contextmenu', (e) => {
@@ -369,7 +467,7 @@ function tabEl(t) {
       const el = document.getElementById(`tab-${t.id}`)
       tabMenu(tabOf(t.id), kb ? el : { x: e.clientX, y: e.clientY }, el)
     })
-    b.addEventListener('dragstart', (e) => { dragId = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.title); w.classList.add('dragging') })
+    b.addEventListener('dragstart', (e) => { dragId = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', nameOf(t)); w.classList.add('dragging') })
     b.addEventListener('dragend', () => { dragId = null; clearDrops() })
     w.addEventListener('dragover', (e) => {
       if (!dragId || dragId === t.id) return
@@ -379,7 +477,7 @@ function tabEl(t) {
     w.addEventListener('drop', (e) => {
       e.preventDefault(); const after = w.classList.contains('drop-after'); const id = dragId; clearDrops()
       const l = TABS[ST.proj]; const moved = l.splice(l.findIndex((x) => x.id === id), 1)[0]
-      l.splice(l.findIndex((x) => x.id === t.id) + (after ? 1 : 0), 0, moved); drawTabs(); say(`${moved.title} moved`)
+      l.splice(l.findIndex((x) => x.id === t.id) + (after ? 1 : 0), 0, moved); drawTabs(); say(`${nameOf(moved)} moved`)
     })
   }
   return w
@@ -395,7 +493,7 @@ function drawTabs() {
     document.getElementById(`tab-${curTab()?.id}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   })
 }
-// Arrow keys move along the row (one Tab stop for the whole row); ⌫ or Delete closes the focused tab.
+// Arrow keys move along the row (one Tab stop for the whole row).
 tabrow.addEventListener('keydown', (e) => {
   const tabs = [...tabrow.querySelectorAll('.tab')]; const i = tabs.indexOf(document.activeElement); if (i < 0) return
   const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key]
@@ -404,14 +502,36 @@ tabrow.addEventListener('keydown', (e) => {
 })
 tabrow.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { tabrow.scrollLeft += e.deltaY; e.preventDefault() } }, { passive: false })
 
-// ── The tab's right-click menu: everything a tab can do, so nothing else needs a button ──
+// ── Menus: a tab's right-click menu, a member's, the ▾ list. Everything a tab can do, so nothing else needs a button. ──
 const ctxMenu = makeMenu('ctx-menu', 'Tab', [])
 document.body.append(ctxMenu)
 const ctxAnchor = document.getElementById('ctxAnchor')
 ctxMenu.style.setProperty('position-anchor', '--ctx')
-/** at: a point {x, y} (the pointer) or an element (the keyboard's menu key); trigger gets the focus back. */
+// A submenu (Split ▸, Group ▸) lives inside the menu, so opening it keeps the menu open (nested popovers).
+const sub = makeMenu('sub-menu', 'Submenu', [])
+sub.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); sub.hidePopover() } e.stopPropagation() })
+sub.addEventListener('toggle', (e) => { if (e.newState === 'closed') { sub._parent?.setAttribute('aria-expanded', 'false'); if (!document.activeElement || document.activeElement === document.body || sub.contains(document.activeElement)) sub._parent?.focus() } })
+ctxMenu.addEventListener('pointerover', (e) => { const it = e.target.closest('.al-mi'); if (it && it.closest('.al-menu') === ctxMenu && it !== sub._parent && sub.matches(':popover-open')) sub.hidePopover() })
+function openSub(it, kids, kb) {
+  if (sub.matches(':popover-open')) { if (sub._parent === it) { if (kb) sub.querySelector('.al-mi:not([disabled])')?.focus(); return } sub.hidePopover() }
+  sub.replaceChildren(...kids); sub._parent = it; sub.setAttribute('aria-label', it.textContent.replace('▸', '').trim())
+  ctxMenu.append(sub); sub.showPopover(); it.setAttribute('aria-expanded', 'true')
+  const r = it.getBoundingClientRect(), m = sub.getBoundingClientRect()
+  let left = r.right + 4; if (left + m.width > innerWidth - 8) left = r.left - m.width - 4
+  Object.assign(sub.style, { position: 'fixed', inset: 'auto', margin: '0', left: `${left}px`, top: `${Math.max(8, Math.min(r.top - 6, innerHeight - m.height - 8))}px` }); sub.style.setProperty('position-area', 'none')
+  if (kb) sub.querySelector('.al-mi:not([disabled])')?.focus()
+}
+/** A menu item that opens a submenu: hover, click, → or Enter. */
+const subItem = (ic, label, build) => {
+  const it = mi({ 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openSub(it, build(), e.detail === 0) }, icon(ic), h('span', { class: 'al-lbl' }, label), h('span', { class: 'al-key sub' }, icon('chevr')))
+  it.addEventListener('pointerenter', () => openSub(it, build(), false))
+  it.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') { e.preventDefault(); openSub(it, build(), true) } })
+  return it
+}
+/** at: a point {x, y} (the pointer) or an element (the keyboard's menu key, the ▾); trigger gets the focus back. */
 function openCtx(label, items, at, trigger) {
-  ctxMenu.setAttribute('aria-label', label); ctxMenu.replaceChildren(...items)
+  if (ctxMenu.matches(':popover-open')) ctxMenu.hidePopover()
+  ctxMenu.setAttribute('aria-label', label); ctxMenu.replaceChildren(...items.filter(Boolean))
   const r = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, bottom: at.y }
   Object.assign(ctxAnchor.style, { left: `${r.left}px`, top: `${r.bottom}px` })
   ctxMenu._trigger = trigger
@@ -420,33 +540,94 @@ function openCtx(label, items, at, trigger) {
   ctxMenu.querySelector('.al-mi')?.focus()
 }
 const item = (ic, label, key, onclick, cls) => mi({ onclick, class: cls ? `al-mi ${cls}` : 'al-mi' }, icon(ic), h('span', { class: 'al-lbl' }, label), key ? h('span', { class: 'al-key' }, key) : null)
-function tabMenu(t, at, trigger) {
-  const leaf = focusedLeaf(t); const n = leaves(t).length
-  openCtx(`${t.title}: tab`, [
-    item('split', 'Split right', '⇧⌘D', () => splitNew('right')),
-    item('panelB', 'Split down', '⌥⇧⌘D', () => splitNew('down')),
-    h('hr'),
-    item('panelB', n > 1 ? `Move “${leaf.title}” to the bottom panel` : 'Move to the bottom panel', null, () => dock(leaf, 'bottom')),
-    item('panelR', n > 1 ? `Move “${leaf.title}” to the right panel` : 'Move to the right panel', null, () => dock(leaf, 'right')),
-    h('hr'),
-    item('pen', 'Rename…', null, () => rename(t)),
-    item('close', n > 1 ? `Close tab (${n} programs)` : 'Close tab', '⌘W', () => closeTab(t.id), 'al-danger')], at, trigger)
+const cap = (text) => h('div', { class: 'al-menu-cap' }, text)
+const kindWord = (t) => (isGroup(t) ? 'group' : 'split')
+
+/** Split ▸: a new shell beside it, or another tab brought beside it (it stays where it is). */
+function splitSub(leaf) {
+  const others = TABS[ST.proj].filter((u) => kindOf(u) === 'tab' && u.id !== leaf.id)
+  const beside = (x, side) => { const moved = detach(x.id); placeBeside(leaf.id, moved, side); render(); say(`${x.title} is ${side === 'right' ? 'to the right of' : 'below'} ${leaf.title}`) }
+  return [item('plus', 'New shell to the right', '⇧⌘D', () => splitNew('right', leaf)), item('plus', 'New shell below', '⌥⇧⌘D', () => splitNew('down', leaf)),
+    others.length ? h('hr') : null, others.length ? cap('Bring a tab beside it') : null,
+    ...others.map((x) => h('div', { class: 'srow', role: 'none' }, status(x.status), h('span', { class: 'nm' }, x.title),
+      mi({ class: 'al-mi sb', 'aria-label': `${x.title}, to the right`, title: 'To the right', onclick: () => beside(x, 'right') }, icon('split')),
+      mi({ class: 'al-mi sb', 'aria-label': `${x.title}, below`, title: 'Below', onclick: () => beside(x, 'down') }, icon('panelB'))))].filter(Boolean)
 }
-// A pane's header in a split: the same, for that one pane.
-function paneMenu(leaf, at) {
-  openCtx(`${leaf.title}: pane`, [
-    item('split', 'Split right', '⇧⌘D', () => splitNew('right')),
-    item('panelB', 'Split down', '⌥⇧⌘D', () => splitNew('down')),
+/** Group ▸: join a group, or make a new one with another tab or split. */
+function groupSub(t) {
+  const top = TABS[ST.proj]; const groups = top.filter(isGroup); const others = top.filter((u) => !isGroup(u) && u.id !== t.id)
+  const join = (g) => keepSel(() => { top.splice(top.indexOf(t), 1); g.members.push(t); g.shown = t.id; ST.sel = g.id; render(); say(`${nameOf(t)} joined the group ${g.title}`) })
+  const pair = (o) => keepSel(() => { const g = { id: `g${++ST.newN}`, title: nameOf(t), members: [t, o], shown: t.id }; top.splice(top.indexOf(o), 1); top.splice(top.indexOf(t), 1, g); ST.sel = g.id; render(); say(`New group ${g.title}: ${nameOf(t)} and ${nameOf(o)}`) })
+  return [groups.length ? cap('Add to group') : null, ...groups.map((g) => mi({ onclick: () => join(g) }, icon('stack'), h('span', { class: 'al-lbl' }, g.title), h('span', { class: 'al-hint' }, `${g.members.length} tabs`))),
+    others.length ? cap('New group with') : null, ...others.map((o) => mi({ onclick: () => pair(o) }, isSplit(o) ? icon('split') : status(o.status), h('span', { class: 'al-lbl' }, nameOf(o)))),
+    !groups.length && !others.length ? mi({ disabled: true }, h('span', { class: 'al-lbl' }, 'No other tabs')) : null].filter(Boolean)
+}
+/** A tab's own items, whether it is a plain tab, a pane of a split or a member of a group. */
+function ownItems(leaf, inBlock) {
+  return [item('pen', 'Rename…', null, () => rename(leaf, 'tab')),
+    subItem('split', 'Split', () => splitSub(leaf)),
+    inBlock ? item('ungroup', 'Ungroup', null, () => ungroup(leaf.id)) : subItem('stack', 'Group', () => groupSub(tabOf(leaf.id))),
     h('hr'),
-    item('window', 'Move to its own tab', null, () => ownTab(leaf)),
     item('panelB', 'Move to the bottom panel', null, () => dock(leaf, 'bottom')),
     item('panelR', 'Move to the right panel', null, () => dock(leaf, 'right')),
     h('hr'),
-    item('close', 'Close (ends it)', null, () => endLeaf(leaf), 'al-danger')], at, null)
+    item('close', 'Close', inBlock ? null : '⌘W', () => (inBlock ? closeMember(leaf.id) : closeTab(leaf.id)), 'al-danger')]
 }
-function ownTab(leaf) {
-  const i = TABS[ST.proj].indexOf(tabOf(leaf.id)); detach(leaf.id)
-  TABS[ST.proj].splice(i + 1, 0, leaf); select(leaf.id); say(`${leaf.title} has its own tab`)
+/** The group-level items: in the ▾ list and after a group or split tab's own menu (G14). */
+function blockItems(t) {
+  const n = leaves(t).length
+  return [item('pen', `Rename ${kindWord(t)}…`, null, () => rename(t, kindWord(t))),
+    isSplit(t) ? item('fit', 'Equalize', null, () => { for (const k of Object.keys(ST.grow)) delete ST.grow[k]; drawCentre() }) : null,
+    item('ungroup', 'Ungroup all', null, () => ungroupAll(t)),
+    item('close', `Close all (${n} tabs)…`, null, () => closeTab(t.id), 'al-danger')].filter(Boolean)
+}
+/** Right-click on a top tab: a plain tab's menu; for a group or split, the shown or focused member's own menu, then
+ * a "Group" section with the group's items (cc-cockpit §3). */
+function tabMenu(t, at, trigger) {
+  if (kindOf(t) === 'tab') return openCtx(`${t.title}: tab`, ownItems(t, false), at, trigger)
+  const leaf = focusedLeaf(t)
+  openCtx(`${leaf.title} in ${nameOf(t)}`, [cap(leaf.title), ...ownItems(leaf, true), h('hr'), cap(`${isGroup(t) ? '❐ Group' : '◫ Split'} “${nameOf(t)}”`), ...blockItems(t)], at, trigger)
+}
+// A pane's header in a split: that pane's own menu.
+function paneMenu(leaf, at) { openCtx(`${leaf.title}: pane`, [cap(leaf.title), ...ownItems(leaf, true)], at, null) }
+/** The ▾ list: one row per member (status, name, status in words, "· shown" or "· focused", ✕), then the items. */
+function openList(t, kb) {
+  const g = isGroup(t); const cur = curMember(t)
+  const members = g ? t.members : leaves(t)
+  const rows = members.map((m) => {
+    const st = isSplit(m) ? worst(m) : m.status; const on = m.id === cur.id
+    const pickIt = mi({ role: 'menuitemradio', 'aria-checked': String(on), onclick: () => pickMember(t, m) }, isSplit(m) ? icon('split') : status(st), h('span', { class: 'al-lbl' }, nameOf(m)), h('span', { class: 'al-hint' }, WORDS[st], on ? (g ? ' · shown' : ' · focused') : ''))
+    if (!GUEST) pickIt.addEventListener('keydown', (e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); ctxMenu.hidePopover(); closeMember(m.id) } })
+    return h('div', { class: 'mrow', role: 'none' }, pickIt, GUEST ? null : h('button', { class: 'rx', tabindex: '-1', 'aria-label': `Close ${nameOf(m)}`, title: 'Close this one (Delete)', onclick: () => { ctxMenu.hidePopover(); closeMember(m.id) } }, icon('close')))
+  })
+  const el = document.getElementById(`tab-${t.id}`)
+  openCtx(`${nameOf(t)}: ${members.length} tabs`, [cap(`${g ? '❐ Group' : '◫ Split'} “${nameOf(t)}”`), ...rows, ...(GUEST ? [] : [h('hr'), item('ungroup', `Ungroup ${nameOf(cur)}`, null, () => ungroup(cur.id)), ...blockItems(t)])], el.closest('.tw'), el)
+  if (!kb) ctxMenu.querySelector('[aria-checked="true"]')?.focus({ focusVisible: false })
+  else ctxMenu.querySelector('[aria-checked="true"]')?.focus()
+}
+/** Picking a member: a group shows it in place of the one shown; a split moves the focus to its pane (G1, G2). */
+function pickMember(t, m) {
+  if (isGroup(t)) t.shown = m.id; else ST.focus[t.id] = m.id
+  ST.sel = t.id; touch(focusedLeaf(t).id); render(); say(isGroup(t) ? `${nameOf(m)} shown in ${t.title}` : `${m.title} focused`)
+  requestAnimationFrame(() => document.querySelector(`#pane-${focusedLeaf(t).id} .al-term`)?.focus())
+}
+/** Ungroup: it leaves its group or split and becomes a plain tab right after it (G5). A split member leaves whole. */
+function ungroup(id) {
+  keepSel(() => {
+    const s = slot(id); const top = TABS[ST.proj]; const block = top[s.top]
+    let x
+    if (s.grp && s.arr[s.i].id === id) { x = s.arr.splice(s.i, 1)[0]; tidyGroup(s.grp, s.i) } else x = detach(id)
+    const at = top.findIndex((u) => u.id === block.id || leaves(u).some((l) => leaves(block).some((b) => b.id === l.id)))
+    top.splice(at + 1, 0, x); ST.sel = x.id
+    say(`${nameOf(x)} is a tab of its own`)
+  })
+  render()
+}
+/** Ungroup all: a group's members and a split's panes become tabs in its place (a split member stays a split). */
+function ungroupAll(t) {
+  const top = TABS[ST.proj]; const i = top.indexOf(t); const cur = curMember(t)
+  const out = isGroup(t) ? t.members : leaves(t)
+  top.splice(i, 1, ...out); ST.sel = (isGroup(t) ? cur : out.find((x) => x.id === cur.id) || out[0]).id; render(); say(`${nameOf(t)}: ${out.length} tabs of their own`)
 }
 // D4: a terminal in a panel is never shown to a guest; moving it there ends a guest's view of it.
 function dock(leaf, where) {
@@ -456,22 +637,37 @@ function dock(leaf, where) {
   openPanel(where); render(); toast(`${leaf.title} moved to the ${where} panel${shared ? '. Sam no longer sees it' : ''}`)
 }
 function endLeaf(leaf) { detach(leaf.id); render(); toast(`${leaf.title} ended`) }
-const renDlg = dialog({ id: 'ren-dlg', title: 'Rename tab', wide: 380, body: [h('div', { class: 'al-field' }, h('label', { for: 'renIn' }, 'Name'), h('input', { id: 'renIn', maxlength: 128 }))], foot: [h('button', { onclick: () => renDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', id: 'renOk' }, 'Rename')] })
-function rename(t) {
-  const inp = document.getElementById('renIn'); inp.value = t.title
-  document.getElementById('renOk').onclick = () => { t.title = inp.value.trim() || t.title; renDlg.close(); drawTabs() }
+const renDlg = dialog({ id: 'ren-dlg', title: 'Rename', wide: 380, body: [h('div', { class: 'al-field' }, h('label', { for: 'renIn' }, 'Name'), h('input', { id: 'renIn', maxlength: 128 }))], foot: [h('button', { onclick: () => renDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', id: 'renOk' }, 'Rename')] })
+function rename(t, what) {
+  const inp = document.getElementById('renIn'); inp.value = nameOf(t)
+  document.getElementById('ren-dlg-t')?.replaceChildren(`Rename ${what}`)
+  document.getElementById('renOk').onclick = () => { t.title = inp.value.trim() || t.title; renDlg.close(); render() }
   inp.onkeydown = (e) => { if (e.key === 'Enter') document.getElementById('renOk').click() }
   renDlg.showModal(); inp.select()
 }
-const closeDlg = dialog({ id: 'close-dlg', title: 'Close this tab?', wide: 420, body: [h('p', { id: 'cdText', style: { margin: 0 } })], foot: [h('button', { autofocus: true, onclick: () => closeDlg.close() }, 'Keep'), h('button', { class: 'al-danger', id: 'cdOk' }, 'Close')] })
-function closeTab(id) {
-  const t = TABS[ST.proj].find((x) => x.id === id); if (!t) return
-  const go = () => { const i = TABS[ST.proj].indexOf(t); TABS[ST.proj].splice(i, 1); if (ST.sel === id) ST.sel = (TABS[ST.proj][i] || TABS[ST.proj][i - 1])?.id; render(); toast(`${t.title} closed`) }
-  if (!isSplit(t)) return go()
-  document.getElementById('cdText').textContent = `It ends ${leaves(t).length} programs: ${leaves(t).map((x) => x.title).join(', ')}.`
-  document.getElementById('cdOk').textContent = `Close ${leaves(t).length} programs`
+// G6: closing a group or split closes every tab in it, after one question that lists them.
+const closeDlg = dialog({ id: 'close-dlg', title: 'Close?', wide: 440, body: [h('div', { id: 'cdText' })], foot: [h('button', { autofocus: true, onclick: () => closeDlg.close() }, 'Cancel'), h('button', { class: 'al-danger', id: 'cdOk' }, 'Close')] })
+function askClose(title, tabs, go) {
+  const busy = tabs.filter((x) => ['busy', 'needs-you', 'starting'].includes(x.status))
+  document.getElementById('close-dlg-t')?.replaceChildren(title)
+  document.getElementById('cdText').replaceChildren(h('ul', { class: 'cdl' }, tabs.map((x) => h('li', {}, status(x.status), x.title, h('span', { class: 'm' }, WORDS[x.status])))),
+    busy.length ? h('p', { class: 'cdw' }, `▲ ${busy.map((x) => x.title).join(', ')} ${busy.length > 1 ? 'are' : 'is'} still running; closing stops ${busy.length > 1 ? 'them' : 'it'}.`) : null)
+  document.getElementById('cdOk').textContent = `Close ${tabs.length} tabs`
   document.getElementById('cdOk').onclick = () => { closeDlg.close(); go() }
   closeDlg.showModal()
+}
+function closeTab(id) {
+  const t = tabOf(id); if (!t) return
+  const go = () => { keepSel(() => TABS[ST.proj].splice(TABS[ST.proj].indexOf(t), 1)); render(); toast(`${nameOf(t)} closed`) }
+  if (kindOf(t) === 'tab') return go()
+  askClose(`Close the ${kindWord(t)} “${nameOf(t)}” and its ${leaves(t).length} tabs?`, leaves(t), go)
+}
+/** Close one member: a tab ends; a split member asks first, as a split does. */
+function closeMember(id) {
+  const s = slot(id); const m = s.grp && s.arr[s.i].id === id ? s.arr[s.i] : null
+  if (m && isSplit(m)) return askClose(`Close the split “${nameOf(m)}” and its ${leaves(m).length} tabs?`, leaves(m), () => { keepSel(() => { s.arr.splice(s.i, 1); tidyGroup(s.grp, s.i) }); render(); toast(`${nameOf(m)} closed`) })
+  const leaf = leaves(m || s.arr[s.i]).find((x) => x.id === id) || leaves(s.arr[s.i]).find((x) => x.id === id)
+  endLeaf(leaf)
 }
 
 // ── Terminal text ──
@@ -501,7 +697,6 @@ function paneEl(t, tab) {
 }
 
 // ── Splitters ──
-const nameOf = (n) => n.title || leaves(n).map((x) => x.title).join(' + ')
 function sepEl(a, b, axis) {
   const vertical = axis === 'row'
   const el = h('div', { class: 'sep', role: 'separator', tabindex: '0', 'aria-orientation': vertical ? 'vertical' : 'horizontal', 'aria-controls': `cell-${a.id}`, 'aria-label': `Resize ${nameOf(a)} and ${nameOf(b)}`, 'aria-valuemin': '10', 'aria-valuemax': '90', title: 'Drag to resize · double-click to make them equal' })
@@ -563,13 +758,15 @@ function drawCentre() {
   if (!t) { c.replaceChildren(h('div', { class: 'al-empty', style: { margin: 'auto' } }, h('b', {}, 'No tabs in this project'), h('span', {}, 'Start an agent or a shell.'), h('button', { class: 'al-primary', onclick: () => document.getElementById('plusBtn').click() }, 'New tab'))); return }
   ST.sel = t.id
   c.setAttribute('aria-labelledby', `tab-${t.id}`)
-  c.replaceChildren(h('div', { class: 'panes' }, isSplit(t) ? splitEl(t, t) : paneEl(t, t)))
-  document.title = `${t.title} — ${proj().name}`
+  // A group draws its shown member alone, as a plain tab (or as a split, when that member is one).
+  const v = view(t)
+  c.replaceChildren(h('div', { class: 'panes' }, isSplit(v) ? splitEl(v, v) : paneEl(v, v)))
+  document.title = `${nameOf(t)} — ${proj().name}`
 }
 /** Split right or down: a new shell beside the focused pane, and the keys go to it. */
-function splitNew(side) {
+function splitNew(side, at) {
   const t = curTab(); if (!t) return
-  const leaf = focusedLeaf(t)
+  const leaf = at || focusedLeaf(t)
   const n = L(`n${++ST.newN}`, 'shell', 'zsh', 'starting')
   if (!placeBeside(leaf.id, n, side)) return
   render(); say(`New shell ${side === 'right' ? 'to the right of' : 'below'} ${leaf.title}`)
@@ -577,7 +774,7 @@ function splitNew(side) {
   requestAnimationFrame(() => document.querySelector(`#pane-${n.id} .al-term`)?.focus())
 }
 function focusPane(dir) {
-  const t = curTab(); if (!isSplit(t)) return
+  const t = view(curTab()); if (!isSplit(t)) return
   const cur = document.getElementById(`pane-${focusedLeaf(t).id}`).getBoundingClientRect()
   const cx = cur.left + cur.width / 2, cy = cur.top + cur.height / 2
   let best = null, bd = Infinity
@@ -627,7 +824,18 @@ function panel(k) { if (win.dataset[k] === 'closed') openPanel(k); else { win.da
 function openPanel(k) { win.dataset[k] = 'open'; drawBar() }
 
 // ── Selecting, switching ──
-function select(id) { const t = tabOf(id) || list().find((x) => x.id === id); if (!t) return; ST.sel = t.id; if (isSplit(t) && id !== t.id) ST.focus[t.id] = id; render() }
+/** Select a top tab, or a tab inside one: a group shows that member, a split focuses that pane. */
+function select(id) {
+  const t = list().find((x) => x.id === id) || tabOf(id); if (!t) return
+  ST.sel = t.id
+  if (id !== t.id) {
+    if (isGroup(t)) { const m = t.members.find((x) => x.id === id || leaves(x).some((l) => l.id === id)); t.shown = m.id; if (m.id !== id) ST.focus[m.id] = id }
+    else ST.focus[t.id] = id
+  }
+  touch(focusedLeaf(t).id); render()
+}
+/** Ctrl+Tab's order: the tabs most recently on show first. */
+function touch(id) { ST.mru = [id, ...ST.mru.filter((x) => x !== id)] }
 function switchProject(pid) {
   if (otherWindow[pid]) { toast('tidepool is open in window 2: brought it to the front'); return }
   ST.proj = pid; ST.sel = list()[0].id; drawProj(); render()
@@ -784,15 +992,41 @@ finder.querySelector('.al-dialog-body').classList.add('finder')
 let fIdx = 0, fHits = []
 function drawFinder() {
   const q = fInput.value.toLowerCase()
-  fHits = M.projects.filter((p) => !GUEST || p.id === 'harbor').flatMap((p) => (GUEST ? list() : TABS[p.id]).map((t) => ({ p, t }))).filter(({ p, t }) => !q || `${t.title} ${p.name} ${t.model || ''}`.toLowerCase().includes(q)).slice(0, 40)
+  fHits = M.projects.filter((p) => !GUEST || p.id === 'harbor').flatMap((p) => (GUEST ? list() : TABS[p.id]).flatMap((u) => leaves(u).map((t) => ({ p, t, u })))).filter(({ p, t, u }) => !q || `${t.title} ${p.name} ${t.model || ''} ${u === t ? '' : nameOf(u)}`.toLowerCase().includes(q)).slice(0, 40)
   fIdx = Math.max(0, Math.min(fIdx, fHits.length - 1))
-  fList.replaceChildren(...fHits.map(({ p, t }, i) => h('li', {}, h('button', { role: 'option', 'aria-selected': String(i === fIdx), onclick: () => pick(i) }, status(worst(t)), isSplit(t) ? icon('split') : agentMark(t.kind), t.title, h('span', { class: 'm' }, h('span', { class: 'pd', style: { '--c': `var(--al-project-${p.color})`, display: 'inline-block', marginRight: '6px' } }), p.name)))))
+  fList.replaceChildren(...fHits.map(({ p, t }, i) => h('li', {}, h('button', { role: 'option', 'aria-selected': String(i === fIdx), onclick: () => pick(i) }, status(t.status), agentMark(t.kind), t.title, h('span', { class: 'm' }, where(fHits[i].u, t), ' ', h('span', { class: 'pd', style: { '--c': `var(--al-project-${p.color})`, display: 'inline-block', marginRight: '6px' } }), p.name)))))
 }
 function pick(i) { const { p, t } = fHits[i]; finder.close(); if (p.id !== ST.proj) switchProject(p.id); select(t.id) }
+const where = (u, t) => (u === t ? '' : isGroup(u) ? `❐ in group “${u.title}”` : `◫ in split “${nameOf(u)}”`)
 fInput.addEventListener('input', () => { fIdx = 0; drawFinder() })
 fInput.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { fIdx = Math.min(fIdx + 1, fHits.length - 1); drawFinder(); e.preventDefault() } if (e.key === 'ArrowUp') { fIdx = Math.max(fIdx - 1, 0); drawFinder(); e.preventDefault() } if (e.key === 'Enter') pick(fIdx) })
 function openFinder() { fInput.value = ''; fIdx = 0; drawFinder(); finder.showModal(); fInput.focus() }
 document.getElementById('allBtn').onclick = openFinder
+
+// ── Ctrl+Tab: every tab, group and split members included, most recent first (G3). Hold Ctrl, press Tab to move on,
+// let go to pick; or Enter, or a click. A group shows the one picked; a split focuses it. ──
+const swList = h('ul', { class: 'swl', role: 'listbox', tabindex: '-1', 'aria-label': 'Tabs, most recent first' })
+const sw = h('dialog', { class: 'sw', id: 'switcher', 'aria-label': 'Switch tab' }, h('div', { class: 'swt' }, 'Every tab, members of groups and splits too. Let go of Ctrl to pick.'), swList)
+document.body.append(sw)
+let swAt = 0, swHits = []
+function drawSwitcher() {
+  swList.replaceChildren(...swHits.map(({ t, u }, i) => h('li', { role: 'option', id: `sw-${i}`, 'aria-selected': String(i === swAt), onclick: () => { swAt = i; swPick() } }, status(t.status), agentMark(t.kind), h('span', { class: 'nm' }, t.title), h('span', { class: 'g' }, where(u, t)))))
+  swList.setAttribute('aria-activedescendant', `sw-${swAt}`)
+  document.getElementById(`sw-${swAt}`)?.scrollIntoView({ block: 'nearest' })
+}
+function openSwitcher(back) {
+  const all = list().flatMap((u) => leaves(u).map((t) => ({ t, u })))
+  const rank = (id) => { const r = ST.mru.indexOf(id); return r < 0 ? 1e3 + all.findIndex((x) => x.t.id === id) : r }
+  swHits = all.sort((a, b) => rank(a.t.id) - rank(b.t.id))
+  swAt = back ? swHits.length - 1 : Math.min(1, swHits.length - 1); drawSwitcher(); sw.showModal(); swList.focus()
+}
+function swPick() { const { t } = swHits[swAt]; sw.close(); select(t.id); requestAnimationFrame(() => document.querySelector(`#pane-${t.id} .al-term`)?.focus()) }
+sw.addEventListener('keydown', (e) => {
+  const by = e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+  if (by) { e.preventDefault(); e.stopPropagation(); swAt = (swAt + by + swHits.length) % swHits.length; drawSwitcher() }
+  else if (e.key === 'Enter') { e.preventDefault(); swPick() }
+})
+sw.addEventListener('keyup', (e) => { if (e.key === 'Control' && sw.open) swPick() })
 
 // ── Keys (the ⌘ scheme; Settings › Keyboard has the others). Every key here is also in a menu. Letters by their
 // physical key, so the Russian layout works. Nothing binds bare Space or hold-Space. ──
@@ -800,12 +1034,12 @@ addEventListener('keydown', (e) => {
   const cmd = e.metaKey || e.ctrlKey
   const k = e.code
   const nextTab = (by) => { const all = list(); const i = all.indexOf(curTab()); select(all[(i + by + all.length) % all.length].id) }
-  if (GUEST) { if (e.ctrlKey && k === 'Tab') { e.preventDefault(); nextTab(e.shiftKey ? -1 : 1) } return }
+  if (GUEST) { if (e.ctrlKey && k === 'Tab') { e.preventDefault(); openSwitcher(e.shiftKey) } return }
   if (e.ctrlKey && !e.metaKey && k === 'Backquote') { e.preventDefault(); overlayKey(); return }
   if (cmd && e.altKey && k === 'KeyG' && !e.shiftKey) { e.preventDefault(); topId() === 'lazygit' && ST.stackShown ? hideStack() : openOverlay('lazygit'); return }
   if (document.querySelector('dialog[open]')) return // the top overlay or dialog has the keys
   if (cmd && e.shiftKey && k === 'KeyA') { e.preventDefault(); openFinder() }
-  else if (e.ctrlKey && k === 'Tab') { e.preventDefault(); nextTab(e.shiftKey ? -1 : 1) }
+  else if (e.ctrlKey && k === 'Tab') { e.preventDefault(); openSwitcher(e.shiftKey) }
   else if (e.ctrlKey && e.shiftKey && (k === 'BracketLeft' || k === 'BracketRight')) { e.preventDefault(); nextTab(k === 'BracketLeft' ? -1 : 1) }
   else if (cmd && e.shiftKey && e.altKey && k === 'KeyD') { e.preventDefault(); splitNew('down') }
   else if (cmd && e.shiftKey && k === 'KeyD') { e.preventDefault(); splitNew('right') }
@@ -820,6 +1054,8 @@ addEventListener('keydown', (e) => {
 // ── Start ──
 if (GUEST) { ST.sel = 's1'; document.title = 'harbor-api (guest) — agentloft'; document.getElementById('projBtn').disabled = true }
 if (params.get('hidden') === 'many') { ST.stack = ['quick', 'ask']; win.dataset.bottom = 'closed' }
+ST.mru = [focusedLeaf(curTab()).id, ...list().flatMap(leaves).map((x) => x.id)]
+if (params.get('show') === 'dev') TABS.harbor.find((u) => u.id === 'g1').shown = 't4'
 drawProj(); render()
 const open = params.get('open')
 if (open === 'quick') openOverlay('quick')
@@ -827,7 +1063,12 @@ if (open === 'lazygit') openOverlay('lazygit')
 if (open === 'agent') { if (params.get('over')) openOverlay('quick'); openOverlay('ask', true) }
 if (open === 'stack') { openOverlay('quick'); openOverlay('lazygit') }
 if (open === 'plus') document.getElementById('plusBtn').click()
-if (open === 'tabmenu') requestAnimationFrame(() => { const b = document.getElementById('tab-s1'); const r = b.getBoundingClientRect(); tabMenu(curTab(), { x: r.left + 40, y: r.bottom + 2 }, b) })
+const at = (id) => { const b = document.getElementById(`tab-${id}`); const r = b.getBoundingClientRect(); return [{ x: r.left + 40, y: r.bottom + 2 }, b] }
+if (open === 'tabmenu') requestAnimationFrame(() => { ST.sel = 'g1'; render(); tabMenu(curTab(), ...at('g1')) })
+if (open === 'list') requestAnimationFrame(() => { ST.sel = 'g1'; render(); openList(curTab()) })
+if (open === 'splitlist') requestAnimationFrame(() => openList(curTab()))
+if (open === 'split') requestAnimationFrame(() => { ST.sel = 't1'; render(); tabMenu(curTab(), ...at('t1')); const it = [...ctxMenu.querySelectorAll('[aria-haspopup]')][0]; it.dispatchEvent(new PointerEvent('pointerenter')) })
+if (open === 'switcher') openSwitcher()
 </script>
 </body>
 </html>
