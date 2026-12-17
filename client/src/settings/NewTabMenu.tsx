@@ -70,12 +70,7 @@ export function NewTabMenu() {
               <Icon name="grip" />
             </span>
             <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
-            <span className="lbl">
-              {e.label}
-              <small className="m">{launchHint(e.launch)}</small>
-            </span>
-            <span className="pl">{PLACES[e.place]}</span>
-            <EntryKeys entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} />
+            <EntryCells entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} />
             <span className="acts">
               <button
                 type="button"
@@ -137,23 +132,33 @@ export function NewTabMenu() {
   )
 }
 
-/** An entry's key as this device types it, struck through and said why when it is lost here, flagged when it takes a
- * key programs use; without a key, the projects it is offered in. */
-function EntryKeys({ entry, scope, k }: { entry: MenuEntry; scope: string; k: ReturnType<typeof entryKey> }) {
-  if (!entry.shortcut || !k.keys) return <span className="m keyish">{scope}</span>
-  const flag = k.lost ?? k.takes
+/** An entry's name and how it starts, where it opens, and its key as this device types it (struck through when it has
+ * none here), else the projects it is offered in. Why a key is lost, or that it takes a key programs use, is a line
+ * under the name, so every row keeps the same columns. */
+function EntryCells({ entry, scope, k }: { entry: MenuEntry; scope: string; k: ReturnType<typeof entryKey> }) {
+  const flag = entry.shortcut && k.keys ? (k.lost ?? k.takes) : null
   return (
-    <span className="keyish">
-      <span className={k.lost ? 'keys lost' : 'keys'} title={scope}>
-        <kbd>{k.keys}</kbd>
+    <>
+      <span className="lbl">
+        {entry.label}
+        <small className="m">{launchHint(entry.launch)}</small>
+        {flag ? (
+          <small className="why">
+            <Icon name="warn" />
+            {flag}
+          </small>
+        ) : null}
       </span>
-      {flag ? (
-        <span className="al-chip" data-tone="warn" title={flag}>
-          <Icon name="warn" />
-          {k.lost ? 'Not used' : 'Takes a program’s key'}
-          <span className="al-sr">: {flag}</span>
+      <span className="pl">{PLACES[entry.place]}</span>
+      {entry.shortcut && k.keys ? (
+        <span className="keyish">
+          <span className={k.lost ? 'keys lost' : 'keys'} title={scope}>
+            <kbd>{k.keys}</kbd>
+          </span>
         </span>
-      ) : null}
-    </span>
+      ) : (
+        <span className="m keyish">{scope}</span>
+      )}
+    </>
   )
 }

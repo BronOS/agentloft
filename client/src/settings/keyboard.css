@@ -6,9 +6,23 @@
 .al-set-group .kb-row .same { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .al-set-group .kb-row .keys.lost kbd { text-decoration: line-through; color: var(--al-fg-subtle); }
 .al-set-group .kb-row .conf { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.al-set-group .kb-row .conf .al-chip { white-space: normal; }
+.al-set-group .kb-row .conf .al-chip { max-inline-size: 100%; }
+/* Why an entry's key is lost or what it takes, in words, under its place; the chip beside it is one short line. */
+.al-set-group .kb-row small.why { color: var(--al-fg-muted); text-wrap: pretty; }
+/* The section's button sits at the head's end, not after its text. */
+.al-set-head > .al-small { margin-inline-start: auto; }
+/* One plain line under the last table. */
+.kb-note { margin: 10px 0 0; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .kb-empty { margin: 0; padding: 10px 14px; }
 
 /* Settings › General: the list of what "Stop everything" ends. */
 .stop-list h2 { margin: 14px 0 4px; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-muted); }
 .stop-list ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+
+/* Settings › Projects: the colours and the buttons line up with the name field, not with the field and the folder
+   line under it. */
+.al-set-card .proj-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-columns: auto; grid-auto-flow: column; align-items: center; column-gap: 12px; row-gap: 2px; }
+.al-set-card .proj-row > .t { display: contents; }
+.al-set-card .proj-row > .t > input { grid-area: 1 / 1; }
+.al-set-card .proj-row > .t > small { grid-area: 2 / 1; }
+.al-set-card .proj-row > :not(.t) { grid-row: 1; }
