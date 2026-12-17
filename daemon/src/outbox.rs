@@ -246,7 +246,9 @@ impl Outbox {
         let Some(data) = E::view(&grant, data) else {
             return false;
         };
-        let key = matches!(grant, Grant::Guest { .. }).then(|| E::restates(&data)).flatten();
+        let guest = matches!(grant, Grant::Guest { .. });
+        let key = guest.then(|| E::restates(&data)).flatten();
+        let amends = guest.then(|| E::amends(&data)).flatten();
         let data = serde_json::to_value(&data).expect("event data always serialises");
         // The seq is taken under the same lock as the push, so events keep their numbers in queue order.
         let mut q = self.lock();
@@ -259,6 +261,12 @@ impl Outbox {
                 return false;
             }
             q.restated.insert(key, data.clone());
+        }
+        if let Some(list) = amends.and_then(|key| q.restated.get_mut(&key))
+            && let Some(item) =
+                list["tabs"].as_array_mut().and_then(|tabs| tabs.iter_mut().find(|t| t["terminal"] == data["terminal"]))
+        {
+            *item = data.clone();
         }
         let seq = q.seq.wrapping_add(1);
         let msg = ServerMessage::Event { topic: E::TOPIC.to_string(), seq, data };
