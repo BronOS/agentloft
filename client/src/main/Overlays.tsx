@@ -174,6 +174,15 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
   }
 }
 
+/** A key typed before the overlay's view is made, as the terminal reads it; null for a key the app's own keys or no
+ * one take (anything with Ctrl, Alt or ⌘, arrows, function keys). */
+function typedEarly(e: { key: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean; isComposing?: boolean }): string | null {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return null
+  if ([...e.key].length === 1) return e.key
+  return EARLY_KEYS[e.key] ?? null
+}
+const EARLY_KEYS: Record<string, string> = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b' }
+
 export function Overlays(): ReactNode {
   const { session, model, look } = useApp()
   const w = useWin()
@@ -245,8 +254,10 @@ export function Overlays(): ReactNode {
   const topTab = top ? (tabs.get(top.terminal) ?? null) : null
   const open = !guest && top !== null && topTab !== null
 
-  // Shown in the top layer: the window behind is inert. Without the keys, the dialog itself holds the focus, so typing
-  // reaches no program until a click.
+  // Shown in the top layer: the window behind is inert. showModal focuses the first button (✕), where a space would
+  // close the overlay, so the focus moves at once: to the program when the overlay has the keys (its view, or the
+  // dialog until the view is made, which then takes them), else to the dialog itself, so typing reaches no program
+  // until a click.
   useEffect(() => {
     const d = dialog.current
     if (!d) return
@@ -255,7 +266,12 @@ export function Overlays(): ReactNode {
       closingHere.current = true
       d.close()
     }
-    if (open && !stack.keys && stack.top !== null) d.focus()
+    if (!open || stack.top === null) return
+    const view = stack.keys ? d.querySelector<HTMLElement>('.ob-body textarea.xterm-helper-textarea') : null
+    if (view) view.focus()
+    else d.focus()
+    // The view's own focus follows `focus`; re-telling it covers a stack shown again with the same terminal.
+    if (stack.keys) focus.take(stack.top)
   }, [open, stack.keys, stack.top])
 
   if (guest || !project) return null
@@ -280,7 +296,14 @@ export function Overlays(): ReactNode {
       // Esc is the program's: the dialog never closes on it.
       onCancel={(e) => e.preventDefault()}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && e.target === e.currentTarget) e.preventDefault()
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Escape') e.preventDefault()
+        // With the keys, the dialog holds the focus only until the program's view is made (it is drawn after the
+        // dialog shows): what is typed meanwhile is the program's, in order, before anything its view sends.
+        const data = stack.keys && top ? typedEarly(e) : null
+        if (data === null || !top) return
+        e.preventDefault()
+        void state.call?.('terminal.input', { terminal: top.terminal, data }).catch(() => {})
       }}
       onClose={() => {
         // Closed by the browser, not here: the stack is out of sight, so it is hidden.
