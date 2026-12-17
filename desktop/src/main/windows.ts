@@ -204,13 +204,16 @@ export interface Made {
 /** The one way a window is made. `preload` is the bridge for its kind; `args`, extra switches it reads from its
  * `process.argv`. */
 export function makeWindow(o: WindowKind, preload: string, args: string[] = []): BrowserWindow {
-  const size = o.kind === 'firstRun' ? { width: 760, height: 620 } : { width: 1280, height: 820 }
+  // The first run shows its whole page at once (docs/ux/screens/desktop.html), each of its steps; it is a short form, so
+  // it may not be made smaller than that.
+  const first = o.kind === 'firstRun'
+  const size = first ? { width: 760, height: 640 } : { width: 1280, height: 820 }
   const bounds = o.kind === 'project' ? o.bounds : undefined
   const w = new electron.BrowserWindow({
     ...size,
     ...(bounds ?? {}),
-    minWidth: 520,
-    minHeight: 360,
+    minWidth: first ? 600 : 520,
+    minHeight: first ? 600 : 360,
     show: false,
     title: 'agentloft',
     backgroundColor: '#16161a',
@@ -220,6 +223,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = []):
   guard(w.webContents, o)
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
   if (bounds) w.setBounds(bounds)
+  else w.setSize(size.width, size.height)
   w.once('ready-to-show', () => w.show())
   void w.loadURL(startUrl(o)).catch(() => {})
   return w
