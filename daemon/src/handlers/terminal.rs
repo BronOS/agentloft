@@ -93,10 +93,11 @@ pub fn register(r: &mut Router<State>) {
             EntryPlace::Overlay => (At::Overlay { size: entry.size, opener: opener(caller) }, true),
         };
         let overlay = entry.place == EntryPlace::Overlay;
+        // Its label is its title, wherever it opens, and an overlay's frame says it too.
         let open = Open {
             project: p.project,
             launch: entry.launch,
-            title: None,
+            title: Some(entry.label.clone()),
             frame_title: overlay.then(|| entry.label.clone()),
             at,
             entry: once.then(|| EntryId(entry.id.clone())),
