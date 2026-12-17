@@ -412,3 +412,17 @@ async fn overlay_sizes_have_bounds() {
     drop(a);
     d.stop();
 }
+
+/// A terminal opened from an entry is titled with the entry's label, wherever it opens.
+#[tokio::test]
+async fn an_entry_titles_its_terminal() {
+    let Setup { d: _d, mut a, p, dir: _dir } = setup("entry-titles").await;
+    for place in ["tab", "split", "bottom", "right", "overlay"] {
+        let label = format!("my {place}");
+        add_entry(&mut a, json!({"id": place, "label": label, "launch": cat(), "scope": "all", "place": place})).await;
+        let id = result(&open_entry(&mut a, &p, place).await, place)["terminal"].as_u64().unwrap();
+        let state = sync(&mut a).await;
+        let tab = tab(&state, id).unwrap_or_else(|| panic!("{place}: no tab {id}"));
+        assert_eq!(tab["title"], label, "{place}: {tab}");
+    }
+}
