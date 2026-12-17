@@ -14,8 +14,8 @@ import { Group, Head, Row, useSet } from './parts.tsx'
 
 export const SCHEMES: Record<Preset, { name: string; help: string }> = {
   cmd: { name: '⌘ keys', help: 'App keys use ⌘ (Super on Linux), so every Ctrl key stays with the program.' },
-  ctrl: { name: 'Ctrl (like cc-cockpit)', help: 'App keys use Ctrl. Some Ctrl keys no longer reach the program (listed below).' },
-  ctrlShift: { name: 'Ctrl+Shift (like Kitty)', help: 'App keys use Ctrl+Shift, so every plain Ctrl key stays with the program.' },
+  ctrl: { name: 'Ctrl keys', help: 'App keys use Ctrl. Some Ctrl keys no longer reach the program (listed below).' },
+  ctrlShift: { name: 'Ctrl+Shift keys', help: 'App keys use Ctrl+Shift, so every plain Ctrl key stays with the program.' },
 }
 const DEFAULT: Record<'mac' | 'other', Preset> = { mac: 'cmd', other: 'ctrl' }
 

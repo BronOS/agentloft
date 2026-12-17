@@ -70,7 +70,7 @@ test('a scheme takes effect at once', async ({ page }) => {
   await page.keyboard.press('Control+Comma')
   await page.getByRole('link', { name: 'Keyboard' }).click()
   const scheme = page.getByRole('combobox', { name: 'Scheme on this computer' })
-  await scheme.selectOption({ label: 'Ctrl+Shift (like Kitty)' })
+  await scheme.selectOption({ label: 'Ctrl+Shift keys' })
   await expect(page.getByText('This scheme takes 9 Ctrl keys from programs')).toBeHidden()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Run again' }).click()
