@@ -26,6 +26,8 @@
     check: 'M5 12l5 5 9-10',
     split: 'M4 5h16v14H4zM12 5v14',
     group: 'M7 7h12v12H7zM4 4h12v0',
+    stack: 'M8 8h12v12H8zM4 16V4h12',
+    ungroup: 'M4 5h9v14H4zM13 12h8M18 9l3 3-3 3',
     term: 'M4 5h16v14H4zM7 10l3 2-3 2M12 15h4',
     files: 'M4 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2z',
     search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4',
@@ -219,6 +221,8 @@
 
   // ── Review strip: not part of the app ──
   function reviewStrip({ page, note, extra, base = '..' }) {
+    // A page drawn inside another (desktop.html puts a window behind a system dialog) shows no strip of its own.
+    if (window.top !== window) { document.documentElement.style.setProperty('--review-h', '0px'); return h('div', { hidden: true }) }
     const T = window.ALTheme
     const seg = (name, opts, now, onchange) =>
       h(

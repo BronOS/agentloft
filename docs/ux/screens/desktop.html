@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentloft — desktop app</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* The desktop app (Electron, ADR 0022) on its first run (D12), and the system's own confirmation when the desktop page
+   asks to widen access (D2). The first run is the app's page; the confirmation is drawn by macOS or GTK, not by us. */
+body { overflow: hidden; }
+.desk { height: calc(100vh - var(--review-h)); display: grid; place-items: center; background: color-mix(in srgb, var(--al-fg) 10%, var(--al-bg-bar)); }
+.appwin { position: relative; width: min(980px, calc(100vw - 48px)); height: min(680px, calc(100vh - var(--review-h) - 48px)); display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; background: var(--al-bg); border: 1px solid var(--al-border-strong); box-shadow: 0 30px 80px rgb(0 0 0 / .35); }
+.titlebar { flex: none; height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: var(--al-bg-bar); border-bottom: 1px solid var(--al-border); color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.titlebar .traffic { display: flex; gap: 8px; margin-right: 8px; }
+.titlebar .traffic span { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+.titlebar .traffic span:nth-child(2) { background: #febc2e; } .titlebar .traffic span:nth-child(3) { background: #28c840; }
+/* Hyprland draws no title bar: the window is a plain rectangle with the compositor's border. */
+[data-os='linux'] .appwin { border-radius: 8px; border: 2px solid color-mix(in srgb, var(--al-accent) 70%, transparent); }
+[data-os='linux'] .titlebar { display: none; }
+.first { flex: 1; overflow: auto; display: grid; place-items: center; padding: 32px; }
+.col { width: min(600px, 100%); display: grid; gap: 18px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.mark { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--al-accent); color: var(--al-accent-fg); font-weight: 800; font-size: 17px; letter-spacing: -.02em; }
+.col h1 { font-size: 22px; letter-spacing: -.01em; }
+.col .lede { margin: 0; color: var(--al-fg-muted); font-size: 14px; line-height: 1.5; max-width: 62ch; }
+.choices { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; }
+.choice { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 14px 16px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-surface-1); cursor: pointer; }
+.choice .ic { grid-row: span 2; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; background: var(--al-surface-3); color: var(--al-fg-muted); }
+.choice b { font-size: 14px; }
+.choice p { grid-column: 2; margin: 0; color: var(--al-fg-muted); line-height: 1.45; }
+.choice:has(input:checked) { border-color: var(--al-accent); background: var(--al-accent-soft); }
+.choice:has(input:checked) .ic { background: var(--al-accent); color: var(--al-accent-fg); }
+.choice:has(input:focus-visible) { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.choice[aria-disabled='true'] { cursor: default; border-style: dashed; background: none; }
+.choice[aria-disabled='true'] b { color: var(--al-fg-muted); }
+.choice .what { grid-column: 2; margin-top: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.choice .what code { font: 11px var(--al-font-mono); background: var(--al-surface-2); padding: 1px 4px; border-radius: 4px; color: var(--al-fg-muted); }
+.foot { display: flex; align-items: center; gap: 8px; }
+.foot .note { margin-right: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
+.steps li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+.steps li + li { border-top: 1px solid var(--al-border); }
+.steps li .t { flex: 1; }
+.steps li small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.steps li[data-st='todo'] { color: var(--al-fg-subtle); }
+.steps .ok { color: var(--al-status-waiting); display: inline-flex; }
+
+/* ── The system's confirmation, drawn as the system draws it. Not al.css: system font, system colours. ── */
+.behind { position: absolute; inset: 0; border: 0; width: 100%; height: 100%; pointer-events: none; }
+.scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .28); display: grid; place-items: start center; padding-top: 38px; }
+.sys { font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: CanvasText; }
+/* macOS: a sheet from the title bar, an alert with the app icon, two side-by-side buttons. */
+.mac-alert { width: 300px; margin-top: 0; padding: 20px 16px 16px; border-radius: 12px; text-align: center; background: #ececec; color: #1d1d1f; box-shadow: 0 0 0 .5px rgb(0 0 0 / .25), 0 20px 50px rgb(0 0 0 / .35); }
+@media (prefers-color-scheme: dark) { :root:not([data-scheme='light']) .mac-alert { background: #2c2c2e; color: #f5f5f7; } }
+[data-scheme='dark'] .mac-alert { background: #2c2c2e; color: #f5f5f7; }
+.mac-alert .icon { width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 13px; display: grid; place-items: center; background: var(--al-accent); color: var(--al-accent-fg); font-weight: 800; font-size: 20px; box-shadow: 0 2px 6px rgb(0 0 0 / .2); }
+.mac-alert h2 { margin: 0 0 6px; font-size: 13px; font-weight: 700; }
+.mac-alert p { margin: 0 0 16px; font-size: 11px; line-height: 1.4; }
+.mac-alert .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mac-alert button { height: 28px; border-radius: 6px; border: 0; font: 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: rgb(0 0 0 / .08); color: inherit; box-shadow: none; }
+[data-scheme='dark'] .mac-alert button { background: rgb(255 255 255 / .14); }
+.mac-alert button.def { background: #0a84ff; color: #fff; }
+/* GTK 4 / libadwaita: a centred alert dialog, heading and body centred, buttons in a row at the bottom. */
+.adw-alert { width: 360px; margin-top: 120px; border-radius: 14px; overflow: hidden; background: #ffffff; color: #1e1e1e; box-shadow: 0 0 0 1px rgb(0 0 0 / .1), 0 18px 48px rgb(0 0 0 / .35); font-family: 'Adwaita Sans', Cantarell, system-ui, sans-serif; }
+[data-scheme='dark'] .adw-alert { background: #383838; color: #ffffff; }
+.adw-alert .body { padding: 28px 24px 20px; text-align: center; }
+.adw-alert h2 { margin: 0 0 10px; font-size: 17px; font-weight: 800; }
+.adw-alert p { margin: 0; font-size: 14px; line-height: 1.45; opacity: .85; }
+.adw-alert .btns { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid rgb(0 0 0 / .12); }
+[data-scheme='dark'] .adw-alert .btns { border-color: rgb(255 255 255 / .12); }
+.adw-alert button { height: 46px; border: 0; border-radius: 0; background: none; color: inherit; font: 600 14px 'Adwaita Sans', Cantarell, system-ui, sans-serif; box-shadow: none; }
+.adw-alert button + button { border-left: 1px solid rgb(0 0 0 / .12); }
+[data-scheme='dark'] .adw-alert button + button { border-color: rgb(255 255 255 / .12); }
+.adw-alert button.warn { color: #c01c28; }
+[data-scheme='dark'] .adw-alert button.warn { color: #ff7b63; }
+.sysnote { position: absolute; left: 16px; bottom: 16px; max-width: 360px; }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="desk" id="desk"></div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, notice, toast, reviewStrip, params } = UI
+const OS = params.get('os') === 'linux' ? 'linux' : 'mac'
+document.documentElement.dataset.os = OS
+const here = OS === 'mac' ? 'this Mac' : 'this computer'
+const link = (l, q) => h('a', { href: `desktop.html?${q}` }, l)
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Desktop app', note: 'The first run (D12) and the system’s confirmation (D2).', extra: h('span', { class: 'rv-links' },
+  link('First run', `os=${OS}`), link('It did not start', `os=${OS}&fail=1#service`), link('Confirmation: pair a device', `os=${OS}#confirm`), link('…invite a guest', `os=${OS}&what=guest#confirm`), link(OS === 'mac' ? 'As Linux' : 'As macOS', `os=${OS === 'mac' ? 'linux' : 'mac'}${location.hash}`), h('a', { href: 'main.html' }, 'Main window')) }))
+
+const desk = document.getElementById('desk')
+const win = (title, ...kids) => h('div', { class: 'appwin' }, h('div', { class: 'titlebar' }, h('div', { class: 'traffic', 'aria-hidden': 'true' }, h('span'), h('span'), h('span')), title), ...kids)
+const choice = ({ name, value, ic, title, text, checked, disabled, chip, what }) =>
+  h('label', { class: 'choice', 'aria-disabled': disabled ? 'true' : null }, h('input', { type: 'radio', name, value, checked, disabled }), h('span', { class: 'ic' }, icon(ic)), h('b', {}, title), chip || h('span'), h('p', {}, text), what ? h('div', { class: 'what' }, what) : null)
+
+function choose() {
+  return win('agentloft', h('div', { class: 'first' }, h('form', { class: 'col', onsubmit: (e) => { e.preventDefault(); location.hash = 'service' } },
+    h('div', { class: 'brand' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, 'al'), h('h1', {}, 'Welcome to agentloft')),
+    h('p', { class: 'lede' }, 'agentloft keeps your terminals and agents running in the background, so closing a window never stops them. Where should they run?'),
+    h('fieldset', { class: 'choices' }, h('legend', { class: 'al-sr' }, 'Where agentloft runs'),
+      choice({ name: 'where', value: 'here', ic: 'cpu', title: `Use ${here}`, text: `Projects, terminals and agents live on ${here}. You can let other devices in later.`, checked: true }),
+      choice({ name: 'where', value: 'remote', ic: 'globe', title: 'Connect to another computer', text: 'Use agentloft on a server or another Mac over SSH, with nothing installed here.', disabled: true, chip: h('span', { class: 'al-chip' }, 'Coming later'), what: 'Not in this version: it comes with remote access. Until then, open agentloft on that computer and pair this one from there.' })),
+    h('div', { class: 'foot' }, h('span', { class: 'note' }, 'Nothing is installed or started until you continue.'), h('button', { class: 'al-primary', autofocus: true }, 'Continue')))))
+}
+function service() {
+  const plist = OS === 'mac' ? '~/Library/LaunchAgents/dev.agentloft.daemon.plist' : '~/.config/systemd/user/agentloft.service'
+  return win('agentloft', h('div', { class: 'first' }, h('form', { class: 'col', onsubmit: (e) => { e.preventDefault(); location.hash = params.get('fail') ? 'failed' : 'starting' } },
+    h('h1', {}, 'How should agentloft start?'),
+    h('p', { class: 'lede' }, 'agentloft is a small background program. The app is a window onto it.'),
+    h('fieldset', { class: 'choices' }, h('legend', { class: 'al-sr' }, 'How agentloft starts'),
+      choice({ name: 'svc', value: 'login', ic: 'power', title: 'Start when I log in', chip: h('span', { class: 'al-chip', 'data-tone': 'accent' }, 'Recommended'), checked: true, text: 'agentloft starts in the background at login and again if it stops, so your sessions are there whenever you open the app.',
+        what: [`Adds ${OS === 'mac' ? 'a login item (a launchd agent)' : 'a systemd user service'}: `, h('code', {}, plist), '. Remove it any time in Settings › General.'] }),
+      choice({ name: 'svc', value: 'app', ic: 'window', title: 'Only when I open the app', text: 'Nothing is installed. The app starts agentloft when it opens; it keeps running after the app closes, until you log out or restart.', what: 'You can add the login item later in Settings › General.' })),
+    h('div', { class: 'foot' }, h('a', { class: 'al-btn al-ghost', href: '#choose' }, 'Back'), h('span', { class: 'note' }), h('button', { class: 'al-primary', autofocus: true }, 'Start agentloft')))))
+}
+function starting(failed) {
+  const rows = [['Adding the login item', 'done', OS === 'mac' ? 'launchd agent dev.agentloft.daemon' : 'agentloft.service, enabled'], ['Starting agentloft', failed ? 'failed' : 'busy', failed ? 'Port 7433 is in use by another program (node, process 4121)' : 'on port 7433'], ['Signing this app in', 'todo', 'with this computer’s own key, no link needed']]
+  const mark = (s) => (s === 'done' ? h('span', { class: 'ok' }, icon('check', 'done')) : s === 'busy' ? status('busy') : s === 'failed' ? status('exited') : status('unknown'))
+  const col = h('div', { class: 'col' }, h('h1', {}, failed ? 'agentloft did not start' : 'Starting agentloft…'),
+    h('ol', { class: 'steps', role: 'list' }, rows.map(([t, s, d]) => h('li', { 'data-st': s }, mark(s), h('span', { class: 't' }, t, h('br'), h('small', {}, d))))),
+    failed ? notice({ tone: 'error', title: 'Port 7433 is taken', text: 'Another program is listening where agentloft wants to. Stop that program, or start agentloft on another port. The login item is installed and will try again at the next login.', actions: [{ label: 'Try again', primary: true, onclick: () => (location.hash = 'starting') }, { label: 'Use another port…', ghost: true }, { label: 'Show the log', ghost: true }] }) : null,
+    h('div', { class: 'foot' }, h('span', { class: 'note' }, failed ? '' : 'This takes a few seconds the first time.')))
+  if (!failed) setTimeout(() => { if (location.hash === '#starting') location.hash = 'ready' }, 1800)
+  return win('agentloft', h('div', { class: 'first' }, col))
+}
+function ready() {
+  return win('agentloft', h('div', { class: 'first' }, h('div', { class: 'col' },
+    h('div', { class: 'brand' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, 'al'), h('h1', {}, 'agentloft is running')),
+    h('p', { class: 'lede' }, `It starts when you log in. Open a project folder to start your first terminal; each project gets its own window.`),
+    h('div', { class: 'foot' }, h('span', { class: 'note' }, 'Running on port 7433 · started at login'), h('a', { class: 'al-btn al-primary', href: 'main.html', autofocus: true }, icon('folder'), 'Open a project…')))))
+}
+// D2: the desktop page asks to widen access; the app's main process asks the person in a system dialog first.
+function confirm() {
+  const what = params.get('what') || 'pair'
+  const T = {
+    pair: ['Allow agentloft to pair a new device?', 'A sign-in link for another device will be created. That device gets full access to your projects and terminals. Allow it only if you just chose “Pair a device”.'],
+    guest: ['Allow agentloft to invite a guest to harbor-api?', 'A one-time invite link will be created. Whoever opens it can watch the shared tabs of harbor-api. Allow it only if you just chose “Invite”.']
+  }[what]
+  const allow = () => toast(what === 'pair' ? 'Pairing link created' : 'Invite link created')
+  const deny = () => toast('Nothing was created. The page is told you said no.')
+  const alert = OS === 'mac'
+    ? h('div', { class: 'mac-alert sys', role: 'alertdialog', 'aria-labelledby': 'sa-t', 'aria-describedby': 'sa-d' }, h('div', { class: 'icon', 'aria-hidden': 'true' }, 'al'), h('h2', { id: 'sa-t' }, T[0]), h('p', { id: 'sa-d' }, T[1]), h('div', { class: 'btns' }, h('button', { onclick: allow }, 'Allow'), h('button', { class: 'def', autofocus: true, onclick: deny }, 'Don’t Allow')))
+    : h('div', { class: 'adw-alert sys', role: 'alertdialog', 'aria-labelledby': 'sa-t', 'aria-describedby': 'sa-d' }, h('div', { class: 'body' }, h('h2', { id: 'sa-t' }, T[0]), h('p', { id: 'sa-d' }, T[1])), h('div', { class: 'btns' }, h('button', { autofocus: true, onclick: deny }, 'Don’t Allow'), h('button', { class: 'warn', onclick: allow }, 'Allow')))
+  const w = win('harbor-api — agentloft', h('div', { style: { position: 'relative', flex: 1 } }, Object.assign(h('iframe', { class: 'behind', src: `access.html#${what === 'pair' ? 'pair' : 'invite'}`, title: 'The agentloft window behind the confirmation' }), { inert: true }), h('div', { class: 'scrim' }, alert)))
+  return [w, h('div', { class: 'sysnote' }, notice({ tone: 'info', title: `Drawn by ${OS === 'mac' ? 'macOS' : 'GTK'}, not by the page`, text: 'The app’s main process shows it before any pairing link, invite or sign-in link is made from the desktop window. A script in the page cannot see or answer it (D2). The default button is Don’t Allow.' }))]
+}
+function draw() {
+  const r = location.hash.slice(1) || 'choose'
+  const v = { choose, service, starting: () => starting(false), failed: () => starting(true), ready, confirm }[r] || choose
+  desk.replaceChildren(...[v()].flat())
+  desk.querySelector('[autofocus]')?.focus()
+}
+addEventListener('hashchange', draw)
+draw()
+</script>
+</body>
+</html>

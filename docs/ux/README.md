@@ -18,8 +18,9 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
 - `index.html`: start here. It links every screen and Oleg's flows, one click each.
 - `system/`: the design system. `themes.js` holds the themes as data, `al.css` is the component stylesheet, and
   `plugin-view.js` passes the colours into a plugin iframe. `index.html` shows every component once.
-- `screens/`: `main.html` (the window), `settings.html` (settings and plugins), `access.html` (machines, devices,
-  sign-in, guests) and `browser.html`.
+- `screens/`: `main.html` (the window: tabs on top, a split or a tab group as one tab with a ▾ list, the panels, the overlay stack), `settings.html` (settings
+  and plugins), `access.html` (machines, devices, sign-in, guests), `browser.html` and `desktop.html` (the desktop
+  app's first run and the system's confirmation).
 - `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip.
 - `open-questions.md`: the three questions, now answered (D-3 to D-5). `directions.md` and `directions/`: the Step 5
   directions, kept as the record of why C was chosen.
@@ -37,7 +38,7 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
 - **Nothing is silently off.** Every off, held, blocked or refused state shows a notice where it happens: what, why,
   and a button that fixes it. Notices sit beside the terminal's text, never over it.
 - **Keyboard first, but no chord is required.** Every key has a button. Nothing binds bare Space or hold-Space
-  (dictation). The quick terminal is Ctrl+` and the bottom panel ⌘J (D-2).
+  (dictation). The quick terminal is Ctrl+` and the bottom panel ⌘J (D-2). Split right is ⇧⌘D, never ⌘D.
 - **Settings:** a page per installed plugin after the app's pages. The project-or-all-projects choice is made on each
   setting's own row (D-5), never through a gear per card, a "This Project" page or a filter.
 - **Plugins:** Installed and Discover are separate places. Install shows the permissions in plain words, turns the
