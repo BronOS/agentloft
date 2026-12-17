@@ -53,3 +53,37 @@ async fn a_guest_that_never_syncs_is_not_told_of_a_tab_outside_its_view() {
     let got = within(&mut guest, Duration::from_millis(1000)).await;
     assert!(got.iter().any(|v| v["topic"] == "layout.changed"), "its own tab closed: {got:?}");
 }
+
+/// A terminal in a panel is not the guest's to see: renaming it or moving it between panels sends a guest of scope
+/// `all` nothing. Renaming a tab of the main area does reach it.
+#[tokio::test]
+async fn a_change_in_a_panel_is_silent_for_a_guest() {
+    let folder = Folder::new("guest-panel");
+    let d = Daemon::start(&folder.0);
+    let mut owner = tcp(&d).await;
+    owner.hello(&d.token).await;
+    let project = owner.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let open = json!({"project": project, "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+    let main = owner.call("terminal.open", open.clone()).await["result"]["terminal"].clone();
+    let panel = owner.call("terminal.open", open).await["result"]["terminal"].clone();
+    let dock = |zone: &str| json!({"project": project, "item": {"kind": "terminal", "terminal": panel}, "to": {"kind": "dock", "where": zone}});
+    assert!(owner.call("layout.move", dock("bottom")).await["result"].is_object());
+    let invite = json!({"project": project, "name": "All", "scope": "all", "tabs": [], "expires": "hour"});
+    let invite = owner.call("access.invite", invite).await;
+    let link = invite["result"]["link"].as_str().unwrap_or_else(|| panic!("{invite}")).to_string();
+    let mut guest = tcp(&d).await;
+    assert_eq!(guest.hello(&credential(&redeem(&d, "invite", &secret(&link)).await)).await["type"], "welcome");
+    within(&mut guest, Duration::from_millis(200)).await;
+
+    owner.call("terminal.rename", json!({"terminal": panel, "title": "Hidden name"})).await;
+    assert!(owner.call("layout.move", dock("right")).await["result"].is_object());
+    let got = within(&mut guest, Duration::from_millis(500)).await;
+    assert!(got.is_empty(), "a change in a panel reached the guest: {got:?}");
+    assert!(!guest.seen.iter().any(|f| f.contains("Hidden name")));
+
+    // Positive control: a tab of the main area renamed is sent.
+    owner.call("terminal.rename", json!({"terminal": main, "title": "Shared"})).await;
+    let got = within(&mut guest, Duration::from_millis(1000)).await;
+    assert!(!got.is_empty(), "a main tab renamed: nothing sent");
+}

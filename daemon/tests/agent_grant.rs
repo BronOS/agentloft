@@ -1,0 +1,168 @@
+//! An agent (`aloft` inside a terminal, by that terminal's `AGENTLOFT_TOKEN`) reaches only its own: it opens overlays
+//! in its own project and edits its own frame (and, with overlays, the frames of what it opened); every other method
+//! is refused, `frame.press` and `layout.*` included. The real daemon; the token is read from a tab's program.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::*;
+use serde_json::{Value, json};
+
+/// The daemon's ids an agent's calls aim at.
+struct World {
+    d: Daemon,
+    /// The agent's project and terminal; another terminal of that project, opened by the owner; another project and
+    /// its terminal.
+    a: String,
+    mine: u64,
+    other: u64,
+    b: String,
+    elsewhere: u64,
+    token: String,
+    _folder: Folder,
+}
+
+async fn world() -> World {
+    let folder = Folder::new("agent-grant");
+    let (fa, fb) = (folder.0.join("a"), folder.0.join("b"));
+    std::fs::create_dir_all(&fa).unwrap();
+    std::fs::create_dir_all(&fb).unwrap();
+    let d = Daemon::start(&folder.0);
+    let mut owner = tcp(&d).await;
+    owner.hello(&d.token).await;
+    let project = async |owner: &mut Ws<tokio::net::TcpStream>, f: &std::path::Path| {
+        let p = owner.call("project.add", json!({"folder": f})).await;
+        p["result"]["id"].as_str().unwrap_or_else(|| panic!("{p}")).to_string()
+    };
+    let (a, b) = (project(&mut owner, &fa).await, project(&mut owner, &fb).await);
+    let open = async |owner: &mut Ws<tokio::net::TcpStream>, project: &str, argv: Value| {
+        let launch = json!({"kind": "command", "argv": argv});
+        let t =
+            owner.call("terminal.open", json!({"project": project, "launch": launch, "cols": 80, "rows": 24})).await;
+        t["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{t}"))
+    };
+    let file = folder.0.join("token");
+    let script = format!("printf %s \"$AGENTLOFT_TOKEN\" > {}; exec sleep 300", file.display());
+    let mine = open(&mut owner, &a, json!(["sh", "-c", script])).await;
+    let other = open(&mut owner, &a, json!(["sleep", "300"])).await;
+    let elsewhere = open(&mut owner, &b, json!(["sleep", "300"])).await;
+    let deadline = Instant::now() + WAIT;
+    let token = loop {
+        let t = std::fs::read_to_string(&file).unwrap_or_default();
+        if !t.is_empty() {
+            break t;
+        }
+        assert!(Instant::now() < deadline, "the tab's program wrote its token");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    World { d, a, mine, other, b, elsewhere, token, _folder: folder }
+}
+
+async fn agent(w: &World) -> Ws<tokio::net::UnixStream> {
+    let mut ws = unix(&w.d).await;
+    let welcome = ws.hello(&w.token).await;
+    assert_eq!(welcome["principal"]["kind"], "agent", "{welcome}");
+    assert_eq!(welcome["principal"]["project"], json!(w.a), "{welcome}");
+    ws
+}
+
+fn refused(answer: &Value) -> bool {
+    answer["error"]["code"] == "refused"
+}
+
+#[tokio::test]
+async fn an_agent_reaches_only_its_own() {
+    let w = world().await;
+    let mut ag = agent(&w).await;
+    // Its own: past the grant (the handler answers, whatever it says).
+    let own = [
+        ("overlay.open", json!({"project": w.a, "launch": {"kind": "shell"}})),
+        ("frame.set", json!({"terminal": w.mine, "title": "mine"})),
+        ("overlay.close", json!({"terminal": w.mine})),
+    ];
+    for (method, params) in own {
+        let answer = ag.call(method, params).await;
+        assert!(!refused(&answer), "{method} on its own: {answer}");
+    }
+    // Not its own: refused.
+    let others = [
+        ("overlay.open", json!({"project": w.b, "launch": {"kind": "shell"}})),
+        ("frame.set", json!({"terminal": w.other, "title": "x"})),
+        ("frame.set", json!({"terminal": w.elsewhere, "title": "x"})),
+        ("overlay.close", json!({"terminal": w.other})),
+        ("frame.press", json!({"terminal": w.mine, "button": "b"})),
+    ];
+    for (method, params) in others {
+        let answer = ag.call(method, params.clone()).await;
+        assert!(refused(&answer), "{method} {params}: {answer}");
+    }
+}
+
+/// Params for every method, aimed at what is not the agent's: the owner's terminal in its project, or the other
+/// project for an overlay.
+fn aimed_elsewhere(w: &World, method: &str) -> Value {
+    let (a, t) = (&w.a, w.other);
+    match method {
+        "system.ping"
+        | "system.fonts"
+        | "state.sync"
+        | "access.pairLink"
+        | "agents.list"
+        | "daemon.stop"
+        | "access.windowTicket" => json!({}),
+        "access.approve" => json!({"what": {"kind": "pair"}}),
+        "terminal.openEntry" => json!({"project": a, "entry": "shell", "cols": 80, "rows": 24}),
+        "layout.move" => json!({"project": a, "item": {"kind": "terminal", "terminal": t}, "to": {"kind": "tab"}}),
+        "layout.rename" => json!({"project": a, "node": "n1", "name": "x"}),
+        "layout.dissolve" => json!({"project": a, "node": "n1"}),
+        "overlay.open" => json!({"project": w.b, "launch": {"kind": "shell"}}),
+        "overlay.close" => json!({"terminal": t}),
+        "frame.set" => json!({"terminal": t, "title": "x"}),
+        "frame.press" => json!({"terminal": w.mine, "button": "b"}),
+        "project.add" => json!({"folder": "/"}),
+        "project.update" => json!({"project": a, "name": "x"}),
+        "project.remove" => json!({"project": a}),
+        "terminal.open" => json!({"project": a, "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
+        "terminal.close" | "terminal.restart" | "terminal.detach" | "terminal.fit" => json!({"terminal": t}),
+        "terminal.rename" => json!({"terminal": t, "title": "x"}),
+        "terminal.attach" | "terminal.viewport" => json!({"terminal": t, "cols": 80, "rows": 24}),
+        "terminal.input" => json!({"terminal": t, "data": "x"}),
+        "client.appearance" => json!({"termFg": "#000000", "termBg": "#ffffff", "cursor": "#000000"}),
+        "settings.set" => json!({"key": "cursorBlink", "value": false}),
+        "access.invite" => json!({"project": a, "name": "x", "scope": "all", "tabs": [], "expires": "hour"}),
+        "access.revokeInvite" => json!({"invite": "i1"}),
+        "access.removeGuest" => json!({"guest": "g1"}),
+        "access.removeDevice" => json!({"device": "d1"}),
+        other => panic!("no params for {other}: add them here"),
+    }
+}
+
+/// Over the whole method list: everything but liveness is refused, its own project's and terminal's included where
+/// the method is not one of its rights.
+#[tokio::test]
+async fn every_other_method_refuses_an_agent() {
+    let w = world().await;
+    let mut ag = agent(&w).await;
+    for m in agentloft_protocol::all_methods() {
+        let answer = ag.call(m.name, aimed_elsewhere(&w, m.name)).await;
+        if m.capability == agentloft_protocol::Capability::Connected {
+            assert!(!refused(&answer), "{}: {answer}", m.name);
+        } else {
+            assert!(refused(&answer), "{}: {answer}", m.name);
+        }
+    }
+    // Its own terminal for what is not a frame right: watching, typing, closing.
+    for (method, params) in [
+        ("terminal.attach", json!({"terminal": w.mine, "cols": 80, "rows": 24})),
+        ("terminal.input", json!({"terminal": w.mine, "data": "x"})),
+        ("terminal.close", json!({"terminal": w.mine})),
+        (
+            "layout.move",
+            json!({"project": w.a, "item": {"kind": "terminal", "terminal": w.mine}, "to": {"kind": "tab"}}),
+        ),
+    ] {
+        let answer = ag.call(method, params).await;
+        assert!(refused(&answer), "{method} on its own terminal: {answer}");
+    }
+}
