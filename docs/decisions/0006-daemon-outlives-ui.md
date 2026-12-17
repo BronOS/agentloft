@@ -1,6 +1,7 @@
 # 0006. The daemon outlives the UI; quitting is configurable
 
-Status: accepted (2026-12-15, brainstorm)
+Status: accepted (2026-12-15, brainstorm). Its "the next launch starts fresh" after a stop is superseded by ADR 0023:
+the next start restores the layout, as after any restart.
 
 ## Context
 cc-cockpit kills every session on quit and resumes Claude tabs at start; shells, builds and dev servers are lost.
