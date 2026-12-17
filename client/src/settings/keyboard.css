@@ -1,0 +1,14 @@
+/* Settings › Keyboard: a table of keys with the browser's column (as the mock-up's settings.html). Scoped to the
+   page's groups, so the plain `.kb-row` elsewhere keeps its two columns. */
+.al-set-group .kb-row { grid-template-columns: minmax(0, 1fr) 150px 170px; }
+.al-set-group .kb-row small { display: block; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.al-set-group .kb-head { padding-block: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); font-weight: 600; }
+.al-set-group .kb-row .same { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.al-set-group .kb-row .keys.lost kbd { text-decoration: line-through; color: var(--al-fg-subtle); }
+.al-set-group .kb-row .conf { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.al-set-group .kb-row .conf .al-chip { white-space: normal; }
+.kb-empty { margin: 0; padding: 10px 14px; }
+
+/* Settings › General: the list of what "Stop everything" ends. */
+.stop-list h2 { margin: 14px 0 4px; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-muted); }
+.stop-list ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }

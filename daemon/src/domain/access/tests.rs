@@ -1,3 +1,4 @@
+use crate::ports::CreateTab as _;
 use std::sync::{Arc, Barrier};
 
 use agentloft_protocol::ErrorCode;
@@ -73,8 +74,7 @@ fn an_only_scope_keeps_the_tabs_still_open() {
     let work = tempfile::tempdir().unwrap();
     let d = SqlDomains::memory(clock()).unwrap();
     let p = project(&d, &work);
-    let t: Vec<_> =
-        (0..3).map(|_| d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id).collect();
+    let t: Vec<_> = (0..3).map(|_| d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id).collect();
     let only = |ids: &[TerminalId]| Scope::Only(ids.iter().copied().collect());
     d.create_invite(NewInvite { scope: only(&t[..2]), ..invite(&p, [1; 32], 2_000_000) }).unwrap();
     d.remove_terminal(t[0]).unwrap();
@@ -89,7 +89,7 @@ fn an_only_scope_keeps_the_tabs_still_open() {
     assert!(stored_tabs(&d, &g.id).is_empty());
     let other = tempfile::tempdir().unwrap();
     let q = project(&d, &other);
-    let elsewhere = d.create_terminal(&q, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+    let elsewhere = d.create_tab(&q, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
     let err = d.create_invite(NewInvite { scope: only(&[elsewhere]), ..invite(&p, [3; 32], 2_000_000) });
     assert!(matches!(err, Err(DomainError::Invalid(_))), "a tab of another project");
 }

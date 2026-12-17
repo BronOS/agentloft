@@ -3,7 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use agentloft_protocol::{CloseOnExit, MenuEntry, MenuScope, Scheme, SettingChange, Settings, SettingsChanged, Theme};
+use agentloft_protocol::{
+    AgentId, CloseOnExit, EntryPlace, KeyPreset, MenuEntry, MenuScope, Preset, Scheme, SettingChange, Settings,
+    SettingsChanged, Shortcut, Theme, WhenAppQuits,
+};
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, name_ok};
@@ -11,34 +14,132 @@ use crate::ports::{DomainError, Launch, SettingsStore};
 
 /// The id of the menu entry that starts the login shell; `newTabDefault` may always name it.
 pub const SHELL: &str = "shell";
+/// The quick terminal's entry: always in the menu, always an overlay.
+pub const QUICK: &str = "quick";
+/// The built-in terminal font, the default.
+pub const BUILT_IN_FONT: &str = "JetBrains Mono";
+/// An overlay entry's size, percent of the window.
+const ENTRY_SIZES: std::ops::RangeInclusive<u8> = 40..=100;
+/// The most entries the menu holds.
+const MAX_ENTRIES: usize = crate::layout::MAX_ENTRIES as usize;
+/// An agent's id length, in characters.
+const MAX_AGENT_ID: usize = 64;
 /// The terminal font sizes accepted, in CSS pixels.
 const TERM_SIZES: std::ops::RangeInclusive<u16> = 8..=32;
 /// A menu entry's label and id lengths, in characters.
 const MAX_LABEL: usize = 60;
 const MAX_ENTRY_ID: usize = 64;
 
-/// The settings of a new install (the settings mock-up's defaults). `claude` and `codex` are plain commands the
-/// person may edit or delete: no behaviour hangs on them.
+/// The settings of a new install (the settings mock-up's defaults). `claude` and `codex` are entries the person may
+/// edit or delete: no behaviour hangs on them. The quick terminal may change its key, never go.
 pub fn defaults() -> Settings {
-    let entry =
-        |id: &str, label: &str, launch| MenuEntry { id: id.into(), label: label.into(), launch, scope: MenuScope::All };
-    let command = |p: &str| Launch::Command { argv: vec![p.into()] };
+    let entry = |id: &str, label: &str, launch| MenuEntry {
+        id: id.into(),
+        label: label.into(),
+        launch,
+        scope: MenuScope::All,
+        place: EntryPlace::Tab,
+        size: None,
+        shortcut: None,
+    };
+    let agent = |a: &str| Launch::Agent { agent: AgentId(a.into()), model: None, effort: None };
     Settings {
         theme: Theme::Hearth,
         scheme: Scheme::System,
-        term_font: "Menlo".into(),
+        term_font: BUILT_IN_FONT.into(),
         term_size: 13,
         cursor_blink: false,
         new_tab_menu: vec![
             entry(SHELL, "Shell", Launch::Shell),
-            entry("claude", "claude", command("claude")),
-            entry("codex", "codex", command("codex")),
+            entry("claude", "claude", agent("claude")),
+            entry("codex", "codex", agent("codex")),
+            quick_entry(),
         ],
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
         close_on_exit: CloseOnExit::Success,
+        overlay_size: 90,
+        key_preset: KeyPreset { mac: Preset::Cmd, other: Preset::Ctrl },
+        when_app_quits: WhenAppQuits::Keep,
     }
 }
+
+/// The quick terminal as seeded: the login shell, over the window, on Ctrl+`.
+pub fn quick_entry() -> MenuEntry {
+    MenuEntry {
+        id: QUICK.into(),
+        label: "Quick terminal".into(),
+        launch: Launch::Shell,
+        scope: MenuScope::All,
+        place: EntryPlace::Overlay,
+        size: None,
+        shortcut: Some(Shortcut { code: "Backquote".into(), ctrl: true, alt: false, shift: false, meta: false }),
+    }
+}
+
+/// Whether two entries' scopes can show in one project: then one chord cannot serve both.
+fn meet(a: &MenuScope, b: &MenuScope) -> bool {
+    match (a, b) {
+        (MenuScope::All, _) | (_, MenuScope::All) => true,
+        (MenuScope::Project(x), MenuScope::Project(y)) => x == y,
+    }
+}
+
+/// The checks every menu passes, in both models: lengths, ids, sizes, chords, and the quick terminal.
+pub(crate) fn menu_ok(
+    entries: &[MenuEntry],
+    project_exists: &dyn Fn(&agentloft_protocol::ProjectId) -> bool,
+) -> Result<(), DomainError> {
+    let invalid = |why: String| Err(DomainError::Invalid(why));
+    if entries.len() > MAX_ENTRIES {
+        return invalid(format!("the menu holds at most {MAX_ENTRIES} entries"));
+    }
+    let mut ids = BTreeSet::new();
+    for (i, e) in entries.iter().enumerate() {
+        let label = crate::label::clean(&e.label).trim().chars().count();
+        if label == 0 || label > MAX_LABEL {
+            return invalid(format!("a menu label is 1 to {MAX_LABEL} characters"));
+        }
+        let id = e.id.chars().count();
+        if id == 0 || id > MAX_ENTRY_ID {
+            return invalid(format!("a menu entry's id is 1 to {MAX_ENTRY_ID} characters"));
+        }
+        if !ids.insert(e.id.as_str()) {
+            return invalid(format!("two menu entries are {}", e.id));
+        }
+        match &e.launch {
+            Launch::Command { argv } if argv.first().is_none_or(|p| p.is_empty()) => {
+                return invalid(format!("the entry {} needs a program", e.label));
+            }
+            Launch::Agent { agent, .. } if agent.0.is_empty() || agent.0.chars().count() > MAX_AGENT_ID => {
+                return invalid(format!("an agent's id is 1 to {MAX_AGENT_ID} characters"));
+            }
+            _ => {}
+        }
+        if e.size.is_some_and(|s| !ENTRY_SIZES.contains(&s)) {
+            return invalid(format!("an overlay's size is {} to {}", ENTRY_SIZES.start(), ENTRY_SIZES.end()));
+        }
+        if let MenuScope::Project(p) = &e.scope
+            && !project_exists(p)
+        {
+            return invalid(format!("the entry {} names a project that does not exist", e.label));
+        }
+        if let Some(chord) = &e.shortcut
+            && let Some(other) =
+                entries[..i].iter().find(|o| o.shortcut.as_ref() == Some(chord) && meet(&o.scope, &e.scope))
+        {
+            return invalid(format!("the entries {} and {} have one key", other.label, e.label));
+        }
+    }
+    match entries.iter().find(|e| e.id == QUICK) {
+        None => invalid("the quick terminal stays in the menu".into()),
+        Some(q) if q.place != EntryPlace::Overlay => invalid("the quick terminal stays an overlay".into()),
+        Some(_) => Ok(()),
+    }
+}
+
+/// The overlay sizes the setting takes, percent of the window.
+pub const OVERLAY_SIZES: [u8; 5] = [100, 90, 80, 70, 60];
 
 /// Every setting as stored: one key per field, named as on the wire.
 fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
@@ -55,6 +156,9 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("newTabDefault", v(&s.new_tab_default)),
         ("switchToOpened", v(&s.switch_to_opened)),
         ("closeOnExit", v(&s.close_on_exit)),
+        ("overlaySize", v(&s.overlay_size)),
+        ("keyPreset", v(&s.key_preset)),
+        ("whenAppQuits", v(&s.when_app_quits)),
     ]
 }
 
@@ -105,6 +209,9 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::NewTabDefault(v) => s.new_tab_default = v,
         SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
         SettingChange::CloseOnExit(v) => s.close_on_exit = v,
+        SettingChange::OverlaySize(v) => s.overlay_size = v,
+        SettingChange::KeyPreset(v) => s.key_preset = v,
+        SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
     }
 }
 
@@ -123,33 +230,10 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
             invalid(format!("termSize is {} to {}", TERM_SIZES.start(), TERM_SIZES.end()))
         }
         SettingChange::TermFont(v) => name_ok(v).map(drop),
-        SettingChange::NewTabMenu(entries) => {
-            let mut ids = BTreeSet::new();
-            for e in entries {
-                let label = e.label.trim().chars().count();
-                if label == 0 || label > MAX_LABEL {
-                    return invalid(format!("a menu label is 1 to {MAX_LABEL} characters"));
-                }
-                let id = e.id.chars().count();
-                if id == 0 || id > MAX_ENTRY_ID {
-                    return invalid(format!("a menu entry's id is 1 to {MAX_ENTRY_ID} characters"));
-                }
-                if !ids.insert(e.id.as_str()) {
-                    return invalid(format!("two menu entries are {}", e.id));
-                }
-                if let Launch::Command { argv } = &e.launch
-                    && argv.first().is_none_or(|p| p.is_empty())
-                {
-                    return invalid(format!("the entry {} needs a program", e.label));
-                }
-                if let MenuScope::Project(p) = &e.scope
-                    && m.project(p).is_none()
-                {
-                    return invalid(format!("the entry {} names a project that does not exist", e.label));
-                }
-            }
-            Ok(())
+        SettingChange::OverlaySize(v) if !OVERLAY_SIZES.contains(v) => {
+            invalid("overlaySize is 100, 90, 80, 70 or 60".into())
         }
+        SettingChange::NewTabMenu(entries) => menu_ok(entries, &|p| m.project(p).is_some()),
         SettingChange::NewTabDefault(id) => {
             if id != SHELL && !m.settings.new_tab_menu.iter().any(|e| &e.id == id) {
                 return invalid(format!("no menu entry {id}"));
@@ -161,7 +245,10 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::Scheme(_)
         | SettingChange::CursorBlink(_)
         | SettingChange::SwitchToOpened(_)
-        | SettingChange::CloseOnExit(_) => Ok(()),
+        | SettingChange::CloseOnExit(_)
+        | SettingChange::OverlaySize(_)
+        | SettingChange::KeyPreset(_)
+        | SettingChange::WhenAppQuits(_) => Ok(()),
     }
 }
 
@@ -175,7 +262,10 @@ impl SettingsStore for SqlDomains {
             let change = match change {
                 SettingChange::TermFont(v) => SettingChange::TermFont(v.trim().to_string()),
                 SettingChange::NewTabMenu(entries) => SettingChange::NewTabMenu(
-                    entries.into_iter().map(|e| MenuEntry { label: e.label.trim().to_string(), ..e }).collect(),
+                    entries
+                        .into_iter()
+                        .map(|e| MenuEntry { label: crate::label::clean(&e.label).trim().to_string(), ..e })
+                        .collect(),
                 ),
                 other => other,
             };
@@ -208,17 +298,36 @@ mod tests {
     }
 
     fn entry(id: &str, label: &str, launch: Launch, scope: MenuScope) -> MenuEntry {
-        MenuEntry { id: id.into(), label: label.into(), launch, scope }
+        MenuEntry {
+            id: id.into(),
+            label: label.into(),
+            launch,
+            scope,
+            place: Default::default(),
+            size: None,
+            shortcut: None,
+        }
+    }
+
+    /// A menu change with the quick terminal, which every menu keeps.
+    fn menu(mut entries: Vec<MenuEntry>) -> SettingChange {
+        entries.push(quick_entry());
+        SettingChange::NewTabMenu(entries)
     }
 
     #[test]
     fn a_new_install_has_the_mock_up_s_defaults() {
         let s = domains().snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
         assert_eq!((s.theme, s.scheme), (Theme::Hearth, Scheme::System));
-        assert_eq!((s.term_font.as_str(), s.term_size, s.cursor_blink, s.switch_to_opened), ("Menlo", 13, false, true));
+        assert_eq!(
+            (s.term_font.as_str(), s.term_size, s.cursor_blink, s.switch_to_opened),
+            (BUILT_IN_FONT, 13, false, true)
+        );
         let ids: Vec<_> = s.new_tab_menu.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, ["shell", "claude", "codex"]);
-        assert_eq!(s.new_tab_menu[1].launch, Launch::Command { argv: vec!["claude".into()] });
+        assert_eq!(ids, ["shell", "claude", "codex", QUICK]);
+        let agent = Launch::Agent { agent: AgentId("claude".into()), model: None, effort: None };
+        assert_eq!(s.new_tab_menu[1].launch, agent);
+        assert_eq!(s.new_tab_menu[3], quick_entry());
         assert_eq!(s.new_tab_default, "shell");
     }
 
@@ -233,19 +342,14 @@ mod tests {
             SettingChange::TermSize(33),
             SettingChange::TermFont("  ".into()),
             SettingChange::NewTabDefault("nowhere".into()),
-            SettingChange::NewTabMenu(vec![entry("a", "", Launch::Shell, MenuScope::All)]),
-            SettingChange::NewTabMenu(vec![entry("a", &"x".repeat(61), Launch::Shell, MenuScope::All)]),
-            SettingChange::NewTabMenu(vec![shell("")]),
-            SettingChange::NewTabMenu(vec![shell(&"i".repeat(65))]),
-            SettingChange::NewTabMenu(vec![shell("a"), shell("a")]),
-            SettingChange::NewTabMenu(vec![entry("a", "a", Launch::Command { argv: vec![] }, MenuScope::All)]),
-            SettingChange::NewTabMenu(vec![entry("a", "a", Launch::Command { argv: vec!["".into()] }, MenuScope::All)]),
-            SettingChange::NewTabMenu(vec![entry(
-                "a",
-                "a",
-                Launch::Shell,
-                MenuScope::Project(ProjectId("p_gone".into())),
-            )]),
+            menu(vec![entry("a", "", Launch::Shell, MenuScope::All)]),
+            menu(vec![entry("a", &"x".repeat(61), Launch::Shell, MenuScope::All)]),
+            menu(vec![shell("")]),
+            menu(vec![shell(&"i".repeat(65))]),
+            menu(vec![shell("a"), shell("a")]),
+            menu(vec![entry("a", "a", Launch::Command { argv: vec![] }, MenuScope::All)]),
+            menu(vec![entry("a", "a", Launch::Command { argv: vec!["".into()] }, MenuScope::All)]),
+            menu(vec![entry("a", "a", Launch::Shell, MenuScope::Project(ProjectId("p_gone".into())))]),
         ];
         let before = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings;
         for change in bad {
@@ -260,8 +364,7 @@ mod tests {
         d.set(SettingChange::TermSize(8)).unwrap();
         d.set(SettingChange::TermSize(32)).unwrap();
         let here = entry("here", &"x".repeat(60), Launch::Shell, MenuScope::Project(p));
-        d.set(SettingChange::NewTabMenu(vec![entry(&"i".repeat(64), "Shell", Launch::Shell, MenuScope::All), here]))
-            .unwrap();
+        d.set(menu(vec![entry(&"i".repeat(64), "Shell", Launch::Shell, MenuScope::All), here])).unwrap();
         d.set(SettingChange::NewTabDefault("here".into())).unwrap();
         d.set(SettingChange::NewTabDefault(SHELL.into())).expect("the shell is always a default");
     }
@@ -275,13 +378,8 @@ mod tests {
             d.set(SettingChange::Theme(Theme::Sage)).unwrap();
             d.set(SettingChange::TermSize(16)).unwrap();
             d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
-            d.set(SettingChange::NewTabMenu(vec![entry(
-                "vim",
-                "Vim",
-                Launch::Command { argv: vec!["vim".into()] },
-                MenuScope::All,
-            )]))
-            .unwrap();
+            d.set(menu(vec![entry("vim", "Vim", Launch::Command { argv: vec!["vim".into()] }, MenuScope::All)]))
+                .unwrap();
             let s = d.set(SettingChange::NewTabDefault("vim".into())).unwrap();
             d.store()
                 .write(|tx| {
@@ -328,7 +426,68 @@ mod tests {
     fn dropping_the_default_s_entry_falls_back_to_the_shell() {
         let d = domains();
         d.set(SettingChange::NewTabDefault("claude".into())).unwrap();
-        let s = d.set(SettingChange::NewTabMenu(vec![entry(SHELL, "Shell", Launch::Shell, MenuScope::All)])).unwrap();
+        let s = d.set(menu(vec![entry(SHELL, "Shell", Launch::Shell, MenuScope::All)])).unwrap();
         assert_eq!(s.new_tab_default, SHELL);
+    }
+
+    #[test]
+    fn the_quick_terminal_cannot_be_removed() {
+        let d = domains();
+        let menu = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap().new_tab_menu;
+        let without: Vec<MenuEntry> = menu.iter().filter(|e| e.id != QUICK).cloned().collect();
+        let tabbed: Vec<MenuEntry> = menu
+            .iter()
+            .map(|e| if e.id == QUICK { MenuEntry { place: EntryPlace::Tab, ..e.clone() } } else { e.clone() })
+            .collect();
+        for (what, bad) in [("removed", without), ("out of the overlay", tabbed)] {
+            let err = d.set(SettingChange::NewTabMenu(bad)).unwrap_err();
+            assert!(matches!(err, DomainError::Invalid(_)), "{what}: {err:?}");
+        }
+        let keyless: Vec<MenuEntry> = menu
+            .iter()
+            .map(|e| if e.id == QUICK { MenuEntry { shortcut: None, ..e.clone() } } else { e.clone() })
+            .collect();
+        let s = d.set(SettingChange::NewTabMenu(keyless)).expect("its shortcut may go");
+        assert_eq!(s.new_tab_menu.iter().find(|e| e.id == QUICK).map(|e| e.shortcut.clone()), Some(None));
+    }
+
+    #[test]
+    fn menu_entries_keep_their_bounds() {
+        let d = domains();
+        let menu = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap().new_tab_menu;
+        let with = |e: MenuEntry| -> Vec<MenuEntry> { menu.iter().cloned().chain([e]).collect() };
+        let quick = menu.iter().find(|e| e.id == QUICK).unwrap().clone();
+        let mut extra = entry("x", "x", Launch::Shell, MenuScope::All);
+        let refused = [
+            ("a size under 40", with(MenuEntry { size: Some(39), ..extra.clone() })),
+            ("a size over 100", with(MenuEntry { size: Some(101), ..extra.clone() })),
+            ("the quick terminal's chord twice", with(MenuEntry { shortcut: quick.shortcut.clone(), ..extra.clone() })),
+            (
+                "an empty agent id",
+                with(MenuEntry {
+                    launch: Launch::Agent { agent: AgentId(String::new()), model: None, effort: None },
+                    ..extra.clone()
+                }),
+            ),
+            (
+                "a 65-character agent id",
+                with(MenuEntry {
+                    launch: Launch::Agent { agent: AgentId("a".repeat(65)), model: None, effort: None },
+                    ..extra.clone()
+                }),
+            ),
+            (
+                "65 entries",
+                menu.iter()
+                    .cloned()
+                    .chain((0..65 - menu.len()).map(|i| entry(&format!("e{i}"), "e", Launch::Shell, MenuScope::All)))
+                    .collect(),
+            ),
+        ];
+        for (what, bad) in refused {
+            assert!(matches!(d.set(SettingChange::NewTabMenu(bad)), Err(DomainError::Invalid(_))), "{what} was taken");
+        }
+        extra.size = Some(40);
+        d.set(SettingChange::NewTabMenu(with(extra))).expect("40 is a size");
     }
 }

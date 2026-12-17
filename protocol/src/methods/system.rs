@@ -47,3 +47,17 @@ impl Method for SystemFonts {
         Target::None
     }
 }
+
+pub struct DaemonStop;
+
+impl Method for DaemonStop {
+    const NAME: &'static str = "daemon.stop";
+    const DOC: &'static str =
+        "\"Stop agentloft and all sessions\": every program ends and the daemon exits; connections close with 4410.";
+    const CAPABILITY: Capability = Capability::DaemonStop;
+    type Params = Empty;
+    type Result = Empty;
+    fn target(_: &Empty) -> Target {
+        Target::None
+    }
+}

@@ -3,10 +3,12 @@
 //! presents, and looks a caller up by that hash. No type here prints a secret: [`Secret`]'s `Debug` is redacted, so
 //! a `{:?}` in a log line cannot leak one.
 
+pub mod approvals;
 pub mod end;
 pub mod front_door;
 pub mod pairing;
 pub mod socket;
+pub mod tickets;
 pub mod token_file;
 
 use std::collections::HashMap;
@@ -16,8 +18,10 @@ use agentloft_protocol::{DeviceId, TerminalId};
 use rand::TryRngCore;
 use sha2::{Digest, Sha256};
 
+use agentloft_protocol::Approve;
+
 use crate::access::Identity;
-use crate::ports::AccessStore;
+use crate::ports::{AccessStore, Clock, SystemClock};
 
 /// How many random bytes a credential carries.
 pub const SECRET_BYTES: usize = 32;
@@ -85,11 +89,16 @@ fn base64url(bytes: &[u8]) -> String {
     out
 }
 
-/// What the link-making handlers share with the front door: the waiting pairing secrets, and the port the daemon
-/// actually bound (links and the Host allowlist use it, never a configured number).
+/// What the link-making handlers share with the front door and the connections: the waiting pairing secrets, window
+/// tickets and approvals, the port the daemon actually bound (links and the Host allowlist use it, never a configured
+/// number), and the signal a requested stop fires.
 #[derive(Default)]
 pub struct Links {
     pub pairings: pairing::Pairings,
+    pub tickets: Arc<tickets::Tickets>,
+    pub approvals: approvals::Approvals<Approve>,
+    /// Fired once `daemon.stop` has answered: the daemon then ends as on SIGTERM.
+    pub stop: Arc<tokio::sync::Notify>,
     port: OnceLock<u16>,
 }
 
@@ -157,25 +166,53 @@ impl crate::ports::AgentTokens for AgentTokens {
     }
 }
 
+/// How a connection signed in: with a lasting credential, or with a desktop window's one-time ticket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInBy {
+    Credential,
+    Ticket,
+}
+
+/// Who a `hello` signed in as, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    pub who: Identity,
+    pub by: SignInBy,
+}
+
 /// Who a `hello`'s credential names, by listener. Fail closed: anything not matched below is nobody.
 ///
 /// - **TCP:** the token file's token is the trusted device `local`; a paired browser's credential is its device; a
-///   redeemed invite's credential is its guest. An empty token or an agent's token names no one here.
+///   redeemed invite's credential is its guest; last, a desktop window's ticket is the trusted device `local`, once.
+///   An empty token or an agent's token names no one here.
 /// - **Socket:** no token is the local shell (the peer's uid was checked at accept); a terminal's token is that
 ///   terminal's agent. Anything else, the token file's token included, names no one, and an unknown agent token
-///   never falls back to the local shell.
+///   never falls back to the local shell. A ticket never signs in here: it is for a window's page, over TCP.
 pub struct Credentials {
     local: [u8; 32],
     access: Arc<dyn AccessStore>,
     pub agents: Arc<AgentTokens>,
+    tickets: Arc<tickets::Tickets>,
+    clock: Arc<dyn Clock>,
     /// Fixed tokens, for tests: hash → identity, TCP only.
     seeded: HashMap<[u8; 32], Identity>,
 }
 
 impl Credentials {
     /// `local` is the hash of the token file's token, which the daemon wrote at this start.
-    pub fn new(local: [u8; 32], access: Arc<dyn AccessStore>, agents: Arc<AgentTokens>) -> Credentials {
-        Credentials { local, access, agents, seeded: HashMap::new() }
+    pub fn new(
+        local: [u8; 32],
+        access: Arc<dyn AccessStore>,
+        agents: Arc<AgentTokens>,
+        tickets: Arc<tickets::Tickets>,
+    ) -> Credentials {
+        Credentials { local, access, agents, tickets, clock: Arc::new(SystemClock), seeded: HashMap::new() }
+    }
+
+    /// The clock a ticket's expiry is read against (tests set their own).
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Credentials {
+        self.clock = clock;
+        self
     }
 
     /// Adds fixed tokens, recognised on TCP only: tests name their callers with them.
@@ -185,7 +222,8 @@ impl Credentials {
         self
     }
 
-    pub fn authenticate(&self, token: &str, transport: Transport) -> Option<Identity> {
+    pub fn authenticate(&self, token: &str, transport: Transport) -> Option<SignedIn> {
+        let credential = |who| Some(SignedIn { who, by: SignInBy::Credential });
         match transport {
             Transport::Tcp => {
                 if token.is_empty() {
@@ -193,21 +231,27 @@ impl Credentials {
                 }
                 let h = hash(token);
                 if h == self.local {
-                    return Some(Identity::Owner { device: DeviceId::local() });
+                    return credential(Identity::Owner { device: DeviceId::local() });
                 }
                 if let Some(who) = self.seeded.get(&h) {
-                    return Some(who.clone());
+                    return credential(who.clone());
                 }
                 if let Some(device) = self.access.device_by_hash(&h) {
-                    return Some(Identity::Owner { device: device.id });
+                    return credential(Identity::Owner { device: device.id });
                 }
-                self.access.guest_by_hash(&h).map(|g| Identity::Guest { id: g.id })
+                if let Some(g) = self.access.guest_by_hash(&h) {
+                    return credential(Identity::Guest { id: g.id });
+                }
+                // Last, so no other sign-in ever uses a ticket up.
+                self.tickets
+                    .redeem(token, self.clock.now().0)
+                    .then(|| SignedIn { who: Identity::Owner { device: DeviceId::local() }, by: SignInBy::Ticket })
             }
             Transport::Socket => {
                 if token.is_empty() {
-                    return Some(Identity::LocalShell);
+                    return credential(Identity::LocalShell);
                 }
-                self.agents.terminal(&hash(token)).map(|terminal| Identity::Agent { terminal })
+                self.agents.terminal(&hash(token)).and_then(|terminal| credential(Identity::Agent { terminal }))
             }
         }
     }

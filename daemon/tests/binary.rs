@@ -295,7 +295,7 @@ fn the_build_profile_flag_names_this_build() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), expect);
 }
 
-/// A viewer of an exiting daemon gets its terminal's exit, then a close frame saying why (not a dropped socket).
+/// A viewer of an exiting daemon is told its terminal's end, then gets a close frame saying why (not a dropped socket).
 #[tokio::test]
 async fn an_exiting_daemon_tells_its_clients_why() {
     let dir = TempDir::new("exit-close");
@@ -319,7 +319,7 @@ async fn an_exiting_daemon_tells_its_clients_why() {
         match next {
             Some(Ok(Message::Text(text))) => {
                 let v: Value = serde_json::from_str(&text).unwrap();
-                if v["topic"] == "terminal.exit" {
+                if v["topic"] == "terminal.changed" && v["data"]["state"]["kind"] == "exited" {
                     exit = Some(v["data"].clone());
                 }
             }
@@ -330,6 +330,98 @@ async fn an_exiting_daemon_tells_its_clients_why() {
     }
     let close = close.unwrap();
     assert_eq!((u16::from(close.code), close.reason.as_str()), (1001, "daemon exiting"));
-    assert_eq!(exit.expect("terminal.exit before the close")["terminal"], terminal);
+    assert_eq!(exit.expect("its end before the close")["terminal"], terminal);
     assert!(exited(&mut daemon).success());
+}
+
+/// `daemon.stop` answers first, then every terminal ends, every connection closes with `DAEMON_STOPPED` and the
+/// daemon exits 0; the next start brings the tab back.
+#[tokio::test]
+async fn a_requested_stop_exits_zero() {
+    let dir = TempDir::new("stop");
+    let (mut daemon, d) = start(&dir.0, &[], Stdio::inherit());
+    let pids = open_sleepers(&d, &dir.0).await;
+    let _reaper = Reaper(pids.clone());
+    let mut ws = hello(&d).await;
+    let stopped = request(&mut ws, 1, "daemon.stop", json!({})).await;
+    assert_eq!(stopped["result"], json!({}), "{stopped}");
+    let close = loop {
+        match tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect("a frame within 10 s") {
+            Some(Ok(Message::Close(frame))) => break frame.expect("a close frame with a code"),
+            Some(Ok(_)) => {}
+            other => panic!("the socket ended without a close frame: {other:?}"),
+        }
+    };
+    let code = (u16::from(close.code), close.reason.as_str());
+    assert_eq!(code, (agentloft_protocol::close::DAEMON_STOPPED, "daemon stopped"));
+    wait_gone(&mut daemon, &pids);
+
+    let (mut again, _) = start(&dir.0, &[], Stdio::piped());
+    // Read to the end on a thread: a closed pipe would fail the daemon's last stderr lines.
+    let stderr = BufReader::new(again.stderr.take().unwrap());
+    let (tx, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || stderr.lines().map_while(Result::ok).for_each(|l| drop(tx.send(l))));
+    let restored = lines.iter().find(|l| l.contains("restored tabs")).expect("a restore line");
+    assert!(restored.contains("1 stopped"), "{restored}");
+    drop(again.stdin.take());
+    assert!(exited(&mut again).success());
+}
+
+/// `--paths` prints where things are and exits: no data folder, store, log or socket is made.
+#[test]
+fn paths_starts_nothing() {
+    let dir = TempDir::new("paths");
+    let data = dir.0.join("data");
+    let out = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
+        .args(["--paths", "--port", "7999"])
+        .env("AGENTLOFT_DATA_DIR", &data)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let told: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let socket = data.join("run/aloft.sock");
+    assert_eq!(told, json!({"data": data, "socket": socket, "port": 7999}));
+    assert!(!data.exists(), "nothing was made");
+}
+
+/// A second daemon run with its exit code and stderr.
+fn beside(dir: &Path, port: u16) -> (Option<i32>, String) {
+    let mut second = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
+        .args(["--exit-with-stdin", "--port", &port.to_string()])
+        .env("AGENTLOFT_DATA_DIR", dir.join("data"))
+        .env("HOME", dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = exited(&mut second);
+    let mut err = String::new();
+    std::io::Read::read_to_string(&mut second.stderr.take().unwrap(), &mut err).unwrap();
+    (status.code(), err)
+}
+
+/// Started again beside a live daemon (the port or the store taken, and our socket answers): "already running",
+/// exit 0, and the first one is untouched. The port held by anything else is still a failure (exit 2).
+#[tokio::test]
+async fn already_running_is_not_a_failure() {
+    let dir = TempDir::new("twice");
+    let (mut first, d) = start(&dir.0, &[], Stdio::inherit());
+    let port: u16 = d.addr.rsplit_once(':').unwrap().1.parse().unwrap();
+    for (why, on) in [("the port", port), ("the store", 0)] {
+        let (code, err) = beside(&dir.0, on);
+        assert_eq!(code, Some(0), "{why}: {err}");
+        assert!(err.contains("already running"), "{why}: {err}");
+    }
+    hello(&d).await; // the first one still answers
+
+    let other = TempDir::new("taken");
+    let (code, err) = beside(&other.0, port);
+    assert_eq!(code, Some(2), "another data folder's daemon on the port: {err}");
+    let foreign = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (code, err) = beside(&other.0, foreign.local_addr().unwrap().port());
+    assert_eq!(code, Some(2), "another program on the port: {err}");
+    drop(first.stdin.take());
+    assert!(exited(&mut first).success());
 }

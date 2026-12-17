@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::methods::{ProjectId, TerminalId};
+use crate::methods::{LayoutItem, ProjectId, TerminalId};
 
 /// A named right a method requires (foundations §2). Which principal holds which capability is the daemon's
 /// grant rule (`daemon/src/access.rs`), not the protocol's: the protocol only says what each method needs.
@@ -35,11 +35,19 @@ pub enum Capability {
     AccessNarrow,
     /// Widen access: pair a device. Only the trusted device and the local shell.
     AccessWiden,
+    /// Change a project's layout: move, rename and dissolve its tabs, splits and groups.
+    LayoutEdit,
+    /// Open a program over a project's windows, in its stack of overlays.
+    OverlayOpen,
+    /// Set a frame's title and buttons, close an overlay, and hear its presses and its end.
+    FrameEdit,
+    /// Stop the daemon and every program it runs.
+    DaemonStop,
 }
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 13] = [
+    pub const ALL: [Capability; 17] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -53,6 +61,10 @@ impl Capability {
         Capability::AccessInvite,
         Capability::AccessNarrow,
         Capability::AccessWiden,
+        Capability::LayoutEdit,
+        Capability::OverlayOpen,
+        Capability::FrameEdit,
+        Capability::DaemonStop,
     ];
 
     /// The name used in the generated capability table and in `access.log`.
@@ -71,6 +83,10 @@ impl Capability {
             Capability::AccessInvite => "access.invite",
             Capability::AccessNarrow => "access.narrow",
             Capability::AccessWiden => "access.widen",
+            Capability::LayoutEdit => "layout.edit",
+            Capability::OverlayOpen => "overlay.open",
+            Capability::FrameEdit => "frame.edit",
+            Capability::DaemonStop => "daemon.stop",
         }
     }
 }
@@ -86,4 +102,7 @@ pub enum Target {
     Project(ProjectId),
     /// The method acts on one terminal; the daemon looks up which project it belongs to.
     Terminal(TerminalId),
+    /// The method acts on a project's layout and names these terminals and nodes in it. Every one must be in that
+    /// project's layout, or the target does not resolve: the call is refused as for an unknown target.
+    Layout { project: ProjectId, items: Vec<LayoutItem> },
 }

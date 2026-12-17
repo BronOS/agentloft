@@ -46,6 +46,17 @@ async fn no_secret_or_credential_is_written_or_sent_anywhere_else() {
 
     let mut browser = tcp(&d).await;
     browser.hello(&device_credential).await;
+
+    // A desktop window: a ticket and an approval from the local socket, spent by the window's pairLink.
+    let mut shell = unix(&d).await;
+    shell.hello("").await;
+    let ticket = shell.call("access.windowTicket", json!({})).await["result"]["ticket"].as_str().unwrap().to_string();
+    let approval = shell.call("access.approve", json!({"what": {"kind": "pair"}})).await;
+    let approval = approval["result"]["approval"].as_str().unwrap_or_else(|| panic!("{approval}")).to_string();
+    let mut window = tcp(&d).await;
+    window.hello(&ticket).await;
+    let window_link = window.call("access.pairLink", json!({"approval": approval})).await;
+    let window_link = window_link["result"]["link"].as_str().unwrap_or_else(|| panic!("{window_link}")).to_string();
     let mut guest = tcp(&d).await;
     let welcome = guest.hello(&guest_credential).await;
     let guest_id = welcome["principal"]["guest"].as_str().unwrap().to_string();
@@ -59,7 +70,15 @@ async fn no_secret_or_credential_is_written_or_sent_anywhere_else() {
     let _ = guest.next_text().await;
     d.stop();
 
-    let secrets = [secret(&pair_link), secret(&invite_link), device_credential.clone(), guest_credential.clone()];
+    let secrets = [
+        secret(&pair_link),
+        secret(&invite_link),
+        device_credential.clone(),
+        guest_credential.clone(),
+        ticket.clone(),
+        approval.clone(),
+        secret(&window_link),
+    ];
     let mut places: Vec<(String, Vec<u8>)> = vec![("stderr".into(), d.stderr.lock().unwrap().clone().into_bytes())];
     let mut files = Vec::new();
     files_under(&d.data, &mut files);
@@ -83,6 +102,11 @@ async fn no_secret_or_credential_is_written_or_sent_anywhere_else() {
             assert!(!text.contains(s.as_str()), "a secret or credential in {place}");
         }
         assert!(!text.contains("/open#") && !text.contains("/join#"), "a link in {place}");
+    }
+    // Each use is logged, without the secret (checked above).
+    let log = std::fs::read_to_string(d.data.join("access.log")).unwrap();
+    for event in ["window-ticket", "ticket-signed-in", "approved", "approval-spent"] {
+        assert!(log.contains(&format!("\"event\":\"{event}\"")), "no {event} line: {log}");
     }
     // The asker saw each link exactly once: in its own answers.
     let asked = asker.seen.join("\n");

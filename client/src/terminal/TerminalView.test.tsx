@@ -17,7 +17,10 @@ vi.mock('./xterm.ts', () => ({
     measure: () => ({ cols: 90, rows: 30 }),
     setLook: vi.fn(() => Promise.resolve()),
     onInput: (send: (data: string) => void) => void (keys.send = send),
+    onKey: vi.fn(),
     focus: () => void keys.focus++,
+    blur: vi.fn(),
+    seen: vi.fn(),
     dispose: vi.fn(),
   }),
 }))
@@ -75,7 +78,7 @@ function view(t: TabInfo, owner = true, connection = 7, before?: (f: ReturnType<
   const f = fakeClient(connection)
   before?.(f)
   const session = fakeSession(f.client)
-  const props = { session, owner, look, settings: null, folder: '/code/harbor' }
+  const props = { session, owner, active: true, look, settings: null, folder: '/code/harbor' }
   const r = render(<TerminalView {...props} tab={t} />)
   return { f, session, rerender: (n: TabInfo) => r.rerender(<TerminalView {...props} tab={n} />) }
 }
@@ -124,7 +127,7 @@ describe('TerminalView', () => {
   })
 
   it('an exited tab offers Run again and Close tab, and keeps its screen attached', async () => {
-    const { f } = view(tab({ state: { kind: 'exited', code: 1 } }))
+    const { f } = view(tab({ state: { kind: 'exited', code: 1, closed: false } }))
     await act(async () => {})
     expect(screen.getByText('pnpm dev exited (code 1)')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Close tab' }))
@@ -296,7 +299,7 @@ describe('TerminalView', () => {
     let n = 0
     const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
       fc.answerWith((m) =>
-        m === 'terminal.input' && ++n === 2 ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m),
+        m === 'terminal.input' && ++n === 2 ? Promise.reject(new ProtocolError('inputFull', 'the program is not reading its input')) : answerOf(m),
       ),
     )
     await act(async () => {})
@@ -322,7 +325,7 @@ describe('TerminalView', () => {
     let n = 0
     const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
       fc.answerWith((m) =>
-        m === 'terminal.input' && ++n >= 2 ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m),
+        m === 'terminal.input' && ++n >= 2 ? Promise.reject(new ProtocolError('inputFull', 'the program is not reading its input')) : answerOf(m),
       ),
     )
     await act(async () => {})
@@ -447,7 +450,7 @@ describe('TerminalView', () => {
   })
 
   it("input to a program that has ended is not called cut short: the tab's own notice stays", async () => {
-    const { f } = view(tab({ terminal: 3, state: { kind: 'exited', code: 3 } }), true, 7, (fc) =>
+    const { f } = view(tab({ terminal: 3, state: { kind: 'exited', code: 3, closed: false } }), true, 7, (fc) =>
       fc.answerWith((m) => (m === 'terminal.input' ? Promise.reject(new ProtocolError('failed', 'the program has exited')) : answerOf(m))),
     )
     await act(async () => {})
@@ -470,7 +473,7 @@ describe('TerminalView', () => {
   ] as const)
     it(`${what}, refused by a program that will not read, is called '${word}'`, async () => {
       const { f } = view(tab({ terminal: 3 }), true, 7, (fc) =>
-        fc.answerWith((m) => (m === 'terminal.input' ? Promise.reject(new ProtocolError('failed', 'the program is not reading its input')) : answerOf(m))),
+        fc.answerWith((m) => (m === 'terminal.input' ? Promise.reject(new ProtocolError('inputFull', 'the program is not reading its input')) : answerOf(m))),
       )
       await act(async () => {})
       vi.useFakeTimers()

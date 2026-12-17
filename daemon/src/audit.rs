@@ -1,7 +1,8 @@
 //! `access.log` (foundations §2, "Audit"): one JSON object per line for every refused call, failed hello, front-door
-//! refusal, pairing, invite, redeem and revoke. The file is `<data>/access.log` at mode 0600, rotated to
+//! refusal, pairing, invite, redeem and revoke, window ticket and approval, and stop. The file is `<data>/access.log` at mode 0600, rotated to
 //! `access.log.1` past 5 MiB, so it never holds more than about twice that. A rotation moves only the refusal lines
-//! to `access.log.1`: the lines that widen or end access (pair links, pairings, invites, redeems, removals) stay in
+//! to `access.log.1`: the lines that widen or end access (pair links, pairings, invites, redeems, removals, tickets,
+//! approvals, a stop) stay in
 //! `access.log`, so no flood of refusals can push them out.
 //!
 //! Refusals are rate-limited per identity, across all its connections and reconnections (and, before an identity
@@ -22,7 +23,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::{Map, Value};
 use tokio::time::Instant;
 
-use agentloft_protocol::{Capability, DeviceId, GuestId, InviteId, ProjectId, Target};
+use agentloft_protocol::{Approve, Capability, DeviceId, GuestId, InviteId, ProjectId, Target};
 
 use crate::access::Identity;
 use crate::auth::Transport;
@@ -75,6 +76,7 @@ fn target_name(target: &Target) -> String {
         Target::None => "-".to_string(),
         Target::Project(p) => format!("project {}", p.0),
         Target::Terminal(t) => format!("terminal {}", t.0),
+        Target::Layout { project, .. } => format!("layout of project {}", project.0),
     }
 }
 
@@ -130,6 +132,40 @@ pub fn invited(by: &Identity, invite: &InviteId, project: &ProjectId, guest_name
     );
 }
 
+/// A desktop window's one-time ticket was minted (it signs one window in as this device). Never the ticket.
+pub fn window_ticket(by: &Identity) {
+    always("window-ticket", object([("by", name(by).into())]));
+}
+
+/// A connection signed in with a window ticket (the ticket is used up). Never the ticket.
+pub fn signed_in_by_ticket(connection: ConnectionId) {
+    always("ticket-signed-in", object([("connection", connection.0.into())]));
+}
+
+/// The person allowed a widening call in the system's dialog; a one-time approval was minted. Never the approval.
+pub fn approved(by: &Identity, what: &Approve) {
+    let mut fields = object([("by", name(by).into())]);
+    match what {
+        Approve::Pair => fields.insert("what".into(), "pair".into()),
+        Approve::Invite { project } => {
+            fields.insert("what".into(), "invite".into());
+            fields.insert("project".into(), project.0.clone().into())
+        }
+    };
+    always("approved", fields);
+}
+
+/// A window's widening call spent its approval for `method`. A refused one is a `refused` line, as every refusal.
+/// Never the approval.
+pub fn approval_spent(by: &Identity, method: &str) {
+    always("approval-spent", object([("method", method.into()), ("by", name(by).into())]));
+}
+
+/// `daemon.stop`: a person stopped agentloft and every session.
+pub fn stopped(by: &Identity) {
+    always("stopped", object([("by", name(by).into())]));
+}
+
 /// An invite was redeemed: the one line that names the guest.
 pub fn redeemed(guest: &GuestId, guest_name: &str) {
     always("redeemed", object([("guest", guest.0.clone().into()), ("name", guest_name.into())]));
@@ -169,7 +205,18 @@ pub enum Source {
 }
 
 /// The events written whatever the rate, and kept in `access.log` when it rotates.
-const KEPT_EVENTS: [&str; 5] = ["pair-link", "paired", "invited", "redeemed", "ended"];
+const KEPT_EVENTS: [&str; 10] = [
+    "pair-link",
+    "paired",
+    "invited",
+    "redeemed",
+    "ended",
+    "window-ticket",
+    "ticket-signed-in",
+    "approved",
+    "approval-spent",
+    "stopped",
+];
 
 pub struct AccessLog {
     inner: Mutex<Inner>,

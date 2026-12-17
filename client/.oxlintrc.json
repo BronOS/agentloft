@@ -9,6 +9,17 @@
     "react/exhaustive-deps": "error",
     "react/no-danger": "error",
     "no-eval": "error",
-    "no-implied-eval": "error"
+    "no-implied-eval": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["../**/sdk", "../**/sdk/**"],
+            "message": "Import the sdk by its name (@agentloft/sdk/…): only the modules its package.json lists are public."
+          }
+        ]
+      }
+    ]
   }
 }

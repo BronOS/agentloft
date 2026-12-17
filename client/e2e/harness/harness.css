@@ -1,0 +1,26 @@
+/* The test page's layout: the selected tab in the middle, the right panel beside it, the bottom panel under it, a
+   centred modal overlay. Plain on purpose. */
+html, body, #app { height: 100%; margin: 0; }
+.harness {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: 1fr auto;
+  gap: 2px;
+  background: var(--al-border);
+}
+.main { grid-area: 1 / 1; display: grid; min-width: 0; min-height: 0; }
+.main > .tab { grid-area: 1 / 1; display: grid; min-width: 0; min-height: 0; }
+.right { grid-area: 1 / 2 / 3 / 3; width: 22rem; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 2px; min-height: 0; }
+.bottom { grid-area: 2 / 1; height: 12rem; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; }
+.split { display: flex; gap: 2px; min-width: 0; min-height: 0; }
+.split.column { flex-direction: column; }
+.split > * { flex: 1 1 0; }
+.group, .member { display: grid; min-width: 0; min-height: 0; }
+[hidden] { display: none !important; }
+.slot-h { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--al-bg); }
+.slot-h > header { flex: none; font: 11px/1.6 var(--al-font-mono, monospace); padding: 0 6px; color: var(--al-text-2, inherit); }
+dialog.overlay { width: 60vw; height: 50vh; padding: 0; border: 1px solid var(--al-border); }
+dialog.overlay[open] { display: flex; flex-direction: column; }
+dialog.overlay .slot-h { flex: 1; }
+.harness-status { padding: 1rem; }

@@ -16,11 +16,22 @@ async fn main() {
         eprintln!("agentloft-daemon: {e}");
         std::process::exit(2);
     });
+    if config.paths {
+        match agentloft_daemon::paths(&config, &data) {
+            Ok(line) => println!("{line}"),
+            Err(e) => {
+                eprintln!("agentloft-daemon: {e}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     let spawner = agentloft_daemon::spawner(
         std::sync::Arc::new(agentloft_daemon::terminal::pty::PortablePtyBackend::new()),
         std::sync::Arc::new(agentloft_daemon::terminal::default_grid),
     );
     if let Err(fatal) = agentloft_daemon::run(config, data, spawner).await {
+        // Code 0 too: "already running" is said, and is not a failure.
         eprintln!("agentloft-daemon: {}", fatal.message);
         std::process::exit(fatal.code);
     }

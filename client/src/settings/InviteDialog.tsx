@@ -1,6 +1,8 @@
 // Share a project with a guest: who it is for, which tabs ("All tabs, and new ones" or "Only these tabs"), and when
-// the link expires. Guests only watch. The link is shown once, in this dialog: closing it forgets the link.
+// the link expires. Guests only watch. The link is shown once, in this dialog: closing it forgets the link. In the
+// desktop app the app first asks the person in a system dialog; without its approval nothing is made.
 
+import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { AccessInviteResult, InviteExpiry, ProjectInfo, ScopeKind, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type FormEvent } from 'react'
 import { useApp, why } from '../context.ts'
@@ -68,12 +70,16 @@ export function InviteDialog({
     const forName = name.trim()
     const forWhat = what
     try {
+      // In the app: the system's own "Allow?" first. No (or Esc, or a closed dialog, or a failure) makes nothing.
+      const approval = bridge ? await bridge.confirmWiden({ kind: 'invite', project: project.id }).catch(() => null) : undefined
+      if (approval === null) return
       const result = await session.call('access.invite', {
         project: project.id,
         name: forName,
         scope,
         tabs: scope === 'only' ? chosen.map((t) => t.terminal) : [],
         expires,
+        ...(approval ? { approval } : {}),
       })
       setMade({ ...result, name: forName, what: forWhat })
     } catch (err) {
@@ -183,6 +189,7 @@ export function InviteDialog({
                 ))}
               </div>
             ) : null}
+            <span className="al-help">Terminals in a panel or an overlay are never shared.</span>
           </div>
           <div className="al-field">
             <label htmlFor={`${id}-exp`}>Link expires</label>

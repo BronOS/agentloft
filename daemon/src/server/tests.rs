@@ -215,7 +215,7 @@ async fn the_socket_names_the_shell_and_agents_and_answers_anyone_else_before_cl
     let model = Arc::new(crate::ports::fake::MemModel::new(crate::ports::Time(0)));
     let agents = Arc::new(crate::auth::AgentTokens::default());
     let local = crate::auth::Secret::mint().unwrap();
-    let credentials = Credentials::new(local.hash(), model.clone(), agents.clone());
+    let credentials = Credentials::new(local.hash(), model.clone(), agents.clone(), Arc::default());
     let agent = agents.mint(agentloft_protocol::TerminalId(7), 1).unwrap();
     let state = Scripted::new(u32::MAX);
     let d = Arc::new(Daemon { credentials: Arc::new(credentials), ..Arc::into_inner(daemon(state)).unwrap() });

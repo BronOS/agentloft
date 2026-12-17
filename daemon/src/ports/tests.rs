@@ -61,8 +61,8 @@ async fn lock_order() {
                 tokio::spawn(async move {
                     let live = state.terminal(id).unwrap();
                     live.close();
-                    live.finish_close(&state.terminals, tokio::time::Instant::now() + Duration::from_secs(1)).await;
-                    state.records.changed(id);
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+                    live.finish_close(&state.terminals, deadline, || state.records.changed(id)).await;
                     state.records.remove_terminal(id).unwrap();
                 })
             };

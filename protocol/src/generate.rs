@@ -31,7 +31,13 @@ pub fn typescript() -> String {
     .unwrap();
     writeln!(out, "export const CLOSE_ACCESS_REMOVED = {};", crate::close::ACCESS_REMOVED).unwrap();
     writeln!(out, "/** WebSocket close code: the daemon is exiting. Reconnect with backoff. */").unwrap();
-    writeln!(out, "export const CLOSE_DAEMON_EXITING = {};\n", crate::close::DAEMON_EXITING).unwrap();
+    writeln!(out, "export const CLOSE_DAEMON_EXITING = {};", crate::close::DAEMON_EXITING).unwrap();
+    writeln!(
+        out,
+        "/** WebSocket close code: the daemon stopped on request. Say so; retry quietly, never with a reconnect banner. */"
+    )
+    .unwrap();
+    writeln!(out, "export const CLOSE_DAEMON_STOPPED = {};\n", crate::close::DAEMON_STOPPED).unwrap();
     for (_, decl) in ts_declarations(&cfg) {
         writeln!(out, "export {decl}\n").unwrap();
     }
@@ -143,9 +149,16 @@ mod tests {
             .filter(|l| !l.starts_with("//") && !l.starts_with("/**") && !l.starts_with('*'))
             .collect();
         for word in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-            let builtin =
-                ["Record", "Array", "PROTOCOL_VERSION", "CLOSE_ACCESS_REMOVED", "CLOSE_DAEMON_EXITING", "WebSocket"]
-                    .contains(&word);
+            let builtin = [
+                "Record",
+                "Array",
+                "PROTOCOL_VERSION",
+                "CLOSE_ACCESS_REMOVED",
+                "CLOSE_DAEMON_EXITING",
+                "CLOSE_DAEMON_STOPPED",
+                "WebSocket",
+            ]
+            .contains(&word);
             if word.starts_with(|c: char| c.is_ascii_uppercase()) && !builtin {
                 assert!(declared.contains(&word), "the TS module uses `{word}` but never declares it");
             }
@@ -174,6 +187,18 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(n, names.len(), "two events, or an event and a method, share a name");
+    }
+
+    /// One list event: `layout.changed` carries the layout and its terminals together, and `terminal.changed` carries
+    /// a program's end, so the topics they replaced are gone for good.
+    #[test]
+    fn the_folded_topics_are_gone() {
+        let topics: Vec<_> = all_events().into_iter().map(|e| e.topic).collect();
+        for gone in ["tabs.changed", "terminal.exit"] {
+            assert!(!topics.contains(&gone), "{gone} is back");
+            assert!(!typescript().contains(&format!("\"{gone}\"")), "the TS module still names {gone}");
+        }
+        assert!(topics.contains(&"layout.changed") && topics.contains(&"terminal.changed"));
     }
 
     #[test]

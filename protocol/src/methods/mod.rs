@@ -9,7 +9,10 @@ use crate::event::EventInfo;
 use crate::method::MethodInfo;
 
 mod access;
+mod agents;
 mod client;
+mod layout;
+mod overlay;
 mod project;
 mod settings;
 mod state;
@@ -17,7 +20,10 @@ mod system;
 mod terminal;
 
 pub use access::*;
+pub use agents::*;
 pub use client::*;
+pub use layout::*;
+pub use overlay::*;
 pub use project::*;
 pub use settings::*;
 pub use state::*;
@@ -92,6 +98,7 @@ registry! {
         ProjectUpdate,
         ProjectRemove,
         TerminalOpen,
+        TerminalOpenEntry,
         TerminalClose,
         TerminalRestart,
         TerminalRename,
@@ -107,16 +114,27 @@ registry! {
         AccessRemoveGuest,
         AccessRemoveDevice,
         AccessPairLink,
+        AccessWindowTicket,
+        AccessApprove,
+        LayoutMove,
+        LayoutRename,
+        LayoutDissolve,
+        OverlayOpen,
+        OverlayClose,
+        FrameSet,
+        FramePress,
+        AgentsList,
+        DaemonStop,
     ],
     events: [
         ProjectChanged,
         ProjectRemoved,
-        TabsChanged,
+        LayoutChanged,
         TerminalChanged,
         TerminalSize,
-        TerminalExit,
         SettingsChanged,
         AccessChanged,
+        FrameEvent,
     ],
     types: [
         serde_json::Value,
@@ -141,9 +159,10 @@ registry! {
         TabKind,
         TabState,
         TabInfo,
-        TabsChangedData,
         TerminalOpenParams,
         TerminalOpenResult,
+        TerminalOpenEntryParams,
+        TerminalOpenEntryResult,
         TerminalCloseParams,
         TerminalRestartParams,
         TerminalRenameParams,
@@ -155,7 +174,6 @@ registry! {
         TerminalFitParams,
         TerminalFitResult,
         TerminalSizeData,
-        TerminalExitData,
         ClientAppearanceParams,
         Theme,
         Scheme,
@@ -177,9 +195,56 @@ registry! {
         AccessRemoveDeviceParams,
         AccessPairLinkParams,
         AccessPairLinkResult,
+        AccessWindowTicketResult,
+        Approve,
+        AccessApproveParams,
+        AccessApproveResult,
         RedeemKind,
         RedeemRequest,
         RedeemResponse,
+        NodeId,
+        EntryId,
+        Axis,
+        Split,
+        Group,
+        Item,
+        Top,
+        Docked,
+        Opener,
+        Overlay,
+        Layout,
+        ProjectLayout,
+        LayoutItem,
+        Side,
+        Zone,
+        MoveTo,
+        LayoutRefusal,
+        LayoutChangedData,
+        LayoutMoveParams,
+        LayoutRenameParams,
+        LayoutDissolveParams,
+        LayoutResult,
+        OverlayOpenParams,
+        OverlayOpenResult,
+        OverlayCloseParams,
+        FrameSetParams,
+        FramePressParams,
+        AgentsListResult,
+        CoreIcon,
+        Button,
+        FrameBy,
+        Frame,
+        FrameWhat,
+        FrameEventData,
+        AgentId,
+        Choice,
+        AgentModel,
+        AgentInfo,
+        EntryPlace,
+        Shortcut,
+        Preset,
+        KeyPreset,
+        WhenAppQuits,
         crate::envelope::PrincipalKind,
         crate::envelope::ErrorCode,
         crate::envelope::WireError,

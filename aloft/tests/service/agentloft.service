@@ -1,0 +1,15 @@
+# Written by `aloft service install`; `aloft service uninstall` removes it.
+[Unit]
+Description=agentloft daemon
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart="/opt/agentloft/agentloft-daemon"
+Environment=AGENTLOFT_SERVICE=1
+Restart=on-failure
+RestartPreventExitStatus=2
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

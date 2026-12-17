@@ -11,7 +11,8 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `project.add` | `project.manage` | Add a folder as a project; a folder already added is answered with its project, opened. |
 | `project.update` | `project.edit` | Rename a project, change its colour, or open or close it (its sessions keep running). |
 | `project.remove` | `project.manage` | Remove a project: its guests are ended, its terminals killed and its records deleted; the folder stays. |
-| `terminal.open` | `terminal.manage` | Open a terminal in a new tab of a project; the caller is not attached by it. |
+| `terminal.open` | `terminal.manage` | Open a terminal in a project, as a tab or where `place` says; the caller is not attached by it. |
+| `terminal.openEntry` | `terminal.manage` | Open a New tab menu entry where it says; a panel or overlay entry already running is answered instead. |
 | `terminal.close` | `terminal.manage` | Close a terminal and its tab: its process group is killed. |
 | `terminal.restart` | `terminal.manage` | "Run again": start an exited or stopped terminal's program again in the same tab. |
 | `terminal.rename` | `terminal.manage` | Give a tab a person's title. |
@@ -27,6 +28,17 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `access.removeGuest` | `access.narrow` | Remove a guest: its windows are closed at once and its link stops working. |
 | `access.removeDevice` | `access.narrow` | Remove a paired device: its windows are closed at once. This Mac cannot be removed. |
 | `access.pairLink` | `access.widen` | A one-time link that signs a browser on this machine in as the owner (`aloft open`). |
+| `access.windowTicket` | `access.widen` | A one-time ticket that signs one desktop window in as this device, for the app's own connection. |
+| `access.approve` | `access.widen` | After the person allowed it in a system dialog: a one-time approval for a desktop window's widening call. |
+| `layout.move` | `layout.edit` | Move a pane, split or group: reorder, split beside a pane, group into a tab, take out as a tab, or dock. |
+| `layout.rename` | `layout.edit` | Name a split or a group; an empty name clears it. |
+| `layout.dissolve` | `layout.edit` | "Ungroup all": a split's panes or a group's members become tabs (a split in a group stays a split). |
+| `overlay.open` | `overlay.open` | Open a program over a project's windows, on top of its stack of overlays. |
+| `overlay.close` | `frame.edit` | End an overlay's program and close it; refused for a terminal that is not an overlay now. |
+| `frame.set` | `frame.edit` | Set a frame's title or buttons; the buttons last as long as this connection. |
+| `frame.press` | `terminal.write` | A person pressed a frame's button: told to whoever set it, and nothing else. |
+| `agents.list` | `settings.read` | The agents an entry can start, each with its models and efforts. The owner's. |
+| `daemon.stop` | `daemon.stop` | "Stop agentloft and all sessions": every program ends and the daemon exits; connections close with 4410. |
 
 ## Events
 
@@ -36,12 +48,12 @@ A connection receives an event only if its principal holds the capability on the
 |---|---|---|
 | `project.changed` | `project.read` | A project was added or changed. |
 | `project.removed` | `project.manage` | A project was removed. |
-| `tabs.changed` | `project.read` | A project's tab list changed: a tab opened, closed or moved. |
-| `terminal.changed` | `terminal.read` | A tab's title, state or run changed. |
+| `layout.changed` | `project.read` | A project's layout or its list of terminals changed: opened, closed, moved, renamed. |
+| `terminal.changed` | `terminal.read` | A terminal's title, frame, state or run changed, its end included; sent to every client that may see it. |
 | `terminal.size` | `terminal.read` | A terminal's size or size owner changed; in order with its output frames. |
-| `terminal.exit` | `terminal.read` | A terminal's program exited. |
 | `settings.changed` | `settings.read` | A setting changed; carries every setting. |
 | `access.changed` | `access.read` | Devices, guests or invites changed, or one came online or went offline. |
+| `frame.event` | `frame.edit` | A frame's button was pressed, or its program ended: sent to whoever set it or opened it. |
 
 ## HTTP routes
 

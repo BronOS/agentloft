@@ -6,7 +6,7 @@ import { useApp, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { KindMark } from '../ui/kit.tsx'
 import { splitArgv } from './argv.ts'
-import { projectColour } from './Side.tsx'
+import { projectColour } from './entries.ts'
 
 export type Hit = { project: ProjectInfo; tab: TabInfo }
 

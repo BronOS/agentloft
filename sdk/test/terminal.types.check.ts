@@ -10,14 +10,19 @@ export function typed(client: Client): void {
     const n: number = seq
     void owner, cols, n
   })
-  client.on('terminal.exit', (data) => {
-    const code: number | null = data.code
-    void code
+  client.on('terminal.changed', (data) => {
+    if (data.state.kind === 'exited') {
+      const code: number | null = data.state.code
+      const closed: boolean = data.state.closed
+      void code, closed
+    }
   })
+  // @ts-expect-error: the end is folded into terminal.changed
+  client.on('terminal.exit', () => {})
   // @ts-expect-error: no such topic
   client.on('terminal.gone', () => {})
-  // @ts-expect-error: terminal.exit has no cols
-  client.on('terminal.exit', (data) => data.cols)
+  // @ts-expect-error: terminal.changed has no cols
+  client.on('terminal.changed', (data) => data.cols)
   client.onFrame((frame: Frame) => {
     if (frame.kind === 'snapshot') {
       const size: number = frame.cols + frame.rows

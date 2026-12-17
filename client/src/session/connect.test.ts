@@ -1,4 +1,4 @@
-import type { ServerMessage, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { CLOSE_DAEMON_STOPPED, type ServerMessage, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryStorage, snapshot, StubSocket } from '../../test/daemon-stub.ts'
 import { backoffMs, Session } from './session.ts'
@@ -151,6 +151,32 @@ describe('connect and sync', () => {
     s.stop()
   })
 
+  it('a stop is not a lost connection: said so, retried quietly, and live again when the daemon is back', async () => {
+    const s = start()
+    await until(() => StubSocket.opened.length === 1)
+    serve(0)
+    await until(() => s.view.status.kind === 'live')
+    StubSocket.opened[0]!.serverClose(CLOSE_DAEMON_STOPPED, 'stopped')
+    await until(() => s.view.status.kind === 'stopped')
+    expect(s.view.model, 'nothing stale is shown').toBeNull()
+    // A failed try keeps it stopped: no reconnect countdown.
+    StubSocket.hello = () => {
+      const sock = StubSocket.opened.at(-1)!
+      queueMicrotask(() => sock.serverClose(1006))
+      return null
+    }
+    s.retryNow()
+    await until(() => StubSocket.opened.length === 2)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(s.view.status.kind).toBe('stopped')
+    StubSocket.hello = null
+    s.retryNow()
+    await until(() => StubSocket.opened.length === 3)
+    serve(2)
+    await until(() => s.view.status.kind === 'live')
+    s.stop()
+  })
+
   it('backoff doubles from 0.5 s to a 5 s cap', () => {
     expect([1, 2, 3, 4, 5, 9].map(backoffMs)).toEqual([500, 1000, 2000, 4000, 5000, 5000])
   })
@@ -166,6 +192,62 @@ describe('connect and sync', () => {
     s.setAppearance({ ...a })
     s.setAppearance({ ...a, termBg: '#000000' })
     await until(() => socket.requests.filter((r) => r.method === 'client.appearance').length === 2)
+    s.stop()
+  })
+})
+
+function startApp(tickets: () => Promise<string>) {
+  const keys = memoryStorage()
+  const s = new Session({ url: 'ws://x/ws', role: 'owner', keys, flags: memoryStorage(), reload: () => {}, credential: tickets })
+  s.start()
+  return { s, keys }
+}
+
+describe('in the desktop app: a window ticket for every connection', () => {
+  it('each connection has its own ticket', async () => {
+    let n = 0
+    const { s, keys } = startApp(async () => `ticket-${++n}`)
+    await until(() => StubSocket.opened.length === 1)
+    serve(0)
+    await until(() => s.view.status.kind === 'live')
+    StubSocket.opened[0]!.serverClose(1006)
+    await until(() => StubSocket.opened.length === 2)
+    serve(1)
+    await until(() => s.view.status.kind === 'live')
+    expect(StubSocket.opened.map((o) => o.hello?.token)).toEqual(['ticket-1', 'ticket-2'])
+    expect(keys.getItem(CREDENTIAL_KEY.owner), 'a ticket is never stored').toBeNull()
+    s.stop()
+  })
+
+  it('a late ticket asks for another', async () => {
+    let n = 0
+    StubSocket.hello = (h) =>
+      h.token === 'ticket-1'
+        ? { type: 'error', id: null, error: { code: 'unauthenticated', message: 'x' } }
+        : StubSocket.opened.at(-1)!.onHello(h)
+    const { s } = startApp(async () => `ticket-${++n}`)
+    await until(() => s.view.status.kind === 'reconnecting')
+    expect(s.view.status.kind).not.toBe('signedOut')
+    await until(() => StubSocket.opened.length === 2)
+    serve(1)
+    await until(() => s.view.status.kind === 'live')
+    expect(StubSocket.opened[1]!.hello?.token).toBe('ticket-2')
+    s.stop()
+  })
+
+  it('a ticket that cannot be had is reconnecting, never signed out', async () => {
+    let fail = true
+    const { s } = startApp(async () => {
+      if (fail) throw new Error('main is not connected')
+      return 'ticket'
+    })
+    await until(() => s.view.status.kind === 'reconnecting')
+    expect(StubSocket.opened.length).toBe(0)
+    fail = false
+    s.retryNow()
+    await until(() => StubSocket.opened.length === 1)
+    serve(0)
+    await until(() => s.view.status.kind === 'live')
     s.stop()
   })
 })

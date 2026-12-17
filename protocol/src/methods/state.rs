@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{AccessInfo, ProjectInfo, Settings, TabInfo};
+use super::{AccessInfo, ProjectInfo, ProjectLayout, Settings, TabInfo};
 use crate::capability::{Capability, Target};
 use crate::envelope::PrincipalKind;
 use crate::method::Method;
@@ -16,8 +16,10 @@ pub struct StateSnapshot {
     pub seq: u32,
     pub me: PrincipalKind,
     pub projects: Vec<ProjectInfo>,
-    /// Every visible tab, each project's in its order.
+    /// Every visible terminal, each project's in its layout's order.
     pub tabs: Vec<TabInfo>,
+    /// Each visible project's layout.
+    pub layouts: Vec<ProjectLayout>,
     /// `null` for a caller who may not read settings.
     pub settings: Option<Settings>,
     /// `null` for a caller who may not read access.

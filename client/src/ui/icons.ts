@@ -1,4 +1,4 @@
-// The icon set, from the mock-ups' kit (24x24 strokes drawn by al.css's `.al-i`). Only the icons 3.1 uses.
+// The icon set, from the mock-ups' kit (24x24 strokes drawn by al.css's `.al-i`). Every icon the window's mock-ups use.
 
 export const ICONS = {
   plus: 'M12 5v14M5 12h14',
@@ -36,6 +36,33 @@ export const ICONS = {
   power: 'M12 3v8M7 6a7 7 0 1010 0',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6z',
   server: 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01',
+  split: 'M4 5h16v14H4zM12 5v14',
+  group: 'M7 7h12v12H7zM4 4h12v0',
+  stack: 'M8 8h12v12H8zM4 16V4h12',
+  ungroup: 'M4 5h9v14H4zM13 12h8M18 9l3 3-3 3',
+  files: 'M4 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2z',
+  bubble: 'M5 5h14v10H10l-4 4v-4H5z',
+  room: 'M4 6h16v10H8l-4 4zM8 10h8M8 13h5',
+  git: 'M6 4v12M6 16a2 2 0 100 4 2 2 0 000-4zM18 6a2 2 0 100 4 2 2 0 000-4zM18 10c0 4-6 4-12 6',
+  browser: 'M4 5h16v14H4zM4 9h16M7 7h.01M10 7h.01',
+  bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20h4',
+  panelL: 'M4 5h16v14H4zM9 5v14',
+  panelR: 'M4 5h16v14H4zM15 5v14',
+  panelB: 'M4 5h16v14H4zM4 14h16',
+  file: 'M7 4h7l4 4v12H7zM14 4v4h4',
+  puzzle: 'M10 4h4v3a2 2 0 104 0V4h2v6h-3a2 2 0 100 4h3v6h-6v-3a2 2 0 10-4 0v3H4v-6h3a2 2 0 100-4H4V4z',
+  mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
+  mic: 'M12 4a3 3 0 00-3 3v5a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3',
+  bolt: 'M13 3L5 14h6l-1 7 8-11h-6z',
+  calendar: 'M5 6h14v14H5zM5 10h14M9 4v4M15 4v4',
+  cpu: 'M8 8h8v8H8zM5 5h14v14H5zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3',
+  sync: 'M4 12a8 8 0 0114-5l2 2M20 12a8 8 0 01-14 5l-2-2M20 4v5h-5M4 20v-5h5',
+  globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  star: 'M12 4l2.5 5 5.5.8-4 3.9 1 5.5-5-2.7-5 2.7 1-5.5-4-3.9 5.5-.8z',
+  send: 'M4 12l16-8-6 16-2-7z',
+  note: 'M5 4h14v12l-4 4H5zM15 16v4M15 16h4',
+  pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
 } as const
 
 export type IconName = keyof typeof ICONS

@@ -2,7 +2,8 @@
 //! `user_version`. Foreign keys are off while they run, so a migration may rebuild a table, and every reference is
 //! checked before each commit. Before the first pending migration of a store that already holds a schema, the file is copied
 //! with `VACUUM INTO` to `agentloft.db.bak-v<N>` (mode 0600; the last three are kept). A file whose version is past
-//! this build's is refused, unchanged.
+//! this build's is refused, unchanged. A migration may add a Rust step, run after its SQL in the same transaction,
+//! for a change SQL says badly (JSON documents in the settings).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
@@ -13,18 +14,77 @@ use rusqlite::Connection;
 
 use super::{StoreError, io_error};
 
-/// One migration: the schema version it brings the store to, and its SQL.
+/// One migration: the schema version it brings the store to, its SQL, and a Rust step run after the SQL.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
     pub version: u32,
     pub sql: &'static str,
+    pub then: Option<fn(&Connection) -> rusqlite::Result<()>>,
 }
 
 /// Every migration this build knows, numbered from 1 without gaps.
 pub const MIGRATIONS: &[Migration] = &[
-    Migration { version: 1, sql: include_str!("../../migrations/0001_init.sql") },
-    Migration { version: 2, sql: include_str!("../../migrations/0002_created_by.sql") },
+    Migration { version: 1, sql: include_str!("../../migrations/0001_init.sql"), then: None },
+    Migration { version: 2, sql: include_str!("../../migrations/0002_created_by.sql"), then: None },
+    Migration { version: 3, sql: include_str!("../../migrations/0003_layouts.sql"), then: Some(v3_settings) },
 ];
+
+/// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a
+/// command); the quick terminal is added (a person's own entry with its id gets a fresh one first, and the default
+/// follows it); the font "Menlo", and only it, becomes the built-in one. Written against JSON, not this build's types,
+/// so it means the same whatever they become.
+fn v3_settings(c: &Connection) -> rusqlite::Result<()> {
+    use serde_json::{Value, json};
+    let get = |key: &str| -> rusqlite::Result<Option<Value>> {
+        let text: Option<String> = c
+            .query_row("SELECT value_json FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .map(Some)
+            .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })?;
+        Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
+    };
+    let put = |key: &str, value: &Value| {
+        c.execute("UPDATE settings SET value_json = ?1 WHERE key = ?2", [value.to_string(), key.to_string()])
+    };
+    if get("termFont")? == Some(json!("Menlo")) {
+        put("termFont", &json!(BUILT_IN_FONT))?;
+    }
+    // A menu never stored is this build's defaults, which have all of it.
+    let Some(Value::Array(mut menu)) = get("newTabMenu")? else { return Ok(()) };
+    for e in &mut menu {
+        let agent = match e.pointer("/launch/argv") {
+            Some(argv) if argv == &json!(["claude"]) => "claude",
+            Some(argv) if argv == &json!(["codex"]) => "codex",
+            _ => continue,
+        };
+        e["launch"] = json!({ "kind": "agent", "agent": agent });
+    }
+    let quick = json!({
+        "code": "Backquote", "ctrl": true, "alt": false, "shift": false, "meta": false
+    });
+    if let Some(mine) = menu.iter_mut().find(|e| e["id"] == json!(QUICK)) {
+        let fresh = format!("entry-{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
+        mine["id"] = json!(fresh);
+        if get("newTabDefault")? == Some(json!(QUICK)) {
+            put("newTabDefault", &json!(fresh))?;
+        }
+    }
+    // A chord one of the person's entries holds stays theirs.
+    let taken = menu.iter().any(|e| e.get("shortcut") == Some(&quick));
+    let mut seed = json!({
+        "id": QUICK, "label": "Quick terminal", "launch": { "kind": "shell" }, "scope": "all", "place": "overlay"
+    });
+    if !taken {
+        seed["shortcut"] = quick;
+    }
+    menu.push(seed);
+    put("newTabMenu", &Value::Array(menu))?;
+    Ok(())
+}
+
+/// The quick terminal's entry id (schema 3 seeds it).
+const QUICK: &str = "quick";
+/// The built-in terminal font that replaced "Menlo" (schema 3).
+const BUILT_IN_FONT: &str = "JetBrains Mono";
 
 /// How many backups are kept.
 const KEEP_BACKUPS: usize = 3;
@@ -102,6 +162,9 @@ fn apply(conn: &mut Connection, m: &Migration) -> Result<(), StoreError> {
     let failed = |e: rusqlite::Error| StoreError::Sql(format!("migration {}: {e}", m.version));
     let tx = conn.transaction()?;
     tx.execute_batch(m.sql).map_err(failed)?;
+    if let Some(then) = m.then {
+        then(&tx).map_err(failed)?;
+    }
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |r| {
             Ok(format!(
@@ -195,9 +258,10 @@ mod tests {
     const NEXT: u32 = MIGRATIONS.len() as u32 + 1;
     /// This build's version, where a test store starts.
     const NOW: u32 = NEXT - 1;
-    const TEST_V2: Migration = Migration { version: NEXT, sql: "CREATE TABLE test_extra (x INTEGER) STRICT;" };
+    const TEST_V2: Migration =
+        Migration { version: NEXT, sql: "CREATE TABLE test_extra (x INTEGER) STRICT;", then: None };
     const BROKEN_V2: Migration =
-        Migration { version: NEXT, sql: "CREATE TABLE test_extra (x INTEGER) STRICT; NOT SQL;" };
+        Migration { version: NEXT, sql: "CREATE TABLE test_extra (x INTEGER) STRICT; NOT SQL;", then: None };
 
     fn with(extra: &[Migration]) -> Vec<Migration> {
         MIGRATIONS.iter().copied().chain(extra.iter().copied()).collect()
@@ -252,6 +316,7 @@ mod tests {
               INSERT INTO projects_new SELECT * FROM projects;
               DROP TABLE projects;
               ALTER TABLE projects_new RENAME TO projects;",
+        then: None,
     };
 
     /// The same rebuild, but it copies no row: every child row is left naming a project that is gone.
@@ -268,6 +333,7 @@ mod tests {
               ) STRICT;
               DROP TABLE projects;
               ALTER TABLE projects_new RENAME TO projects;",
+        then: None,
     };
 
     /// A v1 store in `dir` with a project and a row in every table that goes with it.
@@ -279,7 +345,7 @@ mod tests {
                 tx.execute_batch(
                     "INSERT INTO terminals (id, project_id, kind, argv_json, title, opened_by, created_at)
                          VALUES (1, 'p_one', 'shell', NULL, NULL, 'local', 0);
-                     INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_one', 1, 0);
+                     INSERT INTO layouts (project_id, doc_json) VALUES ('p_one', '{}');
                      INSERT INTO invites (id, project_id, name, scope, tabs_json, token_hash, expires_at)
                          VALUES ('i_one', 'p_one', 'Guest', 'only', '[1]', zeroblob(32), 0);
                      INSERT INTO guests (id, project_id, name, scope, token_hash, invite_id, created_at)
@@ -291,7 +357,7 @@ mod tests {
     }
 
     fn counts(store: &Store) -> Vec<(&'static str, i64)> {
-        ["projects", "terminals", "tabs", "invites", "guests", "guest_tabs"]
+        ["projects", "terminals", "layouts", "invites", "guests", "guest_tabs"]
             .into_iter()
             .map(|t| (t, store.read(|c| c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0))).unwrap()))
             .collect()
@@ -313,8 +379,8 @@ mod tests {
         assert_eq!(counts(&store), before, "dropping the old table deleted the rows that name it");
         assert!(foreign_keys(&store), "the checks are back on after the migration");
         store.write(|tx| tx.execute("UPDATE projects SET color = 'pink'", [])).expect("the new CHECK is in place");
-        let orphan = store
-            .write(|tx| tx.execute("INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_gone', 1, 1)", []));
+        let orphan =
+            store.write(|tx| tx.execute("INSERT INTO layouts (project_id, doc_json) VALUES ('p_gone', '{}')", []));
         assert!(orphan.is_err(), "the renamed table is the one the children reference");
     }
 
@@ -393,11 +459,11 @@ mod tests {
             "guest_tabs",
             "guests",
             "invites",
+            "layouts",
             "meta",
             "projects",
             "recent_folders",
             "settings",
-            "tabs",
             "terminals",
         ];
         let memory = Store::memory().unwrap();
@@ -485,6 +551,7 @@ mod tests {
             .map(|v| Migration {
                 version: v,
                 sql: Box::leak(format!("CREATE TABLE t{v} (x INTEGER) STRICT;").into_boxed_str()),
+                then: None,
             })
             .collect();
         v1_with_a_row(dir.path());

@@ -24,6 +24,7 @@ async function axe(page: Page) {
 }
 
 const SECTIONS = [
+  ['general', 'General'],
   ['appearance', 'Appearance'],
   ['keyboard', 'Keyboard'],
   ['new-tab', 'New tab menu'],

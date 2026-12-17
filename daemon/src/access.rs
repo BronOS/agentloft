@@ -10,10 +10,15 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    AccessChanged, Capability, DeviceId, Event, GuestId, PrincipalKind, ProjectChanged, ProjectId, ProjectRemoved,
-    SettingsChanged, StateSnapshot, TabInfo, TabsChanged, TabsChangedData, Target, TerminalChanged, TerminalExit,
-    TerminalId, TerminalSize,
+    AccessChanged, Capability, DeviceId, Event, FrameEvent, GuestId, LayoutChanged, LayoutChangedData, PrincipalKind,
+    ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved, SettingsChanged, StateSnapshot, TabInfo, Target,
+    TerminalChanged, TerminalId, TerminalSize,
 };
+
+pub use crate::layout::Place;
+
+mod layout;
+pub use layout::guest_layout;
 
 /// Who a connection is. It holds no secret (so `{:?}` is safe in logs) and no rights: `trusted`, a guest's project
 /// and scope are read from the live record by [`Lookup::grant`].
@@ -70,23 +75,33 @@ pub fn principal_kind(who: &Identity, grant: &Grant) -> PrincipalKind {
         (Identity::Guest { id }, Grant::Guest { project, .. }) => {
             PrincipalKind::Guest { guest: id.clone(), project: project.clone() }
         }
-        (Identity::Agent { terminal }, Grant::Agent { .. }) => PrincipalKind::Agent { terminal: *terminal },
+        (Identity::Agent { terminal }, Grant::Agent { project, .. }) => {
+            PrincipalKind::Agent { terminal: *terminal, project: project.clone() }
+        }
         (Identity::LocalShell, _) => PrincipalKind::LocalShell,
         // A grant of another kind than the identity cannot come from a correct lookup; show the least.
         (Identity::Owner { device }, _) => PrincipalKind::Owner { device: device.clone(), trusted: false },
         (Identity::Guest { id }, _) => PrincipalKind::Guest { guest: id.clone(), project: ProjectId(String::new()) },
-        (Identity::Agent { terminal }, _) => PrincipalKind::Agent { terminal: *terminal },
+        (Identity::Agent { terminal }, _) => {
+            PrincipalKind::Agent { terminal: *terminal, project: ProjectId(String::new()) }
+        }
     }
 }
 
 /// A [`Target`] the daemon has looked up: what exists, and which project a terminal belongs to. A target that does
 /// not resolve (an unknown project or terminal) has no `Resolved` at all, and the caller is refused before the
-/// grant rule runs.
+/// grant rule runs. A `Target::Layout` whose every item is in the project's layout resolves to its `Project`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolved {
     None,
     Project(ProjectId),
-    Terminal { id: TerminalId, project: ProjectId },
+    /// A terminal, who opened it, and where it is in its project's layout now.
+    Terminal {
+        id: TerminalId,
+        project: ProjectId,
+        opener: Identity,
+        place: Place,
+    },
 }
 
 /// Looks a target up in the daemon's state. `None` means it does not exist, which refuses (fail closed).
@@ -148,11 +163,12 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             R::Project(_) | R::Terminal { .. } => owner(who),
             R::None => false,
         },
-        // Watching: any owner, or a guest for a terminal of its own project within its scope.
+        // Watching: any owner, or a guest for a terminal of its own project within its scope, while it is in the main
+        // area (a panel's or the stack's terminal is the owner's alone, whatever the scope).
         Capability::TerminalRead => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell, R::Terminal { .. }) => true,
-            (Grant::Guest { project: mine, scope }, R::Terminal { id, project }) => {
-                mine == project && scope.contains(*id)
+            (Grant::Guest { project: mine, scope }, R::Terminal { id, project, place, .. }) => {
+                mine == project && scope.contains(*id) && *place == Place::Main
             }
             (Grant::Agent { .. }, _) => false,
             (_, R::None | R::Project(_)) => false,
@@ -179,6 +195,31 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             R::None => trusted(who),
             R::Project(_) | R::Terminal { .. } => false,
         },
+        // A project's layout: the owner's. An agent and a guest are refused.
+        Capability::LayoutEdit => match target {
+            R::Project(_) => owner(who),
+            R::None | R::Terminal { .. } => false,
+        },
+        // Opening an overlay: any owner, or an agent in its own project. A guest never.
+        Capability::OverlayOpen => match (who, target) {
+            (Grant::Agent { project: home, .. }, R::Project(p)) => home == p,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. }, R::Project(_)) => owner(who),
+            (_, R::None | R::Terminal { .. }) => false,
+        },
+        // A frame's title and buttons, and closing an overlay: any owner, or an agent in its own project for its own
+        // terminal or one it opened. A guest never.
+        Capability::FrameEdit => match (who, target) {
+            (Grant::Agent { terminal: mine, project: home }, R::Terminal { id, project, opener, .. }) => {
+                home == project && (id == mine || *opener == Identity::Agent { terminal: *mine })
+            }
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. }, R::Terminal { .. }) => owner(who),
+            (_, R::None | R::Project(_)) => false,
+        },
+        // Stopping the daemon and every program: the owner's.
+        Capability::DaemonStop => match target {
+            R::None => owner(who),
+            R::Project(_) | R::Terminal { .. } => false,
+        },
     }
 }
 
@@ -199,7 +240,7 @@ pub trait Visible: Event {
 /// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
 /// host path").
 fn guest_tab(tab: &TabInfo) -> TabInfo {
-    TabInfo { argv: None, title: tab.guest_title.clone(), ..tab.clone() }
+    TabInfo { argv: None, title: tab.guest_title.clone(), frame: None, ..tab.clone() }
 }
 
 impl Visible for ProjectChanged {
@@ -222,7 +263,13 @@ impl Visible for ProjectRemoved {
     }
 }
 
-impl Visible for TabsChanged {
+/// A guest's tabs of its project: those its layout shows (in its scope, in the main area), as a guest sees them.
+fn guest_tabs(tabs: &[TabInfo], project: &ProjectId, shown: &ProjectLayout) -> Vec<TabInfo> {
+    let visible: BTreeSet<TerminalId> = crate::layout::terminals(&shown.layout).into_iter().collect();
+    tabs.iter().filter(|t| &t.project == project && visible.contains(&t.terminal)).map(guest_tab).collect()
+}
+
+impl Visible for LayoutChanged {
     fn restates(data: &Self::Data) -> Option<String> {
         Some(data.project.0.clone())
     }
@@ -230,16 +277,29 @@ impl Visible for TabsChanged {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
-            Grant::Guest { project, scope } => (project == &data.project).then(|| TabsChangedData {
-                project: data.project.clone(),
-                tabs: data
-                    .tabs
-                    .iter()
-                    .filter(|t| &t.project == project && scope.contains(t.terminal))
-                    .map(guest_tab)
-                    .collect(),
+            Grant::Guest { project, scope } => (project == &data.project).then(|| {
+                let full = ProjectLayout {
+                    project: project.clone(),
+                    rev: data.rev,
+                    layout: data.layout.clone(),
+                    repaired: Vec::new(),
+                };
+                let shown = guest_layout(&full, scope);
+                let tabs = guest_tabs(&data.tabs, project, &shown);
+                LayoutChangedData { project: project.clone(), rev: 0, layout: shown.layout, tabs }
             }),
             Grant::Agent { .. } => None,
+        }
+    }
+}
+
+/// A frame's press or end: to an owner, or to the agent the grant rule let through (its own terminal or one it
+/// opened). Never to a guest.
+impl Visible for FrameEvent {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } => Some(data.clone()),
+            Grant::Guest { .. } => None,
         }
     }
 }
@@ -257,12 +317,6 @@ impl Visible for TerminalChanged {
 }
 
 impl Visible for TerminalSize {
-    fn view(_: &Grant, data: &Self::Data) -> Option<Self::Data> {
-        Some(data.clone())
-    }
-}
-
-impl Visible for TerminalExit {
     fn view(_: &Grant, data: &Self::Data) -> Option<Self::Data> {
         Some(data.clone())
     }
@@ -286,34 +340,37 @@ impl Visible for AccessChanged {
 pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
     match who {
         Grant::Owner { .. } | Grant::LocalShell => full.clone(),
-        Grant::Guest { project, scope } => StateSnapshot {
-            seq: full.seq,
-            me: full.me.clone(),
-            projects: full
-                .projects
-                .iter()
-                .filter(|p| &p.id == project)
-                .map(|p| {
-                    let mut p = p.clone();
-                    p.folder = None;
-                    p
-                })
-                .collect(),
-            tabs: full
-                .tabs
-                .iter()
-                .filter(|t| &t.project == project && scope.contains(t.terminal))
-                .map(guest_tab)
-                .collect(),
-            settings: None,
-            access: None,
-            recent: None,
-        },
+        Grant::Guest { project, scope } => {
+            // No layout for its project: no tabs (fail closed).
+            let layouts: Vec<ProjectLayout> =
+                full.layouts.iter().filter(|l| &l.project == project).map(|l| guest_layout(l, scope)).collect();
+            let tabs = layouts.first().map(|shown| guest_tabs(&full.tabs, project, shown)).unwrap_or_default();
+            StateSnapshot {
+                seq: full.seq,
+                me: full.me.clone(),
+                projects: full
+                    .projects
+                    .iter()
+                    .filter(|p| &p.id == project)
+                    .map(|p| {
+                        let mut p = p.clone();
+                        p.folder = None;
+                        p
+                    })
+                    .collect(),
+                tabs,
+                layouts,
+                settings: None,
+                access: None,
+                recent: None,
+            }
+        }
         Grant::Agent { .. } => StateSnapshot {
             seq: full.seq,
             me: full.me.clone(),
             projects: Vec::new(),
             tabs: Vec::new(),
+            layouts: Vec::new(),
             settings: None,
             access: None,
             recent: None,

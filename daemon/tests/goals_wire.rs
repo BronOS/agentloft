@@ -199,3 +199,100 @@ async fn a_guest_removed_while_flooding_gets_no_frame_after_the_removal_response
     let answer = again.hello(&guest_credential).await;
     assert_eq!(answer["error"]["code"], "unauthenticated", "{answer}");
 }
+
+/// The owner's project with two shells, the second docked in the bottom panel; a guest of scope `all`, signed in.
+async fn docked_world(folder: &Folder, d: &Daemon, argv: Value) -> (Ws<tokio::net::TcpStream>, String, u64, u64) {
+    let mut owner = tcp(d).await;
+    owner.hello(&d.token).await;
+    let project = owner.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let launch = json!({"kind": "command", "argv": argv});
+    let open = json!({"project": project, "launch": launch, "cols": 80, "rows": 24});
+    let main = owner.call("terminal.open", open.clone()).await["result"]["terminal"].as_u64().unwrap();
+    let panel = owner.call("terminal.open", open).await["result"]["terminal"].as_u64().unwrap();
+    (owner, project, main, panel)
+}
+
+async fn guest_of(d: &Daemon, owner: &mut Ws<tokio::net::TcpStream>, project: &str) -> Ws<tokio::net::TcpStream> {
+    let invite = json!({"project": project, "name": "Watcher", "scope": "all", "tabs": [], "expires": "hour"});
+    let invite = owner.call("access.invite", invite).await;
+    let link = invite["result"]["link"].as_str().unwrap_or_else(|| panic!("{invite}")).to_string();
+    let mut guest = tcp(d).await;
+    let welcome = guest.hello(&credential(&redeem(d, "invite", &secret(&link)).await)).await;
+    assert_eq!(welcome["principal"]["kind"], "guest", "{welcome}");
+    guest
+}
+
+fn dock(project: &str, terminal: u64) -> Value {
+    json!({"project": project, "item": {"kind": "terminal", "terminal": terminal}, "to": {"kind": "dock", "where": "bottom"}})
+}
+
+/// A terminal in a panel is the owner's alone: a guest of scope `all` is refused attaching to it, and its tab list
+/// and layout do not show it; the main area's terminal stays open to it.
+#[tokio::test]
+async fn a_guest_cannot_attach_to_a_docked_terminal() {
+    let folder = Folder::new("guest-docked");
+    let d = Daemon::start(&folder.0);
+    let (mut owner, project, main, panel) = docked_world(&folder, &d, json!(["sleep", "300"])).await;
+    let docked = owner.call("layout.move", dock(&project, panel)).await;
+    assert!(docked["result"]["rev"].is_number(), "{docked}");
+    let mut guest = guest_of(&d, &mut owner, &project).await;
+    let refused = guest.call("terminal.attach", json!({"terminal": panel, "cols": 80, "rows": 24})).await;
+    assert_eq!(refused["error"]["code"], "refused", "{refused}");
+    let attached = guest.call("terminal.attach", json!({"terminal": main, "cols": 80, "rows": 24})).await;
+    assert!(attached["result"].is_object(), "{attached}");
+    let sync = guest.call("state.sync", json!({})).await;
+    let text = sync["result"].to_string();
+    assert!(!sync["result"]["tabs"].as_array().unwrap().iter().any(|t| t["terminal"] == panel), "{text}");
+    let layout = sync["result"]["layouts"][0]["layout"].to_string();
+    assert!(!layout.contains(&format!("\"terminal\":{panel}")), "{layout}");
+}
+
+/// A guest watching a flooding terminal that the owner docks: after the `layout.changed` that hides it, not one binary
+/// frame more reaches the guest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn docking_mid_flood_cuts_the_guest() {
+    let folder = Folder::new("guest-flood");
+    let d = Daemon::start(&folder.0);
+    let flood = json!(["sh", "-c", "while :; do echo flood-flood-flood-flood-flood; done"]);
+    let (mut owner, project, flooding, _) = docked_world(&folder, &d, flood).await;
+    let mut guest = guest_of(&d, &mut owner, &project).await;
+    let attached = guest.call("terminal.attach", json!({"terminal": flooding, "cols": 80, "rows": 24})).await;
+    assert!(attached["result"].is_object(), "{attached}");
+    // Output is streaming to the guest before the dock.
+    let mut frames_before = 0;
+    while frames_before < 20 {
+        match tokio::time::timeout(WAIT, guest.ws.next()).await.expect("output within 10 s") {
+            Some(Ok(Message::Binary(_))) => frames_before += 1,
+            Some(Ok(_)) => {}
+            other => panic!("the socket ended: {other:?}"),
+        }
+    }
+    let docked = owner.call("layout.move", dock(&project, flooding)).await;
+    assert!(docked["result"]["rev"].is_number(), "{docked}");
+    let mut hidden = false;
+    let mut after = 0;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let wait = if hidden { Duration::from_millis(500).min(left) } else { left };
+        let Ok(next) = tokio::time::timeout(wait, guest.ws.next()).await else { break };
+        match next {
+            Some(Ok(Message::Text(t))) => {
+                let v: Value = serde_json::from_str(t.as_str()).unwrap();
+                if v["topic"] == "layout.changed" && !v["data"]["layout"].to_string().contains(&format!(":{flooding}"))
+                {
+                    hidden = true;
+                }
+            }
+            Some(Ok(Message::Binary(_))) if hidden => after += 1,
+            Some(Ok(_)) => {}
+            other => panic!("the socket ended: {other:?}"),
+        }
+    }
+    assert!(hidden, "the guest was told its layout without the terminal");
+    assert_eq!(after, 0, "binary frames after the layout that hid the terminal");
+    let again = guest.call("terminal.attach", json!({"terminal": flooding, "cols": 80, "rows": 24})).await;
+    assert_eq!(again["error"]["code"], "refused", "{again}");
+    owner.call("terminal.close", json!({"terminal": flooding})).await;
+}

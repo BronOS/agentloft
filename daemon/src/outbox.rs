@@ -18,7 +18,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentloft_protocol::ServerMessage;
+use agentloft_protocol::{Capability, ServerMessage, Target};
 use futures_util::{Sink, SinkExt};
 use tokio::sync::{Notify, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -200,11 +200,17 @@ impl Outbox {
         self.lock().seq
     }
 
-    /// Sends event `E` if this connection may see it, projected for its grant, assigning the next `seq`. Returns
-    /// whether it was queued: `false` when there is no grant (an ended guest), the grant rule or the projection
-    /// withholds it (an unknown target included), or the connection is closing. Choosing which connections to offer
-    /// an event to (a terminal's viewers) is the caller's; whether and what may go out is decided here, before the
-    /// queue lock is taken.
+    /// Whether this connection's live grant allows `capability` on `target` now, as `send_event` asks it: no grant,
+    /// a target that does not resolve, or the rule's no all answer `false`. A viewer asks it after its attach and
+    /// before each frame to a guest.
+    pub fn may(&self, capability: Capability, target: &Target) -> bool {
+        self.inner.lookup.grant(&self.inner.identity).is_some_and(|grant| self.allowed(&grant, capability, target))
+    }
+
+    fn allowed(&self, grant: &Grant, capability: Capability, target: &Target) -> bool {
+        self.inner.lookup.resolve(target).is_some_and(|resolved| allows(grant, capability, &resolved))
+    }
+
     /// Records a list the caller already holds from a snapshot taken at event `seq` `at`, as if its event had been
     /// sent, so an unchanged restatement after `state.sync` is not sent either. Kept only while no event has gone out
     /// since that snapshot: a later one already carries a newer list.
@@ -225,14 +231,16 @@ impl Outbox {
         }
     }
 
+    /// Sends event `E` if this connection may see it, projected for its grant, assigning the next `seq`. Returns
+    /// whether it was queued: `false` when there is no grant (an ended guest), the grant rule or the projection
+    /// withholds it (an unknown target included), or the connection is closing. Choosing which connections to offer
+    /// an event to (a terminal's viewers) is the caller's; whether and what may go out is decided here, before the
+    /// queue lock is taken.
     pub fn send_event<E: Visible>(&self, data: &E::Data) -> bool {
         let Some(grant) = self.inner.lookup.grant(&self.inner.identity) else {
             return false;
         };
-        let target = E::target(data);
-        let allowed =
-            self.inner.lookup.resolve(&target).is_some_and(|resolved| allows(&grant, E::CAPABILITY, &resolved));
-        if !allowed {
+        if !self.allowed(&grant, E::CAPABILITY, &E::target(data)) {
             return false;
         }
         let Some(data) = E::view(&grant, data) else {
@@ -469,10 +477,7 @@ impl Outbox {
 mod tests {
     use super::*;
     use crate::access::{Grant, Resolve, Resolved, Scope};
-    use agentloft_protocol::{
-        DeviceId, GuestId, ProjectId, Target, TerminalExit, TerminalExitData, TerminalId, TerminalSize,
-        TerminalSizeData,
-    };
+    use agentloft_protocol::{DeviceId, GuestId, ProjectId, Target, TerminalId, TerminalSize, TerminalSizeData};
     use futures_util::sink;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -495,9 +500,12 @@ mod tests {
     impl Resolve for OneTerminal {
         fn resolve(&self, target: &Target) -> Option<Resolved> {
             match target {
-                Target::Terminal(TerminalId(1)) => {
-                    Some(Resolved::Terminal { id: TerminalId(1), project: ProjectId("p1".into()) })
-                }
+                Target::Terminal(TerminalId(1)) => Some(Resolved::Terminal {
+                    id: TerminalId(1),
+                    project: ProjectId("p1".into()),
+                    opener: Identity::LocalShell,
+                    place: crate::access::Place::Main,
+                }),
                 Target::None => Some(Resolved::None),
                 _ => None,
             }
@@ -508,7 +516,7 @@ mod tests {
     /// be sent is the one it has. A change to its own tab is sent; the owner gets every list.
     #[test]
     fn a_guest_gets_no_list_that_did_not_change_for_it() {
-        use agentloft_protocol::{TabInfo, TabKind, TabState, TabsChanged, TabsChangedData};
+        use agentloft_protocol::{LayoutChanged, LayoutChangedData, TabInfo, TabKind, TabState};
         struct OnlyOne;
         impl Lookup for OnlyOne {
             fn grant(&self, who: &Identity) -> Option<Grant> {
@@ -536,31 +544,37 @@ mod tests {
             argv: None,
             run: 1,
             state: TabState::Running,
+            frame: None,
+            agent: None,
             guest_title: title.into(),
         };
-        let list = |tabs: Vec<TabInfo>| TabsChangedData { project: ProjectId("p1".into()), tabs };
-        let guest = Outbox::new(guest("g1"), Arc::new(OnlyOne), small());
-        let owner = Outbox::new(Identity::Owner { device: DeviceId::local() }, Arc::new(OnlyOne), small());
+        let list = |tabs: Vec<TabInfo>| {
+            let ids: Vec<TerminalId> = tabs.iter().map(|t| t.terminal).collect();
+            let layout = crate::layout::flat(&ids);
+            LayoutChangedData { project: ProjectId("p1".into()), rev: tabs.len() as u32, layout, tabs }
+        };
+        let guest = Outbox::new(guest("g1"), Arc::new(OnlyOne), Limits::default());
+        let owner = Outbox::new(Identity::Owner { device: DeviceId::local() }, Arc::new(OnlyOne), Limits::default());
         let lists = [
             list(vec![tab(1, "a")]),
             list(vec![tab(1, "a"), tab(2, "b")]),
             list(vec![tab(1, "a")]),
             list(vec![tab(1, "renamed")]),
         ];
-        let to_guest: Vec<bool> = lists.iter().map(|l| guest.send_event::<TabsChanged>(l)).collect();
+        let to_guest: Vec<bool> = lists.iter().map(|l| guest.send_event::<LayoutChanged>(l)).collect();
         assert_eq!(to_guest, [true, false, false, true], "only the first list and its own tab's rename");
-        assert!(lists.iter().all(|l| owner.send_event::<TabsChanged>(l)), "the owner sees every change");
+        assert!(lists.iter().all(|l| owner.send_event::<LayoutChanged>(l)), "the owner sees every change");
         assert_eq!(guest.seq(), 2, "a skipped list takes no seq");
 
         // A list the guest already has from `state.sync` is not sent again; one seeded after a later event is not
         // kept, since that event carried a newer list.
-        let synced = Outbox::new(Identity::Guest { id: GuestId("g2".into()) }, Arc::new(OnlyOne), small());
-        synced.seed::<TabsChanged>(0, &lists[0]);
-        assert!(!synced.send_event::<TabsChanged>(&lists[1]), "unchanged since the snapshot");
-        assert!(synced.send_event::<TabsChanged>(&lists[3]), "its own tab renamed");
-        synced.seed::<TabsChanged>(0, &lists[0]);
-        assert!(!synced.send_event::<TabsChanged>(&lists[3]), "a stale seed does not replace the newer list");
-        assert!(synced.send_event::<TabsChanged>(&lists[0]), "the name back is a change");
+        let synced = Outbox::new(Identity::Guest { id: GuestId("g2".into()) }, Arc::new(OnlyOne), Limits::default());
+        synced.seed::<LayoutChanged>(0, &lists[0]);
+        assert!(!synced.send_event::<LayoutChanged>(&lists[1]), "unchanged since the snapshot");
+        assert!(synced.send_event::<LayoutChanged>(&lists[3]), "its own tab renamed");
+        synced.seed::<LayoutChanged>(0, &lists[0]);
+        assert!(!synced.send_event::<LayoutChanged>(&lists[3]), "a stale seed does not replace the newer list");
+        assert!(synced.send_event::<LayoutChanged>(&lists[0]), "the name back is a change");
     }
 
     /// A socket that takes nothing, ever.
@@ -800,8 +814,8 @@ mod tests {
         assert!(!tokio::time::timeout(Duration::from_secs(5), waiter).await.unwrap().unwrap());
     }
 
-    fn exit(terminal: u32) -> TerminalExitData {
-        TerminalExitData { terminal: TerminalId(terminal), code: Some(0) }
+    fn sized(terminal: u32) -> TerminalSizeData {
+        TerminalSizeData { terminal: TerminalId(terminal), cols: 100, rows: 30, owner: None }
     }
 
     fn texts(out: &Outbox) -> Vec<serde_json::Value> {
@@ -818,31 +832,31 @@ mod tests {
     #[test]
     fn an_event_to_a_principal_without_the_capability_is_not_sent() {
         let stranger = outbox_for(guest("g2"), small());
-        assert!(!stranger.send_event::<TerminalExit>(&exit(1)), "another project's guest");
+        assert!(!stranger.send_event::<TerminalSize>(&sized(1)), "another project's guest");
         assert_eq!(stranger.queued_bytes(), 0);
 
         let own = outbox_for(guest("g1"), small());
-        assert!(own.send_event::<TerminalExit>(&exit(1)), "its own project's guest");
+        assert!(own.send_event::<TerminalSize>(&sized(1)), "its own project's guest");
 
         let ended = outbox_for(guest("g9"), small());
-        assert!(!ended.send_event::<TerminalExit>(&exit(1)), "no grant: an ended guest is sent nothing");
+        assert!(!ended.send_event::<TerminalSize>(&sized(1)), "no grant: an ended guest is sent nothing");
         assert_eq!(ended.queued_bytes(), 0);
 
         let owner = outbox(small());
-        assert!(!owner.send_event::<TerminalExit>(&exit(9)), "an unknown terminal is withheld, even from the owner");
+        assert!(!owner.send_event::<TerminalSize>(&sized(9)), "an unknown terminal is withheld, even from the owner");
         assert_eq!(owner.queued_bytes(), 0);
     }
 
     #[test]
     fn events_are_numbered_from_one_without_gaps() {
         let out = outbox(small());
-        assert!(out.send_event::<TerminalExit>(&exit(1)));
-        assert!(!out.send_event::<TerminalExit>(&exit(9)), "withheld");
+        assert!(out.send_event::<TerminalSize>(&sized(1)));
+        assert!(!out.send_event::<TerminalSize>(&sized(9)), "withheld");
         let size = TerminalSizeData { terminal: TerminalId(1), cols: 80, rows: 24, owner: None };
         assert!(out.send_event::<TerminalSize>(&size));
         let sent = texts(&out);
         assert_eq!(sent[0]["type"], "event");
-        assert_eq!(sent[0]["topic"], "terminal.exit");
+        assert_eq!(sent[0]["topic"], "terminal.size");
         assert_eq!(sent[0]["seq"], 1);
         assert_eq!(sent[1]["topic"], "terminal.size");
         assert_eq!(sent[1]["seq"], 2, "a withheld event takes no number");
@@ -885,5 +899,54 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), writer).await.unwrap().unwrap();
         let binary = seen.lock().unwrap().iter().filter(|m| matches!(m, Message::Binary(_))).count();
         assert_eq!(binary, sent.load(Ordering::Relaxed));
+    }
+
+    /// `frame.event` of terminal 2 (opened by agent 1's terminal) and of terminal 1 (agent 1's own): agent 1 gets both,
+    /// the owner both; agent 3 of the same project, an agent of another project and a guest of the project none.
+    #[test]
+    fn a_frame_event_reaches_only_its_agent() {
+        use agentloft_protocol::{FrameEvent, FrameEventData, FrameWhat};
+        struct Frames;
+        impl Lookup for Frames {
+            fn grant(&self, who: &Identity) -> Option<Grant> {
+                let p1 = ProjectId("p1".into());
+                Some(match who {
+                    Identity::Agent { terminal } if terminal.0 == 9 => {
+                        Grant::Agent { terminal: *terminal, project: ProjectId("p2".into()) }
+                    }
+                    Identity::Agent { terminal } => Grant::Agent { terminal: *terminal, project: p1 },
+                    Identity::Guest { .. } => Grant::Guest { project: p1, scope: Scope::All },
+                    Identity::Owner { .. } | Identity::LocalShell => Grant::Owner { trusted: true },
+                })
+            }
+        }
+        impl Resolve for Frames {
+            fn resolve(&self, target: &Target) -> Option<Resolved> {
+                let Target::Terminal(id) = target else { return None };
+                let opener = match id.0 {
+                    1 => Identity::LocalShell,
+                    2 => Identity::Agent { terminal: TerminalId(1) },
+                    _ => return None,
+                };
+                let place = crate::access::Place::Overlay;
+                Some(Resolved::Terminal { id: *id, project: ProjectId("p1".into()), opener, place })
+            }
+        }
+        let outbox = |who: Identity| Outbox::new(who, Arc::new(Frames), Limits::default());
+        let agent = |t: u32| Identity::Agent { terminal: TerminalId(t) };
+        let pressed =
+            |t: u32| FrameEventData { terminal: TerminalId(t), what: FrameWhat::Pressed { button: "b".into() } };
+        let cases = [
+            (agent(1), [true, true]),
+            (Identity::Owner { device: DeviceId::local() }, [true, true]),
+            (agent(3), [false, false]),
+            (agent(9), [false, false]),
+            (guest("g1"), [false, false]),
+        ];
+        for (who, expected) in cases {
+            let o = outbox(who.clone());
+            let got = [o.send_event::<FrameEvent>(&pressed(2)), o.send_event::<FrameEvent>(&pressed(1))];
+            assert_eq!(got, expected, "{who:?}");
+        }
     }
 }

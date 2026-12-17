@@ -1,0 +1,231 @@
+// The pure reading of a layout (which tab holds a terminal, a tab's key, its panes, the pane beside another one), and
+// a window's own view of it: the selected tab, the member each group or split shows, and the pane
+// chosen. Layouts are built by hand, the way the daemon's pure layout operations leave them.
+
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { Item, Layout, Top } from '../src/protocol.gen.ts'
+import { keyOf, members, neighbour, panes, topOf } from '../src/layout.ts'
+import { createView, type ClientView } from '../src/view.ts'
+
+const p = (terminal: number) => ({ kind: 'pane', terminal }) as const
+const row = (id: string, ...children: Item[]) => ({ kind: 'split', id, axis: 'row', children }) as const
+const col = (id: string, ...children: Item[]) => ({ kind: 'split', id, axis: 'column', children }) as const
+const group = (id: string, ...members: Item[]): Top => ({ kind: 'group', id, members })
+const lay = (main: Top[], o: Partial<Layout> = {}): Layout => ({
+  main,
+  left: [],
+  right: [],
+  bottom: [],
+  overlays: [],
+  ...o,
+})
+
+/** A layout source like the window's: `set` replaces the layout and tells every listener. */
+function source(first: Layout) {
+  let layout = first
+  const listeners = new Set<() => void>()
+  const moved: number[] = []
+  return {
+    moved,
+    set(l: Layout) {
+      layout = l
+      for (const cb of listeners) cb()
+    },
+    view(start: number | null, restore?: { shown: Record<string, string>; focused: number | null }): ClientView {
+      return createView({
+        layout: () => layout,
+        onLayout: (cb) => {
+          listeners.add(cb)
+          return () => listeners.delete(cb)
+        },
+        start,
+        ...(restore ? { restore } : {}),
+        moved: (t) => moved.push(t),
+      })
+    },
+  }
+}
+
+const state = (v: ClientView) => ({ selected: v.selected, shown: { ...v.shown }, focused: v.focused })
+
+describe('view', () => {
+  it('the view follows the layout', () => {
+    const tabs = [p(1), group('g', p(2), row('s', p(3), p(4))), p(5), p(6)]
+    const src = source(lay(tabs, { bottom: [{ terminal: 9 }] }))
+    const v = src.view(4)
+
+    // `show` picks the tab, the group's member and the pane.
+    assert.deepEqual(state(v), { selected: 'g', shown: { g: 's', s: 't4' }, focused: 4 })
+    v.show(2)
+    assert.deepEqual(state(v), { selected: 'g', shown: { g: 't2', s: 't4' }, focused: 2 })
+    v.show(5)
+    assert.deepEqual(state(v), { selected: 't5', shown: { g: 't2', s: 't4' }, focused: 5 })
+    v.show(9)
+    assert.deepEqual(state(v), { selected: 't5', shown: { g: 't2', s: 't4' }, focused: 9 }, 'a panel pane: no tab')
+    v.show(5)
+
+    // Another window adds a tab and reorders: the selection stays.
+    src.set(lay([p(1), p(5), group('g', p(2), row('s', p(3), p(4))), p(6), p(7)]))
+    assert.deepEqual(state(v), { selected: 't5', shown: { g: 't2', s: 't4' }, focused: 5 })
+
+    // The selected tab is split: the selection is the split now, and the pane stays chosen.
+    src.set(lay([p(1), row('n', p(5), p(8)), group('g', p(2), row('s', p(3), p(4))), p(6), p(7)]))
+    assert.deepEqual(state(v), { selected: 'n', shown: { g: 't2', s: 't4', n: 't5' }, focused: 5 })
+
+    // The selected tab closes: the next tab.
+    src.set(lay([p(1), group('g', p(2), row('s', p(3), p(4))), p(6), p(7)]))
+    assert.equal(v.selected, 'g')
+    assert.equal(v.focused, 2, 'the pane its group shows')
+
+    // It and the one after it close at once: no tab after it is left, so the previous one.
+    v.show(6)
+    src.set(lay([p(1), group('g', p(2), row('s', p(3), p(4)))]))
+    assert.deepEqual([v.selected, v.focused], ['g', 2])
+    v.show(1)
+    src.set(lay([group('g', p(2), row('s', p(3), p(4))), p(10)]))
+    assert.deepEqual([v.selected, v.focused], ['g', 2])
+
+    // The last tab closes: nothing is selected; a new tab is.
+    src.set(lay([], { bottom: [{ terminal: 9 }] }))
+    assert.deepEqual([v.selected, v.focused], [null, null])
+    src.set(lay([p(11)], { bottom: [{ terminal: 9 }] }))
+    assert.deepEqual([v.selected, v.focused], ['t11', 11])
+  })
+
+  it('a member closed gives way to the next one, else the previous', () => {
+    const src = source(lay([group('g', p(1), p(2), p(3))]))
+    const v = src.view(2)
+    src.set(lay([group('g', p(1), p(3))]))
+    assert.deepEqual(state(v), { selected: 'g', shown: { g: 't3' }, focused: 3 })
+    src.set(lay([group('g', p(1), p(4))]))
+    assert.deepEqual(state(v), { selected: 'g', shown: { g: 't1' }, focused: 1 }, 'the last one: the previous')
+  })
+
+  it('another window moving the chosen pane keeps it chosen', () => {
+    const src = source(lay([p(1), group('g', p(2), p(3)), row('s', p(4), p(5))]))
+    const v = src.view(1)
+    // 1 joins the group: the tab it was is gone, so the view follows 1 into the group and shows it there.
+    src.set(lay([group('g', p(2), p(3), p(1)), row('s', p(4), p(5))]))
+    assert.deepEqual(state(v), { selected: 'g', shown: { g: 't1' }, focused: 1 })
+    // Another member is moved out: nothing here changes.
+    src.set(lay([group('g', p(2), p(1)), row('s', p(4), p(5)), p(3)]))
+    assert.deepEqual(state(v), { selected: 'g', shown: { g: 't1' }, focused: 1 })
+  })
+
+  it('a pane moved out of the selected split leaves the split selected', () => {
+    const src = source(lay([row('s', p(1), p(2), p(3)), p(4)]))
+    const v = src.view(2)
+    src.set(lay([row('s', p(1), p(3)), p(4)], { bottom: [{ terminal: 2 }] }))
+    // The split shows its next pane; the chosen pane stays chosen in the panel, where the keys still go.
+    assert.deepEqual(state(v), { selected: 's', shown: { s: 't3' }, focused: 2 })
+  })
+
+  it('a start and a restore set the first view', () => {
+    const l = lay([p(1), group('g', p(2), row('s', p(3), p(4)))])
+    const restore = { shown: { g: 's', s: 't3', gone: 't9' }, focused: 3 }
+    assert.deepEqual(state(source(l).view(null, restore)), { selected: 'g', shown: { g: 's', s: 't3' }, focused: 3 })
+    assert.deepEqual(state(source(l).view(2, restore)), { selected: 'g', shown: { g: 't2', s: 't3' }, focused: 2 })
+    assert.deepEqual(state(source(l).view(1, restore)), { selected: 't1', shown: { g: 's', s: 't3' }, focused: 1 })
+    assert.deepEqual(
+      state(source(l).view(null, { shown: { g: 's' }, focused: null })),
+      { selected: 't1', shown: { g: 's' }, focused: 1 },
+      'nothing named: the first tab',
+    )
+    assert.deepEqual(
+      state(source(l).view(null, { shown: { g: 't7', s: 'nope' }, focused: 99 })),
+      { selected: 't1', shown: {}, focused: 1 },
+      'what no longer exists is dropped',
+    )
+    assert.deepEqual(state(source(lay([])).view(5)), { selected: null, shown: {}, focused: null })
+  })
+
+  it('tells each change once, and only a change', () => {
+    const src = source(lay([p(1), p(2)]))
+    const v = src.view(1)
+    let n = 0
+    const off = v.onChange(() => n++)
+    v.show(1)
+    assert.equal(n, 0, 'showing what is shown changes nothing')
+    v.show(2)
+    assert.equal(n, 1)
+    src.set(lay([p(1), p(2), p(3)]))
+    assert.equal(n, 1, 'a new tab elsewhere changes nothing here')
+    src.set(lay([p(1), p(3)]))
+    assert.equal(n, 2)
+    off()
+    v.show(1)
+    assert.equal(n, 2)
+  })
+
+  it('show reads the newest layout, even before it is told', () => {
+    let layout = lay([p(1)])
+    const v = createView({ layout: () => layout, onLayout: () => () => {}, start: 1, moved: () => {} })
+    layout = lay([p(1), row('s', p(2), p(3))])
+    v.show(3)
+    assert.deepEqual(state(v), { selected: 's', shown: { s: 't3' }, focused: 3 })
+  })
+
+  it('a terminal that changes host is told, once', () => {
+    const src = source(lay([p(1), row('s', p(2), p(3)), p(4)], { bottom: [{ terminal: 5 }] }))
+    src.view(1)
+    // 1 is split with 6 (a new terminal), 3 goes to the bottom panel, 5 comes up as a tab, 4 only moves along the row.
+    src.set(lay([row('n', p(1), p(6)), p(2), p(5), p(4)], { bottom: [{ terminal: 3 }] }))
+    assert.deepEqual(src.moved.sort(), [1, 2, 3, 5])
+  })
+})
+
+describe('layout', () => {
+  const l = lay([p(1), group('g', p(2), row('s', p(3), p(4))), p(5)], {
+    bottom: [{ terminal: 6 }],
+    overlays: [{ terminal: 7, opener: { kind: 'shell' } }],
+  })
+
+  it('a tab is keyed by its node, a lone pane by its terminal', () => {
+    assert.deepEqual(l.main.map(keyOf), ['t1', 'g', 't5'])
+    assert.equal(keyOf(row('s', p(3), p(4))), 's')
+  })
+
+  it('finds the tab that holds a terminal, and only in the tab row', () => {
+    assert.equal(topOf(l, 4), l.main[1])
+    assert.equal(topOf(l, 5), l.main[2])
+    assert.equal(topOf(l, 6), null)
+    assert.equal(topOf(l, 7), null)
+    assert.equal(topOf(l, 99), null)
+  })
+
+  it('lists panes in order, and the whole tab row', () => {
+    assert.deepEqual(panes(l.main[1]!), [2, 3, 4])
+    assert.deepEqual(panes({ terminal: 6 }), [6])
+    assert.deepEqual(panes({ terminal: 7, opener: { kind: 'shell' } }), [7])
+    assert.deepEqual(members(l), [1, 2, 3, 4, 5])
+  })
+
+  it('finds the pane beside another one', () => {
+    // 1 | 2
+    //   |---
+    //   | 3 | 4
+    const s = row('a', p(1), col('b', p(2), row('c', p(3), p(4))))
+    assert.equal(neighbour(s, 1, 'right'), 2, '2 and 3 share as much of the edge: the first wins')
+    assert.equal(neighbour(s, 1, 'left'), null)
+    assert.equal(neighbour(s, 2, 'left'), 1)
+    assert.equal(neighbour(s, 2, 'down'), 3)
+    assert.equal(neighbour(s, 4, 'up'), 2)
+    assert.equal(neighbour(s, 4, 'left'), 3)
+    assert.equal(neighbour(s, 3, 'left'), 1)
+    assert.equal(neighbour(s, 3, 'down'), null)
+    assert.equal(neighbour(p(1), 1, 'right'), null, 'a lone pane has no neighbour')
+    assert.equal(neighbour(s, 9, 'right'), null, 'a pane that is not there has none')
+  })
+
+  it('in thirds, picks the pane that shares the most of the edge', () => {
+    // 1 | 3
+    // 2 |
+    // with 1 and 2 split at 1/2 and 3 a column of thirds on the right: 1 shares most with 3's top third
+    const s = row('a', col('b', p(1), p(2)), col('c', p(3), p(4), p(5)))
+    assert.equal(neighbour(s, 1, 'right'), 3)
+    assert.equal(neighbour(s, 2, 'right'), 5)
+    assert.equal(neighbour(s, 4, 'left'), 1, 'a tie goes to the first')
+  })
+})

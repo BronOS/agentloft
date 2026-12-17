@@ -1,0 +1,75 @@
+/* Frames, splitters and the bottom and right panels, from the main window's mock-up (docs/ux/screens/main.html).
+   The panels add a column on the right of the window's grid and a row at its bottom while they show. */
+
+/* ── The window's grid with panels ── */
+.window:has(> .panel.right) { grid-template-columns: 58px 268px minmax(0, 1fr) auto; }
+.window[data-left='closed']:has(> .panel.right) { grid-template-columns: 58px 0 minmax(0, 1fr) auto; }
+.window:has(> .panel.right) > .bar { grid-column: 3 / 5; }
+.window:has(> .panel.bottom) { grid-template-rows: var(--al-bar-h) minmax(0, 1fr) auto; }
+.window:has(> .panel.bottom) > :is(.rail, .side) { grid-row: 1 / 4; }
+.panel.right { grid-column: 4; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
+.panel.bottom { grid-column: 3 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap) 0; min-height: 0; }
+.panel .pb { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--al-term-bg); }
+.panel .pb > .cb { flex: 1; }
+.panel-btns { display: contents; }
+
+/* A closed panel with programs still running in it: a small dot on its button. */
+.tb { position: relative; }
+.tb .run { position: absolute; right: 4px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--al-status-busy); box-shadow: 0 0 0 2px var(--al-bg-bar); }
+
+/* A panel's header is its tab row. */
+.ch-tabs { display: flex; gap: 2px; margin-left: -4px; min-width: 0; overflow: hidden; }
+.ch-tab { height: 26px; padding: 0 9px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-weight: 500; gap: 6px; white-space: nowrap; }
+.ch-tab[aria-selected='true'] { background: var(--al-surface-3); color: var(--al-fg); }
+.dtab { display: inline-flex; align-items: center; }
+.dtab .x { width: 18px; height: 18px; padding: 0; margin-left: -2px; border: 0; background: none; border-radius: 4px; color: var(--al-fg-subtle); opacity: 0; }
+.dtab:is(:hover, :focus-within) .x, .dtab:has([aria-selected='true']) .x { opacity: 1; }
+.dtab .x:hover { color: var(--al-fg); }
+.dtab .x svg { width: 12px; height: 12px; }
+.ch .ob { height: 20px; padding: 0 7px; font-size: var(--al-text-s); font-weight: 500; border-radius: 5px; }
+
+/* An empty panel says what can go there and gives one way to put it there. */
+.pempty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px; text-align: center; color: var(--al-fg-muted); background: var(--al-bg); }
+.pempty b { color: var(--al-fg); }
+.pempty p { margin: 0; max-width: 44ch; font-size: var(--al-text-s); }
+
+/* ── A frame's header: the title and buttons its opener set, and agentloft's own ✕, which ends the program. ── */
+.frame { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.fh { flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); min-width: 0; }
+.fh .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fh .meta { color: var(--al-fg-subtle); white-space: nowrap; }
+.fh .sp { flex: 1; }
+.fh .ob { height: 20px; padding: 0 7px; font-size: var(--al-text-s); font-weight: 500; border-radius: 5px; }
+.fh .fx { flex: none; width: 20px; height: 20px; padding: 0; border: 0; background: none; color: var(--al-fg-subtle); border-radius: 4px; }
+.fh .fx:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+.fh .fx svg { width: 12px; height: 12px; }
+
+/* ── A splitter: a 1px line with a 9px grip around it, accent on hover, focus and drag. ── */
+.sep { position: relative; flex: none; background: var(--al-border); z-index: 4; touch-action: none; }
+.sep[aria-orientation='vertical'] { width: 1px; cursor: col-resize; }
+.sep[aria-orientation='horizontal'] { height: 1px; cursor: row-resize; }
+.sep::before { content: ''; position: absolute; inset: 0 -4px; }
+.sep[aria-orientation='horizontal']::before { inset: -4px 0; }
+.sep::after { content: ''; position: absolute; inset: 0; border-radius: 2px; }
+.sep:is(:hover, :focus-visible, .drag)::after { background: var(--al-accent); inset: 0 -1px; }
+.sep[aria-orientation='horizontal']:is(:hover, :focus-visible, .drag)::after { inset: -1px 0; }
+.sep:focus-visible { outline: none; }
+.sep:focus-visible::after { box-shadow: 0 0 0 2px var(--al-focus); }
+@media (forced-colors: active) { .sep:focus-visible::after { outline: 2px solid CanvasText; } }
+
+/* The panels' splitters sit in the 8px gaps beside them, invisible until hovered or focused. */
+.window > .sep { background: none; }
+.window > .sep[aria-orientation='vertical'] { grid-column: 4; grid-row: 2; justify-self: start; width: 8px; margin-left: -8px; margin-bottom: var(--gap); }
+.window > .sep[aria-orientation='horizontal'] { grid-column: 3 / -1; grid-row: 3; align-self: start; height: 8px; margin-top: -8px; margin-right: var(--gap); }
+.window > .sep::before { inset: 0; }
+.window > .sep[aria-orientation='vertical']::after { inset: 0 auto 0 3px; width: 2px; }
+.window > .sep[aria-orientation='horizontal']::after { inset: 3px 0 auto; height: 2px; }
+.window > .sep:is(:hover, :focus-visible, .drag)::after { background: var(--al-accent); }
+body.resizing { -webkit-user-select: none; user-select: none; }
+body.resizing.h { cursor: col-resize; }
+body.resizing.v { cursor: row-resize; }
+
+/* Narrow: no panels. */
+@media (max-width: 760px) {
+  .panel, .window > .sep, .panel-btns { display: none !important; }
+}

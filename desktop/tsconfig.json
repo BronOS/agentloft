@@ -9,9 +9,21 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "types": ["node", "vite/client"],
-    "lib": ["es2023", "dom", "dom.iterable"],
-    "paths": { "@agentloft/sdk/*": ["../sdk/src/*"] }
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "es2023",
+      "dom",
+      "dom.iterable"
+    ]
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "e2e",
+    "first-run",
+    "build.mjs",
+    "playwright.config.ts"
+  ]
 }

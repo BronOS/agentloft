@@ -95,7 +95,9 @@ impl Client {
                         Ok(ServerMessage::Error { id: Some(id), error }) => {
                             answer(&answers, id, Err(format!("{:?}: {}", error.code, error.message)))
                         }
-                        Ok(ServerMessage::Event { topic, data, .. }) if topic == "terminal.exit" => {
+                        Ok(ServerMessage::Event { topic, data, .. })
+                            if topic == "terminal.changed" && data["state"]["kind"] == "exited" =>
+                        {
                             let terminal = data.get("terminal").and_then(Value::as_u64).unwrap_or(0) as u32;
                             let _ = tx.send(Received::Exit { terminal, at: Instant::now() });
                         }

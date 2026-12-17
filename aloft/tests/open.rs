@@ -40,7 +40,7 @@ async fn start_daemon(data: &Path) -> PathBuf {
     let spawner = agentloft_daemon::state::Spawner {
         backend: None,
         grid: std::sync::Arc::new(agentloft_daemon::terminal::default_grid),
-        env: Vec::new(),
+        env: std::sync::Arc::new(Vec::new),
     };
     let data = data.to_path_buf();
     let socket = agentloft_protocol::paths::socket_path(&data).unwrap();

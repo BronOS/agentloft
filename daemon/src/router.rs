@@ -22,12 +22,24 @@ pub struct Caller {
     pub identity: Identity,
     pub connection: ConnectionId,
     pub outbox: Outbox,
+    /// Signed in by a desktop window's one-time ticket: widening from here needs the person's approval.
+    ticket: bool,
     after: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Caller {
     pub fn new(identity: Identity, connection: ConnectionId, outbox: Outbox) -> Caller {
-        Caller { identity, connection, outbox, after: Mutex::new(Vec::new()) }
+        Caller { identity, connection, outbox, ticket: false, after: Mutex::new(Vec::new()) }
+    }
+
+    /// The same caller, marked as signed in by a window ticket.
+    pub fn by_ticket(self) -> Caller {
+        Caller { ticket: true, ..self }
+    }
+
+    /// Whether this connection signed in by a window ticket.
+    pub fn is_by_ticket(&self) -> bool {
+        self.ticket
     }
 
     /// Runs `f` right after the current request's response is queued, so whatever `f` queues (an attach's snapshot
@@ -58,6 +70,12 @@ pub struct HandlerError(pub WireError);
 impl HandlerError {
     pub fn failed(message: impl Into<String>) -> Self {
         HandlerError(wire(ErrorCode::Failed, message))
+    }
+
+    /// The grant's own refusal for `M`, byte for byte: a handler that refuses on a rule of its own (a missing or
+    /// spent approval, the wrong connection) says nothing more than the router would.
+    pub fn refused<M: Method>() -> Self {
+        HandlerError(wire(ErrorCode::Refused, format!("{} requires {}", M::NAME, M::CAPABILITY.name())))
     }
 
     pub fn bad_params(message: impl Into<String>) -> Self {
@@ -130,7 +148,14 @@ impl<S: Lookup + 'static> Router<S> {
                 );
                 return Err(wire(ErrorCode::Refused, format!("{} requires {}", M::NAME, M::CAPABILITY.name())));
             }
-            let result = handler(state, caller, params).map_err(|e| e.0)?;
+            // A handler that refuses on a rule of its own (a late check, a missing approval, the wrong connection) is
+            // audited as the grant's refusal is.
+            let result = handler(state, caller, params).map_err(|e| {
+                if e.0.code == ErrorCode::Refused {
+                    crate::audit::refused(caller.connection, &caller.identity, M::NAME, M::CAPABILITY, &target, true);
+                }
+                e.0
+            })?;
             serde_json::to_value(result).map_err(|e| wire(ErrorCode::Failed, e.to_string()))
         });
         let previous = self.entries.insert(M::NAME, entry);
@@ -206,7 +231,24 @@ mod tests {
     /// Params that parse for every method, on project p1 and terminal 1.
     fn sample(method: &str) -> Value {
         match method {
-            "system.ping" | "system.fonts" | "state.sync" | "access.pairLink" => json!({}),
+            "system.ping"
+            | "system.fonts"
+            | "state.sync"
+            | "access.pairLink"
+            | "agents.list"
+            | "daemon.stop"
+            | "access.windowTicket" => json!({}),
+            "access.approve" => json!({"what": {"kind": "pair"}}),
+            "terminal.openEntry" => json!({"project": "p1", "entry": "shell", "cols": 80, "rows": 24}),
+            "layout.move" => {
+                json!({"project": "p1", "item": {"kind": "terminal", "terminal": 1}, "to": {"kind": "tab"}})
+            }
+            "layout.rename" => json!({"project": "p1", "node": "n1", "name": "x"}),
+            "layout.dissolve" => json!({"project": "p1", "node": "n1"}),
+            "overlay.open" => json!({"project": "p1", "launch": {"kind": "shell"}}),
+            "overlay.close" => json!({"terminal": 1}),
+            "frame.set" => json!({"terminal": 1, "title": "x"}),
+            "frame.press" => json!({"terminal": 1, "button": "b"}),
             "project.add" => json!({"folder": "/"}),
             "project.update" => json!({"project": "p1", "name": "x"}),
             "project.remove" => json!({"project": "p1"}),
@@ -323,6 +365,135 @@ mod tests {
             assert_eq!(foreign.code, ErrorCode::Refused, "{method}");
             assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{method}");
         }
+    }
+
+    /// A layout change names several terminals and nodes: one of them in another project, or unknown, refuses the
+    /// whole call before any handler runs, with the same bytes as an unknown one, even for the owner.
+    #[tokio::test]
+    async fn a_layout_target_with_one_foreign_id_is_refused_as_unknown() {
+        let s = state();
+        let c = caller(&s, owner());
+        let r = crate::router();
+        let moving = |to: Value| json!({"project": "p1", "item": {"kind": "terminal", "terminal": 1}, "to": to});
+        let foreign = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "beside", "pane": 2, "side": "right"})));
+        let unknown = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "beside", "pane": 99, "side": "right"})));
+        let (foreign, unknown) = (foreign.unwrap_err(), unknown.unwrap_err());
+        assert_eq!(foreign.code, ErrorCode::Refused);
+        assert_eq!(on_the_wire(foreign), on_the_wire(unknown));
+        let before = moving(json!({"kind": "tab", "before": {"kind": "terminal", "terminal": 2}}));
+        assert_eq!(r.dispatch(&s, &c, "layout.move", before).unwrap_err().code, ErrorCode::Refused, "a foreign anchor");
+        let node = json!({"project": "p1", "node": "nope"});
+        assert_eq!(
+            r.dispatch(&s, &c, "layout.dissolve", node).unwrap_err().code,
+            ErrorCode::Refused,
+            "an unknown node"
+        );
+        // Every id in the project: the grant passes and the handler answers.
+        let own = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "tab"}))).expect("past the grant check");
+        assert!(own["rev"].is_number(), "{own}");
+    }
+
+    /// A desktop window's ticket and an approval come only from the local socket without a token: this Mac's token
+    /// over TCP, a window signed in by a ticket, a guest and an agent are refused, with the grant's own bytes.
+    #[tokio::test]
+    async fn only_the_local_shell_mints_tickets_and_approvals() {
+        let s = state();
+        let r = crate::router();
+        let guest = caller(&s, guest(1));
+        for method in ["access.windowTicket", "access.approve"] {
+            let grant = on_the_wire(r.dispatch(&s, &guest, method, sample(method)).unwrap_err());
+            let others = [
+                caller(&s, owner()),
+                caller(&s, owner()).by_ticket(),
+                caller(&s, Identity::Agent { terminal: TerminalId(1) }),
+            ];
+            for c in others {
+                let err = r.dispatch(&s, &c, method, sample(method)).unwrap_err();
+                assert_eq!(on_the_wire(err), grant, "{:?} {method}", c.identity);
+            }
+            let shell = caller(&s, Identity::LocalShell);
+            assert!(r.dispatch(&s, &shell, method, sample(method)).is_ok(), "{method} from the local shell");
+        }
+    }
+
+    /// From a window signed in by a ticket, `pairLink` and `invite` spend an approval for exactly that: none, a used
+    /// one, one for the other call or for another project are refused as the grant refuses, and a refused one is used
+    /// up too. Any other connection's `approval` is ignored.
+    #[tokio::test]
+    async fn a_window_widens_only_with_its_own_approval() {
+        let s = state();
+        let r = crate::router();
+        let shell = caller(&s, Identity::LocalShell);
+        let window = caller(&s, owner()).by_ticket();
+        let approve = |what: Value| {
+            let answer = r.dispatch(&s, &shell, "access.approve", json!({"what": what})).unwrap();
+            answer["approval"].as_str().unwrap().to_string()
+        };
+        let pair = |approval: Option<&str>| json!({"approval": approval});
+        let invite = |project: &str, approval: &str| json!({"project": project, "name": "x", "scope": "all", "tabs": [], "expires": "hour", "approval": approval});
+        let refusal = on_the_wire(r.dispatch(&s, &caller(&s, guest(1)), "access.pairLink", pair(None)).unwrap_err());
+        let refused = |method: &str, params: Value| {
+            let err = r.dispatch(&s, &window, method, params).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{method}");
+            err
+        };
+
+        assert_eq!(on_the_wire(refused("access.pairLink", pair(None))), refusal, "no approval");
+        let for_p1 = approve(json!({"kind": "invite", "project": "p1"}));
+        refused("access.pairLink", pair(Some(&for_p1)));
+        refused("access.invite", invite("p1", &for_p1));
+        let paired = approve(json!({"kind": "pair"}));
+        assert!(r.dispatch(&s, &window, "access.pairLink", pair(Some(&paired))).is_ok(), "its own approval");
+        refused("access.pairLink", pair(Some(&paired)));
+        let for_p2 = approve(json!({"kind": "invite", "project": "p2"}));
+        refused("access.invite", invite("p1", &for_p2));
+        let for_p1 = approve(json!({"kind": "invite", "project": "p1"}));
+        assert!(r.dispatch(&s, &window, "access.invite", invite("p1", &for_p1)).is_ok(), "an invite to its project");
+
+        let plain = caller(&s, owner());
+        assert!(r.dispatch(&s, &plain, "access.pairLink", pair(Some("made-up"))).is_ok(), "ignored elsewhere");
+    }
+
+    /// Every method that widens access or invites, present and future: a window signed in by a ticket that sends no
+    /// approval is refused. A new such method whose handler forgets the approval fails here.
+    #[tokio::test]
+    async fn every_widening_method_needs_an_approval_from_a_window() {
+        let s = state();
+        let r = crate::router();
+        let window = caller(&s, owner()).by_ticket();
+        let widening: Vec<&str> = agentloft_protocol::all_methods()
+            .into_iter()
+            .filter(|m| {
+                matches!(
+                    m.capability,
+                    agentloft_protocol::Capability::AccessWiden | agentloft_protocol::Capability::AccessInvite
+                )
+            })
+            .map(|m| m.name)
+            .collect();
+        assert!(widening.contains(&"access.pairLink") && widening.contains(&"access.invite"), "{widening:?}");
+        for method in widening {
+            let err = r.dispatch(&s, &window, method, sample(method)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{method}");
+        }
+    }
+
+    /// An invite with bad params keeps the window's approval for the good call after it; an invite approved for a
+    /// project that does not exist is refused at once.
+    #[tokio::test]
+    async fn approvals_are_spent_only_by_a_good_call_for_a_real_project() {
+        let s = state();
+        let r = crate::router();
+        let shell = caller(&s, Identity::LocalShell);
+        let window = caller(&s, owner()).by_ticket();
+        let unknown = json!({"what": {"kind": "invite", "project": "nope"}});
+        assert_eq!(r.dispatch(&s, &shell, "access.approve", unknown).unwrap_err().code, ErrorCode::Refused);
+        let approval = r.dispatch(&s, &shell, "access.approve", json!({"what": {"kind": "invite", "project": "p1"}}));
+        let approval = approval.unwrap()["approval"].as_str().unwrap().to_string();
+        let invite = |name: &str| json!({"project": "p1", "name": name, "scope": "all", "tabs": [], "expires": "hour", "approval": approval});
+        let bad = r.dispatch(&s, &window, "access.invite", invite("  ")).unwrap_err();
+        assert_eq!(bad.code, ErrorCode::BadParams);
+        assert!(r.dispatch(&s, &window, "access.invite", invite("Dana")).is_ok(), "the approval was kept");
     }
 
     #[tokio::test]

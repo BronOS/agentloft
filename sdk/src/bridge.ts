@@ -1,0 +1,36 @@
+// What the desktop app's preload exposes to its windows as `window.agentloft`: fixed verbs, answered by the app's main
+// process only for the window's own page. `null` in a browser.
+
+import type { CommandId } from './commands.ts'
+import type { ProjectId } from './protocol.gen.ts'
+
+/** A window of the desktop app, and which project it shows; `here`: the window asking. */
+export interface OpenWindow {
+  window: number
+  project: ProjectId | null
+  here: boolean
+}
+
+export interface Bridge {
+  platform: 'mac' | 'linux'
+  /** A one-time window ticket to sign in with; asked for every connection, never stored. */
+  ticket(): Promise<string>
+  /** Shows the system's own confirmation; the approval when the person allowed it, else `null`. */
+  confirmWiden(what: { kind: 'pair' } | { kind: 'invite'; project: ProjectId }): Promise<string | null>
+  /** Opens a web or mail link in the system's browser or mail program; only during a click or a key press (a mail
+   * link loses its query). */
+  openLink(url: string): Promise<void>
+  /** Brings the project's window to the front, opening one when there is none. */
+  openProject(id: ProjectId): Promise<void>
+  windows(): Promise<OpenWindow[]>
+  onWindows(cb: (w: OpenWindow[]) => void): () => void
+  quit(): Promise<void>
+  /** A command chosen in the app's menu. */
+  onCommand(cb: (id: CommandId) => void): () => void
+  /** Whether the app starts at login; `foreign`: a login item the app did not make, left alone. */
+  loginItem(): Promise<'on' | 'off' | 'foreign'>
+  /** Turning it on asks with a system dialog first; `denied`: the person said no. */
+  setLoginItem(on: boolean): Promise<'on' | 'off' | 'foreign' | 'denied'>
+}
+
+export const bridge: Bridge | null = (globalThis as { agentloft?: Bridge }).agentloft ?? null

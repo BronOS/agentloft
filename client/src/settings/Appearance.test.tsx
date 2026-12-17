@@ -12,10 +12,13 @@ const settings: Settings = {
   termFont: 'Menlo',
   termSize: 13,
   cursorBlink: false,
-  newTabMenu: [{ id: 'e1', label: 'Shell', launch: { kind: 'shell' }, scope: 'all' }],
+  newTabMenu: [{ id: 'e1', label: 'Shell', launch: { kind: 'shell' }, scope: 'all', place: 'tab' }],
   newTabDefault: 'e1',
   switchToOpened: true,
   closeOnExit: 'success',
+  overlaySize: 90,
+  keyPreset: { mac: 'cmd', other: 'ctrl' },
+  whenAppQuits: 'keep',
 }
 
 const menu = () => screen.getByRole('combobox', { name: 'When a program exits' }) as HTMLSelectElement
@@ -37,5 +40,17 @@ describe('When a program exits', () => {
   it('shows the saved choice', () => {
     renderInApp(<Appearance />, { settings: { ...settings, closeOnExit: 'always' } })
     expect(menu().value).toBe('always')
+  })
+})
+
+describe('Overlays', () => {
+  it('five overlay sizes', async () => {
+    const { calls } = renderInApp(<Appearance />, { settings })
+    const group = screen.getByRole('group', { name: 'Overlay size' })
+    const radios = [...group.querySelectorAll('input[type=radio]')] as HTMLInputElement[]
+    expect(radios.map((r) => r.parentElement?.textContent)).toEqual(['100%', '90%', '80%', '70%', '60%'])
+    expect(radios.find((r) => r.checked)?.parentElement?.textContent).toBe('90%')
+    await act(async () => fireEvent.click(radios[4]!))
+    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'overlaySize', value: 60 } })
   })
 })

@@ -1,0 +1,126 @@
+// The window's one dialog host: the dialog a part of the window asked for (`ask`), one at a time. A page holds one
+// window, so the dialog asked for is the page's, as the toasts are.
+
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { useState, useSyncExternalStore } from 'react'
+import { useApp, useHere, useWin, type Ask } from '../context.ts'
+import { InviteDialog } from '../settings/InviteDialog.tsx'
+import { focusTerminal } from '../terminal/TerminalView.tsx'
+import { Dialog } from '../ui/dialog.tsx'
+import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
+import { Switcher } from './Switcher.tsx'
+import { programName } from './tabs.ts'
+
+let current: Ask | null = null
+const listeners = new Set<() => void>()
+const set = (a: Ask | null) => {
+  current = a
+  for (const l of listeners) l()
+}
+
+/** Opens a dialog of the window's own, in place of any other. */
+export function askDialog(a: Ask): void {
+  set(a)
+}
+
+const done = () => set(null)
+
+const subscribe = (l: () => void) => {
+  listeners.add(l)
+  return () => void listeners.delete(l)
+}
+
+export function DialogHost() {
+  const asked = useSyncExternalStore(subscribe, () => current)
+  const { model } = useApp()
+  const { project, tabs, guest, actions } = useWin()
+  const here = useHere()
+  const [justOpened, setJustOpened] = useState<string[]>([])
+  /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
+  const back = () => {
+    done()
+    if (here.tab) focusTerminal(here.tab.terminal)
+  }
+  const renaming = asked?.kind === 'rename' && asked.item.kind === 'terminal' ? (tabs.get(asked.item.terminal) ?? null) : null
+  const closing = asked?.kind === 'close' ? asked.terminals.flatMap((t) => tabs.get(t) ?? []) : []
+  const list = project ? (model.tabs[project.id] ?? []) : []
+
+  return (
+    <>
+      <Finder open={asked?.kind === 'find'} onClose={done} onPick={(h: Hit) => here.pick(h.project.id, h.tab.terminal)} />
+      <Switcher open={asked?.kind === 'switcher'} onClose={done} />
+      {guest ? null : (
+        <>
+          <OpenProject
+            open={asked?.kind === 'openProject'}
+            onClose={done}
+            justOpened={justOpened}
+            onOpened={(p) => {
+              if (p.folder) setJustOpened((j) => [p.folder!, ...j.filter((f) => f !== p.folder)])
+              actions.openProject(p.id)
+            }}
+          />
+          <CommandDialog
+            open={asked?.kind === 'command'}
+            onClose={done}
+            onRun={(argv) => void actions.open({ kind: 'command', argv }, { title: programName(argv) })}
+          />
+          <RenameDialog tab={renaming} onClose={back} />
+          <CloseRunning
+            tab={closing.length === 1 ? closing[0]! : null}
+            onCancel={back}
+            onClose={(t) => {
+              done()
+              actions.close([t.terminal], { asked: true })
+            }}
+          />
+          <CloseMany
+            tabs={closing.length > 1 ? closing : null}
+            onCancel={back}
+            onClose={(ts) => {
+              done()
+              actions.close(
+                ts.map((t) => t.terminal),
+                { asked: true },
+              )
+            }}
+          />
+          {project ? <InviteDialog project={project} tabs={list} open={asked?.kind === 'share'} onClose={done} /> : null}
+        </>
+      )}
+    </>
+  )
+}
+
+/** Asked before closing several tabs at once (a group or a split): every one is named, the running commands said so. */
+const busy = (t: TabInfo) => t.kind === 'command' && t.state.kind === 'running'
+
+function CloseMany({ tabs, onCancel, onClose }: { tabs: TabInfo[] | null; onCancel: () => void; onClose: (tabs: TabInfo[]) => void }) {
+  return (
+    <Dialog
+      open={tabs !== null}
+      onClose={onCancel}
+      title={`Close ${tabs?.length ?? 0} tabs?`}
+      width={420}
+      foot={
+        <>
+          <button type="button" data-autofocus onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="al-primary al-danger" onClick={() => tabs && onClose(tabs)}>
+            Close all
+          </button>
+        </>
+      }
+    >
+      <ul style={{ margin: 0, paddingInlineStart: 18 }}>
+        {(tabs ?? []).map((t) => (
+          <li key={t.terminal}>
+            {t.title}
+            {busy(t) ? ': still running, closing ends it' : ''}
+          </li>
+        ))}
+      </ul>
+    </Dialog>
+  )
+}

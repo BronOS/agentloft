@@ -1,0 +1,223 @@
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+import type { Client } from '@agentloft/sdk/client.ts'
+import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import { startDaemon, type Daemon } from './fixture.ts'
+import { signIn, watchSocket } from './pages.ts'
+
+// xterm draws with WebGL, which leaves no text to read: these tests turn WebGL off, so it falls back to its DOM
+// renderer, and the shell's output is text in the page.
+test.use({ launchOptions: { args: ['--disable-webgl', '--disable-webgl2'] } })
+
+let daemon: Daemon
+let owner: Client
+let project: ProjectId
+let first: TerminalId
+test.beforeEach(async () => {
+  daemon = await startDaemon()
+  const seeded = await daemon.seed(1)
+  owner = await daemon.owner()
+  project = seeded.project
+  first = seeded.tabs[0]!
+})
+test.afterEach(() => daemon?.stop())
+
+const shell = async (title: string) =>
+  (await owner.call('terminal.open', { project, launch: { kind: 'shell' }, title, cols: 100, rows: 30 })).terminal
+const dock = (terminal: TerminalId, where: 'bottom' | 'right' = 'bottom') =>
+  owner.call('layout.move', { project, item: { kind: 'terminal', terminal }, to: { kind: 'dock', where } })
+const state = () => owner.call('state.sync', {})
+const docked = async (where: 'bottom' | 'right' = 'bottom') =>
+  (await state()).layouts.find((l) => l.project === project)!.layout[where].map((d) => d.terminal)
+
+/** The window on the first tab, with the bottom panel's parts. */
+async function open(page: Page) {
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${project}/t/${first}`)
+  await expect(page.getByRole('main', { name: 't1' })).toBeVisible()
+  const bottom = page.getByRole('region', { name: 'Bottom panel' })
+  return {
+    bottom,
+    button: page.getByRole('button', { name: 'Bottom panel', exact: true }),
+    splitter: page.getByRole('separator', { name: 'Resize the bottom panel' }),
+    keys: (where: ReturnType<Page['getByRole']>) => where.getByRole('textbox', { name: 'Terminal input' }),
+  }
+}
+
+test('hiding a panel keeps its programs', async ({ page }) => {
+  const logs = await shell('logs')
+  await dock(logs)
+  const { bottom, button, keys } = await open(page)
+
+  // Closed, with a program in it: the button says so.
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect(button).toHaveAccessibleDescription(/logs running in it/)
+  await button.click()
+  await expect(bottom).toBeVisible()
+  await expect(bottom.getByRole('tab', { name: 'logs' })).toHaveAttribute('aria-selected', 'true')
+  await bottom.getByRole('tab', { name: 'logs' }).click()
+  await expect(keys(bottom)).toBeFocused()
+  await page.keyboard.type('echo kept-$((6*7))')
+  await page.keyboard.press('Enter')
+  await expect(bottom).toContainText('kept-42')
+
+  // Hidden: the program runs on, and comes back as it was.
+  await bottom.getByRole('button', { name: 'Hide the bottom panel' }).click()
+  await expect(bottom).toBeHidden()
+  await expect(button).toHaveAccessibleDescription(/logs running in it/)
+  expect(await docked()).toEqual([logs])
+  expect((await state()).tabs.find((t) => t.terminal === logs)?.state.kind).toBe('running')
+  await button.click()
+  await expect(bottom).toContainText('kept-42')
+
+  // ✕ on its tab ends it, and the panel says what can go there.
+  await bottom.getByRole('button', { name: 'Close logs (ends it)' }).click()
+  await expect(bottom.getByText('The bottom panel is empty')).toBeVisible()
+  await expect(bottom.getByRole('button', { name: 'Open here…' })).toBeVisible()
+  await expect.poll(async () => (await state()).tabs.some((t) => t.terminal === logs)).toBe(false)
+  await bottom.getByRole('button', { name: 'Hide the bottom panel' }).click()
+  await expect(button).not.toHaveAccessibleDescription(/running in it/)
+})
+
+test('a misplaced terminal is told once', async ({ page }) => {
+  const lost = await shell('lost')
+  await signIn(page, daemon)
+  // A layout the daemon cannot read: at its next start every terminal of the project has no place.
+  const db = new DatabaseSync(join(daemon.dataDir, 'agentloft.db'))
+  db.prepare('UPDATE layouts SET doc_json = ? WHERE project_id = ?').run('not a layout', project)
+  db.close()
+  await daemon.restart()
+  owner = await daemon.owner()
+  expect(await docked()).toEqual(expect.arrayContaining([first, lost]))
+
+  const told = page.getByRole('status').getByText(/had no place in the layout/)
+  await page.goto(`${daemon.url}/p/${project}`)
+  await expect(told).toHaveCount(1)
+  await expect(told).toContainText('lost')
+  await expect(page.getByRole('region', { name: 'Bottom panel' }).getByRole('tab', { name: /lost/ })).toBeVisible()
+
+  // Again in this browser: the same terminals are not told twice. The button shows them, so the layout is in.
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Bottom panel', exact: true })).toHaveAccessibleDescription(/lost/)
+  await expect(told).toHaveCount(0)
+})
+
+test("splitters are this window's own", async ({ page, context }) => {
+  const socket = await watchSocket(page)
+  const { button, splitter, bottom } = await open(page)
+  await button.click()
+  await expect(bottom).toBeVisible()
+  const before = await splitter.getAttribute('aria-valuenow')
+  const sent = () => ['layout.move', 'settings.set', 'client.appearance', 'project.update'].map((m) => socket.count(m))
+  const sentBefore = sent()
+
+  // Another window of this browser on the same project.
+  const other = await context.newPage()
+  await other.goto(`${daemon.url}/p/${project}/t/${first}`)
+  await other.getByRole('button', { name: 'Bottom panel', exact: true }).click()
+  const otherSplitter = other.getByRole('separator', { name: 'Resize the bottom panel' })
+  await expect(otherSplitter).toHaveAttribute('aria-valuenow', before!)
+
+  const box = (await splitter.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y - 120, { steps: 5 })
+  await page.mouse.up()
+  await expect(splitter).not.toHaveAttribute('aria-valuenow', before!)
+  const after = await splitter.getAttribute('aria-valuenow')
+
+  // Nothing about the size went to the daemon.
+  expect(sent()).toEqual(sentBefore)
+  // A window started now reads what this browser wrote last; the one already open did not follow.
+  const next = await context.newPage()
+  await next.goto(`${daemon.url}/p/${project}/t/${first}`)
+  await next.getByRole('button', { name: 'Bottom panel', exact: true }).click()
+  await expect(next.getByRole('separator', { name: 'Resize the bottom panel' })).toHaveAttribute('aria-valuenow', after!)
+  await expect(otherSplitter).toHaveAttribute('aria-valuenow', before!)
+})
+
+test('a splitter works without a mouse', async ({ page }) => {
+  const { button, splitter, bottom } = await open(page)
+  await button.click()
+  await expect(splitter).toHaveAttribute('aria-orientation', 'horizontal')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '75')
+  const height = async () => (await bottom.boundingBox())!.height
+  const was = await height()
+
+  await splitter.focus()
+  await expect(splitter).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '65')
+  await expect.poll(height).toBeGreaterThan(was)
+  await page.keyboard.press('ArrowDown')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '70')
+
+  // A double click evens it out.
+  await splitter.dblclick()
+  await expect(splitter).toHaveAttribute('aria-valuenow', '50')
+})
+
+test('closing a docked program gives the keys back', async ({ page }) => {
+  const mine = await shell('mine')
+  const theirs = await shell('theirs')
+  await dock(mine)
+  await dock(theirs)
+  const { button, bottom, keys } = await open(page)
+  const centre = page.getByRole('main', { name: 't1' })
+  await button.click()
+
+  // Closed here while it has the keys: they go back to the tab on show.
+  await bottom.getByRole('tab', { name: 'mine' }).click()
+  await expect(keys(bottom)).toBeFocused()
+  await bottom.getByRole('button', { name: 'Close mine (ends it)' }).click()
+  await expect(bottom.getByRole('tab', { name: 'mine' })).toHaveCount(0)
+  await expect(keys(centre)).toBeFocused()
+  await page.keyboard.type('echo back-$((6*7))')
+  await page.keyboard.press('Enter')
+  await expect(centre).toContainText('back-42')
+
+  // Closed from elsewhere while it has the keys: they stay off until a click.
+  await bottom.getByRole('tab', { name: 'theirs' }).click()
+  await expect(keys(bottom)).toBeFocused()
+  await owner.call('terminal.close', { terminal: theirs })
+  await expect(bottom.getByText('The bottom panel is empty')).toBeVisible()
+  await expect(keys(centre)).not.toBeFocused()
+})
+
+/** A docked command that waits for one line, then exits with `code`. */
+const job = async (title: string, code: number) =>
+  (
+    await owner.call('terminal.open', {
+      project,
+      launch: { kind: 'command', argv: ['sh', '-c', `read line; exit ${code}`] },
+      title,
+      cols: 100,
+      rows: 30,
+      place: { kind: 'dock', where: 'bottom' },
+    })
+  ).terminal
+
+test('a failed docked program says its code', async ({ page }) => {
+  const fine = await job('fine-job', 0)
+  const bad = await job('bad-job', 3)
+  const { button, bottom, keys } = await open(page)
+  await button.click()
+  const toasts = page.getByRole('status')
+  /** The person ends a job: Enter in it. */
+  const end = async (title: string) => {
+    await bottom.getByRole('tab', { name: title }).click()
+    await expect(keys(bottom)).toBeFocused()
+    await page.keyboard.press('Enter')
+  }
+
+  // Ended with 0: not told.
+  await end('fine-job')
+  await expect.poll(async () => (await state()).tabs.find((t) => t.terminal === fine)?.state.kind ?? 'gone').not.toBe('running')
+  // Ended with 3: told, with its code.
+  await end('bad-job')
+  await expect.poll(async () => (await state()).tabs.find((t) => t.terminal === bad)?.state.kind ?? 'gone').not.toBe('running')
+  await expect(toasts.getByText('bad-job failed with exit code 3.')).toBeVisible()
+  await expect(toasts.getByText(/fine-job/)).toHaveCount(0)
+})

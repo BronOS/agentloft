@@ -4,13 +4,16 @@
 use std::time::Duration;
 
 use agentloft_protocol::{
-    Empty, ErrorCode, Launch, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult,
-    TerminalId, TerminalInput, TerminalOpen, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport,
-    WireError,
+    Empty, EntryId, EntryPlace, ErrorCode, MenuScope, MoveTo, Side, TerminalAttach, TerminalClose, TerminalDetach,
+    TerminalFit, TerminalFitResult, TerminalId, TerminalInput, TerminalOpen, TerminalOpenEntry,
+    TerminalOpenEntryResult, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport, WireError, Zone,
 };
 
+use crate::access::Identity;
+use crate::handlers::overlay::{launch_ok, opener};
+use crate::ports::At;
 use crate::router::{HandlerError, Router};
-use crate::state::State;
+use crate::state::{Open, State};
 use crate::terminal::{MAX_COLS, MAX_ROWS};
 use crate::viewers::Live;
 
@@ -47,15 +50,64 @@ fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerEr
 
 pub fn register(r: &mut Router<State>) {
     r.add::<TerminalOpen>(|state: &State, caller, p| {
-        let (cols, rows) = size(p.cols, p.rows)?;
-        if let Launch::Command { argv } = &p.launch
-            && argv.first().is_none_or(|program| program.is_empty())
-        {
-            return Err(HandlerError::bad_params("a command's argv names a program"));
-        }
-        let colours = state.appearance(caller.connection).unwrap_or_default();
-        let terminal = state.open_coloured(&p.project, p.launch, p.title, &caller.identity, (cols, rows), colours)?;
+        let size = size(p.cols, p.rows)?;
+        launch_ok(&p.launch)?;
+        let open = Open {
+            project: p.project,
+            launch: p.launch,
+            title: p.title,
+            frame_title: None,
+            at: At::Main(p.place.unwrap_or(MoveTo::Tab { before: None })),
+            entry: None,
+            size: Some(size),
+            colours: state.appearance(caller.connection).unwrap_or_default(),
+        };
+        let (terminal, _) = state.open_at(caller, open)?;
         Ok(TerminalOpenResult { terminal })
+    });
+    r.add::<TerminalOpenEntry>(|state: &State, caller, p| {
+        let size = size(p.cols, p.rows)?;
+        let settings = state.settings().ok_or_else(|| HandlerError::failed("no settings"))?;
+        let entry = settings
+            .new_tab_menu
+            .into_iter()
+            .find(|e| e.id == p.entry.0)
+            .filter(|e| match &e.scope {
+                MenuScope::All => true,
+                MenuScope::Project(only) => only == &p.project,
+            })
+            .ok_or_else(|| HandlerError::failed("no such entry in this project's menu"))?;
+        launch_ok(&entry.launch)?;
+        // A tab or a split opens anew each time; a panel or an overlay entry runs once.
+        let (at, once) = match entry.place {
+            EntryPlace::Tab => (At::Main(MoveTo::Tab { before: None }), false),
+            EntryPlace::Split => {
+                let to = match p.anchor {
+                    Some(pane) => MoveTo::Beside { pane, side: Side::Right },
+                    None => MoveTo::Tab { before: None },
+                };
+                (At::Main(to), false)
+            }
+            EntryPlace::Bottom => (At::Main(MoveTo::Dock { zone: Zone::Bottom, before: None }), true),
+            EntryPlace::Right => (At::Main(MoveTo::Dock { zone: Zone::Right, before: None }), true),
+            EntryPlace::Overlay => (At::Overlay { size: entry.size, opener: opener(caller) }, true),
+        };
+        let overlay = entry.place == EntryPlace::Overlay;
+        let open = Open {
+            project: p.project,
+            launch: entry.launch,
+            title: None,
+            frame_title: overlay.then(|| entry.label.clone()),
+            at,
+            entry: once.then(|| EntryId(entry.id.clone())),
+            size: Some(size),
+            colours: state.appearance(caller.connection).unwrap_or_default(),
+        };
+        let (terminal, existing) = state.open_at(caller, open)?;
+        if overlay && !existing {
+            state.set_setter(terminal, caller);
+        }
+        Ok(TerminalOpenEntryResult { terminal, existing })
     });
     r.add::<TerminalClose>(|state: &State, _, p| {
         state.close(p.terminal)?;
@@ -75,7 +127,12 @@ pub fn register(r: &mut Router<State>) {
         let viewport = size(p.cols, p.rows)?;
         let live = live(state, p.terminal)?;
         state.take_attach(caller.connection).map_err(limited)?;
-        live.attach(caller, viewport, state.snapshot_slot(caller.connection))
+        let attached = live.attach(caller, viewport, state.snapshot_slot(caller.connection))?;
+        // A terminal started without a screen takes its first owner's: the resize follows the snapshot, in order.
+        if matches!(caller.identity, Identity::Owner { .. }) && state.take_sizeless(p.terminal) {
+            live.fit(caller.connection)?;
+        }
+        Ok(attached)
     });
     r.add::<TerminalDetach>(|state: &State, caller, p| {
         live(state, p.terminal)?.detach(caller.connection);
@@ -104,6 +161,7 @@ pub fn register(r: &mut Router<State>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::ports::CreateTab as _;
     use std::sync::Arc;
 
     use agentloft_protocol::{ErrorCode, WireError};
@@ -137,6 +195,18 @@ mod tests {
         assert_eq!((err.code, err.message.as_str()), (ErrorCode::Failed, message));
     }
 
+    /// [`setup`], keeping the fake's fan-out, so connections can join it and hear every client's events.
+    fn setup_joined(script: FakeScript) -> (Fake, crate::router::Router<State>) {
+        let f = fake(&["p1", "p2"], script);
+        let r = crate::router();
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 100, "rows": 30});
+        assert_eq!(
+            Conn::new(&f.state, owner(), 99).call(&r, &f.state, "terminal.open", open).unwrap(),
+            json!({"terminal": 1})
+        );
+        (f, r)
+    }
+
     fn attach(cols: u16, rows: u16) -> Value {
         json!({"terminal": 1, "cols": cols, "rows": rows})
     }
@@ -146,6 +216,17 @@ mod tests {
             Got::Event { topic, data, .. } if topic == "terminal.size" => Some(data.clone()),
             _ => None,
         }
+    }
+
+    /// A program's end, as every client is told it: `terminal.changed` with an exited state.
+    fn is_exit(g: &Got) -> bool {
+        matches!(g, Got::Event { topic, data, .. } if topic == "terminal.changed" && data["state"]["kind"] == "exited")
+    }
+
+    /// The exited state an exit event carries.
+    fn exit_state(g: &Got) -> serde_json::Value {
+        let Got::Event { data, .. } = g else { panic!("not an event: {g:?}") };
+        data["state"].clone()
     }
 
     #[tokio::test]
@@ -252,21 +333,29 @@ mod tests {
         }
         let refused = answers.iter().position(Result::is_err).expect("the 1 MiB queue fills");
         assert!(refused <= 17, "refused only after {refused} chunks");
-        failed(answers[refused].clone().unwrap_err(), "the program is not reading its input");
+        let refusal = answers[refused].clone().unwrap_err();
+        assert_eq!(
+            (refusal.code, refusal.message.as_str()),
+            (ErrorCode::InputFull, "the program is not reading its input")
+        );
     }
 
     #[tokio::test]
     async fn terminal_exit_reaches_viewers_on_close() {
-        let (state, log, r) = setup(echo());
-        let mut a = Conn::new(&state, owner(), 1);
-        let mut g = Conn::new(&state, guest(1), 2);
+        let (f, r) = setup_joined(echo());
+        let (state, log) = (f.state.clone(), f.log.clone());
+        let mut a = Conn::new(&state, owner(), 1).join(&f.fanout);
+        let mut g = Conn::new(&state, guest(1), 2).join(&f.fanout);
         a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         g.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         assert_eq!(a.call(&r, &state, "terminal.close", json!({"terminal": 1})).unwrap(), json!({}));
         for c in [&mut a, &mut g] {
-            let exit = c.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
-            let Got::Event { data, .. } = exit else { unreachable!() };
-            assert_eq!(data, json!({"terminal": 1, "code": null}), "killed by a signal");
+            let exit = c.until(is_exit).await;
+            assert_eq!(
+                exit_state(&exit),
+                json!({"kind": "exited", "code": null, "closed": true}),
+                "killed by a signal"
+            );
         }
         assert_eq!(log.kills(), 1);
         // Removed after the event: the terminal is now unknown, so even the owner is refused.
@@ -275,10 +364,11 @@ mod tests {
     }
 
     /// The program's own exit and the close both announce it; whichever wins, every viewer gets exactly one
-    /// `terminal.exit` before the terminal is removed. Many rounds on several threads, to give the race room.
+    /// end (`terminal.changed`, exited) before the terminal is removed. Many rounds on several threads, to give the race room.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn every_viewer_gets_exactly_one_exit_on_close() {
-        let (state, _, r) = setup(echo());
+        let (f, r) = setup_joined(echo());
+        let state = f.state.clone();
         let me = Conn::new(&state, owner(), 1);
         for round in 0..200u32 {
             let opened = me
@@ -290,8 +380,9 @@ mod tests {
                 )
                 .unwrap();
             let t = opened["terminal"].clone();
-            let mut a = Conn::new(&state, owner(), 10 + 2 * round);
-            let mut g = Conn::new(&state, guest(1), 11 + 2 * round);
+            f.fanout.clear();
+            let mut a = Conn::new(&state, owner(), 10 + 2 * round).join(&f.fanout);
+            let mut g = Conn::new(&state, guest(1), 11 + 2 * round).join(&f.fanout);
             for c in [&mut a, &mut g] {
                 c.call(&r, &state, "terminal.attach", json!({"terminal": t, "cols": 80, "rows": 24})).unwrap();
                 assert!(matches!(c.next().await, Got::Snapshot { .. }));
@@ -307,11 +398,11 @@ mod tests {
             for (who, c) in [("owner", &mut a), ("reader", &mut g)] {
                 let mut exits = 0;
                 while let Some(g) = c.within(20).await {
-                    if matches!(g, Got::Event { topic, .. } if topic == "terminal.exit") {
+                    if is_exit(&g) {
                         exits += 1;
                     }
                 }
-                assert_eq!(exits, 1, "round {round}: the {who} got {exits} terminal.exit");
+                assert_eq!(exits, 1, "round {round}: the {who} was told {exits} ends");
             }
         }
     }
@@ -381,33 +472,30 @@ mod tests {
 
     #[tokio::test]
     async fn input_to_an_exited_terminal_answers_failed() {
-        let (state, _) = fake_state(
-            &["p1"],
-            FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() },
-        );
+        let f =
+            fake(&["p1"], FakeScript { output: vec![b"bye".to_vec()], exit: Some(Some(3)), ..FakeScript::default() });
+        let state = f.state.clone();
         state
             .settings_store
             .set(agentloft_protocol::SettingChange::CloseOnExit(agentloft_protocol::CloseOnExit::Never))
             .unwrap(); // the exited view stays
         let r = crate::router();
         let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 100, "rows": 30});
+        let mut a = Conn::new(&state, owner(), 1).join(&f.fanout);
         Conn::new(&state, owner(), 99).call(&r, &state, "terminal.open", open).unwrap();
-        let mut a = Conn::new(&state, owner(), 1);
         a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
-        let exit = a.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
-        assert!(matches!(exit, Got::Event { data, .. } if data == json!({"terminal": 1, "code": 3})));
+        let exit = a.until(is_exit).await;
+        assert_eq!(exit_state(&exit), json!({"kind": "exited", "code": 3, "closed": false}));
         failed(
             a.call(&r, &state, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err(),
             "terminal exited",
         );
-        // Still attachable until closed: a later viewer sees what it printed, then is told it exited.
+        // Still attachable until closed: a later viewer sees what it printed; its tab list says it exited.
         let mut b = Conn::new(&state, owner(), 2);
         b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
         assert!(matches!(b.next().await, Got::Snapshot { bytes, .. } if bytes == b"bye"));
-        let exit = b.next().await;
-        assert!(
-            matches!(exit, Got::Event { topic, data, .. } if topic == "terminal.exit" && data == json!({"terminal": 1, "code": 3}))
-        );
+        let exited = TabState::Exited { code: Some(3), closed: false };
+        assert_eq!(state.live_status().status(agentloft_protocol::TerminalId(1)), (1, exited));
     }
 
     #[tokio::test]
@@ -574,7 +662,7 @@ mod tests {
     #[tokio::test]
     async fn restart_runs_a_stopped_command_and_bumps_run() {
         let f = fake(&["p1"], echo());
-        let id = f.state.records.create_terminal(&p1(), cat(), None, &owner()).unwrap().id;
+        let id = f.state.records.create_tab(&p1(), cat(), None, &owner()).unwrap().id;
         f.state.restore().await;
         assert_eq!(f.state.live_status().status(id), (1, TabState::Stopped));
         let events = recorder(&f);
@@ -607,7 +695,7 @@ mod tests {
         let viewer = Conn::new(&f.state, owner(), 2);
         viewer.call(&r, &f.state, "terminal.attach", json!({"terminal": id.0, "cols": 90, "rows": 20})).unwrap();
         until_exited(&f, id).await;
-        assert_eq!(f.state.live_status().status(id), (1, TabState::Exited { code: Some(3) }));
+        assert_eq!(f.state.live_status().status(id), (1, TabState::Exited { code: Some(3), closed: false }));
         let old = f.state.terminal(id).unwrap();
         assert!(old.resyncs(viewer.id()).is_some(), "attached to the first run");
         let info = restart(&c, &r, &f, id).unwrap();
@@ -624,7 +712,7 @@ mod tests {
     #[tokio::test]
     async fn a_dormant_tab_is_not_attachable() {
         let f = fake(&["p1"], echo());
-        let id = f.state.records.create_terminal(&p1(), cat(), None, &owner()).unwrap().id;
+        let id = f.state.records.create_tab(&p1(), cat(), None, &owner()).unwrap().id;
         f.state.restore().await;
         let r = crate::router();
         let c = Conn::new(&f.state, owner(), 1);
@@ -647,7 +735,7 @@ mod tests {
         assert_eq!(c.call(&r, &f.state, "terminal.open", open).unwrap_err().code, ErrorCode::Failed);
         assert!(f.state.model.terminal_records().is_empty(), "the record is gone");
         for (topic, data) in events() {
-            if topic == "tabs.changed" {
+            if topic == "layout.changed" {
                 assert_eq!(data["tabs"], json!([]), "no tab list names it");
             }
             assert_ne!(topic, "terminal.changed", "never announced");
@@ -766,9 +854,9 @@ mod tests {
         c.call(&r, &f.state, "terminal.open", open).unwrap();
         until_exited(&f, TerminalId(1)).await;
         for _ in 0..100 {
-            let exited = events()
-                .into_iter()
-                .any(|(t, d)| t == "terminal.changed" && d["state"] == json!({"kind": "exited", "code": 7}));
+            let exited = events().into_iter().any(|(t, d)| {
+                t == "terminal.changed" && d["state"] == json!({"kind": "exited", "code": 7, "closed": false})
+            });
             if exited {
                 assert_eq!(f.state.model.terminal_records().len(), 1, "the tab stays");
                 return;
@@ -791,13 +879,13 @@ mod tests {
         let f = fake(&["p1"], script);
         f.state.settings_store.set(SettingChange::CloseOnExit(choice)).unwrap();
         let r = crate::router();
-        let mut c = Conn::new(&f.state, owner(), 1);
+        let mut c = Conn::new(&f.state, owner(), 1).join(&f.fanout);
         let open = json!({"project": "p1", "launch": launch, "cols": 80, "rows": 24});
         c.call(&r, &f.state, "terminal.open", open).unwrap();
         c.call(&r, &f.state, "terminal.attach", json!({"terminal": 1, "cols": 80, "rows": 24})).unwrap();
         c.call(&r, &f.state, "terminal.input", json!({"terminal": 1, "data": "exit\r"})).unwrap();
-        let told = c.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
-        assert!(matches!(told, Got::Event { data, .. } if data == json!({"terminal": 1, "code": exit})), "{choice:?}");
+        let told = c.until(is_exit).await;
+        assert_eq!(exit_state(&told), json!({"kind": "exited", "code": exit, "closed": false}), "{choice:?}");
         for _ in 0..50 {
             if f.state.model.terminal_records().is_empty() {
                 assert!(f.state.terminal(TerminalId(1)).is_none(), "out of the registry too");
@@ -805,7 +893,7 @@ mod tests {
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert_eq!(f.state.live_status().status(TerminalId(1)), (1, TabState::Exited { code: exit }));
+        assert_eq!(f.state.live_status().status(TerminalId(1)), (1, TabState::Exited { code: exit, closed: false }));
         false
     }
 
@@ -900,7 +988,7 @@ mod tests {
         let c = Conn::new(&f.state, owner(), 1);
         c.call(&r, &f.state, "client.appearance", appearance("#102030")).unwrap();
         // A restored shell: no client opened it, nobody owns its size.
-        f.state.records.create_terminal(&p1(), Launch::Shell, None, &owner()).unwrap();
+        f.state.records.create_tab(&p1(), Launch::Shell, None, &owner()).unwrap();
         f.state.restore().await;
         until_answered(&f, "0000/0000/0000", 1).await;
         assert_eq!(answered(&f, "1010/2020/3030"), 0);
@@ -962,13 +1050,22 @@ mod tests {
     impl crate::ports::Records for Spy {
         fn create_terminal(
             &self,
-            project: &agentloft_protocol::ProjectId,
-            launch: Launch,
-            title: Option<String>,
-            by: &Identity,
-        ) -> Result<crate::ports::TerminalRecord, crate::ports::DomainError> {
+            new: crate::ports::NewTerminal,
+        ) -> Result<crate::ports::Created, crate::ports::LayoutError> {
             self.log("create_terminal".into());
-            self.inner.create_terminal(project, launch, title, by)
+            self.inner.create_terminal(new)
+        }
+        fn set_frame(
+            &self,
+            id: TerminalId,
+            change: crate::ports::FrameChange,
+        ) -> Result<(), crate::ports::DomainError> {
+            self.log("set_frame".into());
+            self.inner.set_frame(id, change)
+        }
+        fn clear_buttons(&self, ids: &[TerminalId]) {
+            self.log("clear_buttons".into());
+            self.inner.clear_buttons(ids)
         }
         fn opened(&self, id: TerminalId) {
             self.log("opened".into());
@@ -1120,7 +1217,7 @@ mod tests {
 
     /// A stopped tab (a command restored at start), for Run again.
     async fn stopped(f: &Fake) -> TerminalId {
-        let id = f.state.records.create_terminal(&p1(), cat(), None, &owner()).unwrap().id;
+        let id = f.state.records.create_tab(&p1(), cat(), None, &owner()).unwrap().id;
         f.state.restore().await;
         assert_eq!(f.state.live_status().status(id), (1, TabState::Stopped));
         id
@@ -1188,8 +1285,11 @@ mod tests {
             p.model = ports.clone();
             p.records = ports.clone();
             p.project_store = ports.clone();
+            p.layouts = ports.clone();
             p.settings_store = ports;
         });
+        // Its events reach the connections that join the fake's fan-out.
+        d.wire(f.fanout.clone(), f.state.live_status());
         let root = tempfile::tempdir().unwrap();
         let project = crate::ports::Projects::add(d.as_ref(), root.path().to_path_buf()).unwrap().id;
         (f, d, project, root)
@@ -1224,7 +1324,7 @@ mod tests {
     #[tokio::test]
     async fn a_stopped_tab_whose_delete_fails_stays_stopped() {
         let (f, d, p, _root) = over_sqlite(echo());
-        let id = f.state.records.create_terminal(&p, cat(), None, &owner()).unwrap().id;
+        let id = f.state.records.create_tab(&p, cat(), None, &owner()).unwrap().id;
         f.state.restore().await;
         let r = crate::router();
         let c = Conn::new(&f.state, Identity::LocalShell, 1);
@@ -1241,7 +1341,7 @@ mod tests {
     #[tokio::test]
     async fn a_project_removal_whose_delete_fails_leaves_its_tabs() {
         let (f, d, p, _root) = over_sqlite(echo());
-        let stopped = f.state.records.create_terminal(&p, cat(), None, &owner()).unwrap().id;
+        let stopped = f.state.records.create_tab(&p, cat(), None, &owner()).unwrap().id;
         f.state.restore().await;
         let r = crate::router();
         let c = Conn::new(&f.state, Identity::LocalShell, 1);
@@ -1266,14 +1366,18 @@ mod tests {
         let script = FakeScript { output: vec![b"bye".to_vec()], wait_for_input: true, exit: Some(Some(0)), ..echo() };
         let (f, d, p, _root) = over_sqlite(script);
         let r = crate::router();
-        let mut c = Conn::new(&f.state, Identity::LocalShell, 1);
+        let mut c = Conn::new(&f.state, Identity::LocalShell, 1).join(&f.fanout);
         let id = open_in(&c, &r, &f, &p.0, json!({"kind": "command", "argv": ["make"]}));
         c.call(&r, &f.state, "terminal.attach", json!({"terminal": id.0, "cols": 80, "rows": 24})).unwrap();
         d.store().fail_commits(true); // the close-on-exit's delete fails
         c.call(&r, &f.state, "terminal.input", json!({"terminal": id.0, "data": "exit\r"})).unwrap();
-        c.until(|g| matches!(g, Got::Event { topic, .. } if topic == "terminal.exit")).await;
+        c.until(is_exit).await;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert_eq!(f.state.live_status().status(id), (1, TabState::Exited { code: Some(0) }), "the exited view stays");
+        assert_eq!(
+            f.state.live_status().status(id),
+            (1, TabState::Exited { code: Some(0), closed: false }),
+            "the exited view stays"
+        );
         assert!(f.state.model.terminal_records().iter().any(|t| t.id == id));
         d.store().fail_commits(false);
         c.call(&r, &f.state, "terminal.close", json!({"terminal": id.0})).unwrap();
@@ -1471,7 +1575,7 @@ mod tests {
         failed(restart(&c, &r, &f, TerminalId(1)).unwrap_err(), "terminal closed");
         assert_eq!(f.log.spawns().len(), 1, "no second process");
         let terminals = f.state.terminals.clone();
-        closing.finish_close(&terminals, tokio::time::Instant::now() + std::time::Duration::from_secs(1)).await;
+        closing.finish_close(&terminals, tokio::time::Instant::now() + std::time::Duration::from_secs(1), || {}).await;
         assert!(f.state.terminal(TerminalId(1)).is_none());
     }
 
@@ -1491,7 +1595,7 @@ mod tests {
         restart(&c, &r, &f, TerminalId(1)).unwrap();
         // The earlier run's close ends late: it must not take the new run out of the registry.
         let terminals = f.state.terminals.clone();
-        old.finish_close(&terminals, tokio::time::Instant::now() + std::time::Duration::from_secs(1)).await;
+        old.finish_close(&terminals, tokio::time::Instant::now() + std::time::Duration::from_secs(1), || {}).await;
         assert_eq!(f.state.terminal(TerminalId(1)).map(|l| l.run), Some(2));
     }
 

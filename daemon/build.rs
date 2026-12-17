@@ -3,10 +3,21 @@
 //!
 //! A path that does not exist counts as changed at every build, which would recompile the daemon every time; so
 //! without `client/dist` the nearest folder that exists is watched instead, and the build appearing in it is noticed.
+//!
+//! On macOS, `Info.plist` is linked into the daemon's binary (a `__TEXT,__info_plist` section): the bundle id, the
+//! name "agentloft" and the microphone text, which macOS needs before it asks the person on behalf of a program the
+//! daemon started, instead of denying it in silence.
 
 use std::path::Path;
 
 fn main() {
     let watched = ["../client/dist", "../client"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("build.rs");
     println!("cargo:rerun-if-changed={watched}");
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let plist = Path::new(&dir).join("Info.plist");
+        println!("cargo:rerun-if-changed=Info.plist");
+        println!("cargo:rustc-link-arg-bin=agentloft-daemon=-Wl,-sectcreate,__TEXT,__info_plist,{}", plist.display());
+    }
 }

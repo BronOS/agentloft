@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::methods::{DeviceId, GuestId, ProjectId, TerminalId};
+use crate::methods::{DeviceId, GuestId, LayoutRefusal, ProjectId, TerminalId};
 
 /// From a client to the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -38,6 +38,11 @@ pub enum ServerMessage {
         /// The web client build this daemon serves (a digest of its files); empty when it serves none. A page whose
         /// own build differs, on connect or reconnect, offers a reload: the daemon was updated under it.
         client: String,
+        /// The daemon's TCP port, on its local socket only, so the desktop app can find the web client of the daemon it
+        /// confirmed. Absent on the WebSocket.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        port: Option<u16>,
     },
     Response {
         id: u32,
@@ -68,8 +73,8 @@ pub enum PrincipalKind {
     Guest { guest: GuestId, project: ProjectId },
     /// `aloft` from a shell prompt on this machine, with no token.
     LocalShell,
-    /// `aloft` from inside a terminal the daemon started.
-    Agent { terminal: TerminalId },
+    /// `aloft` from inside a terminal the daemon started, in that terminal's project.
+    Agent { terminal: TerminalId, project: ProjectId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -92,6 +97,8 @@ pub enum ErrorCode {
     Limited,
     /// The method ran and failed.
     Failed,
+    /// The terminal's input queue is full: the keys were not written. The program is not reading its input.
+    InputFull,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -103,10 +110,19 @@ pub struct WireError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub retry_ms: Option<u32>,
+    /// Only with `failed` from a layout change: why it changed nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refusal: Option<LayoutRefusal>,
 }
 
 impl WireError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> WireError {
-        WireError { code, message: message.into(), retry_ms: None }
+        WireError { code, message: message.into(), retry_ms: None, refusal: None }
+    }
+
+    /// `failed` with the reason a layout change was refused.
+    pub fn refused_layout(refusal: LayoutRefusal, message: impl Into<String>) -> WireError {
+        WireError { refusal: Some(refusal), ..WireError::new(ErrorCode::Failed, message) }
     }
 }

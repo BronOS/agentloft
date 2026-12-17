@@ -53,6 +53,74 @@ pub struct MenuEntry {
     pub label: String,
     pub launch: Launch,
     pub scope: MenuScope,
+    /// Where it opens; an entry stored before this existed opens as a tab.
+    #[serde(default)]
+    pub place: EntryPlace,
+    /// An overlay's size, percent of the window (40 to 100); absent, the `overlaySize` setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub size: Option<u8>,
+    /// Its own key, at most one entry per chord.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shortcut: Option<Shortcut>,
+}
+
+/// Where a New tab menu entry opens. Copied when it opens, so editing the entry never moves a running program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum EntryPlace {
+    /// A tab of its own.
+    #[default]
+    Tab,
+    /// Beside the focused pane, to its right.
+    Split,
+    /// A tab in the bottom panel.
+    Bottom,
+    /// A tab in the right panel.
+    Right,
+    /// Over the window, in the stack of overlays.
+    Overlay,
+}
+
+/// A key chord, by the key's place on the keyboard (`KeyboardEvent.code`), so it works under any layout. `meta` is
+/// the preset's main key: ⌘ under the ⌘ preset, Ctrl under the Ctrl presets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Shortcut {
+    pub code: String,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+}
+
+/// A keyboard preset: which keys the app takes from programs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Preset {
+    /// ⌘ keys (the default on macOS).
+    Cmd,
+    /// Ctrl in place of ⌘ (the default elsewhere).
+    Ctrl,
+    /// Ctrl+Shift, so every Ctrl key stays with the program.
+    CtrlShift,
+}
+
+/// The keyboard preset per kind of device: a Mac's, and every other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct KeyPreset {
+    pub mac: Preset,
+    pub other: Preset,
+}
+
+/// What an explicit Quit of the desktop app does with the daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WhenAppQuits {
+    /// The daemon and every program keep running.
+    Keep,
+    /// The daemon stops, and every program with it.
+    Stop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -72,6 +140,12 @@ pub struct Settings {
     /// When a tab closes as its program exits; a tab not closed keeps its exited view with Run again. Tabs restored as
     /// stopped after a daemon restart are not closed.
     pub close_on_exit: CloseOnExit,
+    /// An overlay's size when it names none: 100, 90, 80, 70 or 60 percent of the window.
+    pub overlay_size: u8,
+    /// The keyboard preset of each kind of device.
+    pub key_preset: KeyPreset,
+    /// What an explicit Quit of the desktop app does with the daemon.
+    pub when_app_quits: WhenAppQuits,
 }
 
 /// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
@@ -87,6 +161,9 @@ pub enum SettingChange {
     NewTabDefault(String),
     SwitchToOpened(bool),
     CloseOnExit(CloseOnExit),
+    OverlaySize(u8),
+    KeyPreset(KeyPreset),
+    WhenAppQuits(WhenAppQuits),
 }
 
 pub struct SettingsSet;
@@ -111,5 +188,19 @@ impl Event for SettingsChanged {
     type Data = Settings;
     fn target(_: &Settings) -> Target {
         Target::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A menu stored before entries had a place, a size or a shortcut still reads: as a tab, with neither.
+    #[test]
+    fn an_old_menu_entry_reads() {
+        let old = json!({"id": "vim", "label": "Vim", "launch": {"kind": "command", "argv": ["vim"]}, "scope": "all"});
+        let entry: MenuEntry = serde_json::from_value(old).unwrap();
+        assert_eq!((entry.place, entry.size, entry.shortcut), (EntryPlace::Tab, None, None));
     }
 }

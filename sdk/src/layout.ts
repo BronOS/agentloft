@@ -1,0 +1,85 @@
+// Reading a project's layout: which tab holds a terminal, a tab's key, its panes in order, and the pane beside
+// another one. Pure: the daemon owns the layout and sends it whole; this only reads it.
+//
+// A tab's key is what a view remembers it by: a node's id, or `t<terminal>` for a lone pane, which has no node. Node
+// ids are never reused, so an old key either names the same tab or nothing.
+
+import type { Docked, Item, Layout, Overlay, Top } from './protocol.gen.ts'
+
+export type Side = 'left' | 'right' | 'up' | 'down'
+
+/** The tab of the tab row that holds `terminal`; null when it is in a panel, the stack or nowhere. */
+export function topOf(l: Layout, terminal: number): Top | null {
+  return l.main.find((t) => panes(t).includes(terminal)) ?? null
+}
+
+/** The terminals of a tab, a split, a panel's pane or an overlay, in order (depth first). */
+export function panes(i: Top | Docked | Overlay): number[] {
+  if (!('kind' in i)) return [i.terminal]
+  if (i.kind === 'pane') return [i.terminal]
+  return (i.kind === 'split' ? i.children : i.members).flatMap(panes)
+}
+
+/** `t12` for a lone pane, else the node's id. */
+export function keyOf(t: Top | Item): string {
+  return t.kind === 'pane' ? `t${t.terminal}` : t.id
+}
+
+/** Every terminal of the tab row, in order. */
+export function members(l: Layout): number[] {
+  return l.main.flatMap(panes)
+}
+
+type Rect = { x0: number; y0: number; x1: number; y1: number }
+
+/** Where each pane of `i` sits in a unit square, its splits cut evenly (sizes are each window's own, not known here). */
+function rects(i: Item, r: Rect, out: Map<number, Rect>): void {
+  if (i.kind === 'pane') {
+    out.set(i.terminal, r)
+    return
+  }
+  const n = i.children.length
+  i.children.forEach((c, k) => {
+    const cut =
+      i.axis === 'row'
+        ? { x0: r.x0 + ((r.x1 - r.x0) * k) / n, x1: r.x0 + ((r.x1 - r.x0) * (k + 1)) / n, y0: r.y0, y1: r.y1 }
+        : { y0: r.y0 + ((r.y1 - r.y0) * k) / n, y1: r.y0 + ((r.y1 - r.y0) * (k + 1)) / n, x0: r.x0, x1: r.x1 }
+    rects(c, cut, out)
+  })
+}
+
+const EPS = 1e-9
+
+/**
+ * The pane of `i` across the edge of `from` on `side`: of those touching that edge, the one sharing the most of it,
+ * and on a tie the first (topmost or leftmost). Null at the outer edge, or when `from` is not in `i`.
+ */
+export function neighbour(i: Item, from: number, side: Side): number | null {
+  const all = new Map<number, Rect>()
+  rects(i, { x0: 0, y0: 0, x1: 1, y1: 1 }, all)
+  const f = all.get(from)
+  if (!f) return null
+  const across = side === 'left' || side === 'right'
+  let best: number | null = null
+  let most = EPS
+  for (const [t, r] of all) {
+    const touches =
+      side === 'left'
+        ? Math.abs(r.x1 - f.x0) < EPS
+        : side === 'right'
+          ? Math.abs(r.x0 - f.x1) < EPS
+          : side === 'up'
+            ? Math.abs(r.y1 - f.y0) < EPS
+            : Math.abs(r.y0 - f.y1) < EPS
+    if (!touches) continue
+    const shared = across
+      ? Math.min(r.y1, f.y1) - Math.max(r.y0, f.y0)
+      : Math.min(r.x1, f.x1) - Math.max(r.x0, f.x0)
+    // Panes come in order, top and left first, so a strictly larger share is needed to replace the first.
+    if (shared > most + EPS) {
+      best = t
+      most = shared
+    }
+  }
+  return best
+}

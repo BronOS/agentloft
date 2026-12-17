@@ -1,81 +1,52 @@
-// The shown tab's terminal: one xterm.js view, the notices above it, and the attachment to the daemon.
+// One pane's terminal: an xterm.js view while the pane is on screen, the notices above it, and the attachment to the
+// daemon. A pane that is hidden lets its xterm.js view and its WebGL context go, and redraws from a snapshot when it
+// is shown again.
 
 import type { Settings, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { terminalTheme, palette, type Look } from '../look.ts'
 import type { Session } from '../session/session.ts'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
+import { focus } from './focus.ts'
+import { createInput, KeyOwner, oneKey, type Input } from './input.ts'
 import { VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
+import { zoom } from './zoom.ts'
 import { commandLine } from '../main/argv.ts'
 
-/** The last viewport measured from a laid-out pane, for a new terminal's first size (`terminal.open` needs one before
- * any view). */
+export { cutShort, INPUT_MAX, inputPieces, oneKey, PATIENCE_MS } from './input.ts'
+
+/** The last viewport measured by the pane with the keys, for a new terminal's first size (`terminal.open` needs one
+ * before any view). */
 export const viewportHint = { cols: 100, rows: 30 }
 
-// Keys go to the terminal a person picks or opens (a click in the tab list, the finder, New tab, Run again), so
-// typing goes straight there. The request waits until that terminal is the one shown.
-let wantsFocus: number | null = null
+/** Gives `terminal` the keys: a person's act here (a click in the tab list, the finder, New tab, Run again). The pane
+ * that shows it takes the browser's focus as soon as it does. */
+export const focusTerminal = (terminal: number): void => focus.take(terminal)
+
 /** Keys held for a terminal while it is being attached, at most (UTF-16 units): a paste fits; they go in pieces. */
 const HELD_MAX = 1_048_576
-const focusListeners = new Set<() => void>()
 
-/** Puts keyboard focus in `terminal` as soon as it is shown (at once if it already is). */
-export function focusTerminal(terminal: number): void {
-  wantsFocus = terminal
-  for (const l of focusListeners) l()
+const sameRun = (a: Target | null, b: Target | null) => a !== null && b !== null && a.terminal === b.terminal && a.run === b.run
+
+/** One input queue per terminal, shared by every pane of the session; a new connection starts them afresh. */
+const inputs = new WeakMap<Session, Input>()
+function inputFor(session: Session): Input {
+  let input = inputs.get(session)
+  if (!input) {
+    const made = createInput({
+      call: (terminal, data) => session.call('terminal.input', { terminal, data }),
+      later: (fn, ms) => void setTimeout(fn, ms),
+      now: () => Date.now(),
+    })
+    session.onClient(() => made.reset())
+    inputs.set(session, (input = made))
+  }
+  return input
 }
 
 /** Terminals this page opened and has not shown yet: opening a tab is the gesture that sizes it, so its first attach
  * here takes the size (as `terminal.fit`), once the pane has a real size to give. */
-const sameRun = (a: Target | null, b: Target | null) => a !== null && b !== null && a.terminal === b.terminal && a.run === b.run
-
-/** The daemon's limit on one `terminal.input`, in UTF-8 bytes. */
-export const INPUT_MAX = 65_536
-
-/** Splits input into pieces of at most `max` UTF-8 bytes, never inside a character. */
-export function inputPieces(data: string, max = INPUT_MAX): string[] {
-  if (data.length * 3 <= max) return [data]
-  const pieces: string[] = []
-  let piece = ''
-  let bytes = 0
-  for (const ch of data) {
-    const cp = ch.codePointAt(0)!
-    const n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
-    if (bytes + n > max) {
-      pieces.push(piece)
-      piece = ''
-      bytes = 0
-    }
-    piece += ch
-    bytes += n
-  }
-  if (piece) pieces.push(piece)
-  return pieces
-}
-
-const utf8 = new TextEncoder()
-/** How long a piece the program's full queue refuses is tried again before the rest is given up, and how often. */
-export const PATIENCE_MS = 3_000
-const RETRY_MS = 100
-/** The daemon's refusal of input that would overfill the program's queue. */
-const full = (e: unknown) => e instanceof Error && e.message.includes('not reading its input')
-
-/** One key's worth of input: a character (of any length in UTF-8), or the escape sequence a key sends (an arrow, a
- * function key, Alt with a key). A paste is more: it arrives as one piece of input, not one call per key. */
-export function oneKey(data: string): boolean {
-  let n = 0
-  for (const _ of data) if (++n > 1) break
-  if (n === 1) return true
-  return data.startsWith('\x1b') && data.length <= 8 && !data.includes('\x1b', 1)
-}
-
-/** What the person is told when input stops at a refused piece. */
-export function cutShort(e: unknown, paste: boolean): string {
-  const reason = e instanceof Error ? e.message.replace(/^\w+: /, '') : String(e)
-  return `${paste ? 'Paste' : 'Typing'} cut short: ${reason}`
-}
-
 export const openedHere = new Set<number>()
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
@@ -172,6 +143,11 @@ function xtermLook(look: Look, font = 'Menlo', size = 13, cursorBlink = false): 
   return { theme: terminalTheme(palette(look)), font, size, cursorBlink }
 }
 
+/** The pane is drawn: not inside something hidden (a closed panel, a `hidden` slot). */
+function onScreen(pane: HTMLElement): boolean {
+  return typeof pane.checkVisibility !== 'function' || pane.checkVisibility()
+}
+
 export function TerminalView({
   session,
   tab,
@@ -180,6 +156,7 @@ export function TerminalView({
   settings,
   folder,
   hostName = 'The host',
+  active,
   onClose,
 }: {
   session: Session
@@ -189,15 +166,19 @@ export function TerminalView({
   settings: Settings | null
   folder: string | null
   hostName?: string
+  /** This pane takes the keys when its tab has them (`focus.terminal`); a window's other panes never do. */
+  active: boolean
   /** Closes a tab the way the tab list does; without it, the notice's Close tab closes it directly. */
   onClose?: (tab: TabInfo) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
   const ctl = useRef<{
-    xterm: Xterm
+    /** The xterm.js view, while the pane is on screen. */
+    xterm: () => Xterm | null
     visible: VisibleTerminal
     measured: () => { cols: number; rows: number } | undefined
+    /** Shows a run, or nothing; nothing lets the xterm.js view go. */
     show: (target: Target | null) => void
   } | null>(null)
   const [size, setSize] = useState<Size | null>(null)
@@ -206,25 +187,44 @@ export function TerminalView({
   /** The terminal a guest tried to type into; the notice shows while that terminal is shown. */
   const [typedOn, setTypedOn] = useState<number | null>(null)
   const [connection, setConnection] = useState<number | null>(session.client?.connection ?? null)
+  /** The pane is on screen; hidden, it holds no xterm.js view and is not attached. Not known before it mounts: a pane
+   * mounted inside something hidden must not attach once and then let go. */
+  const [drawn, setDrawn] = useState(false)
+  /** Counts xterm.js views made, so the keys are given again to a view made anew. */
+  const [made, setMade] = useState(0)
+  const project = tab?.project ?? null
+  const projectRef = useRef(project)
+  const activeRef = useRef(active)
+  useEffect(() => {
+    projectRef.current = project
+    activeRef.current = active
+  })
   const termFont = settings?.termFont
-  const termSize = settings?.termSize
+  const base = settings?.termSize ?? 13
+  // The window's zoom step over the setting.
+  const termSize = useSyncExternalStore(zoom.onChange, () => (project === null ? base : zoom.size(project, base)))
   const cursorBlink = settings?.cursorBlink
-  const wanted = useMemo(
-    () => xtermLook(look, termFont, termSize, cursorBlink),
-    [look, termFont, termSize, cursorBlink],
-  )
+  const wanted = useMemo(() => xtermLook(look, termFont, termSize, cursorBlink), [look, termFont, termSize, cursorBlink])
   const lookRef = useRef(wanted)
 
   useEffect(() => {
     if (!host.current || !area.current) return
-    const xterm = createXterm(host.current, area.current, lookRef.current)
     const pane = area.current
+    const hostEl = host.current
+    const input = inputFor(session)
+    const keys = new KeyOwner()
+    let xterm: Xterm | null = null
+    /** This pane's last good size: a pane hidden for a moment comes back at it. */
+    let last: { cols: number; rows: number } | null = null
     // Only a pane that is laid out is measured: one with no size yet (just mounted, or hidden) would propose the
     // smallest terminal there is, and that would be sent as the size.
     const measured = () => {
-      if (pane.clientWidth < 1 || pane.clientHeight < 1) return undefined
+      if (!xterm || pane.clientWidth < 1 || pane.clientHeight < 1) return undefined
       const m = xterm.measure()
-      if (m) Object.assign(viewportHint, m)
+      if (m) {
+        last = m
+        if (activeRef.current) Object.assign(viewportHint, m)
+      }
       return m
     }
     /** The run of a terminal this connection has attached; input before that is refused, so it is held until then.
@@ -234,68 +234,7 @@ export function TerminalView({
     /** A connection to the daemon is up. Keys typed while it is not are dropped, never held: the terminal they were
      * typed at may be gone when it comes back (a stopped daemon restores a shell as a new one, run 1 again). */
     let live = session.client !== null
-    /** Input waiting to go, in pieces of at most 64 KiB (the daemon's limit). One piece is in flight at a time. A piece
-     * refused because the program's queue is full is tried again while the program is reading, only slower than the
-     * page sends; refused for {@link PATIENCE_MS} in a row, it stops everything after it: the program gets the
-     * start of a long paste, never a start and an end with a gap. Keys typed meanwhile join the last piece, so
-     * typing during a round trip costs no extra requests. */
-    const queue: { terminal: number; data: string; bytes: number; paste: boolean; refused?: number }[] = []
-    let sending = false
-    let gone = false
-    /** Counts connections: an answer or a retry from an earlier one never touches the queue of a later one. */
-    let generation = 0
-    const pump = () => {
-      const next = sending ? undefined : queue.shift()
-      if (!next) return
-      sending = true
-      const mine = generation
-      const current = () => !gone && mine === generation
-      session.call('terminal.input', { terminal: next.terminal, data: next.data }).then(
-        () => {
-          if (!current()) return
-          sending = false
-          pump()
-        },
-        (e: unknown) => {
-          if (!current()) return
-          if (full(e) && Date.now() - (next.refused ??= Date.now()) < PATIENCE_MS) {
-            setTimeout(() => {
-              if (!current()) return
-              sending = false
-              queue.unshift(next)
-              pump()
-            }, RETRY_MS)
-            return
-          }
-          sending = false
-          // Nothing after a refused piece goes to that terminal: the program never gets input with a gap in it.
-          let paste = next.paste
-          for (let i = queue.length - 1; i >= 0; i--)
-            if (queue[i]!.terminal === next.terminal) {
-              paste ||= queue[i]!.paste
-              queue.splice(i, 1)
-            }
-          // Only a program that will not read is worth a word; other refusals (the program has ended) the tab's own
-          // notice already explains. It says paste only when a paste was cut, not keys typed one at a time.
-          if (full(e)) setCut({ terminal: next.terminal, text: cutShort(e, paste) })
-          else console.warn('terminal.input', e)
-          pump()
-        },
-      )
-    }
-    /** `paste`: more than one key's worth arrived at once (by default, judged from `data` itself). */
-    const send = (terminal: number, data: string, paste = !oneKey(data)) => {
-      for (const piece of inputPieces(data)) {
-        const bytes = utf8.encode(piece).length
-        const last = queue.at(-1)
-        if (last && last.terminal === terminal && last.bytes + bytes <= INPUT_MAX) {
-          last.data += piece
-          last.bytes += bytes
-          last.paste ||= paste
-        } else queue.push({ terminal, data: piece, bytes, paste })
-      }
-      pump()
-    }
+    const send = (terminal: number, data: string, paste?: boolean) => input.send(terminal, data, paste)
     const takeSize = () => {
       const terminal = attached?.terminal ?? null
       if (terminal === null || !openedHere.has(terminal) || !measured()) return
@@ -304,21 +243,21 @@ export function TerminalView({
     }
     const visible = new VisibleTerminal({
       sink: {
-        snapshot: (cols, rows, bytes) => xterm.snapshot(cols, rows, bytes),
-        output: (bytes) => xterm.output(bytes),
+        snapshot: (cols, rows, bytes) => xterm?.snapshot(cols, rows, bytes),
+        output: (bytes) => xterm?.output(bytes),
         size: (cols, rows, o) => {
-          xterm.resize(cols, rows)
+          xterm?.resize(cols, rows)
           setSize({ cols, rows, owner: o })
         },
         exit: () => {},
         trouble: setTrouble,
         clear: () => {
-          xterm.clear()
+          xterm?.clear()
           setSize(null)
           setTrouble(null)
         },
       },
-      viewport: () => measured() ?? { ...viewportHint },
+      viewport: () => measured() ?? last ?? { ...viewportHint },
       onError: (terminal, e) => {
         // Keys typed at a tab whose attach failed never run there later.
         if (held?.target.terminal === terminal) held = null
@@ -335,39 +274,66 @@ export function TerminalView({
         }
       },
     })
+    const onInput = (data: string) => {
+      // The tab on screen, not the stream: during a switch's wait the old stream is still attached, and keys typed
+      // then belong to the new tab. A key goes to the terminal that had the keys at keydown, or nowhere. Until the new
+      // tab is attached, they wait (up to 1 Mi characters); leaving the tab first, or its attach failing, drops them.
+      const target = keys.route(visible.target)
+      if (!target || !live) return
+      if (sameRun(attached, target) && visible.stream?.terminal === target.terminal) {
+        setCut(null)
+        return send(target.terminal, data)
+      }
+      if (!held || !sameRun(held.target, target)) held = { target, data: [], length: 0, full: false }
+      // Dropped like the paste before it; the word about it stays.
+      if (held.full) return
+      setCut(null)
+      if (held.length + data.length > HELD_MAX) {
+        // What was held is sent; this and whatever is typed after it is not, so an Enter never runs without the
+        // paste before it.
+        held.full = true
+        setCut({ terminal: target.terminal, text: 'Paste cut short: too much was typed before the tab was ready' })
+        return
+      }
+      held.data.push(data)
+      held.length += data.length
+    }
+    const mount = () => {
+      if (xterm) return xterm
+      const x = createXterm(hostEl, pane, lookRef.current, {
+        zoom: (c) => {
+          const p = projectRef.current
+          if (p !== null) zoom[c](p)
+        },
+      })
+      x.onKey((e) => {
+        if (e.type === 'keydown') keys.down(focus.terminal, visible.target)
+        else if (e.type === 'keyup') keys.up()
+      })
+      if (owner) x.onInput(onInput)
+      xterm = x
+      setMade((n) => n + 1)
+      return x
+    }
     const show = (target: Target | null) => {
       // Keys held for a tab that never attached are dropped when the person leaves it: they never run there later.
       if (held && !sameRun(held.target, target)) held = null
+      if (target) mount()
       visible.show(target)
+      if (!target && xterm) {
+        // Hidden or empty: the view and its WebGL context go; the next show redraws from a snapshot.
+        xterm.dispose()
+        xterm = null
+      }
     }
-    ctl.current = { xterm, visible, measured, show }
+    ctl.current = { xterm: () => xterm, visible, measured, show }
     const offs: (() => void)[] = []
-    if (owner) {
-      xterm.onInput((data) => {
-        // The tab on screen, not the stream: during a switch's wait the old stream is still attached, and keys typed
-        // then belong to the new tab. Until the new tab is attached, they wait (up to 1 Mi characters); leaving the tab
-        // first, or its attach failing, drops them.
-        const target = visible.target
-        if (!target || !live) return
-        if (sameRun(attached, target) && visible.stream?.terminal === target.terminal) {
-          setCut(null)
-          return send(target.terminal, data)
-        }
-        if (!held || !sameRun(held.target, target)) held = { target, data: [], length: 0, full: false }
-        // Dropped like the paste before it; the word about it stays.
-        if (held.full) return
-        setCut(null)
-        if (held.length + data.length > HELD_MAX) {
-          // What was held is sent; this and whatever is typed after it is not, so an Enter never runs without the
-          // paste before it.
-          held.full = true
-          setCut({ terminal: target.terminal, text: 'Paste cut short: too much was typed before the tab was ready' })
-          return
-        }
-        held.data.push(data)
-        held.length += data.length
-      })
-    } else {
+    offs.push(
+      input.onCut((terminal, text) => {
+        if (visible.target?.terminal === terminal) setCut({ terminal, text })
+      }),
+    )
+    if (!owner) {
       // A guest's keys never reach the program; the first one says why. Keys typed at the page itself count too: a
       // click below the terminal's last row leaves focus on the page.
       const said = (e: Event) => {
@@ -383,29 +349,29 @@ export function TerminalView({
         document.removeEventListener('paste', said, true)
       })
     }
-    // A click anywhere in the pane, below the last row too, focuses the terminal.
-    const focus = (e: MouseEvent) => {
-      if (e.button === 0) setTimeout(() => xterm.focus(), 0)
+    // A click anywhere in the pane, below the last row too, is a person's act: this terminal gets the keys.
+    const click = (e: MouseEvent) => {
+      const terminal = visible.target?.terminal
+      if (e.button === 0 && terminal !== undefined) focus.take(terminal)
     }
-    pane.addEventListener('mousedown', focus)
-    offs.push(() => pane.removeEventListener('mousedown', focus))
+    pane.addEventListener('mousedown', click)
+    offs.push(() => pane.removeEventListener('mousedown', click))
     offs.push(
       session.onClient((c) => {
         // A new connection has attached nothing yet; a lost one drops what was held for it.
         attached = null
         live = c !== null
-        // What was waiting for the old connection is not sent on the next one.
-        generation++
-        sending = false
-        queue.length = 0
         if (!c) held = null
         setConnection(c?.connection ?? null)
         visible.setClient(c)
       }),
     )
     visible.setClient(session.client)
+    setDrawn(onScreen(pane))
     let timer: ReturnType<typeof setTimeout> | undefined
     const ro = new ResizeObserver(() => {
+      // Hidden (display: none somewhere above) measures as nothing; the view goes until it is drawn again.
+      setDrawn(onScreen(pane))
       clearTimeout(timer)
       timer = setTimeout(() => {
         const m = measured()
@@ -416,12 +382,12 @@ export function TerminalView({
     })
     ro.observe(pane)
     return () => {
-      gone = true
       clearTimeout(timer)
       ro.disconnect()
       for (const off of offs) off()
       visible.dispose()
-      xterm.dispose()
+      xterm?.dispose()
+      xterm = null
       ctl.current = null
     }
   }, [session, owner])
@@ -429,33 +395,39 @@ export function TerminalView({
   const terminal = tab && attachable(tab) ? tab.terminal : null
   const run = tab?.run ?? 0
   useEffect(() => {
-    ctl.current?.show(terminal === null ? null : { terminal, run })
-  }, [terminal, run])
+    ctl.current?.show(terminal === null || !drawn ? null : { terminal, run })
+  }, [terminal, run, drawn])
 
   useEffect(() => {
-    const check = () => {
-      const c = ctl.current
-      if (!c || terminal === null || wantsFocus !== terminal) return
-      wantsFocus = null
-      // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener. A field
-      // that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys).
-      requestAnimationFrame(() => {
-        const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
-        if (ctl.current === c && !field) c.xterm.focus()
-      })
+    const c = ctl.current
+    // Nothing to give the keys to before the first view is made.
+    if (!c || made === 0) return
+    // Keys follow `focus`: this pane's view takes the browser's focus when its terminal has them, and gives it up
+    // when they move elsewhere or go off.
+    const apply = () => {
+      const x = c.xterm()
+      if (!x) return
+      if (active && terminal !== null && focus.terminal === terminal) {
+        // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener. A field
+        // that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys).
+        requestAnimationFrame(() => {
+          const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
+          if (ctl.current === c && c.xterm() === x && focus.terminal === terminal && !field) x.focus()
+        })
+      } else if (host.current?.contains(document.activeElement)) x.blur()
     }
-    check()
-    focusListeners.add(check)
-    return () => void focusListeners.delete(check)
-  }, [terminal])
+    apply()
+    return focus.onChange(apply)
+  }, [terminal, active, made])
 
   useEffect(() => {
     lookRef.current = wanted
     const c = ctl.current
-    if (!c) return
+    const x = c?.xterm()
+    if (!c || !x) return
     // A new font or size changes how many cells fit: the terminal is offered the new count, as on a resize.
-    void c.xterm.setLook(wanted).then(() => {
-      if (ctl.current !== c) return
+    void x.setLook(wanted).then(() => {
+      if (ctl.current !== c || c.xterm() !== x) return
       const m = c.measured()
       if (m) c.visible.viewport(m.cols, m.rows)
     })

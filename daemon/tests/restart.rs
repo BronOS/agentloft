@@ -76,3 +76,62 @@ async fn a_killed_daemon_brings_every_tab_back_in_its_order() {
     drop(ws);
     second.stop();
 }
+
+/// An agent's tab keeps the command line it was opened with: "Run again" repeats it as stored, even when the agent
+/// table no longer lists its model (the stored argv is edited here to one it never listed).
+#[tokio::test]
+async fn run_again_repeats_the_argv() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Folder::new("run-again-argv");
+    // A fake `claude`, first on the daemon's PATH: it writes its arguments down and waits.
+    let bin = dir.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("claude");
+    std::fs::write(&fake, "#!/bin/sh\necho \"$*\" >> \"$HOME/claude-args\"\nexec sleep 300\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::ffi::OsString::from(format!("{}:/usr/bin:/bin", bin.display()));
+    let args = dir.0.join("claude-args");
+    let ran = |n: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let lines: Vec<String> =
+                std::fs::read_to_string(&args).unwrap_or_default().lines().map(str::to_string).collect();
+            if lines.len() >= n {
+                return lines;
+            }
+            assert!(std::time::Instant::now() < deadline, "the fake claude ran {} times, not {n}", lines.len());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+
+    let first = Daemon::start_with(&dir.0, &[("PATH", &path)]);
+    let mut ws = connect(&first).await;
+    let p = project(&ws.call("project.add", json!({"folder": dir.0})).await);
+    let launch = json!({"kind": "agent", "agent": "claude", "model": "opus", "effort": "high"});
+    let id = opened(&ws.call("terminal.open", json!({"project": p, "launch": launch, "cols": 80, "rows": 24})).await);
+    assert_eq!(ran(1), ["--model opus --effort high"]);
+    let tab = tabs(&first).await.into_iter().find(|t| t["terminal"] == id).unwrap();
+    assert_eq!(tab["argv"], json!(["claude", "--model", "opus", "--effort", "high"]));
+    assert_eq!((tab["title"].clone(), tab["agent"].clone()), (json!("Claude"), json!("claude")));
+    let unlisted = ws.call("terminal.open", json!({"project": p, "launch": {"kind": "agent", "agent": "claude", "model": "gpt-4"}, "cols": 80, "rows": 24})).await;
+    assert_eq!(unlisted["error"]["code"], "failed", "a choice not in the table: {unlisted}");
+    drop(ws);
+    drop(first); // SIGKILL
+
+    // The table moved on: the stored model is one it does not list.
+    let db = rusqlite::Connection::open(dir.0.join("data/agentloft.db")).unwrap();
+    let stored = json!(["claude", "--model", "retired-model", "--effort", "high"]).to_string();
+    let changed =
+        db.execute("UPDATE terminals SET argv_json = ?1 WHERE id = ?2", rusqlite::params![stored, id]).unwrap();
+    assert_eq!(changed, 1);
+    drop(db);
+
+    let mut second = Daemon::start_with(&dir.0, &[("PATH", &path)]);
+    let mut ws = connect(&second).await;
+    let again = ws.call("terminal.restart", json!({"terminal": id})).await;
+    assert_eq!(again["result"]["state"]["kind"], "running", "{again}");
+    assert_eq!(ran(2)[1], "--model retired-model --effort high", "as stored, never rebuilt");
+    drop(ws);
+    second.stop();
+}

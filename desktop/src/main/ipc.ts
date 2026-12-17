@@ -1,0 +1,141 @@
+// The bridge's other end. Main answers a verb only when it comes from the top frame of one of the app's own windows,
+// at exactly the confirmed daemon's origin (or, for the first-run page, at its private scheme), with arguments of the
+// verb's exact shape. Anything else is refused the same way: no hint of why.
+
+import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+
+/** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem'] as const
+export const FIRST_RUN_VERBS = ['start'] as const
+export type Verb = (typeof VERBS)[number]
+
+/** The first-run page's origin: a private scheme, served from the app's own files. */
+export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
+
+export const channel = (verb: string) => `agentloft:${verb}`
+export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
+export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', progress: 'agentloft-first-run:progress' }
+
+const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
+
+function exactKeys(o: object, keys: string[]): boolean {
+  const own = Object.keys(o)
+  return own.length === keys.length && keys.every((k) => own.includes(k))
+}
+
+function plainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype
+}
+
+/** What a link the page hands to the system becomes: web pages as they are, a mail link with its address only (a
+ * `?attach=` or `body=` is a mail program's business, not a page's), anything else nothing. */
+export function linkTarget(url: string): string | null {
+  if (url.length > 2048) return null
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.protocol === 'mailto:') return u.pathname ? `mailto:${u.pathname}` : null
+  if ((u.protocol === 'https:' || u.protocol === 'http:') && u.username === '' && u.password === '') return u.href
+  return null
+}
+
+/** A project id as the daemon mints them. */
+export function projectId(v: unknown): v is ProjectId {
+  return typeof v === 'string' && PROJECT.test(v)
+}
+
+/** What `confirmWiden` may ask for: exactly `{ kind: 'pair' }` or `{ kind: 'invite', project }`. */
+export function approveOf(v: unknown): Approve | null {
+  if (!plainObject(v)) return null
+  if (v.kind === 'pair' && exactKeys(v, ['kind'])) return { kind: 'pair' }
+  if (v.kind === 'invite' && exactKeys(v, ['kind', 'project']) && projectId(v.project)) {
+    return { kind: 'invite', project: v.project }
+  }
+  return null
+}
+
+/** The arguments of `verb` when they have its exact shape, else null. */
+export function argsOf(verb: string, args: unknown[]): unknown[] | null {
+  switch (verb) {
+    case 'ticket':
+    case 'windows':
+    case 'quit':
+    case 'loginItem':
+      return args.length === 0 ? [] : null
+    case 'confirmWiden': {
+      const what = args.length === 1 ? approveOf(args[0]) : null
+      return what ? [what] : null
+    }
+    case 'openProject':
+      return args.length === 1 && projectId(args[0]) ? [args[0]] : null
+    case 'openLink':
+      return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
+    case 'setLoginItem':
+      return args.length === 1 && typeof args[0] === 'boolean' ? [args[0]] : null
+    case 'start':
+      return args.length === 1 && (args[0] === 'login' || args[0] === 'app') ? [args[0]] : null
+    default:
+      return null
+  }
+}
+
+/** The origin of a URL the way the guards compare it: `http://localhost:7433`, the first-run scheme, or null. */
+export function originOf(url: string): string | null {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.protocol === 'http:' && u.hostname === 'localhost' && u.port !== '' && u.username === '' && u.password === '') {
+    return `http://localhost:${u.port}`
+  }
+  if (u.protocol === 'agentloft-app:' && u.host === 'first-run') return FIRST_RUN_ORIGIN
+  return null
+}
+
+/** The sending frame as the guard sees it. */
+export interface Sender {
+  /** The frame has no parent. */
+  top: boolean
+  url: string
+  /** The window it belongs to is one of the app's, of this kind. */
+  kind: 'project' | 'firstRun' | null
+}
+
+/** Whether a call may be answered: the top frame of an app window, at the origin that kind of window must have. */
+export function allowed(s: Sender | null, want: 'project' | 'firstRun', daemonOrigin: string | null): boolean {
+  if (!s || !s.top || s.kind !== want) return false
+  const origin = originOf(s.url)
+  return want === 'firstRun' ? origin === FIRST_RUN_ORIGIN : daemonOrigin !== null && origin === daemonOrigin
+}
+
+export type Handlers = Record<Verb, (event: IpcMainInvokeEvent, ...args: never[]) => Promise<unknown>>
+export type FirstRunHandlers = { start: (event: IpcMainInvokeEvent, how: 'login' | 'app') => Promise<void> }
+
+/** Registers every verb. `sender` describes an event's frame; `origin` is the confirmed daemon's, or null. */
+export function serve(
+  ipc: Pick<IpcMain, 'handle'>,
+  sender: (e: IpcMainInvokeEvent) => Sender | null,
+  origin: () => string | null,
+  handlers: Handlers,
+  firstRun: FirstRunHandlers,
+): void {
+  const refuse = () => Promise.reject(new Error('refused'))
+  for (const verb of VERBS) {
+    ipc.handle(channel(verb), (e, ...raw: unknown[]) => {
+      const args = argsOf(verb, raw)
+      if (!args || !allowed(sender(e), 'project', origin())) return refuse()
+      return (handlers[verb] as (e: IpcMainInvokeEvent, ...a: unknown[]) => Promise<unknown>)(e, ...args)
+    })
+  }
+  ipc.handle(firstRunChannel('start'), (e, ...raw: unknown[]) => {
+    const args = argsOf('start', raw)
+    if (!args || !allowed(sender(e), 'firstRun', null)) return refuse()
+    return firstRun.start(e, args[0] as 'login' | 'app')
+  })
+}
