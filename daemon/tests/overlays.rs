@@ -417,7 +417,7 @@ async fn overlay_sizes_have_bounds() {
 #[tokio::test]
 async fn an_entry_titles_its_terminal() {
     let Setup { d: _d, mut a, p, dir: _dir } = setup("entry-titles").await;
-    for place in ["tab", "split", "bottom", "right", "overlay"] {
+    for place in ["tab", "split", "bottom", "right", "left", "overlay"] {
         let label = format!("my {place}");
         add_entry(&mut a, json!({"id": place, "label": label, "launch": cat(), "scope": "all", "place": place})).await;
         let id = result(&open_entry(&mut a, &p, place).await, place)["terminal"].as_u64().unwrap();
@@ -425,4 +425,22 @@ async fn an_entry_titles_its_terminal() {
         let tab = tab(&state, id).unwrap_or_else(|| panic!("{place}: no tab {id}"));
         assert_eq!(tab["title"], label, "{place}: {tab}");
     }
+}
+
+/// Each panel entry opens in its own panel, once: a second open answers the running terminal.
+#[tokio::test]
+async fn a_panel_entry_opens_in_its_panel() {
+    let Setup { mut d, mut a, p, dir: _dir } = setup("panel-entries").await;
+    for place in ["left", "right", "bottom"] {
+        add_entry(&mut a, json!({"id": place, "label": place, "launch": cat(), "scope": "all", "place": place})).await;
+        let first = result(&open_entry(&mut a, &p, place).await, place);
+        let id = first["terminal"].clone();
+        let l = layout_of(&sync(&mut a).await, &p);
+        let panel: Vec<Value> = l["layout"][place].as_array().unwrap().iter().map(|d| d["terminal"].clone()).collect();
+        assert_eq!(panel, std::slice::from_ref(&id), "{place}: {l}");
+        let again = result(&open_entry(&mut a, &p, place).await, place);
+        assert_eq!(again, json!({"terminal": id, "existing": true}), "{place}");
+    }
+    drop(a);
+    d.stop();
 }
