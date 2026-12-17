@@ -4,13 +4,16 @@
 use std::time::Duration;
 
 use agentloft_protocol::{
-    Empty, ErrorCode, Launch, TerminalAttach, TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult,
-    TerminalId, TerminalInput, TerminalOpen, TerminalOpenEntry, TerminalOpenResult, TerminalRename, TerminalRestart,
-    TerminalViewport, WireError,
+    Empty, EntryId, EntryPlace, ErrorCode, MenuScope, MoveTo, Side, TerminalAttach, TerminalClose, TerminalDetach,
+    TerminalFit, TerminalFitResult, TerminalId, TerminalInput, TerminalOpen, TerminalOpenEntry,
+    TerminalOpenEntryResult, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport, WireError, Zone,
 };
 
+use crate::access::Identity;
+use crate::handlers::overlay::{launch_ok, opener};
+use crate::ports::At;
 use crate::router::{HandlerError, Router};
-use crate::state::State;
+use crate::state::{Open, State};
 use crate::terminal::{MAX_COLS, MAX_ROWS};
 use crate::viewers::Live;
 
@@ -47,21 +50,65 @@ fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerEr
 
 pub fn register(r: &mut Router<State>) {
     r.add::<TerminalOpen>(|state: &State, caller, p| {
-        let (cols, rows) = size(p.cols, p.rows)?;
-        if let Launch::Command { argv } = &p.launch
-            && argv.first().is_none_or(|program| program.is_empty())
-        {
-            return Err(HandlerError::bad_params("a command's argv names a program"));
-        }
-        // Agents and places come with their builds: until then every terminal opens as a tab, last.
-        if let Launch::Agent { .. } = &p.launch {
-            return Err(HandlerError::failed("not built"));
-        }
-        let colours = state.appearance(caller.connection).unwrap_or_default();
-        let terminal = state.open_coloured(&p.project, p.launch, p.title, &caller.identity, (cols, rows), colours)?;
+        let size = size(p.cols, p.rows)?;
+        launch_ok(&p.launch)?;
+        let open = Open {
+            project: p.project,
+            launch: p.launch,
+            title: p.title,
+            frame_title: None,
+            at: At::Main(p.place.unwrap_or(MoveTo::Tab { before: None })),
+            entry: None,
+            size: Some(size),
+            colours: state.appearance(caller.connection).unwrap_or_default(),
+        };
+        let (terminal, _) = state.open_at(caller, open)?;
         Ok(TerminalOpenResult { terminal })
     });
-    r.add::<TerminalOpenEntry>(|_: &State, _, _| Err(HandlerError::failed("not built")));
+    r.add::<TerminalOpenEntry>(|state: &State, caller, p| {
+        let size = size(p.cols, p.rows)?;
+        let settings = state.settings().ok_or_else(|| HandlerError::failed("no settings"))?;
+        let entry = settings
+            .new_tab_menu
+            .into_iter()
+            .find(|e| e.id == p.entry.0)
+            .filter(|e| match &e.scope {
+                MenuScope::All => true,
+                MenuScope::Project(only) => only == &p.project,
+            })
+            .ok_or_else(|| HandlerError::failed("no such entry in this project's menu"))?;
+        launch_ok(&entry.launch)?;
+        // A tab or a split opens anew each time; a panel or an overlay entry runs once.
+        let (at, once) = match entry.place {
+            EntryPlace::Tab => (At::Main(MoveTo::Tab { before: None }), false),
+            EntryPlace::Split => {
+                let to = match p.anchor {
+                    Some(pane) => MoveTo::Beside { pane, side: Side::Right },
+                    None => MoveTo::Tab { before: None },
+                };
+                (At::Main(to), false)
+            }
+            EntryPlace::Bottom => (At::Main(MoveTo::Dock { zone: Zone::Bottom, before: None }), true),
+            EntryPlace::Right => (At::Main(MoveTo::Dock { zone: Zone::Right, before: None }), true),
+            EntryPlace::Overlay => (At::Overlay { size: entry.size, opener: opener(caller) }, true),
+        };
+        let overlay = entry.place == EntryPlace::Overlay;
+        let open = Open {
+            project: p.project,
+            launch: entry.launch,
+            title: None,
+            frame_title: overlay.then(|| entry.label.clone()),
+            at,
+            entry: once.then(|| EntryId(entry.id.clone())),
+            size: Some(size),
+            colours: state.appearance(caller.connection).unwrap_or_default(),
+        };
+        let (terminal, existing) = state.open_at(caller, open)?;
+        if overlay && !existing {
+            state.set_setter(terminal, caller);
+        }
+        Ok(TerminalOpenEntryResult { terminal, existing })
+    });
     r.add::<TerminalClose>(|state: &State, _, p| {
         state.close(p.terminal)?;
         Ok(Empty {})
@@ -80,7 +127,12 @@ pub fn register(r: &mut Router<State>) {
         let viewport = size(p.cols, p.rows)?;
         let live = live(state, p.terminal)?;
         state.take_attach(caller.connection).map_err(limited)?;
-        live.attach(caller, viewport, state.snapshot_slot(caller.connection))
+        let attached = live.attach(caller, viewport, state.snapshot_slot(caller.connection))?;
+        // A terminal started without a screen takes its first owner's: the resize follows the snapshot, in order.
+        if matches!(caller.identity, Identity::Owner { .. }) && state.take_sizeless(p.terminal) {
+            live.fit(caller.connection)?;
+        }
+        Ok(attached)
     });
     r.add::<TerminalDetach>(|state: &State, caller, p| {
         live(state, p.terminal)?.detach(caller.connection);
