@@ -1,13 +1,12 @@
-// Renaming a tab in place: its title becomes an input, in the tab list or the terminal's header. Enter or leaving
+// Renaming a tab in place: its title becomes an input in its tab of the tab row (a double click). Enter or leaving
 // the field saves, Esc cancels; an empty title goes back to the program's own (the daemon does that).
 
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useRef } from 'react'
-import { useApp, why } from '../context.ts'
-import { toast } from '../ui/toast.tsx'
+import { useWin } from '../context.ts'
 
 export function TitleEditor({ tab, onDone }: { tab: TabInfo; onDone: () => void }) {
-  const { session } = useApp()
+  const { actions } = useWin()
   const input = useRef<HTMLInputElement>(null)
   const finished = useRef(false)
   useEffect(() => {
@@ -20,7 +19,7 @@ export function TitleEditor({ tab, onDone }: { tab: TabInfo; onDone: () => void 
     finished.current = true
     const title = input.current?.value.trim() ?? ''
     if (save && title !== tab.title)
-      session.call('terminal.rename', { terminal: tab.terminal, title }).catch((e: unknown) => toast(`The tab was not renamed: ${why(e)}`, { error: true }))
+      void actions.rename({ kind: 'terminal', terminal: tab.terminal }, title)
     onDone()
   }
   return (

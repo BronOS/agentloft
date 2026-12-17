@@ -15,9 +15,9 @@ test.afterAll(() => daemon?.stop())
 
 test('closing tabs: the x, a middle click, the confirm for a running command, and where focus goes', async ({ page }) => {
   await signIn(page, daemon)
-  const list = page.getByRole('list', { name: 'Tabs' })
-  const row = (title: string) => list.getByRole('listitem').filter({ has: page.getByRole('button', { name: title, exact: true }) })
-  const titles = () => list.locator('.vt .lbl').allTextContents()
+  const list = page.getByRole('tablist', { name: 'Tabs' })
+  const row = (title: string) => list.getByRole('tab', { name: title, exact: true })
+  const titles = () => list.locator('.tab .lbl').allTextContents()
   await expect(page.getByRole('main', { name: 't1' })).toBeVisible()
 
   // The x of another tab: it closes, and the shown tab stays.
@@ -35,8 +35,8 @@ test('closing tabs: the x, a middle click, the confirm for a running command, an
   await page.keyboard.press('Enter')
   await expect(page.getByRole('main', { name: 't3' }).locator('.xterm')).toContainText('next-42')
 
-  // A middle click on a row closes it; a shell does not ask.
-  await list.getByRole('button', { name: 't4', exact: true }).click({ button: 'middle' })
+  // A middle click on a tab closes it; a shell does not ask.
+  await list.getByRole('tab', { name: 't4', exact: true }).click({ button: 'middle' })
   await expect.poll(titles).toEqual(['t3'])
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
@@ -122,7 +122,7 @@ test('a shell that exits closes its tab whatever its status (the default), and t
   await page.goto(`${daemon.url}/p/${project}/t/${failed}`)
   await expect(page.getByRole('main', { name: 'b3' })).toBeVisible()
   await expect(page.getByText(/exited|ended/i).first()).toBeVisible()
-  await expect(page.getByRole('list', { name: 'Tabs' }).locator('.vt .lbl', { hasText: 'b3' })).toHaveCount(1)
+  await expect(page.getByRole('tablist', { name: 'Tabs' }).locator('.tab .lbl', { hasText: 'b3' })).toHaveCount(1)
 })
 
 test('a command that ends at once closes its tab, and the view goes back to the tab the person was on', async ({ page }) => {
@@ -149,7 +149,7 @@ test('a command that ends at once closes its tab, and the view goes back to the 
   await page.waitForTimeout(500)
   expect(shown.slice(1)).toEqual([String(first)])
   await expect(page).toHaveURL(new RegExp(`/t/${first}$`))
-  await expect(page.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 'true', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 'true', exact: true })).toHaveCount(0)
   await expect(page.getByRole('main', { name: 'q1' })).toBeVisible()
   await expect(page.getByRole('main').locator('textarea.xterm-helper-textarea')).toBeFocused()
 })

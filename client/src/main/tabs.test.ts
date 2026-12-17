@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { programName } from './tabs.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
+import { programName, successorOf } from './tabs.ts'
 
 describe('programName', () => {
   it('is the last part of the program path, without the arguments', () => {
@@ -11,5 +12,26 @@ describe('programName', () => {
   it('falls back to "command" when there is no program', () => {
     expect(programName([])).toBe('command')
     expect(programName(['/'])).toBe('command')
+  })
+})
+
+const pane = (terminal: number) => ({ kind: 'pane' as const, terminal })
+const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [] })
+
+describe('successorOf', () => {
+  const l = layoutOf(pane(1), { kind: 'group', id: 'g', members: [pane(2), pane(3), pane(4)] }, pane(5))
+  it('in a group: the next member, else the previous', () => {
+    expect(successorOf(l, 3, {})).toBe(4)
+    expect(successorOf(l, 4, {})).toBe(3)
+  })
+  it('a plain tab: the next tab, else the previous; what that tab shows', () => {
+    expect(successorOf(l, 1, { g: 't3' })).toBe(3)
+    expect(successorOf(l, 5, {})).toBe(2)
+    expect(successorOf(layoutOf(pane(1)), 1, {})).toBeNull()
+  })
+  it('in a split: another pane of it', () => {
+    const s = layoutOf({ kind: 'split', id: 's', axis: 'row', children: [pane(1), pane(2)] }, pane(3))
+    expect(successorOf(s, 1, {})).toBe(2)
+    expect(successorOf(s, 2, {})).toBe(1)
   })
 })

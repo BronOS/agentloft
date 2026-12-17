@@ -7,7 +7,6 @@ import type { CommandHandlers, PanelCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf as keyLabel } from '@agentloft/sdk/keymap.ts'
 import type { Layout, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
@@ -113,7 +112,6 @@ export function Panels(): ReactNode {
   if (!project || guest) return null
   return (
     <>
-      <PanelButtons />
       {SIDES.map((side) =>
         panels[side] ? (
           <PanelSide key={side} side={side} at={at[side]} set={move(side)} programs={docked(layout, tabs, side)} />
@@ -138,7 +136,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
   const Tag = side === 'right' ? 'aside' : 'section'
   return (
     <>
-      <Splitter axis={side === 'right' ? 'row' : 'column'} at={at} set={set} label={`Resize the ${side} panel`} />
+      <Splitter axis={side === 'right' ? 'row' : 'column'} at={at} set={set} reset={AT} label={`Resize the ${side} panel`} />
       <Tag className={`card panel ${side}`} aria-label={NAME[side]} style={size}>
         <div className="ch">
           {programs.length ? (
@@ -248,17 +246,13 @@ const keyHint = (side: Side) => {
 }
 
 /**
- * The bar's two panel buttons: pressed while the panel shows; a closed panel with programs in it shows a dot, and says
- * which. They belong at the bar's right end, so they are drawn into it.
+ * The bar's two panel buttons, at its right end: pressed while the panel shows; a closed panel with programs in it
+ * shows a dot, and says which. A guest has no panels.
  */
-function PanelButtons() {
-  const { layout, tabs, panels, actions } = useWin()
-  const [bar, setBar] = useState<Element | null>(null)
-  // The bar is another part's, drawn in the same commit: it is in the page only once this part is.
-  // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => setBar(document.querySelector('.window > header.bar')), [])
-  if (!bar) return null
-  return createPortal(
+export function PanelButtons(): ReactNode {
+  const { project, guest, layout, tabs, panels, actions } = useWin()
+  if (!project || guest) return null
+  return (
     <span className="panel-btns">
       {SIDES.map((side) => {
         const open = panels[side]
@@ -278,7 +272,6 @@ function PanelButtons() {
           </button>
         )
       })}
-    </span>,
-    bar,
+    </span>
   )
 }

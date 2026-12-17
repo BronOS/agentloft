@@ -1,0 +1,289 @@
+// A tab's right-click menu. A plain tab: Rename…, Split ›, Group ›, the panels, Close. A member of a group or split
+// has Ungroup instead of Group ›. A group's or split's tab: the shown or focused member's own menu, then a section
+// with the group's own items (the same as at the end of its ▾ list). Every change goes through the window's actions;
+// the daemon's layout comes back and the row draws it.
+
+import { keyOf, panes } from '@agentloft/sdk/layout.ts'
+import type { Layout, LayoutItem, NodeId, TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
+import { useSyncExternalStore, type ReactNode } from 'react'
+import { useApp, useHere, useWin, type Win } from '../context.ts'
+import { focusTerminal } from '../terminal/TerminalView.tsx'
+import { Icon, KindMark, Status } from '../ui/kit.tsx'
+import { ContextMenu, MenuItem, SubMenu, type MenuAt } from '../ui/menu.tsx'
+import { refusalWords } from './actions.ts'
+import { CloseGroup, RenameNode } from './dialogs.tsx'
+import { itemName, label, tabStatus } from './tabs.ts'
+
+/** A tab of the row as the layout names it in a move. */
+export function itemOf(t: Top): LayoutItem {
+  return t.kind === 'pane' ? { kind: 'terminal', terminal: t.terminal } : { kind: 'node', node: t.id }
+}
+
+/** Where a tab goes when it leaves its group or split: a tab of its own right after it. */
+function afterTop(l: Layout, top: Top) {
+  const next = l.main[l.main.findIndex((t) => keyOf(t) === keyOf(top)) + 1]
+  return next ? { kind: 'tab' as const, before: itemOf(next) } : { kind: 'tab' as const }
+}
+
+// ── The questions a group or split asks for itself: its name, and closing it whole ──
+
+type GroupAsk = { kind: 'rename' | 'close'; node: NodeId }
+let asked: GroupAsk | null = null
+const listeners = new Set<() => void>()
+const setAsked = (a: GroupAsk | null) => {
+  asked = a
+  for (const l of listeners) l()
+}
+const subscribe = (l: () => void) => {
+  listeners.add(l)
+  return () => void listeners.delete(l)
+}
+
+/** Asks to rename a split or group, or to close it with every tab in it. */
+export function askGroup(a: GroupAsk): void {
+  setAsked(a)
+}
+
+/** The dialogs `askGroup` opens; drawn once by the bar. */
+export function GroupDialogs(): ReactNode {
+  const a = useSyncExternalStore(subscribe, () => asked)
+  const { layout, tabs, actions, view, guest } = useWin()
+  const top = a ? (layout.main.find((t) => t.kind !== 'pane' && t.id === a.node) ?? null) : null
+  const node = top && top.kind !== 'pane' ? top : null
+  const back = () => {
+    setAsked(null)
+    if (view.focused !== null) focusTerminal(view.focused)
+  }
+  if (guest) return null
+  return (
+    <>
+      <RenameNode
+        node={a?.kind === 'rename' && node ? { id: node.id, kind: node.kind, name: node.name ?? itemName(node, tabs) } : null}
+        onClose={back}
+      />
+      <CloseGroup
+        what={
+          a?.kind === 'close' && node
+            ? { kind: node.kind, name: itemName(node, tabs), tabs: panes(node).flatMap((t) => tabs.get(t) ?? []) }
+            : null
+        }
+        onCancel={back}
+        onClose={(ts) => {
+          setAsked(null)
+          actions.close(
+            ts.map((t) => t.terminal),
+            { asked: true },
+          )
+        }}
+      />
+    </>
+  )
+}
+
+// ── The items ──
+
+/** Split ›: a new shell beside the tab, or another tab brought beside it. */
+function SplitItems({ terminal }: { terminal: number }) {
+  const { layout, tabs, actions } = useWin()
+  const others = layout.main.flatMap((t) => (t.kind === 'pane' && t.terminal !== terminal ? (tabs.get(t.terminal) ?? []) : []))
+  const bring = (x: TabInfo, side: 'right' | 'down') =>
+    void actions.move({ kind: 'terminal', terminal: x.terminal }, { kind: 'beside', pane: terminal, side })
+  return (
+    <>
+      <MenuItem onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'right' } })}>
+        <Icon name="plus" />
+        <span className="al-lbl">New shell to the right</span>
+      </MenuItem>
+      <MenuItem onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'down' } })}>
+        <Icon name="plus" />
+        <span className="al-lbl">New shell below</span>
+      </MenuItem>
+      {others.length ? (
+        <>
+          <hr />
+          <div className="al-menu-cap">Bring a tab beside it</div>
+          {others.map((x) => {
+            const st = tabStatus(x)
+            return (
+              <div className="srow" role="none" key={x.terminal}>
+                {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={x.kind} />}
+                <span className="nm">{label(x)}</span>
+                <MenuItem className="sb" aria-label={`${label(x)}, to the right`} title="To the right" onSelect={() => bring(x, 'right')}>
+                  <Icon name="split" />
+                </MenuItem>
+                <MenuItem className="sb" aria-label={`${label(x)}, below`} title="Below" onSelect={() => bring(x, 'down')}>
+                  <Icon name="panelB" />
+                </MenuItem>
+              </div>
+            )
+          })}
+        </>
+      ) : null}
+    </>
+  )
+}
+
+/** Group ›: join a group, or make a new one with another tab or split ("a new group with X" moves X into this tab). */
+function GroupItems({ terminal }: { terminal: number }) {
+  const { layout, tabs, actions, project } = useWin()
+  const { pick } = useHere()
+  const me: LayoutItem = { kind: 'terminal', terminal }
+  const groups = layout.main.filter((t) => t.kind === 'group')
+  const others = layout.main.filter((t) => t.kind !== 'group' && !(t.kind === 'pane' && t.terminal === terminal))
+  const join = async (g: Top) => {
+    if (g.kind === 'pane') return
+    // The tab joins the group and is the member it shows.
+    if ((await actions.move(me, { kind: 'into', target: { kind: 'node', node: g.id } })) !== null && project) pick(project.id, terminal)
+  }
+  return (
+    <>
+      {groups.length ? <div className="al-menu-cap">Add to group</div> : null}
+      {groups.map((g) => (
+        <MenuItem key={keyOf(g)} onSelect={() => void join(g)}>
+          <Icon name="stack" />
+          <span className="al-lbl">{itemName(g, tabs)}</span>
+          <span className="al-hint">{g.kind === 'group' ? `${g.members.length} tabs` : ''}</span>
+        </MenuItem>
+      ))}
+      {others.length ? <div className="al-menu-cap">New group with</div> : null}
+      {others.map((o) => {
+        const t = o.kind === 'pane' ? tabs.get(o.terminal) : undefined
+        const st = t ? tabStatus(t) : null
+        return (
+          <MenuItem key={keyOf(o)} onSelect={() => void actions.move(itemOf(o), { kind: 'into', target: me })}>
+            {o.kind === 'split' ? <Icon name="split" /> : st ? <Status st={st.st} label={st.label} /> : t ? <KindMark kind={t.kind} /> : null}
+            <span className="al-lbl">{itemName(o, tabs)}</span>
+          </MenuItem>
+        )
+      })}
+      {!groups.length && !others.length ? (
+        <MenuItem disabled onSelect={() => {}}>
+          <span className="al-lbl">No other tabs</span>
+        </MenuItem>
+      ) : null}
+    </>
+  )
+}
+
+/** A tab's own items: a plain tab's, or a member's (`top` is then its group or split, and Ungroup replaces Group ›). */
+export function OwnItems({ terminal, top }: { terminal: number; top: Top }): ReactNode {
+  const { session } = useApp()
+  const w = useWin()
+  const { layout, actions, notice } = w
+  const inBlock = top.kind !== 'pane'
+  return (
+    <>
+      <MenuItem onSelect={() => w.ask({ kind: 'rename', item: { kind: 'terminal', terminal } })}>
+        <Icon name="pen" />
+        <span className="al-lbl">Rename…</span>
+      </MenuItem>
+      <SubMenu label="Split" icon="split">
+        <SplitItems terminal={terminal} />
+      </SubMenu>
+      {inBlock ? (
+        <MenuItem onSelect={() => void actions.move({ kind: 'terminal', terminal }, afterTop(layout, top))}>
+          <Icon name="ungroup" />
+          <span className="al-lbl">Ungroup</span>
+        </MenuItem>
+      ) : (
+        <SubMenu label="Group" icon="stack">
+          <GroupItems terminal={terminal} />
+        </SubMenu>
+      )}
+      <hr />
+      {(['bottom', 'right'] as const).map((where) => (
+        <MenuItem key={where} onSelect={() => void dock(w, terminal, where)}>
+          <Icon name={where === 'bottom' ? 'panelB' : 'panelR'} />
+          <span className="al-lbl">Move to the {where} panel</span>
+        </MenuItem>
+      ))}
+      <MenuItem
+        onSelect={() =>
+          void session.call('terminal.fit', { terminal }).catch((e: unknown) => notice(refusalWords(e), { error: true }))
+        }
+      >
+        <Icon name="fit" />
+        <span className="al-lbl">Fit to this screen</span>
+      </MenuItem>
+      <hr />
+      <MenuItem danger onSelect={() => actions.close([terminal])}>
+        <Icon name="close" />
+        <span className="al-lbl">Close</span>
+      </MenuItem>
+    </>
+  )
+}
+
+async function dock(w: Win, terminal: number, where: 'bottom' | 'right') {
+  if ((await w.actions.move({ kind: 'terminal', terminal }, { kind: 'dock', where })) !== null) w.actions.panel(where, true)
+}
+
+/** A group's or split's own items: in its ▾ list, and after its member's items in its tab's menu. */
+export function BlockItems({ top }: { top: Exclude<Top, { kind: 'pane' }> }): ReactNode {
+  const { actions } = useWin()
+  const n = panes(top).length
+  return (
+    <>
+      <MenuItem onSelect={() => askGroup({ kind: 'rename', node: top.id })}>
+        <Icon name="pen" />
+        <span className="al-lbl">Rename {top.kind}…</span>
+      </MenuItem>
+      {top.kind === 'split' ? (
+        <MenuItem onSelect={() => equalize(top.id)}>
+          <Icon name="fit" />
+          <span className="al-lbl">Equalize</span>
+        </MenuItem>
+      ) : null}
+      <MenuItem onSelect={() => void actions.dissolve(top.id)}>
+        <Icon name="ungroup" />
+        <span className="al-lbl">Ungroup all</span>
+      </MenuItem>
+      <MenuItem danger onSelect={() => askGroup({ kind: 'close', node: top.id })}>
+        <Icon name="close" />
+        <span className="al-lbl">Close all ({n} tabs)…</span>
+      </MenuItem>
+    </>
+  )
+}
+
+/** The caption naming a group or split in a menu. */
+export function blockCaption(top: Exclude<Top, { kind: 'pane' }>, tabs: ReadonlyMap<number, TabInfo>): string {
+  return `${top.kind === 'group' ? '❐ Group' : '◫ Split'} “${itemName(top, tabs)}”`
+}
+
+// ── Evening out a split: its sizes are this window's own (Centre keeps them) ──
+
+const evens = new Set<(node: NodeId) => void>()
+export function equalize(node: NodeId): void {
+  for (const e of evens) e(node)
+}
+export function onEqualize(cb: (node: NodeId) => void): () => void {
+  evens.add(cb)
+  return () => void evens.delete(cb)
+}
+
+/** The menu a right click on a tab of the row opens; `focused`: the member it is about (a split's or group's). */
+export function TabMenu({ top, terminal, at, onClose }: { top: Top | null; terminal: number | null; at: MenuAt | null; onClose: () => void }) {
+  const { tabs, guest } = useWin()
+  if (guest) return null
+  const t = terminal !== null ? tabs.get(terminal) : undefined
+  const name = t ? label(t) : ''
+  const menuLabel = !top ? 'Tab' : top.kind === 'pane' ? `${name}: tab` : `${name} in ${itemName(top, tabs)}`
+  return (
+    <ContextMenu at={top && terminal !== null ? at : null} label={menuLabel} onClose={onClose}>
+      {top && terminal !== null ? (
+        top.kind === 'pane' ? (
+          <OwnItems terminal={terminal} top={top} />
+        ) : (
+          <>
+            <div className="al-menu-cap">{name}</div>
+            <OwnItems terminal={terminal} top={top} />
+            <hr />
+            <div className="al-menu-cap">{blockCaption(top, tabs)}</div>
+            <BlockItems top={top} />
+          </>
+        )
+      ) : null}
+    </ContextMenu>
+  )
+}
