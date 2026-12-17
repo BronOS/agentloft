@@ -227,6 +227,9 @@ impl Outbox {
         let data = serde_json::to_value(&data).expect("event data always serialises");
         let mut q = self.lock();
         if q.seq == at {
+            if let Some(items) = E::lists() {
+                remember_items(&mut q, items, &data);
+            }
             q.restated.insert((E::TOPIC, key), data);
         }
     }
@@ -261,6 +264,9 @@ impl Outbox {
             q.restated.insert(key, data.clone());
             same
         });
+        if guest && let Some(items) = E::lists() {
+            remember_items(&mut q, items, &data);
+        }
         if let Some(list) = amends.and_then(|key| q.restated.get_mut(&key))
             && let Some(item) =
                 list["tabs"].as_array_mut().and_then(|tabs| tabs.iter_mut().find(|t| t["terminal"] == data["terminal"]))
@@ -483,6 +489,14 @@ impl Outbox {
     }
 }
 
+/// A guest's memory of the items a list restates (`topic`'s, by terminal) becomes the list's `tabs`: the others go.
+fn remember_items(q: &mut Queue, topic: &'static str, list: &Value) {
+    q.restated.retain(|(t, _), _| *t != topic);
+    for tab in list["tabs"].as_array().into_iter().flatten() {
+        q.restated.insert((topic, tab["terminal"].to_string()), tab.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,6 +556,12 @@ mod tests {
             fn resolve(&self, target: &Target) -> Option<Resolved> {
                 match target {
                     Target::Project(p) => Some(Resolved::Project(p.clone())),
+                    Target::Terminal(TerminalId(1)) => Some(Resolved::Terminal {
+                        id: TerminalId(1),
+                        project: ProjectId("p1".into()),
+                        opener: Identity::LocalShell,
+                        place: crate::access::Place::Main,
+                    }),
                     _ => None,
                 }
             }
@@ -585,6 +605,31 @@ mod tests {
         synced.seed::<LayoutChanged>(0, &lists[0]);
         assert!(!synced.send_event::<LayoutChanged>(&lists[3]), "a stale seed does not replace the newer list");
         assert!(synced.send_event::<LayoutChanged>(&lists[0]), "the name back is a change");
+
+        // A list sets the guest's memory of each tab it holds and drops the others, so a tab no longer listed is
+        // forgotten: the memory holds the tabs of the last list, not every tab the connection ever saw.
+        use agentloft_protocol::{Event, TerminalChanged};
+        let memory = |o: &Outbox| {
+            let q = o.lock();
+            let mut keys: Vec<String> = q
+                .restated
+                .keys()
+                .filter(|(topic, _)| *topic == TerminalChanged::TOPIC)
+                .map(|(_, k)| k.clone())
+                .collect();
+            keys.sort();
+            keys
+        };
+        assert!(guest.send_event::<TerminalChanged>(&tab(1, "again")));
+        assert_eq!(memory(&guest), ["1"]);
+        let none = LayoutChangedData {
+            project: ProjectId("p1".into()),
+            rev: 9,
+            layout: agentloft_protocol::Layout::default(),
+            tabs: Vec::new(),
+        };
+        guest.send_event::<LayoutChanged>(&none);
+        assert!(memory(&guest).is_empty(), "a tab no list holds is still remembered: {:?}", memory(&guest));
     }
 
     /// A socket that takes nothing, ever.

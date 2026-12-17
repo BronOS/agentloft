@@ -166,3 +166,39 @@ async fn a_change_a_guest_cannot_see_on_its_tab_is_silent() {
     let got = within(&mut guest, Duration::from_millis(1000)).await;
     assert!(got.iter().any(|e| e["topic"] == "terminal.changed"), "a rename: {got:?}");
 }
+
+/// A tab's name a guest got in a `layout.changed` counts as told: renaming it back is sent. (The tab was docked,
+/// renamed and moved back, so the guest saw the new name only in the list, never in a `terminal.changed`.)
+#[tokio::test]
+async fn a_name_told_in_a_list_is_corrected_when_it_changes_back() {
+    let folder = Folder::new("guest-back");
+    let d = Daemon::start(&folder.0);
+    let mut owner = tcp(&d).await;
+    owner.hello(&d.token).await;
+    let project = owner.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let open = json!({"project": project, "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+    let t = owner.call("terminal.open", open.clone()).await["result"]["terminal"].clone();
+    owner.call("terminal.open", open).await;
+    let invite = json!({"project": project, "name": "All", "scope": "all", "tabs": [], "expires": "hour"});
+    let invite = owner.call("access.invite", invite).await;
+    let link = invite["result"]["link"].as_str().unwrap_or_else(|| panic!("{invite}")).to_string();
+    let mut guest = tcp(&d).await;
+    assert_eq!(guest.hello(&credential(&redeem(&d, "invite", &secret(&link)).await)).await["type"], "welcome");
+    within(&mut guest, Duration::from_millis(200)).await;
+    let rename = |title: &str| json!({"terminal": t, "title": title});
+    let place = |to: Value| json!({"project": project, "item": {"kind": "terminal", "terminal": t}, "to": to});
+
+    owner.call("terminal.rename", rename("Alpha")).await;
+    within(&mut guest, Duration::from_millis(500)).await;
+    assert!(owner.call("layout.move", place(json!({"kind": "dock", "where": "bottom"}))).await["result"].is_object());
+    owner.call("terminal.rename", rename("Beta")).await;
+    assert!(owner.call("layout.move", place(json!({"kind": "tab"}))).await["result"].is_object());
+    let back = within(&mut guest, Duration::from_millis(500)).await;
+    assert!(back.iter().any(|e| e["topic"] == "layout.changed" && e.to_string().contains("Beta")), "{back:?}");
+
+    owner.call("terminal.rename", rename("Alpha")).await;
+    let got = within(&mut guest, Duration::from_millis(1000)).await;
+    let told = got.iter().any(|e| e["topic"] == "terminal.changed" && e["data"]["title"] == "Alpha");
+    assert!(told, "the guest still shows Beta: {got:?}");
+}

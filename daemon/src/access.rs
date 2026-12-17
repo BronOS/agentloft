@@ -243,6 +243,14 @@ pub trait Visible: Event {
     fn amends(_: &Self::Data) -> Option<(&'static str, String)> {
         None
     }
+
+    /// For an event whose `tabs` restate the items of another event (`layout.changed`: each tab's
+    /// `terminal.changed`): that event's topic. A guest's memory of those items becomes the list's, and the items it
+    /// no longer holds are forgotten, so a name the guest got in a list counts as told, and the memory holds only the
+    /// tabs of the last list.
+    fn lists() -> Option<&'static str> {
+        None
+    }
 }
 
 /// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
@@ -280,6 +288,10 @@ fn guest_tabs(tabs: &[TabInfo], project: &ProjectId, shown: &ProjectLayout) -> V
 impl Visible for LayoutChanged {
     fn restates(data: &Self::Data) -> Option<String> {
         Some(data.project.0.clone())
+    }
+
+    fn lists() -> Option<&'static str> {
+        Some(<TerminalChanged as agentloft_protocol::Event>::TOPIC)
     }
 
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
