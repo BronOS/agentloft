@@ -22,49 +22,53 @@ async function line(page: Page, selector: string) {
   })
 }
 
+const middle = (b: { y: number; height: number }) => b.y + b.height / 2
+
 for (const [scale, colorScheme] of [[1, 'light'], [2, 'light'], [1, 'dark'], [2, 'dark']] as const) {
   test.describe(`at ${scale}x, ${colorScheme}`, () => {
     test.use({ viewport: { width: 1288, height: 800 }, deviceScaleFactor: scale, colorScheme })
 
-    test('the side panel head and the top bar are one bar: same top and height, text on one line', async ({ page }) => {
+    test('one bar: the project, the tabs, + and the buttons share one middle, their text one baseline', async ({ page }) => {
       await signIn(page, daemon)
-      const head = (await page.locator('.side-head').boundingBox())!
-      const bar = (await page.locator('header.bar').boundingBox())!
-      expect(head.y).toBe(bar.y)
-      expect(head.height).toBe(bar.height)
-
-      const name = await line(page, '.proj-btn .name')
-      const crumb = await line(page, '.crumb-p')
-      const folder = await line(page, '.proj-btn .path')
-      expect(Math.abs(name.middle - crumb.middle)).toBeLessThanOrEqual(1)
-      expect(Math.abs(folder.baseline - crumb.baseline)).toBeLessThanOrEqual(1)
-
-      // The test's folder is long (a temporary home): it is cut inside the panel, and the name stays whole.
-      const side = (await page.locator('.side').boundingBox())!
-      for (const part of ['.proj-btn .name', '.proj-btn .path']) {
-        const r = await page.locator(part).evaluate((el) => {
-          const b = el.getBoundingClientRect()
-          // A cut name ends in an ellipsis: its text is wider than its box.
-          const range = document.createRange()
-          range.selectNodeContents(el)
-          return { right: b.right, cut: range.getBoundingClientRect().width > b.width + 0.5 }
-        })
-        expect(r.right, part).toBeLessThanOrEqual(side.x + side.width)
-        if (part.endsWith('.name')) expect(r.cut, 'the name is cut').toBe(false)
+      const bar = (await page.getByRole('banner').boundingBox())!
+      const tabs = page.getByRole('tablist', { name: 'Tabs' })
+      await expect(tabs.getByRole('tab')).toHaveCount(1)
+      for (const [what, el] of [
+        ['the project', page.getByRole('button', { name: /^Project:/ })],
+        ['the tab', tabs.getByRole('tab').first()],
+        ['+', page.getByRole('button', { name: 'New tab' })],
+        ['Share', page.getByRole('button', { name: 'Share' })],
+        ['the bottom panel button', page.getByRole('button', { name: 'Bottom panel', exact: true })],
+      ] as const) {
+        const box = (await el.boundingBox())!
+        expect(box.y, `${what} is inside the bar`).toBeGreaterThanOrEqual(bar.y)
+        expect(box.y + box.height, `${what} is inside the bar`).toBeLessThanOrEqual(bar.y + bar.height)
+        expect(Math.abs(middle(box) - middle(bar)), `${what} is on the bar's middle`).toBeLessThanOrEqual(1)
       }
+      const name = await line(page, '.proj .name')
+      const label = await line(page, '.tab .lbl')
+      expect(Math.abs(name.baseline - label.baseline)).toBeLessThanOrEqual(1)
+      expect(Math.abs(name.middle - label.middle)).toBeLessThanOrEqual(1)
+      // Nothing in the bar is cut or wraps: the project's name stays whole.
+      const cut = await page.locator('.proj .name').evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        return range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.5
+      })
+      expect(cut, 'the name is cut').toBe(false)
     })
 
-    test("the New tab button and the terminal's header are one row: same top and height, one middle", async ({ page }) => {
+    test('the terminal card starts under the bar and fills the window to its edges', async ({ page }) => {
       await signIn(page, daemon)
-      await expect(page.getByRole('main').locator('.ch')).toBeVisible()
-      const button = (await page.getByRole('button', { name: 'New tab' }).boundingBox())!
-      const head = (await page.getByRole('main').locator('.ch').boundingBox())!
-      expect(Math.abs(button.y - head.y)).toBeLessThanOrEqual(1)
-      expect(Math.abs(button.height - head.height)).toBeLessThanOrEqual(1)
+      await expect(page.getByRole('main').locator('.xterm')).toBeVisible()
+      const bar = (await page.getByRole('banner').boundingBox())!
+      const card = (await page.getByRole('main').boundingBox())!
+      expect(Math.abs(card.y - (bar.y + bar.height))).toBeLessThanOrEqual(1)
+      expect(card.x).toBeLessThanOrEqual(10)
+      expect(card.x + card.width).toBeGreaterThanOrEqual(1288 - 10)
     })
   })
 }
-
 for (const [scale, colorScheme] of [[1, 'light'], [2, 'light'], [1, 'dark'], [2, 'dark']] as const) {
   test.describe(`Settings, at ${scale}x, ${colorScheme}`, () => {
     test.use({ viewport: { width: 1288, height: 800 }, deviceScaleFactor: scale, colorScheme })

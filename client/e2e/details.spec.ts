@@ -10,7 +10,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => daemon?.stop())
 
-test('a command is shown quoted as a shell needs it: in the header and in Run again', async ({ page }) => {
+test('a command is shown quoted as a shell needs it: in the tab’s tooltip and in Run again', async ({ page }) => {
   const owner = await daemon.owner()
   const { terminal } = await owner.call('terminal.open', {
     project: seeded.project,
@@ -21,7 +21,7 @@ test('a command is shown quoted as a shell needs it: in the header and in Run ag
   })
   await signIn(page, daemon)
   await page.goto(`${daemon.url}/p/${seeded.project}/t/${terminal}`)
-  await expect(page.getByRole('main').locator('.ch .meta')).toHaveText("sh -c 'echo hi; sleep 600'")
+  await expect(page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: /./ }).last()).toHaveAttribute('title', /· sh -c 'echo hi; sleep 600'\./)
   // A restart stops it; the notice says what Run again starts.
   await daemon.restart()
   await expect(page.getByText("Run again starts sh -c 'echo hi; sleep 600' in this tab.")).toBeVisible({ timeout: 15_000 })
@@ -40,13 +40,15 @@ test("a removed guest's browser tab no longer names the tab or the project", asy
 test('Settings goes back to the project it was opened from', async ({ page }) => {
   await signIn(page, daemon)
   await page.goto(`${daemon.url}/p/${seeded.other}`)
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: /^Project:/ }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
   const back = page.getByRole('button', { name: 'Back to tidepool' })
   await expect(back).toBeVisible()
   await back.click()
   await expect(page).toHaveURL(new RegExp(`/p/${seeded.other}`))
   // Esc too.
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: /^Project:/ }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
   await page.keyboard.press('Escape')
   await expect(page).toHaveURL(new RegExp(`/p/${seeded.other}`))
 })

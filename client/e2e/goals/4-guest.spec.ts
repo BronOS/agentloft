@@ -57,7 +57,7 @@ for (const scope of ['all', 'only'] as const) {
     await expect(guest).toHaveURL(/\/guest(\/t\/\d+)?$/)
 
     // Its scope: the shared tabs, and for "all" a tab opened later too; for "only", not t3 and not the later one.
-    const guestTabs = guest.getByRole('list', { name: 'Tabs' }).locator('.vt .lbl')
+    const guestTabs = guest.getByRole('tablist', { name: 'Tabs' }).locator('.tab .lbl')
     await expect.poll(() => guestTabs.allTextContents()).toEqual(scope === 'all' ? ['t1', 't2', 't3'] : ['t1', 't2'])
     const later = await (await daemon.owner()).call('terminal.open', {
       project: seeded.project,
@@ -70,7 +70,7 @@ for (const scope of ['all', 'only'] as const) {
     await (await daemon.owner()).call('terminal.close', { terminal: later.terminal })
 
     // It sees the shared tab live (positive control) …
-    await guest.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 't1', exact: true }).click()
+    await guest.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 't1', exact: true }).click()
     await expect(guest.getByRole('main', { name: 't1' })).toBeVisible()
     await typeLine(page, `echo owner-typed-${scope}-$((6*7))`)
     await expect(screen(guest)).toContainText(`owner-typed-${scope}-42`)
@@ -90,11 +90,15 @@ for (const scope of ['all', 'only'] as const) {
     for (const secret of ['tidepool', folder, realpathSync(daemon.home), daemon.home]) {
       expect(seen.includes(secret), `the guest's page shows ${secret}`).toBe(false)
     }
-    await expect(guest.getByRole('navigation', { name: 'Open projects' })).toHaveCount(0)
+    // The project dropdown is only a name: it opens nothing (no other project, no Settings).
+    await expect(guest.getByRole('button', { name: /^Project:/ })).toBeDisabled()
+    await expect(guest.getByRole('menuitem', { name: 'Settings' })).toHaveCount(0)
     await expect(guest.getByRole('button', { name: 'New tab' })).toHaveCount(0)
-    await expect(guest.getByRole('button', { name: 'Settings' })).toHaveCount(0)
     await expect(guest.getByRole('button', { name: /^Share/ })).toHaveCount(0)
-    await expect(guest.locator('.proj-btn')).toBeDisabled()
+    // Positive control: the owner's dropdown opens, with Settings in it.
+    await page.getByRole('button', { name: /^Project:/ }).click()
+    await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeVisible()
+    await page.keyboard.press('Escape')
 
     // Removed from the owner's settings: the guest's window ends at once and forgets its key; the owner's stays.
     await page.goto(`${daemon.url}/settings/access`)
@@ -111,7 +115,7 @@ for (const scope of ['all', 'only'] as const) {
   })
 }
 
-test('a guest never learns a command’s argv: not from the tab list, the header or the window title', async ({ context, page }) => {
+test('a guest never learns a command’s argv: not from the tab row, its tooltips, the bar or the window title', async ({ context, page }) => {
   await signIn(page, daemon)
   await page.goto(`${daemon.url}/p/${seeded.project}`)
   // A command with something in its arguments, started from "Command…" as a person does.
@@ -124,15 +128,15 @@ test('a guest never learns a command’s argv: not from the tab list, the header
   expect(await pageText(page)).toContain('qa-argv-secret-7')
 
   const guest = await joinAsGuest(context, await daemon.invite({ project: seeded.project, name: 'Ari' }))
-  const list = guest.getByRole('list', { name: 'Tabs' })
-  await expect.poll(async () => (await list.locator('.vt .lbl').allTextContents()).length).toBeGreaterThanOrEqual(4)
-  await list.getByRole('listitem').last().getByRole('button').first().click()
+  const list = guest.getByRole('tablist', { name: 'Tabs' })
+  await expect.poll(async () => (await list.locator('.tab .lbl').allTextContents()).length).toBeGreaterThanOrEqual(4)
+  await list.getByRole('tab').last().click()
   await expect(screen(guest)).toContainText('started')
   const where = {
     'window title': await guest.title(),
     'tab list': (await list.textContent()) ?? '',
     header: (await guest.locator('header.bar').textContent()) ?? '',
-    'card title': (await guest.getByRole('main').locator('.ch').textContent()) ?? '',
+    'tab tooltip': (await list.getByRole('tab').last().getAttribute('title')) ?? '',
   }
   for (const [place, text] of Object.entries(where)) {
     expect(text.includes('qa-argv-secret-7'), `the guest's ${place} shows the argv: ${text}`).toBe(false)
@@ -140,7 +144,7 @@ test('a guest never learns a command’s argv: not from the tab list, the header
   expect((await pageText(guest)).includes('qa-argv-secret-7'), 'the argv is nowhere in the guest page').toBe(false)
 })
 
-test('a guest’s card header does not call a command tab a shell', async ({ context }) => {
+test('a guest’s tab does not call a command tab a shell', async ({ context }) => {
   const client = await daemon.owner()
   const opened = await client.call('terminal.open', {
     project: seeded.project,
@@ -150,11 +154,12 @@ test('a guest’s card header does not call a command tab a shell', async ({ con
     rows: 30,
   })
   const guest = await joinAsGuest(context, await daemon.invite({ project: seeded.project, name: 'Kim' }))
-  await guest.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 'kind-check', exact: true }).click()
+  await guest.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 'kind-check', exact: true }).click()
   await expect(screen(guest)).toContainText('kind-check')
-  await expect(guest.getByRole('main', { name: 'kind-check' }).locator('.ch .meta')).not.toHaveText('shell')
-  // Positive control: a shell tab's header does say shell.
-  await guest.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 't1', exact: true }).click()
-  await expect(guest.getByRole('main', { name: 't1' }).locator('.ch .meta')).toHaveText('shell')
+  const tab = (name: string) => guest.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name, exact: true })
+  await expect(tab('kind-check')).toHaveAttribute('title', /· command\b/)
+  // Positive control: a shell tab's tooltip does say shell.
+  await guest.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 't1', exact: true }).click()
+  await expect(tab('t1')).toHaveAttribute('title', /· shell\b/)
   await client.call('terminal.close', { terminal: opened.terminal })
 })

@@ -24,13 +24,14 @@ test('keys go to the tab a person picks or opens', async ({ page }) => {
   }
 
   // A click in the tab list.
-  await page.getByRole('list', { name: 'Tabs' }).getByRole('button', { name: 't2', exact: true }).click()
+  await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 't2', exact: true }).click()
   await expect(page.getByRole('main', { name: 't2' })).toBeVisible()
   await say('clicked')
   await expect(shown('t2')).toContainText('clicked-42')
 
   // A pick in the finder.
-  await page.getByRole('button', { name: /Search tabs/ }).click()
+  await page.getByRole('button', { name: /^Project:/ }).click()
+  await page.getByRole('menuitem', { name: 'Search all tabs…' }).click()
   await page.keyboard.type('t1')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('main', { name: 't1' })).toBeVisible()
@@ -41,7 +42,7 @@ test('keys go to the tab a person picks or opens', async ({ page }) => {
   await page.getByRole('button', { name: 'New tab' }).click()
   await page.getByRole('menuitem', { name: /Shell/ }).click()
   const fresh = page.getByRole('main').locator('.xterm')
-  await expect(page.getByRole('list', { name: 'Tabs' }).locator('.vt')).toHaveCount(3)
+  await expect(page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab')).toHaveCount(3)
   await expect(page.getByRole('main', { name: /^(?!t1$|t2$)/ })).toBeVisible()
   await say('opened')
   await expect(fresh).toContainText('opened-42')

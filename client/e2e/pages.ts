@@ -1,15 +1,25 @@
 // What the specs do in the page: sign in, open a guest window, watch the socket.
 
-import { expect, type BrowserContext, type Page } from '@playwright/test'
+import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import type { Daemon } from './fixture.ts'
 
 /** Signs the browser in as the owner through a fresh link; ends on the main window. */
 export async function signIn(page: Page, daemon: Daemon) {
   await page.goto(await daemon.ownerLink())
   await expect(page).toHaveURL(new RegExp(`^${daemon.url}/(p/.*)?$`))
-  await expect(page.getByRole('navigation', { name: 'Open projects' })).toBeVisible()
+  await expect(page.getByRole('banner')).toBeVisible()
   // Laid out in the app's fonts, not the fallbacks shown while they load: measurements follow from here.
   await page.evaluate(async () => void (await document.fonts.ready))
+}
+
+/** The terminal on show (the window's main card), or the pane or panel whose title is `title`. */
+export function screen(page: Page, title?: string): Locator {
+  if (title === undefined) return page.getByRole('main')
+  return page
+    .getByRole('group', { name: title, exact: true })
+    .or(page.getByRole('main', { name: title, exact: true }))
+    .or(page.getByRole('region', { name: title, exact: true }))
+    .or(page.getByRole('complementary', { name: title, exact: true }))
 }
 
 /** Opens an invite in a new window of the same browser; ends on the guest view. */

@@ -20,8 +20,9 @@ test('switching 10 tabs quickly attaches once; only the visible one is attached'
   await expect(page.getByRole('main', { name: 't1' })).toBeVisible()
   await expect.poll(() => socket.count('terminal.attach')).toBe(1)
 
-  // Ten switches inside the debounce: ⌃Tab walks the tabs.
-  for (let i = 0; i < 10; i++) await page.keyboard.press('Control+Tab')
+  // Ten switches inside the debounce: → walks the tab row.
+  await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: 't1', exact: true }).focus()
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight')
   await expect(page.getByRole('main', { name: 't11' })).toBeVisible()
   await expect.poll(() => socket.count('terminal.attach')).toBe(2)
   await page.waitForTimeout(500)

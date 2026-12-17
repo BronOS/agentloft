@@ -32,7 +32,7 @@ test('aloft open prints one link on the canonical origin, the secret in the frag
 test('the link signs a browser in once; a second browser using it is told it was used', async ({ browser, page }) => {
   const link = await daemon.ownerLink()
   await page.goto(link)
-  await expect(page.getByRole('navigation', { name: 'Open projects' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Project:/ })).toBeVisible()
   // The secret leaves the address bar once used.
   expect(page.url()).not.toContain('#')
 
@@ -40,7 +40,7 @@ test('the link signs a browser in once; a second browser using it is told it was
   const second = await other.newPage()
   await second.goto(link)
   await expect(second.getByText('This sign-in link has expired or was already used')).toBeVisible()
-  await expect(second.getByRole('navigation', { name: 'Open projects' })).toHaveCount(0)
+  await expect(second.getByRole('button', { name: /^Project:/ })).toHaveCount(0)
   await expect(second.getByText('aloft open', { exact: false }).first()).toBeVisible()
   expect(await second.evaluate(() => localStorage.getItem('agentloft.owner'))).toBeNull()
   await other.close()
@@ -49,7 +49,7 @@ test('the link signs a browser in once; a second browser using it is told it was
 test('a browser that was never signed in gets the sign-in page, not the app', async ({ page }) => {
   await page.goto(daemon.url)
   await expect(page.getByText('Sign in to agentloft')).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'Open projects' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Project:/ })).toHaveCount(0)
 })
 
 test('aloft open inside an agentloft tab is refused, and gives no link', async () => {

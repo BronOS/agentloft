@@ -1,33 +1,108 @@
-// The centre card: the shown tab's header and its terminal, or what to do when there is none.
+// The centre card: the selected tab of the row, drawn as one terminal, a split of panes, or a group's shown member
+// alone; or what to do when there is none. A lone terminal has no header (its tab is its title); each pane of a split
+// has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
+// Also the keys that act on panes: split right or down, and focus the pane beside.
 
-import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
-import { useApp, useHere, useWin } from '../context.ts'
+import { neighbour, panes, topOf, type Side } from '@agentloft/sdk/layout.ts'
+import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
+import type { Item, Split } from '@agentloft/sdk/protocol.gen.ts'
+import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
+import { useApp, useHere, useWin, type Win } from '../context.ts'
+import { navigate } from '../router.ts'
 import { focusTerminal, TerminalView } from '../terminal/TerminalView.tsx'
-import { Icon, KindMark, Notice, SecondsUntil, Status } from '../ui/kit.tsx'
-import { Menu, MenuItem } from '../ui/menu.tsx'
-import { commandLine } from './argv.ts'
-import { refusalWords } from './actions.ts'
-import { TitleEditor } from './rename.tsx'
-import { tabStatus } from './tabs.ts'
+import { ContextMenu, menuAt, type MenuAt } from '../ui/menu.tsx'
+import { Notice, SecondsUntil } from '../ui/kit.tsx'
+import { Frame } from './Frame.tsx'
+import { sizesFor, type Sizes } from './sizes.ts'
+import { Splitter } from './Splitter.tsx'
+import { OwnItems, onEqualize } from './TabMenu.tsx'
+import { tabId, useViewState } from './TabRow.tsx'
+import { drawnPane, label } from './tabs.ts'
+
+type SplitNode = { kind: 'split' } & Split
+
+/** Shows a terminal of the tab row as a person's pick: its tab, member and pane, with the keys. */
+export function goTo(w: Pick<Win, 'project' | 'guest'>, terminal: number): void {
+  if (!w.project) return
+  navigate(w.guest ? { page: 'guest', terminal } : { page: 'main', project: w.project.id, terminal })
+  focusTerminal(terminal)
+}
+
+/** The keys that act on the panes of the tab on show. */
+export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, `split${string}` | `focus${string}`>> {
+  const focused = () => {
+    const t = w.view.focused
+    return t !== null && topOf(w.layout, t) ? t : null
+  }
+  const split = (side: 'right' | 'down') => () => {
+    const t = focused()
+    if (t !== null) void w.actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: t, side } })
+  }
+  const move = (side: Side) => () => {
+    const t = focused()
+    const top = t === null ? null : topOf(w.layout, t)
+    if (t === null || !top || top.kind === 'pane') return
+    // A group draws its shown member: the panes beside are in it.
+    const drawn = top.kind === 'group' ? top.members.find((m) => panes(m).includes(t)) : top
+    const next = drawn ? neighbour(drawn, t, side) : null
+    if (next !== null) goTo(w, next)
+  }
+  if (w.guest) return { splitRight: null, splitDown: null, focusLeft: null, focusRight: null, focusUp: null, focusDown: null }
+  return {
+    splitRight: split('right'),
+    splitDown: split('down'),
+    focusLeft: move('left'),
+    focusRight: move('right'),
+    focusUp: move('up'),
+    focusDown: move('down'),
+  }
+}
+
+/** A split's sizes in this window: each child's share of its split, by `split/child`; even when never moved. */
+function useSplitSizes(project: string | null): { sizes: Sizes | null; version: number; bump(): void } {
+  const sizes = useMemo(() => (project ? sizesFor(project) : null), [project])
+  const [version, setVersion] = useState(0)
+  return { sizes, version, bump: () => setVersion((v) => v + 1) }
+}
 
 export function Centre() {
-  const { session, model, look } = useApp()
-  const { project, guest, actions, ask } = useWin()
-  const { tab } = useHere()
-  const view = useSyncExternalStore(session.subscribe, session.getView)
-  /** The shown tab's title being renamed in its header. */
-  const [editing, setEditing] = useState<number | null>(null)
-  const st = tab ? tabStatus(tab) : null
-  const close = (t: TabInfo) => actions.close([t.terminal])
-  const renamed = () => {
-    setEditing(null)
-    if (tab) focusTerminal(tab.terminal)
-  }
+  const { session } = useApp()
+  const { project, guest, actions, ask, layout, tabs, view } = useWin()
+  const sel = useViewState(view)
+  const status = useSyncExternalStore(session.subscribe, session.getView).status
+  const top = layout.main.find((t) => (t.kind === 'pane' ? `t${t.terminal}` : t.id) === sel.selected) ?? null
+  // A group draws its shown member alone, as a plain tab or a split.
+  const drawn: Item | null = !top
+    ? null
+    : top.kind === 'group'
+      ? (top.members.find((m) => panes(m).includes(drawnPane(top, sel.shown))) ?? top.members[0] ?? null)
+      : top
+  const focusedTab = sel.focused !== null ? tabs.get(sel.focused) : undefined
+  const { sizes, bump } = useSplitSizes(project?.id ?? null)
+  useEffect(
+    () =>
+      onEqualize((node) => {
+        const s = top && top.kind === 'split' ? top : drawn?.kind === 'split' ? drawn : null
+        if (!sizes || !s) return
+        const even = (n: SplitNode) => {
+          for (const c of n.children) {
+            sizes.set(`${n.id}/${key(c)}`, 1 / n.children.length)
+            if (c.kind === 'split') even(c)
+          }
+        }
+        if (s.id === node) even(s)
+        bump()
+      }),
+    [sizes, top, drawn, bump],
+  )
+  const [menu, setMenu] = useState<{ terminal: number; at: MenuAt } | null>(null)
+
+  // The card is named for the terminal on show: the chosen pane of the tab.
+  const mainLabel = focusedTab && top && panes(top).includes(focusedTab.terminal) ? label(focusedTab) : 'Terminal'
 
   return (
-    <main className="card centre" aria-label={tab ? tab.title : 'Terminal'}>
-      {view.status.kind === 'reconnecting' ? (
+    <main className="card centre" aria-label={mainLabel}>
+      {status.kind === 'reconnecting' ? (
         <div className="reconnecting">
           <Notice
             tone="warn"
@@ -35,7 +110,7 @@ export function Centre() {
             actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}
           >
             {guest ? '' : 'Typing is paused until it is back: keys typed now are not sent. '}The next try is in{' '}
-            <SecondsUntil key={view.status.at} at={view.status.at} /> s.
+            <SecondsUntil key={status.at} at={status.at} /> s.
           </Notice>
         </div>
       ) : null}
@@ -49,7 +124,7 @@ export function Centre() {
             </button>
           )}
         </div>
-      ) : !tab ? (
+      ) : !drawn || !sel.selected ? (
         <div className="al-empty">
           <b>No tabs in this project</b>
           <span>{guest ? 'The host has not shared a tab yet.' : 'Start a shell or a command.'}</span>
@@ -60,87 +135,143 @@ export function Centre() {
           )}
         </div>
       ) : (
-        <div className="ch">
-          {st ? <Status st={st.st} label={st.label} /> : null}
-          <KindMark kind={tab.kind} />
-          {editing === tab.terminal ? (
-            <TitleEditor tab={tab} onDone={renamed} />
+        <div className="view" role="tabpanel" id="centre-panel" aria-labelledby={tabId(sel.selected)}>
+          {drawn.kind === 'pane' ? (
+            <Pane terminal={drawn.terminal} lone />
           ) : (
-            <span className="title" onDoubleClick={guest ? undefined : () => setEditing(tab.terminal)}>
-              {tab.title}
-            </span>
-          )}
-          <span className="meta">{tab.argv ? commandLine(tab.argv) : tab.kind}</span>
-          <span className="sp" />
-          {guest ? null : (
-            <TabActions
-              tab={tab}
-              onRename={() => ask({ kind: 'rename', item: { kind: 'terminal', terminal: tab.terminal } })}
-              onClose={() => close(tab)}
+            <SplitView
+              split={drawn}
+              sizes={sizes}
+              bump={bump}
+              focused={sel.focused}
+              onMenu={(terminal, at) => setMenu({ terminal, at })}
             />
           )}
         </div>
       )}
-      <TerminalViewSlot hidden={!tab}>
-        <TerminalView
-          session={session}
-          tab={tab}
-          owner={!guest}
-          look={look}
-          settings={model.settings}
-          folder={project?.folder ?? null}
-          active
-          {...(guest ? {} : { onClose: close })}
-        />
-      </TerminalViewSlot>
+      {top && menu && !guest ? (
+        <ContextMenu at={menu.at} label={`${tabs.get(menu.terminal)?.title ?? 'Pane'}: pane`} onClose={() => setMenu(null)}>
+          <div className="al-menu-cap">{tabs.get(menu.terminal)?.title}</div>
+          <OwnItems terminal={menu.terminal} top={top} />
+        </ContextMenu>
+      ) : null}
     </main>
   )
 }
 
-/** The terminal view stays mounted while no tab is shown, so the one xterm.js view and its WebGL context live on. */
-function TerminalViewSlot({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+const key = (i: Item) => (i.kind === 'pane' ? `t${i.terminal}` : i.id)
+
+/** A split's panes and the lines between them; a split inside it lays out across. */
+function SplitView(p: {
+  split: SplitNode
+  sizes: Sizes | null
+  bump: () => void
+  focused: number | null
+  onMenu: (terminal: number, at: MenuAt) => void
+}): ReactNode {
+  const { split, sizes, bump, focused, onMenu } = p
+  const n = split.children.length
+  const share = (c: Item) => sizes?.get(`${split.id}/${key(c)}`, 1 / n) ?? 1 / n
+  const shares = split.children.map(share)
+  const total = shares.reduce((a, b) => a + b, 0) || 1
+  const parts = shares.map((s) => s / total)
+  /** The line after child `i`: where it sits along the whole split, and moving it shares the two children's room. */
+  const lineAt = (i: number) => parts.slice(0, i + 1).reduce((a, b) => a + b, 0)
+  const moveLine = (i: number) => (at: number) => {
+    if (!sizes) return
+    const start = parts.slice(0, i).reduce((a, b) => a + b, 0)
+    const pair = parts[i]! + parts[i + 1]!
+    const min = Math.min(0.05, pair / 4)
+    const mine = Math.min(pair - min, Math.max(min, at - start))
+    sizes.set(`${split.id}/${key(split.children[i]!)}`, mine)
+    sizes.set(`${split.id}/${key(split.children[i + 1]!)}`, pair - mine)
+    for (const [k, c] of split.children.entries()) if (k !== i && k !== i + 1) sizes.set(`${split.id}/${key(c)}`, parts[k]!)
+    bump()
+  }
+  const { tabs } = useWin()
+  const name = (i: Item) => (i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : 'the split')
   return (
-    <div className="slot" hidden={hidden}>
-      {children}
+    <div className="split" data-axis={split.axis}>
+      {split.children.map((c, i) => (
+        <Fragment key={key(c)}>
+          {i > 0 ? (
+            <Splitter
+              axis={split.axis}
+              at={lineAt(i - 1)}
+              set={moveLine(i - 1)}
+              reset={(lineAt(i - 1) - parts[i - 1]! + lineAt(i)) / 2}
+              label={`Resize ${name(split.children[i - 1]!)} and ${name(c)}`}
+            />
+          ) : null}
+          <div className="cell" style={{ flexGrow: parts[i], flexBasis: 0 }}>
+            {c.kind === 'split' ? (
+              <SplitView split={c} sizes={sizes} bump={bump} focused={focused} onMenu={onMenu} />
+            ) : (
+              <Pane terminal={c.terminal} focused={c.terminal === focused} onMenu={onMenu} />
+            )}
+          </div>
+        </Fragment>
+      ))}
     </div>
   )
 }
 
-function TabActions({ tab, onRename, onClose }: { tab: TabInfo; onRename: () => void; onClose: () => void }) {
-  return (
-    <Menu
-      label="Tab actions"
-      where="end"
-      trigger={(t) => (
-        <button type="button" className="al-ghost al-icon al-small" aria-label="Tab actions" {...t}>
-          <Icon name="dots" />
-        </button>
-      )}
-    >
-      <TabMenuItems tab={tab} onRename={onRename} onClose={onClose} />
-    </Menu>
+/** One terminal: alone (no header), or a pane of a split with its frame header. */
+function Pane({
+  terminal,
+  lone = false,
+  focused = false,
+  onMenu,
+}: {
+  terminal: number
+  lone?: boolean
+  focused?: boolean
+  onMenu?: (terminal: number, at: MenuAt) => void
+}): ReactNode {
+  const { session, model, look } = useApp()
+  const w = useWin()
+  const { tabs, guest, actions, project, view } = w
+  const here = useHere()
+  const tab = tabs.get(terminal)
+  if (!tab) return <div className="cpane" />
+  const term = (
+    <TerminalView
+      // A lone tab keeps one view while the person goes from tab to tab, as the window always did.
+      key={lone ? 'lone' : terminal}
+      session={session}
+      tab={tab}
+      owner={!guest}
+      look={look}
+      settings={model.settings}
+      folder={project?.folder ?? null}
+      active
+      {...(guest ? {} : { onClose: (t: typeof tab) => actions.close([t.terminal]) })}
+    />
   )
-}
-
-/** A tab's actions: in its … menu in the header, and in the menu a right click on its row opens. */
-export function TabMenuItems({ tab, onRename, onClose }: { tab: TabInfo; onRename: () => void; onClose: () => void }) {
-  const { session } = useApp()
-  const { notice } = useWin()
+  if (lone) return <div className="cpane lone">{term}</div>
+  const choose = () => {
+    if (view.focused !== terminal && project) here.pick(project.id, terminal)
+  }
   return (
-    <>
-      <MenuItem onSelect={onRename}>
-        <Icon name="pen" />
-        <span className="al-lbl">Rename…</span>
-      </MenuItem>
-      <MenuItem onSelect={() => void session.call('terminal.fit', { terminal: tab.terminal }).catch((e: unknown) => notice(refusalWords(e), { error: true }))}>
-        <Icon name="fit" />
-        <span className="al-lbl">Fit to this screen</span>
-      </MenuItem>
-      <hr />
-      <MenuItem danger onSelect={onClose}>
-        <Icon name="close" />
-        <span className="al-lbl">Close tab</span>
-      </MenuItem>
-    </>
+    // A click anywhere in the pane chooses it; the terminal inside takes the keys by itself.
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div
+      className={`cpane${focused ? ' focus' : ''}`}
+      onMouseDown={choose}
+      onContextMenu={
+        guest || !onMenu
+          ? undefined
+          : (e: MouseEvent<HTMLDivElement>) => {
+              if (!(e.target as HTMLElement).closest('.fh')) return
+              e.preventDefault()
+              choose()
+              onMenu(terminal, menuAt(e))
+            }
+      }
+    >
+      <Frame tab={tab}>
+        <div className="pane-term">{term}</div>
+      </Frame>
+    </div>
   )
 }
