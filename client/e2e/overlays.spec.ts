@@ -206,6 +206,34 @@ test('an agent’s overlay waits for a click', async ({ page }) => {
   await expect(overlay(page).locator('.xterm-rows')).toContainText('got:b')
 })
 
+test('a long opener title never pushes ✕ out of the header', async ({ page }) => {
+  const owner = await daemon.owner()
+  await page.setViewportSize({ width: 700, height: 600 })
+  await open(page)
+  const title = `user@host: ~/${'a-very-long-path/'.repeat(10)}`
+  await owner.call('terminal.open', {
+    project,
+    launch: {
+      kind: 'command',
+      argv: ['sh', '-c', `AGENTLOFT_DATA_DIR='${daemon.dataDir}' aloft overlay --title Q -- cat; exec cat`],
+    },
+    title,
+    cols: 100,
+    rows: 30,
+  })
+  await expect(overlay(page)).toBeVisible()
+  await expect(overlay(page)).toContainText('click to type')
+  const fx = await overlay(page).locator('.fh .fx').last().boundingBox()
+  const box = await overlay(page).locator('.fh').first().boundingBox()
+  expect(fx!.x + fx!.width).toBeLessThanOrEqual(box!.x + box!.width)
+  // Nothing in the header spills past either end of it.
+  for (const part of await overlay(page).locator('.fh').first().locator('> *').all()) {
+    const b = await part.boundingBox()
+    if (!b) continue
+    expect(b.x).toBeGreaterThanOrEqual(box!.x - 1)
+    expect(b.x + b.width).toBeLessThanOrEqual(box!.x + box!.width + 1)
+  }
+})
 test('another window’s overlay only shows in the mark', async ({ page }) => {
   await open(page)
   const owner = await daemon.owner()

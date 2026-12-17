@@ -28,7 +28,7 @@ dialog.ovl .pile {
 dialog.ovl .pile + .pile { left: 28px; right: 28px; top: -13px; background: color-mix(in srgb, var(--al-bg-menu) 50%, var(--al-fg)); z-index: -2; }
 dialog.ovl > .fh { height: 32px; padding-inline: 12px 6px; background: var(--al-bg-menu); border-radius: var(--al-radius-l) var(--al-radius-l) 0 0; }
 dialog.ovl[data-pct='100'] > .fh { border-radius: 0; }
-dialog.ovl .fh .k { color: var(--al-fg-subtle); white-space: nowrap; }
+dialog.ovl .fh .k { color: var(--al-fg-subtle); white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
 dialog.ovl .fh .fx { width: 24px; height: 24px; }
 dialog.ovl .fh .fx svg { width: 14px; height: 14px; }
 dialog.ovl .fh .agent { font-weight: 600; color: var(--al-fg); }
@@ -36,6 +36,7 @@ dialog.ovl .fh .agent { font-weight: 600; color: var(--al-fg); }
 dialog.ovl .nokeys {
   display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 9px;
   font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-surface-3); white-space: nowrap;
+  flex: 0 1 auto; min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis;
 }
 dialog.ovl[data-nokeys] { cursor: text; }
 dialog.ovl .ob-body { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); overflow: hidden; }
