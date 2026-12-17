@@ -10,6 +10,7 @@ import { execFile, spawn } from 'node:child_process'
 import { lstat, mkdir, open, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { connect } from 'node:net'
 import { WebSocket as Ws } from 'ws'
 import { Client } from '@agentloft/sdk/client.ts'
 import { childEnv, importCommand, type Env } from './environment.ts'
@@ -103,7 +104,8 @@ export async function connectMain(socket: string, timeoutMs = 5000): Promise<{ c
   if ((await checkRunFolder(socket)) !== null) return null
   let port: number | null = null
   const make = () => {
-    const ws = new Ws(`ws+unix:${socket}:/ws`)
+    // Dialled by its path as it is: a `ws+unix:` URL reads a space (macOS's "Application Support") or a colon.
+    const ws = new Ws('ws://localhost/ws', { createConnection: () => connect(socket) })
     // Before the client's own listener: the welcome is the first text frame, and it carries the port.
     const first = (event: { data: unknown }) => {
       if (typeof event.data === 'string') port ??= welcomePort(event.data)

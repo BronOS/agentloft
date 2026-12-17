@@ -12,8 +12,17 @@ export function clean(name: string): string {
   return t.length > 64 ? `${t.slice(0, 63)}…` : t || 'this project'
 }
 
-/** The words of the widening dialog; `project` is the name main itself holds for the id. */
-export function widenWords(what: Approve, project: string | null): { message: string; detail: string } {
+/** What main itself holds for the project an invite names: its name and its tabs' titles. */
+export interface ProjectSeen {
+  name: string
+  tabs: readonly { terminal: number; title: string }[]
+}
+
+const WITHIN = { hour: 'within an hour', day: 'within a day', week: 'within a week' } as const
+
+/** The words of the widening dialog, from main's own model: which project, which tabs, how long the link works. Null
+ * when the project, or one of its tabs, is not one main knows: nothing is asked about it. */
+export function widenWords(what: Approve, project: ProjectSeen | null): { message: string; detail: string } | null {
   if (what.kind === 'pair') {
     return {
       message: 'Allow agentloft to pair a new device?',
@@ -22,12 +31,23 @@ export function widenWords(what: Approve, project: string | null): { message: st
         'terminals. Allow it only if you just chose “Pair a device”.',
     }
   }
-  const name = clean(project ?? '')
+  if (project === null) return null
+  const name = clean(project.name)
+  let watch: string
+  if (what.scope === 'all') watch = `They can watch every tab of ${name}, including ones you open later.`
+  else {
+    const titles: string[] = []
+    for (const t of [...new Set(what.tabs)].toSorted((a, b) => a - b)) {
+      const tab = project.tabs.find((x) => x.terminal === t)
+      if (!tab) return null
+      titles.push(clean(tab.title || `tab ${t}`))
+    }
+    const shown = titles.length > 5 ? `${titles.slice(0, 5).join(', ')} and ${titles.length - 5} more` : titles.join(', ')
+    watch = `They can watch ${titles.length} ${titles.length === 1 ? 'tab' : 'tabs'} of ${name}: ${shown}.`
+  }
   return {
     message: `Allow agentloft to invite a guest to ${name}?`,
-    detail:
-      `A one-time invite link will be created. Whoever opens it can watch the shared tabs of ${name}. Allow it only ` +
-      'if you just chose “Invite”.',
+    detail: `${watch} The link works once, ${WITHIN[what.expires]}. Allow it only if you just chose “Invite”.`,
   }
 }
 
@@ -70,8 +90,10 @@ export function confirmWiden(
   dialog: Pick<Dialog, 'showMessageBox'>,
   w: BrowserWindow | null,
   what: Approve,
-  project: string | null,
+  project: ProjectSeen | null,
   mac: boolean,
 ): Promise<boolean> {
-  return ask(dialog, w, { ...widenWords(what, project), yes: 'Allow', no: 'Don’t Allow' }, mac)
+  const words = widenWords(what, project)
+  if (!words) return Promise.resolve(false)
+  return ask(dialog, w, { ...words, yes: 'Allow', no: 'Don’t Allow' }, mac)
 }

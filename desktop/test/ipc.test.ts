@@ -32,7 +32,8 @@ test('arguments must have the exact shape', () => {
   assert.deepEqual(argsOf('ticket', []), [])
   assert.equal(argsOf('ticket', [1]), null)
   assert.deepEqual(argsOf('confirmWiden', [{ kind: 'pair' }]), [{ kind: 'pair' }])
-  assert.deepEqual(argsOf('confirmWiden', [{ kind: 'invite', project: 'p1' }]), [{ kind: 'invite', project: 'p1' }])
+  const asked = { kind: 'invite', project: 'p1', scope: 'all', tabs: [], expires: 'hour' }
+  assert.deepEqual(argsOf('confirmWiden', [asked]), [asked])
   for (const bad of [
     { kind: 'pair', extra: 1 },
     { kind: 'invite' },
@@ -46,6 +47,24 @@ test('arguments must have the exact shape', () => {
     assert.equal(argsOf('confirmWiden', [bad]), null, JSON.stringify(bad))
   }
   assert.equal(approveOf(new (class { kind = 'pair' })()), null, 'not a plain object')
+  const inv = { kind: 'invite', project: 'p1', scope: 'only', tabs: [5, 3, 5], expires: 'day' }
+  assert.deepEqual(approveOf(inv), { ...inv, tabs: [3, 5] }, 'tabs sorted and unique, as the daemon compares them')
+  assert.deepEqual(approveOf({ ...inv, scope: 'all', tabs: [] }), { ...inv, scope: 'all', tabs: [] })
+  for (const [why, bad] of [
+    ['the old shape', { kind: 'invite', project: 'p1' }],
+    ['all with tabs', { ...inv, scope: 'all' }],
+    ['only with none', { ...inv, tabs: [] }],
+    ['a bad scope', { ...inv, scope: 'some' }],
+    ['a bad expiry', { ...inv, expires: 'year' }],
+    ['a tab that is not an id', { ...inv, tabs: [1.5] }],
+    ['a negative tab', { ...inv, tabs: [-1] }],
+    ['a tab past 32 bits', { ...inv, tabs: [2 ** 32] }],
+    ['tabs not a list', { ...inv, tabs: '3' }],
+    ['too many tabs', { ...inv, tabs: Array.from({ length: 1001 }, (_, i) => i) }],
+    ['an extra key', { ...inv, name: 'Guest' }],
+  ] as const) {
+    assert.equal(approveOf(bad), null, why)
+  }
   assert.deepEqual(argsOf('openProject', ['p1']), ['p1'])
   assert.equal(argsOf('openProject', ['p 1']), null)
   assert.deepEqual(argsOf('setLoginItem', [false]), [false])

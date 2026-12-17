@@ -88,7 +88,7 @@ async function startDaemon(port) {
   const socket = join(data, 'run/aloft.sock')
   for (let i = 0; i < 100; i++) {
     try {
-      return await Client.connect('ws://localhost/ws', '', 2000, () => new WebSocket(`ws+unix:${socket}:/ws`))
+      return await Client.connect('ws://localhost/ws', '', 2000, () => new WebSocket('ws://localhost/ws', { createConnection: () => connect(socket) }))
     } catch {
       await new Promise((r) => setTimeout(r, 100))
     }

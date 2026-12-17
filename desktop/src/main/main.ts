@@ -9,14 +9,14 @@ import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
 import { CLOSE_DAEMON_STOPPED, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { ask, confirmWiden } from './confirm.ts'
+import { ask, confirmWiden, type ProjectSeen } from './confirm.ts'
 import { binaries, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { onLaunch, remember, remembered, withLog, type How } from './first-run.ts'
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops } from './quit.ts'
-import { makeWindow, parseSaved, permitted, projectOf, type Saved, type WindowKind } from './windows.ts'
+import { makeWindow, parseSaved, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, session } = electron
 
@@ -58,6 +58,8 @@ let model: { projects: ProjectInfo[]; tabs: TabInfo[]; settings: Settings | null
 const wins = new Map<number, { window: BrowserWindow; kind: WindowKind }>()
 /** Set once the app may exit; until then a quit request goes through the quit flow. */
 let quitting = false
+/** Windows whose page load was refused while the daemon was away; they load again once it is back. */
+const refused = new Set<number>()
 /** A stop is under way: windows close without being forgotten. */
 let stopping = false
 
@@ -183,6 +185,11 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
   })
   c.onResync(() => void sync().catch(() => {}))
   await sync()
+  for (const id of refused) {
+    const r = wins.get(id)
+    if (r && !r.window.isDestroyed()) r.window.webContents.reload()
+  }
+  refused.clear()
   void c.closed.then(({ code }) => onMainClosed(c, code))
   if (windows === 'restore') {
     // Only windows of projects that still exist come back.
@@ -255,10 +262,16 @@ const handlers: Handlers = {
   },
   confirmWiden: async (e, ...[what]: [Parameters<typeof confirmWiden>[2]]) => {
     if (!main) return null
-    const name = what.kind === 'invite' ? (model.projects.find((p) => p.id === what.project)?.name ?? null) : null
-    if (what.kind === 'invite' && name === null) return null
+    // The words come from main's own model: the project's name and its tabs' titles, never the page's.
+    let seen: ProjectSeen | null = null
+    if (what.kind === 'invite') {
+      const p = model.projects.find((q) => q.id === what.project)
+      if (!p) return null
+      const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
+      seen = { name: p.name, tabs }
+    }
     const w = Windows.fromWebContents(e.sender)
-    if (!(await confirmWiden(dialog, w, what, name, mac)) || !main) return null
+    if (!(await confirmWiden(dialog, w, what, seen, mac)) || !main) return null
     return (await main.client.call('access.approve', { what })).approval
   },
   openProject: async (_e, ...[id]: [ProjectId]) => openProject(id),
@@ -376,6 +389,12 @@ if (!app.requestSingleInstanceLock()) {
     s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permitted(permission, details.requestingUrl, origin())))
     s.setPermissionCheckHandler((_wc, permission, requestingOrigin) => permitted(permission, requestingOrigin, origin()))
     s.setDevicePermissionHandler(() => false)
+    // While the daemon is not confirmed its port is anyone's: nothing loads, and no WebSocket opens, until it is.
+    s.webRequest.onBeforeRequest((details, cb) => {
+      const ok = requestAllowed(details.url, origin())
+      if (!ok && details.resourceType === 'mainFrame' && details.webContentsId !== undefined) refused.add(details.webContentsId)
+      cb({ cancel: !ok })
+    })
     s.on('will-download', (e) => e.preventDefault())
 
     protocol.handle('agentloft-app', async (req) => {

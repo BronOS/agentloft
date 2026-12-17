@@ -88,7 +88,7 @@ describe('InviteDialog in the desktop app', () => {
     app.bridge = { platform: 'linux', confirmWiden: async (what) => (asked.push(what), null) }
     const { calls } = open()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create link' })))
-    expect(asked).toEqual([{ kind: 'invite', project: 'p1' }])
+    expect(asked).toEqual([{ kind: 'invite', project: 'p1', scope: 'all', tabs: [], expires: 'hour' }])
     expect(calls, 'nothing is made without Allow').toEqual([])
     expect(screen.queryByLabelText('Invite link')).toBeNull()
     expect((screen.getByRole('button', { name: 'Create link' }) as HTMLButtonElement).disabled).toBe(false)

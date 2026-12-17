@@ -435,13 +435,13 @@ where
         _ => None,
     };
     drop(waiting);
-    let (who, by, grant) = match first {
+    let (who, by, grant, token) = match first {
         Some(ClientMessage::Hello { token, protocol }) if protocol == PROTOCOL_VERSION => {
             // The grant is asked for before the open map is touched (the lock order).
             let found = daemon
                 .credentials
                 .authenticate(&token, transport)
-                .and_then(|signed| Some((signed.who.clone(), signed.by, daemon.state.grant(&signed.who)?)));
+                .and_then(|signed| Some((signed.who.clone(), signed.by, daemon.state.grant(&signed.who)?, token)));
             match found {
                 Some(found) => found,
                 None => {
@@ -503,6 +503,12 @@ where
     if daemon.state.grant(&who).is_none() {
         outbox.close(CloseCode::from(close::ACCESS_REMOVED), "access removed");
     }
+    // An agent's connection lives as long as the run whose token signed it in: recorded with that run, or closed now
+    // if the run ended since the token was checked.
+    if matches!(who, Identity::Agent { .. }) && !daemon.credentials.agents.join(&token, &outbox) {
+        outbox.close(CloseCode::from(close::ACCESS_REMOVED), "its run ended");
+    }
+    drop(token);
     let writer = tokio::spawn({
         let outbox = outbox.clone();
         async move { outbox.drain(tx).await }

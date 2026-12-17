@@ -57,12 +57,20 @@ test("only the window's own page is answered", async () => {
       await loaded(same)
       const fromFrame = await outcome((same.contentWindow!.parent as unknown as { agentloft: Bridge }).agentloft.ticket!())
       const fromPage = await outcome((window as unknown as { agentloft: Bridge }).agentloft.ticket!())
+      // Subscriptions too: such a frame hears no window events.
+      let subscribe: string
+      try {
+        ;(same.contentWindow!.parent as unknown as { agentloft: { onWindows(cb: () => void): () => void } }).agentloft.onWindows(() => {})()
+        subscribe = 'subscribed'
+      } catch {
+        subscribe = 'refused'
+      }
       same.remove()
       const after = await outcome((window as unknown as { agentloft: Bridge }).agentloft.ticket!())
       sandboxed.remove()
-      return { withSandboxed, fromFrame, fromPage, after }
+      return { withSandboxed, fromFrame, fromPage, subscribe, after }
     })
-    expect(frames).toEqual({ withSandboxed: 'answered', fromFrame: 'refused', fromPage: 'refused', after: 'answered' })
+    expect(frames).toEqual({ withSandboxed: 'answered', fromFrame: 'refused', fromPage: 'refused', subscribe: 'refused', after: 'answered' })
   } finally {
     await r.done()
   }

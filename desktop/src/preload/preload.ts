@@ -27,6 +27,7 @@ const call = (verb: string, ...args: unknown[]) =>
 
 function listen<T>(channel: string) {
   return (cb: (value: T) => void): (() => void) => {
+    if (sameOriginFrame(window)) throw new Error('the bridge answers nothing while a frame shares the page')
     const handler = (_e: IpcRendererEvent, value: T) => cb(value)
     ipcRenderer.on(channel, handler)
     return () => void ipcRenderer.removeListener(channel, handler)
