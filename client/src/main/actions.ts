@@ -178,7 +178,7 @@ export function downNotice(status: Status, guest: boolean): { title: string; tex
         countdown: false,
       }
     case 'reconnecting':
-      return { title: 'agentloft is not answering', text: 'Check that it is running on this Mac.', countdown: true }
+      return { title: 'agentloft is not answering', text: 'Check that it is running on this computer.', countdown: true }
     default:
       return null
   }

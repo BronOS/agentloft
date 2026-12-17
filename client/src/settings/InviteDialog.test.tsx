@@ -65,7 +65,7 @@ describe('InviteDialog', () => {
 
   it('warns that the link works on this Mac only, and that scrollback is shared', () => {
     open()
-    expect(screen.getByText(/the link works in a browser on this Mac/)).toBeTruthy()
+    expect(screen.getByText(/the link works in a browser on this computer/)).toBeTruthy()
     expect(screen.getByText(/their scrollback included/)).toBeTruthy()
   })
 

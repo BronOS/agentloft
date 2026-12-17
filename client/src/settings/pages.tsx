@@ -6,6 +6,7 @@ import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
 import './keyboard.css'
 import { useApp, why } from '../context.ts'
+import { systemLook } from '../keys.ts'
 import { shortPath } from '../main/tabs.ts'
 import { BUILT_IN } from '../terminal/fonts.ts'
 import { Dialog } from '../ui/dialog.tsx'
@@ -108,7 +109,7 @@ export function Appearance() {
             ))}
           </div>
         </div>
-        <Row label="Light or dark" help="System follows macOS, including its schedule.">
+        <Row label="Light or dark" help={systemLook()}>
           <fieldset className="al-seg">
             <legend className="al-sr">Light or dark</legend>
             {(

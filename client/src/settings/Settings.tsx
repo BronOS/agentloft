@@ -48,7 +48,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: () => R
     label: 'Devices and guests',
     icon: 'users',
     render: () => <Access />,
-    finds: ['Your devices', 'Guests', 'Invite a guest', 'Open agentloft in a browser on this Mac'],
+    finds: ['Your devices', 'Guests', 'Invite a guest', 'Open agentloft in a browser on this computer'],
   },
   { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project'] },
 ]
