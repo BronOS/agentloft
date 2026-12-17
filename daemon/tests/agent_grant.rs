@@ -178,9 +178,10 @@ async fn a_run_s_end_closes_its_agent_s_connections() {
     let project = owner.call("project.add", json!({"folder": folder.0})).await;
     let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
     let (tokens, go) = (folder.0.join("tokens"), folder.0.join("go"));
-    // Each run writes its token, waits for its own go file, and fails, so the tab stays to be run again.
+    // Each run writes its token, waits for its own go file, and fails, so the tab stays to be run again. The count goes
+    // through `$((…))`: macOS's `wc` pads it with spaces, which would split `{go}$n` in two and end the wait at once.
     let script = format!(
-        "printf '%s\\n' \"$AGENTLOFT_TOKEN\" >> {t}; n=$(wc -l < {t}); while [ ! -e {go}$n ]; do sleep 0.05; done; exit 1",
+        "printf '%s\\n' \"$AGENTLOFT_TOKEN\" >> {t}; n=$(($(wc -l < {t}))); while [ ! -e {go}$n ]; do sleep 0.05; done; exit 1",
         t = tokens.display(),
         go = go.display(),
     );
