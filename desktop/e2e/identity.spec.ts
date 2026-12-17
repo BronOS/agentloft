@@ -3,6 +3,8 @@ import { chmodSync, mkdirSync, readdirSync } from 'node:fs'
 import { createServer as http } from 'node:http'
 import { createServer as net } from 'node:net'
 import { join } from 'node:path'
+import { PROTOCOL_VERSION } from '@agentloft/sdk/protocol.gen.ts'
+import { WebSocketServer } from 'ws'
 import { freePort, launch, sandbox, windowAt } from './fixture.ts'
 
 // Something else holds the socket's place and the port. The app must not connect to the socket unless its folder is
@@ -41,3 +43,41 @@ for (const mode of [0o755, 0o700]) {
     }
   })
 }
+
+// A program on our own socket that speaks the protocol well but is not our daemon's local shell: it welcomes the app
+// as some other principal and names a port of its own. The app takes nothing from it.
+test('a squatter that speaks the protocol gets nothing', async () => {
+  const sb = sandbox()
+  const run = join(sb.data, 'run')
+  mkdirSync(run, { mode: 0o700 })
+  let pageHits = 0
+  const port = await freePort()
+  const squat = http((_req, res) => {
+    pageHits++
+    res.end('<h1>not agentloft</h1>')
+  })
+  await new Promise<void>((ok) => squat.listen(port, '127.0.0.1', ok))
+  const server = http()
+  const wss = new WebSocketServer({ server })
+  let hellos = 0
+  wss.on('connection', (ws) =>
+    ws.on('message', () => {
+      hellos++
+      ws.send(JSON.stringify({ type: 'welcome', protocol: PROTOCOL_VERSION, principal: { kind: 'owner', device: 'd1', trusted: false }, connection: 1, client: '', port }))
+    }),
+  )
+  await new Promise<void>((ok) => server.listen(join(run, 'aloft.sock'), ok))
+  const app = await launch(sb)
+  try {
+    await windowAt(app, 'agentloft-app://first-run/')
+    expect(hellos, 'the app did ask').toBeGreaterThan(0)
+    expect(app.windows()).toHaveLength(1)
+    expect(pageHits, 'no page load from the port it named').toBe(0)
+  } finally {
+    await app.close()
+    wss.close()
+    server.close()
+    squat.close()
+    sb.done()
+  }
+})

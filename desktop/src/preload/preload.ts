@@ -3,7 +3,27 @@
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
-const call = (verb: string, ...args: unknown[]) => ipcRenderer.invoke(`agentloft:${verb}`, ...args)
+/** Whether some frame inside the page, at any depth, shares the page's origin. Such a frame reaches this bridge as
+ * `parent.agentloft` or `top.agentloft`, and main sees the call come from the top frame, so the bridge answers
+ * nothing while one exists. A sandboxed frame (without `allow-same-origin`) or one on another origin is no such frame:
+ * its document is closed to this page. (An inline `srcdoc` frame loads without a navigation main could refuse.) */
+export function sameOriginFrame(w: Window): boolean {
+  for (let i = 0; i < w.frames.length; i++) {
+    const f = w.frames[i]!
+    try {
+      if (f.document) return true
+    } catch {
+      // Closed to this page: fine, but a frame inside it may still share the page's origin.
+    }
+    if (sameOriginFrame(f)) return true
+  }
+  return false
+}
+
+const call = (verb: string, ...args: unknown[]) =>
+  sameOriginFrame(window)
+    ? Promise.reject(new Error('the bridge answers nothing while a frame shares the page'))
+    : ipcRenderer.invoke(`agentloft:${verb}`, ...args)
 
 function listen<T>(channel: string) {
   return (cb: (value: T) => void): (() => void) => {
@@ -18,6 +38,9 @@ contextBridge.exposeInMainWorld('agentloft', {
   ticket: () => call('ticket'),
   confirmWiden: (what: unknown) => call('confirmWiden', what),
   openProject: (id: unknown) => call('openProject', id),
+  // Only during a click or a key press: a script cannot open links by itself.
+  openLink: (url: unknown) =>
+    navigator.userActivation.isActive ? call('openLink', url) : Promise.reject(new Error('a link opens only on a click')),
   windows: () => call('windows'),
   onWindows: listen('agentloft:windows'),
   quit: () => call('quit'),

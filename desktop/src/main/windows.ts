@@ -1,9 +1,10 @@
 // The app's windows: one factory, the only `new BrowserWindow` in the source. Every window is sandboxed, isolated and
-// has no Node; it stays on its own origin (the confirmed daemon, or the first-run page's private scheme), opens no
-// other window, and hands only web and mail links to the system.
+// has no Node; it stays on its own origin (the confirmed daemon, or the first-run page's private scheme) and opens no
+// other window. No frame inside it loads content of its own (it would share the page's origin and reach the bridge
+// through `parent`). A link goes to the system only through the bridge's `openLink`, after a click.
 
 import electron from 'electron'
-import type { BrowserWindow, Rectangle, WebPreferences } from 'electron'
+import type { BrowserWindow, Rectangle, WebContents, WebPreferences } from 'electron'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 
@@ -43,18 +44,32 @@ export function mayShow(url: string, o: WindowKind): boolean {
   return !/^\/(open|join)(\/|$)/.test(path)
 }
 
-/** A subframe may load nothing but blank and inline documents of the window's own page. */
-export function frameMayShow(url: string, o: WindowKind): boolean {
-  return url === 'about:blank' || url === 'about:srcdoc' || mayShow(url, o)
+/** A subframe may stay blank and nothing more: a page of the daemon's would be same-origin with the window's page, and
+ * so could call `parent.agentloft` (an inline `srcdoc` loads with no navigation to refuse; the preload covers it).
+ * Plugin views, a later step, come from another origin, sandboxed. The parameter is the window, for when that changes. */
+export function frameMayShow(url: string, _o: WindowKind): boolean {
+  return url === 'about:blank'
 }
 
-/** Links the system may open: web and mail, nothing that runs or reaches files (`file:`, `smb:`, `javascript:`). */
-export function external(url: string): boolean {
-  try {
-    return ['https:', 'http:', 'mailto:'].includes(new URL(url).protocol)
-  } catch {
-    return false
+/** The one permission a page gets: the clipboard, for the confirmed daemon's own page. */
+export function permitted(permission: string, requestingUrl: string, daemonOrigin: string | null): boolean {
+  if (permission !== 'clipboard-read' && permission !== 'clipboard-sanitized-write') return false
+  return daemonOrigin !== null && originOf(requestingUrl) === daemonOrigin
+}
+
+/** Keeps a window's page where it belongs: navigation, redirects and frames elsewhere, webviews and new windows are
+ * all refused. */
+export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: WindowKind): void {
+  const stay = (e: { preventDefault(): void }, url: string) => {
+    if (!mayShow(url, o)) e.preventDefault()
   }
+  wc.on('will-navigate', stay)
+  wc.on('will-redirect', stay)
+  wc.on('will-frame-navigate', (e) => {
+    if (e.isMainFrame ? !mayShow(e.url, o) : !frameMayShow(e.url, o)) e.preventDefault()
+  })
+  wc.on('will-attach-webview', (e) => e.preventDefault())
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }))
 }
 
 /** The project a daemon page shows, from its URL. */
@@ -114,20 +129,7 @@ export function makeWindow(o: WindowKind, preload: string): BrowserWindow {
     autoHideMenuBar: true,
     webPreferences: preferences(preload),
   })
-  const wc = w.webContents
-  const guard = (e: { preventDefault(): void }, url: string) => {
-    if (!mayShow(url, o)) e.preventDefault()
-  }
-  wc.on('will-navigate', guard)
-  wc.on('will-redirect', guard)
-  wc.on('will-frame-navigate', (e) => {
-    if (e.isMainFrame ? !mayShow(e.url, o) : !frameMayShow(e.url, o)) e.preventDefault()
-  })
-  wc.on('will-attach-webview', (e) => e.preventDefault())
-  wc.setWindowOpenHandler(({ url }) => {
-    if (o.kind === 'project' && external(url)) void electron.shell.openExternal(url)
-    return { action: 'deny' }
-  })
+  guard(w.webContents, o)
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
   if (bounds) w.setBounds(bounds)
   w.once('ready-to-show', () => w.show())

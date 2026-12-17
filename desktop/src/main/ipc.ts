@@ -6,7 +6,7 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'windows', 'quit', 'loginItem', 'setLoginItem'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem'] as const
 export const FIRST_RUN_VERBS = ['start'] as const
 export type Verb = (typeof VERBS)[number]
 
@@ -26,6 +26,21 @@ function exactKeys(o: object, keys: string[]): boolean {
 
 function plainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype
+}
+
+/** What a link the page hands to the system becomes: web pages as they are, a mail link with its address only (a
+ * `?attach=` or `body=` is a mail program's business, not a page's), anything else nothing. */
+export function linkTarget(url: string): string | null {
+  if (url.length > 2048) return null
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.protocol === 'mailto:') return u.pathname ? `mailto:${u.pathname}` : null
+  if ((u.protocol === 'https:' || u.protocol === 'http:') && u.username === '' && u.password === '') return u.href
+  return null
 }
 
 /** A project id as the daemon mints them. */
@@ -57,6 +72,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     }
     case 'openProject':
       return args.length === 1 && projectId(args[0]) ? [args[0]] : null
+    case 'openLink':
+      return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
     case 'setLoginItem':
       return args.length === 1 && typeof args[0] === 'boolean' ? [args[0]] : null
     case 'start':

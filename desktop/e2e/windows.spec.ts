@@ -31,7 +31,8 @@ test('windows come back', async () => {
     await app.close()
     app = await launch(sb)
     await windowAt(app, `http://localhost:${port}/p/${p.id}`)
-    expect(app.windows()).toHaveLength(2)
+    // Both windows open at once; Playwright learns of each a moment later.
+    await expect.poll(() => app.windows().length).toBe(2)
     const back = await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`/p/${id}`))!.getBounds(), p.id)
     expect(back).toEqual(bounds)
     await app.close()

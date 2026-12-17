@@ -13,15 +13,19 @@ import { ask, confirmWiden } from './confirm.ts'
 import { binaries, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { onLaunch, remember, remembered, withLog, type How } from './first-run.ts'
-import { EVENTS, originOf, serve, type Handlers, type Sender } from './ipc.ts'
+import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops } from './quit.ts'
-import { makeWindow, parseSaved, projectOf, type Saved, type WindowKind } from './windows.ts'
+import { makeWindow, parseSaved, permitted, projectOf, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, session } = electron
 
-// An agent's token never reaches main or anything it starts.
+// An agent's token never reaches main or anything it starts; a packaged app takes no other binaries.
 delete process.env.AGENTLOFT_TOKEN
+if (electron.app.isPackaged) {
+  delete process.env.AGENTLOFT_DAEMON
+  delete process.env.AGENTLOFT_ALOFT
+}
 const env = process.env
 const mac = process.platform === 'darwin'
 
@@ -46,7 +50,7 @@ const PRELOAD = join(here, 'preload.cjs')
 const FIRST_RUN_PRELOAD = join(here, 'first-run-preload.cjs')
 const FIRST_RUN_DIR = join(here, 'first-run')
 /** Unpackaged, the binaries are the repo's build unless the variables name others. */
-const bins = binaries(env, app.isPackaged ? resolve(process.execPath, '..') : resolve(app.getAppPath(), '../target/debug'))
+const bins = binaries(env, app.isPackaged ? resolve(process.execPath, '..') : resolve(app.getAppPath(), '../target/debug'), app.isPackaged)
 
 let where: Paths | null = null
 let main: { client: Client; port: number } | null = null
@@ -87,10 +91,17 @@ function open(kind: WindowKind): BrowserWindow {
   return w
 }
 
-function projectWindows(): { window: BrowserWindow; project: ProjectId | null }[] {
+/** At most this many project windows: a page cannot open windows without end. */
+const MAX_WINDOWS = 32
+
+function projectWindows(): { window: BrowserWindow; project: ProjectId | null; port: number }[] {
   return [...wins.values()]
     .filter((r) => r.kind.kind === 'project' && !r.window.isDestroyed())
-    .map((r) => ({ window: r.window, project: projectOf(r.window.webContents.getURL()) }))
+    .map((r) => ({
+      window: r.window,
+      project: projectOf(r.window.webContents.getURL()),
+      port: r.kind.kind === 'project' ? r.kind.port : 0,
+    }))
 }
 
 function windowList(asking: number) {
@@ -115,12 +126,15 @@ async function savedWindows(): Promise<Saved[]> {
 
 function openProject(id: ProjectId | null): void {
   if (!main) return
-  const found = projectWindows().find((w) => w.project === id)
+  // Only a project agentloft has, and a window on the daemon as it is now (one left from an earlier port is dead).
+  if (id !== null && !model.projects.some((p) => p.id === id)) return
+  const found = projectWindows().find((w) => w.project === id && w.port === main!.port)
   if (found) {
     if (found.window.isMinimized()) found.window.restore()
     found.window.focus()
     return
   }
+  if (projectWindows().length >= MAX_WINDOWS) return
   open({ kind: 'project', project: id, port: main.port })
 }
 
@@ -171,9 +185,10 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
   await sync()
   void c.closed.then(({ code }) => onMainClosed(c, code))
   if (windows === 'restore') {
-    const saved = await savedWindows()
+    // Only windows of projects that still exist come back.
+    const saved = (await savedWindows()).filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
     if (saved.length === 0) open({ kind: 'project', project: null, port: m.port })
-    for (const s of saved) open({ kind: 'project', project: s.project, port: m.port, bounds: s.bounds })
+    for (const s of saved.slice(0, MAX_WINDOWS)) open({ kind: 'project', project: s.project, port: m.port, bounds: s.bounds })
   }
 }
 
@@ -247,6 +262,11 @@ const handlers: Handlers = {
     return (await main.client.call('access.approve', { what })).approval
   },
   openProject: async (_e, ...[id]: [ProjectId]) => openProject(id),
+  // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
+  openLink: async (_e, ...[url]: [string]) => {
+    const target = linkTarget(url)
+    if (target) await electron.shell.openExternal(target)
+  },
   windows: async (e) => windowList(e.sender.id),
   quit: async () => void explicitQuit(),
   loginItem: async () => loginItem(),
@@ -353,10 +373,8 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     const s = session.defaultSession
     // Only the daemon's own pages may use the clipboard; nothing may use anything else.
-    const clipboard = (permission: string, url: string) =>
-      (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write') && originOf(url) !== null && originOf(url) === origin()
-    s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(clipboard(permission, details.requestingUrl)))
-    s.setPermissionCheckHandler((_wc, permission, requestingOrigin) => clipboard(permission, requestingOrigin))
+    s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permitted(permission, details.requestingUrl, origin())))
+    s.setPermissionCheckHandler((_wc, permission, requestingOrigin) => permitted(permission, requestingOrigin, origin()))
     s.setDevicePermissionHandler(() => false)
     s.on('will-download', (e) => e.preventDefault())
 

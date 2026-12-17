@@ -54,9 +54,37 @@ test('the socket folder must be ours, a real folder, at 0700', async () => {
   }
 })
 
+test('a packaged app ignores the variables', () => {
+  const env = { AGENTLOFT_DAEMON: '/tmp/evil', AGENTLOFT_ALOFT: '/tmp/evil-aloft' }
+  assert.deepEqual(binaries(env, '/opt/al', true), { daemon: '/opt/al/agentloft-daemon', aloft: '/opt/al/aloft' })
+})
+
+test('the data folder above the socket must be ours and 0700 too', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'al-'))
+  try {
+    const data = join(dir, 'd')
+    const runDir = join(data, 'run')
+    await mkdir(runDir, { recursive: true, mode: 0o700 })
+    await chmod(data, 0o755)
+    await chmod(runDir, 0o700)
+    const sock = join(runDir, 'aloft.sock')
+    const srv = createServer().listen(sock)
+    try {
+      await new Promise((r) => srv.once('listening', r))
+      assert.match((await checkRunFolder(sock)) ?? '', /d is mode 755/)
+      await chmod(data, 0o700)
+      assert.equal(await checkRunFolder(sock), null)
+    } finally {
+      srv.close()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('the binaries: the variables, else beside the app', () => {
-  assert.deepEqual(binaries({}, '/opt/al'), { daemon: '/opt/al/agentloft-daemon', aloft: '/opt/al/aloft' })
-  assert.deepEqual(binaries({ AGENTLOFT_DAEMON: '/d', AGENTLOFT_ALOFT: '/a' }, '/opt/al'), { daemon: '/d', aloft: '/a' })
+  assert.deepEqual(binaries({}, '/opt/al', false), { daemon: '/opt/al/agentloft-daemon', aloft: '/opt/al/aloft' })
+  assert.deepEqual(binaries({ AGENTLOFT_DAEMON: '/d', AGENTLOFT_ALOFT: '/a' }, '/opt/al', false), { daemon: '/d', aloft: '/a' })
 })
 
 test('a started daemon logs beside the service, never in the data folder', () => {

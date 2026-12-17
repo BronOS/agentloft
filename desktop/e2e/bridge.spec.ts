@@ -12,7 +12,7 @@ test("only the window's own page is answered", async () => {
       node: typeof (window as { require?: unknown }).require,
     }))
     expect(seen).toEqual({
-      verbs: ['confirmWiden', 'loginItem', 'onCommand', 'onWindows', 'openProject', 'platform', 'quit', 'setLoginItem', 'ticket', 'windows'],
+      verbs: ['confirmWiden', 'loginItem', 'onCommand', 'onWindows', 'openLink', 'openProject', 'platform', 'quit', 'setLoginItem', 'ticket', 'windows'],
       firstRun: 'undefined',
       node: 'undefined',
     })
@@ -32,16 +32,37 @@ test("only the window's own page is answered", async () => {
       return out
     })
     expect(bad.every((s) => s.endsWith('refused')), bad.join(', ')).toBe(true)
-    // A frame inside the page gets no bridge.
-    const inFrame = await r.page.evaluate(() => {
-      const f = document.createElement('iframe')
-      f.src = 'about:blank'
-      document.body.append(f)
-      const t = typeof (f.contentWindow as unknown as { agentloft?: unknown }).agentloft
-      f.remove()
-      return t
+    // A frame that shares the page's origin would reach the bridge as parent.agentloft: while one exists, the bridge
+    // answers nothing, to it or to the page. A sandboxed frame cannot even see the bridge.
+    const frames = await r.page.evaluate(async () => {
+      const tt = (window as unknown as { trustedTypes: { createPolicy(n: string, p: object): { createHTML(s: string): string } } }).trustedTypes
+      const policy = tt.createPolicy('frame-test', { createHTML: (s: string) => s })
+      const loaded = (f: HTMLIFrameElement) => new Promise((ok) => f.addEventListener('load', ok, { once: true }))
+      const outcome = (p: Promise<unknown>) => p.then(() => 'answered', () => 'refused')
+      const sandboxed = document.createElement('iframe')
+      sandboxed.setAttribute('sandbox', 'allow-scripts')
+      sandboxed.srcdoc = policy.createHTML('<p>sandboxed</p>')
+      document.body.append(sandboxed)
+      await loaded(sandboxed)
+      let fromSandboxed: string
+      try {
+        fromSandboxed = typeof (sandboxed.contentWindow!.parent as unknown as { agentloft: unknown }).agentloft
+      } catch {
+        fromSandboxed = 'closed'
+      }
+      const withSandboxed = await outcome((window as unknown as { agentloft: Bridge }).agentloft.ticket!())
+      const same = document.createElement('iframe')
+      same.srcdoc = policy.createHTML('<p>same origin</p>')
+      document.body.append(same)
+      await loaded(same)
+      const fromFrame = await outcome((same.contentWindow!.parent as unknown as { agentloft: Bridge }).agentloft.ticket!())
+      const fromPage = await outcome((window as unknown as { agentloft: Bridge }).agentloft.ticket!())
+      same.remove()
+      const after = await outcome((window as unknown as { agentloft: Bridge }).agentloft.ticket!())
+      sandboxed.remove()
+      return { withSandboxed, fromFrame, fromPage, after }
     })
-    expect(inFrame).toBe('undefined')
+    expect(frames).toEqual({ withSandboxed: 'answered', fromFrame: 'refused', fromPage: 'refused', after: 'answered' })
   } finally {
     await r.done()
   }

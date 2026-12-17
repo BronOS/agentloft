@@ -36,10 +36,10 @@ export const run: Run = (program, args, env) =>
   })
 
 /** The two programs main runs, and where: the variables count only in an unpackaged app. */
-export function binaries(env: Env, beside: string): { daemon: string; aloft: string } {
+export function binaries(env: Env, beside: string, packaged: boolean): { daemon: string; aloft: string } {
   return {
-    daemon: env.AGENTLOFT_DAEMON || join(beside, 'agentloft-daemon'),
-    aloft: env.AGENTLOFT_ALOFT || join(beside, 'aloft'),
+    daemon: (!packaged && env.AGENTLOFT_DAEMON) || join(beside, 'agentloft-daemon'),
+    aloft: (!packaged && env.AGENTLOFT_ALOFT) || join(beside, 'aloft'),
   }
 }
 
@@ -64,14 +64,17 @@ export async function paths(daemon: string, env: Env, r: Run = run): Promise<Pat
   return parsePaths(out.stdout)
 }
 
-/** Why the socket's folder may not be trusted, or null: a real folder (not a link), this user's, mode 0700. */
+/** Why the socket's folder, or the data folder above it, may not be trusted, or null: each a real folder (not a
+ * link), this user's, mode 0700. */
 export async function checkRunFolder(socket: string, uid = process.getuid?.() ?? -1): Promise<string | null> {
   const dir = dirname(socket)
   try {
-    const s = await lstat(dir)
-    if (!s.isDirectory()) return `${dir} is not a folder`
-    if (s.uid !== uid) return `${dir} belongs to another user`
-    if ((s.mode & 0o777) !== 0o700) return `${dir} is mode ${(s.mode & 0o777).toString(8)}, not 700`
+    for (const d of [dirname(dir), dir]) {
+      const s = await lstat(d)
+      if (!s.isDirectory()) return `${d} is not a folder`
+      if (s.uid !== uid) return `${d} belongs to another user`
+      if ((s.mode & 0o777) !== 0o700) return `${d} is mode ${(s.mode & 0o777).toString(8)}, not 700`
+    }
     const sock = await lstat(socket)
     if (!sock.isSocket() || sock.uid !== uid) return `${socket} is not this user's socket`
     return null

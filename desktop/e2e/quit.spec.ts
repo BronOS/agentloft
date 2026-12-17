@@ -72,7 +72,8 @@ test('a stop closes the windows', async () => {
     d = await daemon(sb, port)
     app = await launch(sb)
     await windowAt(app, `http://localhost:${port}/p/${p.id}`)
-    expect(app.windows()).toHaveLength(2)
+    // Both windows open at once; Playwright learns of each a moment later.
+    await expect.poll(() => app.windows().length).toBe(2)
     await app.close()
   } finally {
     d.stdin?.end()
