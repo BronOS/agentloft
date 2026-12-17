@@ -2,7 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { linkTarget } from '../src/main/ipc.ts'
-import { frameMayShow, guard, mayShow, parseSaved, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { frameMayShow, guard, mayShow, parseSaved, readSaved, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
 
 const P = { kind: 'project' as const, project: 'p1', port: 7433 }
 
@@ -118,5 +121,19 @@ test('web requests go only to the confirmed daemon, and to nothing while there i
   // The first-run page's own scheme and what a page makes itself are not the network.
   for (const u of ['agentloft-app://first-run/index.html', 'data:text/plain,x', 'blob:http://localhost:7433/abc', 'devtools://devtools/x']) {
     assert.ok(requestAllowed(u, null), u)
+  }
+})
+
+test('windows.json is read only when it is small: the 32 windows it can hold fit in 64 KB', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'al-'))
+  try {
+    const file = join(dir, 'windows.json')
+    await writeFile(file, JSON.stringify([{ project: null }]))
+    assert.deepEqual(await readSaved(file), [{ project: null }])
+    await writeFile(file, JSON.stringify([{ project: null }]) + ' '.repeat(65 * 1024))
+    assert.deepEqual(await readSaved(file), [], 'too big to be ours')
+    assert.deepEqual(await readSaved(join(dir, 'none.json')), [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })

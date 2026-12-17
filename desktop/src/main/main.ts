@@ -16,7 +16,7 @@ import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops } from './quit.ts'
-import { makeWindow, parseSaved, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
+import { makeWindow, readSaved, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, session } = electron
 
@@ -125,7 +125,7 @@ async function saveWindows(): Promise<void> {
 }
 
 async function savedWindows(): Promise<Saved[]> {
-  return parseSaved(await readFile(join(userData(), 'windows.json'), 'utf8').catch(() => ''))
+  return readSaved(join(userData(), 'windows.json'))
 }
 
 /** Brings the project's window forward, else opens one; `another`: always one more ("Open in a new window"). */

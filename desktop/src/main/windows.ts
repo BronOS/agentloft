@@ -6,6 +6,7 @@
 import electron from 'electron'
 import type { BrowserWindow, Rectangle, WebContents, WebPreferences } from 'electron'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import { open } from 'node:fs/promises'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 
 export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; bounds?: Rectangle } | { kind: 'firstRun' }
@@ -102,6 +103,26 @@ export function projectOf(url: string): ProjectId | null {
 export interface Saved {
   project: ProjectId | null
   bounds?: Rectangle
+}
+
+/** `windows.json` from disk: only when it is small (32 windows fit in a few KB), else nothing is remembered. */
+export async function readSaved(path: string, max = 64 * 1024): Promise<Saved[]> {
+  let f
+  try {
+    f = await open(path, 'r')
+  } catch {
+    return []
+  }
+  try {
+    if ((await f.stat()).size > max) return []
+    const buf = Buffer.alloc(max + 1)
+    const { bytesRead } = await f.read(buf, 0, buf.length, 0)
+    return bytesRead > max ? [] : parseSaved(buf.subarray(0, bytesRead).toString('utf8'))
+  } catch {
+    return []
+  } finally {
+    await f.close()
+  }
 }
 
 /** `windows.json`, read strictly: at most 32 windows; anything else is dropped. */

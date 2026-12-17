@@ -3,7 +3,7 @@
 // The page's two verbs start agentloft one of two ways; the choice "only when I open the app" is remembered, so later
 // launches start it the same way.
 
-import { readFile, writeFile } from 'node:fs/promises'
+import { open, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ServiceStatus } from './daemon.ts'
 
@@ -47,11 +47,25 @@ export async function remember(userData: string, how: How): Promise<void> {
   await writeFile(join(userData, FILE), JSON.stringify({ how }) + '\n', { mode: 0o600 })
 }
 
+/** The last `n` bytes of a file: the daemon's log is never rotated, so it is never read whole. */
+async function lastBytes(path: string, n: number): Promise<string> {
+  const f = await open(path, 'r')
+  try {
+    const size = (await f.stat()).size
+    const start = Math.max(0, size - n)
+    const buf = Buffer.alloc(size - start)
+    await f.read(buf, 0, buf.length, start)
+    return buf.toString('utf8')
+  } finally {
+    await f.close()
+  }
+}
+
 /** The failed step's text, with the end of the log when there is one, for "Show the log". */
 export async function withLog(text: string, log: string, mac: boolean, service: boolean): Promise<string> {
   if (service && !mac) return `${text}\n\nThe log: journalctl --user -u agentloft`
   try {
-    const tail = (await readFile(log, 'utf8')).split('\n').slice(-20).join('\n').trim()
+    const tail = (await lastBytes(log, 64 * 1024)).split('\n').slice(-20).join('\n').trim()
     return tail ? `${text}\n\n${log}:\n${tail}` : text
   } catch {
     return text
