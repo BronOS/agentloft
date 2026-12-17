@@ -179,7 +179,12 @@ export function exited(p: ChildProcess): Promise<number | null> {
 export async function windowAt(app: ElectronApplication, prefix: string): Promise<Page> {
   for (;;) {
     const found = app.windows().find((w) => w.url().startsWith(prefix))
-    if (found) return found
-    await app.waitForEvent('window')
+    if (found) {
+      // Its document, not only its address: a test that touches the page needs the body there.
+      await found.waitForLoadState('domcontentloaded')
+      return found
+    }
+    // A new window, or one of the open ones moving to another address.
+    await Promise.race([app.waitForEvent('window'), ...app.windows().map((w) => w.waitForEvent('framenavigated'))])
   }
 }
