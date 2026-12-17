@@ -225,3 +225,54 @@ async fn a_run_s_end_closes_its_agent_s_connections() {
     std::fs::write(format!("{}2", go.display()), "").unwrap();
     assert_eq!(ended(&mut agent).await, Some(4403));
 }
+
+/// An overlay's own program sets buttons on its frame: its opener still hears the program's end (`aloft overlay --wait`
+/// waits for it), and the program, as the buttons' setter, hears it too.
+#[tokio::test]
+async fn an_opener_hears_its_overlays_end_whoever_sets_buttons() {
+    let folder = Folder::new("agent-opener");
+    let d = Daemon::start(&folder.0);
+    let mut opener = tcp(&d).await;
+    opener.hello(&d.token).await;
+    let project = opener.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let (token, go) = (folder.0.join("token"), folder.0.join("go"));
+    let script = format!(
+        "printf %s \"$AGENTLOFT_TOKEN\" > {t}; while [ ! -e {go} ]; do sleep 0.05; done; exit 3",
+        t = token.display(),
+        go = go.display(),
+    );
+    let launch = json!({"kind": "command", "argv": ["sh", "-c", script]});
+    let opened = opener.call("overlay.open", json!({"project": project, "launch": launch})).await;
+    let overlay = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let deadline = Instant::now() + WAIT;
+    let token = loop {
+        let t = std::fs::read_to_string(&token).unwrap_or_default();
+        if !t.is_empty() {
+            break t;
+        }
+        assert!(Instant::now() < deadline, "the overlay's program wrote its token");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let mut program = unix(&d).await;
+    assert_eq!(program.hello(&token).await["principal"]["kind"], "agent");
+    let buttons = json!([{"id": "done", "label": "Done"}]);
+    let set = program.call("frame.set", json!({"terminal": overlay, "buttons": buttons})).await;
+    assert!(set["result"].is_object(), "its own frame: {set}");
+    std::fs::write(&go, "").unwrap();
+    let ended = json!({"kind": "ended", "code": 3});
+    let heard = |ws_text: &Value| {
+        ws_text["type"] == "event" && ws_text["topic"] == "frame.event" && ws_text["data"]["terminal"] == overlay
+    };
+    let got = tokio::time::timeout(WAIT, async {
+        loop {
+            let v = opener.next_text().await.expect("the opener's socket stays open");
+            if heard(&v) {
+                return v;
+            }
+        }
+    })
+    .await
+    .expect("the opener heard the overlay's end within 10 s");
+    assert_eq!(got["data"]["what"], ended, "{got}");
+}

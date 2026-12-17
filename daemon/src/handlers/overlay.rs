@@ -162,6 +162,11 @@ pub fn register(r: &mut Router<State>) {
         launch_ok(&p.launch)?;
         let title = title_ok(p.title)?;
         let buttons = buttons_ok(p.buttons)?;
+        let viewport = match (p.cols, p.rows) {
+            (Some(cols), Some(rows)) => Some(crate::handlers::terminal::size(cols, rows)?),
+            (None, None) => None,
+            _ => return Err(HandlerError::bad_params("cols and rows go together")),
+        };
         within_rate(&state.agent_rates, &caller.identity, "overlay.open", OPEN_RATE, state.clock.now())?;
         let open = Open {
             project: p.project,
@@ -170,18 +175,16 @@ pub fn register(r: &mut Router<State>) {
             frame_title: title,
             at: At::Overlay { size: p.size, opener: opener(caller) },
             entry: None,
-            // A command line has no screen: the first owner that looks at it sizes it.
-            size: None,
+            // Without a size (a command line has no screen), the first owner that looks at it sizes it.
+            size: viewport,
             colours: state.appearance(caller.connection).unwrap_or_default(),
         };
         let (terminal, _) = state.open_at(caller, open)?;
-        // Its opener hears its end, and its buttons' presses.
-        match buttons {
-            Some(buttons) => {
-                let change = FrameChange { title: None, buttons: Some(buttons), by: frame_by(&caller.identity) };
-                state.set_frame(terminal, change, caller)?;
-            }
-            None => state.hear_opened(terminal, caller),
+        // Its opener hears its end, and the presses of buttons it sets.
+        state.hear_opened(terminal, caller);
+        if let Some(buttons) = buttons {
+            let change = FrameChange { title: None, buttons: Some(buttons), by: frame_by(&caller.identity) };
+            state.set_frame(terminal, change, caller)?;
         }
         Ok(OverlayOpenResult { terminal })
     });
@@ -269,6 +272,32 @@ mod tests {
         assert_eq!(third.refusal, Some(LayoutRefusal::Full { cap: crate::layout::MAX_AGENT_OVERLAYS }));
         assert_eq!(log.spawns().len(), spawned, "nothing started for it");
         assert!(open(&me).is_ok(), "a person's are not counted with the agent's");
+    }
+
+    /// An overlay opened with a size starts at it, and keeps it when an owner attaches; cols without rows is refused.
+    #[tokio::test]
+    async fn an_overlay_opened_with_a_size_starts_at_it() {
+        use crate::state::{fake_state, owner};
+        use crate::terminal::fake::FakeScript;
+        use crate::viewers::testing::Conn;
+        use serde_json::json;
+
+        let (state, _log) = fake_state(&["p1"], FakeScript::default());
+        let r = crate::router();
+        let shell = Conn::new(&state, Identity::LocalShell, 1);
+        let open = |extra: serde_json::Value| {
+            let mut params = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}});
+            params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            shell.call(&r, &state, "overlay.open", params)
+        };
+        let opened = open(json!({"cols": 100, "rows": 30})).unwrap();
+        let id = TerminalId(opened["terminal"].as_u64().unwrap() as u32);
+        assert_eq!(state.terminal(id).unwrap().terminal.size(), (100, 30));
+        let me = Conn::new(&state, owner(), 2);
+        me.call(&r, &state, "terminal.attach", json!({"terminal": id.0, "cols": 120, "rows": 40})).unwrap();
+        assert_eq!(state.terminal(id).unwrap().terminal.size(), (100, 30), "not waiting for a viewport");
+        assert_eq!(open(json!({"cols": 100})).unwrap_err().code, ErrorCode::BadParams);
+        assert_eq!(open(json!({"cols": 0, "rows": 30})).unwrap_err().code, ErrorCode::BadParams);
     }
 
     /// An overlay opened with no screen takes the first owner's viewport: not a guest's, not the second owner's.

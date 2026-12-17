@@ -541,6 +541,12 @@ fn every_cap_refuses_with_its_number() {
         Layout { main: vec![top(1)], overlays: vec![overlay(2, agent()), overlay(3, agent())], ..Layout::default() };
     assert_eq!(push_overlay(&l, overlay(4, agent())), full(MAX_AGENT_OVERLAYS));
     assert!(push_overlay(&l, overlay(4, Opener::Agent { terminal: t(9) })).is_ok(), "another agent's count is its own");
+    // Agents together fill at most six places: the last two are kept for people.
+    let by = |a: u32| Opener::Agent { terminal: t(a) };
+    let l = Layout { overlays: (1..=6).map(|n| overlay(n, by(10 + n.div_ceil(2)))).collect(), ..Layout::default() };
+    assert_eq!(push_overlay(&l, overlay(7, by(20))), full(MAX_AGENTS_OVERLAYS), "a new agent's first");
+    let l = push_overlay(&l, overlay(7, Opener::Shell)).expect("a person's, past the agents' six");
+    assert!(push_overlay(&l, overlay(8, Opener::Client { connection: 1 })).is_ok());
     // A name of 128 characters, and one more.
     let l = Layout { main: vec![group("g", vec![pane(1), pane(2)])], ..Layout::default() };
     assert!(rename(&l, &NodeId("g".into()), Some("я".repeat(128))).is_ok());

@@ -24,7 +24,7 @@ pub const MAX_INPUT: usize = 64 * 1024;
 /// How long a close waits for the program before telling the viewers it is gone.
 pub const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
-fn size(cols: u16, rows: u16) -> Result<(u16, u16), HandlerError> {
+pub(crate) fn size(cols: u16, rows: u16) -> Result<(u16, u16), HandlerError> {
     let ok = |n: u16| (1..=MAX_SIDE).contains(&n);
     if ok(cols) && ok(rows) {
         Ok((cols.min(MAX_COLS), rows.min(MAX_ROWS)))
