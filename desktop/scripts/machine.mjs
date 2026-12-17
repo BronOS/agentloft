@@ -4,10 +4,14 @@
 //   node scripts/machine.mjs memory           offscreen; app.getAppMetrics() with 1 and 2 idle windows, and the daemon
 //   node scripts/machine.mjs typing           VISIBLE: opens a window and types into it with wtype (type-linux.sh),
 //                                             only while it has the keyboard; then compares the bytes the tab got
+//   node scripts/machine.mjs latency [--keys N] [--synthetic] [--out DIR]
+//                                             key to paint in the window (latency.js), keys into `cat` with 10
+//                                             more idle shells open; real keys are VISIBLE (wtype), --synthetic
+//                                             uses Playwright's keys offscreen. Then scripts/stats.mjs on the samples.
 //
 // Build first: `node build.mjs`, `cargo build -p agentloft-daemon -p aloft`, `pnpm -C client build`.
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -105,7 +109,8 @@ async function typing() {
     await openProject(first, p.id)
     const w = await windowAt(app, `http://localhost:${s.port}/p/${p.id}`)
     await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL() === url)?.focus(), w.url())
-    await w.getByRole('textbox', { name: 'Terminal input' }).focus()
+    // A click gives the terminal the keys (the page's focus model), as a person would.
+    await w.locator('.xterm-screen').first().click()
     const steps = join(s.sb.dir, 'steps.txt')
     writeFileSync(steps, STEPS.map(([step]) => step).join('\n') + '\n')
     const r = spawnSync(join(here, 'type-linux.sh'), [String(app.process().pid), steps], { encoding: 'utf8' })
@@ -133,9 +138,61 @@ async function typing() {
   }
 }
 
+async function latency() {
+  const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d)
+  const keys = Number(arg('--keys', '300'))
+  const synthetic = process.argv.includes('--synthetic')
+  if (!synthetic) process.env.AGENTLOFT_E2E_SHOW = '1'
+  const out = arg('--out', join(here, '../test-results/latency'))
+  mkdirSync(out, { recursive: true })
+  const s = await setup()
+  try {
+    const c = await shell(s.sb)
+    const p = await c.call('project.add', { folder: s.sb.home })
+    // Ten idle shells beside the one measured: 11 terminals open, as the budget says.
+    for (let i = 0; i < 10; i++) await c.call('terminal.open', { project: p.id, launch: { kind: 'command', argv: ['/bin/sh'] }, cols: 80, rows: 24 })
+    await c.call('terminal.open', { project: p.id, launch: { kind: 'command', argv: ['/bin/cat'] }, title: 'cat', cols: 80, rows: 24 })
+    c.close()
+    const app = await launch(s.sb)
+    await app.context().addInitScript({ path: join(here, 'latency.js') })
+    const first = await windowAt(app, `http://localhost:${s.port}/`)
+    await openProject(first, p.id)
+    const w = await windowAt(app, `http://localhost:${s.port}/p/${p.id}`)
+    await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL() === url)?.focus(), w.url())
+    // A click gives the terminal the keys (the page's focus model), as a person would.
+    await w.locator('.xterm-screen').first().click()
+    const letters = Array.from({ length: keys }, (_, i) => String.fromCharCode(97 + (i % 26)))
+    let driver
+    if (synthetic) {
+      for (const [i, k] of letters.entries()) {
+        await w.keyboard.press(k)
+        await sleep(i % 64 === 63 ? 120 : 70)
+        if (i % 64 === 63) await w.keyboard.press('Enter')
+      }
+      driver = { sent: letters }
+    } else {
+      const steps = join(s.sb.dir, 'steps.txt')
+      writeFileSync(steps, letters.map((k, i) => (i % 64 === 63 ? `text ${k}\nkey Return` : `text ${k}`)).join('\n') + '\n')
+      const r = spawnSync(join(here, 'type-linux.sh'), [String(app.process().pid), steps], { encoding: 'utf8' })
+      driver = r.status === 0 ? { sent: letters } : { error: r.stderr.trim(), sent: [] }
+    }
+    await sleep(1200)
+    const run = await w.evaluate(() => window.agentloftLatency.run())
+    writeFileSync(join(out, 'samples.json'), JSON.stringify(run))
+    writeFileSync(join(out, 'driver-log.json'), JSON.stringify(driver))
+    await app.close()
+    const st = spawnSync(process.execPath, [join(here, 'stats.mjs'), join(out, 'samples.json'), '--skip', '20', '--p99-ms', '10'], { encoding: 'utf8' })
+    console.log(st.stdout.trim())
+    process.exitCode = st.status ?? 1
+  } finally {
+    s.done()
+  }
+}
+
 if (what === 'memory') await memory()
+else if (what === 'latency') await latency()
 else if (what === 'typing') await typing()
 else {
-  console.error('usage: node scripts/machine.mjs memory | typing')
+  console.error('usage: node scripts/machine.mjs memory | typing | latency [--keys N] [--synthetic] [--out DIR]')
   process.exit(2)
 }
