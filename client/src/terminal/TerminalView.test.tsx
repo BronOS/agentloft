@@ -78,7 +78,7 @@ function view(t: TabInfo, owner = true, connection = 7, before?: (f: ReturnType<
   const f = fakeClient(connection)
   before?.(f)
   const session = fakeSession(f.client)
-  const props = { session, owner, look, settings: null, folder: '/code/harbor' }
+  const props = { session, owner, active: true, look, settings: null, folder: '/code/harbor' }
   const r = render(<TerminalView {...props} tab={t} />)
   return { f, session, rerender: (n: TabInfo) => r.rerender(<TerminalView {...props} tab={n} />) }
 }

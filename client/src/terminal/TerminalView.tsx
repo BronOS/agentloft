@@ -156,7 +156,7 @@ export function TerminalView({
   settings,
   folder,
   hostName = 'The host',
-  active = true,
+  active,
   onClose,
 }: {
   session: Session
@@ -167,7 +167,7 @@ export function TerminalView({
   folder: string | null
   hostName?: string
   /** This pane takes the keys when its tab has them (`focus.terminal`); a window's other panes never do. */
-  active?: boolean
+  active: boolean
   /** Closes a tab the way the tab list does; without it, the notice's Close tab closes it directly. */
   onClose?: (tab: TabInfo) => void
 }) {

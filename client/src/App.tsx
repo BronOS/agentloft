@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { App as AppCtx } from './context.ts'
+import { setWhere, where } from './keys.ts'
 import { appearanceOf, applyLook, palette, storedLook, watchSystemScheme, type Look } from './look.ts'
+import { downNotice } from './main/actions.ts'
 import { Main } from './main/Main.tsx'
 import { useRoute } from './router.ts'
 import { AccessEnded, Page, SignIn, VersionMismatch } from './session/pair.tsx'
@@ -29,6 +31,18 @@ export function App({ session }: { session: Session }) {
     session.setAppearance(appearanceOf(palette(look)))
   }, [look, settings, session])
 
+  // The keys follow the settings: this kind of device's preset, and the New tab menu's own shortcuts.
+  useEffect(() => {
+    if (!settings) return
+    const { mac } = where()
+    const { keyPreset } = settings
+    setWhere({
+      preset: mac ? keyPreset.mac : keyPreset.other,
+      otherPreset: mac ? keyPreset.other : keyPreset.mac,
+      entries: settings.newTabMenu.flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
+    })
+  }, [settings])
+
   switch (view.status.kind) {
     case 'signedOut':
       return <SignIn />
@@ -40,19 +54,26 @@ export function App({ session }: { session: Session }) {
       break
   }
   const model = view.model
-  if (!model)
+  const guest = session.role === 'guest'
+  if (!model) {
+    const down = downNotice(view.status, guest)
     return (
       <Page>
-        {view.status.kind === 'reconnecting' ? (
-          <Notice tone="warn" title="agentloft is not answering" actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}>
-            Check that it is running on this Mac. Trying again in <SecondsUntil key={view.status.at} at={view.status.at} /> s.
+        {view.status.kind === 'reconnecting' && down ? (
+          <Notice tone="warn" title={down.title} actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}>
+            {down.text} Trying again in <SecondsUntil key={view.status.at} at={view.status.at} /> s.
+          </Notice>
+        ) : down ? (
+          // Stopped on purpose: said so, with no countdown; the page comes back by itself once it runs again.
+          <Notice tone="off" title={down.title}>
+            {down.text}
           </Notice>
         ) : (
           <p>Connecting to agentloft…</p>
         )}
       </Page>
     )
-  const guest = session.role === 'guest'
+  }
   const ctx = { session, model, look, guest }
   return (
     <AppCtx.Provider value={ctx}>

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../context.ts'
-import { projectColour } from '../main/Side.tsx'
+import { projectColour } from '../main/entries.ts'
 import { selection } from '../main/tabs.ts'
 import { lastMainRoute, navigate } from '../router.ts'
 import { Icon } from '../ui/kit.tsx'

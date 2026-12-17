@@ -1,17 +1,14 @@
 // The rail of open projects, and the side panel: the project button and its menu, the + menu, the tab list.
 
-import type { Launch, MenuEntry, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import type { CSSProperties } from 'react'
+import type { Launch, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
 import { Icon, KindMark, Status } from '../ui/kit.tsx'
 import { Menu, MenuItem, menuAt, type MenuAt } from '../ui/menu.tsx'
 import { toast } from '../ui/toast.tsx'
 import { TitleEditor } from './rename.tsx'
+import { entriesFor, launchHint, projectColour } from './entries.ts'
 import { initials, openProjects, shortPath, tabStatus } from './tabs.ts'
-import { commandLine } from './argv.ts'
-
-export const projectColour = (p: ProjectInfo) => ({ '--c': `var(--al-project-${p.color})` }) as CSSProperties
 
 export function Rail({ current, onOpenFolder }: { current: ProjectInfo | null; onOpenFolder: () => void }) {
   const { model } = useApp()
@@ -157,15 +154,6 @@ export function ProjectButton({
       </MenuItem>
     </Menu>
   )
-}
-
-export function entriesFor(menu: readonly MenuEntry[], project: string): MenuEntry[] {
-  return menu.filter((e) => e.scope === 'all' || e.scope.project === project)
-}
-
-export function launchHint(l: Launch): string {
-  if (l.kind === 'agent') return l.agent
-  return l.kind === 'shell' ? 'login shell' : commandLine(l.argv)
 }
 
 export function PlusMenu({
