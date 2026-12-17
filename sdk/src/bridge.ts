@@ -22,6 +22,8 @@ export interface Bridge {
   openLink(url: string): Promise<void>
   /** Brings the project's window to the front, opening one when there is none. */
   openProject(id: ProjectId): Promise<void>
+  /** Opens one more window onto the project, beside any it has already ("Open in a new window"). */
+  openWindow(id: ProjectId): Promise<void>
   windows(): Promise<OpenWindow[]>
   onWindows(cb: (w: OpenWindow[]) => void): () => void
   quit(): Promise<void>

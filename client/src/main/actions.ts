@@ -288,9 +288,8 @@ export function createActions(d: ActionDeps): Actions {
   }
 }
 
-/** Shows a project in its own window: the desktop app's, else a browser window named for it, so a second open of the
- * same project comes back to that window. */
+/** "Open in a new window": one more window onto the project, beside this one; in a browser, a new tab at its address. */
 export function projectWindow(id: ProjectId): void {
-  if (bridge) void bridge.openProject(id)
-  else open(routePath({ page: 'main', project: id }), `agentloft-${id}`)
+  if (bridge) void bridge.openWindow(id)
+  else open(routePath({ page: 'main', project: id }), '_blank', 'noopener')
 }

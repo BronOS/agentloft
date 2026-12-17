@@ -67,6 +67,8 @@ test('arguments must have the exact shape', () => {
   }
   assert.deepEqual(argsOf('openProject', ['p1']), ['p1'])
   assert.equal(argsOf('openProject', ['p 1']), null)
+  assert.deepEqual(argsOf('openWindow', ['p1']), ['p1'])
+  assert.equal(argsOf('openWindow', ['p1', true]), null)
   assert.deepEqual(argsOf('setLoginItem', [false]), [false])
   assert.equal(argsOf('setLoginItem', ['true']), null)
   assert.deepEqual(argsOf('openLink', ['https://example.com/']), ['https://example.com/'])
