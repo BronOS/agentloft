@@ -65,12 +65,12 @@ test('Devices and guests lists the guests per project, live, with Remove and Inv
   await expect(page.getByText('Copy command')).toBeVisible()
 })
 
-// D-23: This Mac's row keeps the others' height, its Trusted chip sits on the name's line, and it says where agentloft
+// D-23: This computer's row keeps the others' height, its Trusted chip sits on the name's line, and it says where agentloft
 // runs instead of "seen never".
-test('This Mac: the Trusted chip on the name line, the same row height, "where agentloft runs" (D-23)', async ({ page }) => {
+test('This computer: the Trusted chip on the name line, the same row height, "where agentloft runs" (D-23)', async ({ page }) => {
   await signIn(page, daemon)
   await page.goto(`${daemon.url}/settings/access`)
-  const mac = page.locator('.dev-row').filter({ hasText: 'This Mac' })
+  const mac = page.locator('.dev-row').filter({ hasText: 'This computer' })
   const browserRow = page.locator('.dev-row').filter({ hasText: 'this browser' })
   await expect(mac).toBeVisible()
   await expect(browserRow).toBeVisible()
@@ -78,7 +78,7 @@ test('This Mac: the Trusted chip on the name line, the same row height, "where a
   const middles = await mac.evaluate((row) => {
     const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
     let name: Text | null = null
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent?.includes('This Mac')) name = n as Text
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent?.includes('This computer')) name = n as Text
     const chip = [...row.querySelectorAll('.al-chip')].find((c) => c.textContent?.includes('Trusted'))
     if (!name || !chip) return null
     const range = document.createRange()
@@ -87,10 +87,10 @@ test('This Mac: the Trusted chip on the name line, the same row height, "where a
     const b = chip.getBoundingClientRect()
     return { name: a.top + a.height / 2, chip: b.top + b.height / 2 }
   })
-  expect(middles, 'This Mac has a name and a Trusted chip').not.toBeNull()
+  expect(middles, 'This computer has a name and a Trusted chip').not.toBeNull()
   expect(Math.abs(middles!.chip - middles!.name), 'the chip is centred on the name line').toBeLessThanOrEqual(2)
   const [macBox, browserBox] = [(await mac.boundingBox())!, (await browserRow.boundingBox())!]
-  expect(Math.abs(macBox.height - browserBox.height), 'This Mac’s row is as tall as the others').toBeLessThanOrEqual(1)
+  expect(Math.abs(macBox.height - browserBox.height), 'This computer’s row is as tall as the others').toBeLessThanOrEqual(1)
   await expect(mac).not.toContainText('seen never')
   await expect(mac).toContainText('where agentloft runs')
 })

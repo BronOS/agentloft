@@ -180,12 +180,12 @@ impl Default for MemModel {
 }
 
 impl MemModel {
-    /// A model with the trusted `local` device ("This Mac"), as the store's first migration seeds it.
+    /// A model with the trusted `local` device ("This computer"), as the store's migrations seed it.
     pub fn new(now: Time) -> MemModel {
         let mut mem = Mem::default();
         let local = DeviceRecord {
             id: DeviceId::local(),
-            name: "This Mac".into(),
+            name: "This computer".into(),
             trusted: true,
             created: now,
             last_seen: None,

@@ -24,7 +24,7 @@ pub use layout::guest_layout;
 /// and scope are read from the live record by [`Lookup::grant`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Identity {
-    /// An owner device; `local` is the token file's ("This Mac").
+    /// An owner device; `local` is the token file's ("This computer").
     Owner { device: DeviceId },
     /// `aloft` on the daemon's socket with no token: the person at a shell prompt.
     LocalShell,

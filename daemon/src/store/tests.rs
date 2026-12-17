@@ -94,7 +94,7 @@ fn the_local_device_is_seeded_trusted_without_a_hash() {
             })
         })
         .unwrap();
-    assert_eq!((name.as_str(), trusted, hash), ("This Mac", 1, None));
+    assert_eq!((name.as_str(), trusted, hash), ("This computer", 1, None));
     // Any other device needs a hash.
     let err = store
         .write(|tx| tx.execute("INSERT INTO devices (id, name, trusted, created_at) VALUES ('d_x', 'x', 0, 0)", []));
