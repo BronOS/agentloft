@@ -1,6 +1,6 @@
 //! `state.sync`: the caller's snapshot and where its event stream stands (ADR 0019).
 
-use agentloft_protocol::{ErrorCode, StateSnapshot, StateSync, TabsChanged, TabsChangedData, WireError};
+use agentloft_protocol::{ErrorCode, LayoutChanged, LayoutChangedData, StateSnapshot, StateSync, WireError};
 
 use crate::access::{Grant, principal_kind, view_snapshot};
 use crate::outbox::Outbox;
@@ -22,19 +22,21 @@ pub fn register(r: &mut Router<State>) {
     });
 }
 
-/// A guest's tab list as of `full`, taken at the outbox's seq, recorded as already sent: a list that has not changed
+/// A guest's layout and tab list as of `full`, taken at the outbox's seq, recorded as already sent: a list that has not changed
 /// for the guest is not sent again. At `hello` and at every `state.sync`, so a client that never syncs learns
 /// nothing from a change outside its view either.
 pub(crate) fn seed_tab_list(grant: &Grant, full: &StateSnapshot, outbox: &Outbox) {
     if let Grant::Guest { project, .. } = grant {
         let tabs = full.tabs.iter().filter(|t| &t.project == project).cloned().collect();
-        outbox.seed::<TabsChanged>(full.seq, &TabsChangedData { project: project.clone(), tabs });
+        let Some(layout) = full.layouts.iter().find(|l| &l.project == project) else { return };
+        let data = LayoutChangedData { project: project.clone(), rev: layout.rev, layout: layout.layout.clone(), tabs };
+        outbox.seed::<LayoutChanged>(full.seq, &data);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use agentloft_protocol::{TabsChanged, TabsChangedData};
+    use agentloft_protocol::{LayoutChanged, LayoutChangedData};
     use serde_json::json;
 
     use crate::state::{fake, guest, owner};
@@ -58,11 +60,13 @@ mod tests {
         let g = Conn::new(&f.state, guest(1), 2);
         g.call(&r, &f.state, "state.sync", json!({})).unwrap();
         let live = f.state.live_status();
-        let tabs = f.state.model.snapshot(live.as_ref(), &mut || 0).tabs;
-        let mut list = TabsChangedData { project: agentloft_protocol::ProjectId("p1".into()), tabs };
-        assert!(!g.caller.outbox.send_event::<TabsChanged>(&list), "the list it synced");
+        let full = f.state.model.snapshot(live.as_ref(), &mut || 0);
+        let (tabs, l) = (full.tabs, full.layouts[0].clone());
+        let mut list = LayoutChangedData { project: l.project, rev: l.rev, layout: l.layout, tabs };
+        assert!(!g.caller.outbox.send_event::<LayoutChanged>(&list), "the list it synced");
         list.tabs.clear();
-        assert!(g.caller.outbox.send_event::<TabsChanged>(&list), "its tab went away: a change");
+        list.layout = Default::default();
+        assert!(g.caller.outbox.send_event::<LayoutChanged>(&list), "its tab went away: a change");
     }
 
     /// The reviewer's case end to end: a guest who sees one tab syncs, then the owner opens another tab; the list the

@@ -4,6 +4,7 @@
 import type {
   AccessInfo,
   Events,
+  Layout,
   PrincipalKind,
   ProjectId,
   ProjectInfo,
@@ -15,8 +16,13 @@ import type {
 export interface Model {
   readonly me: PrincipalKind
   readonly projects: readonly ProjectInfo[]
-  /** Each project's tabs, in the order they were opened. */
+  /** Each project's terminals, in its layout's order. */
   readonly tabs: Readonly<Record<ProjectId, readonly TabInfo[]>>
+  /** Each project's layout and the revision that holds it. */
+  readonly layouts: Readonly<Record<ProjectId, { readonly rev: number; readonly layout: Layout }>>
+  /** Per project, the terminals the daemon moved to a tab of their own when it read a layout it could not use
+   * (as of the snapshot; told once per daemon run). */
+  readonly repaired: Readonly<Record<ProjectId, readonly number[]>>
   readonly settings: Settings | null
   readonly access: AccessInfo | null
   /** Folders opened recently, newest first (the owner's only). */
@@ -27,7 +33,22 @@ export function fromSnapshot(s: StateSnapshot): Model {
   const tabs: Record<ProjectId, TabInfo[]> = {}
   for (const p of s.projects) tabs[p.id] = []
   for (const t of s.tabs) (tabs[t.project] ??= []).push(t)
-  return { me: s.me, projects: s.projects, tabs, settings: s.settings, access: s.access, recent: s.recent ?? [] }
+  const layouts: Record<ProjectId, { rev: number; layout: Layout }> = {}
+  const repaired: Record<ProjectId, number[]> = {}
+  for (const l of s.layouts) {
+    layouts[l.project] = { rev: l.rev, layout: l.layout }
+    if (l.repaired.length > 0) repaired[l.project] = l.repaired
+  }
+  return {
+    me: s.me,
+    projects: s.projects,
+    tabs,
+    layouts,
+    repaired,
+    settings: s.settings,
+    access: s.access,
+    recent: s.recent ?? [],
+  }
 }
 
 export type Change = { [T in keyof Events]: { topic: T; data: Events[T] } }[keyof Events]
@@ -42,33 +63,25 @@ export function apply(m: Model, c: Change): Model {
     }
     case 'project.removed': {
       const { [c.data.project]: _gone, ...tabs } = m.tabs
-      return { ...m, projects: m.projects.filter((x) => x.id !== c.data.project), tabs }
+      const { [c.data.project]: _layout, ...layouts } = m.layouts
+      return { ...m, projects: m.projects.filter((x) => x.id !== c.data.project), tabs, layouts }
     }
-    case 'tabs.changed':
-      return { ...m, tabs: { ...m.tabs, [c.data.project]: c.data.tabs } }
+    case 'layout.changed': {
+      const { project, rev, layout, tabs } = c.data
+      return { ...m, tabs: { ...m.tabs, [project]: tabs }, layouts: { ...m.layouts, [project]: { rev, layout } } }
+    }
     case 'terminal.changed': {
       const t = c.data
       const list = m.tabs[t.project] ?? []
       const at = list.findIndex((x) => x.terminal === t.terminal)
       return { ...m, tabs: { ...m.tabs, [t.project]: at < 0 ? [...list, t] : list.map((x, i) => (i === at ? t : x)) } }
     }
-    case 'terminal.exit': {
-      // The tab's own change follows; until it does, the tab is shown as exited rather than running.
-      const { terminal, code } = c.data
-      for (const [project, list] of Object.entries(m.tabs)) {
-        const at = list.findIndex((x) => x.terminal === terminal)
-        if (at < 0) continue
-        if (list[at]!.state.kind !== 'running') return m
-        const tab: TabInfo = { ...list[at]!, state: { kind: 'exited', code } }
-        return { ...m, tabs: { ...m.tabs, [project]: list.map((x, i) => (i === at ? tab : x)) } }
-      }
-      return m
-    }
     case 'settings.changed':
       return { ...m, settings: c.data }
     case 'access.changed':
       return { ...m, access: c.data }
     case 'terminal.size':
+    case 'frame.event':
       return m
   }
 }

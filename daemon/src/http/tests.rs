@@ -73,7 +73,7 @@ pub(crate) async fn start_with(files: Option<&[(&str, &str)]>, front_clock: Arc<
     let spawner = Spawner {
         backend: Some(Arc::new(FakeBackend::new(FakeScript::default()))),
         grid: Arc::new(|c, r| Box::new(ReplayGrid::new(c, r))),
-        env: Vec::new(),
+        env: std::sync::Arc::new(Vec::new),
     };
     let state = Arc::new(State::new(spawner, ports));
     mem.wire(open.clone(), state.live_status());

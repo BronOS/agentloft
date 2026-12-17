@@ -208,6 +208,7 @@ impl Projects for SqlDomains {
 
 #[cfg(test)]
 mod tests {
+    use crate::ports::CreateTab as _;
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
@@ -233,8 +234,8 @@ mod tests {
         let d = domains();
         let p = d.add(work.path().to_path_buf()).unwrap().id;
         let keep = d.add(other.path().to_path_buf()).unwrap().id;
-        let t = d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
-        let kept = d.create_terminal(&keep, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+        let t = d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+        let kept = d.create_tab(&keep, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
         let invite = |hash, scope| NewInvite {
             project: p.clone(),
             name: "Ann".into(),
@@ -246,7 +247,15 @@ mod tests {
         d.create_invite(invite([1; 32], Scope::Only(BTreeSet::from([t])))).unwrap();
         let guest = d.redeem_invite(&[1; 32], Time(2_000), [2; 32]).unwrap();
         d.create_invite(invite([3; 32], Scope::All)).unwrap();
-        let entry = |id: &str, scope| MenuEntry { id: id.into(), label: id.into(), launch: Launch::Shell, scope };
+        let entry = |id: &str, scope| MenuEntry {
+            id: id.into(),
+            label: id.into(),
+            launch: Launch::Shell,
+            scope,
+            place: Default::default(),
+            size: None,
+            shortcut: None,
+        };
         d.set(SettingChange::NewTabMenu(vec![
             entry("shell", MenuScope::All),
             entry("here", MenuScope::Project(p.clone())),
@@ -257,7 +266,7 @@ mod tests {
         d.retire(&p).unwrap();
         assert_eq!(d.resolve(&Target::Project(p.clone())), None, "retired: resolves to nothing");
         assert_eq!(d.resolve(&Target::Terminal(t)), None);
-        assert!(d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).is_err(), "no new tab");
+        assert!(d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).is_err(), "no new tab");
         d.create_invite(invite([5; 32], Scope::All)).unwrap_err();
         assert!(d.redeem_invite(&[3; 32], Time(2_000), [4; 32]).is_err(), "no new guest");
 

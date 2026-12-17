@@ -1,4 +1,4 @@
-import type { ServerMessage, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { CLOSE_DAEMON_STOPPED, type ServerMessage, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryStorage, snapshot, StubSocket } from '../../test/daemon-stub.ts'
 import { backoffMs, Session } from './session.ts'
@@ -147,6 +147,32 @@ describe('connect and sync', () => {
     StubSocket.hello = null
     await until(() => StubSocket.opened.length === 2)
     StubSocket.opened[1]!.serve((r) => ({ type: 'response', id: r.id, result: r.method === 'state.sync' ? snapshot() : {} }))
+    await until(() => s.view.status.kind === 'live')
+    s.stop()
+  })
+
+  it('a stop is not a lost connection: said so, retried quietly, and live again when the daemon is back', async () => {
+    const s = start()
+    await until(() => StubSocket.opened.length === 1)
+    serve(0)
+    await until(() => s.view.status.kind === 'live')
+    StubSocket.opened[0]!.serverClose(CLOSE_DAEMON_STOPPED, 'stopped')
+    await until(() => s.view.status.kind === 'stopped')
+    expect(s.view.model, 'nothing stale is shown').toBeNull()
+    // A failed try keeps it stopped: no reconnect countdown.
+    StubSocket.hello = () => {
+      const sock = StubSocket.opened.at(-1)!
+      queueMicrotask(() => sock.serverClose(1006))
+      return null
+    }
+    s.retryNow()
+    await until(() => StubSocket.opened.length === 2)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(s.view.status.kind).toBe('stopped')
+    StubSocket.hello = null
+    s.retryNow()
+    await until(() => StubSocket.opened.length === 3)
+    serve(2)
     await until(() => s.view.status.kind === 'live')
     s.stop()
   })

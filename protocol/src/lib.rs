@@ -51,4 +51,4 @@ pub use methods::*;
 
 /// The protocol version a `hello` carries; a `hello` with another version is answered `protocolMismatch` and closed
 /// (foundations §6, "Versions").
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;

@@ -42,6 +42,8 @@ export class TerminalStream {
   #offs: (() => void)[] = []
   #disposed = false
   #resyncing = false
+  /** The run whose end the sink was told. */
+  #exitedRun: number | null = null
 
   constructor(client: StreamClient, terminal: number, sink: StreamSink, opts: StreamOptions) {
     this.#client = client
@@ -55,8 +57,11 @@ export class TerminalStream {
       client.on('terminal.size', (d) => {
         if (d.terminal === terminal && !this.#disposed) sink.size(d.cols, d.rows, d.owner)
       }),
-      client.on('terminal.exit', (d) => {
-        if (d.terminal === terminal && !this.#disposed) sink.exit(d.code)
+      // A run's end comes as its tab's new state; told once per run, however often the tab changes after.
+      client.on('terminal.changed', (d) => {
+        if (d.terminal !== terminal || this.#disposed || d.state.kind !== 'exited' || d.run === this.#exitedRun) return
+        this.#exitedRun = d.run
+        sink.exit(d.state.code)
       }),
     )
   }

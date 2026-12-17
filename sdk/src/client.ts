@@ -17,6 +17,7 @@ import {
   type Events,
   type Methods,
   type PrincipalKind,
+  type LayoutRefusal,
   type ServerMessage,
   type StateSnapshot,
 } from './protocol.gen.ts'
@@ -28,10 +29,13 @@ export class ProtocolError extends Error {
   readonly code: ErrorCode
   /** With `limited` only: milliseconds until the call may succeed. */
   readonly retryMs: number | undefined
-  constructor(code: ErrorCode, message: string, retryMs?: number) {
+  /** With `failed` from a layout change only: why it changed nothing. */
+  readonly refusal: LayoutRefusal | undefined
+  constructor(code: ErrorCode, message: string, retryMs?: number, refusal?: LayoutRefusal) {
     super(`${code}: ${message}`)
     this.code = code
     this.retryMs = retryMs
+    this.refusal = refusal
   }
 }
 
@@ -57,11 +61,11 @@ type EventHandler = (data: never, seq: number) => void
 type Held = { topic: string; data: unknown; seq: number }
 
 /** The topics a snapshot covers: their events are delivered only past the snapshot's `seq`. `terminal.size` and
- * `terminal.exit` are not among them and are always delivered. */
+ * `frame.event` are not among them and are always delivered. */
 export const SNAPSHOT_TOPICS: ReadonlySet<string> = new Set([
   'project.changed',
   'project.removed',
-  'tabs.changed',
+  'layout.changed',
   'terminal.changed',
   'settings.changed',
   'access.changed',
@@ -110,10 +114,16 @@ export class Client {
     })
   }
 
-  /** Opens a connection and says hello. Rejects with the daemon's error when it refuses the token. */
-  static connect(url: string, token: string, timeoutMs = 10_000): Promise<Client> {
+  /** Opens a connection and says hello. Rejects with the daemon's error when it refuses the token. `make` opens the
+   * socket (a desktop app passes one over the daemon's local socket); by default a browser WebSocket to `url`. */
+  static connect(
+    url: string,
+    token: string,
+    timeoutMs = 10_000,
+    make: (url: string) => WebSocket = (u) => new WebSocket(u),
+  ): Promise<Client> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url)
+      const ws = make(url)
       ws.binaryType = 'arraybuffer'
       const timer = setTimeout(() => {
         ws.close()
@@ -235,7 +245,7 @@ export class Client {
     if (!pending) return
     this.#pending.delete(msg.id)
     if (msg.type === 'response') pending.resolve(msg.result)
-    else pending.reject(new ProtocolError(msg.error.code, msg.error.message, msg.error.retryMs))
+    else pending.reject(new ProtocolError(msg.error.code, msg.error.message, msg.error.retryMs, msg.error.refusal))
   }
 
   #onEvent(topic: string, data: unknown, seq: number): void {

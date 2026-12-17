@@ -3,7 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use agentloft_protocol::{CloseOnExit, MenuEntry, MenuScope, Scheme, SettingChange, Settings, SettingsChanged, Theme};
+use agentloft_protocol::{
+    CloseOnExit, EntryPlace, KeyPreset, MenuEntry, MenuScope, Preset, Scheme, SettingChange, Settings, SettingsChanged,
+    Theme, WhenAppQuits,
+};
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, name_ok};
@@ -20,8 +23,15 @@ const MAX_ENTRY_ID: usize = 64;
 /// The settings of a new install (the settings mock-up's defaults). `claude` and `codex` are plain commands the
 /// person may edit or delete: no behaviour hangs on them.
 pub fn defaults() -> Settings {
-    let entry =
-        |id: &str, label: &str, launch| MenuEntry { id: id.into(), label: label.into(), launch, scope: MenuScope::All };
+    let entry = |id: &str, label: &str, launch| MenuEntry {
+        id: id.into(),
+        label: label.into(),
+        launch,
+        scope: MenuScope::All,
+        place: EntryPlace::Tab,
+        size: None,
+        shortcut: None,
+    };
     let command = |p: &str| Launch::Command { argv: vec![p.into()] };
     Settings {
         theme: Theme::Hearth,
@@ -37,8 +47,14 @@ pub fn defaults() -> Settings {
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
         close_on_exit: CloseOnExit::Success,
+        overlay_size: 90,
+        key_preset: KeyPreset { mac: Preset::Cmd, other: Preset::Ctrl },
+        when_app_quits: WhenAppQuits::Keep,
     }
 }
+
+/// The overlay sizes the setting takes, percent of the window.
+pub const OVERLAY_SIZES: [u8; 5] = [100, 90, 80, 70, 60];
 
 /// Every setting as stored: one key per field, named as on the wire.
 fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
@@ -55,6 +71,9 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("newTabDefault", v(&s.new_tab_default)),
         ("switchToOpened", v(&s.switch_to_opened)),
         ("closeOnExit", v(&s.close_on_exit)),
+        ("overlaySize", v(&s.overlay_size)),
+        ("keyPreset", v(&s.key_preset)),
+        ("whenAppQuits", v(&s.when_app_quits)),
     ]
 }
 
@@ -105,6 +124,9 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::NewTabDefault(v) => s.new_tab_default = v,
         SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
         SettingChange::CloseOnExit(v) => s.close_on_exit = v,
+        SettingChange::OverlaySize(v) => s.overlay_size = v,
+        SettingChange::KeyPreset(v) => s.key_preset = v,
+        SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
     }
 }
 
@@ -123,6 +145,9 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
             invalid(format!("termSize is {} to {}", TERM_SIZES.start(), TERM_SIZES.end()))
         }
         SettingChange::TermFont(v) => name_ok(v).map(drop),
+        SettingChange::OverlaySize(v) if !OVERLAY_SIZES.contains(v) => {
+            invalid("overlaySize is 100, 90, 80, 70 or 60".into())
+        }
         SettingChange::NewTabMenu(entries) => {
             let mut ids = BTreeSet::new();
             for e in entries {
@@ -161,7 +186,10 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::Scheme(_)
         | SettingChange::CursorBlink(_)
         | SettingChange::SwitchToOpened(_)
-        | SettingChange::CloseOnExit(_) => Ok(()),
+        | SettingChange::CloseOnExit(_)
+        | SettingChange::OverlaySize(_)
+        | SettingChange::KeyPreset(_)
+        | SettingChange::WhenAppQuits(_) => Ok(()),
     }
 }
 
@@ -208,7 +236,15 @@ mod tests {
     }
 
     fn entry(id: &str, label: &str, launch: Launch, scope: MenuScope) -> MenuEntry {
-        MenuEntry { id: id.into(), label: label.into(), launch, scope }
+        MenuEntry {
+            id: id.into(),
+            label: label.into(),
+            launch,
+            scope,
+            place: Default::default(),
+            size: None,
+            shortcut: None,
+        }
     }
 
     #[test]

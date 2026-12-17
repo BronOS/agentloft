@@ -31,7 +31,7 @@ test.beforeAll(async () => {
   const menu = (await sync(client)).settings!.newTabMenu
   await client.call('settings.set', {
     key: 'newTabMenu',
-    value: [...menu, { id: 'qa-hi', label: 'hi', launch: { kind: 'command', argv: ['sh', '-c', 'echo hi; sleep 600'] }, scope: 'all' }],
+    value: [...menu, { id: 'qa-hi', label: 'hi', launch: { kind: 'command', argv: ['sh', '-c', 'echo hi; sleep 600'] }, scope: 'all', place: 'tab' }],
   })
 })
 test.afterAll(() => daemon?.stop())

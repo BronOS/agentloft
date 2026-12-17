@@ -44,7 +44,7 @@ function EntryDialog({
     if (!ok) return
     const launch: Launch = kind === 'shell' || !split.ok ? { kind: 'shell' } : { kind: 'command', argv: split.argv }
     const s: MenuScope = scope === 'all' ? 'all' : { project: scope }
-    onSave({ id: entry?.id ?? crypto.randomUUID(), label: label.trim(), launch, scope: s })
+    onSave({ ...entry, id: entry?.id ?? crypto.randomUUID(), label: label.trim(), launch, scope: s, place: entry?.place ?? 'tab' })
     onClose()
   }
   return (
@@ -165,7 +165,7 @@ export function NewTabMenu() {
             <span className="grip" title="Drag to reorder" aria-hidden="true">
               <Icon name="grip" />
             </span>
-            <KindMark kind={e.launch.kind} />
+            <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
             <span className="lbl">{e.label}</span>
             <span className="m">{launchHint(e.launch)}</span>
             <span className="al-chip">{scopeName(e)}</span>

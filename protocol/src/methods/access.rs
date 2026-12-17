@@ -88,6 +88,11 @@ pub struct AccessInviteParams {
     /// The tabs for scope `only`; must be empty for `all`.
     pub tabs: Vec<TerminalId>,
     pub expires: InviteExpiry,
+    /// From a desktop window signed in by a ticket: the one-time approval the app's own connection got after the person
+    /// allowed it (`access.approve`). Ignored elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -172,7 +177,12 @@ impl Method for AccessRemoveDevice {
 // ---- access.pairLink --------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct AccessPairLinkParams {}
+pub struct AccessPairLinkParams {
+    /// From a desktop window signed in by a ticket: the one-time approval for `pair` (`access.approve`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -192,6 +202,69 @@ impl Method for AccessPairLink {
     type Params = AccessPairLinkParams;
     type Result = AccessPairLinkResult;
     fn target(_: &AccessPairLinkParams) -> Target {
+        Target::None
+    }
+}
+
+// ---- access.windowTicket, access.approve ------------------------------------------------------------------------
+
+/// A one-time ticket a desktop window sends in `hello` in place of a credential.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessWindowTicketResult {
+    pub ticket: String,
+    /// RFC 3339.
+    pub expires_at: String,
+}
+
+pub struct AccessWindowTicket;
+
+impl Method for AccessWindowTicket {
+    const NAME: &'static str = "access.windowTicket";
+    const DOC: &'static str =
+        "A one-time ticket that signs one desktop window in as this device, for the app's own connection.";
+    const CAPABILITY: Capability = Capability::AccessWiden;
+    type Params = Empty;
+    type Result = AccessWindowTicketResult;
+    fn target(_: &Empty) -> Target {
+        Target::None
+    }
+}
+
+/// What a person allowed in the system's own dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Approve {
+    /// Pairing a device, or opening sign-in on this machine.
+    Pair,
+    /// Inviting a guest into this project.
+    Invite { project: ProjectId },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AccessApproveParams {
+    pub what: Approve,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessApproveResult {
+    /// Spent by one `access.pairLink` or `access.invite` for exactly what was allowed.
+    pub approval: String,
+    /// RFC 3339.
+    pub expires_at: String,
+}
+
+pub struct AccessApprove;
+
+impl Method for AccessApprove {
+    const NAME: &'static str = "access.approve";
+    const DOC: &'static str =
+        "After the person allowed it in a system dialog: a one-time approval for a desktop window's widening call.";
+    const CAPABILITY: Capability = Capability::AccessWiden;
+    type Params = AccessApproveParams;
+    type Result = AccessApproveResult;
+    fn target(_: &AccessApproveParams) -> Target {
         Target::None
     }
 }

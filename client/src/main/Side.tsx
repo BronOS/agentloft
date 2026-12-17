@@ -164,6 +164,7 @@ export function entriesFor(menu: readonly MenuEntry[], project: string): MenuEnt
 }
 
 export function launchHint(l: Launch): string {
+  if (l.kind === 'agent') return l.agent
   return l.kind === 'shell' ? 'login shell' : commandLine(l.argv)
 }
 
@@ -192,7 +193,7 @@ export function PlusMenu({
       <div className="al-menu-cap">Terminal</div>
       {entries.map((e) => (
         <MenuItem key={e.id} onSelect={() => onOpen(e.launch, e.launch.kind === 'shell' ? undefined : e.label)}>
-          <KindMark kind={e.launch.kind} />
+          <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
           <span className="al-lbl">{e.label}</span>
           <span className="al-hint">{launchHint(e.launch)}</span>
           {e.id === defaultId ? <span className="al-key">default</span> : null}

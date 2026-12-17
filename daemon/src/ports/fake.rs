@@ -9,12 +9,12 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use agentloft_protocol::{
     AccessChanged, AccessInfo, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, MenuEntry, MenuScope,
     PrincipalKind, ProjectChanged, ProjectColor, ProjectId, ProjectRemoved, ProjectRemovedData, ScopeKind,
-    SettingChange, Settings, SettingsChanged, StateSnapshot, TabsChanged, TabsChangedData, Target, TerminalChanged,
-    TerminalId, Theme,
+    SettingChange, Settings, SettingsChanged, StateSnapshot, Target, TerminalChanged, TerminalId, Theme,
 };
 
 use super::*;
-use crate::access::Visible;
+use crate::access::{Place, Visible};
+use agentloft_protocol::{Layout, LayoutChanged, LayoutChangedData, LayoutItem, ProjectLayout};
 
 /// The longest name (project, guest, tab title, menu label), in characters.
 pub const MAX_NAME: usize = 200;
@@ -41,8 +41,15 @@ const LAST_SEEN_EVERY_MS: i64 = 60_000;
 
 /// A new install's settings, as the store has them.
 pub fn default_settings() -> Settings {
-    let entry =
-        |id: &str, label: &str, launch| MenuEntry { id: id.into(), label: label.into(), launch, scope: MenuScope::All };
+    let entry = |id: &str, label: &str, launch| MenuEntry {
+        id: id.into(),
+        label: label.into(),
+        launch,
+        scope: MenuScope::All,
+        place: agentloft_protocol::EntryPlace::Tab,
+        size: None,
+        shortcut: None,
+    };
     let command = |p: &str| Launch::Command { argv: vec![p.into()] };
     Settings {
         theme: Theme::Hearth,
@@ -58,6 +65,12 @@ pub fn default_settings() -> Settings {
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
         close_on_exit: agentloft_protocol::CloseOnExit::Success,
+        overlay_size: 90,
+        key_preset: agentloft_protocol::KeyPreset {
+            mac: agentloft_protocol::Preset::Cmd,
+            other: agentloft_protocol::Preset::Ctrl,
+        },
+        when_app_quits: agentloft_protocol::WhenAppQuits::Keep,
     }
 }
 
@@ -70,6 +83,8 @@ struct Mem {
     /// In tab order.
     terminals: Vec<TerminalRecord>,
     program_titles: HashMap<TerminalId, String>,
+    /// Each project's layout revision, from 0.
+    revs: HashMap<ProjectId, u32>,
     settings: Option<Settings>,
     recent: Vec<String>,
     devices: BTreeMap<DeviceId, DeviceRecord>,
@@ -97,6 +112,20 @@ impl Mem {
 
     fn settings(&self) -> Settings {
         self.settings.clone().unwrap_or_else(default_settings)
+    }
+
+    fn bump(&mut self, project: &ProjectId) {
+        let rev = self.revs.entry(project.clone()).or_default();
+        *rev = rev.wrapping_add(1);
+    }
+
+    fn layout(&self, project: &ProjectId) -> ProjectLayout {
+        ProjectLayout {
+            project: project.clone(),
+            rev: self.revs.get(project).copied().unwrap_or(0),
+            layout: flat_layout(&self.terminals, project),
+            repaired: Vec::new(),
+        }
     }
 
     fn access(&self) -> AccessInfo {
@@ -221,14 +250,15 @@ impl MemModel {
         }
     }
 
-    fn send_tabs(&self, project: &ProjectId) {
-        let (records, titles) = {
+    fn send_layout(&self, project: &ProjectId) {
+        let (records, titles, layout) = {
             let m = self.read();
             let records: Vec<_> = m.terminals.iter().filter(|t| &t.project == project).cloned().collect();
-            (records, m.program_titles.clone())
+            (records, m.program_titles.clone(), m.layout(project))
         };
         let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), self.status(r.id))).collect();
-        self.send::<TabsChanged>(&TabsChangedData { project: project.clone(), tabs });
+        let data = LayoutChangedData { project: project.clone(), rev: layout.rev, layout: layout.layout, tabs };
+        self.send::<LayoutChanged>(&data);
     }
 
     fn send_tab(&self, id: TerminalId) {
@@ -308,20 +338,33 @@ impl Model for MemModel {
         match target {
             Target::None => Some(Resolved::None),
             Target::Project(id) => m.project(id).map(|p| Resolved::Project(p.id.clone())),
-            Target::Terminal(id) => m
-                .terminal(*id)
-                .filter(|t| m.project(&t.project).is_some())
-                .map(|t| Resolved::Terminal { id: t.id, project: t.project.clone() }),
+            Target::Terminal(id) => {
+                m.terminal(*id).filter(|t| m.project(&t.project).is_some()).map(|t| Resolved::Terminal {
+                    id: t.id,
+                    project: t.project.clone(),
+                    opener: t.opened_by.clone(),
+                    place: Place::Main,
+                })
+            }
+            Target::Layout { project, items } => {
+                let p = m.project(project)?;
+                let here = |item: &LayoutItem| match item {
+                    LayoutItem::Terminal { terminal } => m.terminal(*terminal).is_some_and(|t| &t.project == project),
+                    LayoutItem::Node { .. } => false,
+                };
+                items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
+            }
         }
     }
 
     fn snapshot(&self, status: &dyn LiveStatus, seq: &mut dyn FnMut() -> u32) -> StateSnapshot {
         let _emit = self.emitting();
-        let (projects, records, titles, settings, access, recent) = {
+        let (projects, records, titles, settings, access, recent, layouts) = {
             let m = self.read();
             let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
             let records: Vec<_> = m.terminals.iter().filter(|t| m.project(&t.project).is_some()).cloned().collect();
-            (projects, records, m.program_titles.clone(), m.settings(), m.access(), m.recent.clone())
+            let layouts: Vec<_> = projects.iter().map(|p: &agentloft_protocol::ProjectInfo| m.layout(&p.id)).collect();
+            (projects, records, m.program_titles.clone(), m.settings(), m.access(), m.recent.clone(), layouts)
         };
         let seq = seq();
         let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), status.status(r.id))).collect();
@@ -330,6 +373,7 @@ impl Model for MemModel {
             me: PrincipalKind::LocalShell,
             projects,
             tabs,
+            layouts,
             settings: Some(settings),
             access: Some(access),
             recent: Some(recent),
@@ -346,17 +390,17 @@ impl Model for MemModel {
 }
 
 impl Records for MemModel {
-    fn create_terminal(
-        &self,
-        project: &ProjectId,
-        launch: Launch,
-        title: Option<String>,
-        by: &Identity,
-    ) -> Result<TerminalRecord, DomainError> {
+    fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
+        let frame = new.frame();
+        let NewTerminal { project, launch, title, by, agent, .. } = new;
+        let project = &project;
         if let Launch::Command { argv } = &launch
             && argv.first().is_none_or(|p| p.is_empty())
         {
-            return Err(DomainError::Invalid("a command needs a program".into()));
+            return Err(DomainError::Invalid("a command needs a program".into()).into());
+        }
+        if let Launch::Agent { .. } = &launch {
+            return Err(DomainError::Invalid("an agent's launch is resolved to its command first".into()).into());
         }
         let title = match title {
             Some(t) if !t.trim().is_empty() => Some(name_ok(&t)?),
@@ -365,23 +409,66 @@ impl Records for MemModel {
         let _emit = self.emitting();
         let mut m = self.write();
         if m.project(project).is_none() {
-            return Err(DomainError::NotFound);
+            return Err(DomainError::NotFound.into());
         }
         let id = TerminalId(next(&mut m.last_terminal)?);
-        let record = TerminalRecord { id, project: project.clone(), launch, title, opened_by: by.clone() };
+        let record = TerminalRecord { id, project: project.clone(), launch, title, opened_by: by, agent, frame };
         // After the project's last tab and before the next project's first, as the store reads them back.
         let rank = |p: &ProjectId| m.projects.iter().position(|q| &q.id == p);
         let mine = rank(project);
         let at = m.terminals.iter().position(|t| rank(&t.project) > mine).unwrap_or(m.terminals.len());
         m.terminals.insert(at, record.clone());
-        Ok(record)
+        m.bump(project);
+        Ok(Created::New(record))
+    }
+
+    fn set_frame(&self, id: TerminalId, change: FrameChange) -> Result<(), DomainError> {
+        let _emit = self.emitting();
+        {
+            let mut m = self.write();
+            let record = m.terminals.iter_mut().find(|t| t.id == id).ok_or(DomainError::NotFound)?;
+            let mut frame = record.frame.clone().unwrap_or(agentloft_protocol::Frame {
+                title: None,
+                buttons: Vec::new(),
+                by: change.by.clone(),
+            });
+            if let Some(title) = change.title {
+                frame.title = Some(title).filter(|t| !t.trim().is_empty());
+            }
+            if let Some(buttons) = change.buttons {
+                frame.buttons = buttons;
+            }
+            frame.by = change.by;
+            record.frame = Some(frame);
+        }
+        self.send_tab(id);
+        Ok(())
+    }
+
+    fn clear_buttons(&self, ids: &[TerminalId]) {
+        let _emit = self.emitting();
+        let cleared: Vec<TerminalId> = {
+            let mut m = self.write();
+            m.terminals
+                .iter_mut()
+                .filter(|t| ids.contains(&t.id))
+                .filter_map(|t| {
+                    let frame = t.frame.as_mut().filter(|f| !f.buttons.is_empty())?;
+                    frame.buttons.clear();
+                    Some(t.id)
+                })
+                .collect()
+        };
+        for id in cleared {
+            self.send_tab(id);
+        }
     }
 
     fn opened(&self, id: TerminalId) {
         let _emit = self.emitting();
         let project = self.read().terminal(id).map(|t| t.project.clone());
         if let Some(project) = project {
-            self.send_tabs(&project);
+            self.send_layout(&project);
             self.send_tab(id);
         }
     }
@@ -432,9 +519,11 @@ impl Records for MemModel {
                     scopes_changed |= ids.remove(&id);
                 }
             }
-            (m.terminals.remove(at).project, scopes_changed)
+            let project = m.terminals.remove(at).project;
+            m.bump(&project);
+            (project, scopes_changed)
         };
-        self.send_tabs(&project);
+        self.send_layout(&project);
         if scopes_changed {
             self.send_access();
         }
@@ -574,6 +663,19 @@ impl Projects for MemModel {
     }
 }
 
+impl Layouts for MemModel {
+    fn change(&self, _: &ProjectId, _: LayoutChange) -> Result<u32, LayoutError> {
+        Err(DomainError::Store("not built".into()).into())
+    }
+
+    fn layout(&self, project: &ProjectId) -> Option<(u32, Layout)> {
+        let m = self.read();
+        m.project(project)?;
+        let l = m.layout(project);
+        Some((l.rev, l.layout))
+    }
+}
+
 impl SettingsStore for MemModel {
     fn set(&self, change: SettingChange) -> Result<Settings, DomainError> {
         let invalid = |why: String| Err(DomainError::Invalid(why));
@@ -624,6 +726,10 @@ impl SettingsStore for MemModel {
                 }
                 SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
                 SettingChange::CloseOnExit(v) => s.close_on_exit = v,
+                SettingChange::OverlaySize(v) if [100, 90, 80, 70, 60].contains(&v) => s.overlay_size = v,
+                SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
+                SettingChange::KeyPreset(v) => s.key_preset = v,
+                SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
             }
             // The default names the shell or an entry in the menu; if its entry went, the shell.
             if s.new_tab_default != SHELL && !s.new_tab_menu.iter().any(|e| e.id == s.new_tab_default) {
@@ -915,8 +1021,8 @@ macro_rules! contract {
             use $crate::access::{Grant, Identity, Resolved, Scope};
             use $crate::ports::fake::RecordingFanout;
             use $crate::ports::{
-                AccessStore, DomainError, Ending, Launch, LiveStatus, Model, NewInvite, Projects, Records, Redeem,
-                SettingsStore, TabState, Time,
+                AccessStore, CreateTab, DomainError, Ending, Launch, LiveStatus, Model, NewInvite, Projects, Records,
+                Redeem, SettingsStore, TabState, Time,
             };
 
             struct Running;
@@ -924,6 +1030,8 @@ macro_rules! contract {
                 fn status(&self, _: TerminalId) -> (u32, TabState) {
                     (1, TabState::Running)
                 }
+
+                fn cut_guests(&self, _: TerminalId) {}
             }
 
             /// A real folder under `root`: a store that canonicalizes finds it.
@@ -952,10 +1060,10 @@ macro_rules! contract {
                 let m = $make;
                 let p = m.add(folder(&root, "a")).unwrap();
                 let by = Identity::LocalShell;
-                let one = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap();
-                let two = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap();
+                let one = m.create_tab(&p.id, Launch::Shell, None, &by).unwrap();
+                let two = m.create_tab(&p.id, Launch::Shell, None, &by).unwrap();
                 m.remove_terminal(one.id).unwrap();
-                let three = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap();
+                let three = m.create_tab(&p.id, Launch::Shell, None, &by).unwrap();
                 assert!(one.id < two.id && two.id < three.id, "ids count up and a removed one is not reused");
                 let order: Vec<_> = m.terminal_records().iter().map(|t| t.id).collect();
                 assert_eq!(order, vec![two.id, three.id]);
@@ -971,7 +1079,7 @@ macro_rules! contract {
                 let m = $make;
                 let p = m.add(folder(&root, "a")).unwrap();
                 let make = Launch::Command { argv: vec!["make".into()] };
-                let t = m.create_terminal(&p.id, make, None, &Identity::LocalShell).unwrap().id;
+                let t = m.create_tab(&p.id, make, None, &Identity::LocalShell).unwrap().id;
                 m.set_program_title(t, "vim notes.md".into());
                 assert_eq!(m.snapshot(&Running, &mut || 0).tabs[0].title, "vim notes.md");
                 m.clear_program_title(t);
@@ -983,8 +1091,14 @@ macro_rules! contract {
                 let root = tempfile::tempdir().unwrap();
                 let m = $make;
                 let p = m.add(folder(&root, "a")).unwrap();
-                let t = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
-                let tab = Some(Resolved::Terminal { id: t, project: p.id.clone() });
+                let t = m.create_tab(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+                let opener = Identity::LocalShell;
+                let tab = Some(Resolved::Terminal {
+                    id: t,
+                    project: p.id.clone(),
+                    opener,
+                    place: $crate::access::Place::Main,
+                });
                 m.delete_terminal(t).unwrap();
                 assert_eq!(m.resolve(&Target::Terminal(t)), tab, "its viewers can still be told its exit");
                 m.forget_terminal(t);
@@ -1002,15 +1116,20 @@ macro_rules! contract {
                 assert_eq!(m.resolve(&Target::Terminal(TerminalId(999))), None);
                 assert_eq!(m.resolve(&Target::None), Some(Resolved::None));
                 let p = m.add(folder(&root, "a")).unwrap();
-                let t = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap();
+                let t = m.create_tab(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap();
                 assert_eq!(
                     m.resolve(&Target::Terminal(t.id)),
-                    Some(Resolved::Terminal { id: t.id, project: p.id.clone() })
+                    Some(Resolved::Terminal {
+                        id: t.id,
+                        project: p.id.clone(),
+                        opener: Identity::LocalShell,
+                        place: $crate::access::Place::Main
+                    })
                 );
                 m.retire(&p.id).unwrap();
                 assert_eq!(m.resolve(&Target::Project(p.id.clone())), None, "a retired project resolves to nothing");
                 assert_eq!(m.resolve(&Target::Terminal(t.id)), None);
-                assert!(m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).is_err());
+                assert!(m.create_tab(&p.id, Launch::Shell, None, &Identity::LocalShell).is_err());
             }
 
             #[test]
@@ -1141,6 +1260,9 @@ macro_rules! contract {
                     label: id.into(),
                     launch,
                     scope: agentloft_protocol::MenuScope::All,
+                    place: agentloft_protocol::EntryPlace::Tab,
+                    size: None,
+                    shortcut: None,
                 }
             }
 
@@ -1280,7 +1402,7 @@ macro_rules! contract {
                 let root = tempfile::tempdir().unwrap();
                 let m = $make;
                 let p = m.add(folder(&root, "a")).unwrap();
-                let t = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap();
+                let t = m.create_tab(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap();
                 let agent = Identity::Agent { terminal: t.id };
                 assert_eq!(m.grant(&agent), Some(Grant::Agent { terminal: t.id, project: p.id.clone() }));
                 m.retire(&p.id).unwrap();
@@ -1336,8 +1458,8 @@ macro_rules! contract {
                 let root = tempfile::tempdir().unwrap();
                 let m = Arc::new($make);
                 let p = m.add(folder(&root, "a")).unwrap();
-                let one = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
-                let two = m.create_terminal(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+                let one = m.create_tab(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+                let two = m.create_tab(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
                 let both = Scope::Only([one, two].into_iter().collect());
                 m.create_invite(invite(&p.id, both.clone(), 1, 10_000)).unwrap();
                 m.redeem_invite(&[1; 32], Time(1), [2; 32]).unwrap();
@@ -1376,9 +1498,9 @@ macro_rules! contract {
                 let p = m.add(folder(&root, "a")).unwrap();
                 let q = m.add(folder(&root, "b")).unwrap();
                 let by = Identity::LocalShell;
-                let one = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap().id;
-                let two = m.create_terminal(&q.id, Launch::Shell, None, &by).unwrap().id;
-                let three = m.create_terminal(&p.id, Launch::Shell, None, &by).unwrap().id;
+                let one = m.create_tab(&p.id, Launch::Shell, None, &by).unwrap().id;
+                let two = m.create_tab(&q.id, Launch::Shell, None, &by).unwrap().id;
+                let three = m.create_tab(&p.id, Launch::Shell, None, &by).unwrap().id;
                 let order: Vec<_> = m.terminal_records().iter().map(|t| t.id).collect();
                 assert_eq!(order, vec![one, three, two]);
             }

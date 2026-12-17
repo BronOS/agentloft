@@ -10,7 +10,12 @@ pub mod auth;
 pub mod domain;
 pub mod handlers {
     pub mod access;
+    pub mod agents;
     pub mod client;
+    pub mod daemon;
+    pub mod frame;
+    pub mod layout;
+    pub mod overlay;
     pub mod settings;
     pub mod state;
     pub mod terminal;
@@ -121,13 +126,19 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::client::register(&mut r);
     handlers::settings::register(&mut r);
     handlers::access::register(&mut r, links);
+    handlers::layout::register(&mut r);
+    handlers::overlay::register(&mut r);
+    handlers::frame::register(&mut r);
+    handlers::agents::register(&mut r);
+    handlers::daemon::register(&mut r);
     r
 }
 
 /// How terminals start: `backend` and `grid`, with the daemon's environment minus its own variables for the children.
 pub fn spawner(backend: Arc<dyn terminal::PtyBackend>, grid: state::GridFactory) -> Spawner {
     let base = utf8_vars(std::env::vars_os());
-    Spawner { backend: Some(backend), grid, env: terminal::child_env(&base) }
+    let env = terminal::child_env(&base);
+    Spawner { backend: Some(backend), grid, env: Arc::new(move || env.clone()) }
 }
 
 /// The variables that are UTF-8, name and value; the others are left out of the children's environment (`vars()`
@@ -206,6 +217,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         fanout: open.clone(),
         agent_tokens: agents.clone(),
         clock: clock.clone(),
+        layouts: domains.clone(),
     };
     let state = Arc::new(State::new(spawner, ports));
     domains.wire(open.clone(), state.live_status());
@@ -298,7 +310,7 @@ mod tests {
         Spawner {
             backend: None,
             grid: Arc::new(|c, r| Box::new(terminal::fake::ReplayGrid::new(c, r))),
-            env: Vec::new(),
+            env: Arc::new(Vec::new),
         }
     }
 

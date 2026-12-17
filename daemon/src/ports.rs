@@ -21,8 +21,10 @@
 //! - **Under a `Live` lock**, `send_event` may run (it takes the model read lock only briefly); `Records::changed` and
 //!   the emit mutex may not.
 //! - **A snapshot** ([`Model::snapshot`]) runs under the emit mutex: it copies the records under the read lock,
-//!   releases it, reads the connection's `seq`, then asks [`LiveStatus`]. `terminal.exit` and `terminal.size` go out
-//!   outside the emit mutex, so the terminal side calls [`Records::changed`] after every state change.
+//!   releases it, reads the connection's `seq`, then asks [`LiveStatus`]. `terminal.size` goes out outside the emit
+//!   mutex, so the terminal side calls [`Records::changed`] after every state change, a program's end included.
+//! - **[`LiveStatus::cut_guests`]** is called by the domain under the emit mutex, after the commit and the swap, never
+//!   under the model lock: it takes a terminal's `Live` lock (level 2).
 //! - **Revoking** ([`Revoke::end`]): under the model write lock the closer only closes outboxes (4403); the ended
 //!   record is committed; after the lock is released each closed connection is disconnected (which detaches it, and
 //!   so may send `terminal.size`). A closed outbox sends nothing, and a request in flight blocks on the write lock,
@@ -33,8 +35,9 @@ pub mod fake;
 use std::path::PathBuf;
 
 use agentloft_protocol::{
-    DeviceId, GuestId, InviteId, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo,
-    TabKind, Target, TerminalId,
+    AgentId, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem, LayoutRefusal, MoveTo,
+    NodeId, Opener, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind,
+    Target, TerminalId, WireError,
 };
 
 pub use agentloft_protocol::{Launch, TabState};
@@ -118,16 +121,31 @@ pub struct TerminalRecord {
     /// A person's title; a program's title is kept in memory only ([`Records::set_program_title`]).
     pub title: Option<String>,
     pub opened_by: Identity,
+    /// The agent it runs, when it was opened as one; its command is `launch`.
+    pub agent: Option<AgentId>,
+    /// The header its opener set; its buttons are memory only.
+    pub frame: Option<Frame>,
 }
 
-/// A person's rename. An empty title clears it.
-/// A tab's title: the person's, else the program's (`program`), else what it runs.
+/// A tab's title: the person's, else its opener's (the frame's), else the program's (`program`), else what it runs.
 pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
     if let Some(t) = record.title.as_ref().filter(|t| !t.is_empty()) {
         return t.clone();
     }
+    if let Some(t) = record.frame.as_ref().and_then(|f| f.title.as_ref()).filter(|t| !t.is_empty()) {
+        return t.clone();
+    }
     if let Some(t) = program.filter(|t| !t.is_empty()) {
         return t.clone();
+    }
+    default_title(record)
+}
+
+/// What a tab is called when nobody named it: its agent, else what it runs. Never a title a program or an opener set,
+/// so a guest may see it.
+fn default_title(record: &TerminalRecord) -> String {
+    if let Some(agent) = &record.agent {
+        return agent.0.clone();
     }
     match &record.launch {
         Launch::Shell => "Shell".into(),
@@ -135,6 +153,7 @@ pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
             let first = argv.first().map(String::as_str).unwrap_or("command");
             first.rsplit('/').next().unwrap_or(first).to_string()
         }
+        Launch::Agent { agent, .. } => agent.0.clone(),
     }
 }
 
@@ -144,7 +163,10 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
     let (kind, argv) = match &record.launch {
         Launch::Shell => (TabKind::Shell, None),
         Launch::Command { argv } => (TabKind::Command, Some(argv.clone())),
+        // Never stored: an agent's launch becomes its command before the record is made.
+        Launch::Agent { .. } => (TabKind::Command, None),
     };
+    let guest_title = record.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| default_title(record));
     TabInfo {
         terminal: record.id,
         project: record.project.clone(),
@@ -153,13 +175,179 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         argv,
         run,
         state,
-        guest_title: tab_title(record, None),
+        frame: record.frame.clone(),
+        agent: record.agent.clone(),
+        guest_title,
     }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalChange {
     pub title: Option<String>,
+}
+
+/// A terminal to create, and where it goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTerminal {
+    pub project: ProjectId,
+    /// `Shell` or `Command`, never `Agent`: the opener resolves an agent to its command first.
+    pub launch: Launch,
+    /// A person's title.
+    pub title: Option<String>,
+    /// The opener's title for its frame.
+    pub frame_title: Option<String>,
+    pub by: Identity,
+    pub at: At,
+    /// The New tab menu entry it opens, for a panel or an overlay: one already running there is answered instead.
+    pub entry: Option<EntryId>,
+    pub agent: Option<AgentId>,
+}
+
+impl NewTerminal {
+    /// A plain tab, last in the main area: `terminal.open` without a place.
+    pub fn tab(project: &ProjectId, launch: Launch, title: Option<String>, by: &Identity) -> NewTerminal {
+        NewTerminal {
+            project: project.clone(),
+            launch,
+            title,
+            frame_title: None,
+            by: by.clone(),
+            at: At::Main(MoveTo::Tab { before: None }),
+            entry: None,
+            agent: None,
+        }
+    }
+
+    /// The frame its opener gave it: a title only, for now (buttons come from a connection, memory only).
+    pub fn frame(&self) -> Option<Frame> {
+        let title = self.frame_title.clone().filter(|t| !t.trim().is_empty())?;
+        Some(Frame { title: Some(title), buttons: Vec::new(), by: frame_by(&self.by) })
+    }
+}
+
+/// Who sets a frame, as the wire names them.
+pub fn frame_by(who: &Identity) -> FrameBy {
+    match who {
+        Identity::Agent { terminal } => FrameBy::Agent { terminal: *terminal },
+        Identity::LocalShell => FrameBy::Shell,
+        Identity::Owner { .. } | Identity::Guest { .. } => FrameBy::Person,
+    }
+}
+
+impl Created {
+    /// The new record; `None` when an entry already running was answered.
+    pub fn record(self) -> Option<TerminalRecord> {
+        match self {
+            Created::New(record) => Some(record),
+            Created::Running(_) => None,
+        }
+    }
+}
+
+/// [`Records::create_terminal`] for a plain tab, answering its record: for tests and callers that never name an entry.
+pub trait CreateTab {
+    fn create_tab(
+        &self,
+        project: &ProjectId,
+        launch: Launch,
+        title: Option<String>,
+        by: &Identity,
+    ) -> Result<TerminalRecord, LayoutError>;
+}
+
+impl<T: Records + ?Sized> CreateTab for T {
+    fn create_tab(
+        &self,
+        project: &ProjectId,
+        launch: Launch,
+        title: Option<String>,
+        by: &Identity,
+    ) -> Result<TerminalRecord, LayoutError> {
+        let created = self.create_terminal(NewTerminal::tab(project, launch, title, by))?;
+        created.record().ok_or(LayoutError::Domain(DomainError::Invalid("not a new tab".into())))
+    }
+}
+
+/// A project's layout while every terminal is a tab in the main area, in order.
+pub fn flat_layout(terminals: &[TerminalRecord], project: &ProjectId) -> Layout {
+    let ids: Vec<TerminalId> = terminals.iter().filter(|t| &t.project == project).map(|t| t.id).collect();
+    crate::layout::flat(&ids)
+}
+
+/// Where a new terminal goes: the main area or a panel (`MoveTo`), or the stack of overlays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum At {
+    Main(MoveTo),
+    Overlay { size: Option<u8>, opener: Opener },
+}
+
+/// What `create_terminal` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+// One per open, moved once: boxing the record would cost more than its size.
+#[allow(clippy::large_enum_variant)]
+pub enum Created {
+    New(TerminalRecord),
+    /// A panel or overlay entry already running: that terminal, nothing created.
+    Running(TerminalId),
+}
+
+/// A layout change that changed nothing: refused by the layout's rules, or a store failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayoutError {
+    Refused(LayoutRefusal),
+    Domain(DomainError),
+}
+
+impl From<DomainError> for LayoutError {
+    fn from(e: DomainError) -> Self {
+        LayoutError::Domain(e)
+    }
+}
+
+impl From<LayoutError> for crate::router::HandlerError {
+    fn from(e: LayoutError) -> Self {
+        match e {
+            LayoutError::Refused(refusal) => {
+                let why = match &refusal {
+                    LayoutRefusal::Gone => "it is gone".to_string(),
+                    LayoutRefusal::Full { cap } => format!("at most {cap}"),
+                    LayoutRefusal::Nested => "a group cannot go inside a split or a group".to_string(),
+                    LayoutRefusal::NoHost => "nothing can show it there yet".to_string(),
+                };
+                crate::router::HandlerError(WireError::refused_layout(refusal, why))
+            }
+            LayoutError::Domain(e) => e.into(),
+        }
+    }
+}
+
+/// One intent on a project's layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayoutChange {
+    Move {
+        item: LayoutItem,
+        to: MoveTo,
+    },
+    /// An empty name clears it.
+    Rename {
+        node: NodeId,
+        name: String,
+    },
+    Dissolve {
+        node: NodeId,
+    },
+    /// An overlay to the top of the stack.
+    Raise {
+        terminal: TerminalId,
+    },
+}
+
+/// A frame's new title or buttons (`None`: unchanged), and who sets them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameChange {
+    pub title: Option<String>,
+    pub buttons: Option<Vec<Button>>,
+    pub by: FrameBy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,16 +449,15 @@ pub trait Model: Send + Sync {
 
 /// Terminal records. Each write commits, updates memory, then emits, under the emit mutex.
 pub trait Records: Send + Sync {
-    /// Commits and updates memory; emits nothing (the tab is announced by [`Records::opened`]). Refused for a
-    /// project being removed.
-    fn create_terminal(
-        &self,
-        project: &ProjectId,
-        launch: Launch,
-        title: Option<String>,
-        by: &Identity,
-    ) -> Result<TerminalRecord, DomainError>;
-    /// After the spawn and the registration: emits `tabs.changed`, then `terminal.changed`.
+    /// Commits the record and its place in one step, and updates memory; emits nothing (the terminal is announced by
+    /// [`Records::opened`]). Refused for a project being removed. A panel or overlay entry already running answers
+    /// `Running` and creates nothing.
+    fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError>;
+    /// A frame's title (committed) or buttons (memory only); emits `terminal.changed`.
+    fn set_frame(&self, id: TerminalId, change: FrameChange) -> Result<(), DomainError>;
+    /// The buttons of these frames go (their setter's connection closed); titles stay. Emits `terminal.changed`.
+    fn clear_buttons(&self, ids: &[TerminalId]);
+    /// After the spawn and the registration: emits `layout.changed`, then `terminal.changed`.
     fn opened(&self, id: TerminalId);
     fn update_terminal(&self, id: TerminalId, change: TerminalChange) -> Result<TerminalRecord, DomainError>;
     /// [`Records::delete_terminal`], then [`Records::forget_terminal`].
@@ -278,7 +465,7 @@ pub trait Records: Send + Sync {
     /// The first half of a removal: commits it, and emits nothing. Memory keeps the tab, so it still resolves (its
     /// viewers can be told its program's exit) until [`Records::forget_terminal`].
     fn delete_terminal(&self, id: TerminalId) -> Result<(), DomainError>;
-    /// The second half: drops the tab from memory and emits `tabs.changed`. An unknown id is ignored.
+    /// The second half: drops the tab from memory and its layout, and emits `layout.changed`. An unknown id is ignored.
     fn forget_terminal(&self, id: TerminalId);
     /// After an exit, a "Run again" or any state change: emits `terminal.changed`.
     fn changed(&self, id: TerminalId);
@@ -287,6 +474,14 @@ pub trait Records: Send + Sync {
     /// The program's title goes, for a new run (Run again) that has set none yet: memory only, no event (the run's
     /// own `terminal.changed` follows).
     fn clear_program_title(&self, id: TerminalId);
+}
+
+/// The projects' layouts. Each change commits, updates memory, then emits `layout.changed`, under the emit mutex.
+pub trait Layouts: Send + Sync {
+    /// Applies one intent; answers the `rev` that holds it (the current one when it changed nothing).
+    fn change(&self, project: &ProjectId, change: LayoutChange) -> Result<u32, LayoutError>;
+    /// A live project's `rev` and layout.
+    fn layout(&self, project: &ProjectId) -> Option<(u32, Layout)>;
 }
 
 pub trait Projects: Send + Sync {
@@ -341,6 +536,9 @@ pub struct Ended {
 pub trait LiveStatus: Send + Sync {
     /// `(run, state)`. An id not registered yet (created, not yet spawned) answers `(1, Running)`.
     fn status(&self, id: TerminalId) -> (u32, TabState);
+    /// The terminal left the main area: every guest watching it stops at once. Called under the emit mutex, never
+    /// under the model lock.
+    fn cut_guests(&self, id: TerminalId);
 }
 
 pub trait Terminals: Send + Sync {

@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use agentloft_protocol::frames::{Frame, encode};
 use agentloft_protocol::{
-    ProjectId, TerminalAttachResult, TerminalExit, TerminalExitData, TerminalId, TerminalSize, TerminalSizeData,
+    ErrorCode, ProjectId, TerminalAttachResult, TerminalId, TerminalSize, TerminalSizeData, WireError,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::AbortHandle;
@@ -83,8 +83,8 @@ pub struct Live {
     started: tokio::sync::Notify,
     /// The exit status as [`Inner::exited`] has it, set at the same moment, for readers that must not wait on the
     /// viewers' lock: `state.sync` reads every tab's state, and a viewer can hold that lock while it waits for a
-    /// terminal digesting output.
-    exit: std::sync::OnceLock<Option<i32>>,
+    /// terminal digesting output. With it, whether a close had begun when the program ended (`closed`).
+    exit: std::sync::OnceLock<(Option<i32>, bool)>,
 }
 
 #[derive(Default)]
@@ -93,7 +93,7 @@ struct Inner {
     owner: Option<ConnectionId>,
     /// A person typed here (owner or write guest). Sticky for the terminal's life.
     typed: bool,
-    /// The program's exit status, once `terminal.exit` went out.
+    /// The program's exit status, once its end was recorded.
     exited: Option<Option<i32>>,
     /// `terminal.close` was called: the terminal is on its way out.
     closing: bool,
@@ -206,7 +206,7 @@ impl Live {
         self.watch_exit_then(|| {});
     }
 
-    /// [`Live::watch_exit`], then `then` (outside every lock), once the exit is announced.
+    /// [`Live::watch_exit`], then `then` (outside every lock), once the exit is recorded. `then` tells the clients.
     pub fn watch_exit_then(self: &Arc<Self>, then: impl FnOnce() + Send + 'static) {
         let live = self.clone();
         let mut exit = self.terminal.on_exit();
@@ -227,21 +227,15 @@ impl Live {
         drop(viewers);
     }
 
-    /// Sends `terminal.exit` to the viewers, once. The sends happen under the viewers' lock: `finish_close` announces
-    /// too (this returns at once when the exit was announced already), so by the time it removes the terminal every
-    /// viewer's event is queued. Sent later, an event would resolve its terminal to nothing and be dropped.
+    /// Records the program's end, once, and whether a close had begun by then. Nothing is sent from here: the end
+    /// reaches every client as `terminal.changed`, which the caller sends once this returns.
     fn announce_exit(&self, code: Option<i32>) {
         let mut inner = self.lock();
         if inner.exited.is_some() {
             return;
         }
         inner.exited = Some(code);
-        let _ = self.exit.set(code);
-        let data = TerminalExitData { terminal: self.id, code };
-        // A viewer not started yet is told by `start`, after its snapshot.
-        for viewer in inner.viewers.values().filter(|v| v.started) {
-            viewer.outbox.send_event::<TerminalExit>(&data);
-        }
+        let _ = self.exit.set((code, inner.closing));
     }
 
     pub fn owner(&self) -> Option<ConnectionId> {
@@ -250,7 +244,17 @@ impl Live {
 
     /// The program's exit status once its exit was announced (`Some(None)`: killed by a signal or unknown).
     pub fn exited(&self) -> Option<Option<i32>> {
+        self.exit.get().map(|(code, _)| *code)
+    }
+
+    /// The program's exit status and whether it was closed (rather than ending by itself), once its end was recorded.
+    pub fn ended(&self) -> Option<(Option<i32>, bool)> {
         self.exit.get().copied()
+    }
+
+    /// The terminal left the main area: every guest watching it stops.
+    pub fn cut_guests(&self) {
+        // Filled with the layout's guest rule; nothing leaves the main area yet.
     }
 
     pub fn typed(&self) -> bool {
@@ -392,16 +396,13 @@ impl Live {
         loop {
             {
                 let mut inner = self.lock();
-                let (exited, owner, resizes) = (inner.exited, inner.owner, inner.resizes);
+                let (owner, resizes) = (inner.owner, inner.resizes);
                 let v = inner.viewers.get_mut(&connection).filter(|v| v.generation == generation)?;
                 match outbox.send_binary(frame.clone()) {
                     Ok(()) => {
                         v.started = true;
                         self.started.notify_waiters();
                         let resyncs = v.resyncs.clone();
-                        if let Some(code) = exited {
-                            outbox.send_event::<TerminalExit>(&TerminalExitData { terminal: self.id, code });
-                        }
                         // An owner change alone since the attach answered was not sent to this viewer (not started
                         // then); a resize since then reaches it through the subscription, naming the owner.
                         if owner != owner_at_attach && resizes == resizes_at_attach {
@@ -606,7 +607,9 @@ impl Live {
             self.terminal.set_colours(colours);
         }
         self.terminal.write(data).map_err(|e| match e.kind() {
-            io::ErrorKind::WouldBlock => HandlerError::failed("the program is not reading its input"),
+            io::ErrorKind::WouldBlock => {
+                HandlerError(WireError::new(ErrorCode::InputFull, "the program is not reading its input"))
+            }
             _ => HandlerError::failed("terminal exited"),
         })?;
         self.lock().typed = true;
@@ -655,17 +658,19 @@ impl Live {
         true
     }
 
-    /// The end of a close: waits for the program until `deadline`, sends `terminal.exit` (while the terminal still
-    /// resolves, so the event passes the grant check), then removes it and stops its viewers.
-    pub async fn finish_close(&self, terminals: &Terminals, deadline: tokio::time::Instant) {
+    /// The end of a close: waits for the program until `deadline`, records its end and calls `told` (while the
+    /// terminal still resolves and reads as exited, so `terminal.changed` passes the grant check and says so), then
+    /// removes it and stops its viewers.
+    pub async fn finish_close(&self, terminals: &Terminals, deadline: tokio::time::Instant, told: impl FnOnce()) {
         let mut exit = self.terminal.on_exit();
         let code = match tokio::time::timeout_at(deadline, exit.wait_for(Option::is_some)).await {
             Ok(Ok(code)) => code.expect("waited for some"),
             _ => None,
         };
         self.announce_exit(code);
-        // A viewer whose snapshot is still being built is told the exit right after its snapshot: wait for that
-        // (until the same deadline), or it would find itself gone and get neither.
+        told();
+        // A viewer whose snapshot is still being built: wait for it (until the same deadline), so it is not removed
+        // while it starts.
         loop {
             let started = self.started.notified();
             tokio::pin!(started);
@@ -677,8 +682,8 @@ impl Live {
                 break;
             }
         }
-        // Removed under the viewers' lock, with the viewers: a viewer starting now either is told the exit while the
-        // terminal is still there, or finds itself gone.
+        // Removed under the viewers' lock, with the viewers: a viewer starting now either starts while the terminal
+        // is still there, or finds itself gone.
         let viewers = {
             let mut inner = self.lock();
             let mut terminals = terminals.lock().expect("terminals lock");
@@ -788,6 +793,12 @@ pub(crate) mod testing {
 
         pub fn id(&self) -> ConnectionId {
             self.caller.connection
+        }
+
+        /// Offers it every event the fake fan-out sends, as the server does for a connection after `hello`.
+        pub fn join(self, fanout: &crate::ports::fake::RecordingFanout) -> Conn {
+            fanout.add(self.caller.identity.clone(), self.caller.outbox.clone());
+            self
         }
 
         /// Calls a method as the server does: work left for after a successful response runs then.

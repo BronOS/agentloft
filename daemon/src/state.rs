@@ -10,13 +10,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentloft_protocol::{CloseOnExit, ProjectId, TabKind, Target, TerminalId};
+use agentloft_protocol::{CloseOnExit, MoveTo, ProjectId, TabKind, Target, TerminalId};
 use tokio::sync::Semaphore;
 
 use crate::access::{Grant, Identity, Lookup, Resolve, Resolved};
 use crate::ports::{
-    AccessStore, AgentTokens, Clock, Fanout, Launch, LiveStatus, Model, Projects, Records, Revoke, SettingsStore,
-    TabState, Terminals as TerminalsPort,
+    AccessStore, AgentTokens, At, Clock, Created, Fanout, Launch, Layouts, LiveStatus, Model, NewTerminal, Projects,
+    Records, Revoke, SettingsStore, TabState, Terminals as TerminalsPort,
 };
 use crate::router::ConnectionId;
 use crate::server::Connections;
@@ -40,6 +40,10 @@ pub const SHUTTING_DOWN: &str = "the daemon is shutting down";
 /// What a start answers whose tab was closed, or whose project was removed, while it started.
 pub const CLOSED: &str = "terminal closed";
 
+/// The environment a program starts with, asked at each start (so a change, a login shell's PATH say, reaches the
+/// next program). The daemon's own environment, minus its own variables, unless something fills it otherwise.
+pub type Environment = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+
 /// Makes a grid of a size.
 pub type GridFactory = Arc<dyn Fn(u16, u16) -> Box<dyn Grid> + Send + Sync>;
 
@@ -49,14 +53,14 @@ pub struct Spawner {
     /// `None`: this build has no pty backend, and opening a terminal fails.
     pub backend: Option<Arc<dyn PtyBackend>>,
     pub grid: GridFactory,
-    /// The children's environment (`terminal::child_env` of the daemon's).
-    pub env: Vec<(String, String)>,
+    /// The children's environment (`terminal::child_env` of the daemon's), asked at each start.
+    pub env: Environment,
 }
 
 impl Spawner {
     /// No backend: `terminal.open` answers `failed`.
     pub fn none() -> Spawner {
-        Spawner { backend: None, grid: Arc::new(crate::terminal::default_grid), env: Vec::new() }
+        Spawner { backend: None, grid: Arc::new(crate::terminal::default_grid), env: Arc::new(Vec::new) }
     }
 }
 
@@ -76,6 +80,7 @@ pub struct Ports {
     pub fanout: Arc<dyn Fanout>,
     pub agent_tokens: Arc<dyn AgentTokens>,
     pub clock: Arc<dyn Clock>,
+    pub layouts: Arc<dyn Layouts>,
 }
 
 impl Ports {
@@ -90,10 +95,11 @@ impl Ports {
             revoke: not_built.clone(),
             terminals_port: not_built.clone(),
             project_store: model.clone(),
-            settings_store: model,
+            settings_store: model.clone(),
             fanout,
             agent_tokens: not_built,
             clock: Arc::new(crate::ports::SystemClock),
+            layouts: model,
         }
     }
 }
@@ -109,6 +115,7 @@ pub struct State {
     pub fanout: Arc<dyn Fanout>,
     pub agent_tokens: Arc<dyn AgentTokens>,
     pub clock: Arc<dyn Clock>,
+    pub layouts: Arc<dyn Layouts>,
     /// The running terminals.
     pub terminals: Terminals,
     spawner: Spawner,
@@ -227,8 +234,8 @@ impl LiveStatus for LiveRegistry {
     fn status(&self, id: TerminalId) -> (u32, TabState) {
         let live = self.terminals.lock().expect("terminals lock").get(&id).cloned();
         if let Some(live) = live {
-            return match live.exited() {
-                Some(code) => (live.run, TabState::Exited { code }),
+            return match live.ended() {
+                Some((code, closed)) => (live.run, TabState::Exited { code, closed }),
                 None => (live.run, TabState::Running),
             };
         }
@@ -236,6 +243,13 @@ impl LiveStatus for LiveRegistry {
             Some(d) => (d.run, d.state.clone()),
             // Created and not registered yet: an open in progress.
             None => (1, TabState::Running),
+        }
+    }
+
+    fn cut_guests(&self, id: TerminalId) {
+        let live = self.terminals.lock().expect("terminals lock").get(&id).cloned();
+        if let Some(live) = live {
+            live.cut_guests();
         }
     }
 }
@@ -253,6 +267,7 @@ impl State {
             fanout,
             agent_tokens,
             clock,
+            layouts,
         } = ports;
         State {
             model,
@@ -265,6 +280,7 @@ impl State {
             fanout,
             agent_tokens,
             clock,
+            layouts,
             terminals: Terminals::default(),
             spawner,
             shutting_down: Arc::new(AtomicBool::new(false)),
@@ -357,7 +373,20 @@ impl State {
         if self.spawner.backend.is_none() {
             return Err("no pty backend in this build".into());
         }
-        let record = self.records.create_terminal(project, launch, title, by).map_err(|e| format!("{e:?}"))?;
+        let new = NewTerminal {
+            project: project.clone(),
+            launch,
+            title,
+            frame_title: None,
+            by: by.clone(),
+            at: At::Main(MoveTo::Tab { before: None }),
+            entry: None,
+            agent: None,
+        };
+        let record = match self.records.create_terminal(new).map_err(|e| format!("{e:?}"))? {
+            Created::New(record) => record,
+            Created::Running(id) => return Ok(id),
+        };
         let id = record.id;
         // No tab is left that never ran: a failed start removes the record it was given.
         let started = self
@@ -386,8 +415,10 @@ impl State {
         let argv = match launch {
             Launch::Shell => None,
             Launch::Command { argv } => Some(argv.clone()),
+            // Resolved to its command before the record was made.
+            Launch::Agent { .. } => return Err("an agent's launch was not resolved to its command".into()),
         };
-        let mut env = self.spawner.env.clone();
+        let mut env = (self.spawner.env)();
         let token = self.agent_tokens.mint(id, run).map_err(|e| format!("cannot start: {e}"))?;
         if !token.is_empty() {
             env.push(("AGENTLOFT_TOKEN".into(), token));
@@ -440,6 +471,10 @@ impl State {
             let id = live.id;
             // This run's token, whether or not a newer run holds the tab by now: that one has its own.
             tokens.forget(id, live.run);
+            // A close had begun: its end tells the clients (`finish_close`), once.
+            if live.is_closing() {
+                return;
+            }
             // The setting and the tab's kind, before the terminals lock: the model's reads take it under their own.
             let wanted = {
                 let snapshot = model.snapshot(status.as_ref(), &mut || 0);
@@ -660,8 +695,9 @@ impl State {
         let deadline = tokio::time::Instant::now() + wait;
         let waits = all.iter().map(|live| {
             let live = live.clone();
-            let terminals = self.terminals.clone();
-            async move { live.finish_close(&terminals, deadline).await }
+            let (terminals, records) = (self.terminals.clone(), self.records.clone());
+            // Every client is told each end before the daemon closes its socket.
+            async move { live.finish_close(&terminals, deadline, || records.changed(live.id)).await }
         });
         futures_util::future::join_all(waits).await;
         // What started while the flag flipped: not in the list above, killed by `register`, waited for here (and
@@ -694,7 +730,8 @@ pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i3
 
 /// Closes a running tab whose removal is committed, for `terminal.close` and for a run that ends whose tab
 /// [`closes_on_exit`]: kills its process group and forgets its agent token; once the program is gone (at most
-/// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) the viewers get `terminal.exit`, then the tab leaves memory.
+/// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) every client is told its end (`terminal.changed`, exited),
+/// then the tab leaves memory and the layout (`layout.changed`).
 /// `false` if a close had begun already.
 fn close_tab(live: Arc<Live>, terminals: &Terminals, records: &Arc<dyn Records>, tokens: &dyn AgentTokens) -> bool {
     if !live.close() {
@@ -704,9 +741,10 @@ fn close_tab(live: Arc<Live>, terminals: &Terminals, records: &Arc<dyn Records>,
     let (terminals, records) = (terminals.clone(), records.clone());
     let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
     tokio::spawn(async move {
-        live.finish_close(&terminals, deadline).await;
-        // After the exit went out: until now the terminal resolved, so its viewers got the event.
-        records.forget_terminal(live.id);
+        let id = live.id;
+        live.finish_close(&terminals, deadline, || records.changed(id)).await;
+        // After the end went out: until now the terminal resolved, so the event passed the grant check.
+        records.forget_terminal(id);
     });
     true
 }
@@ -762,7 +800,8 @@ impl TerminalsPort for State {
             self.agent_tokens.forget(live.id, live.run);
             live.close();
             let terminals = self.terminals.clone();
-            tokio::spawn(async move { live.finish_close(&terminals, deadline).await });
+            // The project's records are gone: its removal told the clients.
+            tokio::spawn(async move { live.finish_close(&terminals, deadline, || {}).await });
         }
     }
 }
@@ -797,7 +836,7 @@ pub(crate) fn fake_with(
     let mut spawner = Spawner {
         backend: Some(Arc::new(backend)),
         grid: Arc::new(|c, r| Box::new(ReplayGrid::new(c, r))),
-        env: Vec::new(),
+        env: Arc::new(Vec::new),
     };
     let mem = Arc::new(MemModel::default());
     for (n, p) in projects.iter().enumerate() {
@@ -878,7 +917,9 @@ mod tests {
         let id = shell(&s, &p1()).unwrap();
         assert_eq!(s.resolve(&Target::None), Some(Resolved::None));
         assert_eq!(s.resolve(&Target::Project(p1())), Some(Resolved::Project(p1())));
-        assert_eq!(s.resolve(&Target::Terminal(id)), Some(Resolved::Terminal { id, project: p1() }));
+        let opener = owner();
+        let place = crate::access::Place::Main;
+        assert_eq!(s.resolve(&Target::Terminal(id)), Some(Resolved::Terminal { id, project: p1(), opener, place }));
     }
 
     #[tokio::test]
@@ -904,7 +945,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn opening_announces_the_tab_list_then_the_tab() {
+    async fn opening_announces_the_layout_then_the_tab() {
         let f = fake(&["p1"], FakeScript::default());
         let (outbox, _) = crate::ports::fake::recording_outbox(f.mem.clone());
         f.fanout.add(Identity::LocalShell, outbox.clone());
@@ -915,7 +956,7 @@ mod tests {
             .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
             .map(|v| (v["topic"].as_str().unwrap().to_string(), v["data"].clone()))
             .collect();
-        assert_eq!(topics[0].0, "tabs.changed");
+        assert_eq!(topics[0].0, "layout.changed");
         assert_eq!(topics[0].1["tabs"][0]["terminal"], id.0);
         assert_eq!(topics[1].0, "terminal.changed");
         assert_eq!(topics[1].1["state"]["kind"], "running");

@@ -1,28 +1,31 @@
 //! Terminal records: a tab's id, project, what it runs and a person's title. The id comes from the store's counter
 //! (`meta.next_terminal_id`), so it is never reused, across restarts too. A program's own title is memory only.
 
-use agentloft_protocol::{ProjectId, TerminalId};
+use agentloft_protocol::{Layout, ProjectId, TerminalId};
 use rusqlite::params;
 
 use super::{SqlDomains, identity_json, name_ok};
-use crate::access::{Identity, Scope};
-use crate::ports::{DomainError, Launch, Records, TerminalChange, TerminalRecord};
+use crate::access::Scope;
+use crate::ports::{
+    Created, DomainError, FrameChange, Launch, LayoutChange, LayoutError, Layouts, NewTerminal, Records,
+    TerminalChange, TerminalRecord,
+};
 
 impl Records for SqlDomains {
-    fn create_terminal(
-        &self,
-        project: &ProjectId,
-        launch: Launch,
-        title: Option<String>,
-        by: &Identity,
-    ) -> Result<TerminalRecord, DomainError> {
+    fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
+        let frame = new.frame();
+        let NewTerminal { project, launch, title, by, agent, .. } = new;
+        let project = &project;
         let argv_json = match &launch {
             Launch::Shell => None,
             Launch::Command { argv } => {
                 if argv.first().is_none_or(|p| p.is_empty()) {
-                    return Err(DomainError::Invalid("a command needs a program".into()));
+                    return Err(DomainError::Invalid("a command needs a program".into()).into());
                 }
                 Some(serde_json::to_string(argv).map_err(|e| DomainError::Invalid(e.to_string()))?)
+            }
+            Launch::Agent { .. } => {
+                return Err(DomainError::Invalid("an agent's launch is resolved to its command first".into()).into());
             }
         };
         let title = match title {
@@ -33,7 +36,7 @@ impl Records for SqlDomains {
         let _emit = self.emitting();
         let mut m = self.write();
         if m.project(project).is_none() {
-            return Err(DomainError::NotFound);
+            return Err(DomainError::NotFound.into());
         }
         let id = u32::try_from(m.next_terminal)
             .ok()
@@ -44,7 +47,7 @@ impl Records for SqlDomains {
             tx.execute(
                 "INSERT INTO terminals (id, project_id, kind, argv_json, title, opened_by, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, project.0, kind, argv_json, title, identity_json(by), now.0],
+                params![id, project.0, kind, argv_json, title, identity_json(&by), now.0],
             )?;
             tx.execute(
                 "INSERT INTO tabs (project_id, terminal_id, position)
@@ -56,13 +59,56 @@ impl Records for SqlDomains {
         })?;
         m.next_terminal = u64::from(id) + 1;
         let record =
-            TerminalRecord { id: TerminalId(id), project: project.clone(), launch, title, opened_by: by.clone() };
+            TerminalRecord { id: TerminalId(id), project: project.clone(), launch, title, opened_by: by, agent, frame };
         // After the project's last tab and before the next project's first, as the store reads them back.
         let rank = |p: &ProjectId| m.projects.iter().position(|q| &q.id == p);
         let mine = rank(project);
         let at = m.terminals.iter().position(|t| rank(&t.project) > mine).unwrap_or(m.terminals.len());
         m.terminals.insert(at, record.clone());
-        Ok(record)
+        m.bump(project);
+        Ok(Created::New(record))
+    }
+
+    fn set_frame(&self, id: TerminalId, change: FrameChange) -> Result<(), DomainError> {
+        let _emit = self.emitting();
+        {
+            let mut m = self.write();
+            let record = m.terminals.iter_mut().find(|t| t.id == id).ok_or(DomainError::NotFound)?;
+            let mut frame = record.frame.clone().unwrap_or(agentloft_protocol::Frame {
+                title: None,
+                buttons: Vec::new(),
+                by: change.by.clone(),
+            });
+            if let Some(title) = change.title {
+                frame.title = Some(title).filter(|t| !t.trim().is_empty());
+            }
+            if let Some(buttons) = change.buttons {
+                frame.buttons = buttons;
+            }
+            frame.by = change.by;
+            record.frame = Some(frame);
+        }
+        self.send_tab(id);
+        Ok(())
+    }
+
+    fn clear_buttons(&self, ids: &[TerminalId]) {
+        let _emit = self.emitting();
+        let cleared: Vec<TerminalId> = {
+            let mut m = self.write();
+            m.terminals
+                .iter_mut()
+                .filter(|t| ids.contains(&t.id))
+                .filter_map(|t| {
+                    let frame = t.frame.as_mut().filter(|f| !f.buttons.is_empty())?;
+                    frame.buttons.clear();
+                    Some(t.id)
+                })
+                .collect()
+        };
+        for id in cleared {
+            self.send_tab(id);
+        }
     }
 
     fn opened(&self, id: TerminalId) {
@@ -70,7 +116,7 @@ impl Records for SqlDomains {
         let project = self.read().terminal(id).map(|t| t.project.clone());
         match project {
             Some(project) => {
-                self.send_tabs(&project);
+                self.send_layout(&project);
                 self.send_tab(id);
             }
             None => eprintln!("domain: opened: no terminal {}", id.0),
@@ -150,9 +196,11 @@ impl Records for SqlDomains {
                     scopes_changed |= ids.remove(&id);
                 }
             }
-            (m.terminals.remove(at).project, scopes_changed)
+            let project = m.terminals.remove(at).project;
+            m.bump(&project);
+            (project, scopes_changed)
         };
-        self.send_tabs(&project);
+        self.send_layout(&project);
         if scopes_changed {
             self.send_access();
         }
@@ -189,8 +237,23 @@ impl Records for SqlDomains {
     }
 }
 
+impl Layouts for SqlDomains {
+    fn change(&self, _: &ProjectId, _: LayoutChange) -> Result<u32, LayoutError> {
+        Err(DomainError::Store("not built".into()).into())
+    }
+
+    fn layout(&self, project: &ProjectId) -> Option<(u32, Layout)> {
+        let m = self.read();
+        m.project(project)?;
+        let l = m.layout(project);
+        Some((l.rev, l.layout))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::access::Identity;
+    use crate::ports::CreateTab as _;
     use std::sync::Arc;
 
     use super::*;
@@ -210,12 +273,12 @@ mod tests {
             let d = SqlDomains::open(data.path(), clock()).unwrap();
             p = d.add(work.path().to_path_buf()).unwrap().id;
             let ids: Vec<_> =
-                (0..3).map(|_| d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id).collect();
+                (0..3).map(|_| d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id).collect();
             assert_eq!(ids, vec![TerminalId(1), TerminalId(2), TerminalId(3)]);
             d.remove_terminal(TerminalId(3)).unwrap();
         }
         let d = SqlDomains::open(data.path(), clock()).unwrap();
-        let next = d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap();
+        let next = d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap();
         assert_eq!(next.id, TerminalId(4), "the removed id 3 is not handed out again");
         let order: Vec<_> = d.terminal_records().iter().map(|t| t.id).collect();
         assert_eq!(order, vec![TerminalId(1), TerminalId(2), TerminalId(4)]);
@@ -230,10 +293,10 @@ mod tests {
             .write(|tx| tx.execute("UPDATE meta SET value = ?1 WHERE key = 'next_terminal_id'", [u32::MAX.to_string()]))
             .unwrap();
         d.write().next_terminal = u64::from(u32::MAX);
-        let last = d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap();
+        let last = d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap();
         assert_eq!(last.id, TerminalId(u32::MAX));
-        let err = d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap_err();
-        assert_eq!(err, DomainError::Store("no terminal ids left".into()));
+        let err = d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap_err();
+        assert_eq!(err, DomainError::Store("no terminal ids left".into()).into());
     }
 
     #[test]
@@ -244,7 +307,7 @@ mod tests {
         {
             let d = SqlDomains::open(data.path(), clock()).unwrap();
             let p = d.add(work.path().to_path_buf()).unwrap().id;
-            id = d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+            id = d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
             let before = d.store().accesses();
             for i in 0..100 {
                 d.set_program_title(id, format!("spinner {i}"));

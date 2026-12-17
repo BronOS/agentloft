@@ -124,7 +124,7 @@ describe('TerminalView', () => {
   })
 
   it('an exited tab offers Run again and Close tab, and keeps its screen attached', async () => {
-    const { f } = view(tab({ state: { kind: 'exited', code: 1 } }))
+    const { f } = view(tab({ state: { kind: 'exited', code: 1, closed: false } }))
     await act(async () => {})
     expect(screen.getByText('pnpm dev exited (code 1)')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Close tab' }))
@@ -447,7 +447,7 @@ describe('TerminalView', () => {
   })
 
   it("input to a program that has ended is not called cut short: the tab's own notice stays", async () => {
-    const { f } = view(tab({ terminal: 3, state: { kind: 'exited', code: 3 } }), true, 7, (fc) =>
+    const { f } = view(tab({ terminal: 3, state: { kind: 'exited', code: 3, closed: false } }), true, 7, (fc) =>
       fc.answerWith((m) => (m === 'terminal.input' ? Promise.reject(new ProtocolError('failed', 'the program has exited')) : answerOf(m))),
     )
     await act(async () => {})

@@ -5,7 +5,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::TerminalId;
+use super::{Empty, Launch, ProjectId, TerminalId};
+use crate::capability::{Capability, Target};
+use crate::event::Event;
+use crate::method::Method;
 
 /// The icons a frame's button may show: the core set only, never one an opener supplies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -76,6 +79,130 @@ pub enum FrameWhat {
 pub struct FrameEventData {
     pub terminal: TerminalId,
     pub what: FrameWhat,
+}
+
+// ---- overlay.open, overlay.close ------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct OverlayOpenParams {
+    pub project: ProjectId,
+    pub launch: Launch,
+    /// The frame's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// Percent of the window, 40 to 100; absent, the `overlaySize` setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub size: Option<u8>,
+    /// The frame's buttons; their presses come to this connection as `frame.event`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub buttons: Option<Vec<Button>>,
+    /// The terminal's size; absent (a command line has no screen), the first owner window that attaches sizes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cols: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rows: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct OverlayOpenResult {
+    pub terminal: TerminalId,
+}
+
+pub struct OverlayOpen;
+
+impl Method for OverlayOpen {
+    const NAME: &'static str = "overlay.open";
+    const DOC: &'static str = "Open a program over a project's windows, on top of its stack of overlays.";
+    const CAPABILITY: Capability = Capability::OverlayOpen;
+    type Params = OverlayOpenParams;
+    type Result = OverlayOpenResult;
+    fn target(params: &OverlayOpenParams) -> Target {
+        Target::Project(params.project.clone())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct OverlayCloseParams {
+    pub terminal: TerminalId,
+}
+
+pub struct OverlayClose;
+
+impl Method for OverlayClose {
+    const NAME: &'static str = "overlay.close";
+    const DOC: &'static str =
+        "End an overlay's program and close it; refused for a terminal that is not an overlay now.";
+    const CAPABILITY: Capability = Capability::FrameEdit;
+    type Params = OverlayCloseParams;
+    type Result = Empty;
+    fn target(params: &OverlayCloseParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+// ---- frame.set, frame.press ----------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FrameSetParams {
+    pub terminal: TerminalId,
+    /// The frame's title; absent leaves it, an empty one clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// The frame's buttons, all of them; absent leaves them. Their presses come to this connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub buttons: Option<Vec<Button>>,
+}
+
+pub struct FrameSet;
+
+impl Method for FrameSet {
+    const NAME: &'static str = "frame.set";
+    const DOC: &'static str = "Set a frame's title or buttons; the buttons last as long as this connection.";
+    const CAPABILITY: Capability = Capability::FrameEdit;
+    type Params = FrameSetParams;
+    type Result = Empty;
+    fn target(params: &FrameSetParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FramePressParams {
+    pub terminal: TerminalId,
+    pub button: String,
+}
+
+pub struct FramePress;
+
+impl Method for FramePress {
+    const NAME: &'static str = "frame.press";
+    const DOC: &'static str = "A person pressed a frame's button: told to whoever set it, and nothing else.";
+    const CAPABILITY: Capability = Capability::TerminalWrite;
+    type Params = FramePressParams;
+    type Result = Empty;
+    fn target(params: &FramePressParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+pub struct FrameEvent;
+
+impl Event for FrameEvent {
+    const TOPIC: &'static str = "frame.event";
+    const DOC: &'static str =
+        "A frame's button was pressed, or its program ended: sent to whoever set it or opened it.";
+    const CAPABILITY: Capability = Capability::FrameEdit;
+    type Data = FrameEventData;
+    fn target(data: &FrameEventData) -> Target {
+        Target::Terminal(data.terminal)
+    }
 }
 
 #[cfg(test)]
