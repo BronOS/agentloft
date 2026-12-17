@@ -4,6 +4,7 @@
 
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { Client } from '@agentloft/sdk/client.ts'
+import { connect } from 'node:net'
 import WebSocket from 'ws'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -27,7 +28,8 @@ export interface Sandbox {
 export function sandbox(): Sandbox {
   const dir = mkdtempSync('/tmp/al-e2e-')
   const home = join(dir, 'h')
-  const data = join(dir, 'd')
+  // A space and a colon, as in macOS's "Application Support": the socket path must never pass through a URL.
+  const data = join(dir, 'App Support:d')
   mkdirSync(home, { mode: 0o700 })
   mkdirSync(data, { mode: 0o700 })
   const keep = ['PATH', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'LANG']
@@ -79,10 +81,14 @@ export async function launch(sb: Sandbox, args: string[] = []): Promise<Electron
   })
 }
 
+/** A WebSocket on a Unix socket, dialled by its path as it is (a `ws+unix:` URL would read a space or a colon). */
+export const overSocket = (socket: string): globalThis.WebSocket =>
+  new WebSocket('ws://localhost/ws', { createConnection: () => connect(socket) }) as unknown as globalThis.WebSocket
+
 /** A connection of the test's own on the daemon's socket, as the local shell (no token). */
 export async function shell(sb: Sandbox): Promise<Client> {
   const socket = join(sb.data, 'run/aloft.sock')
-  return Client.connect('ws://localhost/ws', '', 5000, () => new WebSocket(`ws+unix:${socket}:/ws`) as unknown as globalThis.WebSocket)
+  return Client.connect('ws://localhost/ws', '', 5000, () => overSocket(socket))
 }
 
 /** A connection signed in the way the app's pages are: with a window ticket the page asked the app for. */
