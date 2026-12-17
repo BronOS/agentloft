@@ -83,6 +83,24 @@ test('an entry opens where it says', async ({ page }) => {
   expect(after.right.map((d) => d.terminal)).not.toContain(below)
 })
 
+test('a left panel entry’s key shows its program there, with the keys', async ({ page }) => {
+  await menu(entry('west', 'left', 'KeyP', 'west-here'), entry('west2', 'left', 'KeyH', 'west2-here'))
+  await open(page)
+  const left = page.getByRole('complementary', { name: 'Left panel' })
+  await page.keyboard.press('Control+Alt+KeyP')
+  await expect(left).toContainText('west-here')
+  await page.keyboard.press('Control+Alt+KeyH')
+  await expect(left).toContainText('west2-here')
+  // Pressed again with another program on show there: its own is picked, and what is typed reaches it.
+  await page.keyboard.press('Control+Alt+KeyP')
+  await expect(left.locator('textarea.xterm-helper-textarea')).toBeFocused()
+  await expect(left.getByRole('tab', { name: /^west$/ })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.type('typed-west')
+  await page.keyboard.press('Enter')
+  await expect(left.locator('.xterm-rows')).toContainText('typed-west')
+  await expect(page.getByRole('main')).not.toContainText('typed-west')
+})
+
 test('Settings rows line up: the New tab menu’s columns, the project colours, the key warnings', async ({ page }) => {
   // The quick terminal's Ctrl+` takes a program's key under the Ctrl scheme, wherever this runs.
   const owner = await daemon.owner()

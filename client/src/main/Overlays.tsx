@@ -5,7 +5,7 @@
 
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
-import type { EntryId, Methods, Overlay, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { EntryId, Methods, Overlay, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
@@ -130,12 +130,12 @@ export function openEntryByKey(w: Win, entry: EntryId, menu: readonly { id: stri
     return
   }
   if (state.stack.shown) set(hide(state.stack))
-  if (e.place === 'bottom' || e.place === 'right') return void openDocked(w, entry, e.place)
+  if (e.place === 'left' || e.place === 'bottom' || e.place === 'right') return void openDocked(w, entry, e.place)
   void w.actions.openEntry(entry)
 }
 
 /** A panel entry: its panel shown, the program picked there with the keys; the tab on show stays where it is. */
-async function openDocked(w: Win, entry: EntryId, side: 'bottom' | 'right'): Promise<void> {
+async function openDocked(w: Win, entry: EntryId, side: Zone): Promise<void> {
   const project = w.project
   if (!project || !state.call) return
   w.actions.panel(side, true)
