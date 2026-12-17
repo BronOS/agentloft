@@ -4,21 +4,23 @@
 //! A terminal lives until `terminal.close` or daemon exit, not tied to a connection: a client that reloads or
 //! reconnects attaches to the same terminal again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentloft_protocol::{CloseOnExit, MoveTo, ProjectId, TabKind, Target, TerminalId};
+use agentloft_protocol::{
+    CloseOnExit, EntryId, FrameEvent, FrameEventData, FrameWhat, MoveTo, ProjectId, TabKind, Target, TerminalId,
+};
 use tokio::sync::Semaphore;
 
 use crate::access::{Grant, Identity, Lookup, Resolve, Resolved};
 use crate::ports::{
-    AccessStore, AgentTokens, At, Clock, Created, Fanout, Launch, Layouts, LiveStatus, Model, NewTerminal, Projects,
-    Records, Revoke, SettingsStore, TabState, Terminals as TerminalsPort,
+    AccessStore, AgentTokens, At, Clock, Created, Fanout, Launch, LayoutChange, Layouts, LiveStatus, Model,
+    NewTerminal, Projects, Records, Revoke, SettingsStore, TabState, Terminals as TerminalsPort,
 };
-use crate::router::ConnectionId;
+use crate::router::{Caller, ConnectionId, HandlerError};
 use crate::server::Connections;
 use crate::terminal::queries::Colours;
 use crate::terminal::{Grid, PtyBackend, SpawnSpec, Terminal};
@@ -136,6 +138,47 @@ pub struct State {
     /// The tabs and projects a close or a removal has claimed: no run of theirs registers from then on, so a run
     /// that was starting meanwhile ends instead (close always wins). Changed and read under the terminals lock.
     ended: Arc<Mutex<Ended>>,
+    /// Who hears each frame's presses and its program's end. A leaf lock.
+    setters: Setters,
+    /// Terminals started without a viewport (a command line has no screen): the first owner that attaches sizes
+    /// them. A leaf lock.
+    sizeless: Mutex<HashSet<TerminalId>>,
+    /// An agent's `overlay.open` and `frame.set` calls, per calling terminal (`crate::handlers::overlay`). A leaf lock.
+    pub(crate) agent_rates: Mutex<HashMap<(TerminalId, &'static str), crate::handlers::overlay::Bucket>>,
+}
+
+/// What [`State::open_at`] opens, and where.
+pub struct Open {
+    pub project: ProjectId,
+    pub launch: Launch,
+    /// A person's title.
+    pub title: Option<String>,
+    /// The opener's title for the frame.
+    pub frame_title: Option<String>,
+    pub at: At,
+    /// The menu entry it opens: one already running in a panel or the stack is answered instead.
+    pub entry: Option<EntryId>,
+    /// The first viewport. Without one it starts at [`RESTORED_SIZE`], and the first owner that attaches sizes it.
+    pub size: Option<(u16, u16)>,
+    pub colours: Colours,
+}
+
+/// The connection that hears a frame: the one that opened the overlay, or last set its buttons.
+#[derive(Clone)]
+pub(crate) struct Setter {
+    pub connection: ConnectionId,
+    pub outbox: crate::outbox::Outbox,
+}
+
+type Setters = Arc<Mutex<HashMap<TerminalId, Setter>>>;
+
+/// Tells a frame's setter its program ended, through the grant check (`send_event`). Before the terminal is forgotten,
+/// so it still resolves.
+fn tell_ended(setters: &Setters, id: TerminalId, code: Option<i32>) {
+    let setter = setters.lock().expect("setters lock").get(&id).cloned();
+    if let Some(s) = setter {
+        s.outbox.send_event::<FrameEvent>(&FrameEventData { terminal: id, what: FrameWhat::Ended { code } });
+    }
 }
 
 /// What [`State::ended`] holds. Ids are never reused while the daemon runs, so nothing is ever taken out, but for a
@@ -289,6 +332,118 @@ impl State {
             restarting: Mutex::default(),
             stragglers: Mutex::default(),
             ended: Arc::default(),
+            setters: Setters::default(),
+            sizeless: Mutex::default(),
+            agent_rates: Mutex::default(),
+        }
+    }
+
+    /// From now on `connection` hears terminal `id`'s frame: its presses and its program's end.
+    pub fn set_setter(&self, id: TerminalId, caller: &Caller) {
+        let setter = Setter { connection: caller.connection, outbox: caller.outbox.clone() };
+        self.setters.lock().expect("setters lock").insert(id, setter);
+    }
+
+    /// A press of button `button` on terminal `id`'s frame, for its setter only: refused for a button the frame does
+    /// not have, a disabled one, or a frame nobody hears any more.
+    pub fn press(&self, id: TerminalId, button: &str) -> Result<(), HandlerError> {
+        let frame = self.tab(id).and_then(|t| t.frame).ok_or_else(|| HandlerError::failed("no frame"))?;
+        let b = frame.buttons.iter().find(|b| b.id == button).ok_or_else(|| HandlerError::failed("no such button"))?;
+        if b.disabled == Some(true) {
+            return Err(HandlerError::failed("the button is disabled"));
+        }
+        let setter = self.setters.lock().expect("setters lock").get(&id).cloned();
+        let heard = setter.is_some_and(|s| {
+            let what = FrameWhat::Pressed { button: button.to_string() };
+            s.outbox.send_event::<FrameEvent>(&FrameEventData { terminal: id, what })
+        });
+        if heard { Ok(()) } else { Err(HandlerError::failed("nobody hears this frame")) }
+    }
+
+    /// The settings as they are now.
+    pub fn settings(&self) -> Option<agentloft_protocol::Settings> {
+        self.model.snapshot(self.live_status().as_ref(), &mut || 0).settings
+    }
+
+    /// Whether terminal `id` waits for its first owner's viewport; true once, to the caller that takes it.
+    pub fn take_sizeless(&self, id: TerminalId) -> bool {
+        self.sizeless.lock().expect("sizeless lock").remove(&id)
+    }
+
+    /// Opens a terminal where `open` says. An agent's launch becomes its command first (from listed choices only),
+    /// with the agent's label as the title. A panel or overlay entry that is running is answered as it is
+    /// (`existing`), an overlay raised, and nothing starts; if that run is closing, this waits for it to go and tries
+    /// once more.
+    pub fn open_at(&self, caller: &Caller, open: Open) -> Result<(TerminalId, bool), HandlerError> {
+        let Open { project, launch, title, frame_title, at, entry, size, colours } = open;
+        let (launch, agent, title) = match launch {
+            Launch::Agent { agent, model, effort } => {
+                use crate::handlers::agents::table;
+                let argv = table::argv(&agent.0, model.as_deref(), effort.as_deref())
+                    .map_err(|e| HandlerError::failed(format!("{}: {e:?} not in its list; edit the entry", agent.0)))?;
+                let label = table::list().into_iter().find(|a| a.id == agent).map(|a| a.label);
+                (Launch::Command { argv }, Some(agent), title.or(label))
+            }
+            other => (other, None, title),
+        };
+        let dir = self.model.project(&project).ok_or("no such project")?.folder;
+        if !dir.is_dir() {
+            return Err(format!("the project's folder {} is not a directory", dir.display()).into());
+        }
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(SHUTTING_DOWN.into());
+        }
+        if self.spawner.backend.is_none() {
+            return Err("no pty backend in this build".into());
+        }
+        let new = NewTerminal { project, launch, title, frame_title, by: caller.identity.clone(), at, entry, agent };
+        for attempt in 0..2 {
+            let record = match self.records.create_terminal(new.clone())? {
+                Created::New(record) => record,
+                Created::Running(id) => {
+                    // Claimed by a close, or exited and about to close itself (a docked or overlay program always
+                    // does): never answered, it is gone in a moment.
+                    let closing = self.ended.lock().expect("ended lock").tabs.contains(&id)
+                        || self
+                            .terminal(id)
+                            .is_some_and(|l| l.exited().is_some() && !self.shutting_down.load(Ordering::SeqCst));
+                    if closing && attempt == 0 {
+                        self.wait_forgotten(id);
+                        continue;
+                    }
+                    if closing {
+                        return Err(HandlerError::failed("the entry's program is still closing"));
+                    }
+                    // A stack's own terminal comes to the top; a panel's stays where it is.
+                    let _ = self.layouts.change(&new.project, LayoutChange::Raise { terminal: id });
+                    return Ok((id, true));
+                }
+            };
+            let id = record.id;
+            let viewport = size.unwrap_or(RESTORED_SIZE);
+            if size.is_none() {
+                self.sizeless.lock().expect("sizeless lock").insert(id);
+            }
+            let started = self
+                .spawn(id, &new.project, &record.launch, dir.clone(), (viewport, colours), 1)
+                .and_then(|live| self.register(live));
+            if let Err(e) = started {
+                self.sizeless.lock().expect("sizeless lock").remove(&id);
+                let _ = self.records.remove_terminal(id);
+                return Err(e.into());
+            }
+            self.records.opened(id);
+            return Ok((id, false));
+        }
+        Err(HandlerError::failed("the entry's program is still closing"))
+    }
+
+    /// Waits (at most [`CLOSING_WAIT`]) until terminal `id` has left the model: its close has told the clients and
+    /// dropped it from the layout.
+    fn wait_forgotten(&self, id: TerminalId) {
+        let deadline = std::time::Instant::now() + CLOSING_WAIT;
+        while self.model.terminal_records().iter().any(|t| t.id == id) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -464,7 +619,7 @@ impl State {
         self.watch_titles(&live);
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
         let (shutting_down, model, status) = (self.shutting_down.clone(), self.model.clone(), self.live_status());
-        let ended = self.ended.clone();
+        let (ended, layouts, setters) = (self.ended.clone(), self.layouts.clone(), self.setters.clone());
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
             let Some(live) = run.upgrade() else { return };
@@ -475,8 +630,16 @@ impl State {
             if live.is_closing() {
                 return;
             }
-            // The setting and the tab's kind, before the terminals lock: the model's reads take it under their own.
-            let wanted = {
+            let code = live.exited().flatten();
+            // The setting and the tab's kind, before the terminals lock: the model's reads take it under their own. A
+            // docked or overlay program closes itself whatever the setting says.
+            let docked = layouts.layout(&live.project).is_some_and(|(_, l)| {
+                matches!(
+                    crate::layout::place_of(&l, id),
+                    Some(crate::layout::Place::Panel | crate::layout::Place::Overlay)
+                )
+            });
+            let wanted = docked || {
                 let snapshot = model.snapshot(status.as_ref(), &mut || 0);
                 let kind = snapshot.tabs.iter().find(|t| t.terminal == id).map(|t| t.kind);
                 match (snapshot.settings, kind) {
@@ -505,7 +668,7 @@ impl State {
                 // Committed before the tab goes: a failed delete keeps the exited view, as "never" would.
                 match records.delete_terminal(id) {
                     Ok(()) => {
-                        let closed = close_tab(live, &terminals, &records, tokens.as_ref());
+                        let closed = close_tab(live, &terminals, &records, tokens.as_ref(), &setters);
                         settle(&ended, id, true);
                         if closed {
                             return;
@@ -518,6 +681,7 @@ impl State {
                 }
             }
             records.changed(id);
+            tell_ended(&setters, id, code);
         });
         Ok(())
     }
@@ -658,7 +822,7 @@ impl State {
         let _settle = SettleOnDrop(&self.ended, id);
         match run {
             Some(run) => {
-                close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref());
+                close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref(), &self.setters);
             }
             None => {
                 debug_assert!(dormant);
@@ -733,18 +897,29 @@ pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i3
 /// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) every client is told its end (`terminal.changed`, exited),
 /// then the tab leaves memory and the layout (`layout.changed`).
 /// `false` if a close had begun already.
-fn close_tab(live: Arc<Live>, terminals: &Terminals, records: &Arc<dyn Records>, tokens: &dyn AgentTokens) -> bool {
+fn close_tab(
+    live: Arc<Live>,
+    terminals: &Terminals,
+    records: &Arc<dyn Records>,
+    tokens: &dyn AgentTokens,
+    setters: &Setters,
+) -> bool {
     if !live.close() {
         return false;
     }
     tokens.forget(live.id, live.run);
-    let (terminals, records) = (terminals.clone(), records.clone());
+    let (terminals, records, setters) = (terminals.clone(), records.clone(), setters.clone());
     let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
     tokio::spawn(async move {
         let id = live.id;
-        live.finish_close(&terminals, deadline, || records.changed(id)).await;
-        // After the end went out: until now the terminal resolved, so the event passed the grant check.
+        let told = || {
+            records.changed(id);
+            tell_ended(&setters, id, live.exited().flatten());
+        };
+        live.finish_close(&terminals, deadline, told).await;
+        // After the end went out: until now the terminal resolved, so the events passed the grant check.
         records.forget_terminal(id);
+        setters.lock().expect("setters lock").remove(&id);
     });
     true
 }
@@ -768,6 +943,16 @@ impl Connections for State {
             live.detach(connection);
         }
         self.connections.lock().expect("connections lock").remove(&connection);
+        // Its frames' buttons go with it; their titles stay.
+        let heard: Vec<TerminalId> = {
+            let mut setters = self.setters.lock().expect("setters lock");
+            let ids = setters.iter().filter(|(_, s)| s.connection == connection).map(|(id, _)| *id).collect();
+            setters.retain(|_, s| s.connection != connection);
+            ids
+        };
+        if !heard.is_empty() {
+            self.records.clear_buttons(&heard);
+        }
     }
 
     /// A guest starts with its tab list as of now recorded as sent: a client that never calls `state.sync` is not

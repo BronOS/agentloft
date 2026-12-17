@@ -45,9 +45,15 @@ pub struct Daemon {
 
 impl Daemon {
     pub fn start(dir: &Path) -> Daemon {
+        Daemon::start_with(dir, &[])
+    }
+
+    /// [`Daemon::start`], with these variables in the daemon's environment as well (a fake program on `PATH`).
+    pub fn start_with(dir: &Path, envs: &[(&str, &std::ffi::OsStr)]) -> Daemon {
         let data = dir.join("data");
         let mut child = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
             .args(["--exit-with-stdin", "--port", "0"])
+            .envs(envs.iter().copied())
             .env("AGENTLOFT_DATA_DIR", &data)
             .env("HOME", dir)
             // Never the person's own shell (its rc files, its history written into `dir`): plain sh, as the e2e

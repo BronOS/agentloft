@@ -1,11 +1,12 @@
-//! `agents.list`: the coding agents an entry can start. Not built yet: answers `failed`, behind the real grant
-//! check.
+//! `agents.list`: the coding agents an entry can start, from the dated table in `table`, behind the real grant check.
 
-use agentloft_protocol::AgentsList;
+use agentloft_protocol::{AgentsList, AgentsListResult};
 
-use crate::router::{HandlerError, Router};
+use crate::router::Router;
 use crate::state::State;
 
+pub(crate) mod table;
+
 pub fn register(r: &mut Router<State>) {
-    r.add::<AgentsList>(|_: &State, _, _| Err(HandlerError::failed("not built")));
+    r.add::<AgentsList>(|_: &State, _, _| Ok(AgentsListResult { agents: table::list() }));
 }

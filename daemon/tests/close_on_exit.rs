@@ -111,3 +111,50 @@ async fn an_exit_reaches_clients_that_are_not_attached() {
     drop((opener, other));
     d.stop();
 }
+
+/// A docked or overlay program that exits closes, whatever the setting says; a daemon stop is not its exit.
+#[tokio::test]
+async fn a_docked_program_always_closes() {
+    let dir = Folder::new("docked-closes");
+    let mut d = Daemon::start(&dir.0);
+    let mut ws = common::tcp(&d).await;
+    ws.hello(&d.token).await;
+    let added = ws.call("project.add", json!({"folder": dir.0})).await;
+    let p = added["result"]["id"].as_str().unwrap_or_else(|| panic!("project.add: {added}")).to_string();
+    choose(&mut ws, "never").await;
+    let failing = json!({"kind": "command", "argv": ["sh", "-c", "sleep 0.2; exit 1"]});
+    let dock = json!({"kind": "dock", "where": "bottom"});
+    let open = json!({"project": p, "launch": failing.clone(), "cols": 80, "rows": 24, "place": dock.clone()});
+    let answer = ws.call("terminal.open", open).await;
+    let docked = answer["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("terminal.open: {answer}"));
+    gone(&mut ws, docked).await;
+    let answer = ws.call("overlay.open", json!({"project": p, "launch": failing.clone()})).await;
+    let overlay = answer["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("overlay.open: {answer}"));
+    gone(&mut ws, overlay).await;
+    // A tab under "never" stays: the rule is the place's.
+    let stayed = ends(&mut ws, &p, failing.clone(), None).await;
+    assert_eq!(stayed, Some(json!({"kind": "exited", "code": 1, "closed": false})), "a tab stays");
+
+    let still =
+        json!({"project": p, "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24, "place": dock});
+    let answer = ws.call("terminal.open", still).await;
+    let running = answer["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("terminal.open: {answer}"));
+    drop(ws);
+    d.stop();
+    let mut d = Daemon::start(&dir.0);
+    let mut ws = common::tcp(&d).await;
+    ws.hello(&d.token).await;
+    let back = tab(&mut ws, running).await.unwrap_or_else(|| panic!("a stop is not an exit: {running} is gone"));
+    assert_eq!(back["state"]["kind"], "stopped");
+    drop(ws);
+    d.stop();
+}
+
+/// Waits (at most 10 s) until terminal `id` has left the tab list.
+async fn gone(ws: &mut Ws, id: u64) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while tab(ws, id).await.is_some() {
+        assert!(Instant::now() < deadline, "terminal {id} stays");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
