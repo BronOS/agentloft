@@ -7,8 +7,9 @@
 //! by the same `contract!` tests.
 
 mod access;
+pub(crate) mod layouts;
 mod projects;
-mod settings;
+pub(crate) mod settings;
 mod terminals;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,13 +22,14 @@ use agentloft_protocol::{
     Settings, StateSnapshot, Target, TerminalChanged, TerminalId,
 };
 
-use crate::access::{Grant, Identity, Place, Resolved, Scope, Visible};
+use crate::access::{Grant, Identity, Resolved, Scope, Visible};
+use crate::ports::tab_info;
 use crate::ports::{
     Clock, DeviceRecord, DomainError, Fanout, GuestRecord, InviteRecord, Launch, LiveStatus, Model, ProjectRecord,
     TabState, TerminalRecord, Time, broadcast,
 };
-use crate::ports::{flat_layout, tab_info};
 use crate::store::{Store, StoreError};
+use layouts::Kept;
 
 /// The longest name (project, guest, device, tab title, font), in characters.
 pub const MAX_NAME: usize = 200;
@@ -48,8 +50,9 @@ impl From<StoreError> for DomainError {
     }
 }
 
-/// A trimmed name of 1 to [`MAX_NAME`] characters.
+/// A name cleaned as a label (`crate::label::clean`), then trimmed: 1 to [`MAX_NAME`] characters.
 pub(crate) fn name_ok(name: &str) -> Result<String, DomainError> {
+    let name = crate::label::clean(name);
     let name = name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME {
         return Err(DomainError::Invalid(format!("a name is 1 to {MAX_NAME} characters")));
@@ -133,8 +136,8 @@ pub(crate) struct Mem {
     next_terminal: u64,
     /// Programs' own titles: memory only.
     program_titles: HashMap<TerminalId, String>,
-    /// Each project's layout revision: one more for each change, counted in memory from 0 at each daemon start.
-    revs: HashMap<ProjectId, u32>,
+    /// Each live project's layout, with its revision.
+    layouts: HashMap<ProjectId, Kept>,
     settings: Settings,
     /// Newest first.
     recent: Vec<String>,
@@ -163,23 +166,21 @@ impl Mem {
 
     /// A project's layout changed: one more revision.
     fn bump(&mut self, project: &ProjectId) -> u32 {
-        let rev = self.revs.entry(project.clone()).or_default();
-        *rev = rev.wrapping_add(1);
-        *rev
-    }
-
-    fn rev(&self, project: &ProjectId) -> u32 {
-        self.revs.get(project).copied().unwrap_or(0)
+        let kept = self.layouts.entry(project.clone()).or_default();
+        kept.rev = kept.rev.wrapping_add(1);
+        kept.rev
     }
 
     /// A live project's layout as the wire has it.
     fn layout(&self, project: &ProjectId) -> ProjectLayout {
-        ProjectLayout {
-            project: project.clone(),
-            rev: self.rev(project),
-            layout: flat_layout(&self.terminals, project),
-            repaired: Vec::new(),
-        }
+        let kept = self.layouts.get(project).cloned().unwrap_or_default();
+        ProjectLayout { project: project.clone(), rev: kept.rev, layout: kept.layout, repaired: kept.repaired }
+    }
+
+    /// A project's terminals in its layout's order.
+    fn tabs_of(&self, project: &ProjectId) -> Vec<TerminalRecord> {
+        let records = self.terminals.iter().filter(|t| &t.project == project).cloned().collect();
+        layouts::in_order(records, self.layouts.get(project).map(|k| &k.layout))
     }
 
     fn access(&self) -> AccessInfo {
@@ -264,7 +265,15 @@ impl SqlDomains {
                 [now.0 - INVITE_RETENTION_MS],
             )
         })?;
-        let mem = store.read(load)?;
+        let (mem, repaired) = store.read(load)?;
+        // Written back at once: the next start reads a valid document, and does not tell the repair again.
+        if !repaired.is_empty() {
+            store.write(|tx| {
+                repaired
+                    .iter()
+                    .try_for_each(|p| layouts::save(tx, p, &mem.layouts.get(p).cloned().unwrap_or_default().layout))
+            })?;
+        }
         Ok(SqlDomains { store, mem: RwLock::new(mem), emit: Mutex::new(()), wired: OnceLock::new(), clock })
     }
 
@@ -313,7 +322,7 @@ impl SqlDomains {
     fn send_layout(&self, project: &ProjectId) {
         let (records, titles, layout) = {
             let m = self.read();
-            let records: Vec<_> = m.terminals.iter().filter(|t| &t.project == project).cloned().collect();
+            let records = m.tabs_of(project);
             let titles: HashMap<_, _> =
                 records.iter().filter_map(|r| Some((r.id, m.program_titles.get(&r.id)?.clone()))).collect();
             (records, titles, m.layout(project))
@@ -341,8 +350,9 @@ impl SqlDomains {
     }
 }
 
-/// Reads every live row into memory.
-fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
+/// Reads every live row into memory, each project's layout repaired against its terminals. Also answers the projects
+/// whose stored document is not the one loaded, to be written back.
+fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
     let next_terminal = c
         .query_row("SELECT value FROM meta WHERE key = 'next_terminal_id'", [], |r| r.get::<_, String>(0))?
         .parse()
@@ -353,7 +363,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
         terminals: Vec::new(),
         next_terminal,
         program_titles: HashMap::new(),
-        revs: HashMap::new(),
+        layouts: HashMap::new(),
         settings: settings::load(c)?,
         recent: Vec::new(),
         devices: BTreeMap::new(),
@@ -376,22 +386,19 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
     }
 
     let mut stmt = c.prepare(
-        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by
-         FROM terminals t JOIN tabs ON tabs.terminal_id = t.id JOIN projects p ON p.id = t.project_id
-         ORDER BY p.position, p.created_at, tabs.position",
+        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by, t.frame_title, t.frame_by, t.agent
+         FROM terminals t JOIN projects p ON p.id = t.project_id
+         ORDER BY p.position, p.created_at, t.id",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
-            r.get::<_, u32>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, Option<String>>(3)?,
-            r.get::<_, Option<String>>(4)?,
-            r.get::<_, String>(5)?,
+            (r.get::<_, u32>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?),
+            (r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?),
+            (r.get::<_, Option<String>>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?),
         ))
     })?;
     for row in rows {
-        let (id, project, kind, argv, title, opened_by) = row?;
+        let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent)) = row?;
         let launch = match (kind.as_str(), argv) {
             ("command", Some(argv)) => match serde_json::from_str::<Vec<String>>(&argv) {
                 Ok(argv) if !argv.is_empty() => Launch::Command { argv },
@@ -409,10 +416,37 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
             launch,
             title,
             opened_by,
-            agent: None,
-            frame: None,
+            agent: agent.map(agentloft_protocol::AgentId),
+            // Only the title is kept: buttons go with the connection that set them.
+            frame: frame_by.and_then(|by| serde_json::from_str(&by).ok()).map(|by| agentloft_protocol::Frame {
+                title: frame_title,
+                buttons: Vec::new(),
+                by,
+            }),
         });
     }
+
+    // Each project's layout, repaired against the terminals it has; one that changed is written back.
+    let docs: HashMap<String, String> = c
+        .prepare("SELECT project_id, doc_json FROM layouts")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut rewrite = Vec::new();
+    for p in &m.projects {
+        let live: Vec<TerminalId> = m.terminals.iter().filter(|t| t.project == p.id).map(|t| t.id).collect();
+        let stored = docs.get(&p.id.0).map(String::as_str);
+        let (layout, repaired) = crate::layout::repair(stored.unwrap_or(""), &live, &mut layouts::new_node);
+        if !repaired.is_empty() {
+            eprintln!("store: project {}: {} terminal(s) placed in the bottom panel", p.id.0, repaired.len());
+        }
+        if stored != Some(crate::layout::doc(&layout).as_str()) && (stored.is_some() || !live.is_empty()) {
+            rewrite.push(p.id.clone());
+        }
+        m.layouts.insert(p.id.clone(), Kept { rev: 0, layout, repaired });
+    }
+    // Memory keeps each project's terminals in its layout's order.
+    let projects: Vec<ProjectId> = m.projects.iter().map(|p| p.id.clone()).collect();
+    m.terminals = projects.iter().flat_map(|p| m.tabs_of(p)).collect();
 
     let mut stmt = c.prepare("SELECT folder FROM recent_folders ORDER BY used_at DESC LIMIT ?1")?;
     m.recent = stmt.query_map([RECENT as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
@@ -506,7 +540,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
             InviteRecord { id: id.clone(), project: ProjectId(project), name, scope, expires: Time(expires), by };
         m.invites.insert(id, invite);
     }
-    Ok(m)
+    Ok((m, rewrite))
 }
 
 impl Model for SqlDomains {
@@ -538,15 +572,16 @@ impl Model for SqlDomains {
                     id: t.id,
                     project: t.project.clone(),
                     opener: t.opened_by.clone(),
-                    place: Place::Main,
+                    place: layouts::place_in(m.layouts.get(&t.project).map(|k| &k.layout), t.id),
                 })
             }
             Target::Layout { project, items } => {
                 let p = m.project(project)?;
                 let here = |item: &LayoutItem| match item {
                     LayoutItem::Terminal { terminal } => m.terminal(*terminal).is_some_and(|t| &t.project == project),
-                    // No splits or groups yet.
-                    LayoutItem::Node { .. } => false,
+                    LayoutItem::Node { node } => {
+                        m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
+                    }
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
@@ -558,7 +593,7 @@ impl Model for SqlDomains {
         let (projects, records, titles, settings, access, recent, layouts) = {
             let m = self.read();
             let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
-            let records: Vec<_> = m.terminals.iter().filter(|t| m.project(&t.project).is_some()).cloned().collect();
+            let records: Vec<_> = projects.iter().flat_map(|p: &ProjectInfo| m.tabs_of(&p.id)).collect();
             let layouts: Vec<_> = projects.iter().map(|p: &ProjectInfo| m.layout(&p.id)).collect();
             (projects, records, m.program_titles.clone(), m.settings.clone(), m.access(), m.recent.clone(), layouts)
         };

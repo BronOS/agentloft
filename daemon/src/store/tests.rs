@@ -168,7 +168,7 @@ fn removing_a_project_removes_its_rows() {
             tx.execute(PROJECT, [])?;
             tx.execute_batch(
                 "INSERT INTO terminals (id, project_id, kind, opened_by, created_at) VALUES (1, 'p_one', 'shell', '{}', 0);
-                 INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_one', 1, 0);
+                 INSERT INTO layouts (project_id, doc_json) VALUES ('p_one', '{}');
                  INSERT INTO invites (id, project_id, name, scope, token_hash, expires_at) VALUES ('i1', 'p_one', 'g', 'only', randomblob(32), 0);
                  INSERT INTO guests (id, project_id, name, scope, token_hash, invite_id, created_at) VALUES ('g1', 'p_one', 'g', 'only', randomblob(32), 'i1', 0);
                  INSERT INTO guest_tabs (guest_id, terminal_id) VALUES ('g1', 1);",
@@ -176,27 +176,25 @@ fn removing_a_project_removes_its_rows() {
         })
         .unwrap();
     store.write(|tx| tx.execute("DELETE FROM projects WHERE id = 'p_one'", [])).unwrap();
-    for table in ["terminals", "tabs", "invites", "guests", "guest_tabs"] {
+    for table in ["terminals", "layouts", "invites", "guests", "guest_tabs"] {
         assert_eq!(count(&store, &format!("SELECT count(*) FROM {table}")), 0, "{table}");
     }
 }
 
 #[test]
-fn closing_a_terminal_removes_its_tab_and_guest_rows() {
+fn closing_a_terminal_removes_its_guest_rows() {
     let store = Store::memory().unwrap();
     store
         .write(|tx| {
             tx.execute(PROJECT, [])?;
             tx.execute_batch(
                 "INSERT INTO terminals (id, project_id, kind, opened_by, created_at) VALUES (1, 'p_one', 'shell', '{}', 0);
-                 INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_one', 1, 0);
                  INSERT INTO guests (id, project_id, name, scope, token_hash, created_at) VALUES ('g1', 'p_one', 'g', 'only', randomblob(32), 0);
                  INSERT INTO guest_tabs (guest_id, terminal_id) VALUES ('g1', 1);",
             )
         })
         .unwrap();
     store.write(|tx| tx.execute("DELETE FROM terminals WHERE id = 1", [])).unwrap();
-    assert_eq!(count(&store, "SELECT count(*) FROM tabs"), 0);
     assert_eq!(count(&store, "SELECT count(*) FROM guest_tabs"), 0);
     assert_eq!(count(&store, "SELECT count(*) FROM guests"), 1, "the guest stays, with an empty scope");
 }
@@ -231,4 +229,147 @@ fn no_default_path_in_store_or_domain() {
         }
     }
     assert!(checked >= 3, "the scan found the store's files ({checked})");
+}
+
+// ── Schema 3 ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// A schema 2 store in `dir` (a 3.1 install) with `sql` run in it, closed again.
+fn schema_2(dir: &Path, sql: &str) {
+    let store = Store::open_with(dir, &migrate::MIGRATIONS[..2]).unwrap();
+    store.write(|tx| tx.execute_batch(sql)).unwrap();
+}
+
+fn setting(store: &Store, key: &str) -> serde_json::Value {
+    let text: String =
+        store.read(|c| c.query_row("SELECT value_json FROM settings WHERE key = ?1", [key], |r| r.get(0))).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn menu_of(store: &Store) -> Vec<agentloft_protocol::MenuEntry> {
+    serde_json::from_value(setting(store, "newTabMenu")).expect("the migrated menu reads as this build's")
+}
+
+fn menu_sql(menu: serde_json::Value) -> String {
+    format!("INSERT INTO settings (key, value_json) VALUES ('newTabMenu', '{menu}');")
+}
+
+#[test]
+fn schema_2_becomes_layouts_in_order() {
+    use agentloft_protocol::TerminalId;
+    let dir = tempfile::tempdir().unwrap();
+    schema_2(
+        dir.path(),
+        &format!(
+            "{PROJECT};
+             INSERT INTO projects (id, name, folder, color, open, position, created_at)
+                 VALUES ('p_two', 'two', '/two', 'red', 1, 1, 0);
+             INSERT INTO terminals (id, project_id, kind, opened_by, created_at) VALUES (1, 'p_one', 'shell', '{{}}', 0);
+             INSERT INTO terminals (id, project_id, kind, opened_by, created_at) VALUES (2, 'p_one', 'shell', '{{}}', 0);
+             INSERT INTO terminals (id, project_id, kind, argv_json, opened_by, created_at)
+                 VALUES (3, 'p_one', 'command', '[\"top\"]', '{{}}', 0);
+             INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_one', 1, 2);
+             INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_one', 2, 0);
+             INSERT INTO tabs (project_id, terminal_id, position) VALUES ('p_one', 3, 1);"
+        ),
+    );
+    let store = Store::open(dir.path()).unwrap();
+    assert!(migrate::backup_path(&dir.path().join(DB_FILE), 2).exists(), "a backup first");
+    let doc = |p: &str| -> String {
+        store.read(|c| c.query_row("SELECT doc_json FROM layouts WHERE project_id = ?1", [p], |r| r.get(0))).unwrap()
+    };
+    let ids = |v: &[u32]| v.iter().map(|&i| TerminalId(i)).collect::<Vec<_>>();
+    let mut mint = || panic!("a migrated layout has no node to name");
+    let (one, moved) = crate::layout::repair(&doc("p_one"), &ids(&[1, 2, 3]), &mut mint);
+    assert_eq!(one, crate::layout::flat(&ids(&[2, 3, 1])), "the tabs' order, every one in the main area");
+    assert!(moved.is_empty(), "nothing to repair");
+    let (two, moved) = crate::layout::repair(&doc("p_two"), &[], &mut mint);
+    assert_eq!((two, moved), (crate::layout::flat(&[]), vec![]), "a project without tabs has an empty layout");
+    let tabs: i64 = count(&store, "SELECT count(*) FROM sqlite_schema WHERE name = 'tabs'");
+    assert_eq!(tabs, 0, "the tabs table is gone");
+    assert_eq!(count(&store, "SELECT count(*) FROM terminals"), 3, "every terminal stays");
+}
+
+#[test]
+fn only_plain_agent_entries_turn_into_agents() {
+    use agentloft_protocol::Launch;
+    let dir = tempfile::tempdir().unwrap();
+    let entry = |id: &str, argv: serde_json::Value| serde_json::json!({ "id": id, "label": id, "launch": { "kind": "command", "argv": argv }, "scope": "all" });
+    let menu = serde_json::json!([
+        { "id": "shell", "label": "Shell", "launch": { "kind": "shell" }, "scope": "all" },
+        entry("claude", serde_json::json!(["claude"])),
+        entry("codex", serde_json::json!(["codex"])),
+        entry("opus", serde_json::json!(["claude", "--model", "opus"])),
+        entry("path", serde_json::json!(["/usr/local/bin/claude"])),
+        entry("spaced", serde_json::json!(["codex "])),
+    ]);
+    schema_2(dir.path(), &menu_sql(menu));
+    let store = Store::open(dir.path()).unwrap();
+    let launches: Vec<(String, Launch)> = menu_of(&store).into_iter().map(|e| (e.id, e.launch)).collect();
+    let agent = |a: &str| Launch::Agent { agent: agentloft_protocol::AgentId(a.into()), model: None, effort: None };
+    let command = |argv: &[&str]| Launch::Command { argv: argv.iter().map(|s| s.to_string()).collect() };
+    assert_eq!(
+        launches,
+        vec![
+            ("shell".into(), Launch::Shell),
+            ("claude".into(), agent("claude")),
+            ("codex".into(), agent("codex")),
+            ("opus".into(), command(&["claude", "--model", "opus"])),
+            ("path".into(), command(&["/usr/local/bin/claude"])),
+            ("spaced".into(), command(&["codex "])),
+            ("quick".into(), Launch::Shell),
+        ]
+    );
+}
+
+#[test]
+fn a_persons_quick_entry_is_renamed() {
+    use agentloft_protocol::{EntryPlace, Shortcut};
+    let dir = tempfile::tempdir().unwrap();
+    let mine = Shortcut { code: "KeyH".into(), ctrl: true, alt: false, shift: false, meta: false };
+    let menu = serde_json::json!([
+        { "id": "shell", "label": "Shell", "launch": { "kind": "shell" }, "scope": "all" },
+        { "id": "quick", "label": "htop", "launch": { "kind": "command", "argv": ["htop"] }, "scope": "all",
+          "shortcut": mine },
+    ]);
+    schema_2(
+        dir.path(),
+        &format!("{} INSERT INTO settings (key, value_json) VALUES ('newTabDefault', '\"quick\"');", menu_sql(menu)),
+    );
+    let store = Store::open(dir.path()).unwrap();
+    let menu = menu_of(&store);
+    let theirs = menu.iter().find(|e| e.label == "htop").expect("the person's entry stays");
+    assert_ne!(theirs.id, "quick", "under a fresh id");
+    assert_eq!(theirs.launch, crate::ports::Launch::Command { argv: vec!["htop".into()] });
+    assert_eq!(theirs.shortcut.as_ref(), Some(&mine), "with its shortcut");
+    assert_eq!(setting(&store, "newTabDefault"), serde_json::json!(theirs.id), "the default follows it");
+    let quick = menu.iter().find(|e| e.id == "quick").expect("the quick terminal is added");
+    let seeded = crate::domain::settings::defaults().new_tab_menu.into_iter().find(|e| e.id == "quick").unwrap();
+    assert_eq!(quick, &seeded, "as a new install has it");
+    assert_eq!((quick.launch.clone(), quick.place), (crate::ports::Launch::Shell, EntryPlace::Overlay));
+}
+
+#[test]
+fn the_quick_chord_a_person_holds_stays_theirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let menu = serde_json::json!([
+        { "id": "shell", "label": "Shell", "launch": { "kind": "shell" }, "scope": "all",
+          "shortcut": { "code": "Backquote", "ctrl": true, "alt": false, "shift": false, "meta": false } },
+    ]);
+    schema_2(dir.path(), &menu_sql(menu));
+    let store = Store::open(dir.path()).unwrap();
+    let menu = menu_of(&store);
+    assert!(menu[0].shortcut.is_some(), "the person's entry keeps Ctrl+`");
+    assert_eq!(menu.iter().find(|e| e.id == "quick").map(|e| e.shortcut.clone()), Some(None), "the seed goes without");
+}
+
+#[test]
+fn only_menlo_becomes_the_built_in_font() {
+    for (stored, migrated) in
+        [("Menlo", "JetBrains Mono"), ("Menlo Bold", "Menlo Bold"), ("Fira Code", "Fira Code"), ("menlo", "menlo")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        schema_2(dir.path(), &format!("INSERT INTO settings (key, value_json) VALUES ('termFont', '\"{stored}\"');"));
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(setting(&store, "termFont"), serde_json::json!(migrated), "{stored}");
+    }
 }

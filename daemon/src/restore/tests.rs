@@ -104,3 +104,24 @@ async fn every_tab_comes_back_in_its_order() {
         assert_eq!(status(&f, *id), (1, want));
     }
 }
+
+#[tokio::test]
+async fn overlay_programs_do_not_come_back() {
+    use crate::ports::{At, NewTerminal};
+    let dir = tempfile::tempdir().unwrap();
+    let f = fake(&[], FakeScript::default());
+    let p = project(&f, "p", dir.path());
+    let kept = tab(&f, &p, Launch::Shell);
+    let over = NewTerminal {
+        at: At::Overlay { size: None, opener: agentloft_protocol::Opener::Shell },
+        ..NewTerminal::tab(&p, Launch::Shell, None, &owner())
+    };
+    let dropped = f.state.records.create_terminal(over).unwrap().record().expect("a new one").id;
+    let report = f.state.restore().await;
+    assert_eq!((report.started, report.stopped, report.missing), (1, 0, 0), "only the tab's shell starts");
+    let ids: Vec<TerminalId> = f.state.model.terminal_records().iter().map(|t| t.id).collect();
+    assert_eq!(ids, vec![kept], "the overlay's record is gone");
+    let (_, layout) = f.state.layouts.layout(&p).unwrap();
+    assert!(layout.overlays.is_empty() && crate::layout::place_of(&layout, dropped).is_none());
+    assert_eq!(f.log.spawns().len(), 1);
+}

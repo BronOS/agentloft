@@ -364,8 +364,8 @@ mod tests {
             "an unknown node"
         );
         // Every id in the project: the grant passes and the handler answers.
-        let own = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "tab"}))).unwrap_err();
-        assert_eq!(own.code, ErrorCode::Failed, "past the grant check");
+        let own = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "tab"}))).expect("past the grant check");
+        assert!(own["rev"].is_number(), "{own}");
     }
 
     #[tokio::test]

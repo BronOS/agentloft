@@ -1,5 +1,6 @@
 //! Bringing tabs back after a daemon restart: shells reopen fresh in their folder, commands come back stopped with
-//! "Run again" (a command may not be safe to repeat), and a tab whose project folder is gone stays, marked so.
+//! "Run again" (a command may not be safe to repeat), and a tab whose project folder is gone stays, marked so. The
+//! main area and the panels come back so; an overlay's program does not (the overlay key opens a new one).
 
 use std::sync::Arc;
 
@@ -22,12 +23,22 @@ pub struct RestoreReport {
 impl State {
     /// Brings the stored tabs back after a daemon start, before it listens: shells start fresh in their project's
     /// folder (at most [`RESTORE_AT_ONCE`] at a time), commands wait stopped for "Run again", and a tab whose project
-    /// folder is gone is shown as such. Nothing is written to the store.
+    /// folder is gone is shown as such. Overlay terminals are removed, rows and all; nothing else is written.
     pub async fn restore(self: &Arc<Self>) -> RestoreReport {
         let mut report = RestoreReport::default();
         let gate = Arc::new(Semaphore::new(RESTORE_AT_ONCE));
         let mut starting = Vec::new();
         for record in self.model.terminal_records() {
+            let overlay = self
+                .layouts
+                .layout(&record.project)
+                .is_some_and(|(_, l)| crate::layout::place_of(&l, record.id) == Some(crate::layout::Place::Overlay));
+            if overlay {
+                if let Err(e) = self.records.remove_terminal(record.id) {
+                    eprintln!("restore: overlay terminal {} not removed: {e:?}", record.id.0);
+                }
+                continue;
+            }
             let dir = self.model.project(&record.project).map(|p| p.folder).filter(|d| d.is_dir());
             let dormant = match (dir, &record.launch) {
                 (None, _) => {

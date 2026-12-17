@@ -155,6 +155,19 @@ impl Store {
         let conn = self.conn.lock().expect("store lock");
         conn.commit_hook(fail.then_some(|| true));
     }
+
+    /// From now on each commit stops in SQLite's commit hook, holding the connection: it says so on `arrived`, then
+    /// waits for a `()` on `release` (once `release`'s sender is dropped, commits go through). A test holds a
+    /// writer mid-commit this way to see what else can run meanwhile.
+    #[cfg(test)]
+    pub(crate) fn hold_commits(&self, arrived: std::sync::mpsc::Sender<()>, release: std::sync::mpsc::Receiver<()>) {
+        let conn = self.conn.lock().expect("store lock");
+        conn.commit_hook(Some(move || {
+            let _ = arrived.send(());
+            let _ = release.recv();
+            false
+        }));
+    }
 }
 
 /// The pragmas every connection runs with: WAL (on a file), synchronous NORMAL, foreign keys, a bounded busy wait.
