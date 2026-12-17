@@ -42,6 +42,8 @@
 .fh .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fh .meta { color: var(--al-fg-subtle); white-space: nowrap; }
 .fh .sp { flex: 1; }
+.obs { display: flex; gap: 6px; min-width: 0; overflow: hidden; flex: 0 1 auto; }
+.obs .ob { flex: 0 1 auto; min-width: 0; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
 .fh .ob { height: 20px; padding: 0 7px; font-size: var(--al-text-s); font-weight: 500; border-radius: 5px; }
 .fh .fx { flex: none; width: 20px; height: 20px; padding: 0; border: 0; background: none; color: var(--al-fg-subtle); border-radius: 4px; }
 .fh .fx:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }

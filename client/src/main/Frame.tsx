@@ -21,20 +21,25 @@ export function setBy(tab: TabInfo, tabs: ReadonlyMap<number, TabInfo>): string 
 export function FrameButtons({ tab }: { tab: TabInfo }): ReactNode {
   const { actions, guest } = useWin()
   if (guest || !tab.frame?.buttons.length) return null
-  return tab.frame.buttons.map((b) => (
-    <button
-      key={b.id}
-      type="button"
-      className="ob al-small"
-      title={`Added by what opened ${tab.title}`}
-      disabled={b.disabled ?? false}
-      {...(b.pressed === undefined ? {} : { 'aria-pressed': b.pressed })}
-      onClick={() => actions.press(tab.terminal, b.id)}
-    >
-      {b.icon ? <Icon name={b.icon} /> : null}
-      {b.label}
-    </button>
-  ))
+  // In a box that gives way first: however many and long the buttons, agentloft's own ✕ after them stays in sight.
+  return (
+    <span className="obs">
+      {tab.frame.buttons.map((b) => (
+        <button
+          key={b.id}
+          type="button"
+          className="ob al-small"
+          title={`Added by what opened ${tab.title}`}
+          disabled={b.disabled ?? false}
+          {...(b.pressed === undefined ? {} : { 'aria-pressed': b.pressed })}
+          onClick={() => actions.press(tab.terminal, b.id)}
+        >
+          {b.icon ? <Icon name={b.icon} /> : null}
+          {b.label}
+        </button>
+      ))}
+    </span>
+  )
 }
 
 /**
