@@ -4,7 +4,7 @@
 // the daemon's layout comes back and the row draws it.
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { Layout, LayoutItem, NodeId, TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, LayoutItem, NodeId, TabInfo, Top, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
@@ -79,6 +79,10 @@ export function GroupDialogs(): ReactNode {
     </>
   )
 }
+
+/** The panels a tab can move to, in the order the menus list them, and each one's icon. */
+export const DOCKS: readonly Zone[] = ['bottom', 'right', 'left']
+export const DOCK_ICON = { bottom: 'panelB', right: 'panelR', left: 'panelL' } as const
 
 // ── The items ──
 
@@ -191,9 +195,9 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
         </SubMenu>
       )}
       <hr />
-      {(['bottom', 'right'] as const).map((where) => (
+      {DOCKS.map((where) => (
         <MenuItem key={where} onSelect={() => void dock(w, terminal, where)}>
-          <Icon name={where === 'bottom' ? 'panelB' : 'panelR'} />
+          <Icon name={DOCK_ICON[where]} />
           <span className="al-lbl">Move to the {where} panel</span>
         </MenuItem>
       ))}
@@ -214,7 +218,7 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
   )
 }
 
-async function dock(w: Win, terminal: number, where: 'bottom' | 'right') {
+export async function dock(w: Win, terminal: number, where: Zone) {
   if ((await w.actions.move({ kind: 'terminal', terminal }, { kind: 'dock', where })) !== null) w.actions.panel(where, true)
 }
 

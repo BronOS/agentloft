@@ -3,7 +3,7 @@
 // The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
-import type { Layout, ProjectId, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
 import { panes, topOf } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -59,16 +59,16 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
   // A panel shows once the person opened it, or when it holds programs and this device did not hide it last time.
-  const [chosen, setChosen] = useState<Partial<Record<'bottom' | 'right', boolean>>>({})
+  const [chosen, setChosen] = useState<Partial<Record<Zone, boolean>>>({})
   const [decided, setDecided] = useState<string | null>(null)
-  const sides = (['bottom', 'right'] as const).filter((s) => layout[s].length > 0)
+  const sides = (['left', 'bottom', 'right'] as const).filter((s) => layout[s].length > 0)
   // The first layout that holds programs in a panel decides it, once per project (set while drawing, as the view is).
   if (project && !guest && decided !== project.id && sides.length > 0) {
     const hidden = loadHidden(project.id)
     setDecided(project.id)
     setChosen({ ...chosen, ...Object.fromEntries(sides.filter((s) => chosen[s] === undefined).map((s) => [s, !hidden.includes(s)])) })
   }
-  const panels = { bottom: chosen.bottom ?? false, right: chosen.right ?? false }
+  const panels = { left: chosen.left ?? false, bottom: chosen.bottom ?? false, right: chosen.right ?? false }
   const [fresh, setFresh] = useState<number | null>(null)
 
   const go = (p: string | undefined, terminal?: number) => {
@@ -107,7 +107,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   })
 
   /** Opens, hides or (without `open`) toggles a panel, and keeps the person's choice for this window. */
-  const setPanel = (which: 'bottom' | 'right', open?: boolean) => {
+  const setPanel = (which: Zone, open?: boolean) => {
     const p = now.current.project
     setChosen((c) => {
       const next = open ?? !(c[which] ?? false)
@@ -130,7 +130,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     } else if ([...l.left, ...l.right, ...l.bottom, ...l.overlays].some((i) => panes(i).includes(w.terminal))) {
       waiting.current = null
       // Opened into a panel: the panel opens.
-      for (const side of ['bottom', 'right'] as const) if (l[side].some((i) => panes(i).includes(w.terminal))) setPanel(side, true)
+      for (const side of ['left', 'bottom', 'right'] as const) if (l[side].some((i) => panes(i).includes(w.terminal))) setPanel(side, true)
     }
   }
   // Every drawing: cheap, and a no-op once the terminal is placed.

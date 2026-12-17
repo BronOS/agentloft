@@ -236,7 +236,11 @@ export function ContextMenu({ at, label, onClose, children }: { at: MenuAt | nul
       role="menu"
       tabIndex={-1}
       aria-label={label}
-      onKeyDown={(e) => menuKeys(e.currentTarget, e, close)}
+      onKeyDown={(e) => {
+        // Opened inside another menu (a member's in ▾'s list): Esc closes this one alone.
+        if (e.key === 'Escape') e.stopPropagation()
+        menuKeys(e.currentTarget, e, close)
+      }}
       onPointerMove={focusUnderPointer}
       onClick={(e) => {
         const it = (e.target as HTMLElement).closest<HTMLElement>('.al-mi')

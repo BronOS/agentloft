@@ -33,7 +33,7 @@ function inWindow(node: React.ReactNode, tabs: TabInfo[]) {
     tabs: new Map(tabs.map((t) => [t.terminal, t])),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {} },
     guest: false,
-    panels: { bottom: true, right: false },
+    panels: { left: false, bottom: true, right: false },
     actions,
     ask: () => {},
     notice: () => {},
