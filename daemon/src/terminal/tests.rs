@@ -188,12 +188,15 @@ fn value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
 fn child_env_drops_the_daemons_variables_and_sets_the_terminal() {
     let out = child_env(&env(&[
         ("AGENTLOFT_TOKEN", "secret"),
+        ("AGENTLOFT_SERVICE", "1"),
         ("AGENTLOFT_DATA_DIR", "/x"),
         ("TERM", "dumb"),
         ("HOME", "/home/me"),
         ("LANG", "en_GB.UTF-8"),
     ]));
-    assert!(out.iter().all(|(k, _)| !k.starts_with("AGENTLOFT_")));
+    // The data folder stays, so `aloft` in a tab reaches this daemon; nothing else of the daemon's own does.
+    let ours: Vec<_> = out.iter().filter(|(k, _)| k.starts_with("AGENTLOFT_")).collect();
+    assert_eq!(ours, [&("AGENTLOFT_DATA_DIR".to_string(), "/x".to_string())]);
     assert_eq!(value(&out, "TERM"), Some("xterm-256color"));
     assert_eq!(value(&out, "COLORTERM"), Some("truecolor"));
     assert_eq!(value(&out, "HOME"), Some("/home/me"));

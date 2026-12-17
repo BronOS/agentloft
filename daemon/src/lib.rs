@@ -147,7 +147,8 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     r
 }
 
-/// How terminals start: `backend` and `grid`, with the daemon's environment minus its own variables for the children.
+/// How terminals start: `backend` and `grid`, with the daemon's environment minus its own variables (all but the data
+/// folder) for the children.
 /// Under the systemd unit, the user manager's session variables are laid over it at each start ([`environment`]).
 pub fn spawner(backend: Arc<dyn terminal::PtyBackend>, grid: state::GridFactory) -> Spawner {
     let base = utf8_vars(std::env::vars_os());
