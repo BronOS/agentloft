@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadRestore, saveRestore, sizesFor, untold, type KeyStore } from './sizes.ts'
+import { loadHidden, loadRestore, saveHidden, saveRestore, sizesFor, untold, type KeyStore } from './sizes.ts'
 
 /** A browser's storage, as far as the window uses it. */
 function memory(): KeyStore & { keys(): string[] } {
@@ -71,6 +71,19 @@ describe('the view this device last saw', () => {
     const store = memory()
     sizesFor('p1', store).set('bottom', 0.7)
     saveRestore('p1', { shown: {}, focused: null }, store)
+    expect(sizesFor('p1', store).get('bottom', 0.5)).toBe(0.7)
+  })
+})
+
+describe('hidden panels', () => {
+  it('are kept per project, beside the sizes', () => {
+    const store = memory()
+    sizesFor('p1', store).set('bottom', 0.7)
+    saveHidden('p1', 'bottom', true, store)
+    expect(loadHidden('p1', store)).toEqual(['bottom'])
+    expect(loadHidden('p2', store)).toEqual([])
+    saveHidden('p1', 'bottom', false, store)
+    expect(loadHidden('p1', store)).toEqual([])
     expect(sizesFor('p1', store).get('bottom', 0.5)).toBe(0.7)
   })
 })

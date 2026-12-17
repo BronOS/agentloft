@@ -19,7 +19,7 @@ import { Centre } from './Centre.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
 import { panelCommands, Panels } from './Panels.tsx'
-import { loadRestore, type Restore } from './sizes.ts'
+import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
 import { guestSelection, selection, successorOf } from './tabs.ts'
 
@@ -58,7 +58,17 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   const { project, tab } = guest ? guestSelection(model, route.terminal) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
-  const [panels, setPanels] = useState<Record<'bottom' | 'right', boolean>>({ bottom: false, right: false })
+  // A panel shows once the person opened it, or when it holds programs and this device did not hide it last time.
+  const [chosen, setChosen] = useState<Partial<Record<'bottom' | 'right', boolean>>>({})
+  const [decided, setDecided] = useState<string | null>(null)
+  const sides = (['bottom', 'right'] as const).filter((s) => layout[s].length > 0)
+  // The first layout that holds programs in a panel decides it, once per project (set while drawing, as the view is).
+  if (project && !guest && decided !== project.id && sides.length > 0) {
+    const hidden = loadHidden(project.id)
+    setDecided(project.id)
+    setChosen({ ...chosen, ...Object.fromEntries(sides.filter((s) => chosen[s] === undefined).map((s) => [s, !hidden.includes(s)])) })
+  }
+  const panels = { bottom: chosen.bottom ?? false, right: chosen.right ?? false }
   const [fresh, setFresh] = useState<number | null>(null)
 
   const go = (p: string | undefined, terminal?: number) => {
@@ -96,6 +106,16 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     now.current = { project, model, tab, go, pick }
   })
 
+  /** Opens, hides or (without `open`) toggles a panel, and keeps the person's choice for this window. */
+  const setPanel = (which: 'bottom' | 'right', open?: boolean) => {
+    const p = now.current.project
+    setChosen((c) => {
+      const next = open ?? !(c[which] ?? false)
+      if (p) saveHidden(p.id, which, !next)
+      return { ...c, [which]: next }
+    })
+  }
+
   /** A terminal this window opened and has not yet seen placed: it gets the address once the layout puts it in the
    * tab row, and is let go once the layout puts it anywhere else. */
   const waiting = useRef<{ terminal: number; project: string; from: number | null } | null>(null)
@@ -109,6 +129,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       focusTerminal(w.terminal)
     } else if ([...l.left, ...l.right, ...l.bottom, ...l.overlays].some((i) => panes(i).includes(w.terminal))) {
       waiting.current = null
+      // Opened into a panel: the panel opens.
+      for (const side of ['bottom', 'right'] as const) if (l[side].some((i) => panes(i).includes(w.terminal))) setPanel(side, true)
     }
   }
   // Every drawing: cheap, and a no-op once the terminal is placed.
@@ -122,7 +144,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     shown: () => now.current.tab?.terminal ?? null,
     notice,
     ask: askDialog,
-    panel: (which, open) => setPanels((p) => ({ ...p, [which]: open ?? !p[which] })),
+    panel: setPanel,
     opened: (terminal) => {
       const { project: p, tab: from, model: m } = now.current
       setFresh(terminal)
