@@ -166,9 +166,14 @@ fn a_throwaway_folder_gets_no_service() {
 
     let data_dir = |k: &str| k == "AGENTLOFT_DATA_DIR";
     assert!(service::refusal("install", data_dir).is_some());
-    // Looking and removing write no unit, so they work with a throwaway folder set.
+    // Looking writes nothing; removing would remove the person's real service, which is not the throwaway folder's.
     assert!(service::refusal("status", data_dir).is_none());
-    assert!(service::refusal("uninstall", data_dir).is_none());
+    assert!(service::refusal("uninstall", data_dir).is_some());
+    let out =
+        aloft(&["service", "uninstall"], folder.0.to_str().unwrap(), &[("AGENTLOFT_DATA_DIR", "/tmp/aloft-throwaway")]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("AGENTLOFT_DATA_DIR is set"), "{said}");
 }
 
 #[test]

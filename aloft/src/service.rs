@@ -4,7 +4,7 @@
 //!
 //! The file is written atomically (a private temporary file, then a rename), at 0644, never through a symlink, with an
 //! absolute `ExecStart` and no secret. It never names a data folder: a service always uses the real one, so a
-//! throwaway folder (`AGENTLOFT_DATA_DIR`) gets no service at all. A file at that path that this command did not
+//! throwaway folder (`AGENTLOFT_DATA_DIR`) neither installs nor removes one. A file at that path that this command did not
 //! write (no marker line, another owner, a link) is never overwritten or removed.
 //!
 //! Removing the service stops nothing: the running daemon goes on until the next login.
@@ -94,9 +94,9 @@ pub fn refusal(command: &str, set: impl Fn(&str) -> bool) -> Option<&'static str
     if set("AGENTLOFT_TOKEN") {
         return Some("an agent cannot change the service: run this in your own terminal, not in an agentloft tab");
     }
-    if command == "install" && set(agentloft_protocol::paths::DATA_DIR_VAR) {
+    if (command == "install" || command == "uninstall") && set(agentloft_protocol::paths::DATA_DIR_VAR) {
         return Some(
-            "AGENTLOFT_DATA_DIR is set: a service always uses the real data folder, so none is installed for another one",
+            "AGENTLOFT_DATA_DIR is set: the service belongs to the real data folder, so another one neither installs nor removes it",
         );
     }
     None

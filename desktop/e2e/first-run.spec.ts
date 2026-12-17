@@ -11,7 +11,7 @@ test('nothing happens without a click', async () => {
     await expect(page.getByRole('heading', { name: 'Welcome to agentloft' })).toBeVisible()
     // The page is shown only after the launch has decided: nothing answered, nothing of ours installed, no choice
     // remembered. By then nothing may have been installed or started.
-    expect(readdirSync(sb.data), 'no daemon ran on this data').toEqual([])
+    expect(daemonFilesIn(sb), 'no daemon ran on this data').toEqual([])
     expect(existsSync(join(sb.home, '.config/systemd/user/agentloft.service'))).toBe(false)
     expect(existsSync(join(sb.home, 'Library/LaunchAgents/dev.agentloft.daemon.plist'))).toBe(false)
     expect(app.windows()).toHaveLength(1)
@@ -19,7 +19,7 @@ test('nothing happens without a click', async () => {
     await expect(page.getByRole('heading', { name: 'How should agentloft start?' })).toBeVisible()
     // The sandbox is a throwaway data folder, so only "when I open the app" is offered (see below).
     await expect(page.getByRole('radio', { name: /Only when I open the app/ })).toBeChecked()
-    expect(readdirSync(sb.data), 'choosing is not starting').toEqual([])
+    expect(daemonFilesIn(sb), 'choosing is not starting').toEqual([])
   } finally {
     await app.close()
     sb.done()
@@ -46,12 +46,16 @@ test('two pages, two bridges: the first-run page gets its two verbs only', async
       ),
     )
     expect(bad).toBe('refused')
-    expect(readdirSync(sb.data)).toEqual([])
+    expect(daemonFilesIn(sb)).toEqual([])
   } finally {
     await app.close()
     sb.done()
   }
 })
+
+/** What a daemon would have written to the data folder: everything but the app's own profile (`desktop/`, kept beside
+ * a throwaway folder's data). */
+const daemonFilesIn = (sb: Sandbox) => readdirSync(sb.data).filter((n) => n !== 'desktop')
 
 /** Stops the daemon the app started on this sandbox's data, and waits until it no longer answers. */
 async function stopDaemon(sb: Sandbox): Promise<void> {

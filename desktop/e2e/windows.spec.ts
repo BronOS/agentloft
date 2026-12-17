@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
-import { daemon, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
+import { daemon, freePort, launch, running, sandbox, shell, windowAt } from './fixture.ts'
 
 const openProject = (page: import('@playwright/test').Page, id: string) =>
   page.evaluate((i) => (window as unknown as { agentloft: { openProject(id: string): Promise<void> } }).agentloft.openProject(i), id)
@@ -63,5 +63,22 @@ test('Open in a new window opens one more window onto the same project', async (
   } finally {
     d.stdin?.end()
     sb.done()
+  }
+})
+
+test('a throwaway run keeps its windows in its own data folder, and shows no login item', async () => {
+  const r = await running()
+  try {
+    // The person's real profile (here the sandbox's HOME) is never written: windows.json goes beside the data.
+    await expect.poll(() => existsSync(join(r.sb.data, 'desktop/windows.json'))).toBe(true)
+    expect(existsSync(join(r.sb.home, '.config/agentloft')), 'the real profile').toBe(false)
+    const asked = await r.page.evaluate(async () => {
+      const b = (window as unknown as { agentloft: { loginItem(): Promise<unknown>; setLoginItem(on: boolean): Promise<unknown> } }).agentloft
+      const outcome = (p: Promise<unknown>) => p.then(() => 'answered', () => 'refused')
+      return { status: await outcome(b.loginItem()), off: await outcome(b.setLoginItem(false)), on: await outcome(b.setLoginItem(true)) }
+    })
+    expect(asked).toEqual({ status: 'refused', off: 'refused', on: 'refused' })
+  } finally {
+    await r.done()
   }
 })

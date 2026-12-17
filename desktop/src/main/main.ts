@@ -30,6 +30,8 @@ const env = process.env
 const mac = process.platform === 'darwin'
 /** A throwaway data folder: no login item, nothing remembered, and a port of the daemon's choosing. */
 const scratch = throwaway(env)
+// Its own profile beside its data: the person's real one (remembered windows, the single-instance lock) stays as it is.
+if (scratch) app.setPath('userData', join(resolve(env.AGENTLOFT_DATA_DIR!), 'desktop'))
 
 /** `--port N`: a throwaway daemon's port, passed to a daemon the app starts. */
 function portArg(): number | undefined {
@@ -254,6 +256,8 @@ async function boot(): Promise<void> {
 // ── the bridge ──
 
 async function loginItem(): Promise<'on' | 'off' | 'foreign'> {
+  // The login item belongs to the real data folder: a throwaway run neither shows nor changes it (Settings hides it).
+  if (scratch) throw new Error('no login item for a throwaway data folder')
   const s = await serviceStatus(bins.aloft, env)
   return s?.file === 'ours' ? 'on' : s?.file === 'foreign' ? 'foreign' : 'off'
 }
@@ -288,6 +292,7 @@ const handlers: Handlers = {
   quit: async () => void explicitQuit(),
   loginItem: async () => loginItem(),
   setLoginItem: async (e, ...[on]: [boolean]) => {
+    if (scratch) throw new Error('no login item for a throwaway data folder')
     if (on) {
       const where = mac ? 'a login item (a launchd agent)' : 'a systemd user service'
       const yes = await ask(dialog, Windows.fromWebContents(e.sender), {
