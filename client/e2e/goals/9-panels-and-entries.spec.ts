@@ -127,7 +127,8 @@ test('after a daemon restart the panel and its programs are back', async ({ page
   const before = await untilLayout(owner, project, (l) => l.bottom.length === 2, 'two programs in the bottom panel')
   const logs = before.bottom.find((d) => d.entry === 'qa-logs')!.terminal
   const shell = before.bottom.find((d) => d.entry !== 'qa-logs')!.terminal
-  await bottomPanel(page).getByRole('tab', { name: /logs/ }).click()
+  // A program opened into a panel becomes the tab the panel shows.
+  await expect(bottomPanel(page).getByRole('tab', { name: /logs/ })).toHaveAttribute('aria-selected', 'true')
   await expect(textOf(bottomPanel(page))).toContainText('logs-up')
 
   await daemon.restart()
