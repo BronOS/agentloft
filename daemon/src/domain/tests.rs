@@ -1,6 +1,8 @@
 //! The domain's own acceptance: no SQLite on a hot path, commit-then-memory-then-emit in one order, and every domain
 //! surviving a reopen of its store.
 
+use crate::ports::CreateTab as _;
+
 use std::sync::{Arc, Barrier, Mutex};
 
 use agentloft_protocol::{ProjectColor, ProjectId, SettingChange, Target, Theme};
@@ -72,6 +74,7 @@ pub(crate) fn state(d: &Arc<SqlDomains>) -> State {
         fanout: Arc::new(RecordingFanout::default()),
         agent_tokens: not_built,
         clock: Arc::new(crate::ports::SystemClock),
+        layouts: d.clone(),
     };
     State::new(Spawner::none(), ports)
 }
@@ -87,7 +90,7 @@ fn grant_and_resolve_never_query_sqlite() {
     let root = tempfile::tempdir().unwrap();
     let d = SqlDomains::memory(clock()).unwrap();
     let p = d.add(folder(&root, "a")).unwrap().id;
-    let t = d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+    let t = d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
     d.create_invite(NewInvite {
         project: p.clone(),
         name: "Ann".into(),
@@ -124,7 +127,7 @@ fn a_failed_commit_changes_neither_memory_nor_clients() {
     let d = Arc::new(SqlDomains::memory(clock()).unwrap());
     let (_fanout, o) = wired(&d);
     let p = d.add(folder(&root, "a")).unwrap().id;
-    let t = d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+    let t = d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
     let before = (d.snapshot(&AllRunning, &mut || 0), events(&o).len());
 
     d.store().fail_commits(true);
@@ -132,7 +135,10 @@ fn a_failed_commit_changes_neither_memory_nor_clients() {
         d.add(folder(&root, "b")).map(drop),
         d.add(folder(&root, "a")).map(drop),
         d.update(&p, ProjectChange { name: Some("x".into()), ..Default::default() }).map(drop),
-        d.create_terminal(&p, Launch::Shell, None, &Identity::LocalShell).map(drop),
+        d.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).map(drop).map_err(|e| match e {
+            crate::ports::LayoutError::Domain(e) => e,
+            e => panic!("{e:?}"),
+        }),
         d.update_terminal(t, TerminalChange { title: Some("x".into()) }).map(drop),
         d.remove_terminal(t),
         d.delete_terminal(t),
@@ -257,15 +263,11 @@ async fn every_domain_survives_a_reopen() {
         let a = ProjectId(a["id"].as_str().unwrap().into());
         let b = ProjectId(b["id"].as_str().unwrap().into());
         let by = Identity::Owner { device: DeviceId::local() };
-        let t1 = d.create_terminal(&a, Launch::Shell, None, &by).unwrap().id;
-        let t2 = d.create_terminal(
-            &b,
-            Launch::Command { argv: vec!["make".into(), "test".into()] },
-            Some("Tests".into()),
-            &by,
-        );
+        let t1 = d.create_tab(&a, Launch::Shell, None, &by).unwrap().id;
+        let t2 =
+            d.create_tab(&b, Launch::Command { argv: vec!["make".into(), "test".into()] }, Some("Tests".into()), &by);
         let t2 = t2.unwrap().id;
-        let t3 = d.create_terminal(&a, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
+        let t3 = d.create_tab(&a, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
         d.update_terminal(t3, TerminalChange { title: Some("Logs".into()) }).unwrap();
         d.set_program_title(t1, "vim".into());
 
@@ -284,7 +286,7 @@ async fn every_domain_survives_a_reopen() {
         d.redeem_invite(&[1; 32], Time(1_500_000), [2; 32]).unwrap();
         d.create_invite(invite([3; 32], Scope::All)).unwrap();
         // An open invite for chosen tabs, one of which is closed before the restart.
-        let t4 = d.create_terminal(&a, Launch::Shell, None, &by).unwrap().id;
+        let t4 = d.create_tab(&a, Launch::Shell, None, &by).unwrap().id;
         d.create_invite(invite([5; 32], Scope::Only([t1, t4].into()))).unwrap();
         d.remove_terminal(t4).unwrap();
         let revoked = d.create_invite(invite([4; 32], Scope::All)).unwrap();
@@ -305,7 +307,12 @@ async fn every_domain_survives_a_reopen() {
         // Everything holding the store is dropped here, so the folder lock goes with it.
     };
     let d = SqlDomains::open(data.path(), clock).unwrap();
-    let after = d.snapshot(&AllRunning, &mut || 0);
+    let mut after = d.snapshot(&AllRunning, &mut || 0);
+    // A layout's revision is counted in memory: it starts over with each open.
+    let mut before = before;
+    for l in before.layouts.iter_mut().chain(after.layouts.iter_mut()) {
+        l.rev = 0;
+    }
     assert_eq!(after, before);
     assert_eq!(after.projects.len(), 2);
     assert_eq!(after.tabs.len(), 3);

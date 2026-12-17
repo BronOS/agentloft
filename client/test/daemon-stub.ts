@@ -2,7 +2,13 @@
 // held events and gap detection) rather than a fake of it. Each socket the page opens is a `StubSocket`; the test
 // answers its requests with `respond` and pushes events and closes.
 
-import type { ClientMessage, ServerMessage, StateSnapshot } from '@agentloft/sdk/protocol.gen.ts'
+import type {
+  ClientMessage,
+  ProjectLayout,
+  ServerMessage,
+  StateSnapshot,
+  TabInfo,
+} from '@agentloft/sdk/protocol.gen.ts'
 
 type Listener = (event: { data?: unknown; code?: number; reason?: string }) => void
 type Request = Extract<ClientMessage, { type: 'request' }>
@@ -94,8 +100,9 @@ export class StubSocket {
   }
 }
 
+/** A snapshot; unless given, each project's layout is its tabs in order, every one in the main area. */
 export function snapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
-  return {
+  const s: Omit<StateSnapshot, 'layouts'> = {
     seq: 0,
     me: { kind: 'owner', device: 'd1', trusted: false },
     projects: [{ id: 'p1', name: 'harbor', color: 'blue', open: true, folder: '/tmp/harbor' }],
@@ -105,6 +112,14 @@ export function snapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
     recent: [],
     ...over,
   }
+  const layouts = s.projects.map((p) => flatLayout(p.id, s.tabs))
+  return { ...s, layouts: over.layouts ?? layouts }
+}
+
+/** A project's layout with its tabs in the main area, in order. */
+export function flatLayout(project: string, tabs: readonly TabInfo[], rev = 0): ProjectLayout {
+  const main = tabs.filter((t) => t.project === project).map((t) => ({ kind: 'pane' as const, terminal: t.terminal }))
+  return { project, rev, layout: { main, left: [], right: [], bottom: [], overlays: [] }, repaired: [] }
 }
 
 export function memoryStorage(): Storage {

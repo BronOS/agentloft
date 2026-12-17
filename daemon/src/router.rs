@@ -206,7 +206,24 @@ mod tests {
     /// Params that parse for every method, on project p1 and terminal 1.
     fn sample(method: &str) -> Value {
         match method {
-            "system.ping" | "system.fonts" | "state.sync" | "access.pairLink" => json!({}),
+            "system.ping"
+            | "system.fonts"
+            | "state.sync"
+            | "access.pairLink"
+            | "agents.list"
+            | "daemon.stop"
+            | "access.windowTicket" => json!({}),
+            "access.approve" => json!({"what": {"kind": "pair"}}),
+            "terminal.openEntry" => json!({"project": "p1", "entry": "shell", "cols": 80, "rows": 24}),
+            "layout.move" => {
+                json!({"project": "p1", "item": {"kind": "terminal", "terminal": 1}, "to": {"kind": "tab"}})
+            }
+            "layout.rename" => json!({"project": "p1", "node": "n1", "name": "x"}),
+            "layout.dissolve" => json!({"project": "p1", "node": "n1"}),
+            "overlay.open" => json!({"project": "p1", "launch": {"kind": "shell"}}),
+            "overlay.close" => json!({"terminal": 1}),
+            "frame.set" => json!({"terminal": 1, "title": "x"}),
+            "frame.press" => json!({"terminal": 1, "button": "b"}),
             "project.add" => json!({"folder": "/"}),
             "project.update" => json!({"project": "p1", "name": "x"}),
             "project.remove" => json!({"project": "p1"}),
@@ -323,6 +340,32 @@ mod tests {
             assert_eq!(foreign.code, ErrorCode::Refused, "{method}");
             assert_eq!(on_the_wire(foreign), on_the_wire(unknown), "{method}");
         }
+    }
+
+    /// A layout change names several terminals and nodes: one of them in another project, or unknown, refuses the
+    /// whole call before any handler runs, with the same bytes as an unknown one, even for the owner.
+    #[tokio::test]
+    async fn a_layout_target_with_one_foreign_id_is_refused_as_unknown() {
+        let s = state();
+        let c = caller(&s, owner());
+        let r = crate::router();
+        let moving = |to: Value| json!({"project": "p1", "item": {"kind": "terminal", "terminal": 1}, "to": to});
+        let foreign = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "beside", "pane": 2, "side": "right"})));
+        let unknown = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "beside", "pane": 99, "side": "right"})));
+        let (foreign, unknown) = (foreign.unwrap_err(), unknown.unwrap_err());
+        assert_eq!(foreign.code, ErrorCode::Refused);
+        assert_eq!(on_the_wire(foreign), on_the_wire(unknown));
+        let before = moving(json!({"kind": "tab", "before": {"kind": "terminal", "terminal": 2}}));
+        assert_eq!(r.dispatch(&s, &c, "layout.move", before).unwrap_err().code, ErrorCode::Refused, "a foreign anchor");
+        let node = json!({"project": "p1", "node": "nope"});
+        assert_eq!(
+            r.dispatch(&s, &c, "layout.dissolve", node).unwrap_err().code,
+            ErrorCode::Refused,
+            "an unknown node"
+        );
+        // Every id in the project: the grant passes and the handler answers.
+        let own = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "tab"}))).unwrap_err();
+        assert_eq!(own.code, ErrorCode::Failed, "past the grant check");
     }
 
     #[tokio::test]

@@ -75,6 +75,7 @@ fn target_name(target: &Target) -> String {
         Target::None => "-".to_string(),
         Target::Project(p) => format!("project {}", p.0),
         Target::Terminal(t) => format!("terminal {}", t.0),
+        Target::Layout { project, .. } => format!("layout of project {}", project.0),
     }
 }
 

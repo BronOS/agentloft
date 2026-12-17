@@ -1,3 +1,4 @@
+use crate::ports::CreateTab as _;
 use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{ProjectId, TerminalId};
@@ -14,7 +15,7 @@ fn project(f: &Fake, id: &str, folder: &Path) -> ProjectId {
 }
 
 fn tab(f: &Fake, project: &ProjectId, launch: Launch) -> TerminalId {
-    f.state.records.create_terminal(project, launch, None, &owner()).expect("a record").id
+    f.state.records.create_tab(project, launch, None, &owner()).expect("a record").id
 }
 
 fn cat() -> Launch {

@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{ProjectId, TabInfo, TerminalId};
+use crate::capability::{Capability, Target};
+use crate::event::Event;
+use crate::method::Method;
 
 /// A split's or a group's id, minted by the daemon. It lives as long as its node and is never reused.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -205,6 +208,92 @@ pub enum LayoutRefusal {
     NoHost,
 }
 
+impl MoveTo {
+    /// The terminals and nodes it names, for the target: each must be in the project's layout.
+    pub fn items(&self) -> Vec<LayoutItem> {
+        match self {
+            MoveTo::Tab { before } => before.iter().cloned().collect(),
+            MoveTo::Beside { pane, .. } => vec![LayoutItem::Terminal { terminal: *pane }],
+            MoveTo::Into { target, before } => std::iter::once(target.clone()).chain(before.iter().cloned()).collect(),
+            MoveTo::Dock { before, .. } => before.iter().map(|&terminal| LayoutItem::Terminal { terminal }).collect(),
+        }
+    }
+}
+
+// ---- layout.move, layout.rename, layout.dissolve ----------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct LayoutMoveParams {
+    pub project: ProjectId,
+    pub item: LayoutItem,
+    pub to: MoveTo,
+}
+
+/// What a layout change answers: the `rev` that holds it (the current one when it changed nothing).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct LayoutResult {
+    pub rev: u32,
+}
+
+pub struct LayoutMove;
+
+impl Method for LayoutMove {
+    const NAME: &'static str = "layout.move";
+    const DOC: &'static str =
+        "Move a pane, split or group: reorder, split beside a pane, group into a tab, take out as a tab, or dock.";
+    const CAPABILITY: Capability = Capability::LayoutEdit;
+    type Params = LayoutMoveParams;
+    type Result = LayoutResult;
+    fn target(params: &LayoutMoveParams) -> Target {
+        let mut items = vec![params.item.clone()];
+        items.extend(params.to.items());
+        Target::Layout { project: params.project.clone(), items }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct LayoutRenameParams {
+    pub project: ProjectId,
+    pub node: NodeId,
+    /// The person's name for the split or group; an empty one clears it.
+    pub name: String,
+}
+
+pub struct LayoutRename;
+
+impl Method for LayoutRename {
+    const NAME: &'static str = "layout.rename";
+    const DOC: &'static str = "Name a split or a group; an empty name clears it.";
+    const CAPABILITY: Capability = Capability::LayoutEdit;
+    type Params = LayoutRenameParams;
+    type Result = LayoutResult;
+    fn target(params: &LayoutRenameParams) -> Target {
+        Target::Layout { project: params.project.clone(), items: vec![LayoutItem::Node { node: params.node.clone() }] }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct LayoutDissolveParams {
+    pub project: ProjectId,
+    pub node: NodeId,
+}
+
+pub struct LayoutDissolve;
+
+impl Method for LayoutDissolve {
+    const NAME: &'static str = "layout.dissolve";
+    const DOC: &'static str =
+        "\"Ungroup all\": a split's panes or a group's members become tabs (a split in a group stays a split).";
+    const CAPABILITY: Capability = Capability::LayoutEdit;
+    type Params = LayoutDissolveParams;
+    type Result = LayoutResult;
+    fn target(params: &LayoutDissolveParams) -> Target {
+        Target::Layout { project: params.project.clone(), items: vec![LayoutItem::Node { node: params.node.clone() }] }
+    }
+}
+
+// ---- events ---------------------------------------------------------------------------------------------------
+
 /// `layout.changed`'s data: a project's whole layout, and its tabs, in one event so no client sees a place without its
 /// terminal or the reverse.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -214,6 +303,18 @@ pub struct LayoutChangedData {
     pub layout: Layout,
     /// Every terminal of the project the receiver may see.
     pub tabs: Vec<TabInfo>,
+}
+
+pub struct LayoutChanged;
+
+impl Event for LayoutChanged {
+    const TOPIC: &'static str = "layout.changed";
+    const DOC: &'static str = "A project's layout or its list of terminals changed: opened, closed, moved, renamed.";
+    const CAPABILITY: Capability = Capability::ProjectRead;
+    type Data = LayoutChangedData;
+    fn target(data: &LayoutChangedData) -> Target {
+        Target::Project(data.project.clone())
+    }
 }
 
 #[cfg(test)]

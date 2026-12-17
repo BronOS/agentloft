@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Empty, ProjectId, TerminalId};
+use super::{AgentId, Empty, EntryId, Frame, MoveTo, ProjectId, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
@@ -14,7 +14,20 @@ use crate::method::Method;
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Launch {
     Shell,
-    Command { argv: Vec<String> },
+    Command {
+        argv: Vec<String>,
+    },
+    /// A coding agent, with a model and an effort from its `agents.list` entry (absent: the agent's own). The daemon
+    /// builds the command from listed ids only; the tab then runs it as a command.
+    Agent {
+        agent: AgentId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        effort: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -27,6 +40,10 @@ pub struct TerminalOpenParams {
     pub title: Option<String>,
     pub cols: u16,
     pub rows: u16,
+    /// Where it opens; absent, a tab of its own, last. An anchor that is not in the project's layout gives that too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<MoveTo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -38,11 +55,46 @@ pub struct TerminalOpen;
 
 impl Method for TerminalOpen {
     const NAME: &'static str = "terminal.open";
-    const DOC: &'static str = "Open a terminal in a new tab of a project; the caller is not attached by it.";
+    const DOC: &'static str =
+        "Open a terminal in a project, as a tab or where `place` says; the caller is not attached by it.";
     const CAPABILITY: Capability = Capability::TerminalManage;
     type Params = TerminalOpenParams;
     type Result = TerminalOpenResult;
     fn target(params: &TerminalOpenParams) -> Target {
+        Target::Project(params.project.clone())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalOpenEntryParams {
+    pub project: ProjectId,
+    /// The New tab menu entry: what it runs and where it opens.
+    pub entry: EntryId,
+    /// The pane a split entry opens beside; one not in the project's layout gives a tab of its own, last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub anchor: Option<TerminalId>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalOpenEntryResult {
+    pub terminal: TerminalId,
+    /// True when a panel or overlay entry was already running: that one is answered (and an overlay raised).
+    pub existing: bool,
+}
+
+pub struct TerminalOpenEntry;
+
+impl Method for TerminalOpenEntry {
+    const NAME: &'static str = "terminal.openEntry";
+    const DOC: &'static str =
+        "Open a New tab menu entry where it says; a panel or overlay entry already running is answered instead.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalOpenEntryParams;
+    type Result = TerminalOpenEntryResult;
+    fn target(params: &TerminalOpenEntryParams) -> Target {
         Target::Project(params.project.clone())
     }
 }
@@ -236,9 +288,11 @@ pub enum TabKind {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TabState {
     Running,
-    /// The program ended; `code` is `null` when it was killed by a signal or its status is unknown.
+    /// The program ended; `code` is `null` when it was killed by a signal or its status is unknown. `closed`: someone
+    /// closed the terminal (its program was ended for it), rather than the program ending by itself.
     Exited {
         code: Option<i32>,
+        closed: bool,
     },
     /// Not started since the daemon started: a command waits for "Run again".
     Stopped,
@@ -259,6 +313,14 @@ pub struct TabInfo {
     /// Counts the processes this tab has run; a new number means a new process.
     pub run: u32,
     pub state: TabState,
+    /// The header its opener set (title and buttons); absent when nobody set one, and for a guest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub frame: Option<Frame>,
+    /// The agent it runs, when it was opened as one (`Launch::Agent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent: Option<AgentId>,
     /// The title a guest is shown: the person's, else the default, never one a program set (a shell's title is
     /// often `user@host: ~/path`). Only the daemon's, never on the wire: the daemon puts it in `title` for a guest.
     #[serde(skip)]
@@ -289,49 +351,12 @@ impl Event for TerminalSize {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct TerminalExitData {
-    pub terminal: TerminalId,
-    /// The exit code, or `null` when the process was killed by a signal or its status is unknown.
-    pub code: Option<i32>,
-}
-
-pub struct TerminalExit;
-
-impl Event for TerminalExit {
-    const TOPIC: &'static str = "terminal.exit";
-    const DOC: &'static str = "A terminal's program exited.";
-    const CAPABILITY: Capability = Capability::TerminalRead;
-    type Data = TerminalExitData;
-    fn target(data: &TerminalExitData) -> Target {
-        Target::Terminal(data.terminal)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct TabsChangedData {
-    pub project: ProjectId,
-    /// Every tab of the project the receiver may see, in order.
-    pub tabs: Vec<TabInfo>,
-}
-
-pub struct TabsChanged;
-
-impl Event for TabsChanged {
-    const TOPIC: &'static str = "tabs.changed";
-    const DOC: &'static str = "A project's tab list changed: a tab opened, closed or moved.";
-    const CAPABILITY: Capability = Capability::ProjectRead;
-    type Data = TabsChangedData;
-    fn target(data: &TabsChangedData) -> Target {
-        Target::Project(data.project.clone())
-    }
-}
-
 pub struct TerminalChanged;
 
 impl Event for TerminalChanged {
     const TOPIC: &'static str = "terminal.changed";
-    const DOC: &'static str = "A tab's title, state or run changed.";
+    const DOC: &'static str =
+        "A terminal's title, frame, state or run changed, its end included; sent to every client that may see it.";
     const CAPABILITY: Capability = Capability::TerminalRead;
     type Data = TabInfo;
     fn target(data: &TabInfo) -> Target {

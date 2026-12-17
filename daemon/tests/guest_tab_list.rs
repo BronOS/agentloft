@@ -45,11 +45,11 @@ async fn a_guest_that_never_syncs_is_not_told_of_a_tab_outside_its_view() {
 
     owner.call("terminal.open", open).await;
     let got = within(&mut guest, Duration::from_millis(500)).await;
-    let lists: Vec<&Value> = got.iter().filter(|v| v["topic"] == "tabs.changed").collect();
+    let lists: Vec<&Value> = got.iter().filter(|v| v["topic"] == "layout.changed").collect();
     assert!(lists.is_empty(), "a tab outside its view opened, and it was told: {lists:?}");
 
     // Positive control: its own tab closing changes its list, and that is sent.
     owner.call("terminal.close", json!({"terminal": mine})).await;
     let got = within(&mut guest, Duration::from_millis(1000)).await;
-    assert!(got.iter().any(|v| v["topic"] == "tabs.changed"), "its own tab closed: {got:?}");
+    assert!(got.iter().any(|v| v["topic"] == "layout.changed"), "its own tab closed: {got:?}");
 }

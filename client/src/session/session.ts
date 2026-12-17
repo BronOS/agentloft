@@ -6,11 +6,14 @@
 //   the client never reconnects: the owner sees the sign-in page, a guest "access ended".
 // - `protocolMismatch`: the daemon was updated under this page. The key is kept and the page reloads once to fetch
 //   the daemon's own client; a flag in `sessionStorage` stops a second reload, which shows a notice instead.
+// - a close with the stopped code: the daemon was stopped on request. Said so, and retried quietly every 5 s: nothing
+//   starts it again by itself, so it is not a lost connection.
 // - anything else: reconnect, after 0.5 s doubling to 5 s.
 
 import { Client, ClosedBeforeWelcome, ProtocolError } from '@agentloft/sdk/client.ts'
 import {
   CLOSE_ACCESS_REMOVED,
+  CLOSE_DAEMON_STOPPED,
   type ClientAppearanceParams,
   type Events,
   type Methods,
@@ -29,6 +32,8 @@ export type Status =
   | { kind: 'ended' }
   /** A reload did not bring a client that matches the daemon. */
   | { kind: 'mismatch' }
+  /** The daemon was stopped on request: tried again quietly every [`STOPPED_RETRY_MS`]. */
+  | { kind: 'stopped' }
 
 export interface View {
   readonly status: Status
@@ -57,14 +62,16 @@ export interface SessionDeps {
 /** A connection that stayed up this long resets the reconnect backoff. */
 export const STABLE_MS = 10_000
 
+/** How often a stopped daemon is tried again. */
+export const STOPPED_RETRY_MS = 5000
+
 export const RELOADED_FLAG = 'agentloft.reloadedForVersion'
 
 const TOPICS = [
   'project.changed',
   'project.removed',
-  'tabs.changed',
+  'layout.changed',
   'terminal.changed',
-  'terminal.exit',
   'settings.changed',
   'access.changed',
 ] as const satisfies readonly (keyof Events)[]
@@ -148,6 +155,8 @@ export class Session {
     const { role, keys, flags, url } = this.#deps
     const connect = this.#deps.connect ?? ((u: string, t: string) => Client.connect(u, t))
     let attempt = 0
+    // The daemon was stopped on request: until it answers again, every try is a quiet one.
+    let daemonStopped = false
     while (!this.#stopped) {
       const token = readCredential(role, keys)
       if (token === null) return this.#end()
@@ -167,9 +176,11 @@ export class Session {
           } else this.#set({ status: { kind: 'mismatch' } })
           return
         }
-        await this.#wait(++attempt)
+        if (daemonStopped) await this.#waitStopped()
+        else await this.#wait(++attempt)
         continue
       }
+      daemonStopped = false
       if (this.#stopped) return client.close()
       flags.removeItem(RELOADED_FLAG)
       const since = Date.now()
@@ -184,6 +195,12 @@ export class Session {
       if (code === CLOSE_ACCESS_REMOVED) {
         forgetCredential(role, keys)
         return this.#end()
+      }
+      if (code === CLOSE_DAEMON_STOPPED) {
+        daemonStopped = true
+        attempt = 0
+        await this.#waitStopped()
+        continue
       }
       await this.#wait(++attempt)
     }
@@ -224,6 +241,16 @@ export class Session {
   async #wait(attempt: number): Promise<void> {
     const inMs = backoffMs(attempt)
     this.#set({ status: { kind: 'reconnecting', attempt, inMs, at: Date.now() + inMs } })
+    await this.#sleep(inMs)
+  }
+
+  async #waitStopped(): Promise<void> {
+    this.#set({ status: { kind: 'stopped' }, model: null })
+    await this.#sleep(STOPPED_RETRY_MS)
+  }
+
+  /** Waits `inMs`, or less when "Try now" wakes it. */
+  async #sleep(inMs: number): Promise<void> {
     await new Promise<void>((resolve) => {
       const timer = setTimeout(done, inMs)
       function done() {

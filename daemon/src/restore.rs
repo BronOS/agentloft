@@ -34,7 +34,7 @@ impl State {
                     report.missing += 1;
                     TabState::FolderMissing
                 }
-                (Some(_), Launch::Command { .. }) => {
+                (Some(_), Launch::Command { .. } | Launch::Agent { .. }) => {
                     report.stopped += 1;
                     TabState::Stopped
                 }

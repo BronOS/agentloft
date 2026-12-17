@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use agentloft_protocol::{
-    AccessInvite, AccessInviteResult, AccessPairLink, AccessPairLinkResult, AccessRemoveDevice, AccessRemoveGuest,
-    AccessRevokeInvite, DeviceId, Empty, InviteExpiry, ScopeKind,
+    AccessApprove, AccessInvite, AccessInviteResult, AccessPairLink, AccessPairLinkResult, AccessRemoveDevice,
+    AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket, DeviceId, Empty, InviteExpiry, ScopeKind,
 };
 
 use crate::access::{Identity, Scope};
@@ -38,6 +38,9 @@ fn origin(links: &Links) -> Result<String, HandlerError> {
 }
 
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
+    // A desktop window's ticket and the system dialog's approval: not built yet.
+    r.add::<AccessWindowTicket>(|_, _, _| Err(HandlerError::failed("not built")));
+    r.add::<AccessApprove>(|_, _, _| Err(HandlerError::failed("not built")));
     let l = links.clone();
     r.add::<AccessInvite>(move |s, caller, p| {
         let name = p.name.trim();

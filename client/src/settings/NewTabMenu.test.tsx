@@ -19,12 +19,15 @@ const settings: Settings = {
   termSize: 13,
   cursorBlink: false,
   newTabMenu: [
-    { id: 'e1', label: 'Shell', launch: { kind: 'shell' }, scope: 'all' },
-    { id: 'e2', label: 'claude', launch: { kind: 'command', argv: ['claude'] }, scope: 'all' },
+    { id: 'e1', label: 'Shell', launch: { kind: 'shell' }, scope: 'all', place: 'tab' },
+    { id: 'e2', label: 'claude', launch: { kind: 'command', argv: ['claude'] }, scope: 'all', place: 'tab' },
   ],
   newTabDefault: 'e1',
   switchToOpened: true,
   closeOnExit: 'success',
+  overlaySize: 90,
+  keyPreset: { mac: 'cmd', other: 'ctrl' },
+  whenAppQuits: 'keep',
 }
 
 /** Opens the Edit dialog of the entry at `at` in the list. */
@@ -58,7 +61,7 @@ describe('the New tab menu entries', () => {
     fireEvent.change(within(dialog).getByLabelText('Name in the menu'), { target: { value: 'zsh' } })
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
     const sent = calls.find((c) => c.method === 'settings.set')!.params as { value: Settings['newTabMenu'] }
-    expect(sent.value[0]).toEqual({ id: 'e1', label: 'zsh', launch: { kind: 'shell' }, scope: 'all' })
+    expect(sent.value[0]).toEqual({ id: 'e1', label: 'zsh', launch: { kind: 'shell' }, scope: 'all', place: 'tab' })
   })
 
   it('a command entry keeps its command field and can be removed', () => {

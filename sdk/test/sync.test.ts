@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 
-import { Client } from '../src/client.ts'
+import { Client, ProtocolError } from '../src/client.ts'
 import { PROTOCOL_VERSION, type StateSnapshot } from '../src/protocol.gen.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -51,6 +51,7 @@ function snapshot(seq: number): StateSnapshot {
     me: { kind: 'owner', device: 'local', trusted: true },
     projects: [],
     tabs: [],
+    layouts: [],
     settings: null,
     access: null,
     recent: [],
@@ -59,7 +60,8 @@ function snapshot(seq: number): StateSnapshot {
 
 const event = (topic: string, seq: number, data: unknown = {}) => ({ type: 'event', topic, seq, data })
 
-/** A server that welcomes, then answers `state.sync` with `script`: the frames to send, the response among them. */
+/** A server that welcomes, then answers a request (`state.sync` in most tests) with `script`: the frames to send, the
+ * response among them. */
 async function serve(script: (id: number) => unknown[]): Promise<{ url: string; stop: () => void }> {
   const server = createServer()
   server.on('upgrade', (req: IncomingMessage, socket: Socket) => {
@@ -71,7 +73,7 @@ async function serve(script: (id: number) => unknown[]): Promise<{ url: string; 
       if (msg.type === 'hello') {
         const welcome = { type: 'welcome', protocol: PROTOCOL_VERSION, principal: snapshot(0).me, connection: 1, client: '' }
         socket.write(text(welcome))
-      } else if (msg.type === 'request' && msg.method === 'state.sync') {
+      } else if (msg.type === 'request') {
         for (const frame of script(msg.id!)) socket.write(text(frame))
       }
     })
@@ -88,15 +90,15 @@ describe('the client state rule', { timeout: 10_000 }, () => {
   it('drops stale events and resyncs on a gap', async () => {
     const { url, stop } = await serve((id) => [
       { type: 'response', id, result: snapshot(2) },
-      event('tabs.changed', 1),
-      event('tabs.changed', 2),
-      event('tabs.changed', 3),
+      event('layout.changed', 1),
+      event('layout.changed', 2),
+      event('layout.changed', 3),
       event('terminal.changed', 5),
     ])
     const client = await Client.connect(url, 'owner')
     const seen: number[] = []
     let resyncs = 0
-    client.on('tabs.changed', (_, seq) => seen.push(seq))
+    client.on('layout.changed', (_, seq) => seen.push(seq))
     client.on('terminal.changed', (_, seq) => seen.push(seq))
     client.onResync(() => resyncs++)
     await client.sync()
@@ -109,15 +111,15 @@ describe('the client state rule', { timeout: 10_000 }, () => {
 
   it('keeps an event that arrives before the snapshot with a seq above it, and applies it after', async () => {
     const { url, stop } = await serve((id) => [
-      event('tabs.changed', 1),
-      event('tabs.changed', 2),
-      event('tabs.changed', 3),
+      event('layout.changed', 1),
+      event('layout.changed', 2),
+      event('layout.changed', 3),
       { type: 'response', id, result: snapshot(2) },
       event('project.changed', 4),
     ])
     const client = await Client.connect(url, 'owner')
     const log: string[] = []
-    client.on('tabs.changed', (_, seq) => log.push(`tabs ${seq}`))
+    client.on('layout.changed', (_, seq) => log.push(`tabs ${seq}`))
     client.on('project.changed', (_, seq) => log.push(`project ${seq}`))
     const s = await client.sync()
     log.push(`applied ${s.seq}`)
@@ -127,22 +129,40 @@ describe('the client state rule', { timeout: 10_000 }, () => {
     stop()
   })
 
-  it('delivers terminal.size and terminal.exit at or below the mark', async () => {
+  it('delivers terminal.size and frame.event at or below the mark', async () => {
     const { url, stop } = await serve((id) => [
       event('terminal.size', 1, { terminal: 1, cols: 80, rows: 24, owner: null }),
       { type: 'response', id, result: snapshot(2) },
-      event('terminal.exit', 2, { terminal: 1, code: 0 }),
+      event('frame.event', 2, { terminal: 1, what: { kind: 'pressed', button: 'ok' } }),
     ])
     const client = await Client.connect(url, 'owner')
     const log: string[] = []
     let resyncs = 0
     client.onResync(() => resyncs++)
     client.on('terminal.size', (_, seq) => log.push(`size ${seq}`))
-    client.on('terminal.exit', (_, seq) => log.push(`exit ${seq}`))
+    client.on('frame.event', (_, seq) => log.push(`frame ${seq}`))
     await client.sync()
     await settle()
-    assert.deepEqual(log, ['size 1', 'exit 2'], 'not covered by the snapshot: always delivered')
+    assert.deepEqual(log, ['size 1', 'frame 2'], 'not covered by the snapshot: always delivered')
     assert.equal(resyncs, 0)
+    client.close()
+    stop()
+  })
+
+  it('a refusal says which', async () => {
+    const refusal = { kind: 'full', cap: 8 } as const
+    const { url, stop } = await serve((id) => [
+      { type: 'error', id, error: { code: 'failed', message: 'at most 8', refusal } },
+    ])
+    const client = await Client.connect(url, 'owner')
+    const item = { kind: 'terminal', terminal: 1 } as const
+    const moved = client.call('layout.move', { project: 'p1', item, to: { kind: 'tab' } })
+    await assert.rejects(moved, (e: unknown) => {
+      assert.ok(e instanceof ProtocolError)
+      assert.equal(e.code, 'failed')
+      assert.deepEqual(e.refusal, refusal)
+      return true
+    })
     client.close()
     stop()
   })

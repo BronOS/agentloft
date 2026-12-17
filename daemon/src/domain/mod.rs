@@ -16,17 +16,17 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use agentloft_protocol::{
-    AccessChanged, AccessInfo, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, PrincipalKind,
-    ProjectColor, ProjectId, ScopeKind, Settings, StateSnapshot, TabsChanged, TabsChangedData, Target, TerminalChanged,
-    TerminalId,
+    AccessChanged, AccessInfo, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, LayoutChanged,
+    LayoutChangedData, LayoutItem, PrincipalKind, ProjectColor, ProjectId, ProjectInfo, ProjectLayout, ScopeKind,
+    Settings, StateSnapshot, Target, TerminalChanged, TerminalId,
 };
 
-use crate::access::{Grant, Identity, Resolved, Scope, Visible};
-use crate::ports::tab_info;
+use crate::access::{Grant, Identity, Place, Resolved, Scope, Visible};
 use crate::ports::{
     Clock, DeviceRecord, DomainError, Fanout, GuestRecord, InviteRecord, Launch, LiveStatus, Model, ProjectRecord,
     TabState, TerminalRecord, Time, broadcast,
 };
+use crate::ports::{flat_layout, tab_info};
 use crate::store::{Store, StoreError};
 
 /// The longest name (project, guest, device, tab title, font), in characters.
@@ -133,6 +133,8 @@ pub(crate) struct Mem {
     next_terminal: u64,
     /// Programs' own titles: memory only.
     program_titles: HashMap<TerminalId, String>,
+    /// Each project's layout revision: one more for each change, counted in memory from 0 at each daemon start.
+    revs: HashMap<ProjectId, u32>,
     settings: Settings,
     /// Newest first.
     recent: Vec<String>,
@@ -157,6 +159,27 @@ impl Mem {
 
     fn terminal(&self, id: TerminalId) -> Option<&TerminalRecord> {
         self.terminals.iter().find(|t| t.id == id)
+    }
+
+    /// A project's layout changed: one more revision.
+    fn bump(&mut self, project: &ProjectId) -> u32 {
+        let rev = self.revs.entry(project.clone()).or_default();
+        *rev = rev.wrapping_add(1);
+        *rev
+    }
+
+    fn rev(&self, project: &ProjectId) -> u32 {
+        self.revs.get(project).copied().unwrap_or(0)
+    }
+
+    /// A live project's layout as the wire has it.
+    fn layout(&self, project: &ProjectId) -> ProjectLayout {
+        ProjectLayout {
+            project: project.clone(),
+            rev: self.rev(project),
+            layout: flat_layout(&self.terminals, project),
+            repaired: Vec::new(),
+        }
     }
 
     fn access(&self) -> AccessInfo {
@@ -286,17 +309,18 @@ impl SqlDomains {
         }
     }
 
-    /// `tabs.changed` with a project's tabs in order.
-    fn send_tabs(&self, project: &ProjectId) {
-        let (records, titles) = {
+    /// `layout.changed` with a project's layout and its terminals in order.
+    fn send_layout(&self, project: &ProjectId) {
+        let (records, titles, layout) = {
             let m = self.read();
             let records: Vec<_> = m.terminals.iter().filter(|t| &t.project == project).cloned().collect();
             let titles: HashMap<_, _> =
                 records.iter().filter_map(|r| Some((r.id, m.program_titles.get(&r.id)?.clone()))).collect();
-            (records, titles)
+            (records, titles, m.layout(project))
         };
         let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), self.status(r.id))).collect();
-        self.send::<TabsChanged>(&TabsChangedData { project: project.clone(), tabs });
+        let data = LayoutChangedData { project: project.clone(), rev: layout.rev, layout: layout.layout, tabs };
+        self.send::<LayoutChanged>(&data);
     }
 
     /// `terminal.changed` for one tab; nothing for an id that is gone.
@@ -329,6 +353,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
         terminals: Vec::new(),
         next_terminal,
         program_titles: HashMap::new(),
+        revs: HashMap::new(),
         settings: settings::load(c)?,
         recent: Vec::new(),
         devices: BTreeMap::new(),
@@ -378,7 +403,15 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Mem> {
             _ => Launch::Shell,
         };
         let opened_by = identity_from(&opened_by).unwrap_or(Identity::LocalShell);
-        m.terminals.push(TerminalRecord { id: TerminalId(id), project: ProjectId(project), launch, title, opened_by });
+        m.terminals.push(TerminalRecord {
+            id: TerminalId(id),
+            project: ProjectId(project),
+            launch,
+            title,
+            opened_by,
+            agent: None,
+            frame: None,
+        });
     }
 
     let mut stmt = c.prepare("SELECT folder FROM recent_folders ORDER BY used_at DESC LIMIT ?1")?;
@@ -500,20 +533,34 @@ impl Model for SqlDomains {
         match target {
             Target::None => Some(Resolved::None),
             Target::Project(id) => m.project(id).map(|p| Resolved::Project(p.id.clone())),
-            Target::Terminal(id) => m
-                .terminal(*id)
-                .filter(|t| m.project(&t.project).is_some())
-                .map(|t| Resolved::Terminal { id: t.id, project: t.project.clone() }),
+            Target::Terminal(id) => {
+                m.terminal(*id).filter(|t| m.project(&t.project).is_some()).map(|t| Resolved::Terminal {
+                    id: t.id,
+                    project: t.project.clone(),
+                    opener: t.opened_by.clone(),
+                    place: Place::Main,
+                })
+            }
+            Target::Layout { project, items } => {
+                let p = m.project(project)?;
+                let here = |item: &LayoutItem| match item {
+                    LayoutItem::Terminal { terminal } => m.terminal(*terminal).is_some_and(|t| &t.project == project),
+                    // No splits or groups yet.
+                    LayoutItem::Node { .. } => false,
+                };
+                items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
+            }
         }
     }
 
     fn snapshot(&self, status: &dyn LiveStatus, seq: &mut dyn FnMut() -> u32) -> StateSnapshot {
         let _emit = self.emitting();
-        let (projects, records, titles, settings, access, recent) = {
+        let (projects, records, titles, settings, access, recent, layouts) = {
             let m = self.read();
             let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
             let records: Vec<_> = m.terminals.iter().filter(|t| m.project(&t.project).is_some()).cloned().collect();
-            (projects, records, m.program_titles.clone(), m.settings.clone(), m.access(), m.recent.clone())
+            let layouts: Vec<_> = projects.iter().map(|p: &ProjectInfo| m.layout(&p.id)).collect();
+            (projects, records, m.program_titles.clone(), m.settings.clone(), m.access(), m.recent.clone(), layouts)
         };
         let seq = seq();
         let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), status.status(r.id))).collect();
@@ -522,6 +569,7 @@ impl Model for SqlDomains {
             me: PrincipalKind::LocalShell,
             projects,
             tabs,
+            layouts,
             settings: Some(settings),
             access: Some(access),
             recent: Some(recent),
@@ -546,6 +594,8 @@ impl LiveStatus for AllRunning {
     fn status(&self, _: TerminalId) -> (u32, TabState) {
         (1, TabState::Running)
     }
+
+    fn cut_guests(&self, _: TerminalId) {}
 }
 
 #[cfg(test)]

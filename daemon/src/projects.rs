@@ -87,6 +87,7 @@ fn remove(state: &State, project: &ProjectId) -> Result<(), HandlerError> {
 
 #[cfg(test)]
 mod tests {
+    use crate::ports::CreateTab as _;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
@@ -167,7 +168,7 @@ mod tests {
         let s = state();
         let root = tempfile::tempdir().unwrap();
         let p = add(&s, root.path().to_str().unwrap(), None).unwrap().id;
-        s.records.create_terminal(&p, crate::ports::Launch::Shell, None, &crate::access::Identity::LocalShell).unwrap();
+        s.records.create_tab(&p, crate::ports::Launch::Shell, None, &crate::access::Identity::LocalShell).unwrap();
         remove(&s, &p).unwrap();
         assert_eq!(s.model.project(&p), None);
         assert!(s.model.terminal_records().is_empty());
@@ -194,9 +195,10 @@ mod tests {
             fanout: Arc::new(RecordingFanout::default()),
             agent_tokens: not_built,
             clock: Arc::new(crate::ports::SystemClock),
+            layouts: d.clone(),
         };
         let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));
-        let s = State::new(Spawner { backend: Some(Arc::new(backend)), grid, env: Vec::new() }, ports);
+        let s = State::new(Spawner { backend: Some(Arc::new(backend)), grid, env: Arc::new(Vec::new) }, ports);
         let root = tempfile::tempdir().unwrap();
         let p = add(&s, root.path().to_str().unwrap(), None).unwrap().id;
         let shell = crate::ports::Launch::Shell;

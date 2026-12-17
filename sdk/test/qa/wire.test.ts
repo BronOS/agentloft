@@ -188,16 +188,15 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
     owner.close()
   })
 
-  it('reports a program exit to a late viewer, keeps it attachable, and refuses input to it', async () => {
+  it('shows a program exit to a late viewer, keeps it attachable, and refuses input to it', async () => {
     const owner = await connect(d.url, d.tokens.owner)
     await owner.call('settings.set', { key: 'closeOnExit', value: 'never' }) // the exited tab stays
     const t = await open(owner, d.projects.p1, ['/bin/sh', '-c', 'exit 3'])
     await sleep(500)
-    const exits: unknown[] = []
-    owner.on('terminal.exit', (data) => exits.push(data))
+    // Its end is its tab's state: a client that comes later reads it in the snapshot.
+    const tab = (await owner.sync()).tabs.find((x) => x.terminal === t)
+    assert.deepEqual(tab?.state, { kind: 'exited', code: 3, closed: false })
     await owner.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
-    await until('terminal.exit', () => exits.length > 0)
-    assert.deepEqual(exits[0], { terminal: t, code: 3 })
     const o = await outcome(owner.call('terminal.input', { terminal: t, data: 'x' }))
     assert.deepEqual(o.ok ? 'ok' : [o.code, o.message], ['failed', 'failed: terminal exited'])
     await owner.call('terminal.close', { terminal: t })
@@ -213,8 +212,9 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
     for (let round = 0; round < 10; round++) {
       const t = await open(owner, d.projects.p1, ['cat'])
       const seen = new Set<string>()
-      const offA = owner.on('terminal.exit', (x) => x.terminal === t && seen.add('owner'))
-      const offB = reader.on('terminal.exit', (x) => x.terminal === t && seen.add('reader'))
+      const ended = (x: { terminal: number; state: { kind: string } }) => x.terminal === t && x.state.kind === 'exited'
+      const offA = owner.on('terminal.changed', (x) => ended(x) && seen.add('owner'))
+      const offB = reader.on('terminal.changed', (x) => ended(x) && seen.add('reader'))
       await owner.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
       await reader.call('terminal.attach', { terminal: t, cols: 80, rows: 24 })
       await owner.call('terminal.close', { terminal: t })
@@ -225,7 +225,7 @@ describe('handler rules over the wire', { timeout: 60_000 }, () => {
       const again = await outcome(owner.call('terminal.attach', { terminal: t, cols: 80, rows: 24 }))
       assert.equal(again.ok ? 'ok' : again.code, 'refused', 'a closed terminal is unknown')
     }
-    assert.deepEqual(missed, [], 'terminal.exit must reach every viewer on close')
+    assert.deepEqual(missed, [], 'the end must reach every viewer on close')
     owner.close()
     reader.close()
   })
@@ -250,7 +250,9 @@ describe('the child environment and folder', { timeout: 60_000 }, () => {
       const out = async (argv: string[]): Promise<string> => {
         const t = await open(owner, e.projects.p1, argv)
         const got = collect(owner, t)
-        const exited = new Promise((r) => owner.on('terminal.exit', (x) => x.terminal === t && r(x)))
+        const exited = new Promise((r) =>
+          owner.on('terminal.changed', (x) => x.terminal === t && x.state.kind === 'exited' && r(x)),
+        )
         await owner.call('terminal.attach', { terminal: t, cols: 200, rows: 50 })
         await exited
         await sleep(100)

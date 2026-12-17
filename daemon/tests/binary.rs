@@ -295,7 +295,7 @@ fn the_build_profile_flag_names_this_build() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), expect);
 }
 
-/// A viewer of an exiting daemon gets its terminal's exit, then a close frame saying why (not a dropped socket).
+/// A viewer of an exiting daemon is told its terminal's end, then gets a close frame saying why (not a dropped socket).
 #[tokio::test]
 async fn an_exiting_daemon_tells_its_clients_why() {
     let dir = TempDir::new("exit-close");
@@ -319,7 +319,7 @@ async fn an_exiting_daemon_tells_its_clients_why() {
         match next {
             Some(Ok(Message::Text(text))) => {
                 let v: Value = serde_json::from_str(&text).unwrap();
-                if v["topic"] == "terminal.exit" {
+                if v["topic"] == "terminal.changed" && v["data"]["state"]["kind"] == "exited" {
                     exit = Some(v["data"].clone());
                 }
             }
@@ -330,6 +330,6 @@ async fn an_exiting_daemon_tells_its_clients_why() {
     }
     let close = close.unwrap();
     assert_eq!((u16::from(close.code), close.reason.as_str()), (1001, "daemon exiting"));
-    assert_eq!(exit.expect("terminal.exit before the close")["terminal"], terminal);
+    assert_eq!(exit.expect("its end before the close")["terminal"], terminal);
     assert!(exited(&mut daemon).success());
 }

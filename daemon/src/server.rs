@@ -474,6 +474,7 @@ where
         principal: principal_kind(&who, &grant),
         connection: id.0,
         client: crate::http::client_build().to_string(),
+        port: None,
     };
     let _ = outbox.send_text(&welcome);
     // Before any event can reach it (a guest's tab list as of now counts as sent).

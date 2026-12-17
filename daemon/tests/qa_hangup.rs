@@ -121,7 +121,7 @@ async fn request(ws: &mut Ws, id: u32, method: &str, params: Value, events: &mut
     }
 }
 
-/// Waits at most `limit` for a `terminal.exit` of `terminal`.
+/// Waits at most `limit` for the end of `terminal` (`terminal.changed`, exited).
 async fn exit_event(
     ws: &mut Ws,
     terminal: u64,
@@ -130,9 +130,11 @@ async fn exit_event(
 ) -> Option<Instant> {
     let deadline = Instant::now() + limit;
     loop {
-        if let Some((_, at)) =
-            events.iter().find(|(e, _)| e["topic"] == "terminal.exit" && e["data"]["terminal"] == terminal)
-        {
+        if let Some((_, at)) = events.iter().find(|(e, _)| {
+            e["topic"] == "terminal.changed"
+                && e["data"]["terminal"] == terminal
+                && e["data"]["state"]["kind"] == "exited"
+        }) {
             return Some(*at);
         }
         let left = deadline.checked_duration_since(Instant::now())?;
@@ -203,7 +205,7 @@ async fn a_program_that_let_go_of_its_terminal_ends_on_close() {
     let (terminal, pids) = open_detached(&mut ws, &project, &dir.0, &mut events).await;
     let _reaper = Reaper(pids.clone());
     request(&mut ws, 3, "terminal.close", json!({"terminal": terminal}), &mut events).await;
-    assert!(exit_event(&mut ws, terminal, &mut events, Duration::from_secs(5)).await.is_some(), "terminal.exit sent");
+    assert!(exit_event(&mut ws, terminal, &mut events, Duration::from_secs(5)).await.is_some(), "its end sent");
     assert_eq!(gone_within(&pids, Duration::from_secs(3)), Ok(()), "left running after terminal.close");
 }
 
@@ -236,7 +238,7 @@ async fn closing_a_program_that_exits_on_hangup_takes_no_grace_period() {
     request(&mut ws, 2, "terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24}), &mut events).await;
     let asked = Instant::now();
     request(&mut ws, 3, "terminal.close", json!({"terminal": terminal}), &mut events).await;
-    let at = exit_event(&mut ws, terminal, &mut events, Duration::from_secs(5)).await.expect("terminal.exit sent");
+    let at = exit_event(&mut ws, terminal, &mut events, Duration::from_secs(5)).await.expect("its end sent");
     let took = at.duration_since(asked);
     assert!(took < Duration::from_millis(400), "cat ends on the hangup; the close took {took:?}");
 }

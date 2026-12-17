@@ -12,10 +12,13 @@ const settings: Settings = {
   termFont: 'Menlo',
   termSize: 13,
   cursorBlink: false,
-  newTabMenu: [{ id: 'e1', label: 'Shell', launch: { kind: 'shell' }, scope: 'all' }],
+  newTabMenu: [{ id: 'e1', label: 'Shell', launch: { kind: 'shell' }, scope: 'all', place: 'tab' }],
   newTabDefault: 'e1',
   switchToOpened: true,
   closeOnExit: 'success',
+  overlaySize: 90,
+  keyPreset: { mac: 'cmd', other: 'ctrl' },
+  whenAppQuits: 'keep',
 }
 
 const menu = () => screen.getByRole('combobox', { name: 'When a program exits' }) as HTMLSelectElement

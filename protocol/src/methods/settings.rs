@@ -53,6 +53,17 @@ pub struct MenuEntry {
     pub label: String,
     pub launch: Launch,
     pub scope: MenuScope,
+    /// Where it opens; an entry stored before this existed opens as a tab.
+    #[serde(default)]
+    pub place: EntryPlace,
+    /// An overlay's size, percent of the window (40 to 100); absent, the `overlaySize` setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub size: Option<u8>,
+    /// Its own key, at most one entry per chord.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shortcut: Option<Shortcut>,
 }
 
 /// Where a New tab menu entry opens. Copied when it opens, so editing the entry never moves a running program.
@@ -129,6 +140,12 @@ pub struct Settings {
     /// When a tab closes as its program exits; a tab not closed keeps its exited view with Run again. Tabs restored as
     /// stopped after a daemon restart are not closed.
     pub close_on_exit: CloseOnExit,
+    /// An overlay's size when it names none: 100, 90, 80, 70 or 60 percent of the window.
+    pub overlay_size: u8,
+    /// The keyboard preset of each kind of device.
+    pub key_preset: KeyPreset,
+    /// What an explicit Quit of the desktop app does with the daemon.
+    pub when_app_quits: WhenAppQuits,
 }
 
 /// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
@@ -144,6 +161,9 @@ pub enum SettingChange {
     NewTabDefault(String),
     SwitchToOpened(bool),
     CloseOnExit(CloseOnExit),
+    OverlaySize(u8),
+    KeyPreset(KeyPreset),
+    WhenAppQuits(WhenAppQuits),
 }
 
 pub struct SettingsSet;
@@ -168,5 +188,19 @@ impl Event for SettingsChanged {
     type Data = Settings;
     fn target(_: &Settings) -> Target {
         Target::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A menu stored before entries had a place, a size or a shortcut still reads: as a tab, with neither.
+    #[test]
+    fn an_old_menu_entry_reads() {
+        let old = json!({"id": "vim", "label": "Vim", "launch": {"kind": "command", "argv": ["vim"]}, "scope": "all"});
+        let entry: MenuEntry = serde_json::from_value(old).unwrap();
+        assert_eq!((entry.place, entry.size, entry.shortcut), (EntryPlace::Tab, None, None));
     }
 }

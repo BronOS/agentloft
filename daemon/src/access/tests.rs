@@ -14,7 +14,7 @@ fn project(id: &str) -> Resolved {
 }
 
 fn terminal(id: u32, project: &str) -> Resolved {
-    Resolved::Terminal { id: TerminalId(id), project: p(project) }
+    Resolved::Terminal { id: TerminalId(id), project: p(project), opener: Identity::LocalShell, place: Place::Main }
 }
 
 fn guest(project: &str, scope: Scope) -> Grant {
@@ -64,12 +64,14 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Capability::ProjectRead | Capability::ProjectEdit | Capability::AccessInvite => vec![On::Project],
         Capability::ProjectManage => vec![On::Nothing, On::Project],
         Capability::TerminalManage => vec![On::Project, On::Terminal],
-        Capability::TerminalRead | Capability::TerminalWrite => vec![On::Terminal],
+        Capability::TerminalRead | Capability::TerminalWrite | Capability::FrameEdit => vec![On::Terminal],
+        Capability::LayoutEdit | Capability::OverlayOpen => vec![On::Project],
         Capability::SettingsRead
         | Capability::SettingsEdit
         | Capability::AccessRead
         | Capability::AccessNarrow
-        | Capability::AccessWiden => vec![On::Nothing],
+        | Capability::AccessWiden
+        | Capability::DaemonStop => vec![On::Nothing],
     };
     if !takes.contains(&on) {
         return false;
@@ -179,6 +181,28 @@ fn only_the_trusted_owner_widens_access() {
     assert!(allows(&Grant::Owner { trusted: false }, Capability::AccessNarrow, &Resolved::None), "and narrows");
 }
 
+/// The layout, overlays, frames and the stop are the owner's for now, every owner device's: an agent and a guest are
+/// refused them on every target, their own project and terminal included.
+#[test]
+fn the_new_capabilities_are_the_owners_for_now() {
+    let new = [Capability::LayoutEdit, Capability::OverlayOpen, Capability::FrameEdit, Capability::DaemonStop];
+    let on = |cap: Capability| match cap {
+        Capability::LayoutEdit | Capability::OverlayOpen => project("p1"),
+        Capability::FrameEdit => terminal(1, "p1"),
+        _ => Resolved::None,
+    };
+    for cap in new {
+        for who in [Grant::Owner { trusted: true }, Grant::Owner { trusted: false }, Grant::LocalShell] {
+            assert!(allows(&who, cap, &on(cap)), "{who:?} {cap:?}");
+        }
+        for who in [guest("p1", Scope::All), Grant::Agent { terminal: TerminalId(1), project: p("p1") }] {
+            for target in every_target() {
+                assert!(!allows(&who, cap, &target), "{who:?} {cap:?} on {target:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn an_agent_holds_only_connected() {
     let who = Grant::Agent { terminal: TerminalId(1), project: p("p1") };
@@ -203,8 +227,19 @@ fn tab(id: u32, project: &str) -> TabInfo {
         argv: Some(vec!["deploy".into(), "--token".into(), FOLDER.into()]),
         run: 1,
         state: TabState::Running,
+        frame: Some(agentloft_protocol::Frame {
+            title: Some(format!("{FOLDER} build")),
+            buttons: Vec::new(),
+            by: agentloft_protocol::FrameBy::Shell,
+        }),
+        agent: None,
         guest_title: format!("tab {id}"),
     }
+}
+
+fn layout(project: &str, ids: &[u32]) -> ProjectLayout {
+    let ids: Vec<TerminalId> = ids.iter().copied().map(TerminalId).collect();
+    ProjectLayout { project: p(project), rev: 5, layout: crate::layout::flat(&ids), repaired: Vec::new() }
 }
 
 /// A guest is shown the person's title, else the default, never the one the program set; the owner sees it.
@@ -217,6 +252,8 @@ fn a_guest_never_sees_a_program_s_title() {
         launch: Launch::Shell,
         title: title.map(String::from),
         opened_by: crate::access::Identity::LocalShell,
+        agent: None,
+        frame: None,
     };
     let program = format!("someone@mac: {FOLDER}");
     let shown = |r: &TerminalRecord, who: &Grant| {
@@ -245,6 +282,7 @@ fn full_snapshot() -> StateSnapshot {
         me: PrincipalKind::LocalShell,
         projects: vec![info("p1"), info("p2")],
         tabs: vec![tab(1, "p1"), tab(2, "p1"), tab(3, "p2")],
+        layouts: vec![layout("p1", &[1, 2]), layout("p2", &[3])],
         settings: Some(Settings {
             theme: agentloft_protocol::Theme::Hearth,
             scheme: agentloft_protocol::Scheme::System,
@@ -256,27 +294,48 @@ fn full_snapshot() -> StateSnapshot {
                 label: "e".into(),
                 launch: agentloft_protocol::Launch::Command { argv: vec![FOLDER.into()] },
                 scope: MenuScope::Project(p("p1")),
+                place: agentloft_protocol::EntryPlace::Tab,
+                size: None,
+                shortcut: None,
             }],
             new_tab_default: "e".into(),
             switch_to_opened: true,
             close_on_exit: agentloft_protocol::CloseOnExit::Success,
+            overlay_size: 90,
+            key_preset: agentloft_protocol::KeyPreset {
+                mac: agentloft_protocol::Preset::Cmd,
+                other: agentloft_protocol::Preset::Ctrl,
+            },
+            when_app_quits: agentloft_protocol::WhenAppQuits::Keep,
         }),
         access: Some(AccessInfo::default()),
         recent: Some(vec![FOLDER.into()]),
     }
 }
 
+fn changed(ids: &[u32]) -> LayoutChangedData {
+    let l = layout("p1", ids);
+    LayoutChangedData {
+        project: l.project,
+        rev: l.rev,
+        layout: l.layout,
+        tabs: ids.iter().map(|&i| tab(i, "p1")).collect(),
+    }
+}
+
 #[test]
-fn tabs_changed_is_projected_to_scope() {
-    let data = TabsChangedData { project: p("p1"), tabs: vec![tab(1, "p1"), tab(2, "p1")] };
-    let seen = TabsChanged::view(&guest("p1", only(&[2])), &data).unwrap();
+fn layout_changed_is_projected_to_scope() {
+    let data = changed(&[1, 2]);
+    let seen = LayoutChanged::view(&guest("p1", only(&[2])), &data).unwrap();
     assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), vec![TerminalId(2)]);
-    assert!(seen.tabs.iter().all(|t| t.argv.is_none()), "a guest never sees a command line");
-    let all = TabsChanged::view(&guest("p1", Scope::All), &data).unwrap();
+    assert_eq!(seen.layout, crate::layout::flat(&[TerminalId(2)]), "only the terminals it may see");
+    assert_eq!(seen.rev, 0, "a guest is never told the revision");
+    assert!(seen.tabs.iter().all(|t| t.argv.is_none() && t.frame.is_none()), "no command line, no frame");
+    let all = LayoutChanged::view(&guest("p1", Scope::All), &data).unwrap();
     assert_eq!(all.tabs.len(), 2);
-    assert_eq!(TabsChanged::view(&guest("p2", Scope::All), &data), None, "another project's list");
-    assert_eq!(TabsChanged::view(&Grant::Owner { trusted: false }, &data), Some(data.clone()));
-    assert_eq!(TabsChanged::view(&Grant::Agent { terminal: TerminalId(1), project: p("p1") }, &data), None);
+    assert_eq!(LayoutChanged::view(&guest("p2", Scope::All), &data), None, "another project's list");
+    assert_eq!(LayoutChanged::view(&Grant::Owner { trusted: false }, &data), Some(data.clone()));
+    assert_eq!(LayoutChanged::view(&Grant::Agent { terminal: TerminalId(1), project: p("p1") }, &data), None);
     assert_eq!(TerminalChanged::view(&guest("p1", only(&[2])), &tab(1, "p1")), None, "outside the scope");
     assert_eq!(TerminalChanged::view(&guest("p1", only(&[1])), &tab(1, "p1")).unwrap().argv, None);
 }
@@ -289,6 +348,14 @@ fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
         full.seq = seq;
         full.projects = projects.into_iter().map(|id| ProjectInfo { open, ..info(id) }).collect();
         full.tabs = tabs.into_iter().map(|(id, project)| tab(id, project)).collect();
+        full.layouts = full
+            .projects
+            .iter()
+            .map(|pr| {
+                let ids: Vec<u32> = full.tabs.iter().filter(|t| t.project == pr.id).map(|t| t.terminal.0).collect();
+                layout(&pr.id.0, &ids)
+            })
+            .collect();
         full
     })
 }
@@ -313,7 +380,9 @@ proptest! {
         let expected: Vec<TerminalId> =
             full.tabs.iter().filter(|t| &t.project == project && scope.contains(t.terminal)).map(|t| t.terminal).collect();
         prop_assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), expected);
-        prop_assert!(seen.tabs.iter().all(|t| t.argv.is_none()));
+        prop_assert!(seen.tabs.iter().all(|t| t.argv.is_none() && t.frame.is_none()));
+        prop_assert!(seen.layouts.iter().all(|l| &l.project == project && l.rev == 0 && l.repaired.is_empty()));
+        prop_assert_eq!(seen.layouts.len(), seen.projects.len());
         prop_assert!(seen.settings.is_none() && seen.access.is_none() && seen.recent.is_none());
         prop_assert_eq!(seen.seq, full.seq, "the seq is the connection's, whoever asks");
         prop_assert!(!serde_json::to_string(&seen).unwrap().contains(FOLDER));
@@ -335,8 +404,7 @@ fn no_projection_leaks_a_folder_string() {
         .chain([Grant::Agent { terminal: TerminalId(1), project: p("p1") }]);
     for who in grants {
         let mut shown = vec![serde_json::to_string(&view_snapshot(&who, &full_snapshot())).unwrap()];
-        let tabs = TabsChangedData { project: p("p1"), tabs: vec![tab(1, "p1"), tab(2, "p1")] };
-        shown.extend(TabsChanged::view(&who, &tabs).map(|d| serde_json::to_string(&d).unwrap()));
+        shown.extend(LayoutChanged::view(&who, &changed(&[1, 2])).map(|d| serde_json::to_string(&d).unwrap()));
         shown.extend(TerminalChanged::view(&who, &tab(1, "p1")).map(|d| serde_json::to_string(&d).unwrap()));
         shown.extend(ProjectChanged::view(&who, &info("p1")).map(|d| serde_json::to_string(&d).unwrap()));
         shown.extend(ProjectChanged::view(&who, &info("p2")).map(|d| serde_json::to_string(&d).unwrap()));

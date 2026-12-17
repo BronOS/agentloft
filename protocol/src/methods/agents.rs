@@ -4,6 +4,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::Empty;
+use crate::capability::{Capability, Target};
+use crate::method::Method;
+
 /// An agent's id, such as `claude` or `codex`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct AgentId(pub String);
@@ -31,4 +35,22 @@ pub struct AgentInfo {
     pub label: String,
     pub efforts: Vec<Choice>,
     pub models: Vec<AgentModel>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AgentsListResult {
+    pub agents: Vec<AgentInfo>,
+}
+
+pub struct AgentsList;
+
+impl Method for AgentsList {
+    const NAME: &'static str = "agents.list";
+    const DOC: &'static str = "The agents an entry can start, each with its models and efforts. The owner's.";
+    const CAPABILITY: Capability = Capability::SettingsRead;
+    type Params = Empty;
+    type Result = AgentsListResult;
+    fn target(_: &Empty) -> Target {
+        Target::None
+    }
 }
