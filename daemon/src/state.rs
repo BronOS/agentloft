@@ -476,12 +476,22 @@ impl State {
         Err(HandlerError::failed("the entry's program is still closing"))
     }
 
-    /// Waits (at most [`CLOSING_WAIT`]) until terminal `id` has left the model: its close has told the clients and
-    /// dropped it from the layout.
+    /// Waits until terminal `id` has left the model: its close has told the clients and dropped it from the layout. A
+    /// close forgets its tab within [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT), so this waits that long and
+    /// a second more, at most. The wait blocks only this call: on the daemon's runtime the worker's other tasks move
+    /// to another thread meanwhile.
     fn wait_forgotten(&self, id: TerminalId) {
-        let deadline = std::time::Instant::now() + CLOSING_WAIT;
-        while self.model.terminal_records().iter().any(|t| t.id == id) && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
+        let wait = || {
+            let deadline = std::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT + Duration::from_secs(1);
+            while self.model.terminal_records().iter().any(|t| t.id == id) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let flavor = tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor());
+        if matches!(flavor, Ok(tokio::runtime::RuntimeFlavor::MultiThread)) {
+            tokio::task::block_in_place(wait);
+        } else {
+            wait();
         }
     }
 
@@ -1143,6 +1153,29 @@ mod tests {
         }
         let records: Vec<TerminalId> = s.model.terminal_records().iter().map(|r| r.id).collect();
         assert!(!records.contains(&failed), "the second close closed the tab the first one failed to");
+    }
+
+    /// Waiting for a closing run to go holds only its own call: the runtime's other work goes on meanwhile, even with
+    /// one worker.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn waiting_for_a_close_leaves_the_worker_to_others() {
+        let (s, _) = fake_state(&["p1"], FakeScript::default());
+        let id = shell(&s, &p1()).unwrap();
+        let (started, waiting) = std::sync::mpsc::channel();
+        let wait = tokio::spawn({
+            let s = s.clone();
+            async move {
+                started.send(()).unwrap();
+                s.wait_forgotten(id);
+            }
+        });
+        waiting.recv().unwrap();
+        let (ran, other) = std::sync::mpsc::channel();
+        tokio::spawn(async move { ran.send(()).unwrap() });
+        let went_on = other.recv_timeout(Duration::from_secs(1)).is_ok();
+        s.close(id).unwrap();
+        wait.await.unwrap();
+        assert!(went_on, "another task ran while the wait went on");
     }
 
     #[tokio::test]
