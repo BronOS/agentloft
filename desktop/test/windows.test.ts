@@ -2,10 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { linkTarget } from '../src/main/ipc.ts'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { frameMayShow, guard, mayShow, parseSaved, readSaved, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
+import { frameMayShow, guard, mayShow, onScreen, parseSaved, readSaved, windowSaver, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
 
 const P = { kind: 'project' as const, project: 'p1', port: 7433 }
 
@@ -133,6 +133,41 @@ test('windows.json is read only when it is small: the 32 windows it can hold fit
     await writeFile(file, JSON.stringify([{ project: null }]) + ' '.repeat(65 * 1024))
     assert.deepEqual(await readSaved(file), [], 'too big to be ours')
     assert.deepEqual(await readSaved(join(dir, 'none.json')), [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a window is restored only where it can be seen and with a real size', () => {
+  const bad = (bounds: object) => parseSaved(JSON.stringify([{ project: null, bounds }]))[0]!.bounds
+  assert.equal(bad({ x: 0, y: 0, width: -5, height: 400 }), undefined)
+  assert.equal(bad({ x: 0, y: 0, width: 800, height: 0 }), undefined)
+  const areas = [{ x: 0, y: 0, width: 1920, height: 1080 }, { x: 1920, y: 0, width: 1280, height: 1024 }]
+  assert.equal(onScreen({ x: 100, y: 100, width: 800, height: 600 }, areas), true)
+  assert.equal(onScreen({ x: 2500, y: 200, width: 800, height: 600 }, areas), true, 'on the second display')
+  assert.equal(onScreen({ x: 99999, y: 0, width: 800, height: 600 }, areas), false, 'a display that is gone')
+  assert.equal(onScreen({ x: -790, y: 0, width: 800, height: 600 }, areas), false, 'a sliver at the edge cannot be grabbed')
+  assert.equal(onScreen({ x: 40, y: 50, width: 900, height: 640 }, [{ x: 0, y: 0, width: 1, height: 1 }]), true, 'no real display known')
+})
+
+test('windows.json: the last list wins, written whole through a temporary file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'al-'))
+  try {
+    const path = join(dir, 'windows.json')
+    const writes: unknown[] = []
+    const counted = windowSaver(path, async (p, list) => void writes.push([p, list]))
+    counted.save([{ project: 'a' }])
+    counted.save([{ project: 'b' }])
+    await counted.flush()
+    assert.deepEqual(writes, [[path, [{ project: 'b' }]]], 'saves in a row are one write')
+    await counted.flush()
+    assert.equal(writes.length, 1, 'nothing new, nothing written')
+    // The real writer: a long list then a short one leaves exactly the short one, and no temporary file.
+    const real = windowSaver(path)
+    await real.flush(Array.from({ length: 30 }, (_, i) => ({ project: `p${i}` })))
+    await real.flush([{ project: null }])
+    assert.deepEqual(parseSaved(await readFile(path, 'utf8')), [{ project: null }])
+    assert.deepEqual(await readdir(dir), ['windows.json'])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

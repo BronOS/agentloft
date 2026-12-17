@@ -4,7 +4,7 @@
 
 import electron from 'electron'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
@@ -16,9 +16,9 @@ import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops } from './quit.ts'
-import { makeWindow, readSaved, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
+import { makeWindow, onScreen, readSaved, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
-const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, session } = electron
+const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
 
 // An agent's token never reaches main or anything it starts; a packaged app takes no other binaries.
 delete process.env.AGENTLOFT_TOKEN
@@ -92,6 +92,8 @@ function open(kind: WindowKind): BrowserWindow {
   w.on('resized', changed)
   w.on('closed', () => {
     wins.delete(id)
+    // On Linux the last window closing ends the app: the windows are remembered as they were, not as none.
+    if (!mac && projectWindows().length === 0) return
     if (!stopping && !quitting) changed()
   })
   return w
@@ -119,12 +121,19 @@ function broadcastWindows(): void {
   if (mac) buildMenu()
 }
 
-async function saveWindows(): Promise<void> {
-  if (stopping && wins.size === 0) return
+let saver: ReturnType<typeof windowSaver> | null = null
+
+/** Remembers the open windows: soon (many moves are one write), or `now` before the app stops or quits. */
+async function saveWindows(now = false): Promise<void> {
+  saver ??= windowSaver(join(userData(), 'windows.json'))
+  if (stopping && wins.size === 0) return saver.flush()
   const list: Saved[] = projectWindows().map(({ window, project }) => ({ project, bounds: window.getBounds() }))
-  await mkdir(userData(), { recursive: true }).catch(() => {})
-  await writeFile(join(userData(), 'windows.json'), JSON.stringify(list) + '\n', { mode: 0o600 }).catch(() => {})
+  if (!now) return saver.save(list)
+  return saver.flush(list)
 }
+
+/** Writes a save still waiting, and nothing new: the windows as they were last remembered. */
+const pendingSave = (): Promise<void> => saver?.flush() ?? Promise.resolve()
 
 async function savedWindows(): Promise<Saved[]> {
   return readSaved(join(userData(), 'windows.json'))
@@ -200,7 +209,11 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     // Only windows of projects that still exist come back.
     const saved = (await savedWindows()).filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
     if (saved.length === 0) open({ kind: 'project', project: null, port: m.port })
-    for (const s of saved.slice(0, MAX_WINDOWS)) open({ kind: 'project', project: s.project, port: m.port, bounds: s.bounds })
+    const areas = screen.getAllDisplays().map((d) => d.workArea)
+    for (const s of saved.slice(0, MAX_WINDOWS)) {
+      const bounds = s.bounds && onScreen(s.bounds, areas) ? s.bounds : undefined
+      open({ kind: 'project', project: s.project, port: m.port, bounds })
+    }
   }
 }
 
@@ -223,7 +236,7 @@ function onMainClosed(c: Client, code: number): void {
  * ends; on macOS it stays in the Dock, and a click on it starts agentloft again. */
 function stopped(): void {
   stopping = true
-  void saveWindows().finally(() => {
+  void saveWindows(true).finally(() => {
     for (const { window } of wins.values()) if (!window.isDestroyed()) window.close()
     if (!mac) {
       quitting = true
@@ -352,13 +365,13 @@ async function explicitQuit(): Promise<void> {
       const m = main
       if (!m) return
       stopping = true
-      await saveWindows()
+      await saveWindows(true)
       await m.client.call('daemon.stop', {}).catch(() => {})
       await Promise.race([m.client.closed, new Promise((r) => setTimeout(r, 10_000))])
     },
     exit: () => {
       quitting = true
-      void saveWindows().finally(() => app.quit())
+      void saveWindows(true).finally(() => app.quit())
     },
   })
 }
@@ -385,7 +398,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (mac || stopping) return
     quitting = true
-    app.quit()
+    void pendingSave().finally(() => app.quit())
   })
 
   app.on('activate', () => {

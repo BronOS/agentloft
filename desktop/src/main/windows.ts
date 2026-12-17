@@ -6,7 +6,8 @@
 import electron from 'electron'
 import type { BrowserWindow, Rectangle, WebContents, WebPreferences } from 'electron'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
-import { open } from 'node:fs/promises'
+import { mkdir, open, rename, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 
 export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; bounds?: Rectangle } | { kind: 'firstRun' }
@@ -105,6 +106,54 @@ export interface Saved {
   bounds?: Rectangle
 }
 
+/** Whether a remembered window would be within reach: enough of it on one of the displays there are now (a work area
+ * each), so that its title bar can be grabbed. A window last on an unplugged display opens where the system puts it.
+ * Displays too small to be real (a headless run reports 1×1) say nothing: with none other, the place is kept. */
+export function onScreen(b: Rectangle, areas: readonly Rectangle[]): boolean {
+  if (b.width <= 0 || b.height <= 0) return false
+  const real = areas.filter((a) => a.width >= 200 && a.height >= 200)
+  if (real.length === 0) return true
+  return real.some((a) => {
+    const w = Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x)
+    const h = Math.min(b.y + b.height, a.y + a.height) - Math.max(b.y, a.y)
+    return w >= Math.min(100, b.width) && h >= Math.min(50, b.height)
+  })
+}
+
+/** Writes the list whole: a temporary file beside it, then a rename, so a reader never sees half of one. */
+export async function writeSaved(path: string, list: readonly Saved[]): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const tmp = `${path}.${process.pid}.tmp`
+  await writeFile(tmp, JSON.stringify(list) + '\n', { mode: 0o600 })
+  await rename(tmp, path)
+}
+
+/** `windows.json`'s one writer: a window moved or resized many times is one write of the last list, `delayMs` later,
+ * and writes never overlap. `flush` writes what is pending (or `list`) now. */
+export function windowSaver(path: string, write: (path: string, list: readonly Saved[]) => Promise<void> = writeSaved, delayMs = 300) {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let pending: readonly Saved[] | null = null
+  let chain: Promise<void> = Promise.resolve()
+  const run = (): Promise<void> => {
+    if (timer) clearTimeout(timer)
+    timer = null
+    const list = pending
+    pending = null
+    if (list) chain = chain.then(() => write(path, list)).catch(() => {})
+    return chain
+  }
+  return {
+    save(list: readonly Saved[]): void {
+      pending = list
+      timer ??= setTimeout(() => void run(), delayMs)
+    },
+    flush(list?: readonly Saved[]): Promise<void> {
+      if (list) pending = list
+      return run()
+    },
+  }
+}
+
 /** `windows.json` from disk: only when it is small (32 windows fit in a few KB), else nothing is remembered. */
 export async function readSaved(path: string, max = 64 * 1024): Promise<Saved[]> {
   let f
@@ -140,7 +189,8 @@ export function parseSaved(text: string): Saved[] {
     if (typeof w !== 'object' || w === null) continue
     const { project, bounds } = w as { project?: unknown; bounds?: Record<string, unknown> }
     if (project !== null && !(typeof project === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(project))) continue
-    const b = bounds && n(bounds.x) && n(bounds.y) && n(bounds.width) && n(bounds.height) ? (bounds as unknown as Rectangle) : undefined
+    const size = (x: unknown) => n(x) && (x as number) > 0
+    const b = bounds && n(bounds.x) && n(bounds.y) && size(bounds.width) && size(bounds.height) ? (bounds as unknown as Rectangle) : undefined
     out.push(b ? { project, bounds: { x: b.x, y: b.y, width: b.width, height: b.height } } : { project })
   }
   return out

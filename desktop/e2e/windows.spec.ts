@@ -82,3 +82,31 @@ test('a throwaway run keeps its windows in its own data folder, and shows no log
     await r.done()
   }
 })
+
+test('closing the last window on Linux remembers the windows as they were', async () => {
+  test.skip(process.platform === 'darwin', 'on macOS a closed window is a forgotten one; the app stays')
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  try {
+    const s = await shell(sb)
+    const p = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'p-')) })
+    s.close()
+    let app = await launch(sb)
+    const first = await windowAt(app, `http://localhost:${port}/`)
+    await openProject(first, p.id)
+    await windowAt(app, `http://localhost:${port}/p/${p.id}`)
+    // The person closes the start window, then the project's: the app ends with the last one.
+    const ended = new Promise((r) => app.process().once('exit', r))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('/p/'))!.close())
+    await expect.poll(() => app.windows().length).toBe(1)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close())
+    await ended
+    app = await launch(sb)
+    await windowAt(app, `http://localhost:${port}/p/${p.id}`)
+    await app.close()
+  } finally {
+    d.stdin?.end()
+    sb.done()
+  }
+})
