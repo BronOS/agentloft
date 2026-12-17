@@ -86,7 +86,12 @@ function progress(p) {
     $('progress-title').textContent = 'agentloft did not start'
     $('progress-note').textContent = ''
     $('failed-title').textContent = p.step === 'login' ? 'The login item was not added' : p.step === 'signin' ? 'The app was not let in' : 'agentloft did not answer'
-    $('failed-text').textContent = first
+    $('failed-text').textContent =
+      p.step === 'login'
+        ? 'Nothing was started. Try again, or open the log to see why.'
+        : p.step === 'signin'
+          ? 'agentloft is running but did not let this app in. Try again, or open the log to see why.'
+          : 'Try again, or open the log to see why.'
     $('log').textContent = rest.join('\n').trim() || first
     $('failed').hidden = false
     return

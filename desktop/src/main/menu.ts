@@ -4,7 +4,7 @@
 // page once. Linux has no menu bar (a hidden one would take Alt).
 
 import type { MenuItemConstructorOptions } from 'electron'
-import { COMMANDS, type CommandId } from '@agentloft/sdk/commands.ts'
+import { COMMANDS, isTerminalCommand, type CommandId } from '@agentloft/sdk/commands.ts'
 import { accelerator, type Where } from '@agentloft/sdk/keymap.ts'
 import type { Preset } from '@agentloft/sdk/protocol.gen.ts'
 
@@ -18,7 +18,6 @@ export interface MenuDeps {
 }
 
 const VIEW: CommandId[] = ['newTab', 'newTabMenu', 'closeTab', 'nextTab', 'previousTab', 'searchTabs', 'splitRight', 'splitDown', 'bottomPanel', 'rightPanel', 'overlays']
-const TEXT: CommandId[] = ['bigger', 'smaller', 'normal', 'clear']
 
 export function template(d: MenuDeps): MenuItemConstructorOptions[] {
   const w: Where = { mac: true, desktop: true, preset: d.preset, otherPreset: d.otherPreset, entries: [], overlay: 'none' }
@@ -46,7 +45,8 @@ export function template(d: MenuDeps): MenuItemConstructorOptions[] {
       ],
     },
     { role: 'editMenu' },
-    { label: 'View', submenu: [...VIEW.map(item), { type: 'separator' }, ...TEXT.map(item)] },
+    // The focused terminal's own commands (copy, paste, text size) stay with its keys: a click has no terminal.
+    { label: 'View', submenu: VIEW.filter((id) => !isTerminalCommand(id)).map(item) },
     {
       label: 'Window',
       submenu: [

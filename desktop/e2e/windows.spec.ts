@@ -1,0 +1,42 @@
+import { expect, test } from '@playwright/test'
+import { mkdtempSync } from 'node:fs'
+import { join } from 'node:path'
+import { daemon, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
+
+const openProject = (page: import('@playwright/test').Page, id: string) =>
+  page.evaluate((i) => (window as unknown as { agentloft: { openProject(id: string): Promise<void> } }).agentloft.openProject(i), id)
+
+test('windows come back', async () => {
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  try {
+    const s = await shell(sb)
+    const p = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'p-')) })
+    s.close()
+    let app = await launch(sb)
+    const first = await windowAt(app, `http://localhost:${port}/`)
+    await openProject(first, p.id)
+    await windowAt(app, `http://localhost:${port}/p/${p.id}`)
+    expect(app.windows()).toHaveLength(2)
+    // Picking it again brings its window forward; no second one.
+    await openProject(first, p.id)
+    expect(app.windows()).toHaveLength(2)
+    const list = await first.evaluate(() => (window as unknown as { agentloft: { windows(): Promise<{ project: string | null; here: boolean }[]> } }).agentloft.windows())
+    expect(list.map((w) => [w.project, w.here]).toSorted()).toEqual([[null, true], [p.id, false]].toSorted())
+    const bounds = { x: 40, y: 50, width: 900, height: 640 }
+    await app.evaluate(({ BrowserWindow }, [b, id]) => {
+      BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`/p/${id}`))!.setBounds(b)
+    }, [bounds, p.id] as const)
+    await app.close()
+    app = await launch(sb)
+    await windowAt(app, `http://localhost:${port}/p/${p.id}`)
+    expect(app.windows()).toHaveLength(2)
+    const back = await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`/p/${id}`))!.getBounds(), p.id)
+    expect(back).toEqual(bounds)
+    await app.close()
+  } finally {
+    d.stdin?.end()
+    sb.done()
+  }
+})
