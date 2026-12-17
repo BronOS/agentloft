@@ -2,20 +2,9 @@
 // desktop app (its menu is built from it). The keys are Settings › Keyboard's; a browser column where a browser keeps
 // the app's key for itself. Entries of the New tab menu bring their own shortcuts as data (keymap.ts).
 
-/** A whole set of app keys: ⌘ (macOS's default), Ctrl like cc-cockpit (the default elsewhere), or Ctrl+Shift. */
-export type Preset = 'cmd' | 'ctrl' | 'ctrlShift'
+import type { EntryId, Preset, Shortcut } from './protocol.gen.ts'
 
-/** A chord by the key's place (`KeyboardEvent.code`) and its modifiers, as the daemon stores an entry's shortcut. */
-export interface Shortcut {
-  code: string
-  ctrl: boolean
-  alt: boolean
-  shift: boolean
-  meta: boolean
-}
-
-/** A New tab menu entry's id. */
-export type EntryId = string
+export type { EntryId, Preset, Shortcut }
 
 export type ProjectCommand = `project${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
 export type TabCommand =
