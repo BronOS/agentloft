@@ -79,7 +79,8 @@ test('two windows on one layout, each with its own focus, shown member and sizes
   const wideA = await width(a, 't1')
   await caret(a, 'group').click()
   await menu(a).getByRole('menuitemradio', { name: /t4/ }).click()
-  await a.goto(`${daemon.url}/p/${s.project}/t/${s.t1}`)
+  // Back to the split by its address: a terminal named there wins, so t2 keeps the focus.
+  await a.goto(`${daemon.url}/p/${s.project}/t/${s.t2}`)
 
   // B still has even panes and its own focus; its group still shows t3.
   expect(Math.abs((await width(b, 't1')) - (await width(b, 't2')))).toBeLessThan(4)
