@@ -1,13 +1,15 @@
-// Settings › New tab menu: the entries the + menu offers, in order, each for all projects or one ("In"). The whole
+// Settings › New tab menu: the entries the + menu offers, in order, where each opens, and its own key in this device's
+// keys, flagged when it is lost here or takes a key programs use. Each is for all projects or one ("In"). The whole
 // list is sent on every change; a new entry gets a fresh id.
 
-import type { Launch, MenuEntry, MenuScope } from '@agentloft/sdk/protocol.gen.ts'
-import { useId, useState, type FormEvent } from 'react'
+import type { MenuEntry } from '@agentloft/sdk/protocol.gen.ts'
+import { useId, useState } from 'react'
 import { useApp } from '../context.ts'
-import { commandLine, splitArgv } from '../main/argv.ts'
+import { where as current } from '../keys.ts'
 import { launchHint } from '../main/entries.ts'
-import { Dialog } from '../ui/dialog.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
+import { EntryDialog, PLACES } from './EntryDialog.tsx'
+import { entryKey, whereFrom } from './Keyboard.tsx'
 import { Group, Head, Row, Switch, useSet } from './parts.tsx'
 
 export function move<T>(list: readonly T[], from: number, to: number): T[] {
@@ -15,106 +17,6 @@ export function move<T>(list: readonly T[], from: number, to: number): T[] {
   const [item] = next.splice(from, 1)
   next.splice(Math.max(0, Math.min(next.length, to)), 0, item!)
   return next
-}
-
-function EntryDialog({
-  entry,
-  open,
-  onClose,
-  onSave,
-  onRemove,
-}: {
-  entry: MenuEntry | null
-  open: boolean
-  onClose: () => void
-  onSave: (e: MenuEntry) => void
-  onRemove?: () => void
-}) {
-  const { model } = useApp()
-  const id = useId()
-  // A new entry is a command; the built-in shell entry keeps its kind, and only its name changes.
-  const kind: Launch['kind'] = entry?.launch.kind ?? 'command'
-  const [label, setLabel] = useState(entry?.label ?? '')
-  const [line, setLine] = useState(entry?.launch.kind === 'command' ? commandLine(entry.launch.argv) : '')
-  const [scope, setScope] = useState(entry === null || entry.scope === 'all' ? 'all' : entry.scope.project)
-  const split = splitArgv(line)
-  const ok = label.trim() !== '' && (kind === 'shell' || split.ok)
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    if (!ok) return
-    const launch: Launch = kind === 'shell' || !split.ok ? { kind: 'shell' } : { kind: 'command', argv: split.argv }
-    const s: MenuScope = scope === 'all' ? 'all' : { project: scope }
-    onSave({ ...entry, id: entry?.id ?? crypto.randomUUID(), label: label.trim(), launch, scope: s, place: entry?.place ?? 'tab' })
-    onClose()
-  }
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={entry ? (kind === 'shell' ? `Rename “${entry.label}”` : `Edit “${entry.label}”`) : 'Add a command to the New tab menu'}
-      width={500}
-      foot={
-        <>
-          {onRemove && kind === 'command' ? (
-            <button type="button" className="al-danger al-start" onClick={onRemove}>
-              Remove
-            </button>
-          ) : null}
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" form={`${id}-f`} className="al-primary" disabled={!ok}>
-            {entry ? 'Save' : 'Add'}
-          </button>
-        </>
-      }
-    >
-      <form id={`${id}-f`} onSubmit={submit} className="entry-form">
-        <div className="al-field">
-          <label htmlFor={`${id}-l`}>Name in the menu</label>
-          <input id={`${id}-l`} value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} />
-          {kind === 'shell' ? <span className="al-help">Your login shell, in the project's folder.</span> : null}
-        </div>
-        {kind === 'command' ? (
-          <div className="al-field">
-            <label htmlFor={`${id}-c`}>Command</label>
-            <input
-              id={`${id}-c`}
-              value={line}
-              spellCheck={false}
-              autoComplete="off"
-              style={{ fontFamily: 'var(--al-font-mono)' }}
-              onChange={(e) => setLine(e.target.value)}
-              aria-describedby={`${id}-ch`}
-            />
-            <span className="al-help" id={`${id}-ch`}>
-              {line.trim() === '' ? 'Run directly, not through a shell.' : split.ok ? 'It starts as:' : split.error}
-            </span>
-            {split.ok ? (
-              <div className="argv">
-                {split.argv.map((w, i) => (
-                  <code key={i}>{w === '' ? '""' : w}</code>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        {kind === 'command' ? (
-          <div className="al-field">
-            <label htmlFor={`${id}-s`}>In</label>
-            <select id={`${id}-s`} value={scope} onChange={(e) => setScope(e.target.value)}>
-              <option value="all">All projects</option>
-              {model.projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} only
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : null}
-      </form>
-    </Dialog>
-  )
 }
 
 export function NewTabMenu() {
@@ -129,12 +31,14 @@ export function NewTabMenu() {
   const save = (next: MenuEntry[]) => set({ key: 'newTabMenu', value: next })
   const scopeName = (e: MenuEntry) =>
     e.scope === 'all' ? 'All projects' : `${model.projects.find((p) => p.id === (e.scope as { project: string }).project)?.name ?? 'A removed project'} only`
-  const current = editing === 'new' ? null : editing
+  const editingEntry = editing === 'new' ? null : editing
+  const w = whereFrom(s, current())
+  const labelOf = (x: string) => menu.find((e) => e.id === x)?.label ?? x
   return (
     <>
       <Head
         title="New tab menu"
-        sub="What the + button offers, in this order."
+        sub="What the + button offers, in this order, and where each one opens."
         right={
           <button type="button" className="al-primary" onClick={() => setEditing('new')}>
             <Icon name="plus" />
@@ -166,9 +70,12 @@ export function NewTabMenu() {
               <Icon name="grip" />
             </span>
             <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
-            <span className="lbl">{e.label}</span>
-            <span className="m">{launchHint(e.launch)}</span>
-            <span className="al-chip">{scopeName(e)}</span>
+            <span className="lbl">
+              {e.label}
+              <small className="m">{launchHint(e.launch)}</small>
+            </span>
+            <span className="pl">{PLACES[e.place]}</span>
+            <EntryKeys entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} />
             <span className="acts">
               <button
                 type="button"
@@ -212,15 +119,14 @@ export function NewTabMenu() {
       </Group>
       {editing !== null ? (
         <EntryDialog
-          key={current?.id ?? 'new'}
-          entry={current}
-          open
+          key={editingEntry?.id ?? 'new'}
+          entry={editingEntry}
           onClose={() => setEditing(null)}
-          onSave={(entry) => save(current ? menu.map((x) => (x.id === entry.id ? entry : x)) : [...menu, entry])}
-          {...(current
+          onSave={(entry) => save(editingEntry ? menu.map((x) => (x.id === entry.id ? entry : x)) : [...menu, entry])}
+          {...(editingEntry
             ? {
                 onRemove: () => {
-                  save(menu.filter((x) => x.id !== current.id))
+                  save(menu.filter((x) => x.id !== editingEntry.id))
                   setEditing(null)
                 },
               }
@@ -228,5 +134,26 @@ export function NewTabMenu() {
         />
       ) : null}
     </>
+  )
+}
+
+/** An entry's key as this device types it, struck through and said why when it is lost here, flagged when it takes a
+ * key programs use; without a key, the projects it is offered in. */
+function EntryKeys({ entry, scope, k }: { entry: MenuEntry; scope: string; k: ReturnType<typeof entryKey> }) {
+  if (!entry.shortcut || !k.keys) return <span className="m keyish">{scope}</span>
+  const flag = k.lost ?? k.takes
+  return (
+    <span className="keyish">
+      <span className={k.lost ? 'keys lost' : 'keys'} title={scope}>
+        <kbd>{k.keys}</kbd>
+      </span>
+      {flag ? (
+        <span className="al-chip" data-tone="warn" title={flag}>
+          <Icon name="warn" />
+          {k.lost ? 'Not used' : 'Takes a program’s key'}
+          <span className="al-sr">: {flag}</span>
+        </span>
+      ) : null}
+    </span>
   )
 }

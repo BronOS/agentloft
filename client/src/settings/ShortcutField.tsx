@@ -36,12 +36,14 @@ const SIGNAL: Record<string, string> = {
 export function verdict(
   s: Shortcut | null,
   w: Where,
-  o: { self?: EntryId; scope?: MenuScope; labelOf: (entry: EntryId) => string },
+  o: { self?: EntryId; scope?: MenuScope; labelOf: (entry: EntryId) => string; kept?: boolean },
 ): Verdict {
   if (s === null) return { block: false, notes: [] }
   const k = show(s, w)
   const add = w.preset === 'cmd' ? '⌘, Ctrl or Alt' : 'Ctrl or Alt'
-  if (s.meta && w.preset !== 'cmd') {
+  // A key pressed here with ⌘ (Super) where ⌘ is not the main key is refused. A key the entry already has keeps its ⌘,
+  // which means this computer's main key (D26).
+  if (s.meta && w.preset !== 'cmd' && !o.kept) {
     return {
       block: true,
       notes: [{ tone: 'error', title: `${w.mac ? '⌘' : 'Super'} is not an app key here`, text: `With ${PRESET_WORDS[w.preset]}, use ${add}.` }],
@@ -64,8 +66,10 @@ export function verdict(
   for (const f of found) {
     if (f.on === 'here') {
       const n = hereNote(f, s, k, w, o)
-      if (n.block) block = true
-      notes.push(n.note)
+      // A kept ⌘ key that is Ctrl+C, D or Z here is no key on this computer, and still the entry's on the others.
+      const keptSignal = o.kept && f.what.kind === 'never'
+      if (n.block && !keptSignal) block = true
+      notes.push(keptSignal ? { ...n.note, tone: 'warn', text: 'It has no key on this computer; it keeps it on the others.' } : n.note)
     } else {
       notes.push(otherNote(f, s, w, o.labelOf))
     }

@@ -1,9 +1,12 @@
 import type { Settings } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { setWhere, where } from '../keys.ts'
 import { renderInApp } from '../../test/app.tsx'
 import { NewTabMenu } from './NewTabMenu.tsx'
 
+const start = where()
+beforeEach(() => setWhere(start))
 afterEach(cleanup)
 beforeAll(() => {
   // happy-dom has no modal dialogs.
@@ -37,26 +40,25 @@ const edit = (at: number) => {
 }
 
 describe('the New tab menu entries', () => {
-  it('Add entry adds a command: there is no Shell choice', async () => {
+  it('Add entry adds a command by default, in a tab', async () => {
     const { calls } = renderInApp(<NewTabMenu />, { settings })
     fireEvent.click(screen.getByRole('button', { name: /Add entry/ }))
-    const dialog = screen.getByRole('dialog')
-    expect(within(dialog).queryByText('Kind')).toBeNull()
-    expect(within(dialog).queryByRole('radio', { name: 'Shell' })).toBeNull()
+    const dialog = screen.getByRole('dialog', { name: 'Add to the New tab menu' })
+    expect((within(dialog).getByRole('radio', { name: 'Command' }) as HTMLInputElement).checked).toBe(true)
+    expect((within(dialog).getByRole('radio', { name: 'Tab' }) as HTMLInputElement).checked).toBe(true)
     fireEvent.change(within(dialog).getByLabelText('Name in the menu'), { target: { value: 'tests' } })
-    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'pnpm test' } })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Command' }), { target: { value: 'pnpm test' } })
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Add' })))
     const sent = calls.find((c) => c.method === 'settings.set')!.params as { key: string; value: Settings['newTabMenu'] }
     expect(sent.key).toBe('newTabMenu')
-    expect(sent.value.at(-1)).toMatchObject({ label: 'tests', launch: { kind: 'command', argv: ['pnpm', 'test'] }, scope: 'all' })
+    expect(sent.value.at(-1)).toMatchObject({ label: 'tests', launch: { kind: 'command', argv: ['pnpm', 'test'] }, scope: 'all', place: 'tab' })
   })
 
-  it('the Shell entry is renamed only: no command, no project, no Remove; it stays a shell', async () => {
+  it('the Shell entry has no command and no Remove; it stays a shell', async () => {
     const { calls } = renderInApp(<NewTabMenu />, { settings })
     edit(0)
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).queryByLabelText('Command')).toBeNull()
-    expect(within(dialog).queryByLabelText('In')).toBeNull()
+    expect(within(dialog).queryByRole('textbox', { name: 'Command' })).toBeNull()
     expect(within(dialog).queryByRole('button', { name: 'Remove' })).toBeNull()
     fireEvent.change(within(dialog).getByLabelText('Name in the menu'), { target: { value: 'zsh' } })
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
@@ -68,7 +70,48 @@ describe('the New tab menu entries', () => {
     renderInApp(<NewTabMenu />, { settings })
     edit(1)
     const dialog = screen.getByRole('dialog')
-    expect((within(dialog).getByLabelText('Command') as HTMLInputElement).value).toBe('claude')
+    expect((within(dialog).getByRole('textbox', { name: 'Command' }) as HTMLInputElement).value).toBe('claude')
     expect(within(dialog).getByRole('button', { name: 'Remove' })).toBeTruthy()
+  })
+})
+
+/** The list's row of the entry named `label`. */
+const row = (label: string) =>
+  within(screen.getByRole('list', { name: 'Entries' }))
+    .getAllByRole('listitem')
+    .find((li) => li.textContent?.includes(label))!
+
+describe('the list', () => {
+  const keyed: Settings = {
+    ...settings,
+    newTabMenu: [
+      ...settings.newTabMenu,
+      { id: 'lg', label: 'lazygit', launch: { kind: 'command', argv: ['lazygit'] }, scope: 'all', place: 'overlay', shortcut: { code: 'KeyL', ctrl: false, alt: false, shift: false, meta: true } },
+      { id: 'logs', label: 'Logs', launch: { kind: 'command', argv: ['tail'] }, scope: 'all', place: 'bottom', shortcut: { code: 'KeyD', ctrl: false, alt: false, shift: false, meta: true } },
+    ],
+  }
+
+  it('a shortcut is told in this device’s words', () => {
+    // A Mac with ⌘ keys: ⌘L, ⌘D as stored, nothing taken.
+    setWhere({ mac: true })
+    renderInApp(<NewTabMenu />, { settings: keyed })
+    expect(within(row('lazygit')).getByText('⌘L')).toBeTruthy()
+    expect(within(row('lazygit')).getByText('Overlay')).toBeTruthy()
+    expect(within(row('Logs')).getByText('Bottom panel')).toBeTruthy()
+    expect(row('lazygit').querySelector('.al-chip')).toBeNull()
+    cleanup()
+    // Linux with the Ctrl keys: ⌘L is Ctrl+L, which takes a key from programs; ⌘D would be Ctrl+D, so it is no key.
+    setWhere({ mac: false })
+    renderInApp(<NewTabMenu />, { settings: keyed })
+    expect(within(row('lazygit')).getByText('Ctrl+L')).toBeTruthy()
+    expect(within(row('lazygit')).getByText(/Takes a program’s key/)).toBeTruthy()
+    expect(row('lazygit').textContent).toContain('Programs no longer get Ctrl+L')
+    expect(row('Logs').querySelector('.keys.lost')).toBeTruthy()
+    expect(row('Logs').textContent).toContain('No key here: Ctrl+D always reaches the program')
+    // The dialog says the same in the same words.
+    fireEvent.click(within(row('lazygit')).getByRole('button', { name: 'Edit' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Shortcut' }).textContent).toBe('Ctrl+L')
+    expect(within(dialog).getByText(/Programs will no longer get Ctrl\+L|Programs no longer get Ctrl\+L/)).toBeTruthy()
   })
 })

@@ -1,8 +1,13 @@
-import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import type { AgentInfo, MenuEntry, Settings, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { parse, type Where } from '@agentloft/sdk/keymap.ts'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderInApp } from '../../test/app.tsx'
+import { setWhere, where } from '../keys.ts'
+import { EntryDialog } from './EntryDialog.tsx'
 import { ShortcutField, verdict } from './ShortcutField.tsx'
+
+const start = where()
 
 afterEach(cleanup)
 
@@ -86,5 +91,119 @@ describe('a shortcut tells its other devices', () => {
     cleanup()
     render(<ShortcutField value={sc('Meta+KeyL')} onChange={vi.fn()} where={mac} verdict={{ block: false, notes: [] }} />)
     expect(screen.getByRole('button', { name: 'Shortcut' }).textContent).toBe('⌘L')
+  })
+})
+
+const agents: AgentInfo[] = [
+  {
+    id: 'claude',
+    label: 'Claude',
+    efforts: [
+      { id: 'default', label: 'Default' },
+      { id: 'high', label: 'High' },
+      { id: 'max', label: 'Max' },
+    ],
+    models: [
+      { id: 'default', label: 'Default', efforts: [{ id: 'default', label: 'Default' }, { id: 'high', label: 'High' }, { id: 'max', label: 'Max' }] },
+      { id: 'opus', label: 'Opus', efforts: [{ id: 'default', label: 'Default' }, { id: 'high', label: 'High' }, { id: 'max', label: 'Max' }] },
+      { id: 'haiku', label: 'Haiku', efforts: [{ id: 'default', label: 'Default' }, { id: 'high', label: 'High' }] },
+    ],
+  },
+]
+const settings: Settings = {
+  theme: 'hearth',
+  scheme: 'system',
+  termFont: 'Menlo',
+  termSize: 13,
+  cursorBlink: false,
+  newTabMenu: [
+    { id: 'shell', label: 'Shell', launch: { kind: 'shell' }, scope: 'all', place: 'tab' },
+    { id: 'quick', label: 'Quick terminal', launch: { kind: 'shell' }, scope: 'all', place: 'overlay', shortcut: sc('Ctrl+Backquote') },
+  ],
+  newTabDefault: 'shell',
+  switchToOpened: true,
+  closeOnExit: 'success',
+  overlaySize: 80,
+  keyPreset: { mac: 'cmd', other: 'ctrl' },
+  whenAppQuits: 'keep',
+}
+const answer = (m: string) => (m === 'agents.list' ? { agents } : undefined)
+
+function dialogFor(entry: MenuEntry | null, onSave = vi.fn(), onRemove?: () => void) {
+  renderInApp(<EntryDialog entry={entry} onClose={() => {}} onSave={onSave} {...(onRemove ? { onRemove } : {})} />, { settings, answer })
+  return { dialog: screen.getByRole('dialog'), onSave }
+}
+
+describe('the entry dialog', () => {
+  beforeAll(() => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute('open', '')
+    }
+  })
+  beforeEach(() => setWhere(start))
+
+  it('an effort the model lacks goes back to Default', async () => {
+    const agent: MenuEntry = { id: 'a', label: 'Claude', launch: { kind: 'agent', agent: 'claude', model: 'opus', effort: 'max' }, scope: 'all', place: 'tab' }
+    const { dialog, onSave } = dialogFor(agent)
+    const effort = (await within(dialog).findByLabelText('Effort')) as HTMLSelectElement
+    await waitFor(() => expect(effort.value).toBe('max'))
+    fireEvent.change(within(dialog).getByLabelText('Model'), { target: { value: 'haiku' } })
+    expect(effort.value).toBe('default')
+    // Said where the person looks, not done quietly.
+    expect(within(dialog).getByRole('status').textContent).toBe('Haiku has no Max effort, so it is back to Default.')
+    // And saved so: no effort passed.
+    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
+    expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ launch: { kind: 'agent', agent: 'claude', model: 'haiku' } }))
+    // A model that has it leaves the effort alone.
+    fireEvent.change(effort, { target: { value: 'high' } })
+    fireEvent.change(within(dialog).getByLabelText('Model'), { target: { value: 'opus' } })
+    expect(effort.value).toBe('high')
+    expect(within(dialog).queryByRole('status')).toBeNull()
+    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ launch: { kind: 'agent', agent: 'claude', model: 'opus', effort: 'high' } }))
+  })
+
+  it('size belongs to overlays', async () => {
+    const lg: MenuEntry = { id: 'lg', label: 'lazygit', launch: { kind: 'command', argv: ['lazygit'] }, scope: 'all', place: 'tab' }
+    const { dialog, onSave } = dialogFor(lg)
+    expect(within(dialog).queryByRole('group', { name: 'Overlay size' })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Overlay' }))
+    const size = within(dialog).getByRole('group', { name: 'Overlay size' })
+    expect(within(size).getAllByRole('radio').map((r) => r.parentElement?.textContent)).toEqual(['Default (80%)', '100', '90', '80', '70', '60'])
+    fireEvent.click(within(size).getByRole('radio', { name: '60' }))
+    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
+    expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ place: 'overlay', size: 60 }))
+    cleanup()
+    // Moved out of the overlay, it keeps no size.
+    const sized = dialogFor({ ...lg, place: 'overlay', size: 60 })
+    fireEvent.click(within(sized.dialog).getByRole('radio', { name: 'Tab' }))
+    await act(async () => fireEvent.click(within(sized.dialog).getByRole('button', { name: 'Save' })))
+    expect(sized.onSave.mock.calls.at(-1)![0]).not.toHaveProperty('size')
+  })
+
+  it('the quick terminal stays', () => {
+    const { dialog } = dialogFor(settings.newTabMenu[1]!, vi.fn(), () => {})
+    expect(within(dialog).queryByRole('button', { name: 'Remove' })).toBeNull()
+    for (const p of ['Tab', 'Split', 'Bottom panel', 'Right panel']) {
+      expect((within(dialog).getByRole('radio', { name: p }) as HTMLInputElement).disabled).toBe(true)
+    }
+    expect((within(dialog).getByRole('radio', { name: 'Overlay' }) as HTMLInputElement).checked).toBe(true)
+    // And always a shell.
+    for (const k of ['Agent', 'Command']) expect((within(dialog).getByRole('radio', { name: k }) as HTMLInputElement).disabled).toBe(true)
+    expect((within(dialog).getByRole('radio', { name: 'Shell' }) as HTMLInputElement).checked).toBe(true)
+    expect(within(dialog).getByText('The quick terminal is always an overlay.')).toBeTruthy()
+  })
+
+  it('a key the entry has keeps its ⌘: this computer’s main key, never refused for it', () => {
+    setWhere({ mac: false })
+    const lg: MenuEntry = { id: 'lg', label: 'lazygit', launch: { kind: 'command', argv: ['lazygit'] }, scope: 'all', place: 'overlay', shortcut: sc('Meta+KeyL') }
+    const { dialog } = dialogFor(lg)
+    expect(within(dialog).getByRole('button', { name: 'Shortcut' }).textContent).toBe('Ctrl+L')
+    expect(within(dialog).getByText('Programs will no longer get Ctrl+L')).toBeTruthy()
+    expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false)
+    // A Super press here is refused.
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Shortcut' }), { code: 'KeyK', key: 'k', metaKey: true })
+    expect(within(dialog).getByText('Super is not an app key here')).toBeTruthy()
+    expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
