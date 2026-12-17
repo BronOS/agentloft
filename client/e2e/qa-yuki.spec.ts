@@ -120,3 +120,21 @@ test("Q8: the tab menu shows its commands' keys (mock-up main.html?open=split: C
   const right = page.getByRole('menu').last().getByRole('menuitem', { name: 'New shell to the right' })
   expect(await right.innerText(), 'New shell to the right shows its key').toMatch(/Ctrl\+(Alt\+)?Shift\+D/)
 })
+
+test('Q9: in a 700 px window with programs in all three panels, the shown tab keeps a usable height (left over from F2)', async ({
+  page,
+}) => {
+  // The narrow layout stacks the panels under the tab. At 700×800 the tab is left about 84 px, three terminal rows.
+  const { project, tabs } = await freshProject(daemon, owner, 'stacked', 4)
+  const move = (t: number, where: 'left' | 'bottom' | 'right') =>
+    owner.call('layout.move', { project, item: { kind: 'terminal', terminal: t }, to: { kind: 'dock', where } })
+  await move(tabs[1]!, 'left')
+  await move(tabs[2]!, 'bottom')
+  await move(tabs[3]!, 'right')
+  await page.setViewportSize({ width: 700, height: 800 })
+  await signIn(page, daemon)
+  const shown = page.getByRole('main')
+  await expect(shown).toBeVisible()
+  const b = await box(shown)
+  expect(b.height, 'the shown tab is at least a quarter of an 800 px window').toBeGreaterThanOrEqual(200)
+})
