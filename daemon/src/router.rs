@@ -447,6 +447,48 @@ mod tests {
         assert!(r.dispatch(&s, &plain, "access.pairLink", pair(Some("made-up"))).is_ok(), "ignored elsewhere");
     }
 
+    /// Every method that widens access or invites, present and future: a window signed in by a ticket that sends no
+    /// approval is refused. A new such method whose handler forgets the approval fails here.
+    #[tokio::test]
+    async fn every_widening_method_needs_an_approval_from_a_window() {
+        let s = state();
+        let r = crate::router();
+        let window = caller(&s, owner()).by_ticket();
+        let widening: Vec<&str> = agentloft_protocol::all_methods()
+            .into_iter()
+            .filter(|m| {
+                matches!(
+                    m.capability,
+                    agentloft_protocol::Capability::AccessWiden | agentloft_protocol::Capability::AccessInvite
+                )
+            })
+            .map(|m| m.name)
+            .collect();
+        assert!(widening.contains(&"access.pairLink") && widening.contains(&"access.invite"), "{widening:?}");
+        for method in widening {
+            let err = r.dispatch(&s, &window, method, sample(method)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{method}");
+        }
+    }
+
+    /// An invite with bad params keeps the window's approval for the good call after it; an invite approved for a
+    /// project that does not exist is refused at once.
+    #[tokio::test]
+    async fn approvals_are_spent_only_by_a_good_call_for_a_real_project() {
+        let s = state();
+        let r = crate::router();
+        let shell = caller(&s, Identity::LocalShell);
+        let window = caller(&s, owner()).by_ticket();
+        let unknown = json!({"what": {"kind": "invite", "project": "nope"}});
+        assert_eq!(r.dispatch(&s, &shell, "access.approve", unknown).unwrap_err().code, ErrorCode::Refused);
+        let approval = r.dispatch(&s, &shell, "access.approve", json!({"what": {"kind": "invite", "project": "p1"}}));
+        let approval = approval.unwrap()["approval"].as_str().unwrap().to_string();
+        let invite = |name: &str| json!({"project": "p1", "name": name, "scope": "all", "tabs": [], "expires": "hour", "approval": approval});
+        let bad = r.dispatch(&s, &window, "access.invite", invite("  ")).unwrap_err();
+        assert_eq!(bad.code, ErrorCode::BadParams);
+        assert!(r.dispatch(&s, &window, "access.invite", invite("Dana")).is_ok(), "the approval was kept");
+    }
+
     #[tokio::test]
     async fn an_unknown_terminal_is_refused_even_for_the_owner() {
         let s = state();

@@ -8,10 +8,10 @@ use std::sync::Arc;
 use agentloft_protocol::{
     AccessApprove, AccessApproveResult, AccessInvite, AccessInviteResult, AccessPairLink, AccessPairLinkResult,
     AccessRemoveDevice, AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket, AccessWindowTicketResult, Approve,
-    DeviceId, Empty, InviteExpiry, Method, ScopeKind,
+    DeviceId, Empty, InviteExpiry, Method, ScopeKind, Target,
 };
 
-use crate::access::{Identity, Scope};
+use crate::access::{Identity, Resolve, Scope};
 use crate::auth::{Links, Secret};
 use crate::ports::{Ending, NewInvite, Time};
 use crate::router::{Caller, HandlerError, Router};
@@ -76,6 +76,13 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     let l = links.clone();
     r.add::<AccessApprove>(move |s, caller, p| {
         local_shell::<AccessApprove>(caller)?;
+        // The method names no target, so the project an invite is approved for is looked up here: an unknown one is
+        // refused, even for the local shell.
+        if let Approve::Invite { project } = &p.what
+            && s.resolve(&Target::Project(project.clone())).is_none()
+        {
+            return Err(HandlerError::refused::<AccessApprove>());
+        }
         let (secret, expires) =
             l.approvals.mint(p.what.clone(), s.clock.now().0).map_err(|e| HandlerError::failed(e.to_string()))?;
         crate::audit::approved(&caller.identity, &p.what);
@@ -83,8 +90,6 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     let l = links.clone();
     r.add::<AccessInvite>(move |s, caller, p| {
-        let what = Approve::Invite { project: p.project.clone() };
-        approved::<AccessInvite>(&l, s, caller, what, p.approval.as_deref())?;
         let name = p.name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME {
             return Err(HandlerError::bad_params(format!("the name must be 1 to {MAX_NAME} characters")));
@@ -98,6 +103,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             ScopeKind::Only => Scope::Only(p.tabs.iter().copied().collect::<BTreeSet<_>>()),
         };
         let origin = origin(&l)?;
+        // Spent last, once the call is known to be good: a bad name or scope does not use the person's approval up.
+        let what = Approve::Invite { project: p.project.clone() };
+        approved::<AccessInvite>(&l, s, caller, what, p.approval.as_deref())?;
         let secret = mint()?;
         let expires = s.clock.now().plus_ms(lifetime_ms(p.expires));
         let invite = s.access.create_invite(NewInvite {

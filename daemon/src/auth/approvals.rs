@@ -2,6 +2,10 @@
 //! pair a device or invite a guest only with an approval, which only the app's main process can get, from the local
 //! socket, after the person allowed it in a system dialog the page cannot see or answer. An approval lives in memory
 //! only, works once, for the one purpose it was minted for, and expires 30 seconds after it was minted.
+//!
+//! It is not a boundary against a script that has taken over the page: the window may open and type into terminals,
+//! and a program in one can reach the local socket as the local shell and widen access without any dialog. It stops a
+//! page that only calls the API, and a bug in the client; settling the window's reach is for the access ADR.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
