@@ -4,7 +4,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROTOCOL_VERSION } from '@agentloft/sdk/protocol.gen.ts'
 import { WebSocketServer } from 'ws'
-import { daemon, exited, running } from './fixture.ts'
+import { daemon, exited, freePort, running } from './fixture.ts'
 
 // While the daemon is away, its port is anyone's. A window that loads in that gap must reach nothing there: a page
 // from another program would be trusted once the daemon is back.
@@ -100,6 +100,26 @@ test('a connection that dies before its state is not kept', async () => {
   } finally {
     fake?.wss.close()
     fake?.server.close()
+    await r.app.close().catch(() => {})
+    if (again) {
+      again.stdin?.end()
+      await exited(again)
+    }
+    await r.done()
+  }
+})
+
+test('a daemon back on another port takes its windows with it', async () => {
+  const r = await running()
+  let again: Awaited<ReturnType<typeof daemon>> | null = null
+  try {
+    r.d.kill('SIGKILL')
+    await exited(r.d)
+    const port = await freePort()
+    again = await daemon(r.sb, port)
+    const urls = () => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL()))
+    await expect.poll(urls, { timeout: 15_000 }).toEqual([`http://localhost:${port}/`])
+  } finally {
     await r.app.close().catch(() => {})
     if (again) {
       again.stdin?.end()

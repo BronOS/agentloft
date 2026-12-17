@@ -16,7 +16,7 @@ import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
-import { makeWindow, onScreen, readSaved, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
+import { makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
 
@@ -208,6 +208,17 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     return
   }
   main = m
+  // Windows opened on an earlier port (a daemon back on another one): the same page on this port. The kind is the one
+  // the window's guard holds, so its navigation rule moves with it.
+  for (const [id, r] of wins) {
+    if (r.kind.kind !== 'project' || r.kind.port === m.port || r.window.isDestroyed()) continue
+    const was = `http://localhost:${r.kind.port}`
+    const url = r.window.webContents.getURL()
+    r.kind.port = m.port
+    refused.delete(id)
+    const here = url.startsWith(`${was}/`) ? `http://localhost:${m.port}${url.slice(was.length)}` : startUrl(r.kind)
+    void r.window.loadURL(here).catch(() => {})
+  }
   for (const id of refused) {
     const r = wins.get(id)
     if (r && !r.window.isDestroyed()) r.window.webContents.reload()
