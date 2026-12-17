@@ -25,7 +25,7 @@ test('nothing is left behind', async () => {
     for (const s of secrets) {
       expect(stores.includes(s), 'the page’s storage and address').toBe(false)
       expect(proc.includes(s), 'main’s argv and environment').toBe(false)
-      expect(r.d.stderr ? '' : '', 'stderr').toBe('')
+      expect(r.d.log().includes(s), 'the daemon’s stderr').toBe(false)
       for (const f of files) expect(readFileSync(f).includes(s), f).toBe(false)
     }
     expect(r.page.url()).not.toContain('#')

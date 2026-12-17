@@ -125,7 +125,14 @@ export async function opened(app: ElectronApplication): Promise<string[]> {
 }
 
 /** A sandbox, a daemon on it, and the app showing its first project window. */
-export async function running(): Promise<{ sb: Sandbox; port: number; d: ChildProcess; app: ElectronApplication; page: Page; done(): Promise<void> }> {
+export async function running(): Promise<{
+  sb: Sandbox
+  port: number
+  d: ChildProcess & { log(): string }
+  app: ElectronApplication
+  page: Page
+  done(): Promise<void>
+}> {
   const sb = sandbox()
   const port = await freePort()
   const d = await daemon(sb, port)
