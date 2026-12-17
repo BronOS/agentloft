@@ -112,7 +112,7 @@ describe('the list', () => {
     // The dialog says the same in the same words.
     fireEvent.click(within(row('lazygit')).getByRole('button', { name: 'Edit' }))
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByRole('button', { name: 'Shortcut' }).textContent).toBe('Ctrl+L')
+    expect(within(dialog).getByRole('button', { name: /^Shortcut/ }).textContent).toBe('Ctrl+L')
     expect(within(dialog).getByText(/Programs will no longer get Ctrl\+L|Programs no longer get Ctrl\+L/)).toBeTruthy()
   })
 })

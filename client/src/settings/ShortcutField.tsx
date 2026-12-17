@@ -210,8 +210,10 @@ export function ShortcutField({
       <div className="krow">
         <button
           type="button"
+          id={`${id}-b`}
           className={`krec${listening ? ' rec' : ''}`}
-          aria-labelledby={`${id}-l`}
+          // Named by its label, then by what it shows (WCAG 2.5.3: the words a person sees are in the name).
+          aria-labelledby={`${id}-l ${id}-b`}
           aria-describedby={`${id}-m`}
           onKeyDown={onKey}
           onFocus={() => setListening(true)}
