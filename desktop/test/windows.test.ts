@@ -42,6 +42,9 @@ test('only web and mail links go to the system, a mail link without its query', 
   assert.equal(linkTarget('mailto:x@example.com'), 'mailto:x@example.com')
   assert.equal(linkTarget('mailto:x@evil.example?attach=/home/u/.ssh/id_ed25519&subject=hi'), 'mailto:x@evil.example')
   assert.equal(linkTarget('mailto:x@example.com#frag'), 'mailto:x@example.com')
+  // A plain address only: an encoded line break would add headers in some mail programs.
+  for (const bad of ['mailto:a@b.c%0D%0Abcc:x', 'mailto:a@b.c%0Abcc:x@y.z', 'mailto:a@b.c,d@e.f', 'mailto:a b@c.d', 'mailto:', 'mailto:@x', 'mailto:a@'])
+    assert.equal(linkTarget(bad), null, bad)
   for (const bad of ['file:///etc', 'smb://host/share', 'javascript:alert(1)', 'vscode://x', 'not a url', 'https://u:p@example.com/', 'x'.repeat(3000)]) {
     assert.equal(linkTarget(bad), null, bad.slice(0, 40))
   }
