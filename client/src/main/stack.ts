@@ -1,0 +1,98 @@
+// The overlay stack as this window sees it: whether it is shown, which overlay is on top, and whether that one has the
+// keys. Pure: it says what to do, Overlays.tsx does it. The stack's order is the daemon's (the last one is on top);
+// whether it is shown here, and who has the keys, is this window's own.
+
+import type { Overlay, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+
+export type Stack = { shown: boolean; top: number | null; keys: boolean }
+
+export const EMPTY: Stack = { shown: false, top: null, keys: false }
+
+/** How the top overlay ended: closed by this window's person, by its program, or by someone else. */
+export type Ended = 'here' | 'itself' | 'elsewhere'
+
+/** The overlay key: hide the stack, show its top one again (a person's act: with the keys), or open the quick terminal. */
+export function pressKey(s: Stack): 'hide' | 'show' | 'openQuick' {
+  if (s.top === null) return 'openQuick'
+  return s.shown ? 'hide' : 'show'
+}
+
+/**
+ * An overlay entry's own key, with the terminal it runs (`null`: not running): open it, bring it to the top, or hide
+ * the stack when it is already on top and in sight.
+ */
+export function pressEntry(s: Stack, running: number | null): 'hide' | 'raise' | 'open' {
+  if (running === null) return 'open'
+  return s.shown && s.top === running ? 'hide' : 'raise'
+}
+
+/** A person's act here showed the stack or opened an overlay: the top one is shown, with the keys. */
+export function act(s: Stack): Stack {
+  return s.top === null ? EMPTY : { ...s, shown: true, keys: true }
+}
+
+/** Hidden: every overlay keeps running, none has the keys. */
+export function hide(s: Stack): Stack {
+  return { ...s, shown: false, keys: false }
+}
+
+/**
+ * The daemon's stack changed. `me`: this window's connection and the terminals its person opened here; `ended`: how the
+ * old top one ended, when it did.
+ * - A new top that this window's person opened is shown, with the keys.
+ * - One a program or an agent opened pops up without the keys: they stay where they were until a click.
+ * - One another window opened only adds to the mark: nothing here is shown or loses the keys for it, except that a top
+ *   overlay in sight that is covered loses them (they never go to one out of sight).
+ * - When the top one closed, the one revealed gets the keys if this window had them there and its person closed it or
+ *   its program ended by itself; closed by another window or the opener, the keys stay off until a click.
+ */
+export function onLayout(
+  s: Stack,
+  before: readonly Overlay[],
+  after: readonly Overlay[],
+  me: { connection: number; opened: ReadonlySet<number> },
+  ended: Ended | null,
+): Stack {
+  const top = after.at(-1) ?? null
+  if (top === null) return EMPTY
+  const was = new Set(before.map((o) => o.terminal))
+  if (!was.has(top.terminal)) {
+    const o = top.opener
+    if (me.opened.has(top.terminal) || (o.kind === 'client' && o.connection === me.connection)) {
+      return { shown: true, top: top.terminal, keys: true }
+    }
+    if (o.kind === 'client') return { shown: s.shown, top: top.terminal, keys: false }
+    return { shown: true, top: top.terminal, keys: false }
+  }
+  if (top.terminal === s.top) return s
+  const oldTopGone = s.top !== null && !after.some((x) => x.terminal === s.top)
+  if (oldTopGone) {
+    const keys = s.shown && s.keys && (ended === 'here' || ended === 'itself')
+    return { shown: s.shown, top: top.terminal, keys }
+  }
+  // Raised from below by someone: it is shown where the stack was, without the keys.
+  return { shown: s.shown, top: top.terminal, keys: false }
+}
+
+/** An overlay's size in percent of the window: its opener's, else the setting's, kept within 40 to 100. */
+export function sizeOf(o: Pick<Overlay, 'size'>, setting: number): number {
+  return Math.min(100, Math.max(40, Math.round(o.size ?? setting)))
+}
+
+/**
+ * What the mark in the bar counts: the overlays out of sight (all of them when the stack is hidden, those under the
+ * top one when it is shown), and whether one of those needs the person.
+ */
+export function outOfSight(
+  s: Stack,
+  overlays: readonly Overlay[],
+  tabs: ReadonlyMap<number, TabInfo>,
+  needsYou: (t: TabInfo) => boolean,
+): { count: number; needs: boolean } {
+  const hidden = s.shown ? overlays.slice(0, -1) : overlays
+  const needs = hidden.some((o) => {
+    const t = tabs.get(o.terminal)
+    return t !== undefined && needsYou(t)
+  })
+  return { count: hidden.length, needs }
+}

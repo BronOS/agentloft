@@ -10,17 +10,32 @@ import type { IconName } from '../ui/icons.ts'
 import { Toasts } from '../ui/toast.tsx'
 import { Access } from './Access.tsx'
 import { NewTabMenu } from './NewTabMenu.tsx'
-import { Appearance, Keyboard, Projects } from './pages.tsx'
+import { General } from './General.tsx'
+import { Keyboard } from './Keyboard.tsx'
+import { Appearance, Projects } from './pages.tsx'
 
 export const PAGES: { id: string; label: string; icon: IconName; render: () => ReactNode; finds: string[] }[] = [
+  {
+    id: 'general',
+    label: 'General',
+    icon: 'gear',
+    render: () => <General />,
+    finds: ['When the app quits', 'Start when I log in', 'Stop agentloft and all sessions'],
+  },
   {
     id: 'appearance',
     label: 'Appearance',
     icon: 'palette',
     render: () => <Appearance />,
-    finds: ['Theme', 'Light or dark', 'Font', 'Size', 'Cursor blinks', 'When a program exits'],
+    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'When a program exits'],
   },
-  { id: 'keyboard', label: 'Keyboard', icon: 'keyboard', render: () => <Keyboard />, finds: ['Keyboard shortcuts'] },
+  {
+    id: 'keyboard',
+    label: 'Keyboard',
+    icon: 'keyboard',
+    render: () => <Keyboard />,
+    finds: ['Keyboard shortcuts', 'Scheme', 'On Macs', 'On Linux and other computers'],
+  },
   {
     id: 'new-tab',
     label: 'New tab menu',

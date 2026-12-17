@@ -1,0 +1,10 @@
+/* The New tab menu's entries and their dialog: the shortcut field (as the mock-up's settings.html). */
+.krow { display: flex; gap: 8px; align-items: center; }
+.krec { flex: 1; justify-content: flex-start; height: 34px; font-weight: 400; background: var(--al-surface-1); border-style: dashed; }
+.krec.rec { border-style: solid; border-color: var(--al-accent); box-shadow: 0 0 0 3px var(--al-accent-soft); }
+.krec .ph { color: var(--al-fg-subtle); }
+.kmsg { display: grid; gap: 6px; }
+.kmsg:empty { display: none; }
+.kmsg .al-notice { box-shadow: none; }
+.kok { display: flex; gap: 6px; align-items: center; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.kok svg { color: var(--al-status-waiting); }
