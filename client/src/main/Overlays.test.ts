@@ -1,6 +1,7 @@
 import type { Layout, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { describe, expect, it } from 'vitest'
-import { endedOf, noteExits } from './Overlays.tsx'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Win } from '../context.ts'
+import { dockedNow, endedOf, noteExits, openEntryByKey, testState } from './Overlays.tsx'
 
 const running = (terminal: number) => ({ terminal, state: { kind: 'running' } }) as unknown as TabInfo
 const exited = (terminal: number, closed: boolean) => ({ terminal, state: { kind: 'exited', code: 0, closed } }) as unknown as TabInfo
@@ -28,5 +29,61 @@ describe('how an overlay ended', () => {
 
   it('nothing told: unknown', () => {
     expect(endedOf(10, map(running(10)), map())).toBeNull()
+  })
+})
+
+const flush = () => new Promise((r) => setTimeout(r, 0))
+
+describe('a docked entry opened by its key', () => {
+  const empty = { main: [], left: [], right: [], bottom: [], overlays: [] }
+  const placed = (layout: Partial<Layout>) => ({ layouts: { p: { rev: 1, layout: { ...empty, ...layout } as unknown as Layout } } })
+  const win = () => {
+    const w = {
+      guest: false,
+      project: { id: 'p' },
+      layout: empty,
+      actions: { panel: vi.fn(), openEntry: vi.fn() },
+      view: { show: vi.fn() },
+      notice: vi.fn(),
+    }
+    return { w, win: w as unknown as Win }
+  }
+  const menu = [{ id: 'logs', place: 'bottom' }]
+  afterEach(() => {
+    testState.docking.clear()
+    testState.call = null
+    testState.model = () => null
+  })
+
+  it('refused: the panel stays as it was, and the refusal is told', async () => {
+    const { w, win: ww } = win()
+    testState.call = (() => Promise.reject(new Error('failed: no such entry'))) as unknown as typeof testState.call
+    openEntryByKey(ww, 'logs', menu)
+    await flush()
+    expect(w.actions.panel).not.toHaveBeenCalled()
+    expect(w.notice).toHaveBeenCalled()
+  })
+
+  it('answered before the layout places it: shown, with its panel, only once placed', async () => {
+    const { w, win: ww } = win()
+    testState.call = (() => Promise.resolve({ terminal: 9, existing: false })) as unknown as typeof testState.call
+    testState.model = () => placed({})
+    openEntryByKey(ww, 'logs', menu)
+    await flush()
+    expect(w.actions.panel).not.toHaveBeenCalled()
+    expect(w.view.show).not.toHaveBeenCalled()
+    dockedNow(placed({ bottom: [{ terminal: 9 }] }))
+    expect(w.actions.panel).toHaveBeenCalledWith('bottom', true)
+    expect(w.view.show).toHaveBeenCalledWith(9)
+  })
+
+  it('placed before the answer (or already running there): shown at the answer', async () => {
+    const { w, win: ww } = win()
+    testState.call = (() => Promise.resolve({ terminal: 9, existing: true })) as unknown as typeof testState.call
+    testState.model = () => placed({ bottom: [{ terminal: 9 }] })
+    openEntryByKey(ww, 'logs', menu)
+    await flush()
+    expect(w.actions.panel).toHaveBeenCalledWith('bottom', true)
+    expect(w.view.show).toHaveBeenCalledWith(9)
   })
 })
