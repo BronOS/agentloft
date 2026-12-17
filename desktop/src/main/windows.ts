@@ -51,6 +51,21 @@ export function frameMayShow(url: string, _o: WindowKind): boolean {
   return url === 'about:blank'
 }
 
+/** Whether a request may leave the app: a page or a WebSocket only to the confirmed daemon, and to nothing while
+ * there is none (its port is anyone's then). The first-run page's scheme and what a page makes itself (`data:`,
+ * `blob:`) are not the network; the navigation guards cover them. */
+export function requestAllowed(url: string, daemonOrigin: string | null): boolean {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return false
+  }
+  const web = { 'http:': 'http:', 'ws:': 'http:', 'https:': 'https:', 'wss:': 'https:' }[u.protocol]
+  if (web === undefined) return true
+  return daemonOrigin !== null && `${web}//${u.host}` === daemonOrigin
+}
+
 /** The one permission a page gets: the clipboard, for the confirmed daemon's own page. */
 export function permitted(permission: string, requestingUrl: string, daemonOrigin: string | null): boolean {
   if (permission !== 'clipboard-read' && permission !== 'clipboard-sanitized-write') return false

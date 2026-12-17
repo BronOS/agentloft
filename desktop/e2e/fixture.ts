@@ -169,7 +169,10 @@ export async function running(): Promise<{
 }
 
 export function exited(p: ChildProcess): Promise<number | null> {
-  return p.exitCode !== null ? Promise.resolve(p.exitCode) : new Promise((r) => p.once('exit', (code) => r(code)))
+  // A process ended by a signal has no exit code but has ended all the same.
+  return p.exitCode !== null || p.signalCode !== null
+    ? Promise.resolve(p.exitCode)
+    : new Promise((r) => p.once('exit', (code) => r(code)))
 }
 
 /** The app's window whose URL starts with `prefix`. */

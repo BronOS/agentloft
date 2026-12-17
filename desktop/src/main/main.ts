@@ -16,7 +16,7 @@ import { onLaunch, remember, remembered, withLog, type How } from './first-run.t
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops } from './quit.ts'
-import { makeWindow, parseSaved, permitted, projectOf, type Saved, type WindowKind } from './windows.ts'
+import { makeWindow, parseSaved, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, session } = electron
 
@@ -58,6 +58,8 @@ let model: { projects: ProjectInfo[]; tabs: TabInfo[]; settings: Settings | null
 const wins = new Map<number, { window: BrowserWindow; kind: WindowKind }>()
 /** Set once the app may exit; until then a quit request goes through the quit flow. */
 let quitting = false
+/** Windows whose page load was refused while the daemon was away; they load again once it is back. */
+const refused = new Set<number>()
 /** A stop is under way: windows close without being forgotten. */
 let stopping = false
 
@@ -183,6 +185,11 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
   })
   c.onResync(() => void sync().catch(() => {}))
   await sync()
+  for (const id of refused) {
+    const r = wins.get(id)
+    if (r && !r.window.isDestroyed()) r.window.webContents.reload()
+  }
+  refused.clear()
   void c.closed.then(({ code }) => onMainClosed(c, code))
   if (windows === 'restore') {
     // Only windows of projects that still exist come back.
@@ -376,6 +383,12 @@ if (!app.requestSingleInstanceLock()) {
     s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permitted(permission, details.requestingUrl, origin())))
     s.setPermissionCheckHandler((_wc, permission, requestingOrigin) => permitted(permission, requestingOrigin, origin()))
     s.setDevicePermissionHandler(() => false)
+    // While the daemon is not confirmed its port is anyone's: nothing loads, and no WebSocket opens, until it is.
+    s.webRequest.onBeforeRequest((details, cb) => {
+      const ok = requestAllowed(details.url, origin())
+      if (!ok && details.resourceType === 'mainFrame' && details.webContentsId !== undefined) refused.add(details.webContentsId)
+      cb({ cancel: !ok })
+    })
     s.on('will-download', (e) => e.preventDefault())
 
     protocol.handle('agentloft-app', async (req) => {

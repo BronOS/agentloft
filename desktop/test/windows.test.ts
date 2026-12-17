@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { linkTarget } from '../src/main/ipc.ts'
-import { frameMayShow, guard, mayShow, parseSaved, permitted, preferences, projectOf, startUrl } from '../src/main/windows.ts'
+import { frameMayShow, guard, mayShow, parseSaved, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
 
 const P = { kind: 'project' as const, project: 'p1', port: 7433 }
 
@@ -101,4 +101,19 @@ test('windows.json is read strictly', () => {
   assert.deepEqual(parseSaved('nope'), [])
   assert.equal(projectOf('http://localhost:7433/p/p%2D1/t/4'), 'p-1')
   assert.equal(projectOf('http://localhost:7433/settings'), null)
+})
+
+test('web requests go only to the confirmed daemon, and to nothing while there is none', () => {
+  const o = 'http://localhost:7433'
+  for (const u of ['http://localhost:7433/', 'http://localhost:7433/p/p1?x', 'ws://localhost:7433/ws']) {
+    assert.ok(requestAllowed(u, o), u)
+    assert.ok(!requestAllowed(u, null), `${u} with no daemon`)
+  }
+  for (const u of ['http://localhost:7434/', 'ws://localhost:7434/ws', 'http://127.0.0.1:7433/', 'https://localhost:7433/', 'wss://localhost:7433/ws', 'http://example.com/', 'not a url']) {
+    assert.ok(!requestAllowed(u, o), u)
+  }
+  // The first-run page's own scheme and what a page makes itself are not the network.
+  for (const u of ['agentloft-app://first-run/index.html', 'data:text/plain,x', 'blob:http://localhost:7433/abc', 'devtools://devtools/x']) {
+    assert.ok(requestAllowed(u, null), u)
+  }
 })
