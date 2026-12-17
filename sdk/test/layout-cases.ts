@@ -94,6 +94,23 @@ async function overlay(a: Client, w: World, title = 'over'): Promise<TerminalId>
   return (await a.call('overlay.open', { project: w.project, launch: shell, title, cols: 80, rows: 24 })).terminal
 }
 
+/** Resolves once `terminal` is nowhere in the project's layout, from A's own events. */
+async function leaves(a: Client, w: World, terminal: TerminalId): Promise<void> {
+  const placed = (l: Layout) =>
+    [
+      ...l.main.flatMap(terminalsOf),
+      ...[...l.left, ...l.right, ...l.bottom, ...l.overlays].map((d) => d.terminal),
+    ].includes(terminal)
+  let stop = () => {}
+  const gone = new Promise<void>((resolve) => {
+    stop = a.on('layout.changed', (e) => {
+      if (e.project === w.project && !placed(e.layout)) resolve()
+    })
+  })
+  if (placed((await w.layout()).layout)) await gone
+  stop()
+}
+
 const buttons = (n: number): Button[] => Array.from({ length: n }, (_, i) => ({ id: `b${i}`, label: `Button ${i}` }))
 
 export const METHODS: Record<LayoutMethod, Cases> = {
@@ -157,7 +174,9 @@ export const METHODS: Record<LayoutMethod, Cases> = {
             name: 'x'.repeat(129),
           })
         },
-        code: 'badParams',
+        // A name's 128 characters are one of the layout's caps, so its refusal names the cap.
+        code: 'failed',
+        why: 'full',
       },
     },
   ],
@@ -279,6 +298,8 @@ export const METHODS: Record<LayoutMethod, Cases> = {
         await overlay(a, w, 'under')
         const top = await overlay(a, w, 'top')
         await a.call('overlay.close', { terminal: top })
+        // The close is answered once asked; the program then ends and leaves the stack.
+        await leaves(a, w, top)
         await w.open('a tab')
       },
       refused: {
