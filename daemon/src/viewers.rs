@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use agentloft_protocol::frames::{Frame, encode};
 use agentloft_protocol::{
-    ErrorCode, ProjectId, TerminalAttachResult, TerminalId, TerminalSize, TerminalSizeData, WireError,
+    Capability, ErrorCode, ProjectId, Target, TerminalAttach, TerminalAttachResult, TerminalId, TerminalSize,
+    TerminalSizeData, WireError,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::AbortHandle;
@@ -252,9 +253,47 @@ impl Live {
         self.exit.get().copied()
     }
 
-    /// The terminal left the main area: every guest watching it stops.
+    /// The terminal left the main area: every guest watching it stops, its forwarding with it; a guest that owned the
+    /// size gives it up, as on detach. Called by the domain after the layout that hides it is in place.
     pub fn cut_guests(&self) {
-        // Filled with the layout's guest rule; nothing leaves the main area yet.
+        let lost_owner = {
+            let mut inner = self.lock();
+            let guests: Vec<ConnectionId> = inner
+                .viewers
+                .iter()
+                .filter(|(_, v)| matches!(v.outbox.identity(), Identity::Guest { .. }))
+                .map(|(c, _)| *c)
+                .collect();
+            guests.into_iter().fold(false, |lost, c| Live::cut_locked(&mut inner, c) | lost)
+        };
+        self.started.notify_waiters();
+        if lost_owner {
+            self.broadcast_size();
+        }
+    }
+
+    /// Takes `connection`'s viewer out (dropping it stops its forwarding); answers whether it owned the size.
+    fn cut_locked(inner: &mut Inner, connection: ConnectionId) -> bool {
+        drop(inner.viewers.remove(&connection));
+        let was_owner = inner.owner == Some(connection);
+        if was_owner {
+            inner.owner = None;
+        }
+        was_owner
+    }
+
+    /// For a guest's viewer, before each frame: whether it may still watch. A guest that may not is cut here, so no
+    /// frame follows the layout that hid the terminal, whenever the domain's cut runs.
+    fn still_watching(&self, inner: &mut Inner, connection: ConnectionId, outbox: &Outbox) -> bool {
+        if !matches!(outbox.identity(), Identity::Guest { .. }) {
+            return true;
+        }
+        if outbox.may(Capability::TerminalRead, &Target::Terminal(self.id)) {
+            return true;
+        }
+        // A guest never owns the size (it may not fit), so nothing is broadcast.
+        Live::cut_locked(inner, connection);
+        false
     }
 
     pub fn typed(&self) -> bool {
@@ -319,6 +358,12 @@ impl Live {
             if caller.outbox.is_closed() {
                 inner.viewers.remove(&caller.connection);
                 return Err(HandlerError::failed("connection closed"));
+            }
+            // The grant again, after the insert and under the same lock: a dock (or a revoke) that the router's check
+            // ran before either finds this viewer when it cuts, or is seen here. Refused as the router refuses.
+            if !caller.outbox.may(Capability::TerminalRead, &Target::Terminal(self.id)) {
+                inner.viewers.remove(&caller.connection);
+                return Err(HandlerError::refused::<TerminalAttach>());
             }
             (pending, subscription, inner.resizes, inner.owner, generation)
         };
@@ -396,6 +441,10 @@ impl Live {
         loop {
             {
                 let mut inner = self.lock();
+                if Live::current(&inner, connection, generation) && !self.still_watching(&mut inner, connection, outbox)
+                {
+                    return None;
+                }
                 let (owner, resizes) = (inner.owner, inner.resizes);
                 let v = inner.viewers.get_mut(&connection).filter(|v| v.generation == generation)?;
                 match outbox.send_binary(frame.clone()) {
@@ -468,8 +517,11 @@ impl Live {
                     // A fresh start: whatever the filter held belonged to the frames this snapshot replaces.
                     titles = titles.map(|_| OscFilter::default());
                     let snapshot = without_titles(&mut titles, snapshot);
-                    let inner = self.lock();
+                    let mut inner = self.lock();
                     if !Live::current(&inner, connection, generation) {
+                        return;
+                    }
+                    if !self.still_watching(&mut inner, connection, &outbox) {
                         return;
                     }
                     match outbox.send_binary(snapshot_frame(self.id, &snapshot)) {
@@ -491,8 +543,11 @@ impl Live {
                         None => bytes,
                     };
                     let frame = encode(&Frame::Output { terminal: self.id, chunk, bytes: &bytes });
-                    let inner = self.lock();
+                    let mut inner = self.lock();
                     if !Live::current(&inner, connection, generation) {
+                        return;
+                    }
+                    if !self.still_watching(&mut inner, connection, &outbox) {
                         return;
                     }
                     match outbox.send_binary(frame) {
@@ -760,23 +815,28 @@ pub(crate) mod testing {
 
     impl Conn {
         pub fn new(state: &Arc<State>, who: Identity, id: u32) -> Conn {
-            Conn::gated(state, who, id, Limits::default(), Arc::new(Semaphore::new(Semaphore::MAX_PERMITS))).0
+            Conn::looking(state.clone(), who, id)
+        }
+
+        /// A connection whose outbox asks `lookup` for its grant and targets (the router still asks the state).
+        pub fn looking(lookup: Arc<dyn crate::access::Lookup>, who: Identity, id: u32) -> Conn {
+            Conn::gated(lookup, who, id, Limits::default(), Arc::new(Semaphore::new(Semaphore::MAX_PERMITS))).0
         }
 
         /// A connection whose socket takes a message only for a permit of the returned gate (none at first): its
         /// outbox fills up until the test adds permits.
         pub fn stalled(state: &Arc<State>, who: Identity, id: u32, limits: Limits) -> (Conn, Arc<Semaphore>) {
-            Conn::gated(state, who, id, limits, Arc::new(Semaphore::new(0)))
+            Conn::gated(state.clone(), who, id, limits, Arc::new(Semaphore::new(0)))
         }
 
         fn gated(
-            state: &Arc<State>,
+            lookup: Arc<dyn crate::access::Lookup>,
             who: Identity,
             id: u32,
             limits: Limits,
             gate: Arc<Semaphore>,
         ) -> (Conn, Arc<Semaphore>) {
-            let outbox = Outbox::new(who.clone(), state.clone(), limits);
+            let outbox = Outbox::new(who.clone(), lookup, limits);
             let (tx, rx) = mpsc::unbounded_channel();
             let writer = outbox.clone();
             let permits = gate.clone();
@@ -1252,6 +1312,7 @@ mod bucket_tests {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use agentloft_protocol::TerminalId;
@@ -1327,6 +1388,78 @@ mod tests {
             unreachable!()
         };
         assert_eq!(json!(chunk), answer["chunk"], "the snapshot the answer named");
+    }
+
+    /// Answers as the state does, except that terminal 1 is in a panel once `docked` is set: a dock the router's check
+    /// did not see.
+    struct Docking {
+        state: Arc<State>,
+        docked: std::sync::atomic::AtomicBool,
+    }
+
+    impl crate::access::Resolve for Docking {
+        fn resolve(&self, target: &agentloft_protocol::Target) -> Option<crate::access::Resolved> {
+            use crate::access::{Place, Resolved};
+            match self.state.resolve(target)? {
+                Resolved::Terminal { id, project, opener, .. } if self.docked.load(Ordering::SeqCst) => {
+                    Some(Resolved::Terminal { id, project, opener, place: Place::Panel })
+                }
+                other => Some(other),
+            }
+        }
+    }
+
+    impl crate::access::Lookup for Docking {
+        fn grant(&self, who: &crate::access::Identity) -> Option<crate::access::Grant> {
+            crate::access::Lookup::grant(self.state.as_ref(), who)
+        }
+    }
+
+    /// Waits (at most 5 s) until `connection` no longer watches terminal 1.
+    async fn cut(live: &crate::viewers::Live, connection: crate::router::ConnectionId) -> bool {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while live.resyncs(connection).is_some() {
+            if tokio::time::Instant::now() > deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        true
+    }
+
+    /// A guest's attach and a dock of its terminal, in both orders. The dock first (after the router's check): the
+    /// attach's own check refuses it and leaves no viewer. The attach first: the cut takes the guest out, and so does
+    /// the next frame when the cut has not run yet; the owner keeps watching, and the guest gets nothing more.
+    #[tokio::test]
+    async fn an_attach_behind_a_dock_is_undone() {
+        let (state, r) = setup();
+        let live = state.terminal(TerminalId(1)).unwrap();
+        let docking = Arc::new(Docking { state: state.clone(), docked: true.into() });
+        let late = Conn::looking(docking.clone(), guest(1), 5);
+        let err = live.attach(&late.caller, (80, 24), state.snapshot_slot(late.id())).unwrap_err();
+        assert_eq!(err.0.code, agentloft_protocol::ErrorCode::Refused);
+        assert_eq!(live.resyncs(late.id()), None, "no viewer left behind");
+
+        let mut watcher = Conn::new(&state, owner(), 7);
+        attach(&watcher, &r, &state);
+        watcher.until(|g| matches!(g, Got::Snapshot { .. })).await;
+        for (id, by_cut) in [(6, true), (8, false)] {
+            docking.docked.store(false, Ordering::SeqCst);
+            let mut guest = Conn::looking(docking.clone(), guest(1), id);
+            attach(&guest, &r, &state);
+            guest.until(|g| matches!(g, Got::Snapshot { .. })).await;
+            docking.docked.store(true, Ordering::SeqCst);
+            if by_cut {
+                live.cut_guests();
+                assert_eq!(live.resyncs(guest.id()), None, "cut at once");
+            }
+            let text = format!("after-{id}");
+            input(&watcher, &r, &state, &text);
+            watcher.until_bytes(text.as_bytes()).await;
+            assert!(cut(&live, guest.id()).await, "the guest stopped watching (cut: {by_cut})");
+            assert_eq!(guest.within(200).await, None, "nothing after the dock (cut: {by_cut})");
+            assert!(live.resyncs(watcher.id()).is_some(), "the owner still watches");
+        }
     }
 
     /// A connection revoked while it attaches: whichever wins, no viewer is left behind for the closed connection.

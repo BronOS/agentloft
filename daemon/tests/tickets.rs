@@ -125,6 +125,14 @@ async fn only_the_local_socket_approves() {
     let mut shell = unix(&d).await;
     shell.hello("").await;
     assert!(shell.call("access.approve", json!({"what": {"kind": "pair"}})).await["result"]["approval"].is_string());
+    // The token file passes the grant and is refused by the handler: audited all the same.
+    let log = std::fs::read_to_string(d.data.join("access.log")).unwrap();
+    let audited = log.lines().any(|l| {
+        l.contains("\"event\":\"refused\"")
+            && l.contains("access.windowTicket")
+            && l.contains("\"who\":\"device local\"")
+    });
+    assert!(audited, "{log}");
 }
 
 #[tokio::test]

@@ -148,7 +148,14 @@ impl<S: Lookup + 'static> Router<S> {
                 );
                 return Err(wire(ErrorCode::Refused, format!("{} requires {}", M::NAME, M::CAPABILITY.name())));
             }
-            let result = handler(state, caller, params).map_err(|e| e.0)?;
+            // A handler that refuses on a rule of its own (a late check, a missing approval, the wrong connection) is
+            // audited as the grant's refusal is.
+            let result = handler(state, caller, params).map_err(|e| {
+                if e.0.code == ErrorCode::Refused {
+                    crate::audit::refused(caller.connection, &caller.identity, M::NAME, M::CAPABILITY, &target, true);
+                }
+                e.0
+            })?;
             serde_json::to_value(result).map_err(|e| wire(ErrorCode::Failed, e.to_string()))
         });
         let previous = self.entries.insert(M::NAME, entry);

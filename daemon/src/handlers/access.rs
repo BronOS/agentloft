@@ -60,9 +60,13 @@ fn approved<M: Method>(
     if !caller.is_by_ticket() {
         return Ok(());
     }
-    let spent = approval.is_some_and(|a| links.approvals.spend(what, a, s.clock.now().0));
-    crate::audit::approval_spent(&caller.identity, M::NAME, spent);
-    if spent { Ok(()) } else { Err(HandlerError::refused::<M>()) }
+    if approval.is_some_and(|a| links.approvals.spend(what, a, s.clock.now().0)) {
+        crate::audit::approval_spent(&caller.identity, M::NAME);
+        Ok(())
+    } else {
+        // Audited by the router, as every refusal.
+        Err(HandlerError::refused::<M>())
+    }
 }
 
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
