@@ -109,3 +109,29 @@ test('an approval is for its tabs and its expiry, and the dialog names them', as
     await r.done()
   }
 })
+
+test('one confirmation at a time per window: a second ask while one is open gets nothing', async () => {
+  const r = await withProjects()
+  try {
+    // The dialog stays open until the test answers it.
+    await r.app.evaluate(({ dialog }) => {
+      const g = globalThis as { shown?: number; answer?: (n: number) => void }
+      g.shown = 0
+      dialog.showMessageBox = (async (...args: unknown[]) => {
+        g.shown!++
+        const o = args.at(-1) as { buttons: string[] }
+        const n = await new Promise<number>((ok) => (g.answer = ok))
+        return { response: n === 1 ? o.buttons.indexOf('Allow') : o.buttons.indexOf('Don’t Allow'), checkboxChecked: false }
+      }) as typeof dialog.showMessageBox
+    })
+    const what = { kind: 'invite', project: r.a.id, scope: 'all', tabs: [], expires: 'hour' }
+    const first = widen(r.page, what)
+    await expect.poll(() => r.app.evaluate(() => (globalThis as { shown?: number }).shown)).toBe(1)
+    expect(await widen(r.page, what), 'asked again while the first is open').toBeNull()
+    expect(await r.app.evaluate(() => (globalThis as { shown?: number }).shown)).toBe(1)
+    await r.app.evaluate(() => (globalThis as { answer?: (n: number) => void }).answer!(1))
+    expect(typeof (await first)).toBe('string')
+  } finally {
+    await r.done()
+  }
+})

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import {
   binaries,
   checkRunFolder,
+  coalesce,
   detachedCommand,
   logFile,
   parsePaths,
@@ -30,6 +31,21 @@ test('a detached daemon keeps only its stdin, stdout and stderr of what it inher
   const [shell, rest] = detachedCommand('/d', ['--port', '0'], { scoped: true, shell: '/bin/bash' })
   assert.equal(shell, '/bin/bash')
   assert.deepEqual(rest.slice(2), ['agentloft-daemon', '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect', '--', '/d', '--port', '0'])
+})
+
+test('status asks made while one is under way share it', async () => {
+  let runs = 0
+  let finish: (v: string) => void = () => {}
+  const status = coalesce(() => (runs++, new Promise<string>((ok) => (finish = ok))))
+  const a = status()
+  const b = status()
+  finish('on')
+  assert.deepEqual(await Promise.all([a, b]), ['on', 'on'])
+  assert.equal(runs, 1)
+  const c = status()
+  finish('off')
+  assert.equal(await c, 'off')
+  assert.equal(runs, 2, 'a later ask asks again')
 })
 
 test('--paths must name absolute paths and a port', () => {

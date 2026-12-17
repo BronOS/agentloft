@@ -82,7 +82,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     }
     case 'openProject':
     case 'openWindow':
-      return args.length === 1 && projectId(args[0]) ? [args[0]] : null
+      // The preload adds whether the person's click or key is behind it.
+      return args.length === 2 && projectId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
     case 'openLink':
       return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
     case 'setLoginItem':

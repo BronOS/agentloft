@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
-import { daemon, freePort, launch, running, sandbox, shell, windowAt } from './fixture.ts'
+import { asClick, asScript, daemon, freePort, launch, running, sandbox, shell, windowAt } from './fixture.ts'
 
+type Opens = { agentloft: { openProject(id: string): Promise<void>; openWindow(id: string): Promise<void> } }
+/** As the project list does: on a click. */
 const openProject = (page: import('@playwright/test').Page, id: string) =>
-  page.evaluate((i) => (window as unknown as { agentloft: { openProject(id: string): Promise<void> } }).agentloft.openProject(i), id)
+  asClick(page, (i) => (window as unknown as Opens).agentloft.openProject(i), id)
 
 test('windows come back', async () => {
   const sb = sandbox()
@@ -108,5 +110,26 @@ test('closing the last window on Linux remembers the windows as they were', asyn
   } finally {
     d.stdin?.end()
     sb.done()
+  }
+})
+
+test('a script cannot open windows by itself: only a click or a key does', async () => {
+  const r = await running()
+  try {
+    const s = await shell(r.sb)
+    const p = await s.call('project.add', { folder: mkdtempSync(join(r.sb.dir, 'p-')) })
+    s.close()
+    const count = () => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+    const bySelf = await asScript(r.page, async (id: string) => {
+      const b = (window as unknown as Opens).agentloft
+      const outcome = (x: Promise<unknown>) => x.then(() => 'answered', () => 'refused')
+      return [await outcome(b.openWindow(id)), await outcome(b.openProject(id))]
+    }, p.id)
+    expect(bySelf).toEqual(['refused', 'refused'])
+    expect(await count()).toBe(1)
+    await openProject(r.page, p.id)
+    expect(await count()).toBe(2)
+  } finally {
+    await r.done()
   }
 })

@@ -10,7 +10,7 @@ import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
 import { CLOSE_DAEMON_STOPPED, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { ask, confirmWiden, type ProjectSeen } from './confirm.ts'
-import { binaries, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
+import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
@@ -158,9 +158,20 @@ function focused(): BrowserWindow | null {
   return Windows.getFocusedWindow() ?? projectWindows()[0]?.window ?? null
 }
 
+/** When each window was last sent a menu command: what the page does with it, opening a window too, is the person's
+ * act, though no click or key reached the page. */
+const commanded = new Map<number, number>()
+
 function command(id: CommandId): void {
   const w = focused()
-  if (w && wins.get(w.webContents.id)?.kind.kind === 'project') w.webContents.send(EVENTS.command, id)
+  if (!w || wins.get(w.webContents.id)?.kind.kind !== 'project') return
+  commanded.set(w.webContents.id, Date.now())
+  w.webContents.send(EVENTS.command, id)
+}
+
+/** A window may open another only on the person's act: a click or a key in it, or a menu command just sent to it. */
+function personAsked(sender: number, active: boolean): boolean {
+  return active || Date.now() - (commanded.get(sender) ?? 0) < 2000
 }
 
 function buildMenu(): void {
@@ -292,12 +303,35 @@ async function boot(): Promise<void> {
 
 // ── the bridge ──
 
+/** Asks `aloft service status` once for all the windows asking at the same moment. */
+const loginStatus = coalesce(async (): Promise<'on' | 'off' | 'foreign'> => {
+  const s = await serviceStatus(bins.aloft, env)
+  return s?.file === 'ours' ? 'on' : s?.file === 'foreign' ? 'foreign' : 'off'
+})
+
 async function loginItem(): Promise<'on' | 'off' | 'foreign'> {
   // The login item belongs to the real data folder: a throwaway run neither shows nor changes it (Settings hides it).
   if (scratch) throw new Error('no login item for a throwaway data folder')
-  const s = await serviceStatus(bins.aloft, env)
-  return s?.file === 'ours' ? 'on' : s?.file === 'foreign' ? 'foreign' : 'off'
+  return loginStatus()
 }
+
+/** D2: the system's confirmation, in words from main's own model, then the approval the daemon mints for it. */
+async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden>[2]): Promise<string | null> {
+  // The words come from main's own model: the project's name and its tabs' titles, never the page's.
+  let seen: ProjectSeen | null = null
+  if (what.kind === 'invite') {
+    const p = model.projects.find((q) => q.id === what.project)
+    if (!p) return null
+    const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
+    seen = { name: p.name, tabs }
+  }
+  const w = Windows.fromWebContents(e.sender)
+  if (!(await confirmWiden(dialog, w, what, seen, mac)) || !main) return null
+  return (await main.client.call('access.approve', { what })).approval
+}
+
+/** Windows with a confirmation open: one at a time each, so a page cannot stack them. */
+const confirming = new Set<number>()
 
 const handlers: Handlers = {
   ticket: async () => {
@@ -305,21 +339,22 @@ const handlers: Handlers = {
     return (await main.client.call('access.windowTicket', {})).ticket
   },
   confirmWiden: async (e, ...[what]: [Parameters<typeof confirmWiden>[2]]) => {
-    if (!main) return null
-    // The words come from main's own model: the project's name and its tabs' titles, never the page's.
-    let seen: ProjectSeen | null = null
-    if (what.kind === 'invite') {
-      const p = model.projects.find((q) => q.id === what.project)
-      if (!p) return null
-      const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
-      seen = { name: p.name, tabs }
+    if (!main || confirming.has(e.sender.id)) return null
+    confirming.add(e.sender.id)
+    try {
+      return await widen(e, what)
+    } finally {
+      confirming.delete(e.sender.id)
     }
-    const w = Windows.fromWebContents(e.sender)
-    if (!(await confirmWiden(dialog, w, what, seen, mac)) || !main) return null
-    return (await main.client.call('access.approve', { what })).approval
   },
-  openProject: async (_e, ...[id]: [ProjectId]) => openProject(id),
-  openWindow: async (_e, ...[id]: [ProjectId]) => openProject(id, true),
+  openProject: async (e, ...[id, active]: [ProjectId, boolean]) => {
+    if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
+    openProject(id)
+  },
+  openWindow: async (e, ...[id, active]: [ProjectId, boolean]) => {
+    if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
+    openProject(id, true)
+  },
   // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
   openLink: async (_e, ...[url]: [string]) => {
     const target = linkTarget(url)

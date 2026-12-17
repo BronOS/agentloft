@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { answerDialogs, asked, daemon, exited, freePort, launch, sandbox, shell, stubExternal, windowAt } from './fixture.ts'
+import { answerDialogs, asClick, asked, daemon, exited, freePort, launch, sandbox, shell, stubExternal, windowAt } from './fixture.ts'
 
 const quit = (page: import('@playwright/test').Page) =>
   page.evaluate(() => void (window as unknown as { agentloft: { quit(): Promise<void> } }).agentloft.quit())
@@ -56,7 +56,7 @@ test('a stop closes the windows', async () => {
     let app = await launch(sb)
     await stubExternal(app)
     const page = await windowAt(app, `http://localhost:${port}/`)
-    await page.evaluate((id) => (window as unknown as { agentloft: { openProject(id: string): Promise<void> } }).agentloft.openProject(id), p.id)
+    await asClick(page, (id) => (window as unknown as { agentloft: { openProject(id: string): Promise<void> } }).agentloft.openProject(id), p.id)
     await windowAt(app, `http://localhost:${port}/p/${p.id}`)
     expect(app.windows()).toHaveLength(2)
     // Another device stops agentloft.
