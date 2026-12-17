@@ -57,3 +57,10 @@ export function guestSelection(m: Model, terminal: number | undefined): { projec
 export function programName(argv: readonly string[]): string {
   return argv[0]?.split('/').findLast((part) => part !== '') ?? 'command'
 }
+
+/** The tab needs its person (a question, a failure): the one source of a tab's `!` and ▲. Nothing tells that yet, so
+ * no tab does; components take it as an argument that defaults to this, so a test can pass its own. */
+export function needsYou(tab: TabInfo): boolean {
+  void tab
+  return false
+}

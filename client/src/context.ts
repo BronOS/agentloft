@@ -1,7 +1,11 @@
-// What every screen reads: the session (to call the daemon), the model, and the look.
+// What every screen reads: the session (to call the daemon), the model, and the look. The main window adds its own:
+// its project, layout and view, the calls it makes, and the dialogs it asks for.
 
+import type { Layout, LayoutItem, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
+import type { Actions } from './main/actions.ts'
 import type { Model } from './session/model.ts'
 import type { Session } from './session/session.ts'
 
@@ -24,4 +28,52 @@ export function useApp(): AppContext {
 export function why(e: unknown): string {
   if (e instanceof Error) return e.message.replace(/^\w+: /, '')
   return String(e)
+}
+
+/** A dialog of the window's own, asked for by any part of it; one is open at a time. */
+export type Ask =
+  | { kind: 'find' | 'switcher' | 'openProject' | 'command' | 'share' }
+  | { kind: 'rename'; item: LayoutItem }
+  | { kind: 'close'; terminals: number[] }
+
+/** One main window: what its parts read, and what they do through it. */
+export interface Win {
+  project: ProjectInfo | null
+  layout: Layout
+  /** The project's terminals, by id. */
+  tabs: ReadonlyMap<number, TabInfo>
+  /** This window's own selection in the layout; nothing in it is sent. */
+  view: ClientView
+  guest: boolean
+  /** The bottom and right panels, open or hidden in this window. */
+  panels: Record<'bottom' | 'right', boolean>
+  actions: Actions
+  ask(d: Ask): void
+  notice(text: string, opts?: { error?: boolean }): void
+}
+
+export const WinContext = createContext<Win | null>(null)
+
+export function useWin(): Win {
+  const win = useContext(WinContext)
+  if (!win) throw new Error('useWin outside the main window')
+  return win
+}
+
+/**
+ * The one tab the window shows today, as its address names it, the tab just opened here (marked in the tab list), and
+ * a person's pick of a tab: shown, with the keys. The view's selection takes this over once the tab row draws it.
+ */
+export interface Here {
+  tab: TabInfo | null
+  fresh: number | null
+  pick(project: string, terminal: number): void
+}
+
+export const HereContext = createContext<Here | null>(null)
+
+export function useHere(): Here {
+  const here = useContext(HereContext)
+  if (!here) throw new Error('useHere outside the main window')
+  return here
 }

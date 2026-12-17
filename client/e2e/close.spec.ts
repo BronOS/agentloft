@@ -60,7 +60,7 @@ test('closing tabs: the x, a middle click, the confirm for a running command, an
   await expect(page.getByRole('main', { name: 't3' })).toBeVisible()
 })
 
-test('when the shown tab closes elsewhere, the next one is shown with the keys', async ({ page }) => {
+test('when the shown tab closes elsewhere, the next one is shown, without the keys', async ({ page }) => {
   const owner = await daemon.owner()
   const project = (await owner.call('state.sync', {})).projects[0]!.id
   const open = async (title: string) =>
@@ -72,12 +72,20 @@ test('when the shown tab closes elsewhere, the next one is shown with the keys',
   await page.goto(`${daemon.url}/p/${project}/t/${first}`)
   await expect(page.getByRole('main').locator('.xterm')).toBeVisible()
   const shownTitle = await page.getByRole('main').getAttribute('aria-label')
+  // The person gives this terminal the keys, so a close elsewhere has keys it could wrongly pass on.
+  await page.getByRole('main').locator('.xterm').click()
+  await expect(page.getByRole('main').locator('textarea.xterm-helper-textarea')).toBeFocused()
 
   // Closed by another connection, as the daemon does when the program exits and the setting is on.
   await owner.call('terminal.close', { terminal: first })
   await expect(page.getByRole('main')).not.toHaveAttribute('aria-label', shownTitle!)
   await expect(page).toHaveURL(new RegExp(`/t/${second}$`))
-  await expect(page.getByRole('main').locator('textarea.xterm-helper-textarea')).toBeFocused()
+  // Shown, without the keys: a close from elsewhere is no act of this window's person. A click gives them.
+  const keys = page.getByRole('main').locator('textarea.xterm-helper-textarea')
+  await expect(page.getByRole('main', { name: 'a2' })).toBeVisible()
+  await expect(keys).not.toBeFocused()
+  await page.getByRole('main').locator('.xterm').click()
+  await expect(keys).toBeFocused()
   await page.keyboard.type('echo moved-$((6*7))')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('main').locator('.xterm')).toContainText('moved-42')

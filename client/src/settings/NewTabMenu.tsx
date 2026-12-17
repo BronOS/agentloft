@@ -5,7 +5,7 @@ import type { Launch, MenuEntry, MenuScope } from '@agentloft/sdk/protocol.gen.t
 import { useId, useState, type FormEvent } from 'react'
 import { useApp } from '../context.ts'
 import { commandLine, splitArgv } from '../main/argv.ts'
-import { launchHint } from '../main/Side.tsx'
+import { launchHint } from '../main/entries.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
 import { Group, Head, Row, Switch, useSet } from './parts.tsx'

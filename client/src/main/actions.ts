@@ -1,0 +1,296 @@
+// Every call to the daemon the main window makes, and what the person is told about it: a refusal becomes a sentence
+// here ("A group holds 16 tabs at most."), so no part of the window words one itself.
+
+import { bridge } from '@agentloft/sdk/bridge.ts'
+import { ProtocolError } from '@agentloft/sdk/client.ts'
+import { panes } from '@agentloft/sdk/layout.ts'
+import type {
+  EntryId,
+  Item,
+  Launch,
+  Layout,
+  LayoutItem,
+  LayoutRefusal,
+  Methods,
+  MoveTo,
+  NodeId,
+  ProjectId,
+  ProjectInfo,
+  Top,
+} from '@agentloft/sdk/protocol.gen.ts'
+import { why, type Ask } from '../context.ts'
+import { routePath } from '../session/routes.ts'
+import type { Model } from '../session/model.ts'
+import type { Status } from '../session/session.ts'
+import { focus } from '../terminal/focus.ts'
+import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
+
+export interface Actions {
+  /** Opens a terminal in this window's project; its id, or null when it did not open (the person is told why). */
+  open(launch: Launch, o?: { title?: string; place?: MoveTo }): Promise<number | null>
+  /** Starts a New tab menu entry. */
+  openEntry(entry: EntryId): Promise<number | null>
+  /** Moves a tab, pane, split or group; the revision that holds the move, or null when it was refused. */
+  move(item: LayoutItem, to: MoveTo): Promise<number | null>
+  rename(item: LayoutItem, name: string): Promise<void>
+  /** Turns a split's panes, or a group's members, into tabs. */
+  dissolve(node: NodeId): Promise<void>
+  /**
+   * Closes terminals; asks first when a command still runs, and always for more than one (a group or split).
+   * `asked`: the person already said yes.
+   */
+  close(terminals: number[], o?: { asked?: boolean }): void
+  /** A press of a button an opener put in a terminal's frame. */
+  press(terminal: number, button: string): void
+  /** Opens, hides or (without `open`) toggles a panel of this window. */
+  panel(which: 'bottom' | 'right', open?: boolean): void
+  openProject(id: ProjectId, newWindow?: boolean): void
+}
+
+/** The session's `call`, or a fake with its signature. */
+export type Call = <M extends keyof Methods>(method: M, params: Methods[M]['params']) => Promise<Methods[M]['result']>
+
+export interface ActionDeps {
+  call: Call
+  /** Read at each call: the window's project and the model as they are then. */
+  project(): ProjectInfo | null
+  model(): Model
+  /** The terminal on screen. */
+  shown(): number | null
+  notice(text: string, opts?: { error?: boolean }): void
+  ask(d: Ask): void
+  panel(which: 'bottom' | 'right', open?: boolean): void
+  /** A terminal this window opened (the person's act): the window may switch to it. */
+  opened(terminal: number): void
+  /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
+  closed(terminal: number, next: number | null): void
+  /** Shows another project here, or in a window of its own. */
+  openProject(id: ProjectId, newWindow: boolean): void
+}
+
+const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] }
+
+/** The terminals a layout item holds: a pane's own, or every pane of a split or group. */
+function terminalsOf(l: Layout, item: LayoutItem): number[] {
+  if (item.kind === 'terminal') return [item.terminal]
+  const find = (t: Top | Item): number[] | null => {
+    if (t.kind === 'pane') return null
+    if (t.id === item.node) return panes(t)
+    for (const c of t.kind === 'group' ? t.members : t.children) {
+      const hit = find(c)
+      if (hit) return hit
+    }
+    return null
+  }
+  for (const t of l.main) {
+    const hit = find(t)
+    if (hit) return hit
+  }
+  return []
+}
+
+/**
+ * Who no longer sees terminals moved out of the tab row: a guest sees the tab row only. The online guests of the
+ * project whose scope covers any of them; null when nobody is watching.
+ */
+export function lostSight(m: Model, project: ProjectId, terminals: readonly number[]): string | null {
+  const names = (m.access?.guests ?? [])
+    .filter((g) => g.online && g.project === project && (g.scope === 'all' || g.tabs.some((t) => terminals.includes(t))))
+    .map((g) => g.name)
+  if (names.length === 0) return null
+  if (names.length === 1) return `${names[0]} no longer sees it.`
+  if (names.length === 2) return `${names[0]} and ${names[1]} no longer see it.`
+  return `${names.length} guests no longer see it.`
+}
+
+/** A cap a layout change would pass, in words: the caps the daemon keeps (16 tabs a group, 8 panes a split, 4 deep). */
+function capWords(cap: number): string {
+  switch (cap) {
+    case 16:
+      return 'A group holds 16 tabs at most.'
+    case 8:
+      return 'A split holds 8 panes at most.'
+    case 4:
+      return 'Splits go 4 deep at most.'
+    case 2:
+      return 'An agent keeps 2 overlays open at most.'
+    default:
+      return `That would pass the limit of ${cap}.`
+  }
+}
+
+function layoutWords(r: LayoutRefusal): string {
+  switch (r.kind) {
+    case 'gone':
+      return 'It is gone: another window or its program closed it.'
+    case 'full':
+      return capWords(r.cap)
+    case 'nested':
+      return 'A group cannot go inside a split or another group.'
+    case 'noHost':
+      return 'Nothing can show it there yet.'
+  }
+}
+
+/** The daemon's own words as a sentence: a capital first, a full stop last. */
+function sentence(text: string): string {
+  const t = text.trim().replace(/[.:;,]*$/, '')
+  if (!t) return 'Something went wrong.'
+  return `${t[0]!.toUpperCase()}${t.slice(1)}.`
+}
+
+/** A failed call, as a sentence for the person. */
+export function refusalWords(e: unknown): string {
+  if (!(e instanceof ProtocolError)) return sentence(why(e))
+  switch (e.code) {
+    case 'refused':
+      return 'This window may not do that, or what it names is gone.'
+    case 'limited':
+      return `Too much at once: try again in ${Math.max(1, Math.ceil((e.retryMs ?? 1000) / 1000))} s.`
+    case 'badParams':
+    case 'badMessage':
+      return 'agentloft could not read the request: this page may be older than agentloft. Reload it.'
+    case 'unknownMethod':
+      return 'This agentloft cannot do that yet.'
+    case 'inputFull':
+      return 'The program is not reading what is typed.'
+    case 'notHello':
+    case 'unauthenticated':
+      return 'This window is not signed in to agentloft.'
+    case 'protocolMismatch':
+      return 'agentloft was updated: reload the page.'
+    case 'failed':
+      return e.refusal ? layoutWords(e.refusal) : sentence(why(e))
+  }
+}
+
+/** What the window says while the daemon is away, or null while it is there. */
+export function downNotice(status: Status, guest: boolean): { title: string; text: string; countdown: boolean } | null {
+  switch (status.kind) {
+    case 'stopped':
+      // Stopped on purpose: no countdown, nothing to retry by hand. The page comes back by itself once it runs again.
+      return {
+        title: 'agentloft is stopped',
+        text: guest
+          ? 'The host stopped it. This page comes back by itself when the host starts it again.'
+          : 'It was stopped on purpose. Start it again from the agentloft app, or with agentloft-daemon in a terminal; this page comes back by itself.',
+        countdown: false,
+      }
+    case 'reconnecting':
+      return { title: 'agentloft is not answering', text: 'Check that it is running on this Mac.', countdown: true }
+    default:
+      return null
+  }
+}
+
+export function createActions(d: ActionDeps): Actions {
+  const fail = (what: string) => (e: unknown) => d.notice(`${what} ${refusalWords(e)}`, { error: true })
+  const layout = () => {
+    const p = d.project()
+    return p ? (d.model().layouts[p.id]?.layout ?? EMPTY) : EMPTY
+  }
+  const busy = (terminal: number) => {
+    const p = d.project()
+    const t = p ? d.model().tabs[p.id]?.find((x) => x.terminal === terminal) : undefined
+    return t?.kind === 'command' && t.state.kind === 'running'
+  }
+
+  const opened = (terminal: number) => {
+    openedHere.add(terminal)
+    d.opened(terminal)
+    return terminal
+  }
+
+  const closeOne = (terminal: number) => {
+    const m = d.model()
+    const tab = m.projects.flatMap((p) => m.tabs[p.id] ?? []).find((t) => t.terminal === terminal)
+    const list = tab ? (m.tabs[tab.project] ?? []) : []
+    const at = list.findIndex((t) => t.terminal === terminal)
+    const next = list[at + 1] ?? list[at - 1] ?? null
+    const undo = focus.closing(terminal)
+    d.call('terminal.close', { terminal })
+      .then(() => d.closed(terminal, next?.terminal ?? null))
+      .catch((e: unknown) => {
+        undo()
+        fail('The tab did not close.')(e)
+      })
+  }
+
+  return {
+    async open(launch, o = {}) {
+      const p = d.project()
+      if (!p) return null
+      try {
+        const { terminal } = await d.call('terminal.open', {
+          project: p.id,
+          launch,
+          ...(o.title ? { title: o.title } : {}),
+          ...(o.place ? { place: o.place } : {}),
+          cols: viewportHint.cols,
+          rows: viewportHint.rows,
+        })
+        return opened(terminal)
+      } catch (e) {
+        fail('The tab did not open.')(e)
+        return null
+      }
+    },
+    async openEntry(entry) {
+      const p = d.project()
+      if (!p) return null
+      try {
+        const { terminal } = await d.call('terminal.openEntry', { project: p.id, entry, cols: viewportHint.cols, rows: viewportHint.rows })
+        return opened(terminal)
+      } catch (e) {
+        fail('It did not open.')(e)
+        return null
+      }
+    },
+    async move(item, to) {
+      const p = d.project()
+      if (!p) return null
+      // Read before the move: a docked terminal leaves the tab row, and with it every guest's sight.
+      const moving = terminalsOf(layout(), item)
+      try {
+        const { rev } = await d.call('layout.move', { project: p.id, item, to })
+        const lost = to.kind === 'dock' ? lostSight(d.model(), p.id, moving) : null
+        if (lost) d.notice(lost)
+        return rev
+      } catch (e) {
+        fail('It did not move.')(e)
+        return null
+      }
+    },
+    async rename(item, name) {
+      const p = d.project()
+      if (!p) return
+      const call =
+        item.kind === 'terminal'
+          ? d.call('terminal.rename', { terminal: item.terminal, title: name })
+          : d.call('layout.rename', { project: p.id, node: item.node, name })
+      await call.then(() => {}, fail('It was not renamed.'))
+    },
+    async dissolve(node) {
+      const p = d.project()
+      if (!p) return
+      await d.call('layout.dissolve', { project: p.id, node }).then(() => {}, fail('It was not ungrouped.'))
+    },
+    close(terminals, o = {}) {
+      if (terminals.length === 0) return
+      if (!o.asked && (terminals.length > 1 || terminals.some(busy))) return d.ask({ kind: 'close', terminals })
+      for (const t of terminals) closeOne(t)
+    },
+    press(terminal, button) {
+      d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))
+    },
+    panel: (which, open) => d.panel(which, open),
+    openProject: (id, newWindow = false) => d.openProject(id, newWindow),
+  }
+}
+
+/** Shows a project in its own window: the desktop app's, else a browser window named for it, so a second open of the
+ * same project comes back to that window. */
+export function projectWindow(id: ProjectId): void {
+  if (bridge) void bridge.openProject(id)
+  else open(routePath({ page: 'main', project: id }), `agentloft-${id}`)
+}
