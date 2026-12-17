@@ -10,7 +10,7 @@ import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type React
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
-import { focusTerminal, openedHere, TerminalView, viewportHint } from '../terminal/TerminalView.tsx'
+import { dropTypedBefore, focusTerminal, openedHere, TerminalView, typeBeforeView, viewportHint } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
 import { refusalWords } from './actions.ts'
 import { FrameButtons } from './Frame.tsx'
@@ -174,6 +174,25 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
   }
 }
 
+/** A key typed before the overlay's view has the focus, as the terminal reads it: text, Enter, Backspace, Tab, Esc and
+ * Ctrl with a letter (Ctrl+D ends a shell). Null for a key the app's keys took, or one with Alt or ⌘, arrows and the
+ * like: those wait for the view. */
+function typedEarly(e: {
+  key: string
+  code: string
+  ctrlKey: boolean
+  altKey: boolean
+  metaKey: boolean
+  defaultPrevented: boolean
+  nativeEvent: { isComposing: boolean }
+}): string | null {
+  if (e.defaultPrevented || e.altKey || e.metaKey || e.nativeEvent.isComposing) return null
+  if (e.ctrlKey) return /^Key[A-Z]$/.test(e.code) ? String.fromCharCode(e.code.charCodeAt(3) - 64) : null
+  if ([...e.key].length === 1) return e.key
+  return EARLY_KEYS[e.key] ?? null
+}
+const EARLY_KEYS: Record<string, string> = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b' }
+
 export function Overlays(): ReactNode {
   const { session, model, look } = useApp()
   const w = useWin()
@@ -210,6 +229,7 @@ export function Overlays(): ReactNode {
     }
     const same = was.overlays.length === layout.overlays.length && was.overlays.every((o, i) => o.terminal === layout.overlays[i]?.terminal)
     if (same) return
+    for (const o of was.overlays) if (!layout.overlays.some((n) => n.terminal === o.terminal)) dropTypedBefore(o.terminal)
     const s = state.stack
     const ended = s.top !== null && !layout.overlays.some((o) => o.terminal === s.top) ? endedOf(s.top, was.tabs, tabs) : null
     const next = onLayout(s, was.overlays, layout.overlays, { connection: state.connection(), opened: state.mine }, ended)
@@ -232,6 +252,9 @@ export function Overlays(): ReactNode {
       focus.onChange(() => {
         const s = state.stack
         if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
+        // The tab behind is out of reach while the stack shows: keys handed to it then are a close's or a dialog's
+        // hand-back (a ✕ ends the top one, the ask before it closes), and belong to the overlay now on top.
+        else if (s.shown && s.keys && s.top !== null && focus.terminal !== null && focus.terminal === state.shown) focus.take(s.top)
         else if (s.shown && s.keys && focus.terminal !== s.top) set({ ...s, keys: false })
       }),
     [],
@@ -245,8 +268,10 @@ export function Overlays(): ReactNode {
   const topTab = top ? (tabs.get(top.terminal) ?? null) : null
   const open = !guest && top !== null && topTab !== null
 
-  // Shown in the top layer: the window behind is inert. Without the keys, the dialog itself holds the focus, so typing
-  // reaches no program until a click.
+  // Shown in the top layer: the window behind is inert. showModal focuses the first button (✕), where a space would
+  // close the overlay, so the focus moves at once: to the program when the overlay has the keys (its view, or the
+  // dialog until the view is made, which then takes them), else to the dialog itself, so typing reaches no program
+  // until a click.
   useEffect(() => {
     const d = dialog.current
     if (!d) return
@@ -255,7 +280,12 @@ export function Overlays(): ReactNode {
       closingHere.current = true
       d.close()
     }
-    if (open && !stack.keys && stack.top !== null) d.focus()
+    if (!open || stack.top === null) return
+    const view = stack.keys ? d.querySelector<HTMLElement>('.ob-body textarea.xterm-helper-textarea') : null
+    if (view) view.focus()
+    else d.focus()
+    // The view's own focus follows `focus`; re-telling it covers a stack shown again with the same terminal.
+    if (stack.keys) focus.take(stack.top)
   }, [open, stack.keys, stack.top])
 
   if (guest || !project) return null
@@ -280,7 +310,14 @@ export function Overlays(): ReactNode {
       // Esc is the program's: the dialog never closes on it.
       onCancel={(e) => e.preventDefault()}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && e.target === e.currentTarget) e.preventDefault()
+        if (e.target !== e.currentTarget) return
+        const data = stack.keys && top ? typedEarly(e) : null
+        if (e.key === 'Escape') e.preventDefault()
+        // With the keys, the dialog holds the focus only until the program's view is made (it is drawn after the
+        // dialog shows): what is typed meanwhile is the program's, and the view sends it first, once attached.
+        if (data === null || !top) return
+        e.preventDefault()
+        typeBeforeView(top.terminal, data)
       }}
       onClose={() => {
         // Closed by the browser, not here: the stack is out of sight, so it is hidden.

@@ -95,6 +95,25 @@ test('Esc reaches the program', async ({ page }) => {
   await expect(overlay(page)).toBeVisible()
 })
 
+test('a fresh overlay has the keys at once: a space is the program’s, never a press on ✕', async ({ page }) => {
+  await open(page)
+  // Typed right after the key, without waiting for any focus: nothing may land on the header's buttons.
+  await page.keyboard.press('Control+Backquote')
+  await expect(overlay(page)).toBeVisible()
+  await page.keyboard.type('echo fresh $((40+2))')
+  await page.keyboard.press('Enter')
+  await expect(overlay(page).locator('.xterm-rows')).toContainText('fresh 42')
+  await expect(overlay(page)).toBeVisible()
+  // Hidden and shown again by the key: the same, at once.
+  await page.keyboard.press('Control+Backquote')
+  await expect(overlay(page)).toHaveCount(0)
+  await page.keyboard.press('Control+Backquote')
+  await expect(overlay(page)).toBeVisible()
+  await page.keyboard.type('echo back $((40+3))')
+  await page.keyboard.press('Enter')
+  await expect(overlay(page).locator('.xterm-rows')).toContainText('back 43')
+  await expect(overlay(page)).toBeVisible()
+})
 test('one overlay over another', async ({ page }) => {
   await addEntry({
     id: 'second',
@@ -121,6 +140,9 @@ test('one overlay over another', async ({ page }) => {
   await page.getByRole('dialog', { name: /^Close Second/ }).getByRole('button', { name: 'Close tab' }).click()
   await expect(overlay(page).locator('.xterm-rows')).toContainText('first-one')
   await expect(overlay(page).getByText('more under it')).toHaveCount(0)
+  // It has the keys: the close and its question hand them back to the tab behind, and the overlay takes them.
+  await line(page, 'echo after-$((40+4))')
+  await expect(overlay(page).locator('.xterm-rows')).toContainText('after-44')
 })
 
 test('the overlay key hides and shows the stack', async ({ page }) => {
@@ -170,10 +192,11 @@ test('an agent’s overlay waits for a click', async ({ page }) => {
   await expect(overlay(page)).toBeVisible()
   await expect(overlay(page)).toContainText('from claude · click to type')
   await expect(overlay(page).locator('.xterm-rows')).toContainText('asked')
-  // The dialog holds the focus: a key typed now reaches no program.
+  // The dialog holds the focus: a key typed now reaches no program, and a space presses no button.
   await expect(overlay(page)).toBeFocused()
-  await page.keyboard.type('a')
+  await page.keyboard.type('a ')
   await page.keyboard.press('Enter')
+  await expect(overlay(page)).toBeVisible()
   await expect(overlay(page).locator('.xterm-rows')).not.toContainText('got:')
   // A click gives it the keys.
   await overlay(page).locator('.xterm').click()

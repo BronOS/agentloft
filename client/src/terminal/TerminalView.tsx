@@ -45,6 +45,21 @@ function inputFor(session: Session): Input {
   return input
 }
 
+/** Keys typed for a terminal while its view does not have the focus yet (an overlay's first frames: its view is made
+ * once the dialog is drawn, and focused a frame after). A view showing the terminal takes them as typed into it; with
+ * none yet, the next one takes them first. */
+const typedBefore = new Map<number, string[]>()
+const takers = new Map<number, (data: string) => void>()
+export function typeBeforeView(terminal: number, data: string): void {
+  const take = takers.get(terminal)
+  if (take) return take(data)
+  const held = typedBefore.get(terminal)
+  if (held) held.push(data)
+  else typedBefore.set(terminal, [data])
+}
+/** A terminal gone before a view of it was made: its early keys go too. */
+export const dropTypedBefore = (terminal: number): void => void typedBefore.delete(terminal)
+
 /** Terminals this page opened and has not shown yet: opening a tab is the gesture that sizes it, so its first attach
  * here takes the size (as `terminal.fit`), once the pane has a real size to give. */
 export const openedHere = new Set<number>()
@@ -320,6 +335,14 @@ export function TerminalView({
       if (held && !sameRun(held.target, target)) held = null
       if (target) mount()
       visible.show(target)
+      // Keys typed for this terminal before a view of it was made: first, ahead of anything typed into this view.
+      for (const [t, take] of takers) if (take === onInput && t !== target?.terminal) takers.delete(t)
+      if (target && owner) {
+        takers.set(target.terminal, onInput)
+        const before = typedBefore.get(target.terminal)
+        typedBefore.delete(target.terminal)
+        for (const data of before ?? []) onInput(data)
+      }
       if (!target && xterm) {
         // Hidden or empty: the view and its WebGL context go; the next show redraws from a snapshot.
         xterm.dispose()
@@ -385,6 +408,7 @@ export function TerminalView({
       clearTimeout(timer)
       ro.disconnect()
       for (const off of offs) off()
+      for (const [t, take] of takers) if (take === onInput) takers.delete(t)
       visible.dispose()
       xterm?.dispose()
       xterm = null
