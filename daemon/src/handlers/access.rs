@@ -8,10 +8,10 @@ use std::sync::Arc;
 use agentloft_protocol::{
     AccessApprove, AccessApproveResult, AccessInvite, AccessInviteResult, AccessPairLink, AccessPairLinkResult,
     AccessRemoveDevice, AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket, AccessWindowTicketResult, Approve,
-    DeviceId, Empty, InviteExpiry, Method, ScopeKind, Target,
+    DeviceId, Empty, InviteExpiry, Method, ProjectId, ScopeKind, Target, TerminalId,
 };
 
-use crate::access::{Identity, Resolve, Scope};
+use crate::access::{Identity, Resolve, Resolved, Scope};
 use crate::auth::{Links, Secret};
 use crate::ports::{Ending, NewInvite, Time};
 use crate::router::{Caller, HandlerError, Router};
@@ -28,6 +28,23 @@ fn lifetime_ms(expires: InviteExpiry) -> i64 {
         InviteExpiry::Day => 24 * HOUR_MS,
         InviteExpiry::Week => 7 * 24 * HOUR_MS,
     }
+}
+
+/// A guest's scope from a call's kind and tabs. An invite and its approval refuse the same bad ones.
+fn scope_of(kind: ScopeKind, tabs: &[TerminalId]) -> Result<Scope, HandlerError> {
+    match kind {
+        ScopeKind::All if tabs.is_empty() => Ok(Scope::All),
+        ScopeKind::All => Err(HandlerError::bad_params("tabs must be empty for scope all")),
+        ScopeKind::Only if tabs.is_empty() => Err(HandlerError::bad_params("scope only needs at least one tab")),
+        ScopeKind::Only => Ok(Scope::Only(tabs.iter().copied().collect::<BTreeSet<_>>())),
+    }
+}
+
+/// What a person approves for an invite, with its tabs sorted and each once: an approval and the call it is for are
+/// compared whole, so the order or a repeat of a tab changes nothing.
+fn invite_approval(project: &ProjectId, scope: ScopeKind, tabs: &[TerminalId], expires: InviteExpiry) -> Approve {
+    let tabs = tabs.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+    Approve::Invite { project: project.clone(), scope, tabs, expires }
 }
 
 fn mint() -> Result<Secret, HandlerError> {
@@ -80,16 +97,25 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     let l = links.clone();
     r.add::<AccessApprove>(move |s, caller, p| {
         local_shell::<AccessApprove>(caller)?;
-        // The method names no target, so the project an invite is approved for is looked up here: an unknown one is
-        // refused, even for the local shell.
-        if let Approve::Invite { project } = &p.what
-            && s.resolve(&Target::Project(project.clone())).is_none()
-        {
-            return Err(HandlerError::refused::<AccessApprove>());
-        }
+        // The method names no target, so what an invite is approved for is looked up here: an unknown project, or a
+        // tab that is not one of its own, is refused, even for the local shell.
+        let what = match p.what {
+            Approve::Pair => Approve::Pair,
+            Approve::Invite { project, scope, tabs, expires } => {
+                scope_of(scope, &tabs)?;
+                let known = s.resolve(&Target::Project(project.clone())).is_some();
+                let its_own = |t: &TerminalId| {
+                    matches!(s.resolve(&Target::Terminal(*t)), Some(Resolved::Terminal { project: of, .. }) if of == project)
+                };
+                if !known || !tabs.iter().all(its_own) {
+                    return Err(HandlerError::refused::<AccessApprove>());
+                }
+                invite_approval(&project, scope, &tabs, expires)
+            }
+        };
         let (secret, expires) =
-            l.approvals.mint(p.what.clone(), s.clock.now().0).map_err(|e| HandlerError::failed(e.to_string()))?;
-        crate::audit::approved(&caller.identity, &p.what);
+            l.approvals.mint(what.clone(), s.clock.now().0).map_err(|e| HandlerError::failed(e.to_string()))?;
+        crate::audit::approved(&caller.identity, &what);
         Ok(AccessApproveResult { approval: secret.text().to_string(), expires_at: Time(expires).rfc3339() })
     });
     let l = links.clone();
@@ -98,17 +124,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         if name.is_empty() || name.chars().count() > MAX_NAME {
             return Err(HandlerError::bad_params(format!("the name must be 1 to {MAX_NAME} characters")));
         }
-        let scope = match p.scope {
-            ScopeKind::All if p.tabs.is_empty() => Scope::All,
-            ScopeKind::All => return Err(HandlerError::bad_params("tabs must be empty for scope all")),
-            ScopeKind::Only if p.tabs.is_empty() => {
-                return Err(HandlerError::bad_params("scope only needs at least one tab"));
-            }
-            ScopeKind::Only => Scope::Only(p.tabs.iter().copied().collect::<BTreeSet<_>>()),
-        };
+        let scope = scope_of(p.scope, &p.tabs)?;
         let origin = origin(&l)?;
         // Spent last, once the call is known to be good: a bad name or scope does not use the person's approval up.
-        let what = Approve::Invite { project: p.project.clone() };
+        let what = invite_approval(&p.project, p.scope, &p.tabs, p.expires);
         approved::<AccessInvite>(&l, s, caller, what, p.approval.as_deref())?;
         let secret = mint()?;
         let expires = s.clock.now().plus_ms(lifetime_ms(p.expires));

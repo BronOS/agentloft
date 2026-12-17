@@ -147,9 +147,12 @@ pub fn approved(by: &Identity, what: &Approve) {
     let mut fields = object([("by", name(by).into())]);
     match what {
         Approve::Pair => fields.insert("what".into(), "pair".into()),
-        Approve::Invite { project } => {
+        Approve::Invite { project, scope, tabs, expires } => {
             fields.insert("what".into(), "invite".into());
-            fields.insert("project".into(), project.0.clone().into())
+            fields.insert("project".into(), project.0.clone().into());
+            fields.insert("scope".into(), serde_json::to_value(scope).unwrap_or_default());
+            fields.insert("tabs".into(), tabs.iter().map(|t| t.0).collect::<Vec<_>>().into());
+            fields.insert("expires".into(), serde_json::to_value(expires).unwrap_or_default())
         }
     };
     always("approved", fields);

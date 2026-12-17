@@ -338,7 +338,7 @@ export type AccessWindowTicketResult = { ticket: string,
  */
 expiresAt: string, };
 
-export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, };
+export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, };
 
 export type AccessApproveParams = { what: Approve, };
 
