@@ -17,7 +17,8 @@ import { Bar, SideContext, useSidePanel } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
 import { Overlays } from './Overlays.tsx'
-import { Panels } from './Panels.tsx'
+import { panelCommands, Panels } from './Panels.tsx'
+import { loadRestore, type Restore } from './sizes.ts'
 import { guestSelection, selection } from './tabs.ts'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -27,7 +28,7 @@ const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] 
 const notice = (text: string, opts?: { error?: boolean }) => toast(text, opts ?? {})
 
 /** A window's view of one project's layout, and the way to hand it each new layout. */
-function viewOf(first: Layout, start: number | null): { view: ClientView; set(l: Layout): void } {
+function viewOf(first: Layout, start: number | null, restore?: Restore): { view: ClientView; set(l: Layout): void } {
   let layout = first
   const listeners = new Set<() => void>()
   const view = createView({
@@ -37,6 +38,7 @@ function viewOf(first: Layout, start: number | null): { view: ClientView; set(l:
       return () => void listeners.delete(cb)
     },
     start,
+    ...(restore ? { restore } : {}),
     moved: () => {},
   })
   return {
@@ -137,8 +139,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
 
   // This window's own view of the layout: one per project, told each new layout, and shown what the address names.
   const projectId = project?.id ?? null
-  const [viewed, setViewed] = useState(() => ({ project: projectId, ...viewOf(layout, tab?.terminal ?? null) }))
-  if (viewed.project !== projectId) setViewed({ project: projectId, ...viewOf(layout, tab?.terminal ?? null) })
+  const [viewed, setViewed] = useState(() => ({ project: projectId, ...viewOf(layout, tab?.terminal ?? null, projectId ? loadRestore(projectId) : undefined) }))
+  if (viewed.project !== projectId)
+    setViewed({ project: projectId, ...viewOf(layout, tab?.terminal ?? null, projectId ? loadRestore(projectId) : undefined) })
   useEffect(() => viewed.set(layout), [viewed, layout])
   useEffect(() => {
     if (tab) viewed.view.show(tab.terminal)
@@ -151,17 +154,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     go(project?.id, next.terminal)
   }
 
-  // The app's keys, from the command table; only those 3.1 had act yet, the rest go on to the terminal.
   const handlers = useRef<CommandHandlers>(NONE)
-  useEffect(() => {
-    handlers.current = {
-      ...NONE,
-      searchTabs: () => askDialog({ kind: 'find' }),
-      nextTab: () => step(1),
-      previousTab: () => step(-1),
-      settings: guest ? null : () => navigate({ page: 'settings' }),
-    }
-  })
   useEffect(() => listen(() => handlers.current, (entry) => void actions.openEntry(entry)), [actions])
   useEffect(() => setWhere({ project: project?.id ?? null }), [project?.id])
 
@@ -199,6 +192,17 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     ask: (d: Ask) => askDialog(d),
     notice,
   }
+  // The app's keys, from the command table; only those the window has act yet, the rest go on to the terminal.
+  useEffect(() => {
+    handlers.current = {
+      ...NONE,
+      ...panelCommands(win),
+      searchTabs: () => askDialog({ kind: 'find' }),
+      nextTab: () => step(1),
+      previousTab: () => step(-1),
+      settings: guest ? null : () => navigate({ page: 'settings' }),
+    }
+  })
   const here: Here = { tab, fresh, pick }
 
   return (

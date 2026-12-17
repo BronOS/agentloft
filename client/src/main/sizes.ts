@@ -1,0 +1,100 @@
+// What this browser remembers of a project's window: the sizes of its panels and splits, what its view last showed,
+// and the misplaced terminals it already told the person about. Kept per device (the browser's storage) and per
+// project; nothing of it is sent. Each window reads it once at its start and then keeps its own copy, so two open
+// windows never follow each other; what the next start reads is the last one written.
+
+import type { NodeId, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+
+/** The browser's `localStorage`, or a fake with its shape. */
+export interface KeyStore {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+/** What a view needs to come back as it was: each group's or split's shown member, and the pane chosen. */
+export type Restore = { shown: Record<NodeId, string>; focused: number | null }
+
+type Saved = { sizes: Record<string, number>; restore?: Restore; told: number[] }
+
+/** This browser's storage; null where there is none (or it may not be used): then nothing outlives the page. */
+export function browserStore(): KeyStore | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+const keyFor = (project: ProjectId) => `agentloft.window.${project}`
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The project's saved state; anything unreadable reads as nothing saved. */
+function read(store: KeyStore | null, project: ProjectId): Saved {
+  let raw: unknown = null
+  try {
+    raw = JSON.parse(store?.getItem(keyFor(project)) ?? 'null')
+  } catch {
+    raw = null
+  }
+  const out: Saved = { sizes: {}, told: [] }
+  if (!isRecord(raw)) return out
+  if (isRecord(raw.sizes))
+    for (const [k, v] of Object.entries(raw.sizes)) if (typeof v === 'number' && v >= 0 && v <= 1) out.sizes[k] = v
+  if (Array.isArray(raw.told)) out.told = raw.told.filter((t): t is number => Number.isInteger(t))
+  const r = raw.restore
+  if (isRecord(r) && isRecord(r.shown) && (r.focused === null || Number.isInteger(r.focused))) {
+    const shown: Record<NodeId, string> = {}
+    for (const [k, v] of Object.entries(r.shown)) if (typeof v === 'string') shown[k] = v
+    out.restore = { shown, focused: r.focused as number | null }
+  }
+  return out
+}
+
+/** Changes the stored state as it is now (another window may have written since this one read it). */
+function write(store: KeyStore | null, project: ProjectId, change: (s: Saved) => Saved): void {
+  try {
+    store?.setItem(keyFor(project), JSON.stringify(change(read(store, project))))
+  } catch {
+    // Full or refused: the sizes stay this page's own.
+  }
+}
+
+/** A window's sizes in a project, each a fraction from 0 to 1, by name ("bottom", "right", a split's id). */
+export interface Sizes {
+  get(name: string, fallback: number): number
+  set(name: string, at: number): void
+}
+
+export function sizesFor(project: ProjectId, store: KeyStore | null = browserStore()): Sizes {
+  const mine = read(store, project).sizes
+  return {
+    get: (name, fallback) => mine[name] ?? fallback,
+    set(name, at) {
+      mine[name] = at
+      write(store, project, (s) => ({ ...s, sizes: { ...s.sizes, [name]: at } }))
+    },
+  }
+}
+
+/** What this device's view of the project last showed; undefined when nothing is saved. */
+export function loadRestore(project: ProjectId, store: KeyStore | null = browserStore()): Restore | undefined {
+  return read(store, project).restore
+}
+
+export function saveRestore(project: ProjectId, r: Restore, store: KeyStore | null = browserStore()): void {
+  write(store, project, (s) => ({ ...s, restore: { shown: { ...r.shown }, focused: r.focused } }))
+}
+
+/**
+ * Of the terminals the daemon put in the bottom panel because they had no place, those this browser has not told the
+ * person about yet; they count as told from now on. The daemon names them for one run only and never reuses an id, so
+ * only those it still names are kept.
+ */
+export function untold(project: ProjectId, repaired: readonly number[], store: KeyStore | null = browserStore()): number[] {
+  const told = new Set(read(store, project).told)
+  const fresh = repaired.filter((t) => !told.has(t))
+  const stale = [...told].some((t) => !repaired.includes(t))
+  if (fresh.length > 0 || stale) write(store, project, (s) => ({ ...s, told: [...repaired] }))
+  return fresh
+}
