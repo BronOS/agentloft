@@ -101,6 +101,24 @@ test('a left panel entry’s key shows its program there, with the keys', async 
   await expect(page.getByRole('main')).not.toContainText('typed-west')
 })
 
+test('the + menu names an agent entry’s agent and model, and says where each entry opens and its key', async ({ page }) => {
+  await menu(
+    { id: 'cc', label: 'Claude Code', launch: { kind: 'agent', agent: 'claude' }, scope: 'all', place: 'tab' },
+    entry('docked', 'bottom', 'KeyO', 'docked-here'),
+  )
+  await open(page)
+  await page.getByRole('button', { name: 'New tab' }).click()
+  const plus = page.getByRole('menu', { name: 'New tab' })
+  // Asked once connected: the window may draw the settings it knew before the connection is up.
+  const agent = plus.getByRole('menuitem', { name: /^Claude Code/ })
+  await expect(agent.locator('.al-hint')).toHaveText('Claude')
+  await expect(agent.locator('.al-am')).toHaveText('C')
+  const docked = plus.getByRole('menuitem', { name: /^docked/ })
+  await expect(docked.locator('.al-hint')).toHaveText('bottom panel')
+  await expect(docked.locator('.al-key')).toHaveText(/Alt\+O$/)
+  await page.keyboard.press('Escape')
+})
+
 test('Settings rows line up: the New tab menu’s columns, the project colours, the key warnings', async ({ page }) => {
   // The quick terminal's Ctrl+` takes a program's key under the Ctrl scheme, wherever this runs.
   const owner = await daemon.owner()

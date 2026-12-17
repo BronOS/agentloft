@@ -15,6 +15,14 @@ function onMac(): boolean {
 
 const mac = onMac()
 
+/** How the Light or dark setting names this computer's own: the system it follows, by platform. */
+export function systemLook(): string {
+  if (mac) return 'System follows macOS, including its schedule.'
+  const p = typeof navigator === 'undefined' ? '' : ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform)
+  if (!bridge && /win/i.test(p)) return 'System follows Windows.'
+  return 'System follows the desktop’s light or dark setting.'
+}
+
 let current: Where = {
   mac,
   desktop: bridge !== null,

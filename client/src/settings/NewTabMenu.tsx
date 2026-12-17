@@ -6,8 +6,9 @@ import type { MenuEntry } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState } from 'react'
 import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
+import { agentGlyph, useAgents } from '../main/agents.ts'
 import { launchHint } from '../main/entries.ts'
-import { Icon, KindMark } from '../ui/kit.tsx'
+import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
 import { EntryDialog, PLACES } from './EntryDialog.tsx'
 import { entryKey, whereFrom } from './Keyboard.tsx'
 import { Group, Head, Row, Switch, useSet } from './parts.tsx'
@@ -26,6 +27,7 @@ export function NewTabMenu() {
   const s = model.settings
   const [editing, setEditing] = useState<MenuEntry | 'new' | null>(null)
   const [dragging, setDragging] = useState<number | null>(null)
+  const agents = useAgents()
   if (!s) return null
   const menu = s.newTabMenu
   const save = (next: MenuEntry[]) => set({ key: 'newTabMenu', value: next })
@@ -69,8 +71,8 @@ export function NewTabMenu() {
             <span className="grip" title="Drag to reorder" aria-hidden="true">
               <Icon name="grip" />
             </span>
-            <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
-            <EntryCells entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} />
+            {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
+            <EntryCells entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} hint={launchHint(e.launch, agents)} />
             <span className="acts">
               <button
                 type="button"
@@ -135,13 +137,13 @@ export function NewTabMenu() {
 /** An entry's name and how it starts, where it opens, and its key as this device types it (struck through when it has
  * none here), else the projects it is offered in. Why a key is lost, or that it takes a key programs use, is a line
  * under the name, so every row keeps the same columns. */
-function EntryCells({ entry, scope, k }: { entry: MenuEntry; scope: string; k: ReturnType<typeof entryKey> }) {
+function EntryCells({ entry, scope, k, hint }: { entry: MenuEntry; scope: string; k: ReturnType<typeof entryKey>; hint: string }) {
   const flag = entry.shortcut && k.keys ? (k.lost ?? k.takes) : null
   return (
     <>
       <span className="lbl">
         {entry.label}
-        <small className="m">{launchHint(entry.launch)}</small>
+        <small className="m">{hint}</small>
         {flag ? (
           <small className="why">
             <Icon name="warn" />

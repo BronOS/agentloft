@@ -179,8 +179,8 @@ export function Access() {
             </Group>
           )
         })}
-      <Group title="This Mac">
-        <Row label="Open agentloft in a browser on this Mac" help="Prints a one-time sign-in link in the terminal: aloft open">
+      <Group title="This computer">
+        <Row label="Open agentloft in a browser on this computer" help="Prints a one-time sign-in link in the terminal: aloft open">
           <button type="button" onClick={() => void copyText('aloft open').then(setCopied)}>
             {copied ? 'Copied' : 'Copy command'}
           </button>

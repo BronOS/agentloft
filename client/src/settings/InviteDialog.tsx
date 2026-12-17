@@ -204,8 +204,8 @@ export function InviteDialog({
               ))}
             </select>
           </div>
-          <Notice tone="warn" title="This Mac only, for now">
-            agentloft listens on this Mac only: the link works in a browser on this Mac. Reaching it from another machine
+          <Notice tone="warn" title="This computer only, for now">
+            agentloft listens on this computer only: the link works in a browser on this computer. Reaching it from another machine
             comes in a later step. A guest sees what the shared tabs show, their scrollback included.
           </Notice>
           {error ? <p className="al-help">{error}</p> : null}
