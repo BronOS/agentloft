@@ -266,10 +266,17 @@ mod tests {
         a.iter().map(|s| s.to_string()).collect()
     }
 
+    /// A number no other call in this process gets: the clock alone can repeat (macOS counts microseconds), so two tests
+    /// running at once could name the same folder.
+    fn unique() -> u32 {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// A socket path of its own under /tmp, short enough for a Unix socket.
     fn socket_path(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        PathBuf::from(format!("/tmp/aloft-{tag}-{}-{nanos}.sock", std::process::id()))
+        PathBuf::from(format!("/tmp/aloft-{tag}-{}-{nanos}-{}.sock", std::process::id(), unique()))
     }
 
     #[test]
