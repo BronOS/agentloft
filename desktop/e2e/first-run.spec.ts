@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test'
-import { existsSync, readFileSync, readdirSync, readlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { freePort, launch, sandbox, shell, windowAt, type Sandbox } from './fixture.ts'
+import { PROTOCOL_VERSION } from '@agentloft/sdk/protocol.gen.ts'
+import { WebSocketServer } from 'ws'
+import { daemon, exited, freePort, launch, sandbox, shell, windowAt, type Sandbox } from './fixture.ts'
 
 test('nothing happens without a click', async () => {
   const sb = sandbox()
@@ -155,6 +158,63 @@ test('the first-run window shows each step whole, from its heading to its button
     await whole('How should agentloft start?', 'Start agentloft')
   } finally {
     await app.close()
+    sb.done()
+  }
+})
+
+// The daemon answers its welcome and goes before its state, right after a first start: the first-run window must not
+// close before a project window opens, or the app (on Linux) ends with its last window.
+test('first run keeps its window until a project window opens', async () => {
+  const sb = sandbox()
+  const port = await freePort()
+  const app = await launch(sb, ['--port', String(port)])
+  const proc = app.process()
+  const socket = join(sb.data, 'run/aloft.sock')
+  // The port is held, so the daemon first run starts finds this data folder's socket answering and leaves it be.
+  const holder = createServer()
+  const server = createServer()
+  const wss = new WebSocketServer({ server })
+  let real: Awaited<ReturnType<typeof daemon>> | null = null
+  try {
+    await new Promise<void>((ok) => holder.listen(port, '127.0.0.1', ok))
+    const page = await windowAt(app, 'agentloft-app://first-run/')
+    // In the daemon's place: the welcome, then the connection drops at the first request.
+    mkdirSync(join(sb.data, 'run'), { mode: 0o700 })
+    let dropped = 0
+    wss.on('connection', (ws) => {
+      let n = 0
+      ws.on('message', () => {
+        if (n++ === 0) ws.send(JSON.stringify({ type: 'welcome', protocol: PROTOCOL_VERSION, principal: { kind: 'localShell' }, connection: 1, client: '', port }))
+        else {
+          dropped++
+          ws.terminate()
+        }
+      })
+    })
+    await new Promise<void>((ok) => server.listen(socket, ok))
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Start agentloft' }).click()
+    // Two drops: first run's own, then main looking again. Before, the first run closed its window between them, and
+    // the app ended.
+    await expect.poll(() => dropped, { timeout: 15_000 }).toBeGreaterThan(1)
+    expect(proc.exitCode, 'the app is still there').toBeNull()
+    wss.close()
+    await new Promise<void>((ok) => server.close(() => ok()))
+    await new Promise<void>((ok) => holder.close(() => ok()))
+    rmSync(socket, { force: true })
+    // agentloft is back: the project window opens, and only then does first run go.
+    real = await daemon(sb, port)
+    const urls = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL()))
+    await expect.poll(urls, { timeout: 15_000 }).toEqual([`http://localhost:${port}/`])
+  } finally {
+    wss.close()
+    server.close()
+    holder.close()
+    await app.close().catch(() => {})
+    if (real) {
+      real.stdin?.end()
+      await exited(real)
+    }
     sb.done()
   }
 })

@@ -48,9 +48,8 @@ export function widenWords(what: Approve, project: ProjectSeen | null): { messag
       if (!tab) return null
       named.push({ terminal: t, title: clean(tab.title, `tab ${t}`) })
     }
-    // A program sets its own title: two the same are told apart by their numbers.
-    const twice = (title: string) => named.filter((n) => n.title === title).length > 1
-    const lines = named.map((n) => `• ${n.title}${twice(n.title) ? ` #${n.terminal}` : ''}`)
+    // A program sets its own title, so the title alone does not say which tab: each is named with its number too.
+    const lines = named.map((n) => `• ${n.title} #${n.terminal}`)
     watch = `They can watch ${ids.length} ${ids.length === 1 ? 'tab' : 'tabs'} of ${name}:\n${lines.join('\n')}\n`
   }
   return {
