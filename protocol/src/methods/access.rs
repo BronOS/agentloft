@@ -165,7 +165,8 @@ pub struct AccessRemoveDevice;
 
 impl Method for AccessRemoveDevice {
     const NAME: &'static str = "access.removeDevice";
-    const DOC: &'static str = "Remove a paired device: its windows are closed at once. This Mac cannot be removed.";
+    const DOC: &'static str =
+        "Remove a paired device: its windows are closed at once. This computer cannot be removed.";
     const CAPABILITY: Capability = Capability::AccessNarrow;
     type Params = AccessRemoveDeviceParams;
     type Result = Empty;

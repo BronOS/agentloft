@@ -52,7 +52,7 @@ describe('a shortcut tells its conflicts', () => {
   it('records what is pressed, in this device’s words, and says when it is free', () => {
     const onChange = vi.fn()
     const { rerender } = render(<ShortcutField value={null} onChange={onChange} where={linux} verdict={{ block: false, notes: [] }} />)
-    const field = screen.getByRole('button', { name: 'Shortcut' })
+    const field = screen.getByRole('button', { name: /^Shortcut/ })
     fireEvent.keyDown(field, { code: 'ControlLeft', key: 'Control', ctrlKey: true })
     expect(onChange).not.toHaveBeenCalled()
     fireEvent.keyDown(field, { code: 'KeyG', key: 'g', ctrlKey: true, altKey: true })
@@ -87,10 +87,10 @@ describe('a shortcut tells its other devices', () => {
 
   it('a stored ⌘ shows as this device’s main key', () => {
     render(<ShortcutField value={sc('Meta+KeyL')} onChange={vi.fn()} where={linux} verdict={{ block: false, notes: [] }} />)
-    expect(screen.getByRole('button', { name: 'Shortcut' }).textContent).toBe('Ctrl+L')
+    expect(screen.getByRole('button', { name: /^Shortcut/ }).textContent).toBe('Ctrl+L')
     cleanup()
     render(<ShortcutField value={sc('Meta+KeyL')} onChange={vi.fn()} where={mac} verdict={{ block: false, notes: [] }} />)
-    expect(screen.getByRole('button', { name: 'Shortcut' }).textContent).toBe('⌘L')
+    expect(screen.getByRole('button', { name: /^Shortcut/ }).textContent).toBe('⌘L')
   })
 })
 
@@ -210,11 +210,11 @@ describe('the entry dialog', () => {
     setWhere({ mac: false })
     const lg: MenuEntry = { id: 'lg', label: 'lazygit', launch: { kind: 'command', argv: ['lazygit'] }, scope: 'all', place: 'overlay', shortcut: sc('Meta+KeyL') }
     const { dialog } = dialogFor(lg)
-    expect(within(dialog).getByRole('button', { name: 'Shortcut' }).textContent).toBe('Ctrl+L')
+    expect(within(dialog).getByRole('button', { name: /^Shortcut/ }).textContent).toBe('Ctrl+L')
     expect(within(dialog).getByText('Programs will no longer get Ctrl+L')).toBeTruthy()
     expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false)
     // A Super press here is refused.
-    fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Shortcut' }), { code: 'KeyK', key: 'k', metaKey: true })
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: /^Shortcut/ }), { code: 'KeyK', key: 'k', metaKey: true })
     expect(within(dialog).getByText('Super is not an app key here')).toBeTruthy()
     expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
   })

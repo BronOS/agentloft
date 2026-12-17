@@ -56,13 +56,24 @@ test('the dialog says what the approval allows: which tabs, and for how long', (
   assert.match(all, /every tab of harbor-api, including ones you open later/)
   assert.match(all, /works once, within an hour/)
   const two = widenWords(invite('only', [5, 3], 'week'), harbor)!.detail
-  assert.match(two, /2 tabs of harbor-api: server, tests\./)
+  assert.match(two, /2 tabs of harbor-api:\n• server #3\n• tests #5\n/)
   assert.match(two, /within a week/)
-  assert.match(widenWords(invite('only', [3], 'day'), harbor)!.detail, /1 tab of harbor-api: server\..*within a day/s)
+  assert.match(widenWords(invite('only', [3], 'day'), harbor)!.detail, /1 tab of harbor-api:\n• server #3\n.*within a day/s)
   // A title is the page's: cleaned like a name.
   assert.match(widenWords(invite('only', [8], 'day'), harbor)!.detail, /evil gnp Allow/)
   const many = { name: 'm', tabs: [1, 2, 3, 4, 5, 6, 7].map((t) => ({ terminal: t, title: `t${t}` })) }
-  assert.match(widenWords(invite('only', [1, 2, 3, 4, 5, 6, 7], 'day'), many)!.detail, /7 tabs of m: t1, t2, t3, t4, t5 and 2 more\./)
+  // Every tab the approval covers is named, one per line: none hides behind "and 2 more".
+  assert.match(widenWords(invite('only', [1, 2, 3, 4, 5, 6, 7], 'day'), many)!.detail, /7 tabs of m:\n• t1 #1\n• t2 #2\n• t3 #3\n• t4 #4\n• t5 #5\n• t6 #6\n• t7 #7\n/)
+})
+
+test('more tabs than a dialog can list are not asked about; every tab is named with its number', () => {
+  const nine = { name: 'm', tabs: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((t) => ({ terminal: t, title: `t${t}` })) }
+  assert.match(widenWords(invite('only', [1, 2, 3, 4, 5, 6, 7, 8], 'day'), nine)!.detail, /8 tabs of m:/)
+  assert.equal(widenWords(invite('only', [1, 2, 3, 4, 5, 6, 7, 8, 9], 'day'), nine), null)
+  const twins = { name: 'm', tabs: [{ terminal: 3, title: 'zsh' }, { terminal: 5, title: 'zsh' }, { terminal: 6, title: 'vim' }] }
+  assert.match(widenWords(invite('only', [3, 5, 6], 'hour'), twins)!.detail, /• zsh #3\n• zsh #5\n• vim #6\n/)
+  // One of the two: still its number, so a program titled "zsh #5" cannot pass for the other.
+  assert.match(widenWords(invite('only', [3], 'hour'), twins)!.detail, /1 tab of m:\n• zsh #3\n/)
 })
 
 test('a tab main does not know of in the project is not asked about', () => {

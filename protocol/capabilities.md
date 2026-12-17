@@ -26,7 +26,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `access.invite` | `access.invite` | Invite a guest who can watch one project's tabs: a one-time link that expires. |
 | `access.revokeInvite` | `access.narrow` | Revoke an invite not yet used; guests it already made stay. |
 | `access.removeGuest` | `access.narrow` | Remove a guest: its windows are closed at once and its link stops working. |
-| `access.removeDevice` | `access.narrow` | Remove a paired device: its windows are closed at once. This Mac cannot be removed. |
+| `access.removeDevice` | `access.narrow` | Remove a paired device: its windows are closed at once. This computer cannot be removed. |
 | `access.pairLink` | `access.widen` | A one-time link that signs a browser on this machine in as the owner (`aloft open`). |
 | `access.windowTicket` | `access.widen` | A one-time ticket that signs one desktop window in as this device, for the app's own connection. |
 | `access.approve` | `access.widen` | After the person allowed it in a system dialog: a one-time approval for a desktop window's widening call. |

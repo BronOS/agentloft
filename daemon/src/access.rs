@@ -24,7 +24,7 @@ pub use layout::guest_layout;
 /// and scope are read from the live record by [`Lookup::grant`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Identity {
-    /// An owner device; `local` is the token file's ("This Mac").
+    /// An owner device; `local` is the token file's ("This computer").
     Owner { device: DeviceId },
     /// `aloft` on the daemon's socket with no token: the person at a shell prompt.
     LocalShell,
@@ -229,9 +229,9 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
 pub trait Visible: Event {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data>;
 
-    /// For an event that restates a whole list: what names the list (`tabs.changed`: its project). A guest is not
-    /// sent the event when its projection equals the last one sent for that key, which would only tell it that
-    /// something it cannot see changed.
+    /// For an event that restates a whole list or a whole item: what names it (`layout.changed`: its project;
+    /// `terminal.changed`: its terminal). A guest is not sent the event when its projection equals the last one sent
+    /// for that key, which would only tell it that something it cannot see changed.
     fn restates(_: &Self::Data) -> Option<String> {
         None
     }
@@ -241,6 +241,14 @@ pub trait Visible: Event {
     /// later restatement does not differ by a change it was already told of, and tell it only the moment of a change
     /// it cannot see. The item is matched by `terminal` in the list's `tabs`.
     fn amends(_: &Self::Data) -> Option<(&'static str, String)> {
+        None
+    }
+
+    /// For an event whose `tabs` restate the items of another event (`layout.changed`: each tab's
+    /// `terminal.changed`): that event's topic. A guest's memory of those items becomes the list's, and the items it
+    /// no longer holds are forgotten, so a name the guest got in a list counts as told, and the memory holds only the
+    /// tabs of the last list.
+    fn lists() -> Option<&'static str> {
         None
     }
 }
@@ -282,6 +290,10 @@ impl Visible for LayoutChanged {
         Some(data.project.0.clone())
     }
 
+    fn lists() -> Option<&'static str> {
+        Some(<TerminalChanged as agentloft_protocol::Event>::TOPIC)
+    }
+
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
@@ -313,6 +325,10 @@ impl Visible for FrameEvent {
 }
 
 impl Visible for TerminalChanged {
+    fn restates(data: &Self::Data) -> Option<String> {
+        Some(data.terminal.0.to_string())
+    }
+
     fn amends(data: &Self::Data) -> Option<(&'static str, String)> {
         Some((<LayoutChanged as agentloft_protocol::Event>::TOPIC, data.project.0.clone()))
     }

@@ -256,3 +256,32 @@ test('a member in a ▾ list has the tab menu: right click, Shift+F10 and the me
     await expect(item).toBeFocused()
   }
 })
+
+test("an opener's long buttons never push a pane's close button out of sight", async ({ page }) => {
+  const s = await row('long-buttons')
+  // As many buttons as a frame may have, each with as long a label as it may have.
+  const buttons = [1, 2, 3, 4].map((n) => ({ id: `b${n}`, label: `${n}${'W'.repeat(39)}` }))
+  await owner.call('frame.set', { terminal: s.t1, buttons })
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${s.project}/t/${s.t1}`)
+  const frame = page.getByRole('group', { name: 't1' })
+  await expect(frame.getByRole('button', { name: /^1W/ })).toBeVisible()
+  const close = frame.getByRole('button', { name: 'Close t1 (ends it)' })
+  const f = (await frame.boundingBox())!
+  const x = (await close.boundingBox())!
+  expect(x.x + x.width).toBeLessThanOrEqual(f.x + f.width)
+})
+
+test("a title's stack of combining marks never draws outside its pane's header", async ({ page }) => {
+  const s = await row('marks-title')
+  await owner.call('frame.set', { terminal: s.t1, title: `a${'́'.repeat(200)}` })
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${s.project}/t/${s.t1}`)
+  const header = page.locator('.frame .fh').first()
+  await expect(header.locator('.t')).toBeVisible()
+  const h = (await header.boundingBox())!
+  const t = (await header.locator('.t').boundingBox())!
+  expect(t.y).toBeGreaterThanOrEqual(h.y)
+  expect(t.y + t.height).toBeLessThanOrEqual(h.y + h.height)
+  expect(await header.evaluate((el) => getComputedStyle(el).overflow)).toBe('hidden')
+})

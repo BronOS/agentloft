@@ -64,11 +64,12 @@ certificate pin (ADR 0013). There is no "server mode" and no headless flag: a se
 attached, and each rule that differed in v1 keys on something principled (ADR 0010): who the caller is (§2), the
 install-time secrets setting, and the connected clients.
 
-**Lifecycle (ADR 0006):** the daemon outlives the UI. Closing windows never stops anything. A setting, "When the app
-quits", is either *keep sessions running* (default: terminals and agents go on, the next launch reconnects) or *stop
-all sessions* (sessions end, the daemon exits, the next launch starts fresh). "Stop agentloft and all sessions" is
-always available as an explicit off. Updating the daemon itself restarts the ptys: agents resume, shells reopen
-fresh. The UI must make running work visible, since running agents use memory and tokens after a "quit".
+**Lifecycle (ADRs 0006, 0023):** the daemon outlives the UI. Closing windows never stops anything. A setting, "When
+the app quits", is either *keep sessions running* (default: terminals and agents go on, the next launch reconnects) or
+*stop all sessions* (sessions end, the daemon exits; the next start restores the layout as after any restart: shells
+fresh, commands stopped with Run again). "Stop agentloft and all sessions" is always available as an explicit off.
+Updating the daemon itself restarts the ptys: agents resume, shells reopen fresh. The UI must make running work
+visible, since running agents use memory and tokens after a "quit".
 
 **Platform: secrets, keep-awake, updates.**
 - **Secrets (ADRs 0010, 0017):** an install-time setting `secrets: keychain | keyfile` (a desktop installer sets
@@ -93,7 +94,9 @@ fresh. The UI must make running work visible, since running agents use memory an
   install).
 - **Guest:** invited into one project, read or write, with the plugins shown to them.
 - **Plugin:** id, scope (`app` or `project`), and the capabilities approved at install.
-- **Agent:** an `aloft` call from inside a terminal the daemon started, identified by that terminal's token.
+- **Agent:** an `aloft` call from inside a terminal the daemon started, identified by that terminal's token. The agent
+  is that terminal, not one run of it: the overlays it opened stay its own across Run again, and count against the same
+  caps. An ended run can no longer act: its token signs nobody in, and its connections are closed.
 - **Local shell:** an `aloft` call with no token at all (the person at a prompt).
 
 **Child tokens (ADR 0011).** The daemon puts a token in the env of every child it spawns: a plugin's child (a
@@ -107,7 +110,8 @@ one-time link). No caller is anonymous.
 **Capabilities** are named rights with an optional target: `terminal.write(tab)`, `layout.edit(project)`,
 `secrets(plugin)`, `access.widen`, `plugin.install`, and so on. Grant rules:
 - **Owner:** everything, but `access.widen` (new devices, sign-in modes, binding beyond loopback, widening a guest)
-  only from the trusted device; other owner devices may only narrow (revoke, disconnect). Approvals (links, trash,
+  only from the trusted device; other owner devices may only narrow (revoke, disconnect). A desktop window signs in
+  as the trusted device but widens only after the system's own dialog in the app (ADR 0023). Approvals (links, trash,
   offers), plugin tab toggles and guest invites may come from any owner device, a browser included (ADR 0010).
 - **Guest:** read or write within its project and the plugins shown to it. A guest never answers an approval with
   Allow (it may only Deny).

@@ -15,12 +15,13 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { daemon, freePort, launch, sandbox, shell, windowAt } from '../e2e/fixture.ts'
+import { asClick, daemon, freePort, launch, sandbox, shell, windowAt } from '../e2e/fixture.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const what = process.argv[2]
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const openProject = (page, id) => page.evaluate((i) => window.agentloft.openProject(i), id)
+// As a click does: the app opens no window for a script on its own.
+const openProject = (page, id) => asClick(page, (i) => window.agentloft.openProject(i), id)
 
 async function setup() {
   const sb = sandbox()

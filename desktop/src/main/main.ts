@@ -4,21 +4,21 @@
 
 import electron from 'electron'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
 import { CLOSE_DAEMON_STOPPED, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { ask, confirmWiden, type ProjectSeen } from './confirm.ts'
-import { binaries, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
+import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
-import { quit as quitFlow, whatStops } from './quit.ts'
-import { makeWindow, parseSaved, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
+import { quit as quitFlow, whatStops, within } from './quit.ts'
+import { makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
-const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, session } = electron
+const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
 
 // An agent's token never reaches main or anything it starts; a packaged app takes no other binaries.
 delete process.env.AGENTLOFT_TOKEN
@@ -30,6 +30,8 @@ const env = process.env
 const mac = process.platform === 'darwin'
 /** A throwaway data folder: no login item, nothing remembered, and a port of the daemon's choosing. */
 const scratch = throwaway(env)
+// Its own profile beside its data: the person's real one (remembered windows, the single-instance lock) stays as it is.
+if (scratch) app.setPath('userData', join(resolve(env.AGENTLOFT_DATA_DIR!), 'desktop'))
 
 /** `--port N`: a throwaway daemon's port, passed to a daemon the app starts. */
 function portArg(): number | undefined {
@@ -79,6 +81,8 @@ function sender(e: IpcMainInvokeEvent): Sender | null {
 function open(kind: WindowKind): BrowserWindow {
   const w = kind.kind === 'firstRun' ? makeWindow(kind, FIRST_RUN_PRELOAD, scratch ? ['--agentloft-throwaway'] : []) : makeWindow(kind, PRELOAD)
   const id = w.webContents.id
+  // First run is over once a project window is there.
+  if (kind.kind === 'project') for (const r of wins.values()) if (r.kind.kind === 'firstRun') r.window.close()
   wins.set(id, { window: w, kind })
   const changed = () => {
     broadcastWindows()
@@ -90,6 +94,8 @@ function open(kind: WindowKind): BrowserWindow {
   w.on('resized', changed)
   w.on('closed', () => {
     wins.delete(id)
+    // On Linux the last window closing ends the app: the windows are remembered as they were, not as none.
+    if (!mac && projectWindows().length === 0) return
     if (!stopping && !quitting) changed()
   })
   return w
@@ -117,15 +123,22 @@ function broadcastWindows(): void {
   if (mac) buildMenu()
 }
 
-async function saveWindows(): Promise<void> {
-  if (stopping && wins.size === 0) return
+let saver: ReturnType<typeof windowSaver> | null = null
+
+/** Remembers the open windows: soon (many moves are one write), or `now` before the app stops or quits. */
+async function saveWindows(now = false): Promise<void> {
+  saver ??= windowSaver(join(userData(), 'windows.json'))
+  if (stopping && wins.size === 0) return saver.flush()
   const list: Saved[] = projectWindows().map(({ window, project }) => ({ project, bounds: window.getBounds() }))
-  await mkdir(userData(), { recursive: true }).catch(() => {})
-  await writeFile(join(userData(), 'windows.json'), JSON.stringify(list) + '\n', { mode: 0o600 }).catch(() => {})
+  if (!now) return saver.save(list)
+  return saver.flush(list)
 }
 
+/** Writes a save still waiting, and nothing new: the windows as they were last remembered. */
+const pendingSave = (): Promise<void> => saver?.flush() ?? Promise.resolve()
+
 async function savedWindows(): Promise<Saved[]> {
-  return parseSaved(await readFile(join(userData(), 'windows.json'), 'utf8').catch(() => ''))
+  return readSaved(join(userData(), 'windows.json'))
 }
 
 /** Brings the project's window forward, else opens one; `another`: always one more ("Open in a new window"). */
@@ -147,9 +160,20 @@ function focused(): BrowserWindow | null {
   return Windows.getFocusedWindow() ?? projectWindows()[0]?.window ?? null
 }
 
+/** When each window was last sent a menu command: what the page does with it, opening a window too, is the person's
+ * act, though no click or key reached the page. */
+const commanded = new Map<number, number>()
+
 function command(id: CommandId): void {
   const w = focused()
-  if (w && wins.get(w.webContents.id)?.kind.kind === 'project') w.webContents.send(EVENTS.command, id)
+  if (!w || wins.get(w.webContents.id)?.kind.kind !== 'project') return
+  commanded.set(w.webContents.id, Date.now())
+  w.webContents.send(EVENTS.command, id)
+}
+
+/** A window may open another only on the person's act: a click or a key in it, or a menu command just sent to it. */
+function personAsked(sender: number, active: boolean): boolean {
+  return active || Date.now() - (commanded.get(sender) ?? 0) < 2000
 }
 
 function buildMenu(): void {
@@ -167,9 +191,9 @@ function startDeps(onStep?: (s: Step) => void) {
   return { env, mac, daemon: bins.daemon, aloft: bins.aloft, socket: where!.socket, port: portArg() ?? (scratch ? 0 : undefined), onStep }
 }
 
-/** Main's connection is up: keep the state current, and open the windows. */
+/** Main's connection is up: keep the state current, and open the windows. It becomes main's only once its state has
+ * come: a connection that drops before (the daemon restarting meanwhile) is let go, and main looks again. */
 async function connected(m: { client: Client; port: number }, windows: 'restore' | 'none'): Promise<void> {
-  main = m
   const c = m.client
   const sync = async () => {
     const s = await c.sync()
@@ -187,18 +211,41 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     buildMenu()
   })
   c.onResync(() => void sync().catch(() => {}))
-  await sync()
+  // Watched before the state is asked for, so a close at any point is seen.
+  void c.closed.then(({ code }) => onMainClosed(c, code))
+  try {
+    await sync()
+  } catch {
+    c.close()
+    lookAgain(windows)
+    return
+  }
+  main = m
+  // Windows opened on an earlier port (a daemon back on another one): the same page on this port. The kind is the one
+  // the window's guard holds, so its navigation rule moves with it.
+  for (const [id, r] of wins) {
+    if (r.kind.kind !== 'project' || r.kind.port === m.port || r.window.isDestroyed()) continue
+    const was = `http://localhost:${r.kind.port}`
+    const url = r.window.webContents.getURL()
+    r.kind.port = m.port
+    refused.delete(id)
+    const here = url.startsWith(`${was}/`) ? `http://localhost:${m.port}${url.slice(was.length)}` : startUrl(r.kind)
+    void r.window.loadURL(here).catch(() => {})
+  }
   for (const id of refused) {
     const r = wins.get(id)
     if (r && !r.window.isDestroyed()) r.window.webContents.reload()
   }
   refused.clear()
-  void c.closed.then(({ code }) => onMainClosed(c, code))
   if (windows === 'restore') {
     // Only windows of projects that still exist come back.
     const saved = (await savedWindows()).filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
     if (saved.length === 0) open({ kind: 'project', project: null, port: m.port })
-    for (const s of saved.slice(0, MAX_WINDOWS)) open({ kind: 'project', project: s.project, port: m.port, bounds: s.bounds })
+    const areas = screen.getAllDisplays().map((d) => d.workArea)
+    for (const s of saved.slice(0, MAX_WINDOWS)) {
+      const bounds = s.bounds && onScreen(s.bounds, areas) ? s.bounds : undefined
+      open({ kind: 'project', project: s.project, port: m.port, bounds })
+    }
   }
 }
 
@@ -208,10 +255,15 @@ function onMainClosed(c: Client, code: number): void {
   if (code === CLOSE_DAEMON_STOPPED) return void stopped()
   if (quitting) return
   // The daemon restarted or went away: look for it again; the pages reconnect by themselves.
+  lookAgain('none')
+}
+
+/** Looks for the daemon again, every second, until main has a connection; `windows`: what to open once it has. */
+function lookAgain(windows: 'restore' | 'none'): void {
   const again = async () => {
     if (quitting || stopping || main || !where) return
     const m = await connectMain(where.socket)
-    if (m) await connected(m, 'none').catch(() => {})
+    if (m) await connected(m, windows).catch(() => {})
     else setTimeout(() => void again(), 1000)
   }
   setTimeout(() => void again(), 500)
@@ -221,7 +273,7 @@ function onMainClosed(c: Client, code: number): void {
  * ends; on macOS it stays in the Dock, and a click on it starts agentloft again. */
 function stopped(): void {
   stopping = true
-  void saveWindows().finally(() => {
+  void saveWindows(true).finally(() => {
     for (const { window } of wins.values()) if (!window.isDestroyed()) window.close()
     if (!mac) {
       quitting = true
@@ -253,10 +305,35 @@ async function boot(): Promise<void> {
 
 // ── the bridge ──
 
-async function loginItem(): Promise<'on' | 'off' | 'foreign'> {
+/** Asks `aloft service status` once for all the windows asking at the same moment. */
+const loginStatus = coalesce(async (): Promise<'on' | 'off' | 'foreign'> => {
   const s = await serviceStatus(bins.aloft, env)
   return s?.file === 'ours' ? 'on' : s?.file === 'foreign' ? 'foreign' : 'off'
+})
+
+async function loginItem(): Promise<'on' | 'off' | 'foreign'> {
+  // The login item belongs to the real data folder: a throwaway run neither shows nor changes it (Settings hides it).
+  if (scratch) throw new Error('no login item for a throwaway data folder')
+  return loginStatus()
 }
+
+/** D2: the system's confirmation, in words from main's own model, then the approval the daemon mints for it. */
+async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden>[2]): Promise<string | null> {
+  // The words come from main's own model: the project's name and its tabs' titles, never the page's.
+  let seen: ProjectSeen | null = null
+  if (what.kind === 'invite') {
+    const p = model.projects.find((q) => q.id === what.project)
+    if (!p) return null
+    const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
+    seen = { name: p.name, tabs }
+  }
+  const w = Windows.fromWebContents(e.sender)
+  if (!(await confirmWiden(dialog, w, what, seen, mac)) || !main) return null
+  return (await main.client.call('access.approve', { what })).approval
+}
+
+/** Windows with a confirmation open: one at a time each, so a page cannot stack them. */
+const confirming = new Set<number>()
 
 const handlers: Handlers = {
   ticket: async () => {
@@ -264,21 +341,22 @@ const handlers: Handlers = {
     return (await main.client.call('access.windowTicket', {})).ticket
   },
   confirmWiden: async (e, ...[what]: [Parameters<typeof confirmWiden>[2]]) => {
-    if (!main) return null
-    // The words come from main's own model: the project's name and its tabs' titles, never the page's.
-    let seen: ProjectSeen | null = null
-    if (what.kind === 'invite') {
-      const p = model.projects.find((q) => q.id === what.project)
-      if (!p) return null
-      const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
-      seen = { name: p.name, tabs }
+    if (!main || confirming.has(e.sender.id)) return null
+    confirming.add(e.sender.id)
+    try {
+      return await widen(e, what)
+    } finally {
+      confirming.delete(e.sender.id)
     }
-    const w = Windows.fromWebContents(e.sender)
-    if (!(await confirmWiden(dialog, w, what, seen, mac)) || !main) return null
-    return (await main.client.call('access.approve', { what })).approval
   },
-  openProject: async (_e, ...[id]: [ProjectId]) => openProject(id),
-  openWindow: async (_e, ...[id]: [ProjectId]) => openProject(id, true),
+  openProject: async (e, ...[id, active]: [ProjectId, boolean]) => {
+    if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
+    openProject(id)
+  },
+  openWindow: async (e, ...[id, active]: [ProjectId, boolean]) => {
+    if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
+    openProject(id, true)
+  },
   // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
   openLink: async (_e, ...[url]: [string]) => {
     const target = linkTarget(url)
@@ -288,6 +366,7 @@ const handlers: Handlers = {
   quit: async () => void explicitQuit(),
   loginItem: async () => loginItem(),
   setLoginItem: async (e, ...[on]: [boolean]) => {
+    if (scratch) throw new Error('no login item for a throwaway data folder')
     if (on) {
       const where = mac ? 'a login item (a launchd agent)' : 'a systemd user service'
       const yes = await ask(dialog, Windows.fromWebContents(e.sender), {
@@ -331,8 +410,9 @@ async function firstRunStart(e: IpcMainInvokeEvent, how: How): Promise<void> {
   const m = await connectMain(where.socket)
   if (!m) return progress({ step: 'signin', state: 'failed', text: 'agentloft started but did not let the app in' })
   progress({ step: 'signin', state: 'done' })
+  // The first-run window goes when a project window opens (open), not here: a daemon gone before its state leaves
+  // main looking again, and closing the last window now would end the app.
   await connected(m, 'restore')
-  for (const { window, kind } of wins.values()) if (kind.kind === 'firstRun') window.close()
 }
 
 // ── quit ──
@@ -347,13 +427,16 @@ async function explicitQuit(): Promise<void> {
       const m = main
       if (!m) return
       stopping = true
-      await saveWindows()
-      await m.client.call('daemon.stop', {}).catch(() => {})
-      await Promise.race([m.client.closed, new Promise((r) => setTimeout(r, 10_000))])
+      await saveWindows(true)
+      // One deadline over the request and the wait: a daemon that hangs does not hang Quit.
+      await within((async () => {
+        await m.client.call('daemon.stop', {}).catch(() => {})
+        await m.client.closed
+      })(), 10_000)
     },
     exit: () => {
       quitting = true
-      void saveWindows().finally(() => app.quit())
+      void saveWindows(true).finally(() => app.quit())
     },
   })
 }
@@ -380,7 +463,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (mac || stopping) return
     quitting = true
-    app.quit()
+    void pendingSave().finally(() => app.quit())
   })
 
   app.on('activate', () => {

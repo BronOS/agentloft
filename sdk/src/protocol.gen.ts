@@ -592,7 +592,7 @@ export type Methods = {
   "access.revokeInvite": { params: AccessRevokeInviteParams; result: Empty };
   /** Remove a guest: its windows are closed at once and its link stops working. Requires `access.narrow`. */
   "access.removeGuest": { params: AccessRemoveGuestParams; result: Empty };
-  /** Remove a paired device: its windows are closed at once. This Mac cannot be removed. Requires `access.narrow`. */
+  /** Remove a paired device: its windows are closed at once. This computer cannot be removed. Requires `access.narrow`. */
   "access.removeDevice": { params: AccessRemoveDeviceParams; result: Empty };
   /** A one-time link that signs a browser on this machine in as the owner (`aloft open`). Requires `access.widen`. */
   "access.pairLink": { params: AccessPairLinkParams; result: AccessPairLinkResult };

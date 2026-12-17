@@ -38,8 +38,9 @@ contextBridge.exposeInMainWorld('agentloft', {
   platform: process.platform === 'darwin' ? 'mac' : 'linux',
   ticket: () => call('ticket'),
   confirmWiden: (what: unknown) => call('confirmWiden', what),
-  openProject: (id: unknown) => call('openProject', id),
-  openWindow: (id: unknown) => call('openWindow', id),
+  // Whether this comes from a click or a key: main opens no window for a script on its own.
+  openProject: (id: unknown) => call('openProject', id, navigator.userActivation.isActive),
+  openWindow: (id: unknown) => call('openWindow', id, navigator.userActivation.isActive),
   // Only during a click or a key press: a script cannot open links by itself.
   openLink: (url: unknown) =>
     navigator.userActivation.isActive ? call('openLink', url) : Promise.reject(new Error('a link opens only on a click')),

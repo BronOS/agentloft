@@ -94,11 +94,11 @@ function SplitItems({ terminal }: { terminal: number }) {
     void actions.move({ kind: 'terminal', terminal: x.terminal }, { kind: 'beside', pane: terminal, side })
   return (
     <>
-      <MenuItem onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'right' } })}>
+      <MenuItem command="splitRight" onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'right' } })}>
         <Icon name="plus" />
         <span className="al-lbl">New shell to the right</span>
       </MenuItem>
-      <MenuItem onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'down' } })}>
+      <MenuItem command="splitDown" onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'down' } })}>
         <Icon name="plus" />
         <span className="al-lbl">New shell below</span>
       </MenuItem>
@@ -210,7 +210,7 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
         <span className="al-lbl">Fit to this screen</span>
       </MenuItem>
       <hr />
-      <MenuItem danger onSelect={() => actions.close([terminal])}>
+      <MenuItem danger command="closeTab" onSelect={() => actions.close([terminal])}>
         <Icon name="close" />
         <span className="al-lbl">Close</span>
       </MenuItem>

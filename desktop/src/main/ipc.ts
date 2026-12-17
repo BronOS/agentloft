@@ -28,6 +28,8 @@ function plainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype
 }
 
+const MAIL = /^[A-Za-z0-9.!#$&'*+/=^_`{|}~-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$/
+
 /** What a link the page hands to the system becomes: web pages as they are, a mail link with its address only (a
  * `?attach=` or `body=` is a mail program's business, not a page's), anything else nothing. */
 export function linkTarget(url: string): string | null {
@@ -38,7 +40,8 @@ export function linkTarget(url: string): string | null {
   } catch {
     return null
   }
-  if (u.protocol === 'mailto:') return u.pathname ? `mailto:${u.pathname}` : null
+  // One plain address: no `%` (an encoded line break or comma would add headers or recipients), no list.
+  if (u.protocol === 'mailto:') return MAIL.test(u.pathname) ? `mailto:${u.pathname}` : null
   if ((u.protocol === 'https:' || u.protocol === 'http:') && u.username === '' && u.password === '') return u.href
   return null
 }
@@ -79,7 +82,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     }
     case 'openProject':
     case 'openWindow':
-      return args.length === 1 && projectId(args[0]) ? [args[0]] : null
+      // The preload adds whether the person's click or key is behind it.
+      return args.length === 2 && projectId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
     case 'openLink':
       return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
     case 'setLoginItem':

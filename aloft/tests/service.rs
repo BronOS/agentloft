@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::Duration;
 
-use aloft::service::{self, FileState, Manager, Os, Session};
+use aloft::service::{self, Dirs, FileState, Manager, Os, Session, SystemManager};
 
 /// A number no other call in this process gets: the clock alone can repeat (macOS counts microseconds), so two tests
 /// running at once could name the same folder.
@@ -88,7 +88,7 @@ fn session(os: Os) -> Session {
 }
 
 fn where_(os: Os, home: &Path) -> PathBuf {
-    service::file(os, home, &a_daemon(), &session(os)).0
+    service::file(os, &Dirs::at(home), &a_daemon(), &session(os)).0
 }
 
 /// The names in a folder, sorted.
@@ -124,7 +124,7 @@ fn an_agent_cannot_touch_the_service() {
     let home = folder.0.to_str().unwrap();
     // An installed service of ours, which an agent's uninstall must not reach.
     let os = Os::current().expect("built for macOS or Linux");
-    let (path, bytes) = service::file(os, &folder.0, &a_daemon(), &session(os));
+    let (path, bytes) = service::file(os, &Dirs::at(&folder.0), &a_daemon(), &session(os));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, &bytes).unwrap();
 
@@ -166,9 +166,14 @@ fn a_throwaway_folder_gets_no_service() {
 
     let data_dir = |k: &str| k == "AGENTLOFT_DATA_DIR";
     assert!(service::refusal("install", data_dir).is_some());
-    // Looking and removing write no unit, so they work with a throwaway folder set.
+    // Looking writes nothing; removing would remove the person's real service, which is not the throwaway folder's.
     assert!(service::refusal("status", data_dir).is_none());
-    assert!(service::refusal("uninstall", data_dir).is_none());
+    assert!(service::refusal("uninstall", data_dir).is_some());
+    let out =
+        aloft(&["service", "uninstall"], folder.0.to_str().unwrap(), &[("AGENTLOFT_DATA_DIR", "/tmp/aloft-throwaway")]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("AGENTLOFT_DATA_DIR is set"), "{said}");
 }
 
 #[test]
@@ -179,11 +184,11 @@ fn removing_the_service_ends_nothing() {
     for os in BOTH {
         let folder = Folder::new();
         let m = FakeManager::fine();
-        service::install(os, &folder.0, &a_daemon(), &session(os), &m).unwrap();
+        service::install(os, &Dirs::at(&folder.0), &a_daemon(), &session(os), &m).unwrap();
         assert_eq!(service::state(&where_(os, &folder.0)).unwrap(), FileState::Ours);
-        assert!(service::uninstall(os, &folder.0, &m).unwrap(), "{os:?}: there was one to remove");
+        assert!(service::uninstall(os, &Dirs::at(&folder.0), &m).unwrap(), "{os:?}: there was one to remove");
         assert_eq!(service::state(&where_(os, &folder.0)).unwrap(), FileState::None, "{os:?}");
-        assert!(!service::uninstall(os, &folder.0, &m).unwrap(), "{os:?}: a second time, nothing to remove");
+        assert!(!service::uninstall(os, &Dirs::at(&folder.0), &m).unwrap(), "{os:?}: a second time, nothing to remove");
 
         let calls = m.calls();
         for call in &calls {
@@ -197,7 +202,7 @@ fn removing_the_service_ends_nothing() {
     // macOS: a service still loaded from before (removing it stopped nothing) takes a new install without bootstrap.
     let folder = Folder::new();
     let loaded = FakeManager::new(|_| (0, ""));
-    service::install(Os::Mac, &folder.0, &a_daemon(), &session(Os::Mac), &loaded).unwrap();
+    service::install(Os::Mac, &Dirs::at(&folder.0), &a_daemon(), &session(Os::Mac), &loaded).unwrap();
     let calls = loaded.calls();
     assert!(!calls.iter().any(|c| c.contains(&"bootstrap".to_string())), "{calls:?}");
     assert_eq!(service::state(&where_(Os::Mac, &folder.0)).unwrap(), FileState::Ours);
@@ -212,11 +217,11 @@ fn a_foreign_file_is_left_alone() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "someone else's\n").unwrap();
         let m = FakeManager::fine();
-        let err = service::install(os, &folder.0, &a_daemon(), &session(os), &m).unwrap_err();
+        let err = service::install(os, &Dirs::at(&folder.0), &a_daemon(), &session(os), &m).unwrap_err();
         assert!(err.contains("was not written by aloft"), "{err}");
-        assert!(service::uninstall(os, &folder.0, &m).is_err());
+        assert!(service::uninstall(os, &Dirs::at(&folder.0), &m).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "someone else's\n", "{os:?}");
-        assert_eq!(service::status(os, &folder.0, &m).file, FileState::Foreign);
+        assert_eq!(service::status(os, &Dirs::at(&folder.0), &m).file, FileState::Foreign);
         assert!(m.calls().iter().all(|c| c.contains(&"is-active".to_string()) || c.contains(&"print".to_string())));
 
         // A link at the path, even to a file with our marker, is not ours: neither the link nor its target changes.
@@ -224,21 +229,21 @@ fn a_foreign_file_is_left_alone() {
         let path = where_(os, &folder.0);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let target = folder.0.join("elsewhere");
-        let ours = service::file(os, &folder.0, &a_daemon(), &session(os)).1;
+        let ours = service::file(os, &Dirs::at(&folder.0), &a_daemon(), &session(os)).1;
         std::fs::write(&target, &ours).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
         let m = FakeManager::fine();
-        assert!(service::install(os, &folder.0, &a_daemon(), &session(os), &m).is_err());
-        assert!(service::uninstall(os, &folder.0, &m).is_err());
+        assert!(service::install(os, &Dirs::at(&folder.0), &a_daemon(), &session(os), &m).is_err());
+        assert!(service::uninstall(os, &Dirs::at(&folder.0), &m).is_err());
         assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink(), "{os:?}: still the link");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), ours, "{os:?}: its target untouched");
-        assert_eq!(service::status(os, &folder.0, &m).file, FileState::Foreign);
+        assert_eq!(service::status(os, &Dirs::at(&folder.0), &m).file, FileState::Foreign);
 
         // Our own file is replaced by a new install.
         let folder = Folder::new();
         let m = FakeManager::fine();
-        service::install(os, &folder.0, &a_daemon(), &session(os), &m).unwrap();
-        service::install(os, &folder.0, &a_daemon(), &Session::default(), &m).unwrap();
+        service::install(os, &Dirs::at(&folder.0), &a_daemon(), &session(os), &m).unwrap();
+        service::install(os, &Dirs::at(&folder.0), &a_daemon(), &Session::default(), &m).unwrap();
         let path = where_(os, &folder.0);
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o644, "{os:?}");
@@ -255,7 +260,7 @@ fn the_files_are_golden() {
         (Os::Linux, "/home/u", Session::default(), include_str!("service/agentloft-server.service")),
     ];
     for (os, home, s, golden) in cases {
-        let (where_, bytes) = service::file(os, Path::new(home), daemon, &s);
+        let (where_, bytes) = service::file(os, &Dirs::at(Path::new(home)), daemon, &s);
         assert_eq!(bytes, golden, "{os:?} {s:?}");
         assert!(where_.starts_with(home) && where_.is_absolute(), "{}", where_.display());
         for secret in ["AGENTLOFT_DATA_DIR", "TOKEN", "local-token"] {
@@ -263,23 +268,57 @@ fn the_files_are_golden() {
         }
     }
     assert!(
-        service::file(Os::Linux, Path::new("/h"), daemon, &Session::default())
+        service::file(Os::Linux, &Dirs::at(Path::new("/h")), daemon, &Session::default())
             .0
             .ends_with(".config/systemd/user/agentloft.service")
     );
     assert!(
-        service::file(Os::Mac, Path::new("/h"), daemon, &Session::default())
+        service::file(Os::Mac, &Dirs::at(Path::new("/h")), daemon, &Session::default())
             .0
             .ends_with("Library/LaunchAgents/dev.agentloft.daemon.plist")
     );
 
     // A path with a space, a % and a $ stays one word in the unit and plain text in the plist.
     let odd = Path::new("/opt/a b/100%/$x & <y>");
-    let unit = service::file(Os::Linux, Path::new("/h"), odd, &Session::default()).1;
-    assert!(unit.contains("ExecStart=\"/opt/a b/100%%/$$x & <y>\"\n"), "{unit}");
-    let plist = service::file(Os::Mac, Path::new("/h"), odd, &Session::default()).1;
+    let unit = service::file(Os::Linux, &Dirs::at(Path::new("/h")), odd, &Session::default()).1;
+    // systemd takes the executable's word as written, but for `%`: a `$$` there would be two dollars.
+    assert!(unit.contains("ExecStart=\"/opt/a b/100%%/$x & <y>\"\n"), "{unit}");
+    let plist = service::file(Os::Mac, &Dirs::at(Path::new("/h")), odd, &Session::default()).1;
     assert!(plist.contains("<string>/opt/a b/100%/$x &amp; &lt;y&gt;</string>"), "{plist}");
     assert!(!plist.contains("<key>PATH</key>"), "no PATH key without the login shell's");
+}
+
+#[test]
+fn the_unit_goes_under_the_config_folder() {
+    let daemon = Path::new("/opt/agentloft/agentloft-daemon");
+    let unit = |dirs: &Dirs| service::file(Os::Linux, dirs, daemon, &Session::default()).0;
+    let home = Path::new("/home/u");
+    let cfg = Dirs::new(home, Some(std::ffi::OsStr::new("/cfg")));
+    assert_eq!(unit(&cfg), Path::new("/cfg/systemd/user/agentloft.service"));
+    assert_eq!(unit(&Dirs::at(home)), Path::new("/home/u/.config/systemd/user/agentloft.service"));
+    let relative = Dirs::new(home, Some(std::ffi::OsStr::new("cfg")));
+    assert_eq!(
+        unit(&relative),
+        Path::new("/home/u/.config/systemd/user/agentloft.service"),
+        "a relative one is ignored"
+    );
+    // launchd has no such folder.
+    let mac = service::file(Os::Mac, &cfg, daemon, &Session::default()).0;
+    assert_eq!(mac, Path::new("/home/u/Library/LaunchAgents/dev.agentloft.daemon.plist"));
+}
+
+/// A program that ends but leaves a child of its own holding its output (a login profile that starts something) does
+/// not hold the run past its limit: what it wrote comes back, the child still running.
+#[test]
+fn a_child_left_on_the_output_does_not_hold_the_run() {
+    let m = SystemManager { limit: Duration::from_secs(1) };
+    let out = m.run("sh", &["-c", "sleep 30 & printf '%s' $!"]).unwrap();
+    let pid = String::from_utf8(out.stdout).unwrap();
+    let pid: u32 = pid.trim().parse().unwrap_or_else(|_| panic!("the child's pid: {pid:?}"));
+    let alive = Command::new("kill").args(["-0", &pid.to_string()]).status().is_ok_and(|s| s.success());
+    // The sleep this test started, by the pid it printed.
+    let _ = Command::new("kill").arg(pid.to_string()).status();
+    assert!(alive, "the run waited for the child holding its output to end");
 }
 
 #[test]
@@ -304,7 +343,8 @@ fn the_system_accepts_the_files() {
     let mut checked = 0;
     if exists("systemd-analyze") {
         for graphical in [true, false] {
-            let (_, bytes) = service::file(Os::Linux, &folder.0, &a_daemon(), &Session { graphical, path: None });
+            let (_, bytes) =
+                service::file(Os::Linux, &Dirs::at(&folder.0), &a_daemon(), &Session { graphical, path: None });
             let unit = folder.0.join("agentloft.service");
             std::fs::write(&unit, bytes).unwrap();
             let out = Command::new("systemd-analyze").args(["--user", "verify"]).arg(&unit).output().unwrap();
@@ -313,9 +353,22 @@ fn the_system_accepts_the_files() {
             checked += 1;
         }
     }
+    if exists("systemd-analyze") {
+        // A `$` in the daemon's path: systemd must find the executable as written.
+        let dir = folder.0.join("a$b");
+        std::fs::create_dir(&dir).unwrap();
+        let daemon = dir.join("agentloft-daemon");
+        std::os::unix::fs::symlink(a_daemon(), &daemon).unwrap();
+        let (_, bytes) = service::file(Os::Linux, &Dirs::at(&folder.0), &daemon, &Session::default());
+        let unit = folder.0.join("dollar.service");
+        std::fs::write(&unit, bytes).unwrap();
+        let out = Command::new("systemd-analyze").args(["--user", "verify"]).arg(&unit).output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && !said.contains("dollar.service:"), "a $ in the path: {said}");
+    }
     if exists("plutil") {
         let s = Session { graphical: false, path: Some("/usr/bin:/bin".into()) };
-        let (_, bytes) = service::file(Os::Mac, &folder.0, &a_daemon(), &s);
+        let (_, bytes) = service::file(Os::Mac, &Dirs::at(&folder.0), &a_daemon(), &s);
         let plist = folder.0.join("dev.agentloft.daemon.plist");
         std::fs::write(&plist, bytes).unwrap();
         let out = Command::new("plutil").arg("-lint").arg(&plist).output().unwrap();
@@ -339,7 +392,7 @@ fn a_failed_install_leaves_nothing() {
                 (0, "")
             }
         });
-        let err = service::install(os, &folder.0, &a_daemon(), &session(os), &refuses);
+        let err = service::install(os, &Dirs::at(&folder.0), &a_daemon(), &session(os), &refuses);
         assert!(err.is_err(), "{os:?}");
         let path = where_(os, &folder.0);
         assert!(names(path.parent().unwrap()).is_empty(), "{os:?}: {:?}", names(path.parent().unwrap()));
@@ -351,17 +404,17 @@ fn a_failed_install_leaves_nothing() {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
         let m = FakeManager::fine();
-        assert!(service::install(os, &folder.0, &a_daemon(), &session(os), &m).is_err(), "{os:?}");
+        assert!(service::install(os, &Dirs::at(&folder.0), &a_daemon(), &session(os), &m).is_err(), "{os:?}");
         assert!(names(dir).is_empty(), "{os:?}: {:?}", names(dir));
         assert!(m.calls().is_empty(), "{os:?}: nothing to start: {:?}", m.calls());
 
         // No daemon at the path: refused before anything is written.
         let folder = Folder::new();
         let m = FakeManager::fine();
-        let err = service::install(os, &folder.0, &folder.0.join("nothing"), &session(os), &m).unwrap_err();
+        let err = service::install(os, &Dirs::at(&folder.0), &folder.0.join("nothing"), &session(os), &m).unwrap_err();
         assert!(err.contains("no daemon there"), "{err}");
         assert!(names(&folder.0).is_empty());
-        assert!(service::install(os, &folder.0, Path::new("relative/daemon"), &session(os), &m).is_err());
+        assert!(service::install(os, &Dirs::at(&folder.0), Path::new("relative/daemon"), &session(os), &m).is_err());
     }
 }
 
@@ -398,7 +451,7 @@ fn run_once(daemon: &Path, args: &[&str], end: impl FnOnce(&str, &Path)) -> Stri
     let name = format!("aloft-test-{}-{nanos}-{}.service", std::process::id(), unique());
     let _guard = Transient(name.clone());
 
-    let (_, unit) = service::file(Os::Linux, &folder.0, daemon, &Session::default());
+    let (_, unit) = service::file(Os::Linux, &Dirs::at(&folder.0), daemon, &Session::default());
     let service_section = unit.split("[Service]").nth(1).unwrap().split("\n[").next().unwrap();
     let mut cmd = Command::new("systemd-run");
     cmd.args(["--user", "--wait", "--collect", "--unit", &name]);

@@ -63,7 +63,7 @@ function DeviceRow({ d, me }: { d: DeviceInfo; me: string | null }) {
         </small>
       </div>
       {d.id === LOCAL_DEVICE ? (
-        // This Mac holds the local token file: the daemon refuses to remove it, so nothing offers to. Another
+        // This computer holds the local token file: the daemon refuses to remove it, so nothing offers to. Another
         // trusted device can still be removed.
         <small className="hint">Always has access</small>
       ) : (
@@ -179,8 +179,8 @@ export function Access() {
             </Group>
           )
         })}
-      <Group title="This Mac">
-        <Row label="Open agentloft in a browser on this Mac" help="Prints a one-time sign-in link in the terminal: aloft open">
+      <Group title="This computer">
+        <Row label="Open agentloft in a browser on this computer" help="Prints a one-time sign-in link in the terminal: aloft open">
           <button type="button" onClick={() => void copyText('aloft open').then(setCopied)}>
             {copied ? 'Copied' : 'Copy command'}
           </button>

@@ -19,6 +19,8 @@ afterEach(() => {
 
 const project = { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: '/tmp/harbor' } as const
 const tabs = [tab(1, 'zsh'), tab(2, 'pnpm dev', { kind: 'command', argv: ['pnpm', 'dev'] }), tab(3, 'logs')]
+/** A tab's checkbox, by its title tN. */
+const box = (n: number) => screen.getByRole('checkbox', { name: new RegExp(`t${n}$`) }) as HTMLInputElement
 const made = { invite: 'i1', link: 'http://localhost:7433/join#secret-secret-secret', expiresAt: '2026-12-15T21:00:00Z' }
 
 function open() {
@@ -65,7 +67,7 @@ describe('InviteDialog', () => {
 
   it('warns that the link works on this Mac only, and that scrollback is shared', () => {
     open()
-    expect(screen.getByText(/the link works in a browser on this Mac/)).toBeTruthy()
+    expect(screen.getByText(/the link works in a browser on this computer/)).toBeTruthy()
     expect(screen.getByText(/their scrollback included/)).toBeTruthy()
   })
 
@@ -101,6 +103,41 @@ describe('InviteDialog in the desktop app', () => {
     expect(calls).toEqual([
       { method: 'access.invite', params: { project: 'p1', name: 'Guest', scope: 'all', tabs: [], expires: 'hour', approval: 'approval-1' } },
     ])
+  })
+
+  it('names at most 8 tabs, says so before the click, and offers all tabs instead: never a refused approval', async () => {
+    const asked: unknown[] = []
+    app.bridge = { platform: 'linux', confirmWiden: async (what) => (asked.push(what), 'approval-1') }
+    const many = Array.from({ length: 10 }, (_, i) => tab(i + 1, `t${i + 1}`))
+    const { calls } = renderInApp(<InviteDialog project={project} tabs={many} open onClose={() => {}} />, {
+      tabs: many,
+      answer: (m) => (m === 'access.invite' ? made : {}),
+    })
+    fireEvent.click(screen.getByLabelText('Only these tabs'))
+    for (let i = 1; i <= 8; i++) fireEvent.click(box(i))
+    const ninth = box(9)
+    expect(ninth.disabled, 'a ninth tab cannot be picked').toBe(true)
+    expect(ninth.getAttribute('aria-describedby'), 'and it says why').toBeTruthy()
+    expect(screen.getByText(/at most 8 tabs by name/)).toBeTruthy()
+    fireEvent.click(ninth)
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create link' })))
+    expect((asked[0] as { tabs: number[] }).tabs).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    // More than that: all tabs, offered right there.
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Done' })))
+    fireEvent.click(screen.getByLabelText('Only these tabs'))
+    for (let i = 1; i <= 8; i++) fireEvent.click(box(i))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Share all tabs instead' })))
+    expect((screen.getByLabelText('All tabs, and new ones') as HTMLInputElement).checked).toBe(true)
+    expect(calls.filter((c) => c.method === 'access.invite')).toHaveLength(1)
+  })
+
+  it('in a browser there is no confirmation, so no limit', () => {
+    const many = Array.from({ length: 10 }, (_, i) => tab(i + 1, `t${i + 1}`))
+    renderInApp(<InviteDialog project={project} tabs={many} open onClose={() => {}} />, { tabs: many })
+    fireEvent.click(screen.getByLabelText('Only these tabs'))
+    for (let i = 1; i <= 9; i++) fireEvent.click(box(i))
+    expect((box(10)).disabled).toBe(false)
+    expect(screen.queryByText(/at most 8 tabs by name/)).toBeNull()
   })
 
   it('a failed confirmation is a no', async () => {

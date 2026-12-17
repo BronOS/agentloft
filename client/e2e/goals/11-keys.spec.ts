@@ -68,10 +68,15 @@ test('a scheme switch takes effect in the open window: Ctrl+J is the app’s und
   const select = settings.getByRole('combobox', { name: 'Scheme on this computer' })
   const value = await select.locator('option', { hasText: /^Ctrl\+Shift/ }).getAttribute('value')
   await select.selectOption(value!)
-  const mac = await settings.evaluate(() => /mac/i.test(navigator.platform))
+  // The row is this computer's kind and nothing else: one of the two schemes turns Ctrl+Shift, the other stays Ctrl.
+  // Which one is the app's to tell: Playwright's desktop Chrome says Windows in its user agent on every system, while
+  // navigator.platform says the real one, so the spec does not guess.
   await expect
-    .poll(async () => (await owner.call('state.sync', {})).settings!.keyPreset[mac ? 'mac' : 'other'])
-    .toBe('ctrlShift')
+    .poll(async () => {
+      const { mac, other } = (await owner.call('state.sync', {})).settings!.keyPreset
+      return [mac, other].toSorted()
+    })
+    .toEqual(['ctrl', 'ctrlShift'])
   await owner.call('settings.set', { key: 'keyPreset', value: { mac: 'ctrlShift', other: 'ctrlShift' } })
   await settings.close()
 

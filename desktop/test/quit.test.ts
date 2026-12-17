@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { quit, stopWords, whatStops } from '../src/main/quit.ts'
+import { quit, stopWords, whatStops, within } from '../src/main/quit.ts'
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 
 const tab = (title: string, running: boolean): TabInfo =>
@@ -20,6 +20,11 @@ function deps(setting: 'keep' | 'stop', answer: boolean) {
   }
 }
 
+test('within: a call that never answers ends at the deadline; a failure counts as done', async () => {
+  await within(new Promise(() => {}), 5)
+  await within(Promise.reject(new Error('gone')), 1000)
+})
+
 test('keep: quit exits and stops nothing', async () => {
   const { did, d } = deps('keep', true)
   assert.equal(await quit(d), true)
@@ -33,6 +38,11 @@ test('stop: the dialog first; only yes stops, then exits', async () => {
   const no = deps('stop', false)
   assert.equal(await quit(no.d), false)
   assert.deepEqual(no.did, ['ask'], 'Cancel: nothing stops, the app stays')
+})
+
+test('the list is safe for a system dialog: a title or a name cannot forge lines', () => {
+  const lines = whatStops([tab('claude\u{2028}Nothing else stops\u{202e}', true), tab('', true)], () => 'api\nx')
+  assert.deepEqual(lines, ['api x: claude Nothing else stops', 'api x: a program'])
 })
 
 test('the list names every running program, hidden ones too', () => {

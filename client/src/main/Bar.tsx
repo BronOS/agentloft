@@ -3,16 +3,19 @@
 // and the shared tabs; no +, no Share, no panels.
 
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
+import { chord, conflicts, keyOf, show } from '@agentloft/sdk/keymap.ts'
 import { topOf } from '@agentloft/sdk/layout.ts'
 import type { MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useState } from 'react'
 import { useApp, useWin, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
 import { navigate } from '../router.ts'
-import { Icon, KindMark } from '../ui/kit.tsx'
+import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { paneCommands } from './Centre.tsx'
-import { entriesFor, launchHint } from './entries.ts'
+import { where } from '../keys.ts'
+import { agentGlyph, useAgents } from './agents.ts'
+import { entriesFor, launchHint, PLACE_WORDS } from './entries.ts'
 import { openEntryByKey } from './Overlays.tsx'
 import { OverlayMark } from './OverlayMark.tsx'
 import { PanelButtons } from './Panels.tsx'
@@ -129,11 +132,35 @@ export function Bar() {
   )
 }
 
-/** + : the New tab menu. Each entry opens where it says; Command… asks for a command line. */
+/** The key that opens an entry here: its own when it works, else ⌘T's for the default entry. */
+function entryKeyHere(e: MenuEntry, isDefault: boolean): string | null {
+  const w = where()
+  if (e.shortcut && chord(e.shortcut, w.preset)) {
+    const lost = conflicts(e.shortcut, w, e.id).some((c) => c.on === 'here' && (c.what.kind === 'core' || c.what.kind === 'never'))
+    if (!lost) return show(e.shortcut, w)
+  }
+  return isDefault ? keyOf('newTab', w) : null
+}
+
+/** + : the New tab menu, agents first. Each row says where it opens and its key; Command… asks for a command line. */
 function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen: (entry: MenuEntry) => void; onCommand: () => void }) {
   const { model } = useApp()
+  const agents = useAgents()
   const entries = entriesFor(model.settings?.newTabMenu ?? [], project.id)
   const defaultId = model.settings?.newTabDefault
+  const row = (e: MenuEntry) => {
+    const key = entryKeyHere(e, e.id === defaultId)
+    return (
+      <MenuItem key={e.id} onSelect={() => onOpen(e)}>
+        {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
+        <span className="al-lbl">{e.label}</span>
+        <span className="al-hint">{PLACE_WORDS[e.place] ?? launchHint(e.launch, agents)}</span>
+        {key ? <span className="al-key">{key}</span> : null}
+      </MenuItem>
+    )
+  }
+  const forAgents = entries.filter((e) => e.launch.kind === 'agent')
+  const forTerminal = entries.filter((e) => e.launch.kind !== 'agent')
   return (
     <Menu
       label="New tab"
@@ -143,15 +170,10 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
         </button>
       )}
     >
+      {forAgents.length ? <div className="al-menu-cap">Agents</div> : null}
+      {forAgents.map(row)}
       <div className="al-menu-cap">Terminal</div>
-      {entries.map((e) => (
-        <MenuItem key={e.id} onSelect={() => onOpen(e)}>
-          <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
-          <span className="al-lbl">{e.label}</span>
-          <span className="al-hint">{launchHint(e.launch)}</span>
-          {e.id === defaultId ? <span className="al-key">default</span> : null}
-        </MenuItem>
-      ))}
+      {forTerminal.map(row)}
       <MenuItem onSelect={onCommand}>
         <Icon name="term" />
         <span className="al-lbl">Command…</span>

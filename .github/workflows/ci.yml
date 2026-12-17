@@ -53,7 +53,8 @@ jobs:
       - run: pnpm -C sdk typecheck
       - run: pnpm -C sdk test
       # End to end: the real daemon (the debug build from cargo test, which embeds client/dist) in Chromium, and the
-      # CSP check, the layout check and the goal specs (client/e2e/goals, one per Step 3.1 goal) in WebKit too.
+      # CSP check, the layout check and the goal specs (client/e2e/goals, one per goal of Steps 3.1 and 3.2) in WebKit
+      # too.
       # Browsers are installed each run; caching them would need a pinned cache action.
       - run: pnpm -C client exec playwright install --with-deps chromium webkit
       - run: pnpm -C client e2e

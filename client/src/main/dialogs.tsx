@@ -156,7 +156,7 @@ export function OpenProject({
       }
     >
       <form id={`${id}-f`} onSubmit={(e) => void submit(e)} className="al-field">
-        <label htmlFor={`${id}-in`}>Folder on this Mac</label>
+        <label htmlFor={`${id}-in`}>Folder on this computer</label>
         <input
           id={`${id}-in`}
           value={folder}

@@ -67,7 +67,7 @@ pub enum ServerMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PrincipalKind {
-    /// An owner device; `trusted` is read from the device record (only `local`, This Mac, is trusted).
+    /// An owner device; `trusted` is read from the device record (only `local`, this computer, is trusted).
     Owner { device: DeviceId, trusted: bool },
     /// A guest who watches one project.
     Guest { guest: GuestId, project: ProjectId },

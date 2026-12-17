@@ -4,6 +4,9 @@
 // A submenu is a popover inside its menu, right after its item, so opening it keeps the menu open: the pointer over its
 // item, a click, Enter or → opens it; ← or Esc closes it alone and gives the focus back to its item.
 
+import type { CommandId } from '@agentloft/sdk/commands.ts'
+import { keyOf } from '@agentloft/sdk/keymap.ts'
+import { where as here } from '../keys.ts'
 import { Icon } from './kit.tsx'
 import type { IconName } from './icons.ts'
 import {
@@ -256,8 +259,10 @@ export function MenuItem({
   children,
   onSelect,
   danger,
+  command,
   ...rest
-}: { onSelect: () => void; danger?: boolean } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onSelect'>) {
+}: { onSelect: () => void; danger?: boolean; command?: CommandId } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onSelect'>) {
+  const key = command ? keyOf(command, here()) : null
   return (
     <button
       type="button"
@@ -268,6 +273,7 @@ export function MenuItem({
       onClick={onSelect}
     >
       {children}
+      {key ? <kbd className="al-hint al-key" aria-hidden="true">{key}</kbd> : null}
     </button>
   )
 }

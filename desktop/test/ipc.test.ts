@@ -65,10 +65,11 @@ test('arguments must have the exact shape', () => {
   ] as const) {
     assert.equal(approveOf(bad), null, why)
   }
-  assert.deepEqual(argsOf('openProject', ['p1']), ['p1'])
+  assert.deepEqual(argsOf('openProject', ['p1', true]), ['p1', true])
+  assert.equal(argsOf('openProject', ['p1']), null, 'the preload always says whether a click is behind it')
   assert.equal(argsOf('openProject', ['p 1']), null)
-  assert.deepEqual(argsOf('openWindow', ['p1']), ['p1'])
-  assert.equal(argsOf('openWindow', ['p1', true]), null)
+  assert.deepEqual(argsOf('openWindow', ['p1', false]), ['p1', false])
+  assert.equal(argsOf('openWindow', ['p1', 'yes']), null)
   assert.deepEqual(argsOf('setLoginItem', [false]), [false])
   assert.equal(argsOf('setLoginItem', ['true']), null)
   assert.deepEqual(argsOf('openLink', ['https://example.com/']), ['https://example.com/'])

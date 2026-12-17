@@ -22,9 +22,9 @@ pub fn register(r: &mut Router<State>) {
     });
 }
 
-/// A guest's layout and tab list as of `full`, taken at the outbox's seq, recorded as already sent: a list that has not changed
-/// for the guest is not sent again. At `hello` and at every `state.sync`, so a client that never syncs learns
-/// nothing from a change outside its view either.
+/// A guest's layout and tab list as of `full`, taken at the outbox's seq, recorded as already sent (each of its tabs
+/// too, through the list): a list or a tab that has not changed for the guest is not sent again. At `hello` and at
+/// every `state.sync`, so a client that never syncs learns nothing from a change outside its view either.
 pub(crate) fn seed_tab_list(grant: &Grant, full: &StateSnapshot, outbox: &Outbox) {
     if let Grant::Guest { project, .. } = grant {
         let tabs = full.tabs.iter().filter(|t| &t.project == project).cloned().collect();

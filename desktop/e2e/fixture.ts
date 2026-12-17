@@ -81,6 +81,25 @@ export async function launch(sb: Sandbox, args: string[] = []): Promise<Electron
   })
 }
 
+/** Runs `fn(arg)` in the page as during a click (transient user activation), the way the app's own buttons call the
+ * bridge: opening a window needs one. Playwright's own `evaluate` runs as a click too. */
+export const asClick = <A>(page: Page, fn: (arg: A) => unknown, arg: A): Promise<unknown> => inPage(page, fn, arg, true)
+
+/** Runs `fn(arg)` in the page as a script on its own does: no click or key behind it. */
+export const asScript = <A>(page: Page, fn: (arg: A) => unknown, arg: A): Promise<unknown> => inPage(page, fn, arg, false)
+
+async function inPage<A>(page: Page, fn: (arg: A) => unknown, arg: A, userGesture: boolean): Promise<unknown> {
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    const expression = `(${fn.toString()})(${JSON.stringify(arg)})`
+    const r = await cdp.send('Runtime.evaluate', { expression, userGesture, awaitPromise: true, returnByValue: true })
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
+    return r.result.value
+  } finally {
+    await cdp.detach()
+  }
+}
+
 /** A WebSocket on a Unix socket, dialled by its path as it is (a `ws+unix:` URL would read a space or a colon). */
 export const overSocket = (socket: string): globalThis.WebSocket =>
   new WebSocket('ws://localhost/ws', { createConnection: () => connect(socket) }) as unknown as globalThis.WebSocket

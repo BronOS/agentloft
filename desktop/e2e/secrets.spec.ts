@@ -22,8 +22,8 @@ test('nothing is left behind', async () => {
     const secrets = [ticket, local]
     const stores = await r.page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, document.cookie]))
     const proc = await r.app.evaluate(() => JSON.stringify([process.argv, process.env]))
-    const config = join(r.sb.home, '.config/agentloft')
-    const files = filesUnder(config).filter((f) => !/\.(ldb|log)$|Cache|GPUCache|Code Cache/.test(f) || /Local Storage/.test(f))
+    // A throwaway run's profile: beside its data.
+    const files = filesUnder(join(r.sb.data, 'desktop')).filter((f) => !/\.(ldb|log)$|Cache|GPUCache|Code Cache/.test(f) || /Local Storage/.test(f))
     for (const s of secrets) {
       expect(stores.includes(s), 'the page’s storage and address').toBe(false)
       expect(proc.includes(s), 'main’s argv and environment').toBe(false)

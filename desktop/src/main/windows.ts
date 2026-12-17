@@ -6,6 +6,8 @@
 import electron from 'electron'
 import type { BrowserWindow, Rectangle, WebContents, WebPreferences } from 'electron'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import { mkdir, open, rename, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 
 export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; bounds?: Rectangle } | { kind: 'firstRun' }
@@ -104,6 +106,76 @@ export interface Saved {
   bounds?: Rectangle
 }
 
+/** Whether a remembered window would be within reach: enough of it on one of the displays there are now (a work area
+ * each), so that its title bar can be grabbed. A window last on an unplugged display opens where the system puts it.
+ * Displays too small to be real (a headless run reports 1×1) say nothing: with none other, the place is kept. */
+export function onScreen(b: Rectangle, areas: readonly Rectangle[]): boolean {
+  if (b.width <= 0 || b.height <= 0) return false
+  const real = areas.filter((a) => a.width >= 200 && a.height >= 200)
+  if (real.length === 0) return true
+  // Its top 50 px (where the title bar is) inside one work area, and 100 px of its width: its bottom on screen is not
+  // enough, its title bar could be above the top edge.
+  const top = Math.min(50, b.height)
+  return real.some((a) => {
+    const w = Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x)
+    return w >= Math.min(100, b.width) && b.y >= a.y && b.y + top <= a.y + a.height
+  })
+}
+
+/** Writes the list whole: a temporary file beside it, then a rename, so a reader never sees half of one. */
+export async function writeSaved(path: string, list: readonly Saved[]): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const tmp = `${path}.${process.pid}.tmp`
+  await writeFile(tmp, JSON.stringify(list) + '\n', { mode: 0o600 })
+  await rename(tmp, path)
+}
+
+/** `windows.json`'s one writer: a window moved or resized many times is one write of the last list, `delayMs` later,
+ * and writes never overlap. `flush` writes what is pending (or `list`) now. */
+export function windowSaver(path: string, write: (path: string, list: readonly Saved[]) => Promise<void> = writeSaved, delayMs = 300) {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let pending: readonly Saved[] | null = null
+  let chain: Promise<void> = Promise.resolve()
+  const run = (): Promise<void> => {
+    if (timer) clearTimeout(timer)
+    timer = null
+    const list = pending
+    pending = null
+    if (list) chain = chain.then(() => write(path, list)).catch(() => {})
+    return chain
+  }
+  return {
+    save(list: readonly Saved[]): void {
+      pending = list
+      timer ??= setTimeout(() => void run(), delayMs)
+    },
+    flush(list?: readonly Saved[]): Promise<void> {
+      if (list) pending = list
+      return run()
+    },
+  }
+}
+
+/** `windows.json` from disk: only when it is small (32 windows fit in a few KB), else nothing is remembered. */
+export async function readSaved(path: string, max = 64 * 1024): Promise<Saved[]> {
+  let f
+  try {
+    f = await open(path, 'r')
+  } catch {
+    return []
+  }
+  try {
+    if ((await f.stat()).size > max) return []
+    const buf = Buffer.alloc(max + 1)
+    const { bytesRead } = await f.read(buf, 0, buf.length, 0)
+    return bytesRead > max ? [] : parseSaved(buf.subarray(0, bytesRead).toString('utf8'))
+  } catch {
+    return []
+  } finally {
+    await f.close()
+  }
+}
+
 /** `windows.json`, read strictly: at most 32 windows; anything else is dropped. */
 export function parseSaved(text: string): Saved[] {
   let v: unknown
@@ -119,7 +191,8 @@ export function parseSaved(text: string): Saved[] {
     if (typeof w !== 'object' || w === null) continue
     const { project, bounds } = w as { project?: unknown; bounds?: Record<string, unknown> }
     if (project !== null && !(typeof project === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(project))) continue
-    const b = bounds && n(bounds.x) && n(bounds.y) && n(bounds.width) && n(bounds.height) ? (bounds as unknown as Rectangle) : undefined
+    const size = (x: unknown) => n(x) && (x as number) > 0
+    const b = bounds && n(bounds.x) && n(bounds.y) && size(bounds.width) && size(bounds.height) ? (bounds as unknown as Rectangle) : undefined
     out.push(b ? { project, bounds: { x: b.x, y: b.y, width: b.width, height: b.height } } : { project })
   }
   return out
@@ -133,13 +206,16 @@ export interface Made {
 /** The one way a window is made. `preload` is the bridge for its kind; `args`, extra switches it reads from its
  * `process.argv`. */
 export function makeWindow(o: WindowKind, preload: string, args: string[] = []): BrowserWindow {
-  const size = o.kind === 'firstRun' ? { width: 760, height: 620 } : { width: 1280, height: 820 }
+  // The first run shows its whole page at once (docs/ux/screens/desktop.html), each of its steps; it is a short form, so
+  // it may not be made smaller than that.
+  const first = o.kind === 'firstRun'
+  const size = first ? { width: 760, height: 640 } : { width: 1280, height: 820 }
   const bounds = o.kind === 'project' ? o.bounds : undefined
   const w = new electron.BrowserWindow({
     ...size,
     ...(bounds ?? {}),
-    minWidth: 520,
-    minHeight: 360,
+    minWidth: first ? 600 : 520,
+    minHeight: first ? 600 : 360,
     show: false,
     title: 'agentloft',
     backgroundColor: '#16161a',
@@ -149,6 +225,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = []):
   guard(w.webContents, o)
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
   if (bounds) w.setBounds(bounds)
+  else w.setSize(size.width, size.height)
   w.once('ready-to-show', () => w.show())
   void w.loadURL(startUrl(o)).catch(() => {})
   return w

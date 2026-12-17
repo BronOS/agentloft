@@ -11,7 +11,7 @@ pub const DATA_DIR_VAR: &str = "AGENTLOFT_DATA_DIR";
 /// A Unix socket path's limit on macOS (`sun_path` is 104 bytes, the last one the terminating NUL).
 pub const SOCKET_PATH_MAX: usize = 103;
 
-/// The data folder: `AGENTLOFT_DATA_DIR`, else `~/Library/Application Support/agentloft` on macOS and
+/// The data folder: `AGENTLOFT_DATA_DIR` (absolute, UTF-8), else `~/Library/Application Support/agentloft` on macOS and
 /// `$XDG_DATA_HOME/agentloft` (or `~/.local/share/agentloft`) elsewhere. `Err` when none can be found (no `HOME`).
 pub fn data_dir() -> Result<PathBuf, String> {
     data_dir_from(|k| std::env::var_os(k), cfg!(target_os = "macos"))
@@ -20,6 +20,10 @@ pub fn data_dir() -> Result<PathBuf, String> {
 fn data_dir_from(var: impl Fn(&str) -> Option<OsString>, macos: bool) -> Result<PathBuf, String> {
     let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(dir) = set(DATA_DIR_VAR) {
+        // Text, so the daemon can hand it to the programs it starts (their environment is text).
+        if dir.to_str().is_none() {
+            return Err(format!("{DATA_DIR_VAR} is not UTF-8"));
+        }
         return if dir.is_absolute() { Ok(dir) } else { Err(format!("{DATA_DIR_VAR} is not an absolute path")) };
     }
     let home = set("HOME").filter(|h| h.is_absolute()).ok_or("HOME is not set to an absolute path")?;
@@ -64,6 +68,15 @@ mod tests {
         let v = vars(&[(DATA_DIR_VAR, "/tmp/al"), ("HOME", "/home/x")]);
         assert_eq!(data_dir_from(v, true).unwrap(), PathBuf::from("/tmp/al"));
         assert!(data_dir_from(vars(&[(DATA_DIR_VAR, "rel")]), true).is_err());
+    }
+
+    /// A data folder the tabs could not be given (their environment is text) is refused, not used by the daemon alone.
+    #[test]
+    fn the_variable_must_be_text() {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = |k: &str| (k == DATA_DIR_VAR).then(|| OsString::from_vec(b"/tmp/a\xffb".to_vec()));
+        let err = data_dir_from(odd, false).unwrap_err();
+        assert!(err.contains("UTF-8"), "{err}");
     }
 
     #[test]

@@ -72,7 +72,7 @@ const FAILED: Record<RedeemKind, Record<Refused, [string, string]>> = {
     missing: ['This sign-in link is incomplete', 'Open the whole link that aloft open printed, or run it again.'],
     limited: ['Too many tries', 'Wait a minute, then run aloft open again.'],
     refused: ['This sign-in link does not work', 'Run aloft open again for a new one.'],
-    unreachable: ['agentloft is not answering', 'Check that it is running on this Mac, then run aloft open again.'],
+    unreachable: ['agentloft is not answering', 'Check that it is running on this computer, then run aloft open again.'],
   },
   invite: {
     spent: ['This invite has expired or was already used', 'An invite lets one browser in, once. Ask the person who shared it for a new link.'],
@@ -100,7 +100,7 @@ export function SignIn() {
   return (
     <Page>
       <h1>Sign in to agentloft</h1>
-      <p>Run this in a terminal on this Mac. It opens this page signed in. The link works once, for 2 minutes.</p>
+      <p>Run this in a terminal on this computer. It opens this page signed in. The link works once, for 2 minutes.</p>
       <Command text="aloft open" />
     </Page>
   )

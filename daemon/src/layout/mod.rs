@@ -26,6 +26,9 @@ pub const MAX_ENTRIES: u32 = 64;
 pub const MAX_OVERLAYS: u32 = 8;
 /// Overlays open at once by one agent's terminal.
 pub const MAX_AGENT_OVERLAYS: u32 = 2;
+/// Overlays open in one project by agents, all of them together: the stack's last two places are kept for people, so
+/// a chain of agents opening overlays never leaves a person's key `full`.
+pub const MAX_AGENTS_OVERLAYS: u32 = MAX_OVERLAYS - 2;
 /// Characters in a split's or a group's name.
 pub const MAX_NAME: u32 = 128;
 
@@ -308,7 +311,10 @@ fn stack_over(overlays: &[Overlay]) -> Option<LayoutRefusal> {
             *by_agent.entry(terminal).or_default() += 1;
         }
     }
-    by_agent.values().any(|n| *n > MAX_AGENT_OVERLAYS).then_some(LayoutRefusal::Full { cap: MAX_AGENT_OVERLAYS })
+    if by_agent.values().any(|n| *n > MAX_AGENT_OVERLAYS) {
+        return Some(LayoutRefusal::Full { cap: MAX_AGENT_OVERLAYS });
+    }
+    (by_agent.values().sum::<u32>() > MAX_AGENTS_OVERLAYS).then_some(LayoutRefusal::Full { cap: MAX_AGENTS_OVERLAYS })
 }
 
 /// The new layout, normalized, or the first cap it passes.
@@ -750,8 +756,8 @@ pub fn insert(l: &Layout, pane: Docked, to: &MoveTo, mint: Mint) -> R {
     put(out, Taken::Pane { terminal: pane.terminal, entry: pane.entry }, to, Missing::LastTab, mint)
 }
 
-/// Puts an overlay on top of the stack. Past [`MAX_OVERLAYS`] in the project, or [`MAX_AGENT_OVERLAYS`] opened by one agent's
-/// terminal: refused with that cap.
+/// Puts an overlay on top of the stack. Past [`MAX_OVERLAYS`] in the project, [`MAX_AGENT_OVERLAYS`] opened by one agent's
+/// terminal, or [`MAX_AGENTS_OVERLAYS`] opened by agents together: refused with that cap.
 pub fn push_overlay(l: &Layout, overlay: Overlay) -> R {
     let mut out = l.clone();
     let _ = take(&mut out, &LayoutItem::Terminal { terminal: overlay.terminal });

@@ -40,6 +40,31 @@ const edit = (at: number) => {
 }
 
 describe('the New tab menu entries', () => {
+  it('an agent entry shows its agent’s mark and its model by name, not their ids', async () => {
+    const agents = [
+      { id: 'claude', label: 'Claude', efforts: [], models: [{ id: 'opus', label: 'Opus 5.5', efforts: [] }] },
+      { id: 'codex', label: 'Codex', efforts: [], models: [] },
+    ]
+    const withAgents: Settings = {
+      ...settings,
+      newTabMenu: [
+        ...settings.newTabMenu,
+        { id: 'a1', label: 'Claude Code', launch: { kind: 'agent', agent: 'claude', model: 'opus' }, scope: 'all', place: 'tab' },
+        { id: 'a2', label: 'Codex', launch: { kind: 'agent', agent: 'codex' }, scope: 'all', place: 'tab' },
+      ],
+    }
+    await act(async () => {
+      renderInApp(<NewTabMenu />, { settings: withAgents, answer: (m: string) => (m === 'agents.list' ? { agents } : undefined) })
+    })
+    const rows = within(screen.getByRole('list', { name: 'Entries' })).getAllByRole('listitem')
+    expect(rows[2]!.querySelector('.al-am')?.textContent).toBe('C')
+    expect(within(rows[2]!).getByText('Opus 5.5')).toBeTruthy()
+    // No model chosen: the agent's name, never its id.
+    expect(rows[3]!.querySelector('.al-am')?.textContent).toBe('C')
+    expect(rows[3]!.querySelector('.lbl small.m')?.textContent).toBe('Codex')
+    expect(within(rows[2]!).queryByText('claude')).toBeNull()
+  })
+
   it('Add entry adds a command by default, in a tab', async () => {
     const { calls } = renderInApp(<NewTabMenu />, { settings })
     fireEvent.click(screen.getByRole('button', { name: /Add entry/ }))
@@ -112,7 +137,7 @@ describe('the list', () => {
     // The dialog says the same in the same words.
     fireEvent.click(within(row('lazygit')).getByRole('button', { name: 'Edit' }))
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByRole('button', { name: 'Shortcut' }).textContent).toBe('Ctrl+L')
+    expect(within(dialog).getByRole('button', { name: /^Shortcut/ }).textContent).toBe('Ctrl+L')
     expect(within(dialog).getByText(/Programs will no longer get Ctrl\+L|Programs no longer get Ctrl\+L/)).toBeTruthy()
   })
 })

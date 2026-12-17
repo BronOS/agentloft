@@ -30,6 +30,15 @@ export function KindMark({ kind }: { kind: 'shell' | 'command' }) {
   )
 }
 
+/** An agent's mark: a letter, as the mock-ups draw an adapter's icon. */
+export function AgentMark({ glyph }: { glyph: string }) {
+  return (
+    <span className="al-am" data-kind="agent" aria-hidden="true">
+      {glyph}
+    </span>
+  )
+}
+
 export type Tone = 'info' | 'warn' | 'error' | 'ok' | 'off'
 const TONE_ICON: Record<Tone, IconName> = { warn: 'warn', error: 'warn', ok: 'check', off: 'power', info: 'info' }
 
