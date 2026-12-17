@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::access::{Identity, Lookup, principal_kind};
-use crate::auth::{Credentials, Transport};
+use crate::auth::{Credentials, SignInBy, Transport};
 use crate::outbox::{Limits, Outbox};
 use crate::ports::{AccessStore, Clock, Fanout};
 use crate::router::{Caller, ConnectionId, Router};
@@ -222,6 +222,8 @@ pub struct Daemon<S> {
     access: Option<(Arc<dyn AccessStore>, Arc<dyn Clock>)>,
     /// Connections that have not said hello yet: on TCP, and on the local socket.
     before_hello: [Arc<AtomicUsize>; 2],
+    /// The bound port, told in `welcome` on the local socket only (the desktop app finds the daemon by it).
+    port: Option<u16>,
 }
 
 /// A connection waiting for its hello, counted until dropped.
@@ -255,7 +257,13 @@ impl<S> Daemon<S> {
             per_identity: PerIdentity::default(),
             access: Some((access, clock)),
             before_hello: Default::default(),
+            port: None,
         }
+    }
+
+    /// Tells `port` in the local socket's `welcome`.
+    pub fn telling_port(self, port: u16) -> Self {
+        Daemon { port: Some(port), ..self }
     }
 
     /// For tests: fixed tokens on TCP, no token file, no presence.
@@ -269,7 +277,7 @@ impl<S> Daemon<S> {
     ) -> Self {
         let model = Arc::new(crate::ports::fake::MemModel::new(crate::ports::Time(0)));
         let unguessable = crate::auth::Secret::mint().expect("a test secret").hash();
-        let credentials = Credentials::new(unguessable, model, Arc::default()).with_seeded(tokens);
+        let credentials = Credentials::new(unguessable, model, Arc::default(), Arc::default()).with_seeded(tokens);
         Daemon {
             router,
             state,
@@ -281,6 +289,7 @@ impl<S> Daemon<S> {
             per_identity: PerIdentity::default(),
             access: None,
             before_hello: Default::default(),
+            port: None,
         }
     }
 
@@ -426,13 +435,13 @@ where
         _ => None,
     };
     drop(waiting);
-    let (who, grant) = match first {
+    let (who, by, grant) = match first {
         Some(ClientMessage::Hello { token, protocol }) if protocol == PROTOCOL_VERSION => {
             // The grant is asked for before the open map is touched (the lock order).
             let found = daemon
                 .credentials
                 .authenticate(&token, transport)
-                .and_then(|who| Some((who.clone(), daemon.state.grant(&who)?)));
+                .and_then(|signed| Some((signed.who.clone(), signed.by, daemon.state.grant(&signed.who)?)));
             match found {
                 Some(found) => found,
                 None => {
@@ -468,13 +477,22 @@ where
     // connection joins the open map, so no event can go out ahead of it; the writer starts after the grant is checked
     // again, so a connection revoked meanwhile never sends its welcome.
     let outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
-    let caller = Caller::new(who.clone(), id, outbox.clone());
+    let caller = match by {
+        SignInBy::Credential => Caller::new(who.clone(), id, outbox.clone()),
+        SignInBy::Ticket => {
+            crate::audit::signed_in_by_ticket(id);
+            Caller::new(who.clone(), id, outbox.clone()).by_ticket()
+        }
+    };
     let welcome = ServerMessage::Welcome {
         protocol: PROTOCOL_VERSION,
         principal: principal_kind(&who, &grant),
         connection: id.0,
         client: crate::http::client_build().to_string(),
-        port: None,
+        port: match transport {
+            Transport::Socket => daemon.port,
+            Transport::Tcp => None,
+        },
     };
     let _ = outbox.send_text(&welcome);
     // Before any event can reach it (a guest's tab list as of now counts as sent).

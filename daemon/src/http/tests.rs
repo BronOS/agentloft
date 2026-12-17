@@ -81,7 +81,7 @@ pub(crate) async fn start_with(files: Option<&[(&str, &str)]>, front_clock: Arc<
     revoker.wire(weak);
 
     let local = Secret::mint().unwrap();
-    let credentials = Arc::new(Credentials::new(local.hash(), mem.clone(), agents));
+    let credentials = Arc::new(Credentials::new(local.hash(), mem.clone(), agents, links.tickets.clone()));
     let clock: Arc<dyn Clock> = Arc::new(crate::ports::SystemClock);
     let daemon = Arc::new(Daemon::with(
         crate::router_with(links.clone()),

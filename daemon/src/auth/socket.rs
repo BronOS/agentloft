@@ -28,6 +28,25 @@ pub fn bind(path: &Path) -> Result<UnixListener, String> {
     Ok(listener)
 }
 
+/// Whether a daemon of ours answers on the socket at `path`: it accepts a connection and agrees to the WebSocket
+/// upgrade within a second. A socket file left by a daemon that died, or nothing there, does not answer. The folder is
+/// this user's alone (0700), so whatever answers is this user's agentloft.
+pub fn answers(path: &Path) -> bool {
+    use std::io::{Read, Write};
+    let limit = Some(std::time::Duration::from_secs(1));
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(path) else { return false };
+    if stream.set_read_timeout(limit).is_err() || stream.set_write_timeout(limit).is_err() {
+        return false;
+    }
+    let upgrade = "GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+                   Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    if stream.write_all(upgrade.as_bytes()).is_err() {
+        return false;
+    }
+    let mut head = [0u8; 12];
+    stream.read_exact(&mut head).is_ok() && head.starts_with(b"HTTP/1.1 101")
+}
+
 fn my_uid() -> u32 {
     // SAFETY: geteuid has no preconditions and cannot fail.
     unsafe { libc::geteuid() }
@@ -108,6 +127,8 @@ mod tests {
         local: crate::auth::Secret,
         device: crate::auth::Secret,
         agent: String,
+        tickets: std::sync::Arc<crate::auth::tickets::Tickets>,
+        clock: std::sync::Arc<crate::ports::fake::FixedClock>,
     }
 
     fn fixture() -> Fixture {
@@ -119,8 +140,17 @@ mod tests {
         let agents = Arc::new(crate::auth::AgentTokens::default());
         let agent = agents.mint(agentloft_protocol::TerminalId(3), 1).unwrap();
         let local = crate::auth::Secret::mint().unwrap();
-        let credentials = crate::auth::Credentials::new(local.hash(), model, agents);
-        Fixture { credentials, local, device, agent }
+        let tickets = Arc::new(crate::auth::tickets::Tickets::default());
+        let clock = Arc::new(crate::ports::fake::FixedClock(std::sync::Mutex::new(crate::ports::Time(1_000))));
+        let credentials =
+            crate::auth::Credentials::new(local.hash(), model, agents, tickets.clone()).with_clock(clock.clone());
+        Fixture { credentials, local, device, agent, tickets, clock }
+    }
+
+    impl Fixture {
+        fn who(&self, token: &str, transport: crate::auth::Transport) -> Option<Identity> {
+            self.credentials.authenticate(token, transport).map(|s| s.who)
+        }
     }
 
     use crate::access::Identity;
@@ -129,26 +159,26 @@ mod tests {
     #[test]
     fn an_empty_token_on_tcp_is_refused() {
         let f = fixture();
-        assert_eq!(f.credentials.authenticate("", Tcp), None);
-        assert_eq!(f.credentials.authenticate("", Socket), Some(Identity::LocalShell));
+        assert_eq!(f.who("", Tcp), None);
+        assert_eq!(f.who("", Socket), Some(Identity::LocalShell));
     }
 
     #[test]
     fn a_token_file_token_on_the_socket_is_refused() {
         let f = fixture();
-        assert_eq!(f.credentials.authenticate(f.local.text(), Socket), None);
-        assert_eq!(f.credentials.authenticate(f.device.text(), Socket), None, "nor a paired device's");
+        assert_eq!(f.who(f.local.text(), Socket), None);
+        assert_eq!(f.who(f.device.text(), Socket), None, "nor a paired device's");
         let local = Some(Identity::Owner { device: agentloft_protocol::DeviceId::local() });
-        assert_eq!(f.credentials.authenticate(f.local.text(), Tcp), local, "it is this Mac on TCP");
+        assert_eq!(f.who(f.local.text(), Tcp), local, "it is this Mac on TCP");
     }
 
     #[test]
     fn an_agent_token_on_tcp_is_refused() {
         let f = fixture();
-        assert_eq!(f.credentials.authenticate(&f.agent, Tcp), None);
+        assert_eq!(f.who(&f.agent, Tcp), None);
         let agent = Some(Identity::Agent { terminal: agentloft_protocol::TerminalId(3) });
-        assert_eq!(f.credentials.authenticate(&f.agent, Socket), agent);
-        assert_eq!(f.credentials.authenticate("unknown", Socket), None, "never falls back to the local shell");
+        assert_eq!(f.who(&f.agent, Socket), agent);
+        assert_eq!(f.who("unknown", Socket), None, "never falls back to the local shell");
     }
 
     #[test]
@@ -156,7 +186,7 @@ mod tests {
         use crate::ports::AgentTokens as _;
         let f = fixture();
         f.credentials.agents.forget(agentloft_protocol::TerminalId(3), 1);
-        assert_eq!(f.credentials.authenticate(&f.agent, Socket), None);
+        assert_eq!(f.who(&f.agent, Socket), None);
     }
 
     #[test]
@@ -164,10 +194,50 @@ mod tests {
         use crate::ports::AgentTokens as _;
         let f = fixture();
         let next = f.credentials.agents.mint(agentloft_protocol::TerminalId(3), 2).unwrap();
-        assert_eq!(f.credentials.authenticate(&f.agent, Socket), None, "the earlier run's stops working");
+        assert_eq!(f.who(&f.agent, Socket), None, "the earlier run's stops working");
         // The earlier run's exit, handled after the Run again minted.
         f.credentials.agents.forget(agentloft_protocol::TerminalId(3), 1);
         let agent = Some(Identity::Agent { terminal: agentloft_protocol::TerminalId(3) });
-        assert_eq!(f.credentials.authenticate(&next, Socket), agent);
+        assert_eq!(f.who(&next, Socket), agent);
+    }
+
+    /// A window's ticket signs in once, over TCP, as this Mac, and says so; on the socket it names no one, and it is
+    /// not used up there. A late one names no one.
+    #[test]
+    fn a_ticket_signs_in_once_over_tcp_only() {
+        use crate::auth::{SignInBy, SignedIn};
+        let f = fixture();
+        let local = Identity::Owner { device: agentloft_protocol::DeviceId::local() };
+        let (ticket, _) = f.tickets.mint(1_000).unwrap();
+        assert_eq!(f.who(ticket.text(), Socket), None, "a ticket on the socket");
+        let signed = f.credentials.authenticate(ticket.text(), Tcp);
+        assert_eq!(signed, Some(SignedIn { who: local.clone(), by: SignInBy::Ticket }));
+        assert_eq!(f.who(ticket.text(), Tcp), None, "used up");
+        let by_file = f.credentials.authenticate(f.local.text(), Tcp);
+        assert_eq!(by_file, Some(SignedIn { who: local, by: SignInBy::Credential }), "the token file is no ticket");
+        let (late, _) = f.tickets.mint(1_000).unwrap();
+        *f.clock.0.lock().unwrap() = crate::ports::Time(1_000 + crate::auth::tickets::LIFETIME_MS + 1);
+        assert_eq!(f.who(late.text(), Tcp), None, "late");
+    }
+
+    /// A socket file with nothing behind it (a daemon that died) and a listener that does not speak WebSocket do not
+    /// answer: only a daemon of ours makes a second start say "already running".
+    #[test]
+    fn a_dead_or_foreign_socket_does_not_answer() {
+        let dir = TestDir::new();
+        let path = dir.path().join("run/aloft.sock");
+        assert!(!answers(&path), "nothing there");
+        drop(bind(&path).unwrap());
+        assert!(!answers(&path), "a socket file left behind");
+        let foreign = bind(&path).unwrap();
+        let talker = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut s, _) = foreign.accept().unwrap();
+            let mut buf = [0u8; 64];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+        });
+        assert!(!answers(&path), "something else listening");
+        talker.join().unwrap();
     }
 }

@@ -22,12 +22,24 @@ pub struct Caller {
     pub identity: Identity,
     pub connection: ConnectionId,
     pub outbox: Outbox,
+    /// Signed in by a desktop window's one-time ticket: widening from here needs the person's approval.
+    ticket: bool,
     after: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Caller {
     pub fn new(identity: Identity, connection: ConnectionId, outbox: Outbox) -> Caller {
-        Caller { identity, connection, outbox, after: Mutex::new(Vec::new()) }
+        Caller { identity, connection, outbox, ticket: false, after: Mutex::new(Vec::new()) }
+    }
+
+    /// The same caller, marked as signed in by a window ticket.
+    pub fn by_ticket(self) -> Caller {
+        Caller { ticket: true, ..self }
+    }
+
+    /// Whether this connection signed in by a window ticket.
+    pub fn is_by_ticket(&self) -> bool {
+        self.ticket
     }
 
     /// Runs `f` right after the current request's response is queued, so whatever `f` queues (an attach's snapshot
@@ -58,6 +70,12 @@ pub struct HandlerError(pub WireError);
 impl HandlerError {
     pub fn failed(message: impl Into<String>) -> Self {
         HandlerError(wire(ErrorCode::Failed, message))
+    }
+
+    /// The grant's own refusal for `M`, byte for byte: a handler that refuses on a rule of its own (a missing or
+    /// spent approval, the wrong connection) says nothing more than the router would.
+    pub fn refused<M: Method>() -> Self {
+        HandlerError(wire(ErrorCode::Refused, format!("{} requires {}", M::NAME, M::CAPABILITY.name())))
     }
 
     pub fn bad_params(message: impl Into<String>) -> Self {
@@ -366,6 +384,67 @@ mod tests {
         // Every id in the project: the grant passes and the handler answers.
         let own = r.dispatch(&s, &c, "layout.move", moving(json!({"kind": "tab"}))).expect("past the grant check");
         assert!(own["rev"].is_number(), "{own}");
+    }
+
+    /// A desktop window's ticket and an approval come only from the local socket without a token: this Mac's token
+    /// over TCP, a window signed in by a ticket, a guest and an agent are refused, with the grant's own bytes.
+    #[tokio::test]
+    async fn only_the_local_shell_mints_tickets_and_approvals() {
+        let s = state();
+        let r = crate::router();
+        let guest = caller(&s, guest(1));
+        for method in ["access.windowTicket", "access.approve"] {
+            let grant = on_the_wire(r.dispatch(&s, &guest, method, sample(method)).unwrap_err());
+            let others = [
+                caller(&s, owner()),
+                caller(&s, owner()).by_ticket(),
+                caller(&s, Identity::Agent { terminal: TerminalId(1) }),
+            ];
+            for c in others {
+                let err = r.dispatch(&s, &c, method, sample(method)).unwrap_err();
+                assert_eq!(on_the_wire(err), grant, "{:?} {method}", c.identity);
+            }
+            let shell = caller(&s, Identity::LocalShell);
+            assert!(r.dispatch(&s, &shell, method, sample(method)).is_ok(), "{method} from the local shell");
+        }
+    }
+
+    /// From a window signed in by a ticket, `pairLink` and `invite` spend an approval for exactly that: none, a used
+    /// one, one for the other call or for another project are refused as the grant refuses, and a refused one is used
+    /// up too. Any other connection's `approval` is ignored.
+    #[tokio::test]
+    async fn a_window_widens_only_with_its_own_approval() {
+        let s = state();
+        let r = crate::router();
+        let shell = caller(&s, Identity::LocalShell);
+        let window = caller(&s, owner()).by_ticket();
+        let approve = |what: Value| {
+            let answer = r.dispatch(&s, &shell, "access.approve", json!({"what": what})).unwrap();
+            answer["approval"].as_str().unwrap().to_string()
+        };
+        let pair = |approval: Option<&str>| json!({"approval": approval});
+        let invite = |project: &str, approval: &str| json!({"project": project, "name": "x", "scope": "all", "tabs": [], "expires": "hour", "approval": approval});
+        let refusal = on_the_wire(r.dispatch(&s, &caller(&s, guest(1)), "access.pairLink", pair(None)).unwrap_err());
+        let refused = |method: &str, params: Value| {
+            let err = r.dispatch(&s, &window, method, params).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{method}");
+            err
+        };
+
+        assert_eq!(on_the_wire(refused("access.pairLink", pair(None))), refusal, "no approval");
+        let for_p1 = approve(json!({"kind": "invite", "project": "p1"}));
+        refused("access.pairLink", pair(Some(&for_p1)));
+        refused("access.invite", invite("p1", &for_p1));
+        let paired = approve(json!({"kind": "pair"}));
+        assert!(r.dispatch(&s, &window, "access.pairLink", pair(Some(&paired))).is_ok(), "its own approval");
+        refused("access.pairLink", pair(Some(&paired)));
+        let for_p2 = approve(json!({"kind": "invite", "project": "p2"}));
+        refused("access.invite", invite("p1", &for_p2));
+        let for_p1 = approve(json!({"kind": "invite", "project": "p1"}));
+        assert!(r.dispatch(&s, &window, "access.invite", invite("p1", &for_p1)).is_ok(), "an invite to its project");
+
+        let plain = caller(&s, owner());
+        assert!(r.dispatch(&s, &plain, "access.pairLink", pair(Some("made-up"))).is_ok(), "ignored elsewhere");
     }
 
     #[tokio::test]

@@ -57,6 +57,7 @@ const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_se
 /// - `--exit-with-stdin`: exit when stdin closes, so a test runner that dies never leaves a daemon behind.
 /// - `--client-dir <folder>` (debug builds only): serve the web client from a folder instead of the embedded build.
 /// - `--outbox-cap-bytes <n>` (for tests, not shown in help): each connection's outbox cap.
+/// - `--paths`: print `{"data": …, "socket": …, "port": …}` and exit, starting nothing (the desktop app reads it).
 ///
 /// The data folder (`agentloft_protocol::paths::data_dir`, `AGENTLOFT_DATA_DIR` in tests) holds the store, the token
 /// file, the access log and the local socket. A client signs in from the token file (this Mac), a pairing link or an
@@ -68,6 +69,8 @@ pub struct Config {
     pub exit_with_stdin: bool,
     pub limits: Limits,
     pub client_dir: Option<PathBuf>,
+    /// `--paths`: print where the daemon keeps things ([`paths`]) and exit.
+    pub paths: bool,
 }
 
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
@@ -80,6 +83,7 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
     let mut exit_with_stdin = false;
     let mut limits = Limits::default();
     let mut client_dir = None;
+    let mut paths = false;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -88,6 +92,7 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
                 port = v.parse().map_err(|_| format!("--port: not a port: {v}"))?;
             }
             "--exit-with-stdin" => exit_with_stdin = true,
+            "--paths" => paths = true,
             "--client-dir" if debug => {
                 let dir = PathBuf::from(it.next().ok_or("--client-dir needs a folder")?);
                 if !dir.is_absolute() {
@@ -108,7 +113,14 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(Config { port, exit_with_stdin, limits, client_dir })
+    Ok(Config { port, exit_with_stdin, limits, client_dir, paths })
+}
+
+/// What `--paths` prints: the data folder, the local socket and the port, as one JSON line. Nothing is opened,
+/// bound or created.
+pub fn paths(config: &Config, data: &std::path::Path) -> Result<String, String> {
+    let socket = agentloft_protocol::paths::socket_path(data).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"data": data, "socket": socket, "port": config.port}).to_string())
 }
 
 /// The daemon's router with every protocol method's handler, its links on port 7433 (tests; `run` uses
@@ -126,20 +138,22 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::terminal::register(&mut r);
     handlers::client::register(&mut r);
     handlers::settings::register(&mut r);
+    handlers::daemon::register(&mut r, links.clone());
     handlers::access::register(&mut r, links);
     handlers::layout::register(&mut r);
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
     handlers::agents::register(&mut r);
-    handlers::daemon::register(&mut r);
     r
 }
 
 /// How terminals start: `backend` and `grid`, with the daemon's environment minus its own variables for the children.
+/// Under the systemd unit, the user manager's session variables are laid over it at each start ([`environment`]).
 pub fn spawner(backend: Arc<dyn terminal::PtyBackend>, grid: state::GridFactory) -> Spawner {
     let base = utf8_vars(std::env::vars_os());
-    let env = terminal::child_env(&base);
-    Spawner { backend: Some(backend), grid, env: Arc::new(move || env.clone()) }
+    let service = environment::under_service(&base);
+    let env = environment::source(terminal::child_env(&base), service, environment::systemctl());
+    Spawner { backend: Some(backend), grid, env }
 }
 
 /// The variables that are UTF-8, name and value; the others are left out of the children's environment (`vars()`
@@ -175,11 +189,14 @@ pub struct Fatal {
     pub message: String,
 }
 
-/// Runs the daemon until SIGTERM, SIGINT or (with `--exit-with-stdin`) stdin closing; then closes every terminal,
-/// waiting at most a couple of seconds, and returns. The caller exits the process. `data` is the data folder.
+/// Runs the daemon until SIGTERM, SIGINT, `daemon.stop` or (with `--exit-with-stdin`) stdin closing; then closes
+/// every terminal, waiting at most a couple of seconds, and returns. The caller exits the process. `data` is the data
+/// folder.
 ///
-/// The order matters: the data folder is checked first, then the port is bound, so a second daemon stops (exit 2)
-/// before it touches the first one's token file or socket.
+/// The order matters: the data folder is checked first, then the port is bound, so a second daemon stops before it
+/// touches the first one's token file or socket. When the port or the store is taken and this data folder's socket
+/// answers, agentloft is already running: that is not a failure (exit 0, so no service manager restarts it).
+/// Anything else that holds them is (exit 2).
 pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), Fatal> {
     let fatal = |code, message: String| Fatal { code, message };
     let socket_path = agentloft_protocol::paths::socket_path(&data).map_err(|e| fatal(2, e.to_string()))?;
@@ -193,11 +210,18 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
 
     // The port first, then the store's lock: a second daemon stops at one of them, before it touches the first one's
     // socket or token file.
-    let loopback = auth::front_door::bind_loopback(config.port).map_err(|e| fatal(2, e))?;
+    let taken = |message: String| {
+        if auth::socket::answers(&socket_path) {
+            fatal(0, format!("already running (its socket {} answers)", socket_path.display()))
+        } else {
+            fatal(2, message)
+        }
+    };
+    let loopback = auth::front_door::bind_loopback(config.port).map_err(taken)?;
     links.bound(loopback.port);
     let clock: Arc<dyn ports::Clock> = Arc::new(ports::SystemClock);
     let domains = Arc::new(domain::SqlDomains::open(&data, clock.clone()).map_err(|e| match e {
-        store::StoreError::Locked => fatal(2, format!("another agentloft is using {}", data.display())),
+        store::StoreError::Locked => taken(format!("another agentloft is using {}", data.display())),
         other => fatal(2, format!("the store in {}: {other}", data.display())),
     })?);
     let socket = auth::socket::bind(&socket_path).map_err(|e| fatal(2, e))?;
@@ -231,16 +255,14 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         restored.started, restored.stopped, restored.missing
     );
 
-    let credentials = Arc::new(auth::Credentials::new(local, domains.clone(), agents));
-    let daemon = Arc::new(server::Daemon::with(
-        router,
-        state.clone(),
-        credentials,
-        config.limits,
-        open,
-        domains.clone(),
-        clock.clone(),
-    ));
+    let credentials = Arc::new(
+        auth::Credentials::new(local, domains.clone(), agents, links.tickets.clone()).with_clock(clock.clone()),
+    );
+    let stop = links.stop.clone();
+    let daemon = Arc::new(
+        server::Daemon::with(router, state.clone(), credentials, config.limits, open, domains.clone(), clock.clone())
+            .telling_port(loopback.port),
+    );
     let files = config.client_dir.clone().map_or(http::Files::Embedded, http::Files::Dir);
     let front = Arc::new(http::Front::new(links, domains, clock, files));
     let app = http::app(daemon.clone(), front);
@@ -259,15 +281,23 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     servers.spawn(server::serve_socket(socket, daemon.clone()));
     println!("listening 127.0.0.1:{}", loopback.port);
 
-    tokio::select! {
-        _ = servers.join_next() => eprintln!("agentloft-daemon: a listener stopped"),
-        why = shutdown_signal(config.exit_with_stdin) => {
-            // Terminals live until closed or the daemon exits: close every one, bounded, before exiting.
-            eprintln!("agentloft-daemon: {why}; closing terminals");
-            state.close_all(handlers::terminal::CLOSE_WAIT).await;
-            // Then every connection, after its last events, with the reason (a client otherwise sees the socket drop).
-            daemon.close_connections(CloseCode::Away, "daemon exiting", CLOSE_CONNECTIONS_WAIT).await;
+    let ending = tokio::select! {
+        _ = servers.join_next() => {
+            eprintln!("agentloft-daemon: a listener stopped");
+            None
         }
+        why = shutdown_signal(config.exit_with_stdin) => Some((why, CloseCode::Away, "daemon exiting")),
+        () = stop.notified() => {
+            let stopped = CloseCode::from(agentloft_protocol::close::DAEMON_STOPPED);
+            Some(("stopped on request", stopped, "daemon stopped"))
+        }
+    };
+    if let Some((why, code, reason)) = ending {
+        // Terminals live until closed or the daemon exits: close every one, bounded, before exiting.
+        eprintln!("agentloft-daemon: {why}; closing terminals");
+        state.close_all(handlers::terminal::CLOSE_WAIT).await;
+        // Then every connection, after its last events, with the reason (a client otherwise sees the socket drop).
+        daemon.close_connections(code, reason, CLOSE_CONNECTIONS_WAIT).await;
     }
     servers.abort_all();
     let _ = std::fs::remove_file(&socket_path);

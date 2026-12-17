@@ -6,14 +6,15 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use agentloft_protocol::{
-    AccessApprove, AccessInvite, AccessInviteResult, AccessPairLink, AccessPairLinkResult, AccessRemoveDevice,
-    AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket, DeviceId, Empty, InviteExpiry, ScopeKind,
+    AccessApprove, AccessApproveResult, AccessInvite, AccessInviteResult, AccessPairLink, AccessPairLinkResult,
+    AccessRemoveDevice, AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket, AccessWindowTicketResult, Approve,
+    DeviceId, Empty, InviteExpiry, Method, ScopeKind,
 };
 
 use crate::access::{Identity, Scope};
 use crate::auth::{Links, Secret};
 use crate::ports::{Ending, NewInvite, Time};
-use crate::router::{HandlerError, Router};
+use crate::router::{Caller, HandlerError, Router};
 use crate::state::State;
 
 /// The longest guest name kept, in characters.
@@ -37,12 +38,53 @@ fn origin(links: &Links) -> Result<String, HandlerError> {
     links.origin().ok_or_else(|| HandlerError::failed("the daemon is not listening yet"))
 }
 
+/// Only the local socket without a token (`aloft`, the desktop app's own connection) mints tickets and approvals:
+/// a window's page, the token file over TCP and a paired browser are all refused, as the grant refuses.
+fn local_shell<M: Method>(caller: &Caller) -> Result<(), HandlerError> {
+    match caller.identity {
+        Identity::LocalShell => Ok(()),
+        _ => Err(HandlerError::refused::<M>()),
+    }
+}
+
+/// A widening call from a window signed in by a ticket spends the approval the person gave for exactly `what`. A
+/// missing, used, late or other-purpose approval gets the grant's refusal. Any other connection widens as before,
+/// and its `approval` is ignored.
+fn approved<M: Method>(
+    links: &Links,
+    s: &State,
+    caller: &Caller,
+    what: Approve,
+    approval: Option<&str>,
+) -> Result<(), HandlerError> {
+    if !caller.is_by_ticket() {
+        return Ok(());
+    }
+    let spent = approval.is_some_and(|a| links.approvals.spend(what, a, s.clock.now().0));
+    crate::audit::approval_spent(&caller.identity, M::NAME, spent);
+    if spent { Ok(()) } else { Err(HandlerError::refused::<M>()) }
+}
+
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
-    // A desktop window's ticket and the system dialog's approval: not built yet.
-    r.add::<AccessWindowTicket>(|_, _, _| Err(HandlerError::failed("not built")));
-    r.add::<AccessApprove>(|_, _, _| Err(HandlerError::failed("not built")));
+    let l = links.clone();
+    r.add::<AccessWindowTicket>(move |s, caller, _| {
+        local_shell::<AccessWindowTicket>(caller)?;
+        let (secret, expires) = l.tickets.mint(s.clock.now().0).map_err(|e| HandlerError::failed(e.to_string()))?;
+        crate::audit::window_ticket(&caller.identity);
+        Ok(AccessWindowTicketResult { ticket: secret.text().to_string(), expires_at: Time(expires).rfc3339() })
+    });
+    let l = links.clone();
+    r.add::<AccessApprove>(move |s, caller, p| {
+        local_shell::<AccessApprove>(caller)?;
+        let (secret, expires) =
+            l.approvals.mint(p.what.clone(), s.clock.now().0).map_err(|e| HandlerError::failed(e.to_string()))?;
+        crate::audit::approved(&caller.identity, &p.what);
+        Ok(AccessApproveResult { approval: secret.text().to_string(), expires_at: Time(expires).rfc3339() })
+    });
     let l = links.clone();
     r.add::<AccessInvite>(move |s, caller, p| {
+        let what = Approve::Invite { project: p.project.clone() };
+        approved::<AccessInvite>(&l, s, caller, what, p.approval.as_deref())?;
         let name = p.name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME {
             return Err(HandlerError::bad_params(format!("the name must be 1 to {MAX_NAME} characters")));
@@ -100,7 +142,8 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         }
         Ok(Empty {})
     });
-    r.add::<AccessPairLink>(move |s, caller, _| {
+    r.add::<AccessPairLink>(move |s, caller, p| {
+        approved::<AccessPairLink>(&links, s, caller, Approve::Pair, p.approval.as_deref())?;
         let origin = origin(&links)?;
         let (secret, expires) =
             links.pairings.mint(s.clock.now().0, &caller.identity).map_err(|e| HandlerError::failed(e.to_string()))?;
