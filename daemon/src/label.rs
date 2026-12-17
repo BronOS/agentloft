@@ -10,6 +10,8 @@ pub fn clean(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut space = false;
+    // The marks drawn on the letter before: those past [`MAX_MARKS`] go.
+    let mut marks = 0;
     for (i, &c) in chars.iter().enumerate() {
         let c = if is_break(c) { ' ' } else { c };
         if c == '\u{200D}' {
@@ -28,6 +30,14 @@ pub fn clean(text: &str) -> String {
             space = !out.is_empty();
             continue;
         }
+        if is_mark(c) {
+            marks += 1;
+            if marks > MAX_MARKS {
+                continue;
+            }
+        } else {
+            marks = 0;
+        }
         if space {
             out.push(' ');
             space = false;
@@ -36,6 +46,15 @@ pub fn clean(text: &str) -> String {
     }
     out
 }
+
+/// A character drawn on the one before it, taking no width of its own: the combining marks, a variation selector.
+fn is_mark(c: char) -> bool {
+    use unicode_width::UnicodeWidthChar;
+    c.width() == Some(0)
+}
+
+/// The most combining marks kept on one letter: enough for any script's accents and points, not for a stack.
+pub const MAX_MARKS: usize = 4;
 
 /// What ends a line: it becomes a space.
 fn is_break(c: char) -> bool {
@@ -110,8 +129,23 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_keeps_a_few_marks_not_a_stack() {
+        // One letter with 39 combining marks draws a tall stack over whatever is above and below it.
+        let tall = format!("a{}b", "\u{0301}".repeat(39));
+        assert_eq!(clean(&tall), format!("a{}b", "\u{0301}".repeat(MAX_MARKS)));
+        // Marks with no letter before them are capped the same.
+        assert_eq!(clean(&"\u{0300}".repeat(9)), "\u{0300}".repeat(MAX_MARKS));
+        // Real text keeps every mark: Vietnamese, pointed Hebrew, Hindi, a keycap emoji.
+        for text in ["Tiếng Việt ở đâu", "בְּרֵאשִׁית", "हिन्दी", "1\u{FE0F}\u{20E3}"] {
+            assert_eq!(clean(text), text);
+        }
+    }
+
+    #[test]
     fn cleaning_twice_changes_nothing() {
-        for text in ["a\n b", " x\u{200B}\u{200D}y ", "\u{1F468}\u{200D}\u{1F469}", "Сборка\t✅", "\u{202E}"] {
+        let tall = format!("e{}", "\u{0301}".repeat(20));
+        for text in ["a\n b", " x\u{200B}\u{200D}y ", "\u{1F468}\u{200D}\u{1F469}", "Сборка\t✅", "\u{202E}", &tall]
+        {
             let once = clean(text);
             assert_eq!(clean(&once), once, "{text:?}");
         }
