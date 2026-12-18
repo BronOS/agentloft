@@ -1,4 +1,5 @@
-// The bottom and right panels: the programs docked there, a tab each with its ✕, the buttons of the one on show, and a
+// The bottom and right panels: the programs docked there, a tab each with its ✕ (for the pointer; the strip holds only
+// tabs for assistive technology, and Delete or the tab's menu closes one), the buttons of the one on show, and a
 // button that hides the panel. Hiding ends nothing; ✕ ends the program. A panel's size is this window's own (sizes.ts).
 // Also the window's word about programs out of the tab row: a terminal the daemon put in the bottom panel because it
 // had no place is told once, and a docked or overlay program that failed is told with its code.
@@ -19,7 +20,7 @@ import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
-import { dock, DOCK_ICON, DOCKS, ViewItems } from './TabMenu.tsx'
+import { dock, DOCK_ICON, DOCKS, ViewItems, ViewMark } from './TabMenu.tsx'
 import { tabStatus, viewName } from './tabs.ts'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
@@ -207,20 +208,22 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                           e.preventDefault()
                           openOnRelease(e, (here) => setMenu({ key: d.key, at: here }))
                         }}
+                        aria-keyshortcuts="Delete"
                         onKeyDown={(e) => {
                           if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
                             e.preventDefault()
                             setMenu({ key: d.key, at: menuUnder(e.currentTarget) })
+                          } else if (e.key === 'Delete') {
+                            e.preventDefault()
+                            actions.closeView(d.view)
                           }
                         }}
                       >
-                        <span className="vic">
-                          <Icon name={v?.pluginIcon ?? 'puzzle'} />
-                        </span>
+                        <ViewMark placement={d.view} />
                         {name}
                         {v?.badge ? <span className="al-badge al-quiet">{v.badge}</span> : null}
                       </button>
-                      <button type="button" className="x" aria-label={`Close ${name}`} title="Close the view" onClick={() => actions.closeView(d.view)}>
+                      <button type="button" className="x" tabIndex={-1} aria-hidden="true" title="Close the view (Delete)" onClick={() => actions.closeView(d.view)}>
                         <Icon name="close" />
                       </button>
                     </span>
@@ -241,23 +244,21 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                         e.preventDefault()
                         openOnRelease(e, (here) => setMenu({ key: d.key, at: here }))
                       }}
+                      aria-keyshortcuts="Delete"
                       onKeyDown={(e) => {
                         if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
                           e.preventDefault()
                           setMenu({ key: d.key, at: menuUnder(e.currentTarget) })
+                        } else if (e.key === 'Delete') {
+                          e.preventDefault()
+                          actions.close([t.terminal])
                         }
                       }}
                     >
                       {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
                       {t.title}
                     </button>
-                    <button
-                      type="button"
-                      className="x"
-                      aria-label={`Close ${t.title} (ends it)`}
-                      title="Close: ends the program"
-                      onClick={() => actions.close([t.terminal])}
-                    >
+                    <button type="button" className="x" tabIndex={-1} aria-hidden="true" title="Close: ends the program (Delete)" onClick={() => actions.close([t.terminal])}>
                       <Icon name="close" />
                     </button>
                   </span>
