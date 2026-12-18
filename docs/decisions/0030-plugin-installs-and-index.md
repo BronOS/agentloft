@@ -22,7 +22,9 @@ index lives, and what uninstall removes.
   downgrade needs the person's pick.
 - **Linked folder** (development): read in place, only from the trusted device or the local shell, never by an agent
   or a guest. The folder is read again at each start and Restart; if its approval words gain any line, the old
-  manifest and the old grants stay in force until the person approves.
+  manifest and the old grants stay in force until the person approves. A backend may read its package folder, so
+  linking refuses the home folder, any folder that holds it or the daemon's data folder, and the data folder itself
+  with everything in it.
 - **Who approves.** Any owner device may approve an install from git or the index; a linked folder only the trusted
   device or the local shell. From a desktop window, approving an install also needs the system's own dialog, worded by
   the app's main process from its own read of the staged plugin, never from the page (as ADR 0023 does for pairing and
@@ -40,10 +42,12 @@ index lives, and what uninstall removes.
 - **Revocation:** a revoked plugin is stopped and the person is told why.
 - **Updates:** a widening (hosts, folders, programs, rights, service links, guest awareness) asks again and the old
   version runs until it is approved; a narrowing applies at once.
-- **Uninstall** removes the package, grants, enablement, picks and settings. Storage, the data folder,
-  secrets and the sign-ins the daemon keeps for it stay unless the person ticks "Also delete its data and
-  sign-ins". With them stays the record of the id's first source, so a later install of the same id from another
-  source is told so before it may read them; ticking the box forgets the id altogether.
+- **Uninstall** removes the package, grants, enablement, picks and settings. Storage, the data folder, secrets and the
+  sign-ins the daemon keeps for it stay unless the person ticks "Also delete its data and sign-ins". With them stays
+  the record of the id's first source, so a later install of the same id from another source is told so before it may
+  read them; ticking the box forgets the id altogether. The data that stays or goes includes the plugin's log and its
+  backends' own local storage (Deno's `localStorage`), for every project; the log's last line says the plugin was
+  uninstalled.
 - **On disk:** `<data>/plugins/packages/<id>/<version>-<commit>/` (never changed after install), `data/<id>/`,
   `logs/`, `staging/`. The flags and grants of a running plugin come from the stored approval, never from the
   manifest on disk (ADR 0026).
