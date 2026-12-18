@@ -2,14 +2,72 @@
 // the safe answer, and a dialog that is closed, fails or never answers counts as that answer.
 
 import type { BrowserWindow, Dialog, MessageBoxOptions } from 'electron'
-import type { Approve } from '@agentloft/sdk/protocol.gen.ts'
+import type { Approve, Permission, Staged } from '@agentloft/sdk/protocol.gen.ts'
 
 /** A name the page or the daemon gave, made safe for a system dialog: one line, no control, bidi or zero-width
  * characters, at most 64 characters. */
-export function clean(name: string, empty = 'this project'): string {
+export function clean(name: string, empty = 'this project', max = 64): string {
   const one = name.replace(/[\x00-\x1f\x7f-\x9f\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{feff}]/gu, ' ')
   const t = one.replace(/\s+/g, ' ').trim()
-  return t.length > 64 ? `${t.slice(0, 63)}…` : t || empty
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t || empty
+}
+
+/** What main itself read from the daemon for a plugin's approval: never the page's words. */
+export interface PluginSeen {
+  /** The installed plugin's name (a setting, guests' sight). */
+  name?: string
+  /** The project's name, when the approval is for one. */
+  project?: string
+  /** `plugin.staged`: what an install would be. */
+  staged?: Staged
+  /** `plugin.settings.grant { preview }`: what saving the setting allows. */
+  permission?: Permission
+}
+
+/** The most permissions one install dialog lists; the rest are counted (the window's own dialog lists each). */
+export const MAX_PERMISSIONS = 12
+
+/** A permission's words on one line, its code parts in quotes. */
+export function permissionLine(p: Permission): string {
+  return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', 160)
+}
+
+function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' }>, seen: PluginSeen): { message: string; detail: string } | null {
+  if (what.kind === 'install') {
+    const st = seen.staged
+    // The approval binds to the manifest the daemon staged: a page naming another one gets nothing asked.
+    if (!st || st.stage !== what.stage || st.manifestHash !== what.manifestHash) return null
+    const name = clean(st.plugin.name, 'this plugin')
+    const version = clean(st.plugin.version, '?', 32)
+    const from =
+      st.source.kind === 'linked' ? `the folder ${clean(st.source.path, '?', 160)}` : `${clean(st.source.url, '?', 160)} at ${clean(st.source.tag, '?', 64)}`
+    const verb = st.downgrade ? `go back to ${name} ${version}` : st.installed ? `update ${name} to ${version}` : `install ${name} ${version}`
+    const listed = st.permissions.slice(0, MAX_PERMISSIONS).map((p) => `• ${permissionLine(p)}${p.new ? ' (new)' : ''}`)
+    const more = st.permissions.length - listed.length
+    const may = st.permissions.length
+      ? `It may:\n${listed.join('\n')}\n${more > 0 ? `…and ${more} more, listed in agentloft’s window.\n` : ''}`
+      : 'It asks for no permissions.\n'
+    return {
+      message: `Allow agentloft to ${verb}?`,
+      detail: `From ${from}.\n${may}Allow it only if you just chose to install it.`,
+    }
+  }
+  if (!seen.name) return null
+  const plugin = clean(seen.name, 'this plugin')
+  if (what.kind === 'settingsGrant') {
+    if (!seen.permission || (what.project !== undefined && !seen.project)) return null
+    const where = what.project ? `in ${clean(seen.project!)}` : 'in every project it is on'
+    return {
+      message: `Allow ${plugin} more access?`,
+      detail: `Saving this setting lets it ${where}:\n• ${permissionLine(seen.permission)}\nAllow it only if you just saved a setting of ${plugin}.`,
+    }
+  }
+  if (!seen.project) return null
+  const project = clean(seen.project)
+  return {
+    message: `Allow guests of ${project} to see ${plugin}?`,
+    detail: `Guests invited to see everything in ${project} get ${plugin}’s views as tabs, read only. Allow it only if you just turned on “Guests see it”.`,
+  }
 }
 
 /** What main itself holds for the project an invite names: its name and its tabs' titles. */
@@ -25,7 +83,7 @@ const WITHIN = { hour: 'within an hour', day: 'within a day', week: 'within a we
 
 /** The words of the widening dialog, from main's own model: which project, which tabs, how long the link works. Null
  * when the project, or one of its tabs, is not one main knows: nothing is asked about it. */
-export function widenWords(what: Approve, project: ProjectSeen | null): { message: string; detail: string } | null {
+export function widenWords(what: Approve, project: ProjectSeen | null, plugin: PluginSeen | null = null): { message: string; detail: string } | null {
   if (what.kind === 'pair') {
     return {
       message: 'Allow agentloft to pair a new device?',
@@ -34,9 +92,8 @@ export function widenWords(what: Approve, project: ProjectSeen | null): { messag
         'terminals. Allow it only if you just chose “Pair a device”.',
     }
   }
-  // A plugin's install, a granting setting and guests' sight of a plugin get their own words with their dialogs;
-  // until then nothing is asked, so no approval is minted (fail closed).
-  if (what.kind !== 'invite') return null
+  // A plugin's install, a granting setting and guests' sight of a plugin: worded from what main read from the daemon.
+  if (what.kind !== 'invite') return plugin ? pluginWords(what, plugin) : null
   if (project === null) return null
   const name = clean(project.name)
   let watch: string
@@ -102,8 +159,9 @@ export function confirmWiden(
   what: Approve,
   project: ProjectSeen | null,
   mac: boolean,
+  plugin: PluginSeen | null = null,
 ): Promise<boolean> {
-  const words = widenWords(what, project)
+  const words = widenWords(what, project, plugin)
   if (!words) return Promise.resolve(false)
   return ask(dialog, w, { ...words, yes: 'Allow', no: 'Don’t Allow' }, mac)
 }

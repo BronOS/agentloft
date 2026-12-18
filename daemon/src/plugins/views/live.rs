@@ -213,7 +213,7 @@ impl Live {
 impl Live {
     /// The plugin's standing settings placement (S77): its manifest's view for the settings page, minted once; in
     /// `project` for a project plugin (on there), none for an app plugin. `None` without such a view.
-    pub fn settings_view(&self, plugin: &PluginId, project: Option<&ProjectId>) -> Option<PlacementId> {
+    pub fn standing_settings(&self, plugin: &PluginId, project: Option<&ProjectId>) -> Option<PlacementId> {
         let record = self.records.plugin(plugin)?;
         let decl = record.manifest.contributes.views.iter().find(|d| d.hosts.contains(&ViewHost::Settings))?;
         match (record.scope(), project) {
@@ -226,6 +226,10 @@ impl Live {
 }
 
 impl Views for Live {
+    fn settings_view(&self, plugin: &PluginId, project: Option<&ProjectId>) -> Option<PlacementId> {
+        self.standing_settings(plugin, project)
+    }
+
     fn holder(&self, ticket: &str) -> Option<(crate::access::Identity, PluginId)> {
         self.tickets.holder(ticket)
     }

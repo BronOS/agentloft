@@ -1,0 +1,202 @@
+import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { renderInApp } from '../../test/app.tsx'
+import { appKeys } from '@agentloft/sdk/keymap.ts'
+import { setWhere, where } from '../keys.ts'
+import { HereContext, WinContext, type Win } from '../context.ts'
+import type { Actions } from '../main/actions.ts'
+import { BarSlots } from './BarSlot.tsx'
+import { pageSrc } from './ViewFrame.tsx'
+import { Hosts } from './frames.ts'
+import { blobBase, CloseUnsaved, HostsContext, keysOf, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+
+afterEach(cleanup)
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+  }
+  // A popover menu, as the browser opens it: shown while open.
+  HTMLElement.prototype.showPopover ??= function (this: HTMLElement) {
+    this.setAttribute('data-open', '')
+  }
+  HTMLElement.prototype.hidePopover ??= function (this: HTMLElement) {
+    this.removeAttribute('data-open')
+  }
+})
+
+const view = (placement: number, over: Partial<ViewInfo> = {}): ViewInfo => ({
+  placement,
+  project: 'p1',
+  plugin: 'dev.x.review',
+  pluginName: 'Reviewer',
+  view: 'review',
+  place: 'tab',
+  title: 'Review: webhook retries',
+  backend: 'up',
+  dirty: false,
+  hosts: ['tab', 'zone'],
+  ...over,
+})
+
+const LAYOUT: Layout = {
+  main: [{ kind: 'pane', terminal: 1 }, { kind: 'view', placement: 5 }],
+  left: [{ placement: 6 }],
+  right: [],
+  bottom: [{ terminal: 2 }],
+  overlays: [{ placement: 7, opener: { kind: 'shell' } }],
+  slots: [8],
+}
+
+function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; answer?: (m: string, p: unknown) => unknown }) {
+  const closed: number[] = []
+  const win: Win = {
+    project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+    layout: LAYOUT,
+    tabs: new Map(),
+    views: new Map(opts.views.map((v) => [v.placement, v])),
+    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+    guest: opts.guest ?? false,
+    panels: { left: false, bottom: false, right: false },
+    actions: { closeView: (p: number) => void closed.push(p) } as unknown as Actions,
+    ask: () => {},
+    notice: () => {},
+  }
+  const hosts = new Hosts()
+  const r = renderInApp(
+    <WinContext.Provider value={win}>
+      <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+        <HostsContext.Provider value={hosts}>{ui}</HostsContext.Provider>
+      </HereContext.Provider>
+    </WinContext.Provider>,
+    { guest: opts.guest ?? false, views: opts.views, ...(opts.answer ? { answer: opts.answer as never } : {}) },
+  )
+  return { ...r, closed, hosts }
+}
+
+describe('a view in its host', () => {
+  it('core’s header names the plugin first, then the view’s title, badge and meta; ✕ closes the view', () => {
+    const { closed } = inWindow(<ViewHost placement={5} />, { views: [view(5, { badge: '2', meta: '3 files', dirty: true })] })
+    const header = screen.getByRole('group', { name: 'Review: webhook retries' })
+    expect(header.querySelector('.by')?.textContent).toBe('Reviewer')
+    expect(header.querySelector('.by')?.getAttribute('title')).toBe('A view from the plugin Reviewer')
+    expect(within(header).getByText('2').title).toBe('2 new')
+    expect(within(header).getByText('3 files')).toBeTruthy()
+    expect(within(header).getByRole('img', { name: 'not saved' })).toBeTruthy()
+    fireEvent.click(within(header).getByRole('button', { name: 'Close Review: webhook retries' }))
+    expect(closed).toEqual([5])
+    expect(document.querySelector('.pane.view')?.getAttribute('data-plugin')).toBe('dev.x.review')
+  })
+
+  it('a title with markup is text', () => {
+    inWindow(<ViewHost placement={5} />, { views: [view(5, { title: '<img src=x onerror=alert(1)>' })] })
+    expect(document.querySelector('.vh img')).toBeNull()
+    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy()
+  })
+
+  it('a guest gets no ✕ and no plugin buttons', () => {
+    inWindow(<ViewHost placement={5} />, { views: [view(5)], guest: true })
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('the host keeps a place, and the layer attaches the view and draws its page there, sandboxed', async () => {
+    const { calls, hosts } = inWindow(
+      <>
+        <ViewHost placement={5} />
+        <ViewLayer placements={[5]} />
+      </>,
+      {
+        views: [view(5)],
+        answer: (m) => (m === 'view.attach' ? { instance: 3, url: '/v/tk1/dev.x.review@1.0.0/views/review/index.html#al=n1.hearth.dark', nonce: 'n1', from: { kind: 'person' } } : {}),
+      },
+    )
+    await act(async () => {})
+    expect(hosts.get(5)).toBe(document.querySelector('.pane.view .vplace'))
+    expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 5 } })
+    const frame = document.querySelector<HTMLIFrameElement>('.frame-layer .vframe[data-placement="5"] iframe')!
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('src')).toMatch(/^\/v\/tk1\/dev\.x\.review@1\.0\.0\/views\/review\/index\.html#al=n1\.hearth\.light$/)
+    expect(frame.title).toBe('Review: webhook retries, a view from Reviewer')
+    // Shown in this window: the daemon is told, for its instance.
+    await act(async () => {})
+    expect(calls).toContainEqual({ method: 'view.shown', params: { placement: 5, instance: 3, shown: true } })
+  })
+})
+
+describe('which views a layer draws', () => {
+  it('the_guest_view_draws_only_main_tab_views', () => {
+    expect(windowPlacements(LAYOUT, true)).toEqual([5])
+    // The owner's window layer: the tab row's, the panels' and the bar's slots; overlays are their dialog's.
+    expect(windowPlacements(LAYOUT, false)).toEqual([5, 6, 8])
+  })
+
+  it('the page’s address carries one fragment, this window’s, in place of the daemon’s', () => {
+    expect(pageSrc('/v/t/a@1.0.0/views/v/index.html#al=n.hearth.dark', 'n', { name: 'hearth', scheme: 'light' })).toBe('/v/t/a@1.0.0/views/v/index.html#al=n.hearth.light')
+    expect(pageSrc('/v/t/a@1.0.0/views/v/index.html', 'n', { name: 'hearth', scheme: 'dark' })).toBe('/v/t/a@1.0.0/views/v/index.html#al=n.hearth.dark')
+  })
+
+  it('a page’s blobs are beside its ticket', () => {
+    expect(blobBase('/v/tk1/dev.x.review@1.0.0/views/review/index.html')).toBe('/v/tk1/blob')
+    expect(blobBase('/elsewhere')).toBe('')
+  })
+})
+
+describe('closing a view that is not saved', () => {
+  it('asks in its plugin’s words: close without saving, or go back to it', () => {
+    const answers: boolean[] = []
+    inWindow(<CloseUnsaved asked={{ placement: 5 }} view={view(5, { dirty: true })} onAnswer={(c) => void answers.push(c)} />, { views: [view(5)] })
+    expect(screen.getByRole('dialog', { name: 'Close Review: webhook retries?' })).toBeTruthy()
+    expect(screen.getByText('Reviewer says Review: webhook retries has changes that are not saved. Closing the view loses them.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Go back to it' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close without saving' }))
+    expect(answers).toEqual([false, true])
+  })
+})
+
+describe('a slot in the bar', () => {
+  it('core’s button names the plugin and its menu hides the slot; the page’s place is kept for the layer', () => {
+    const { closed, hosts } = inWindow(<BarSlots />, { views: [view(8, { place: 'slot', hosts: ['slot'] })] })
+    const by = screen.getByRole('button', { name: 'Reviewer, in the bar' })
+    expect(hosts.get(8)).toBe(document.querySelector('.slot .vplace'))
+    fireEvent.click(by)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide from the bar' }))
+    expect(closed).toEqual([8])
+  })
+
+  it('a guest has no slots', () => {
+    inWindow(<BarSlots />, { views: [view(8)], guest: true })
+    expect(document.querySelector('.slot')).toBeNull()
+  })
+})
+
+describe('a plugin’s settings view', () => {
+  it('is drawn under its rows with core’s heading, outside any project window, and attached', async () => {
+    const { calls } = renderInApp(<SettingsView placement={9} />, {
+      views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })],
+      answer: ((m: string) => (m === 'view.attach' ? { instance: 1, url: '/v/tk2/dev.x.review@1.0.0/views/rules/index.html', nonce: 'n2', from: { kind: 'person' } } : {})) as never,
+    })
+    await act(async () => {})
+    const section = screen.getByRole('region', { name: 'Rules' })
+    expect(within(section).getByText('Drawn by Reviewer.')).toBeTruthy()
+    expect(section.querySelector('.al-set-card.sv .vplace')).not.toBeNull()
+    expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 9 } })
+    expect(document.querySelector('.vframe[data-placement="9"] iframe')?.getAttribute('src')).toMatch(/^\/v\/tk2\/.*#al=n2\./)
+  })
+})
+
+describe('the keys a view’s page keeps', () => {
+  it('its plugin’s declared chords, less any the app or the person already has', () => {
+    setWhere({ preset: 'ctrl', plugins: [{ plugin: 'dev.x.review', action: 'next', shortcut: { code: 'KeyN', ctrl: true, alt: true, shift: false, meta: false } }] })
+    const app = appKeys(where())[0]!
+    const fmt = (k: typeof app) => [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.meta && 'Meta', k.code].filter(Boolean).join('+')
+    const free = { code: 'KeyJ', ctrl: false, alt: true, shift: true, meta: false }
+    expect(appKeys(where()).map(fmt)).not.toContain('Alt+Shift+KeyJ')
+    const keys = keysOf(view(5, { keys: ['Alt+Shift+KeyJ', fmt(app), 'Ctrl+Alt+KeyN'] }))
+    expect(keys.declared).toEqual([free])
+    expect(keysOf(view(5)).declared).toEqual([])
+  })
+})

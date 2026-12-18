@@ -1,0 +1,81 @@
+/* Step 3.3: what plugins bring into the window: the command palette's plugin rows, view frames, their notices. */
+
+/* The command palette (⇧⌘P): the tab finder's list, with a section per source and a key per row. */
+.palette .cap { padding: 8px 10px 4px; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-subtle); }
+.palette .row { display: flex; align-items: center; gap: 4px; }
+.palette .row > button[role='option'] { flex: 1; min-width: 0; }
+.palette .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.palette .pn { color: var(--al-fg-subtle); }
+.palette .setk { flex: none; }
+.palette .foot { display: flex; align-items: center; gap: 4px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--al-border); font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.palette .foot span { margin-left: auto; }
+
+/* The frame layer: plugin frames drawn over the places their hosts keep, never moved in the DOM. */
+.frame-layer { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+.frame-layer .vframe { position: fixed; pointer-events: auto; contain: strict; }
+.frame-layer .vframe[hidden] { display: block; visibility: hidden; width: 0; height: 0; }
+
+/* A view's body: the page, and what core says over it. Backend down: the page stays where it is, dimmed and out of
+   reach, under a strip that says why and what to do. */
+.vbody { position: relative; height: 100%; display: flex; flex-direction: column; background: var(--al-bg); }
+.vbody iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--al-bg); display: block; }
+.vbody iframe[hidden] { display: none; }
+.vbody[data-view-state='restarting'] iframe, .vbody[data-view-state='stopped'] iframe { opacity: 0.5; filter: saturate(0.3); }
+.vstrip { flex: none; margin: 8px 8px 0; }
+.vstrip + iframe { margin-top: 8px; border-top: 1px solid var(--al-border); }
+.vstrip .url { display: block; font-family: var(--al-font-mono); font-size: 11.5px; overflow-wrap: anywhere; }
+.vload { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.vleft { flex: 1; display: grid; align-content: center; }
+.vleft .al-empty span { max-width: 46ch; }
+
+/* A plugin's buttons on a terminal: shown while the pointer is over it, hidden while one types. */
+.pbtns { position: absolute; display: flex; gap: 6px; z-index: 2; opacity: 0; translate: 0 4px; transition: opacity .12s, translate .12s; pointer-events: none; right: 12px; bottom: 10px; }
+.cpane:hover .pbtns, .pbtns:focus-within { opacity: 1; translate: 0; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .pbtns { transition: none; } }
+.pbtn { height: 28px; padding: 0 9px; gap: 6px; border-radius: 8px; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 4px 14px var(--al-shadow); font-size: var(--al-text-s); }
+.pgrp { display: inline-flex; gap: 4px; }
+/* The tab switcher's selected row: its plugin buttons beside it. */
+.swl li:has(> .pgrp) { display: flex; align-items: center; gap: 6px; }
+.swl li:has(> .pgrp) > button[role='option'] { flex: 1; min-width: 0; }
+.swl .pgrp { flex: none; padding-right: 4px; }
+
+/* A window's toasts: the plugins' notices above core's own, one stack. */
+.toast-stack { position: fixed; left: 50%; bottom: 24px; translate: -50% 0; z-index: 50; display: grid; gap: 8px; justify-items: center; }
+.toast-stack > .toasts { position: static; translate: none; }
+.al-toast[data-tone='warn'] svg { color: var(--al-status-needs-you); }
+.pask { align-items: flex-start; max-width: min(560px, calc(100vw - 32px)); }
+.pask .b { display: grid; gap: 2px; min-width: 0; }
+.pask .host { font-weight: 650; }
+.pask .url { color: var(--al-fg-subtle); font: var(--al-text-s)/1.4 var(--al-font-mono); overflow-wrap: anywhere; }
+
+/* A view in its host: core's header, then the place its page is drawn over (the page itself is in the frame layer).
+   Core's header names the plugin on every view; the plugin's buttons follow core's, ✕ last. */
+.pane.view { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--al-bg); container-type: inline-size; }
+.vplace { flex: 1; min-height: 0; min-width: 0; }
+dialog.ovl .ob-body > .vplace { flex: 1; }
+.fh.vh { background: var(--al-surface-1); color: var(--al-fg-muted); gap: 6px; }
+.split .pane.view.focus .fh.vh { color: var(--al-fg); }
+/* Who drew this: the plugin's icon and name, core's text, always first. */
+.vh .by { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--al-fg-subtle); font-weight: 500; }
+.vh .by svg.al-i { width: 13px; height: 13px; }
+.vh .by::after { content: ''; width: 1px; height: 12px; margin-left: 3px; background: var(--al-border-strong); }
+.vh .t { color: var(--al-fg); }
+.vh .al-badge, .tab .al-badge, .ch-tab .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
+.vh .dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--al-fg-muted); }
+/* A narrow frame (a view in a panel): the meta goes, the plugin's buttons keep their icon. */
+@container (width < 460px) {
+  .vh .meta { display: none; }
+}
+/* A view's mark where a terminal has its status: the plugin's icon. */
+.vic { display: inline-flex; flex: none; color: var(--al-fg-subtle); }
+.vic svg.al-i { width: 13px; height: 13px; }
+/* The overlay's own frame layer, inside its dialog: over the overlay, under nothing but core's dialogs. */
+dialog.ovl > .frame-layer { z-index: 2; }
+/* The bar's slot: a plugin's one-line page, 28 px high, 190 px wide. */
+.slot { flex: none; display: flex; align-items: center; gap: 2px; height: 28px; }
+.slot > .vplace { width: 190px; height: 100%; border-radius: var(--al-radius-s); background: var(--al-surface-1); }
+.slot-by { display: grid; place-items: center; width: 20px; height: 28px; padding: 0; border: 0; background: none; color: var(--al-fg-subtle); }
+.slot-by:hover, .slot-by:focus-visible { color: var(--al-fg); }
+/* A plugin's settings view, in core's card under its rows. */
+.al-set-card.sv { padding: 0; }
+.al-set-card.sv > .vplace { display: block; width: 100%; height: 180px; }
