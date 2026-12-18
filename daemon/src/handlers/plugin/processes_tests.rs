@@ -94,9 +94,7 @@ fn rig() -> Rig {
     let project = dir.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     let tool = project.join("tool");
-    std::fs::write(&tool, "#!/bin/sh\necho planted\n").unwrap();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&tool).unwrap().permissions(), 0o755);
-    std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    crate::plugins::procs::env::write_executable(&tool, "#!/bin/sh\necho planted\n");
     let rights = Rights { run: true, ..Rights::default() };
     let mut record = test_record(APP, PluginScope::App, &["p1"], rights);
     Arc::make_mut(&mut record.manifest).capabilities.run =
@@ -408,8 +406,7 @@ async fn a_backend_that_ends_takes_its_programs_with_it() {
 fn a_setting_entry_runs_only_the_program_its_value_grants() {
     let dir = tempfile::tempdir().unwrap();
     let planted = dir.path().join("tool");
-    std::fs::write(&planted, "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(&planted, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    crate::plugins::procs::env::write_executable(&planted, "#!/bin/sh\n");
     let mut record = test_record(APP, PluginScope::App, &["p1"], Rights { run: true, ..Rights::default() });
     Arc::make_mut(&mut record.manifest).capabilities.run = vec!["$setting:lsp".into()];
     let base = BaseEnv::new(Vec::new(), "/usr/bin:/bin".into());

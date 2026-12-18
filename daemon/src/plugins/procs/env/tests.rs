@@ -50,20 +50,9 @@ fn a_plugin_may_not_name_the_loaders_the_path_or_ours() {
     assert_eq!(child_env(&base, &many, "t", Path::new("/d")).unwrap_err(), EnvRefusal::TooMany);
 }
 
-/// An executable script. Written by a child process, never by this one: a program another test starts while this
-/// process holds the file open for writing inherits that handle until it execs, and running the script meanwhile
-/// fails "text file busy" (seen 6 times in 400 with `std::fs::write` beside a thread starting programs; 0 this way).
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::io::Write;
     let path = dir.join(name);
-    let mut writer = std::process::Command::new("sh")
-        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
-        .arg(&path)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    writer.stdin.take().unwrap().write_all(format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
-    assert!(writer.wait().unwrap().success(), "writing {name}");
+    super::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
     path
 }
 

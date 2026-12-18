@@ -216,5 +216,22 @@ fn inside(path: &Path, folders: &[PathBuf]) -> bool {
     })
 }
 
+/// Writes an executable file for a test. A child process writes it, never this one: a program another test starts
+/// while this process holds the file open for writing inherits that handle until it execs, and running the file
+/// meanwhile fails "text file busy" (seen 6 times in 400 with `std::fs::write` beside a thread starting programs; 0
+/// this way).
+#[cfg(test)]
+pub(crate) fn write_executable(path: &Path, text: &str) {
+    use std::io::Write;
+    let mut writer = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("sh");
+    writer.stdin.take().expect("stdin").write_all(text.as_bytes()).expect("written");
+    assert!(writer.wait().expect("waited").success(), "writing {}", path.display());
+}
+
 #[cfg(test)]
 mod tests;
