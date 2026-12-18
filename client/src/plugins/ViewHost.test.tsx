@@ -283,6 +283,20 @@ describe('a page and the window’s connection', () => {
     port.close()
   })
 
+  it('the page gets the terminal font as a family list with fallbacks, even for a guest who has no settings', async () => {
+    inWindow(both, { views: [view(5)], guest: true, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    await act(async () => {})
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    await act(async () => {
+      for (let i = 0; i < 10 && !got.some((x) => x.t === 'init'); i++) await new Promise((r) => setTimeout(r, 0))
+    })
+    const init = got.find((x) => x.t === 'init') as { theme: { mono: { family: string } } } | undefined
+    // A bare name the computer lacks (Menlo off a Mac) would leave the page with a serif font.
+    expect(init?.theme.mono.family).toMatch(/^"Menlo", .*monospace$/)
+    port.close()
+  })
+
   it('a view leaf before its ViewInfo (a guest’s closure grew): loading, no attach, no error; filled in when it comes', async () => {
     const r = inWindow(both, { views: [], guest: true, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
     await act(async () => {})
