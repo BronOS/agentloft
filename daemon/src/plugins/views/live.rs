@@ -307,6 +307,8 @@ impl Live {
             .filter(|r| host_key(&record, r.project.as_ref()) == key)
             .collect();
         let state = change.host.state;
+        // The run now current, if any: a late "ended" leaves its handles alone.
+        let current = self.hosts.subs(&key);
         let replay = {
             let mut inner = self.inner();
             let now = Seen { state, since: change.host.since.clone(), pid: change.host.pid };
@@ -323,7 +325,10 @@ impl Live {
                 inner.instances.of_all().filter(|i| ids.contains(&i.placement)).map(|i| i.id).collect();
             // A run ended or ends, seen or not: the next one knows none of its pages, nor its handles.
             if missed || matches!(state, HostState::Absent | HostState::Failed | HostState::Stopping) {
-                inner.subs.retain(|_, h| h.key != key);
+                let of_current = |h: &Handle| {
+                    current.as_ref().is_some_and(|now| h.run.upgrade().is_some_and(|then| Arc::ptr_eq(now, &then)))
+                };
+                inner.subs.retain(|_, h| h.key != key || of_current(h));
                 for id in &mine {
                     if let Some(i) = inner.instances.by_id(*id) {
                         i.link = Link::None;

@@ -485,6 +485,25 @@ fn a_views_handle_belongs_to_the_run_that_took_it() {
     assert!(subs.is_open(watch), "the new run's watch stays open");
 }
 
+/// A late "run ended" (one the follower reads after the next run took its handles) drops only the ended run's
+/// handles: the new run's handle on a placement stays, so it is not taken twice.
+#[tokio::test]
+async fn a_late_run_end_keeps_the_next_runs_handles() {
+    use agentloft_protocol::{HostChangedData, HostState};
+    let w = world();
+    let opened = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+    let (tx, rx) = tokio::sync::broadcast::channel(16);
+    w.views.follow_hosts(rx);
+    w.hosts.new_run(&key());
+    let taken = w.views.list(&key(), None, None)[0].sub.expect("a handle of the new run");
+    let _ = opened;
+    tx.send(HostChangedData { plugin: a(), host: host_status(HostState::Absent, 0) }).unwrap();
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(w.views.list(&key(), None, None)[0].sub, Some(taken), "the new run's handle stays");
+}
+
 /// A listed placement carries the handle open gives (row 37): the same sub while it is open, a sub of the new run
 /// after a restart, and its close signals that sub.
 #[test]
