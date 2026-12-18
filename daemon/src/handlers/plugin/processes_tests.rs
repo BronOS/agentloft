@@ -426,3 +426,18 @@ fn a_setting_entry_runs_only_the_program_its_value_grants() {
     let planted = planted.to_str().unwrap();
     assert_eq!(resolve(&[("lsp", planted)], planted), Err("notFound".into()));
 }
+
+/// A program runs only while its backend takes work: an `exec` arriving as the backend stops (or after) starts
+/// nothing.
+#[tokio::test]
+async fn exec_runs_nothing_without_its_backend() {
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        let marker = r.dir.path().join("ran");
+        let err = r.exec(&["sh", "-c", &format!("touch {}", marker.display())]).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unavailable, "{err:?}");
+        assert!(!marker.exists(), "the program ran with no backend to hold it");
+    })
+    .await
+    .expect("in time");
+}

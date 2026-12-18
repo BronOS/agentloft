@@ -310,11 +310,15 @@ async fn exec(s: &Arc<State>, call: &Call, p: HostProcessesExecParams) -> Result
     }
     let r = ready(s, call, &p.argv, p.cwd.as_ref(), p.env, p.project.as_ref()).await?;
     let base = s.plugins.work.base_env().await;
-    // A running program holds its backend up; its token goes with it.
-    let held: Mutex<Option<(ChildId, Option<HoldGuard>)>> = Mutex::new(None);
+    // A running program holds its backend up (a backend not taking work runs none); its token goes with it.
+    let held: Mutex<Option<(ChildId, HoldGuard)>> = Mutex::new(None);
     let output = children
         .exec_with(&r.key, &r.program, input, max, |child| {
-            let hold = s.plugins.hosts.hold(&r.key, HoldKind::Process(child)).ok();
+            let hold = s
+                .plugins
+                .hosts
+                .hold(&r.key, HoldKind::Process(child))
+                .map_err(|e| WireError::new(ErrorCode::Unavailable, e.message).because(reason::BACKEND_DOWN))?;
             *held.lock().expect("held lock") = Some((child, hold));
             env_for(s, base, &r, child)
         })
