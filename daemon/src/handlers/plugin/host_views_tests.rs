@@ -55,8 +55,9 @@ mod views {
         fn removed(&self, p: &PluginId) {
             Views::removed(&NotBuilt, p)
         }
-        fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
-            Views::open(&NotBuilt, by, p)
+        /// Every open places placement 9.
+        fn open(&self, _: &HostKey, _: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
+            Ok(HostViewsOpenResult { placement: PlacementId(9), sub: SubId(1) })
         }
         fn close(&self, at: PlacementId, how: &str) -> Result<(), WireError> {
             Views::close(&NotBuilt, at, how)
@@ -154,4 +155,65 @@ async fn a_watch_sends_the_instances_then_each_change() {
     assert_eq!(seen.len(), 2, "{seen:?}");
     let want: Vec<Value> = [instance(1, true), instance(2, false)].map(|i| serde_json::to_value(i).unwrap()).into();
     assert_eq!(seen[1], json!({ "snapshot": want }));
+}
+
+// ---- focus on open ---------------------------------------------------------------------------------------------
+
+/// The effects sent, in order.
+#[derive(Default)]
+struct Sent(Mutex<Vec<(u32, agentloft_protocol::Effect)>>);
+
+impl crate::plugins::ports::Effects for Sent {
+    fn send(
+        &self,
+        connection: crate::router::ConnectionId,
+        effect: agentloft_protocol::Effect,
+        _: &PluginId,
+    ) -> Result<(), agentloft_protocol::WireError> {
+        self.0.lock().unwrap().push((connection.0, effect));
+        Ok(())
+    }
+}
+
+/// §8: "it never focuses except in answer to a gesture": `focus: take` reveals the view in the client of the owner's
+/// act behind the call, through the effects (which ask first when that act is older than 2 s); else it only opens.
+#[tokio::test]
+async fn an_open_without_a_gesture_does_not_focus() {
+    use agentloft_protocol::{CallId, Effect, GuestAccess, RevealTarget};
+    let sent = Arc::new(Sent::default());
+    let (s2, v2) = (sent.clone(), Arc::new(Watched::default()));
+    let r = crate::handlers::plugin::files::tests::rig_full(Default::default(), Default::default(), move |hub| {
+        hub.effects = s2;
+        hub.views = v2;
+    });
+    let from = |principal, client| CallFrom {
+        principal,
+        client: Some(client),
+        project: Some(ProjectId("p1".into())),
+        chain: Vec::new(),
+        guest: None,
+    };
+    r.hosts.inner.pend(r.key(), CallId(5), from(FromPrincipal::Owner, 3));
+    r.hosts.inner.pend(r.key(), CallId(6), from(FromPrincipal::Guest { access: GuestAccess::Write }, 4));
+    let open = |focus: &str, client: Option<u32>| {
+        let mut p = json!({ "view": "v", "host": "tab", "focus": focus });
+        if let Some(c) = client {
+            p["client"] = json!(c);
+        }
+        p
+    };
+    for (params, cause, why) in [
+        (open("take", None), None, "on its own"),
+        (open("take", None), Some(6), "a guest's act"),
+        (open("mark", None), Some(5), "only marked"),
+        (open("take", Some(4)), Some(5), "another client than the act's"),
+    ] {
+        let opened = r.call_for("host.views.open", params, cause).await.unwrap();
+        assert_eq!(opened["placement"], 9, "{why}: it opens all the same");
+        assert!(sent.0.lock().unwrap().is_empty(), "{why}: no focus");
+    }
+    r.call_for("host.views.open", open("take", Some(3)), Some(5)).await.unwrap();
+    r.call_for("host.views.open", open("take", None), Some(5)).await.unwrap();
+    let reveal = (3, Effect::Reveal { target: RevealTarget::Placement(PlacementId(9)) });
+    assert_eq!(*sent.0.lock().unwrap(), vec![reveal.clone(), reveal]);
 }

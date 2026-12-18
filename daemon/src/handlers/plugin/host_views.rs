@@ -3,14 +3,15 @@
 //! the list first, then again after each change to it (D87).
 
 use agentloft_protocol::{
-    Empty, ErrorCode, HostViewsClose, HostViewsList, HostViewsListResult, HostViewsOpen, HostViewsPost, HostViewsRaise,
-    HostViewsReveal, HostViewsSet, HostViewsWatch, ListSignal, SubResult, ViewInstanceInfo, WireError, reason,
+    CallFrom, Effect, Empty, ErrorCode, Focus, FromPrincipal, HostViewsClose, HostViewsList, HostViewsListResult,
+    HostViewsOpen, HostViewsPost, HostViewsRaise, HostViewsReveal, HostViewsSet, HostViewsWatch, ListSignal,
+    RevealTarget, SubResult, ViewInstanceInfo, WireError, reason,
 };
 
 use futures_util::FutureExt;
 
 use super::files::host_of;
-use crate::router::{HandlerError, Router};
+use crate::router::{ConnectionId, HandlerError, Router};
 use crate::state::State;
 
 #[cfg(test)]
@@ -20,7 +21,18 @@ mod tests;
 pub fn register(r: &mut Router<State>) {
     r.add::<HostViewsOpen>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
-        s.plugins.views.open(&key, p).map_err(HandlerError)
+        let (focus, asked) = (p.focus, p.client);
+        let opened = s.plugins.views.open(&key, p).map_err(HandlerError)?;
+        // Focus only in answer to the owner's act behind the call, in that act's client (the effects' gesture rule
+        // asks first when it is older than 2 s); else it only opens.
+        if focus == Some(Focus::Take)
+            && let Some(CallFrom { principal: FromPrincipal::Owner, client: Some(client), .. }) = caller.cause()
+            && asked.is_none_or(|a| a == client)
+        {
+            let reveal = Effect::Reveal { target: RevealTarget::Placement(opened.placement) };
+            let _ = s.plugins.effects.send(ConnectionId(client), reveal, &key.plugin);
+        }
+        Ok(opened)
     });
     // The router lets a backend name only its own placements.
     // The plugin cannot skip the question where a page has unsaved changes (S80).
