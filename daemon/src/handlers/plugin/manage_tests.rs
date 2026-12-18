@@ -164,6 +164,70 @@ async fn uninstall_removes_the_plugins_blobs() {
     assert!(blobs.open(&id, &blob).is_none(), "the blob went with the plugin");
 }
 
+/// What a stage judged is judged again when it is approved: another origin installed meanwhile, or a command taken
+/// meanwhile, refuses the older stage; an install drops the id's other stages.
+#[tokio::test]
+async fn a_stage_is_judged_again_when_approved() {
+    let r = rig(&[]);
+    let (x, y) =
+        (folder(&manifest("dev.i.twice", "1.0.0", json!({}))), folder(&manifest("dev.i.twice", "1.0.0", json!({}))));
+    let from_x = link(&r, x.path()).await.unwrap();
+    let from_y = link(&r, y.path()).await.unwrap();
+    approve(&r, &from_y, json!({})).await.unwrap();
+    assert_eq!(
+        err(approve(&r, &from_x, json!({})).await),
+        ErrorCode::Refused,
+        "installed from another folder meanwhile"
+    );
+    let row = r.plugins.row(&PluginId("dev.i.twice".into())).unwrap();
+    assert!(
+        matches!(row.source, agentloft_protocol::PluginSource::Linked { ref path } if path.contains(y.path().file_name().unwrap().to_str().unwrap()))
+    );
+    let bee = json!({ "contributes": { "commands": [{ "name": "bee", "summary": "s" }] } });
+    let (a, b) = (folder(&manifest("dev.i.ca", "1.0.0", bee.clone())), folder(&manifest("dev.i.cb", "1.0.0", bee)));
+    let (sa, sb) = (link(&r, a.path()).await.unwrap(), link(&r, b.path()).await.unwrap());
+    approve(&r, &sa, json!({})).await.unwrap();
+    assert_eq!(err(approve(&r, &sb, json!({})).await), ErrorCode::Refused, "bee was taken meanwhile");
+    assert!(r.plugins.row(&PluginId("dev.i.cb".into())).is_none());
+}
+
+/// An app plugin taken off one project while still on in another (turned off there, or the project removed): its one
+/// backend restarts, so nothing it held for that project (watches, children, a cwd there) outlives the change.
+#[tokio::test]
+async fn an_app_plugin_leaving_one_project_restarts_its_backend() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.both", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let id = PluginId("dev.i.both".into());
+    let on = |project: &agentloft_protocol::ProjectId, on: bool| json!({ "plugin": "dev.i.both", "project": project.0, "on": on });
+    for p in [&r.p1, &r.p2] {
+        r.call(&owner(), "plugin.enable", on(p, true)).await.unwrap();
+    }
+    let restarts = || r.hosts.restarts.lock().unwrap().iter().filter(|(p, _)| *p == id).count();
+    assert_eq!(restarts(), 0);
+    r.call(&owner(), "plugin.enable", on(&r.p2, false)).await.unwrap();
+    assert_eq!(restarts(), 1, "off in p2, still on in p1");
+    r.call(&owner(), "plugin.enable", on(&r.p2, true)).await.unwrap();
+    super::project_removed(&r.state, &r.p2);
+    tokio::task::yield_now().await;
+    assert_eq!(restarts(), 2, "p2 removed, still on in p1");
+}
+
+/// A fetch takes a stage's place before it starts: with every place taken, a git stage is refused before any git
+/// runs (here, before its address is even looked at).
+#[tokio::test]
+async fn a_fetch_waits_for_a_free_stage_before_it_starts() {
+    let r = rig(&[]);
+    let dirs: Vec<_> = (0..crate::plugins::install::MAX_STAGES)
+        .map(|i| folder(&manifest(&format!("dev.i.full{i}"), "1.0.0", json!({}))))
+        .collect();
+    for d in &dirs {
+        link(&r, d.path()).await.unwrap();
+    }
+    let e = stage(&r, json!({ "kind": "git", "url": "https://127.0.0.1/x", "tag": "v1" })).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Limited, "{e:?}");
+}
+
 #[tokio::test]
 async fn a_command_clash_refuses_the_install() {
     let r = rig(&[]);
@@ -286,6 +350,32 @@ async fn a_revoked_plugin_stops_when_the_index_says_so() {
     assert_eq!(list["plugins"][0]["revokedReason"], "it sends your files away");
     let stops = r.hosts.inner.stops.lock().unwrap().clone();
     assert!(stops.iter().any(|(p, _, _)| *p == id), "{stops:?}");
+}
+
+/// An index revokes only what was installed through it (or from its entry's repo): a linked folder, or a git install
+/// from another repo, that shares the id stays as approved (ADR 0030: a forged index cannot change what is approved).
+#[tokio::test]
+async fn a_revocation_reaches_only_what_came_from_that_entry() {
+    let index = Repo::new();
+    let other = Repo::new();
+    let commit = tagged(&other, &manifest("dev.i.git", "1.0.0", json!({})), "v1");
+    let revoked = json!([{ "id": "dev.i.mine", "reason": "bad" }, { "id": "dev.i.git", "reason": "bad" }]);
+    index.write("index.json", &json!({ "version": 1, "plugins": [], "revoked": [] }).to_string());
+    index.commit();
+    let r = rig_with(&[], false, Some(url(&index)));
+    let dir = folder(&manifest("dev.i.mine", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let staged = stage(&r, json!({ "kind": "git", "url": url(&other), "tag": "v1" })).await.unwrap();
+    approve(&r, &staged, json!({})).await.unwrap();
+    index.write("index.json", &json!({ "version": 1, "plugins": [], "revoked": revoked }).to_string());
+    index.commit();
+    r.call(&owner(), "plugin.index.list", json!({ "refresh": true })).await.unwrap();
+    tokio::task::yield_now().await;
+    for id in ["dev.i.mine", "dev.i.git"] {
+        let row = r.plugins.row(&PluginId(id.into())).unwrap();
+        assert_eq!(row.state, crate::domain::plugins::RowState::Ok, "{id} was not installed through the index");
+    }
+    let _ = commit;
 }
 
 #[tokio::test]

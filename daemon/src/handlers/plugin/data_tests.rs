@@ -541,6 +541,25 @@ async fn notify_is_capped_and_its_text_cleaned() {
     assert_eq!(code(empty).0, ErrorCode::BadParams);
 }
 
+/// A plugin's secret writes are paced: past the minute's writes it is told to wait, and another plugin is not.
+#[tokio::test]
+async fn secret_writes_are_paced_per_plugin() {
+    // Its own plugins: the pace is one for the whole process.
+    let r = rig(&["pace", "calm"]);
+    let host = r.host("pace", &r.p1);
+    let mut limited = None;
+    for i in 0..=super::super::secrets::WRITES_PER_MINUTE {
+        if let Err(e) = r.call(&host, "host.secrets.set", json!({ "key": format!("k{}", i % 3), "value": "v" })).await {
+            limited = Some((i, e));
+            break;
+        }
+    }
+    let (at, e) = limited.expect("paced");
+    assert_eq!((at, e.code), (super::super::secrets::WRITES_PER_MINUTE, ErrorCode::Limited));
+    assert!(e.retry_ms.is_some());
+    r.call(&r.host("calm", &r.p1), "host.secrets.set", json!({ "key": "k", "value": "v" })).await.unwrap();
+}
+
 /// A notice for one window (`client`) goes to that window only; one for a window that is gone goes nowhere.
 #[tokio::test]
 async fn a_notice_for_one_window_goes_to_it_only() {

@@ -92,6 +92,16 @@ pub struct Install {
     pub delete_old_data: bool,
 }
 
+/// A stage's judgment of what it would install: compared again when it is approved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judgment {
+    pub downgrade: bool,
+    /// The source of data kept from another origin, the person is asked about.
+    pub old_data: Option<PluginSource>,
+    /// The installed manifest's hash the words were judged against.
+    installed: Option<String>,
+}
+
 pub struct Plugins {
     /// Itself, for [`Registry::manager`].
     me: Weak<Plugins>,
@@ -117,14 +127,27 @@ pub struct Plugins {
     pub stages: Mutex<Stages<Staging, Identity>>,
     /// The plugin index as last fetched.
     pub index: Mutex<Option<IndexCache>>,
+    /// Fetches running for a stage: each holds a stage's place until it is staged or fails.
+    fetching: Arc<std::sync::atomic::AtomicUsize>,
     /// The git installs and the index run; none when this machine has none.
     git: Option<Arc<dyn Git>>,
+}
+
+/// A fetch's place among the stages ([`Plugins::reserve_stage`]); given back when dropped.
+pub struct StageSlot(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for StageSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// A stage: the words the person is shown, and what approving them does.
 pub struct Staging {
     pub staged: Staged,
     pub approving: Approving,
+    /// What the stage judged: an install is refused when the judgment at approval differs (stage it again).
+    pub judged: Option<Judgment>,
 }
 
 pub enum Approving {
@@ -200,6 +223,7 @@ impl Plugins {
             ticks: watch::channel(0).0,
             stages: Mutex::new(Stages::default()),
             index: Mutex::new(None),
+            fetching: Arc::default(),
             git: system_git(&dirs),
             dirs,
         });
@@ -234,6 +258,33 @@ impl Plugins {
             }));
         }
         Ok((downgrade, old_data))
+    }
+
+    /// [`Self::judge_stage`], with the installed manifest it was judged against.
+    pub fn judgment(&self, m: &Manifest, source: &PluginSource) -> Result<Judgment, WireError> {
+        let (downgrade, old_data) = self.judge_stage(m, source)?;
+        let installed =
+            self.row(&m.id).filter(|r| r.state != RowState::Removed).and_then(|r| r.manifest.map(|(_, h)| h));
+        Ok(Judgment { downgrade, old_data, installed })
+    }
+
+    /// Drops every stage of `id`'s but the one being approved (it was taken): installed, updated or uninstalled,
+    /// what they judged is past.
+    fn drop_stages(&self, id: &PluginId) {
+        self.stages.lock().expect("stages").drop_where(|_, st| st.staged.plugin.id == *id);
+    }
+
+    /// Takes a stage's place for a fetch about to start, or refuses (`limited`) when the open stages and the running
+    /// fetches fill every place: no fetch starts that could not be staged. The place is given back when the slot drops.
+    pub fn reserve_stage(&self) -> Result<StageSlot, super::install::StageError> {
+        use std::sync::atomic::Ordering;
+        let mut stages = self.stages.lock().expect("stages");
+        stages.expire(std::time::Instant::now());
+        if stages.len() + self.fetching.load(Ordering::SeqCst) >= super::install::MAX_STAGES {
+            return Err(super::install::StageError::Limited);
+        }
+        self.fetching.fetch_add(1, Ordering::SeqCst);
+        Ok(StageSlot(self.fetching.clone()))
     }
 
     pub fn dirs(&self) -> &PluginDirs {
@@ -328,12 +379,8 @@ impl Plugins {
     /// until the next fetch. A linked folder has no commit; only a revocation of the whole id reaches it, and the
     /// index speaks of its repositories, not of folders, so it is not checked.
     fn not_revoked(&self, id: &PluginId, source: &PluginSource) -> Result<(), WireError> {
-        let commit = match source {
-            PluginSource::Linked { .. } => return Ok(()),
-            PluginSource::Git { commit, .. } | PluginSource::Index { commit, .. } => commit,
-        };
         let cache = self.index.lock().expect("index");
-        match cache.as_ref().and_then(|c| c.index.revocation(&id.0, Some(commit))) {
+        match cache.as_ref().and_then(|c| c.index.revokes(&id.0, source)) {
             Some(reason) => Err(refused(format!("its index revoked this version: {}", crate::label::clean(reason)))),
             None => Ok(()),
         }
@@ -342,9 +389,19 @@ impl Plugins {
     /// Installs or updates. The caller has checked the approval, the stage, the downgrade and old-data choices; a
     /// revoked commit is refused here too (the index may have been read between stage and approval).
     pub fn install(&self, i: Install) -> Result<PluginRow, WireError> {
+        self.install_judged(i, None)
+    }
+
+    /// [`Self::install`] of a stage: refused when what it judged (`judged`) is no longer so.
+    pub fn install_judged(&self, i: Install, judged: Option<&Judgment>) -> Result<PluginRow, WireError> {
         let id = i.manifest.id.clone();
         self.not_revoked(&id, &i.source)?;
         let _edit = self.edits.lock().expect("edits");
+        // Judged again under the lock: another origin, a command or a version installed since the stage refuses it.
+        let now = self.judgment(&i.manifest, &i.source)?;
+        if judged.is_some_and(|e| *e != now) {
+            return Err(refused("what is installed changed since this was staged: stage it again"));
+        }
         let before = self.row(&id);
         if i.delete_old_data && before.as_ref().is_some_and(|r| r.state == RowState::Removed) {
             self.delete_data(&id)?;
@@ -389,6 +446,7 @@ impl Plugins {
         };
         self.pending.lock().expect("pending").remove(&id);
         self.put(row.clone())?;
+        self.drop_stages(&id);
         Ok(row)
     }
 
@@ -406,6 +464,7 @@ impl Plugins {
         row.approved_at = Some(self.clock.now().0);
         self.pending.lock().expect("pending").remove(id);
         self.put(row.clone())?;
+        self.drop_stages(id);
         Ok(row)
     }
 
@@ -540,6 +599,7 @@ impl Plugins {
         // Whatever changed before a failure is told: nobody keeps a picture of a plugin that is half gone.
         let done = self.uninstall_row(id, &row, delete_data);
         self.publish(id);
+        self.drop_stages(id);
         done
     }
 

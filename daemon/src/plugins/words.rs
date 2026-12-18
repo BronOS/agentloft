@@ -276,12 +276,14 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
 pub fn caps(m: &Manifest) -> Caps {
     let c = &m.capabilities;
     let services = m.contributes.services.as_ref();
-    let mut uses: Vec<String> = services.map(|s| s.uses.keys().cloned().collect()).unwrap_or_default();
-    for name in services.map(|s| s.collects.clone()).unwrap_or_default() {
-        if !uses.contains(&name) {
-            uses.push(name);
-        }
-    }
+    // Each name once, in the order first seen (a set, not a scan of the list for each name).
+    let mut seen = BTreeSet::new();
+    let uses: Vec<String> = services
+        .into_iter()
+        .flat_map(|s| s.uses.keys().chain(s.collects.iter()))
+        .filter(|name| seen.insert(name.as_str()))
+        .cloned()
+        .collect();
     Caps {
         run: c.run.clone(),
         files: c
@@ -451,6 +453,11 @@ pub fn widening_lines(old: &Caps, new: &Caps) -> Vec<Line> {
             run_line(added(&new.run, &old.run))
         } else if let Some(root) = l.key.strip_prefix("read:") {
             (!had.contains(&l.key) && !had.contains(&format!("write:{root}"))).then_some(l)
+        } else if l.key == "net:$setting" || l.key == "run:$setting" {
+            // One line words every setting a host or a program comes from, but each is its own grant (a value saved
+            // there earlier joins at once): a setting not named before makes the line new again.
+            let (now, before) = if l.key == "net:$setting" { (&new.net, &old.net) } else { (&new.run, &old.run) };
+            now.iter().any(|r| setting(r) && !before.contains(r)).then_some(l)
         } else {
             (l.key != "none" && !had.contains(&l.key)).then_some(l)
         };
@@ -743,5 +750,27 @@ mod scope_tests {
         assert!(said.contains("every project"), "{said}");
         assert!(widening(&at("app"), &at("project")).is_empty(), "narrower is no widening");
         assert!(widening(&at("app"), &at("app")).is_empty());
+    }
+
+    fn with(caps: serde_json::Value) -> Manifest {
+        serde_json::from_value(serde_json::json!({
+            "api": 2, "id": "dev.a.b", "name": "B", "version": "1.0.0", "sdk": "^1.0", "scope": "app", "main": "main.ts",
+            "capabilities": caps
+        }))
+        .unwrap()
+    }
+
+    /// One more setting a host or a program comes from is one more grant (a value saved there earlier joins Deno's
+    /// flags at once), though the line that words them is the same: the update asks.
+    #[test]
+    fn another_setting_reference_is_a_widening() {
+        let one = with(serde_json::json!({ "net": ["$setting:host1"], "run": ["$setting:lsp"] }));
+        let two_hosts =
+            with(serde_json::json!({ "net": ["$setting:host1", "$setting:host2"], "run": ["$setting:lsp"] }));
+        let two_runs = with(serde_json::json!({ "net": ["$setting:host1"], "run": ["$setting:lsp", "$setting:fmt"] }));
+        assert!(!widening(&one, &two_hosts).is_empty(), "a second host setting");
+        assert!(!widening(&one, &two_runs).is_empty(), "a second program setting");
+        assert!(widening(&two_hosts, &one).is_empty(), "one fewer is no widening");
+        assert!(widening(&one, &one).is_empty());
     }
 }

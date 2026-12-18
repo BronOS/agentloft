@@ -35,6 +35,9 @@ pub const MAX_VALUE: usize = 64 * 1024;
 pub const MAX_PER_PLUGIN: usize = 1_000;
 /// The longest name, in bytes.
 pub const MAX_NAME: usize = 256;
+/// The bytes of one plugin's secrets together (names and values): every write re-seals the whole store, so no plugin
+/// may make it large.
+pub const MAX_PLUGIN_BYTES: usize = 1 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Namespace {
@@ -154,6 +157,14 @@ impl KeyFile {
                 && secrets.keys().filter(|k| k.starts_with(&prefix)).count() >= MAX_PER_PLUGIN
             {
                 return Err(SecretError::Limited("1,000 secrets a plugin"));
+            }
+            let others: usize = secrets
+                .iter()
+                .filter(|(k, _)| k.starts_with(&prefix) && **k != entry)
+                .map(|(k, v)| k.len() + v.len())
+                .sum();
+            if others + entry.len() + value.len() > MAX_PLUGIN_BYTES {
+                return Err(SecretError::Limited("1 MiB of secrets a plugin"));
             }
             secrets.insert(entry, value.to_string());
             Ok(())
@@ -412,6 +423,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         dir
+    }
+
+    /// A plugin's secrets together are at most 1 MiB (names and values): one plugin cannot make every write of every
+    /// plugin re-seal a store of tens of MiB. Replacing a value within the cap still works.
+    #[test]
+    fn a_plugins_secrets_are_capped_in_bytes() {
+        let dir = folder();
+        let store = KeyFile::open(dir.path());
+        let big = "x".repeat(MAX_VALUE);
+        let mut refused = None;
+        for i in 0..20 {
+            if let Err(e) = store.set(&key("dev.a.b", Namespace::Secret, &format!("k{i}")), &big) {
+                refused = Some((i, e));
+                break;
+            }
+        }
+        let (at, e) = refused.expect("refused before 20 x 64 KiB");
+        assert!(matches!(e, SecretError::Limited(_)), "{e:?}");
+        assert!(at <= 16, "at {at}");
+        store.set(&key("dev.a.b", Namespace::Secret, "k0"), "small").unwrap();
+        store.set(&key("dev.a.c", Namespace::Secret, "k0"), &big).unwrap();
     }
 
     #[test]

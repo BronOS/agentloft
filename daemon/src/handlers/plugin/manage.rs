@@ -62,6 +62,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             // Off in a project: its views there close (design §Placement); those where it is still on stay.
             if !p.on && !changed.is_empty() {
                 s.plugins.views.removed(&p.plugin);
+                if let Some(left) = app_left_projects(&s, &m, &p.plugin) {
+                    left.await;
+                }
             }
             changed_info(&s, &m, &p.plugin);
             Ok(Empty {})
@@ -261,7 +264,8 @@ fn stage(
     source: PluginSource,
     approving: Approving,
 ) -> Result<Staged, WireError> {
-    let (downgrade, old_data) = m.judge_stage(manifest, &source)?;
+    let judgment = m.judgment(manifest, &source)?;
+    let (downgrade, old_data) = (judgment.downgrade, judgment.old_data.clone());
     let installed = m.row(&manifest.id).filter(|r| r.state != RowState::Removed);
     let before = installed.as_ref().and_then(|r| r.manifest.as_ref().map(|(old, _)| (r, old.clone())));
     let (permissions, kept, installed) = match before {
@@ -293,7 +297,7 @@ fn stage(
     };
     let mut stages = m.stages.lock().expect("stages");
     let id = stages
-        .add_with(owner.clone(), Instant::now(), |id| Staging { staged: staged(id), approving })
+        .add_with(owner.clone(), Instant::now(), |id| Staging { staged: staged(id), approving, judged: Some(judgment) })
         .map_err(stage_error)?;
     let answer = stages.get(owner, &id, Instant::now()).map_err(stage_error)?.staged.clone();
     drop(stages);
@@ -309,6 +313,8 @@ fn stage(
 /// `plugin.stage`: a git tag, an index entry, or an installed plugin's update.
 async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> Result<Staged, WireError> {
     let m = manager(s)?;
+    // A stage's place first: no fetch starts that could not be staged, so the cap bounds fetches too.
+    let _slot = m.reserve_stage().map_err(stage_error)?;
     let deadline = Instant::now() + FETCH_LIMIT;
     let (url, tag, index_id) = match source {
         StageSource::Git { url, tag } => (url, tag, None),
@@ -456,6 +462,16 @@ async fn approve(
             )));
         }
     }
+    // Judged again before anything stops (and once more under the registry's lock as it installs): another origin, a
+    // command or a version installed since the stage refuses it.
+    if let (Approving::Install(install), Some(judged)) = (&st.approving, &st.judged)
+        && m.judgment(&install.manifest, &install.source).map_err(HandlerError)? != *judged
+    {
+        return Err(HandlerError(WireError::new(
+            ErrorCode::Refused,
+            "what is installed changed since this was staged: stage it again",
+        )));
+    }
     let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
     // An update stops the old version first and waits for it (up to the stop grace): its stop hook runs under the
     // grants it was given, and no package is swapped under a running backend.
@@ -466,7 +482,7 @@ async fn approve(
         Approving::Install(mut install) => {
             install.enable_in = p.enable_in.clone();
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
-            m.install(*install).map_err(HandlerError)?
+            m.install_judged(*install, st.judged.as_ref()).map_err(HandlerError)?
         }
         Approving::Pending { plugin, hash } => {
             // What is approved is the folder as it is now, not the change read at the stage.
@@ -615,7 +631,7 @@ async fn revoke_listed(s: &State, m: &Plugins, idx: &index::Index) {
         if matches!(row.state, RowState::Revoked | RowState::Removed) {
             continue;
         }
-        let Some(reason) = idx.revocation(&row.id.0, row.commit.as_deref()) else { continue };
+        let Some(reason) = idx.revokes(&row.id.0, &row.source) else { continue };
         let reason = reason.to_string();
         s.plugins.hosts.stop(&row.id, None, StopReason::Disabled).await;
         if m.revoke(&row.id, &reason).is_err() {
@@ -691,6 +707,20 @@ fn host_key(s: &State, plugin: &PluginId, project: Option<&ProjectId>) -> Result
 
 /// Stops, and waits for, the backends that turning `plugin` off in `project` (or everywhere) ends: a project
 /// plugin's in each project it leaves, an app plugin's one backend when it is left on nowhere.
+/// The one path for "this app plugin no longer reaches a project it still served, while it is on in others" (turned
+/// off there, or the project removed): its one backend restarts, so whatever it held for that project (watches,
+/// children, a cwd there) ends, and it starts again with grants that no longer name it. `None` when the plugin is not
+/// an app plugin on somewhere (a project plugin's backend there, or the last one, is stopped instead).
+fn app_left_projects(
+    s: &State,
+    m: &Plugins,
+    plugin: &PluginId,
+) -> Option<futures_util::future::BoxFuture<'static, ()>> {
+    let row = m.row(plugin)?;
+    let app = row.manifest.as_ref().is_some_and(|(mf, _)| mf.scope == PluginScope::App);
+    (app && !row.on.is_empty()).then(|| s.plugins.hosts.restart_where(plugin, None, StopReason::Restart))
+}
+
 /// What it answers keeps those backends from starting again until it is dropped (after the plugin is recorded off).
 async fn stop_going(
     s: &State,
@@ -762,7 +792,11 @@ pub(crate) fn project_removed(s: &State, project: &ProjectId) {
         match scope {
             Some(PluginScope::Project) => spawn(s.plugins.hosts.stop(&plugin, Some(project), StopReason::Disabled)),
             _ if !still_on => spawn(s.plugins.hosts.stop(&plugin, None, StopReason::Disabled)),
-            _ => {}
+            _ => {
+                if let Some(left) = app_left_projects(s, &m, &plugin) {
+                    spawn(left);
+                }
+            }
         }
         changed_info(s, &m, &plugin);
     }

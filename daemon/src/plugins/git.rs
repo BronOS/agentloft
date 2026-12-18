@@ -319,11 +319,26 @@ pub fn environment(home: &Path) -> Vec<(OsString, OsString)> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step<'a> {
     Init,
-    Fetch { url: &'a SourceUrl, what: &'a Ref },
+    /// `pin`: `host:port:address`, the public address the host was looked up to, which git's curl must use.
+    Fetch {
+        url: &'a SourceUrl,
+        what: &'a Ref,
+        pin: Option<&'a str>,
+    },
     Resolve,
-    List { commit: &'a str },
-    Checkout { commit: &'a str, into: &'a Path },
-    Read { commit: &'a str, path: &'a str },
+    List {
+        commit: &'a str,
+    },
+    Checkout {
+        commit: &'a str,
+        into: &'a Path,
+    },
+    Read {
+        commit: &'a str,
+        path: &'a str,
+    },
+    /// Many objects in one run: `<commit>:<path>` lines on stdin.
+    ReadBatch,
 }
 
 impl SystemGit {
@@ -345,7 +360,13 @@ impl SystemGit {
             "submodule.recurse=false".into(),
             "fetch.recurseSubmodules=false".into(),
             "transfer.fsckObjects=true".into(),
-            "http.followRedirects=initial".into(),
+            // A pack's blobs are streamed, not inflated whole in memory, and one thread each: a pack of large zero
+            // blobs costs megabytes, not hundreds of them.
+            "core.bigFileThreshold=1m".into(),
+            "pack.threads=1".into(),
+            "index.threads=1".into(),
+            // A redirect would reach a host that was not looked up and checked: none is followed.
+            "http.followRedirects=false".into(),
             "advice.detachedHead=false".into(),
         ];
         c.sort();
@@ -366,7 +387,9 @@ impl SystemGit {
             Step::Init => {
                 a.extend(["init".into(), "--quiet".into(), "--bare".into(), "--".into(), repo.into_os_string()]);
             }
-            Step::Fetch { url, what } => a.extend([
+            Step::Fetch { url, what, pin } => a.extend([
+                "-c".into(),
+                format!("http.curloptResolve={}", pin.unwrap_or("")).into(),
                 git_dir,
                 "fetch".into(),
                 "--quiet".into(),
@@ -409,6 +432,7 @@ impl SystemGit {
                     ".".into(),
                 ]);
             }
+            Step::ReadBatch => a.extend([git_dir, "cat-file".into(), "--batch".into()]),
             Step::Read { commit, path } => a.extend([
                 git_dir,
                 "cat-file".into(),
@@ -430,12 +454,25 @@ impl SystemGit {
         watch: Option<(&Path, u64)>,
         max_out: u64,
     ) -> Result<Vec<u8>, GitError> {
+        self.run_with(stage, step, deadline, watch, max_out, None)
+    }
+
+    /// [`Self::run`], with `input` on git's stdin.
+    fn run_with(
+        &self,
+        stage: &Path,
+        step: &Step,
+        deadline: Instant,
+        watch: Option<(&Path, u64)>,
+        max_out: u64,
+        input: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, GitError> {
         let mut cmd = Command::new(&self.git);
         cmd.args(self.argv(stage, step))
             .env_clear()
             .envs(environment(&self.home))
             .current_dir(stage)
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // Its own group, so a timeout takes git's helpers (git-remote-https) too.
@@ -445,6 +482,12 @@ impl SystemGit {
             _ => GitError::Failed(e.to_string()),
         })?;
         let pid = child.id() as libc::pid_t;
+        if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+            // Written beside the reads, so a large batch never waits on a full pipe; closed when written.
+            std::thread::spawn(move || {
+                let _ = std::io::Write::write_all(&mut stdin, &bytes);
+            });
+        }
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
         let out = std::thread::spawn(move || {
@@ -465,6 +508,8 @@ impl SystemGit {
             unsafe { libc::kill(-pid, libc::SIGKILL) };
             let _ = child.wait();
         };
+        // A short first look, then longer ones up to POLL: a fast run is not held for a whole poll.
+        let mut pause = Duration::from_millis(1);
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
@@ -484,7 +529,8 @@ impl SystemGit {
                 kill(&mut child);
                 return Err(GitError::TooBig);
             }
-            std::thread::sleep(POLL);
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(POLL);
         };
         let out = out.join().unwrap_or_default();
         let said = err.join().unwrap_or_default();
@@ -517,23 +563,45 @@ impl Git for SystemGit {
             tag_ok(tag)?;
         }
         let _ = SourceUrl::parse(url.as_str(), self.allow_file)?;
+        // The host is looked up and checked before any git runs, and git's curl is pinned to that address.
+        let pin = public_pin(url)?;
         self.run(stage, &Step::Init, deadline, None, CHATTER)?;
-        self.run(stage, &Step::Fetch { url, what }, deadline, Some((stage, max_bytes)), CHATTER)?;
+        let fetch = Step::Fetch { url, what, pin: pin.as_deref() };
+        self.run(stage, &fetch, deadline, Some((stage, max_bytes)), CHATTER)?;
         let commit = String::from_utf8_lossy(&self.run(stage, &Step::Resolve, deadline, None, 128)?).trim().to_string();
         if !commit_ok(&commit) {
             return Err(GitError::Failed("no commit at that tag".into()));
         }
         let listing = self.run(stage, &Step::List { commit: &commit }, deadline, None, 8 * 1024 * 1024)?;
         let mut entries = parse_ls_tree(&listing)?;
-        // The file cap first: each link below costs a git process.
+        // The file cap first, then every link's target in one run.
         if entries.len() > INSTALL_LIMITS.files {
             return Err(GitError::TooManyFiles);
         }
-        for e in &mut entries {
-            if let EntryKind::Link { target } = &mut e.kind {
-                let path = e.path.clone();
-                let bytes = self.run(stage, &Step::Read { commit: &commit, path: &path }, deadline, None, 4096)?;
-                *target = String::from_utf8(bytes).map_err(|_| GitError::LinkOut(printable(&path)))?;
+        let links: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e.kind, EntryKind::Link { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        if !links.is_empty() {
+            let mut input = Vec::new();
+            for &i in &links {
+                let path = &entries[i].path;
+                if path.contains('\n') {
+                    return Err(GitError::BadPath(printable(path)));
+                }
+                input.extend_from_slice(format!("{commit}:{path}\n").as_bytes());
+            }
+            let max = links.len() as u64 * (LINK_MAX + 128);
+            let out = self.run_with(stage, &Step::ReadBatch, deadline, None, max, Some(input))?;
+            let targets = parse_batch(&out, links.len())?;
+            for (&i, target) in links.iter().zip(targets) {
+                let path = entries[i].path.clone();
+                let target = target.ok_or_else(|| GitError::LinkOut(printable(&path)))?;
+                entries[i].kind = EntryKind::Link {
+                    target: String::from_utf8(target).map_err(|_| GitError::LinkOut(printable(&path)))?,
+                };
             }
         }
         Ok(Fetched { commit, entries })
@@ -557,6 +625,35 @@ impl Git for SystemGit {
 
 /// `git ls-tree -r -l -z`: `<mode> SP <type> SP <object> SP+ <size> TAB <path> NUL`. A link's target is filled in
 /// later (it is a blob read separately).
+/// The longest link target read.
+const LINK_MAX: u64 = 4096;
+
+/// `cat-file --batch` output for `n` requests: each object's bytes (`None` for a missing one, or one longer than a link
+/// may be), in order.
+fn parse_batch(out: &[u8], n: usize) -> Result<Vec<Option<Vec<u8>>>, GitError> {
+    let bad = || GitError::Failed("git answered the batch in a form agentloft does not read".into());
+    let mut rest = out;
+    let mut got = Vec::with_capacity(n);
+    for _ in 0..n {
+        let nl = rest.iter().position(|&b| b == b'\n').ok_or_else(bad)?;
+        let header = std::str::from_utf8(&rest[..nl]).map_err(|_| bad())?;
+        rest = &rest[nl + 1..];
+        let mut fields = header.split(' ');
+        let (_oid, kind, size) = (fields.next(), fields.next(), fields.next());
+        let Some(size) = size.and_then(|s| s.parse::<usize>().ok()) else {
+            got.push(None); // "<name> missing" and the like
+            continue;
+        };
+        if rest.len() < size + 1 {
+            return Err(bad());
+        }
+        let body = &rest[..size];
+        rest = &rest[size + 1..];
+        got.push((kind == Some("blob") && size as u64 <= LINK_MAX).then(|| body.to_vec()));
+    }
+    Ok(got)
+}
+
 pub fn parse_ls_tree(out: &[u8]) -> Result<Vec<Entry>, GitError> {
     let bad = || GitError::Failed("git listed the tree in a form agentloft does not read".into());
     let mut entries = Vec::new();
@@ -583,6 +680,31 @@ pub fn parse_ls_tree(out: &[u8]) -> Result<Vec<Entry>, GitError> {
         entries.push(Entry { path, kind, size });
     }
     Ok(entries)
+}
+
+/// For an https source: `host:port:address` of the host looked up now, when every address it has is on the public
+/// internet ([`super::address::public`], the rule `fetchPublic` keeps); else refused. None for a file:// source.
+fn public_pin(url: &SourceUrl) -> Result<Option<String>, GitError> {
+    use std::net::ToSocketAddrs;
+    let Some(rest) = url.as_str().strip_prefix("https://") else { return Ok(None) };
+    let authority = rest.split_once('/').map_or(rest, |(a, _)| a);
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().map_err(|_| GitError::BadUrl("a port that is not a number".into()))?),
+        None => (authority, 443),
+    };
+    let addrs: Vec<std::net::SocketAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| GitError::Failed(format!("{} could not be looked up", printable(host))))?
+        .collect();
+    let first = addrs.first().ok_or_else(|| GitError::Failed(format!("{} has no address", printable(host))))?;
+    if addrs.iter().any(|a| !super::address::public(a.ip())) {
+        return Err(GitError::BadUrl(format!("{} is not on the public internet", printable(host))));
+    }
+    let ip = match first.ip() {
+        std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+        v4 => v4.to_string(),
+    };
+    Ok(Some(format!("{host}:{port}:{ip}")))
 }
 
 /// The bytes of every file under `dir` (links not followed); a folder that cannot be read counts as nothing.
@@ -758,16 +880,16 @@ pub(crate) mod tests {
         let what = Ref::Tag("v1.0.0".into());
         let text = |a: Vec<OsString>| a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
         let config = "-c advice.detachedHead=false -c core.askPass=/bin/false -c core.autocrlf=false \
--c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.protectHFS=true -c core.protectNTFS=true \
--c core.symlinks=true -c credential.helper= -c fetch.recurseSubmodules=false -c http.followRedirects=initial \
--c protocol.allow=never -c protocol.file.allow=never -c protocol.https.allow=always -c submodule.recurse=false \
+-c core.bigFileThreshold=1m -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.protectHFS=true -c core.protectNTFS=true \
+-c core.symlinks=true -c credential.helper= -c fetch.recurseSubmodules=false -c http.followRedirects=false \
+-c index.threads=1 -c pack.threads=1 -c protocol.allow=never -c protocol.file.allow=never -c protocol.https.allow=always -c submodule.recurse=false \
 -c transfer.fsckObjects=true";
         let stage = Path::new("/s");
         assert_eq!(text(git.argv(stage, &Step::Init)), format!("{config} init --quiet --bare -- /s/repo.git"));
         assert_eq!(
-            text(git.argv(stage, &Step::Fetch { url: &url, what: &what })),
+            text(git.argv(stage, &Step::Fetch { url: &url, what: &what, pin: Some("example.dev:443:93.184.215.14") })),
             format!(
-                "{config} --git-dir=/s/repo.git fetch --quiet --depth=1 --no-tags --no-recurse-submodules \
+                "{config} -c http.curloptResolve=example.dev:443:93.184.215.14 --git-dir=/s/repo.git fetch --quiet --depth=1 --no-tags --no-recurse-submodules \
 --end-of-options https://example.dev/a/b refs/tags/v1.0.0"
             )
         );
@@ -856,6 +978,47 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
 
     fn soon() -> Instant {
         Instant::now() + Duration::from_secs(30)
+    }
+
+    /// Every link's target is read by one git run, not one each: a tag with many links costs a handful of runs.
+    #[test]
+    fn link_targets_are_read_in_one_run() {
+        let repo = Repo::new();
+        repo.write("plugin.json", "{}");
+        for i in 0..40 {
+            std::os::unix::fs::symlink("plugin.json", repo.dir.path().join(format!("l{i}"))).unwrap();
+        }
+        repo.commit();
+        repo.git(&["tag", "v1"]);
+        let (git, home) = real();
+        let log = home.path().join("runs");
+        let wrapper = home.path().join("git");
+        let text = format!("#!/bin/sh\necho run >> '{}'\nexec '{}' \"$@\"\n", log.display(), git.git.display());
+        crate::plugins::procs::env::write_executable(&wrapper, &text);
+        let git = SystemGit { git: wrapper, ..git };
+        let stage = tempfile::tempdir().unwrap();
+        let fetched =
+            git.fetch(&repo.url(), &Ref::Tag("v1".into()), stage.path(), soon(), INSTALL_LIMITS.bytes).unwrap();
+        let link = fetched.entries.iter().find(|e| e.path == "l7").unwrap();
+        assert_eq!(link.kind, EntryKind::Link { target: "plugin.json".into() });
+        let runs = std::fs::read_to_string(&log).unwrap().lines().count();
+        assert!(runs <= 5, "{runs} git runs for 40 links");
+    }
+
+    /// A git host that is not on the public internet (this machine, the person's network, a metadata address) is
+    /// refused before any git runs.
+    #[test]
+    fn a_git_host_that_is_not_public_is_refused_before_git_runs() {
+        let (git, _home) = real();
+        for url in
+            ["https://127.0.0.1/x", "https://localhost:8443/x", "https://10.0.0.1/x", "https://169.254.169.254/x"]
+        {
+            let stage = tempfile::tempdir().unwrap();
+            let parsed = SourceUrl::parse(url, false).unwrap();
+            let r = git.fetch(&parsed, &Ref::Tag("v1".into()), stage.path(), soon(), INSTALL_LIMITS.bytes);
+            assert!(matches!(r, Err(GitError::BadUrl(_))), "{url}: {r:?}");
+            assert!(!stage.path().join("repo.git").exists(), "{url}: no git ran");
+        }
     }
 
     /// A tree over the file cap is refused as soon as it is listed: no git process is run for each of its links.
