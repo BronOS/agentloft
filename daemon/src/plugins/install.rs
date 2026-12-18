@@ -75,16 +75,27 @@ impl<T, O: PartialEq> Stages<T, O> {
     }
 
     pub fn get(&mut self, owner: &O, id: &str, now: Instant) -> Result<&T, StageError> {
+        self.get_by(Some(owner), id, now)
+    }
+
+    /// The stage as `who` reaches it: only its maker's, or with `None` whoever made it (this computer's person, who
+    /// answers the system dialog for any window's install).
+    pub fn get_by(&mut self, who: Option<&O>, id: &str, now: Instant) -> Result<&T, StageError> {
         self.sweep(now);
         match self.open.get(id) {
-            Some(s) if s.owner == *owner => Ok(&s.item),
+            Some(s) if who.is_none_or(|w| s.owner == *w) => Ok(&s.item),
             _ => Err(StageError::Unknown),
         }
     }
 
     /// Takes the stage out (to approve or discard it).
     pub fn take(&mut self, owner: &O, id: &str, now: Instant) -> Result<T, StageError> {
-        self.get(owner, id, now)?;
+        self.take_by(Some(owner), id, now)
+    }
+
+    /// [`Stages::take`] as `who` reaches it ([`Stages::get_by`]).
+    pub fn take_by(&mut self, who: Option<&O>, id: &str, now: Instant) -> Result<T, StageError> {
+        self.get_by(who, id, now)?;
         Ok(self.open.remove(id).expect("checked").item)
     }
 
@@ -469,6 +480,17 @@ mod tests {
         assert_eq!(stages.take(&"device-b", &id, t0), Err(StageError::Unknown));
         assert_eq!(stages.take(&"device-a", &id, t0), Ok("staged"));
         assert_eq!(stages.take(&"device-a", &id, t0), Err(StageError::Unknown), "approved once");
+    }
+
+    #[test]
+    fn whoever_made_it_a_stage_is_reached_with_no_maker_named() {
+        let mut stages = Stages::default();
+        let t0 = Instant::now();
+        let id = stages.add("device-a", "staged", t0).unwrap();
+        assert_eq!(stages.get_by(Some(&"device-b"), &id, t0), Err(StageError::Unknown), "another device");
+        assert_eq!(stages.get_by(None, &id, t0), Ok(&"staged"));
+        assert_eq!(stages.take_by(None, &id, t0), Ok("staged"));
+        assert_eq!(stages.get_by(None, &id, t0), Err(StageError::Unknown), "taken once");
     }
 
     #[test]

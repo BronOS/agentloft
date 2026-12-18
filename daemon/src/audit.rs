@@ -99,6 +99,18 @@ pub fn refused(connection: ConnectionId, who: &Identity, method: &str, cap: Capa
     limited(Source::Who(who.clone()), "refused", fields);
 }
 
+/// A handler found no such thing (a stage gone or never made): said as that, not as a refusal. Rate-limited per
+/// identity, with the refusals.
+pub fn not_found(connection: ConnectionId, who: &Identity, method: &str, target: &Target) {
+    let fields = object([
+        ("connection", connection.0.into()),
+        ("who", name(who).into()),
+        ("method", method.into()),
+        ("target", target_name(target).into()),
+    ]);
+    limited(Source::Who(who.clone()), "not-found", fields);
+}
+
 /// A `hello` whose credential named no one. Rate-limited with every other caller that has no connection yet.
 pub fn hello_failed(transport: Transport) {
     let transport = match transport {

@@ -52,6 +52,9 @@ pub mod reason {
     pub const TOO_BIG: &str = "tooBig";
     /// The button is shown but its backend made it not pressable (disabled or busy).
     pub const DISABLED: &str = "disabled";
+    /// With `refused`: the thing named is not there (a stage gone or never made), so the access log says not found,
+    /// not that the grant said no.
+    pub const NOT_FOUND: &str = "notFound";
 }
 
 /// Why a sign-in (`host.oauth.authorize`, `refresh`) failed: the error's `reason`.

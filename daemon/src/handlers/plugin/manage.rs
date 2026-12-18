@@ -154,12 +154,12 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     r.add::<PluginStaged>(|s, caller, p| {
         let m = manager(s).map_err(HandlerError)?;
         let mut stages = m.stages.lock().expect("stages");
-        let st = stages.get(&caller.identity, &p.stage.0, Instant::now()).map_err(|e| HandlerError(stage_error(e)))?;
-        Ok(st.staged.clone())
+        let st = stages.get_by(reach(&caller.identity), &p.stage.0, Instant::now());
+        Ok(st.map_err(|e| HandlerError(stage_error(e)))?.staged.clone())
     });
     r.add::<PluginDiscard>(|s, caller, p| {
         let m = manager(s).map_err(HandlerError)?;
-        let st = m.stages.lock().expect("stages").take(&caller.identity, &p.stage.0, Instant::now());
+        let st = m.stages.lock().expect("stages").take_by(reach(&caller.identity), &p.stage.0, Instant::now());
         let st = st.map_err(|e| HandlerError(stage_error(e)))?;
         if let Approving::Install(install) = st.approving
             && let Some(fetched) = install.package
@@ -184,8 +184,16 @@ const INDEX_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 fn stage_error(e: StageError) -> WireError {
     match e {
         StageError::Limited => WireError::new(ErrorCode::Limited, format!("{MAX_STAGES} installs wait already")),
-        StageError::Unknown => WireError::new(ErrorCode::Refused, "no such stage: stage it again"),
+        // Refused, as any missing target is; the reason lets the access log say "not found", not a refusal.
+        StageError::Unknown => WireError::new(ErrorCode::Refused, "no such stage: stage it again")
+            .because(agentloft_protocol::reason::NOT_FOUND),
     }
+}
+
+/// Whose stages a caller reaches: its own, but the local shell (this computer's person, the desktop app's main
+/// process, which shows the system dialog for a window's install: ADR 0023) reaches any owner device's.
+fn reach(who: &Identity) -> Option<&Identity> {
+    (!matches!(who, Identity::LocalShell)).then_some(who)
 }
 
 /// A folder to link: absolute, read in place; an `agentloft.*` id only from the bundled root (by real path).
@@ -358,7 +366,7 @@ fn approve(
     // Read first and checked whole, so a call with bad params keeps its stage and its approval.
     let staged = {
         let mut stages = m.stages.lock().expect("stages");
-        let st = stages.get(&caller.identity, &p.stage.0, now).map_err(|e| HandlerError(stage_error(e)))?;
+        let st = stages.get_by(reach(&caller.identity), &p.stage.0, now).map_err(|e| HandlerError(stage_error(e)))?;
         st.staged.clone()
     };
     if staged.downgrade && p.downgrade != Some(true) {
@@ -374,7 +382,7 @@ fn approve(
     }
     let what = Approve::Install { stage: p.stage.clone(), manifest_hash: staged.manifest_hash.clone() };
     approved::<PluginApprove>(links, s, caller, what, p.approval.as_deref())?;
-    let st = m.stages.lock().expect("stages").take(&caller.identity, &p.stage.0, now);
+    let st = m.stages.lock().expect("stages").take_by(reach(&caller.identity), &p.stage.0, now);
     let st = st.map_err(|e| HandlerError(stage_error(e)))?;
     let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
     let row = match st.approving {

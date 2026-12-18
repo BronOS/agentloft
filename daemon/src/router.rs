@@ -297,6 +297,19 @@ fn admit<M: Method, S: Lookup>(
     }
 }
 
+/// A handler's `refused` in the access log: a thing not there (`reason::NOT_FOUND`) as not found, any other as the
+/// grant's refusal.
+fn audit_refusal<M: Method>(e: &WireError, connection: ConnectionId, who: &Identity, target: &Target) {
+    if e.code != ErrorCode::Refused {
+        return;
+    }
+    if e.reason.as_deref() == Some(agentloft_protocol::reason::NOT_FOUND) {
+        crate::audit::not_found(connection, who, M::NAME, target);
+    } else {
+        crate::audit::refused(connection, who, M::NAME, M::CAPABILITY, target, true);
+    }
+}
+
 fn wire(code: ErrorCode, message: impl Into<String>) -> WireError {
     WireError::new(code, message)
 }
@@ -322,9 +335,7 @@ impl<S: Lookup + 'static> Router<S> {
             // A handler that refuses on a rule of its own (a late check, a missing approval, the wrong connection) is
             // audited as the grant's refusal is.
             let result = handler(state, caller, params).map_err(|e| {
-                if e.0.code == ErrorCode::Refused {
-                    crate::audit::refused(caller.connection, &caller.identity, M::NAME, M::CAPABILITY, &target, true);
-                }
+                audit_refusal::<M>(&e.0, caller.connection, &caller.identity, &target);
                 e.0
             });
             *caller.cause.lock().expect("caller lock") = None;
@@ -372,9 +383,7 @@ impl<S: Lookup + 'static> Router<S> {
                     deadline,
                     future: Box::pin(async move {
                         let result = future.await.map_err(|e| {
-                            if e.0.code == ErrorCode::Refused {
-                                crate::audit::refused(connection, &who, M::NAME, M::CAPABILITY, &target, true);
-                            }
+                            audit_refusal::<M>(&e.0, connection, &who, &target);
                             e.0
                         });
                         let result = result
