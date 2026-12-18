@@ -7,14 +7,19 @@
 //   2 credit  u32 stream, u32 bytes: the reader read that many more bytes
 //   3 ping, 4 pong: no payload
 //
-// Stream ids are odd from the host and even from the daemon, and only grow. A stream may have CREDIT bytes in flight
-// until its reader hands credit back; at most MAX_STREAMS are open each way. Stdout is the link, so nothing else may
+// Stream ids are odd from the host and even from the daemon, given in order (their first frames may still come in any
+// order: an id is over once it closed). A stream may have CREDIT bytes in flight until its reader hands credit back;
+// at most MAX_STREAMS are open each way (one more is aborted back); bytes nobody claims go after UNCLAIMED_MS. Stdout is the link, so nothing else may
 // write to it (main.ts sends console to stderr first).
 
 export const MAX_JSON = 4 * 1024 * 1024;
 export const MAX_CHUNK = 256 * 1024;
 export const CREDIT = 256 * 1024;
 export const MAX_STREAMS = 32;
+/** Bytes the daemon sent that nobody claimed are dropped (an abort back) after this long, as the daemon does. */
+export const UNCLAIMED_MS = 10_000;
+/** How far below the daemon's newest id one may still open: far more than can be open or starting at once. */
+const ID_WINDOW = 4096;
 export const END = 1;
 export const ABORT = 2;
 
@@ -216,6 +221,7 @@ export class StreamAborted extends Error {
 }
 
 type Incoming = {
+  opened: number;
   credit: number;
   queue: Uint8Array[];
   ended: boolean;
@@ -227,14 +233,21 @@ type Incoming = {
 /** The host's streams: those the daemon sends (even ids) and those the host sends (odd ids). */
 export class Streams {
   #out: Writer;
+  #now: () => number;
   #incoming = new Map<number, Incoming>();
   #outgoing = new Map<number, { credit: number; aborted: boolean; wake: (() => void) | null }>();
   #next = 1;
-  #lastIncoming = -1;
+  /** The daemon's ids that closed here, within ID_WINDOW of its newest: bytes for one are late and dropped. Its ids
+   * are given in order, but their first frames may come in any order. `true`: it ended unclaimed by an abort, so a
+   * read still gets that abort. */
+  #closedIds = new Map<number, boolean>();
+  #newest = -1;
+  #sweepTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
 
-  constructor(out: Writer) {
+  constructor(out: Writer, now: () => number = Date.now) {
     this.#out = out;
+    this.#now = now;
   }
 
   /** A bytes frame from the daemon. Throws LinkError for one it should never have sent. */
@@ -252,9 +265,15 @@ export class Streams {
     }
     let s = this.#incoming.get(stream);
     if (!s) {
-      if (this.#closed || stream <= this.#lastIncoming) return;
-      if (this.#incoming.size >= MAX_STREAMS) throw new LinkError("too many open streams");
+      if (this.#closed || this.#late(stream)) return;
+      if (this.#incoming.size >= MAX_STREAMS) {
+        // One too many: the daemon is told it was aborted (its call fails), the link goes on.
+        this.#closeIncoming(stream, true);
+        if (!(flags & ABORT)) this.#out.control({ kind: "bytes", stream, flags: ABORT, data: new Uint8Array(0) });
+        return;
+      }
       s = this.#add(stream);
+      this.#armSweep();
     }
     if (s.aborted) return;
     if (s.ended) throw new LinkError(`stream ${stream}: bytes after its end`);
@@ -263,6 +282,8 @@ export class Streams {
     if (data.length) s.queue.push(data.slice());
     if (flags & ABORT) s.aborted = true;
     if (flags & (ABORT | END)) s.ended = true;
+    // Aborted before anyone read it: over, its place freed (a read gets the abort).
+    if (s.aborted && !s.claimed) this.#closeIncoming(stream, true);
     s.wake?.();
   }
 
@@ -277,10 +298,57 @@ export class Streams {
   }
 
   #add(stream: number): Incoming {
-    const s: Incoming = { credit: CREDIT, queue: [], ended: false, aborted: false, claimed: false, wake: null };
+    const s: Incoming = {
+      opened: this.#now(),
+      credit: CREDIT,
+      queue: [],
+      ended: false,
+      aborted: false,
+      claimed: false,
+      wake: null,
+    };
     this.#incoming.set(stream, s);
-    this.#lastIncoming = Math.max(this.#lastIncoming, stream);
+    this.#seen(stream);
     return s;
+  }
+
+  #seen(stream: number): void {
+    this.#newest = Math.max(this.#newest, stream);
+    const floor = this.#newest - ID_WINDOW;
+    for (const id of this.#closedIds.keys()) if (id < floor) this.#closedIds.delete(id);
+  }
+
+  /** Whether `stream` (not open) is over: closed here, or too far below the newest to be new. */
+  #late(stream: number): boolean {
+    return this.#closedIds.has(stream) || stream < this.#newest - ID_WINDOW;
+  }
+
+  #closeIncoming(stream: number, abortedUnclaimed: boolean): void {
+    this.#incoming.delete(stream);
+    this.#closedIds.set(stream, abortedUnclaimed);
+    this.#seen(stream);
+  }
+
+  /** Drops what the daemon sent that nobody read within UNCLAIMED_MS, telling it (its writer waits for credit). */
+  sweep(): void {
+    const now = this.#now();
+    for (const [stream, s] of [...this.#incoming]) {
+      if (s.claimed || now - s.opened < UNCLAIMED_MS) continue;
+      this.#closeIncoming(stream, true);
+      this.#out.control({ kind: "bytes", stream, flags: ABORT, data: new Uint8Array(0) });
+    }
+  }
+
+  /** A sweep while anything is unclaimed; the timer never keeps the host alive. */
+  #armSweep(): void {
+    if (this.#sweepTimer !== undefined || this.#closed) return;
+    const timer = setTimeout(() => {
+      this.#sweepTimer = undefined;
+      this.sweep();
+      if ([...this.#incoming.values()].some((s) => !s.claimed)) this.#armSweep();
+    }, UNCLAIMED_MS);
+    Deno.unrefTimer(timer);
+    this.#sweepTimer = timer;
   }
 
   /** The bytes of a stream the daemon sends (an id it named in a message). Reading hands credit back. */
@@ -288,7 +356,12 @@ export class Streams {
     if (stream % 2 === 1) throw new RangeError(`stream ${stream} is the host's own`);
     let s = this.#incoming.get(stream);
     if (!s) {
-      if (this.#closed || stream <= this.#lastIncoming || this.#incoming.size >= MAX_STREAMS) {
+      if (this.#closedIds.get(stream) === true) {
+        // Aborted before anyone read it: the read gets that abort, once.
+        this.#closedIds.set(stream, false);
+        return new ReadableStream<Uint8Array>({ start: (c) => c.error(new StreamAborted()) });
+      }
+      if (this.#closed || this.#late(stream) || this.#incoming.size >= MAX_STREAMS) {
         throw new RangeError(`stream ${stream} cannot be read`);
       }
       s = this.#add(stream);
@@ -311,12 +384,14 @@ export class Streams {
           }
           return;
         }
-        this.#incoming.delete(stream);
+        if (this.#incoming.get(stream) === entry) this.#closeIncoming(stream, false);
         if (entry.aborted) controller.error(new StreamAborted());
         else controller.close();
       },
       cancel: () => {
-        if (this.#incoming.delete(stream) && !entry.ended) {
+        const open = this.#incoming.get(stream) === entry;
+        if (open) this.#closeIncoming(stream, false);
+        if (open && !entry.ended) {
           this.#out.control({ kind: "bytes", stream, flags: ABORT, data: new Uint8Array(0) });
         }
       },
@@ -366,6 +441,8 @@ export class Streams {
   /** The link ended: every reader errors, every writer stops. */
   close(): void {
     this.#closed = true;
+    clearTimeout(this.#sweepTimer);
+    this.#sweepTimer = undefined;
     for (const s of this.#incoming.values()) {
       s.aborted = true;
       s.ended = true;
