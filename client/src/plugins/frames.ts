@@ -55,6 +55,7 @@ export function nextMounts(prev: Mounts, shown: ReadonlySet<PlacementId>, allowe
  */
 export class Hosts {
   private readonly places = new Map<PlacementId, HTMLElement>()
+  private readonly heights = new Map<PlacementId, number>()
   private readonly listeners = new Set<() => void>()
   /** Grows with every change: what a React store reads. */
   version = 0
@@ -82,6 +83,17 @@ export class Hosts {
   subscribe(l: () => void): () => void {
     this.listeners.add(l)
     return () => void this.listeners.delete(l)
+  }
+
+  /** The content height a page said it has, for a host that sizes to it. */
+  setHeight(placement: PlacementId, px: number): void {
+    if (this.heights.get(placement) === px) return
+    this.heights.set(placement, px)
+    this.changed()
+  }
+
+  height(placement: PlacementId): number | null {
+    return this.heights.get(placement) ?? null
   }
 
   private changed(): void {

@@ -55,6 +55,8 @@ export interface ViewFrameProps {
   /** An app chord the page forwarded; only while its frame has the focus. */
   onChord?: (chord: Shortcut) => void
   onDirty?: (dirty: boolean) => void
+  /** The page's content height (a host that sizes to it listens). */
+  onHeight?: (px: number) => void
   /** Start the plugin again, and its log (the stopped strip's buttons). */
   onStart?: () => void
   onLog?: () => void
@@ -149,6 +151,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'dirty':
             attached.dirty(m.dirty)
             q.onDirty?.(m.dirty)
+            return
+          case 'height':
+            q.onHeight?.(m.px)
             return
           case 'esc': {
             const waiters = escWaiters.current.splice(0)
