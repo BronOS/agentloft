@@ -50,9 +50,15 @@ impl Daemon {
 
     /// [`Daemon::start`], with these variables in the daemon's environment as well (a fake program on `PATH`).
     pub fn start_with(dir: &Path, envs: &[(&str, &std::ffi::OsStr)]) -> Daemon {
+        Daemon::start_args(dir, envs, &[])
+    }
+
+    /// [`Daemon::start_with`], with these arguments as well (`--plugin-test`).
+    pub fn start_args(dir: &Path, envs: &[(&str, &std::ffi::OsStr)], args: &[&str]) -> Daemon {
         let data = dir.join("data");
         let mut child = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
             .args(["--exit-with-stdin", "--port", "0"])
+            .args(args)
             .envs(envs.iter().copied())
             .env("AGENTLOFT_DATA_DIR", &data)
             .env("HOME", dir)

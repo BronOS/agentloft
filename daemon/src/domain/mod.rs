@@ -191,9 +191,26 @@ pub(crate) struct Mem {
     invite_hashes: HashMap<[u8; 32], InviteId>,
     /// Identities with at least one open connection.
     online: BTreeSet<Identity>,
+    /// The plugin records (memory only, written by the registry).
+    plugins: BTreeMap<agentloft_protocol::PluginId, Arc<crate::plugins::record::PluginRecord>>,
+    /// The plugins each project's guests may see, recomputed when a record changes, never inside `grant`.
+    guest_plugins: HashMap<ProjectId, BTreeSet<agentloft_protocol::PluginId>>,
 }
 
 impl Mem {
+    /// Recomputes what each project's guests may see, after a plugin record changed.
+    fn plugins_changed(&mut self) {
+        let projects: BTreeSet<ProjectId> = self.plugins.values().flat_map(|r| r.guests.iter().cloned()).collect();
+        self.guest_plugins = projects
+            .into_iter()
+            .map(|p| {
+                let seen = crate::plugins::record::guest_plugins(self.plugins.values().map(|r| &**r), &p);
+                (p, seen)
+            })
+            .filter(|(_, seen)| !seen.is_empty())
+            .collect();
+    }
+
     /// A live project: not retired.
     fn project(&self, id: &ProjectId) -> Option<&ProjectRecord> {
         self.projects.iter().find(|p| &p.id == id && !self.retired.contains(id))
@@ -412,6 +429,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
         invite_hashes: HashMap::new(),
         invites: BTreeMap::new(),
         online: BTreeSet::new(),
+        plugins: BTreeMap::new(),
+        guest_plugins: HashMap::new(),
     };
 
     let mut stmt = c.prepare("SELECT id, name, folder, color, open FROM projects ORDER BY position, created_at")?;
@@ -582,6 +601,28 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
     Ok((m, rewrite))
 }
 
+impl crate::plugins::ports::PluginRecords for SqlDomains {
+    fn set_plugin(&self, record: Arc<crate::plugins::record::PluginRecord>) {
+        let mut m = self.write();
+        m.plugins.insert(record.id.clone(), record);
+        m.plugins_changed();
+    }
+
+    fn remove_plugin(&self, id: &agentloft_protocol::PluginId) {
+        let mut m = self.write();
+        m.plugins.remove(id);
+        m.plugins_changed();
+    }
+
+    fn plugin(&self, id: &agentloft_protocol::PluginId) -> Option<Arc<crate::plugins::record::PluginRecord>> {
+        self.read().plugins.get(id).cloned()
+    }
+
+    fn plugins(&self) -> Vec<Arc<crate::plugins::record::PluginRecord>> {
+        self.read().plugins.values().cloned().collect()
+    }
+}
+
 impl Model for SqlDomains {
     fn grant(&self, who: &Identity) -> Option<Grant> {
         let m = self.read();
@@ -589,17 +630,21 @@ impl Model for SqlDomains {
             // `trusted` is the record's, never the identity's.
             Identity::Owner { device } => m.devices.get(device).map(|d| Grant::Owner { trusted: d.trusted }),
             Identity::LocalShell => Some(Grant::LocalShell),
-            Identity::Guest { id } => m
-                .guests
-                .get(id)
-                .filter(|g| m.project(&g.project).is_some())
-                .map(|g| Grant::Guest { project: g.project.clone(), scope: g.scope.clone(), plugins: BTreeSet::new() }),
+            Identity::Guest { id } => {
+                m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| Grant::Guest {
+                    project: g.project.clone(),
+                    scope: g.scope.clone(),
+                    plugins: m.guest_plugins.get(&g.project).cloned().unwrap_or_default(),
+                })
+            }
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
                 .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
-            // No plugin record yet: nobody (fail closed).
-            Identity::Plugin { .. } | Identity::PluginChild { .. } => None,
+            // No record, or on in no live project: nobody (fail closed).
+            Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => {
+                m.plugins.get(id)?.grant(who, |p| m.project(p).is_some())
+            }
         }
     }
 
@@ -626,8 +671,9 @@ impl Model for SqlDomains {
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
-            // No plugin or placement records yet: nothing resolves (fail closed).
-            Target::Plugin(_) | Target::View(_) => None,
+            Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
+            // No placement records yet: nothing resolves (fail closed).
+            Target::View(_) => None,
         }
     }
 
