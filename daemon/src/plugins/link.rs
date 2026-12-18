@@ -880,11 +880,6 @@ impl futures_util::Sink<Message> for LinkTx {
 
 impl std::error::Error for LinkError {}
 
-/// The daemon's streams port. Not in the hub yet (it shares [`Links`] with the supervisor): the port refuses.
-pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Streams> {
-    std::sync::Arc::new(super::fake::NotBuilt)
-}
-
 // ---- the Streams port -----------------------------------------------------------------------------------------
 
 /// Every running backend's streams, by host: the daemon's wire adds a link's when it serves it, and drops it at its

@@ -1,0 +1,450 @@
+// The page's side of the view channel. The window hands the page a MessagePort once, after the page's `al-ready`
+// (which carries the nonce from the URL fragment); the page takes a port only from its parent window and never reads
+// the event's origin. Everything after that travels on the port. None of this is a rule of the app: the window and the
+// daemon check every message again; the page checks only to fail early with a clear error.
+
+import { AgentloftError } from '../../src/plugin/errors.ts'
+import type { BlobRef, Json, Registration, ViewHost } from '../../src/plugin/base.ts'
+import { blobUrl, putBlob, type Fetch } from './blobs.ts'
+import { toError, type WireError } from './errors.ts'
+import { find, type KeyLike } from './keys.ts'
+import { Queue } from './queue.ts'
+import { apply, applyNames, fragment, type Root } from './theme.ts'
+import type {
+  BackendState,
+  BlobPutOptions,
+  Chord,
+  PageFrom,
+  RequestOptions,
+  SendToAgentOptions,
+  View,
+  ViewSize,
+  ViewTheme,
+} from './types.ts'
+
+/** 1 MiB: the largest message, as JSON text in UTF-8. */
+export const MAX_MESSAGE = 1024 * 1024
+const DEFAULT_TIMEOUT = 10_000
+const MAX_TIMEOUT = 60_000
+/** Messages from the backend kept until the page's first `onMessage`. */
+const EARLY_MESSAGES = 256
+
+/** What the page module needs from its window; the real one is in index.ts, tests give their own. */
+export interface Env {
+  readonly hash: string
+  /** The parent window: where `al-ready` goes, and the only source a port is taken from. */
+  readonly parent: { postMessage(message: unknown, targetOrigin: string): void }
+  readonly root: Root | null
+  readonly fetch: Fetch
+  onWindowMessage(listener: (event: { source: unknown; data: unknown; ports: readonly PortLike[] }) => void): void
+  onKeyDown(listener: (event: KeyLike & KeyEventLike) => void): void
+}
+
+export interface KeyEventLike {
+  preventDefault(): void
+  stopPropagation(): void
+  readonly repeat?: boolean
+}
+
+export interface PortLike {
+  postMessage(message: unknown): void
+  onmessage: ((event: { data: unknown }) => void) | null
+  start?(): void
+}
+
+interface Init {
+  readonly host: ViewHost
+  readonly side?: string
+  readonly width: number
+  readonly height: number
+  readonly from: PageFrom
+  readonly params?: Json
+  readonly theme: ViewTheme
+  readonly keys: Keys
+  readonly backend: BackendState
+  readonly blob: string
+}
+
+interface Keys {
+  readonly app: readonly Chord[]
+  readonly declared: readonly Chord[]
+}
+
+type Outgoing =
+  | { t: 'msg'; data: Json; req?: number }
+  | { t: 'key'; chord: Chord }
+  | { t: 'esc'; handled: boolean }
+  | { t: 'dirty'; dirty: boolean }
+  | { t: 'act'; id: number; act: { kind: 'open'; url: string } | { kind: 'copy'; text: string } }
+
+class Listeners<T extends unknown[]> {
+  #all: ((...args: T) => unknown)[] = []
+  add(fn: (...args: T) => unknown): Registration {
+    this.#all.push(fn)
+    const dispose = () => {
+      this.#all = this.#all.filter((f) => f !== fn)
+    }
+    return { dispose, [Symbol.dispose]: dispose }
+  }
+  get size(): number {
+    return this.#all.length
+  }
+  /** Newest first. */
+  newest(): ((...args: T) => unknown)[] {
+    return this.#all.toReversed()
+  }
+  emit(...args: T): void {
+    for (const fn of [...this.#all]) {
+      try {
+        fn(...args)
+      } catch (e) {
+        queueMicrotask(() => {
+          throw e
+        })
+      }
+    }
+  }
+}
+
+/** The bytes of a message as JSON, or an error: not JSON, too big, or a `$` key (core's). */
+export function check(message: unknown, what: string): { text: string; bytes: number } {
+  if (message !== null && typeof message === 'object' && !Array.isArray(message)) {
+    const key = Object.keys(message).find((k) => k.startsWith('$'))
+    if (key !== undefined) throw new AgentloftError('badParams', `${what}: the key "${key}" is core's; a plugin's keys cannot start with "$"`)
+  }
+  let text: string | undefined
+  try {
+    text = JSON.stringify(message)
+  } catch {
+    text = undefined
+  }
+  if (text === undefined) throw new AgentloftError('badParams', `${what}: the message is not JSON`)
+  const bytes = new TextEncoder().encode(text).length
+  if (bytes > MAX_MESSAGE) {
+    throw new AgentloftError('limited', `${what}: the message is ${bytes} bytes; at most ${MAX_MESSAGE}. Send bigger data as a blob`, {
+      reason: 'tooBig',
+    })
+  }
+  return { text, bytes }
+}
+
+function deadline(options: RequestOptions | undefined): number {
+  const ms = options?.timeoutMs ?? DEFAULT_TIMEOUT
+  if (!Number.isInteger(ms) || ms <= 0 || ms > MAX_TIMEOUT) {
+    throw new AgentloftError('badParams', `timeoutMs must be a whole number of milliseconds from 1 to ${MAX_TIMEOUT}`)
+  }
+  return ms
+}
+
+export function createView(env: Env): View {
+  const seen = fragment(env.hash)
+  if (seen !== null && env.root !== null) applyNames(env.root, seen.theme, seen.scheme)
+
+  let port: PortLike | null = null
+  let init: Init | null = null
+  let host: ViewHost | undefined
+  let size: ViewSize | undefined
+  let theme: ViewTheme | undefined
+  let keys: Keys = { app: [], declared: [] }
+  let backend: BackendState = 'up'
+  let wentDown = false
+  let nextId = 1
+  const queue = new Queue<Outgoing>()
+  const early: Json[] = []
+  const requests = new Map<number, { resolve: (v: Json) => void; reject: (e: AgentloftError) => void }>()
+  const acts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
+  const messages = new Listeners<[Json]>()
+  const resizes = new Listeners<[ViewSize]>()
+  const themes = new Listeners<[ViewTheme]>()
+  const backends = new Listeners<[BackendState]>()
+  const reconnects = new Listeners<[]>()
+  const keyHandlers = new Listeners<[Chord, KeyboardEvent]>()
+  const escapes = new Listeners<[]>()
+  let ready!: () => void
+  const readyPromise = new Promise<void>((r) => (ready = r))
+
+  const send = (m: Outgoing) => port!.postMessage(m)
+  const out = (m: Outgoing, bytes: number): Promise<void> => {
+    if (init !== null) {
+      send(m)
+      return Promise.resolve()
+    }
+    if (!queue.push(m, bytes)) {
+      return Promise.reject(
+        new AgentloftError('limited', 'the page is not connected yet and 256 messages or 4 MiB are already waiting', {
+          reason: 'queueFull',
+        }),
+      )
+    }
+    return Promise.resolve()
+  }
+
+  const need = <T>(value: T | undefined, what: string): T => {
+    if (init === null) throw new AgentloftError('unavailable', `view.${what} is known once view.ready resolves`, { reason: 'notReady' })
+    return value as T
+  }
+
+  /** Esc: the newest handler first; true when one used it. */
+  const escape = (): boolean => escapes.newest().some((fn) => fn() === true)
+
+  const onPort = (data: unknown) => {
+    if (data === null || typeof data !== 'object') return
+    const m = data as Record<string, unknown> & { t?: unknown }
+    switch (m.t) {
+      case 'init': {
+        if (init !== null) return
+        const i = m as unknown as Init
+        init = i
+        host = i.host
+        size = { width: i.width, height: i.height }
+        theme = i.theme
+        keys = i.keys
+        backend = i.backend
+        if (env.root !== null) apply(env.root, i.theme)
+        for (const q of queue.drain()) send(q)
+        ready()
+        return
+      }
+      case 'msg': {
+        const re = m['re']
+        if (typeof re === 'number') {
+          const pending = requests.get(re)
+          if (pending === undefined) return
+          requests.delete(re)
+          if (m['error'] !== undefined) pending.reject(toError(m['error'] as WireError))
+          else pending.resolve((m['data'] ?? null) as Json)
+          return
+        }
+        const msg = (m['data'] ?? null) as Json
+        if (messages.size === 0) {
+          if (early.length < EARLY_MESSAGES) early.push(msg)
+        } else messages.emit(msg)
+        return
+      }
+      case 'theme': {
+        const t = m as unknown as ViewTheme & { t: string }
+        theme = { name: t.name, scheme: t.scheme, colors: t.colors, mono: t.mono }
+        if (env.root !== null) apply(env.root, theme)
+        themes.emit(theme)
+        return
+      }
+      case 'host': {
+        if (typeof m['kind'] === 'string') host = m['kind'] as ViewHost
+        size = { width: Number(m['width']), height: Number(m['height']) }
+        resizes.emit(size)
+        return
+      }
+      case 'keys': {
+        keys = { app: (m['app'] ?? []) as Chord[], declared: (m['declared'] ?? []) as Chord[] }
+        return
+      }
+      case 'state': {
+        const next = m['backend'] === 'down' ? 'down' : 'up'
+        if (next === backend) return
+        backend = next
+        backends.emit(next)
+        if (next === 'down') wentDown = true
+        else if (wentDown) {
+          wentDown = false
+          reconnects.emit()
+        }
+        if (next === 'down') {
+          for (const [id, p] of requests) {
+            requests.delete(id)
+            p.reject(new AgentloftError('unavailable', 'the plugin stopped before it answered', { reason: 'backendDown' }))
+          }
+        }
+        return
+      }
+      case 'esc': {
+        send({ t: 'esc', handled: escape() })
+        return
+      }
+      case 'done': {
+        const id = m['id']
+        if (typeof id !== 'number') return
+        const pending = acts.get(id)
+        if (pending === undefined) return
+        acts.delete(id)
+        if (m['error'] !== undefined) pending.reject(toError(m['error'] as WireError))
+        else pending.resolve()
+        return
+      }
+    }
+  }
+
+  env.onWindowMessage((event) => {
+    // The port comes from the parent only, once; a frame's own children (a mail's original) may send links.
+    if (event.source === env.parent) {
+      const d = event.data as { type?: unknown; nonce?: unknown } | null
+      if (port !== null || d === null || typeof d !== 'object' || d.type !== 'al-port') return
+      if (seen === null || d.nonce !== seen.nonce) return
+      const p = event.ports[0]
+      if (p === undefined) return
+      port = p
+      p.onmessage = (e) => onPort(e.data)
+      p.start?.()
+      return
+    }
+    const d = event.data as { type?: unknown; href?: unknown } | null
+    if (d !== null && typeof d === 'object' && d.type === 'al-link' && typeof d.href === 'string') {
+      void view.openUrl(d.href).catch(() => {})
+    }
+  })
+
+  env.onKeyDown((e) => {
+    if (e.code === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+      if (escape()) {
+        e.preventDefault()
+        return
+      }
+      if (init !== null) send({ t: 'esc', handled: false })
+      return
+    }
+    if (init === null) return
+    const app = find(keys.app, e)
+    if (app !== undefined) {
+      e.preventDefault()
+      e.stopPropagation()
+      send({ t: 'key', chord: app })
+      return
+    }
+    const declared = find(keys.declared, e)
+    if (declared !== undefined) keyHandlers.emit(declared, e as unknown as KeyboardEvent)
+  })
+
+  const act = (a: { kind: 'open'; url: string } | { kind: 'copy'; text: string }): Promise<void> => {
+    const id = nextId++
+    return new Promise<void>((resolve, reject) => {
+      acts.set(id, { resolve, reject })
+      out({ t: 'act', id, act: a }, 0).catch((e: unknown) => {
+        acts.delete(id)
+        reject(e)
+      })
+    })
+  }
+
+  const view: View = {
+    ready: readyPromise,
+    get host() {
+      return need(host, 'host')
+    },
+    get size() {
+      return need(size, 'size')
+    },
+    get params() {
+      return need(init ?? undefined, 'params').params
+    },
+    get from() {
+      return need(init ?? undefined, 'from').from
+    },
+    get theme() {
+      return need(theme, 'theme')
+    },
+    get backend() {
+      return backend
+    },
+    async post(message) {
+      const { text, bytes } = check(message, 'view.post')
+      if (init !== null && backend === 'down') {
+        throw new AgentloftError('unavailable', 'the plugin is not running; try again when it is back', { reason: 'backendDown' })
+      }
+      return out({ t: 'msg', data: JSON.parse(text) as Json }, bytes)
+    },
+    request(message, options) {
+      let text: string
+      let bytes: number
+      let ms: number
+      try {
+        ;({ text, bytes } = check(message, 'view.request'))
+        ms = deadline(options)
+      } catch (e) {
+        return Promise.reject(e)
+      }
+      if (init !== null && backend === 'down') {
+        return Promise.reject(new AgentloftError('unavailable', 'the plugin is not running', { reason: 'backendDown' }))
+      }
+      const id = nextId++
+      return new Promise<Json>((resolve, reject) => {
+        const signal = options?.signal
+        const end = () => {
+          requests.delete(id)
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', abort)
+        }
+        const abort = () => {
+          end()
+          reject(new AgentloftError('cancelled', 'view.request was aborted'))
+        }
+        const timer = setTimeout(() => {
+          end()
+          reject(new AgentloftError('timeout', `view.request had no answer in ${ms} ms`))
+        }, ms)
+        if (signal?.aborted) return abort()
+        signal?.addEventListener('abort', abort, { once: true })
+        requests.set(id, {
+          resolve: (v) => {
+            end()
+            resolve(v)
+          },
+          reject: (e) => {
+            end()
+            reject(e)
+          },
+        })
+        out({ t: 'msg', data: JSON.parse(text) as Json, req: id }, bytes).catch((e: unknown) => {
+          end()
+          reject(e)
+        })
+      })
+    },
+    onMessage(handler) {
+      const r = messages.add(handler)
+      for (const m of early.splice(0)) messages.emit(m)
+      return r
+    },
+    onResize: (h) => resizes.add(h),
+    onTheme: (h) => themes.add(h),
+    onBackend: (h) => backends.add(h),
+    onReconnect: (h) => reconnects.add(h),
+    setDirty(dirty) {
+      void out({ t: 'dirty', dirty: dirty === true }, 0).catch(() => {})
+    },
+    onKey: (h) => keyHandlers.add(h),
+    onEscape: (h) => escapes.add(h),
+    openUrl(url) {
+      let u: URL
+      try {
+        u = new URL(url)
+      } catch {
+        return Promise.reject(new AgentloftError('badParams', `openUrl: "${url}" is not a URL`))
+      }
+      if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username !== '' || u.password !== '') {
+        return Promise.reject(new AgentloftError('badParams', 'openUrl: only http and https pages, without a user or password'))
+      }
+      return act({ kind: 'open', url: u.href })
+    },
+    copy(text) {
+      if (typeof text !== 'string') return Promise.reject(new AgentloftError('badParams', 'copy: text must be a string'))
+      if (new TextEncoder().encode(text).length > MAX_MESSAGE) {
+        return Promise.reject(new AgentloftError('limited', 'copy: at most 1 MiB of text', { reason: 'tooBig' }))
+      }
+      return act({ kind: 'copy', text })
+    },
+    blobUrl(ref: BlobRef) {
+      return blobUrl(need(init ?? undefined, 'blobUrl').blob, ref)
+    },
+    blobs: {
+      async put(data, options: BlobPutOptions) {
+        await readyPromise
+        return putBlob(env.fetch, init!.blob, data, options)
+      },
+    },
+    sendToAgent(_options?: SendToAgentOptions) {
+      return Promise.reject(new AgentloftError('unavailable', 'sending to an agent comes in a later version', { reason: 'notBuilt' }))
+    },
+  }
+
+  if (seen !== null) env.parent.postMessage({ type: 'al-ready', nonce: seen.nonce }, '*')
+  return view
+}

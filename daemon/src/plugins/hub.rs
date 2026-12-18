@@ -26,6 +26,8 @@ pub struct Deps {
     /// The daemon, set once it is built (after the hub): a backend's link is served by it. Empty: a start answers
     /// `unavailable`.
     pub daemon: Arc<std::sync::OnceLock<std::sync::Weak<crate::server::Daemon<crate::state::State>>>>,
+    /// The daemon's own loopback port: a backend may never reach it (0: none bound, as in tests).
+    pub port: u16,
 }
 
 #[derive(Clone)]
@@ -45,10 +47,13 @@ pub struct Hub {
 impl Hub {
     /// The daemon's hub: each area's own build.
     pub fn real(deps: &Deps) -> Hub {
+        // The supervisor reads the registry; its links are the streams port's.
+        let registry = super::registry::build(deps);
+        let links = Arc::new(super::link::Links::default());
         Hub {
-            registry: super::registry::build(deps),
-            hosts: super::supervisor::build(deps),
-            streams: super::link::build(deps),
+            hosts: super::supervisor::build(deps, registry.clone(), links.clone()),
+            registry,
+            streams: links,
             fence: super::fence::build(deps),
             blobs: super::blobs::build(deps),
             effects: super::effects::build(deps),
