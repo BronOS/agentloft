@@ -262,7 +262,7 @@ fn unseal(key: &[u8; KEY_LEN], bytes: &[u8]) -> Option<BTreeMap<String, String>>
         return None;
     }
     let (nonce, sealed) = rest.split_at(NONCE_LEN);
-    let plain = cipher(key).decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: MAGIC }).ok()?;
+    let plain = cipher(key).decrypt(&XNonce::try_from(nonce).ok()?, Payload { msg: sealed, aad: MAGIC }).ok()?;
     serde_json::from_slice(&plain).ok()
 }
 
@@ -289,7 +289,7 @@ fn seal(dir: &Path, key: &[u8; KEY_LEN], secrets: &BTreeMap<String, String>) -> 
     let plain = serde_json::to_vec(secrets).map_err(|e| SecretError::Failed(e.to_string()))?;
     let nonce: [u8; NONCE_LEN] = rand::random();
     let sealed = cipher(key)
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: MAGIC })
+        .encrypt(&XNonce::from(nonce), Payload { msg: &plain, aad: MAGIC })
         .map_err(|_| SecretError::Failed("sealing failed".into()))?;
     let target = dir.join(SEALED_FILE);
     let tmp = dir.join(format!("{SEALED_FILE}.tmp"));
@@ -315,6 +315,11 @@ fn seal(dir: &Path, key: &[u8; KEY_LEN], secrets: &BTreeMap<String, String>) -> 
 
 fn sync_dir(dir: &Path) -> Result<(), SecretError> {
     File::open(dir).and_then(|f| f.sync_all()).map_err(|e| failed("cannot sync", dir, e))
+}
+
+/// The secret store port for the hub. Until the port's adapter is built, it refuses.
+pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::SecretStore> {
+    std::sync::Arc::new(super::fake::NotBuilt)
 }
 
 #[cfg(test)]

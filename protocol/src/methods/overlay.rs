@@ -11,7 +11,7 @@ use crate::event::Event;
 use crate::method::Method;
 
 /// The icons a frame's button may show: the core set only, never one an opener supplies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CoreIcon {
     Check,

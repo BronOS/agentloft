@@ -699,6 +699,11 @@ mod tests {
         let for_p1 = approve(json!({"kind": "invite", "project": "p1", "scope": "all", "tabs": [], "expires": "hour"}));
         assert!(r.dispatch(&s, &window, "access.invite", invite("p1", &for_p1)).is_ok(), "an invite to its project");
 
+        // A plugin install's approval widens nothing else.
+        let install = approve(json!({"kind": "install", "stage": "s1", "manifestHash": "h"}));
+        refused("access.pairLink", pair(Some(&install)));
+        refused("access.invite", invite("p1", &install));
+
         let plain = caller(&s, owner());
         assert!(r.dispatch(&s, &plain, "access.pairLink", pair(Some("made-up"))).is_ok(), "ignored elsewhere");
     }
@@ -888,18 +893,29 @@ mod tests {
         }
     }
 
+    use crate::plugins::ports::PluginRecords as _;
+    use crate::plugins::record::test_record;
+    use agentloft_protocol::PluginScope;
+
     // ---- plugins ------------------------------------------------------------------------------------------------
 
     /// Projects p1 and p2, terminal 1 in p1; plugin `a` on in p1 with every right, plugin `b` on in p2.
     fn plugin_world() -> (Arc<State>, Arc<crate::ports::fake::MemModel>) {
-        let f = crate::state::fake(&["p1", "p2"], FakeScript::default());
-        f.state.open(&ProjectId("p1".into()), Launch::Shell, None, &owner(), 80, 24).unwrap();
+        let (s, mem, _) = plugin_world_with_hosts();
+        (s, mem)
+    }
+
+    /// [`plugin_world`], with backends whose pending calls a test sets.
+    fn plugin_world_with_hosts()
+    -> (Arc<State>, Arc<crate::ports::fake::MemModel>, Arc<crate::plugins::fake::RecordingHosts>) {
+        let hosts = Arc::new(crate::plugins::fake::RecordingHosts::default());
         let rights = crate::access::Rights {
             protocol: [
                 agentloft_protocol::ProtocolRight::Notify,
                 agentloft_protocol::ProtocolRight::TerminalsOpen,
                 agentloft_protocol::ProtocolRight::TerminalsRead,
                 agentloft_protocol::ProtocolRight::LinksOpen,
+                agentloft_protocol::ProtocolRight::TransfersOffer,
             ]
             .into(),
             run: true,
@@ -908,13 +924,17 @@ mod tests {
             net_public: true,
             oauth: true,
         };
-        f.mem.seed_plugin("a", &["p1"], rights.clone());
-        f.mem.seed_plugin("b", &["p2"], rights);
-        (f.state, f.mem)
+        let records = vec![
+            test_record("a", PluginScope::App, &["p1"], rights.clone()),
+            test_record("b", PluginScope::App, &["p2"], rights),
+        ];
+        let f = crate::state::fake_with_plugins(&["p1", "p2"], records, hosts.clone());
+        f.state.open(&ProjectId("p1".into()), Launch::Shell, None, &owner(), 80, 24).unwrap();
+        (f.state, f.mem, hosts)
     }
 
     fn app(id: &str) -> Identity {
-        Identity::Plugin { id: PluginId(id.into()), project: None }
+        crate::state::plugin(id, None)
     }
 
     fn not_refused(r: &Router<State>, s: &Arc<State>, c: &Caller, method: &str, params: Value) -> bool {
@@ -958,7 +978,7 @@ mod tests {
     #[tokio::test]
     async fn a_project_host_cannot_name_another_project() {
         let (s, mem) = plugin_world();
-        mem.seed_plugin("a", &["p1", "p2"], crate::access::Rights::default());
+        mem.set_plugin(Arc::new(test_record("a", PluginScope::Project, &["p1", "p2"], Default::default())));
         let r = crate::router();
         let c = caller(&s, Identity::Plugin { id: PluginId("a".into()), project: Some(ProjectId("p1".into())) });
         let timer = |project: Option<&str>| json!({"name": "t", "seconds": 60, "project": project});
@@ -987,9 +1007,9 @@ mod tests {
         let r = crate::router();
         let c = caller(&s, app("a"));
         assert!(not_refused(&r, &s, &c, "host.ready", sample("host.ready")));
-        mem.seed_plugin("a", &[], crate::access::Rights::default());
+        mem.set_plugin(Arc::new(test_record("a", PluginScope::App, &[], Default::default())));
         assert_eq!(r.dispatch(&s, &c, "host.ready", sample("host.ready")).unwrap_err().code, ErrorCode::Refused);
-        mem.remove_plugin("a");
+        mem.remove_plugin(&PluginId("a".into()));
         assert_eq!(r.dispatch(&s, &c, "system.ping", json!({})).unwrap_err().code, ErrorCode::Refused);
     }
 
@@ -1060,5 +1080,46 @@ mod tests {
         let Answer::Later { deadline, future } = within.answer else { panic!("deferred") };
         assert!(deadline <= Instant::now() + Duration::from_millis(500));
         assert!(future.await.0.is_ok());
+    }
+
+    /// What a guest caused may not write, remove or rename files, sign in, open or reveal a terminal, offer a
+    /// transfer, start a program or open a link; the same call caused by the owner passes the grant check.
+    #[tokio::test]
+    async fn a_guest_cause_is_refused_the_added_methods() {
+        use agentloft_protocol::{CallFrom, CallId, FromPrincipal, GuestAccess};
+        let (s, _, hosts) = plugin_world_with_hosts();
+        let key = crate::plugins::ports::HostKey { plugin: PluginId("a".into()), project: None };
+        let from =
+            |principal| CallFrom { principal, client: Some(1), project: Some(ProjectId("p1".into())), chain: vec![] };
+        hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
+        hosts.pend(key, CallId(6), from(FromPrincipal::Owner));
+        let r = crate::router();
+        let c = caller(&s, app("a"));
+        let root = json!({"kind": "project", "project": "p1"});
+        let added = [
+            ("host.files.write", json!({"root": root, "path": "x", "bytes": ""})),
+            ("host.files.remove", json!({"root": root, "path": "x"})),
+            ("host.files.rename", json!({"root": root, "from": "x", "to": "y"})),
+            (
+                "host.oauth.authorize",
+                agentloft_protocol::plugin::examples::example_params("host.oauth.authorize").unwrap(),
+            ),
+            ("host.terminals.open", json!({"launch": {"kind": "shell"}, "project": "p1"})),
+            ("host.transfers.offer", json!({"path": "x", "project": "p1"})),
+            ("host.processes.spawn", json!({"argv": ["x"], "project": "p1"})),
+            ("host.links.open", json!({"url": "https://example.dev", "client": 1})),
+        ];
+        let refused = |method: &str, params: &Value, call: u32| {
+            let ask = Ask { cause: Some(call), timeout_ms: None };
+            let d = r.handle(&s, &c, method, params.clone(), ask);
+            matches!(d.answer, Answer::Now(Err(ref e)) if e.code == ErrorCode::Refused)
+        };
+        for (method, params) in &added {
+            assert!(refused(method, params, 5), "{method} for a guest");
+            assert!(!refused(method, params, 6), "{method} for the owner");
+        }
+        // Reading is not narrowed.
+        let read = json!({"root": root, "path": "x"});
+        assert!(!refused("host.files.read", &read, 5));
     }
 }
