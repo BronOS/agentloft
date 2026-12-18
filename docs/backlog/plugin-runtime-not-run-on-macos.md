@@ -15,6 +15,6 @@ Step 3.3 is built on Linux. Three parts behave differently on macOS, and the bui
 - a plugin's children: the reaper ends a whole tree on Linux; on macOS it reaches the group and its session, the
   limit terminals have.
 
-CI runs only when started by hand, and a run on `macos-latest` needs the branch pushed, which is the owner's call.
-Before Step 3.3 goes into main: run the suites on the Mac (CLAUDE.md, Commands) and add what was measured to the
-spike report. A difference found there is a refusal in the flags function or the fence, or its own item here.
+No branch is pushed for a CI run on `macos-latest` (the owner's decision, 2026-12-18): he runs these checks on his
+Mac. Before Step 3.3 goes into main: run the suites on the Mac (CLAUDE.md, Commands) and add what was measured to
+the spike report. A difference found there is a refusal in the flags function or the fence, or its own item here.

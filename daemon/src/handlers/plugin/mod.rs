@@ -96,8 +96,6 @@ mod tests {
         for (name, params) in [
             ("plugin.list", serde_json::json!({})),
             ("plugin.staged", serde_json::json!({"stage": "s1"})),
-            ("plugin.link", serde_json::json!({"path": "/x"})),
-            ("plugin.index.list", serde_json::json!({})),
             ("command.list", serde_json::json!({})),
         ] {
             let err = r.dispatch(&s, &c, name, params).unwrap_err();

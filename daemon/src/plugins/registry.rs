@@ -11,17 +11,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 use agentloft_protocol::paths::{PluginDirs, plugin_dirs};
-use agentloft_protocol::{Access, ErrorCode, Manifest, PluginId, PluginSource, ProjectId, ValidateOptions, WireError};
+use agentloft_protocol::{
+    Access, ErrorCode, Manifest, PluginId, PluginSource, ProjectId, Staged, ValidateOptions, WireError,
+};
 use tokio::sync::watch;
 
+use super::git::Git;
 use super::hub::Deps;
 use super::index::{SDK_RELEASES, Verdict, sdk_verdict};
+use super::install::Stages;
 use super::ports::{Granted, PluginRecords, Registry, Reloaded};
 use super::record::PluginRecord;
 use super::secret_store::KeyFile;
 use super::settings::{GrantKind, Settings};
 use super::storage::Storage;
-use crate::access::Rights;
+use crate::access::{Identity, Rights};
 use crate::domain::plugins::{self as rows, Pick, PluginRow, RowState};
 use crate::ports::{Clock, Model};
 use crate::store::Store;
@@ -106,12 +110,55 @@ pub struct Plugins {
     picks: Mutex<Vec<Pick>>,
     commands: Mutex<BTreeMap<String, PluginId>>,
     ticks: watch::Sender<u64>,
+    /// The stages waiting for the person, each its maker's.
+    pub stages: Mutex<Stages<Staging, Identity>>,
+    /// The plugin index as last fetched.
+    pub index: Mutex<Option<IndexCache>>,
+    /// The git installs and the index run; none when this machine has none.
+    git: Option<Arc<dyn Git>>,
+}
+
+/// A stage: the words the person is shown, and what approving them does.
+pub struct Staging {
+    pub staged: Staged,
+    pub approving: Approving,
+}
+
+pub enum Approving {
+    /// A new install or an update from a folder or a fetched package.
+    Install(Box<Install>),
+    /// A linked plugin's edited manifest that widens: the one waiting, by its hash.
+    Pending { plugin: PluginId, hash: String },
+}
+
+/// The index as fetched: its entries and revocations, the commit read, and when (ms since the epoch).
+pub struct IndexCache {
+    pub index: super::index::Index,
+    pub commit: String,
+    pub url: String,
+    pub at: i64,
 }
 
 impl std::fmt::Debug for Plugins {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Plugins").field("data", &self.data).finish_non_exhaustive()
     }
+}
+
+/// Where a source is, in words.
+pub fn describe(s: &PluginSource) -> String {
+    match s {
+        PluginSource::Linked { path } => path.clone(),
+        PluginSource::Git { url, .. } | PluginSource::Index { url, .. } => url.clone(),
+    }
+}
+
+/// The machine's git, with an empty home of its own under `staging/`; `file://` sources only in a debug build.
+fn system_git(dirs: &PluginDirs) -> Option<Arc<dyn Git>> {
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let git = super::git::find_git(&path)?;
+    let home = dirs.staging.join("home");
+    Some(Arc::new(super::git::SystemGit { git, home, allow_file: cfg!(debug_assertions) }))
 }
 
 /// The hub's registry: the plugin manager of the daemon's data folder.
@@ -147,6 +194,9 @@ impl Plugins {
             picks: Mutex::new(picks),
             commands: Mutex::new(BTreeMap::new()),
             ticks: watch::channel(0).0,
+            stages: Mutex::new(Stages::default()),
+            index: Mutex::new(None),
+            git: system_git(&dirs),
             dirs,
         });
         let ids: Vec<PluginId> = p.rows.lock().expect("rows").keys().cloned().collect();
@@ -154,6 +204,31 @@ impl Plugins {
             p.publish(&id);
         }
         Ok(p)
+    }
+
+    /// The git to fetch with, or `unavailable` when this machine has none.
+    pub fn git(&self) -> Result<Arc<dyn Git>, WireError> {
+        self.git.clone().ok_or_else(|| WireError::new(ErrorCode::Unavailable, "git is not installed on this machine"))
+    }
+
+    /// Judges a manifest about to be staged from `source`: an id stays bound to its first origin, and no command it
+    /// adds may be taken. Answers whether it is a downgrade, and the source of data kept from another origin.
+    pub fn judge_stage(&self, m: &Manifest, source: &PluginSource) -> Result<(bool, Option<PluginSource>), WireError> {
+        use super::install::{Judged, judge};
+        let (downgrade, old_data) = match judge(&self.before(&m.id), &m.version, source) {
+            Judged::OtherOrigin { first } => {
+                return Err(refused(format!("{} is installed from {}: uninstall it first", m.id.0, describe(&first))));
+            }
+            Judged::Ok { downgrade, old_data } => (downgrade, old_data),
+        };
+        let commands = m.contributes.commands.iter().map(|c| c.name.as_str());
+        if let Some(clash) = super::install::command_clash(&m.id.0, commands, &self.other_commands(&m.id)) {
+            return Err(refused(match clash.by {
+                None => format!("the command {} is aloft's own", clash.command),
+                Some(by) => format!("the command {} is taken by {by}", clash.command),
+            }));
+        }
+        Ok((downgrade, old_data))
     }
 
     pub fn dirs(&self) -> &PluginDirs {
