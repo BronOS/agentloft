@@ -639,7 +639,7 @@ pub fn find_git(path: &[PathBuf]) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -845,7 +845,7 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
         find_git(&[]).expect("git for the tests")
     }
 
-    fn real() -> (SystemGit, tempfile::TempDir) {
+    pub(crate) fn real() -> (SystemGit, tempfile::TempDir) {
         let home = tempfile::tempdir().unwrap();
         (SystemGit { git: system_git(), home: home.path().to_path_buf(), allow_file: true }, home)
     }

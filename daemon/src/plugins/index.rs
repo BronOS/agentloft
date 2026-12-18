@@ -7,6 +7,7 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+use std::path::Path;
 
 use super::git::{SourceUrl, tag_ok};
 
@@ -241,6 +242,60 @@ pub fn sdk_verdict(range: &str, releases: &[Version]) -> Verdict {
     }
 }
 
+/// Fetches the index: `index.json` at the head of `url`'s default branch, into a folder under `staging` that is
+/// removed after. Nothing is checked out; the file is read from the fetched commit, at most [`MAX_BYTES`]. Blocking.
+pub fn fetch(
+    git: &dyn super::git::Git,
+    url: &SourceUrl,
+    staging: &Path,
+    deadline: std::time::Instant,
+    serves: &dyn Fn(&str) -> Verdict,
+    allow_file: bool,
+) -> Result<(Index, String), FetchIndexError> {
+    let stage = staging.join(format!("index-{:032x}", rand::random::<u128>()));
+    std::fs::create_dir_all(&stage).map_err(|e| FetchIndexError::Io(e.to_string()))?;
+    let out = (|| {
+        let fetched = git.fetch(url, &super::git::Ref::Head, &stage, deadline, INDEX_FETCH_BYTES)?;
+        let bytes = git.read(&stage, &fetched.commit, FILE, MAX_BYTES as u64 + 1, deadline)?;
+        let index = parse(&bytes, serves, allow_file)?;
+        Ok((index, fetched.commit))
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    out
+}
+
+/// The most a fetch of the index's repository may write (its history is one commit deep).
+pub const INDEX_FETCH_BYTES: u64 = 16 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchIndexError {
+    Git(super::git::GitError),
+    Index(IndexError),
+    Io(String),
+}
+
+impl From<super::git::GitError> for FetchIndexError {
+    fn from(e: super::git::GitError) -> Self {
+        FetchIndexError::Git(e)
+    }
+}
+
+impl From<IndexError> for FetchIndexError {
+    fn from(e: IndexError) -> Self {
+        FetchIndexError::Index(e)
+    }
+}
+
+impl std::fmt::Display for FetchIndexError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FetchIndexError::Git(e) => e.fmt(f),
+            FetchIndexError::Index(e) => write!(f, "the plugin index cannot be read: {e:?}"),
+            FetchIndexError::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,5 +412,26 @@ mod tests {
         assert_eq!(index.revocation("dev.a.one", Some(c)), Some("bad build"));
         assert_eq!(index.revocation("dev.a.one", Some(&"f".repeat(40))), None);
         assert_eq!(index.revocation("dev.a.bad", Some(c)), None);
+    }
+
+    #[test]
+    fn the_index_is_fetched_from_the_default_branch() {
+        let repo = crate::plugins::git::tests::Repo::new();
+        let file = json!({ "version": 1, "plugins": [entry("dev.a.b", "^1.0")], "revoked": [] });
+        repo.write(FILE, &file.to_string());
+        let commit = repo.commit();
+        let (git, _home) = crate::plugins::git::tests::real();
+        let staging = tempfile::tempdir().unwrap();
+        let soon = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let (index, at) = fetch(&git, &repo.url(), staging.path(), soon, &one_dev(), true).unwrap();
+        assert_eq!(at, commit);
+        assert_eq!(index.entries.len(), 1);
+        assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 0, "nothing stays");
+        repo.write(FILE, &"x".repeat(MAX_BYTES + 1));
+        repo.commit();
+        assert_eq!(
+            fetch(&git, &repo.url(), staging.path(), soon, &one_dev(), true).unwrap_err(),
+            FetchIndexError::Index(IndexError::TooBig)
+        );
     }
 }
