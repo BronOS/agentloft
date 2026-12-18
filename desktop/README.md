@@ -24,7 +24,10 @@ connection, which it never stores.
 
 ## Commands
 
-`pnpm install` at the root, then in `desktop/`:
+`pnpm install` at the root, then in `desktop/`. If `node_modules/electron/dist` is missing afterwards (on the first Mac run
+neither `pnpm install` nor `pnpm rebuild electron` fetched it), run `node node_modules/electron/install.js` there
+once.
+
 
 - `pnpm build`, `pnpm start` (builds, then runs the app; unpackaged, it uses `target/debug/agentloft-daemon` and
   `target/debug/aloft`, or the files `AGENTLOFT_DAEMON` and `AGENTLOFT_ALOFT` name).

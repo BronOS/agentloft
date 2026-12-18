@@ -19,8 +19,9 @@ import {
 } from '../src/main/daemon.ts'
 
 test('a detached daemon keeps only its stdin, stdout and stderr of what it inherits', async () => {
-  // Stands in for the daemon: lists its own descriptors (and the one the listing opens).
-  const [program, argv] = detachedCommand('/bin/sh', ['-c', 'ls /dev/fd'], { scoped: false, shell: '/bin/sh' })
+  // Stands in for the daemon: lists its own descriptors (and the one the listing opens). A glob, not `ls`: macOS's
+  // `ls` opens its working folder as well.
+  const [program, argv] = detachedCommand('/bin/sh', ['-c', 'cd /dev/fd && echo *'], { scoped: false, shell: '/bin/sh' })
   // Three more open descriptors, as Electron's main process leaves them.
   const child = spawn(program, argv, { stdio: ['ignore', 'pipe', 'ignore', 'pipe', 'pipe', 'pipe'] })
   let out = ''
