@@ -134,11 +134,12 @@ describe('the plugin index', () => {
 
   it('an index that cannot be read can still be changed', async () => {
     const f = fakeApi({ indexList: async () => Promise.reject(new Error('the index could not be fetched')) })
-    render(<Discover plugins={[]} env={envOf(f.api)} />)
+    render(<Discover plugins={[]} env={envOf(f.api)} saved="https://example.org/plugins.git" />)
     await settle()
     expect(screen.queryByRole('searchbox', { name: 'Search plugins' }), 'nothing to search yet').toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Change the index…' }))
-    expect(screen.getByLabelText('Git repository')).toBeTruthy()
+    // The address it tried, from the settings: no index was read to name it.
+    expect((screen.getByLabelText('Git repository') as HTMLInputElement).value).toBe('https://example.org/plugins.git')
   })
 })
 
