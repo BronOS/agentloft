@@ -313,6 +313,13 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
         <output className="vload">Connecting to agentloft…</output>
       </div>
     )
+  // A leaf can come before its view's info (a guest's layout grows first, the view a moment later): it waits for it.
+  if (!v)
+    return (
+      <div className="vbody" data-view-state="loading">
+        <output className="vload">Opening the view…</output>
+      </div>
+    )
   return (
     <ViewFrame
       key={connectionKey(live)}
