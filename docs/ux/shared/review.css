@@ -77,3 +77,8 @@
   .review { overflow-x: auto; scrollbar-width: none; }
   .review :is(.rv-note, .rv-links) { display: none; }
 }
+
+/* Long lists of flow links (the 3.3 plugin screens) scroll sideways instead of wrapping. */
+.review .rv-links { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.review .rv-links a { white-space: nowrap; }
+.review .rv-note:empty { display: none; }
