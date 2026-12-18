@@ -140,10 +140,11 @@ describe('InviteDialog in the desktop app', () => {
     expect(screen.queryByText(/at most 8 tabs by name/)).toBeNull()
   })
 
-  it('a failed confirmation is a no', async () => {
-    app.bridge = { platform: 'mac', confirmWiden: async () => Promise.reject(new Error('refused')) }
+  it('a confirmation that failed makes nothing, and the dialog says why', async () => {
+    app.bridge = { platform: 'mac', confirmWiden: async () => Promise.reject(new Error('agentloft could not read the project')) }
     const { calls } = open()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create link' })))
     expect(calls).toEqual([])
+    expect(screen.getByText(/agentloft could not read the project/)).toBeTruthy()
   })
 })

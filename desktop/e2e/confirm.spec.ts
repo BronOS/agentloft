@@ -66,9 +66,11 @@ test('an approval is for its project', async () => {
     await expect(
       c.call('access.invite', { project: r.b.id, name: 'Guest', scope: 'all', tabs: [], expires: 'hour', approval: approval! } satisfies AccessInviteParams),
     ).rejects.toThrow()
-    // An unknown project is not asked about at all.
+    // An unknown project is not asked about at all: the call fails, in main's own words (null is only a person's no).
     const before = (await asked(r.app)).length
-    expect(await widen(r.page, { kind: 'invite', project: 'nope', scope: 'all', tabs: [], expires: 'hour' })).toBeNull()
+    await expect(widen(r.page, { kind: 'invite', project: 'nope', scope: 'all', tabs: [], expires: 'hour' })).rejects.toThrow(
+      /agentloft could not read the project$/,
+    )
     expect((await asked(r.app)).length).toBe(before)
     c.close()
   } finally {
