@@ -4,7 +4,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { MenuEntry, ProjectId, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
+import { keyLog } from './keylog.ts'
 import { signIn } from './pages.ts'
+
+keyLog(test)
 
 let daemon: Daemon
 let project: ProjectId
