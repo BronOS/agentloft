@@ -18,6 +18,9 @@ pub struct Deps {
     pub knobs: Arc<Knobs>,
     /// The records in the domain's memory.
     pub records: Arc<dyn PluginRecords>,
+    /// The daemon, set once it is built (after the hub): a backend's link is served by it. Empty: a start answers
+    /// `unavailable`.
+    pub daemon: Arc<std::sync::OnceLock<std::sync::Weak<crate::server::Daemon<crate::state::State>>>>,
 }
 
 #[derive(Clone)]
