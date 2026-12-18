@@ -434,6 +434,12 @@ re?: number, error?: AgentloftError, };
 
 export type HostViewsWatchParams = { view?: string, };
 
+export type ViewInstanceInfo = { placement: PlacementId, instance: InstanceId, view: string, 
+/**
+ * Who acts in it, as each message from it says.
+ */
+from: From, shown: boolean, };
+
 export type TerminalPlace = { "kind": "tab" } | { "kind": "beside", terminal: TerminalId, } | { "kind": "into", terminal: TerminalId, } | { "kind": "overlay", size?: number, };
 
 export type RootPath = { root: FileRoot, 
