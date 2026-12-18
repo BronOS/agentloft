@@ -5,7 +5,8 @@ Status: accepted (2026-12-17, Step 3.3 design; decisions D11, D21). Changes foun
 ## Context
 Foundations had every capability approved at install. The paper ports found reach that cannot be known then: Team
 writes an export into a folder the person picks; the editor runs the language servers the person configures; a mail
-plugin connects to the IMAP and SMTP servers the person types. Declaring "any folder" or "any program" at install would make
+plugin connects to the IMAP and SMTP servers the person types. Declaring "any folder" or "any program" at install
+would make
 the approval meaningless, and letting the setting widen the plugin's reach by itself would let anything that can
 change a setting widen it: a prompt-injected agent passing `--export ~/.ssh`.
 
