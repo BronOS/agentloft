@@ -84,7 +84,6 @@ export function handle(
 export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => void, plugin?: PluginKeyRun): () => void {
   active = handlers
   activeEntry = entry
-  activePlugin = plugin ?? null
   const onKey = (e: KeyboardEvent) => void handle(e, resolve(e, current), handlers, entry, plugin)
   addEventListener('keydown', onKey, { capture: true })
   const offMenu = bridge?.onCommand((id) => {
@@ -94,7 +93,6 @@ export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => 
     if (active === handlers) {
       active = null
       activeEntry = null
-      activePlugin = null
     }
     removeEventListener('keydown', onKey, { capture: true })
     offMenu?.()
@@ -104,21 +102,53 @@ export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => 
 /** The handlers of the window listening now. */
 let active: (() => CommandHandlers) | null = null
 let activeEntry: ((id: EntryId) => void) | null = null
-let activePlugin: PluginKeyRun | null = null
 
 /** Runs a plugin's action by the key the person gave it. */
 export type PluginKeyRun = (p: Extract<Hit, { kind: 'plugin' }>) => void
 
+/** The commands a page's forwarded chord may run: those that move around, or open core's own dialog or menu, where the
+ * person acts again. Never one that starts or ends a program (a new tab, a split, closing a tab), a New tab menu
+ * entry or a plugin's action: a page could send those itself, so they work only with the keys pressed outside a page. */
+const FORWARDED: ReadonlySet<CommandId> = new Set<CommandId>([
+  'newTabMenu',
+  'nextTab',
+  'previousTab',
+  'searchTabs',
+  'project1',
+  'project2',
+  'project3',
+  'project4',
+  'project5',
+  'project6',
+  'project7',
+  'project8',
+  'project9',
+  'focusLeft',
+  'focusRight',
+  'focusUp',
+  'focusDown',
+  'leftPanel',
+  'bottomPanel',
+  'rightPanel',
+  'overlays',
+  'settings',
+  'openProject',
+  'palette',
+  'pluginButtons',
+])
+
 /**
- * An app chord a plugin page forwarded: it acts as the same keys pressed here would. Only from the frame that has the
- * focus (the caller checks), so it is the person's own key press, handed on; it is the client's key table that decides
- * what it does, never the page.
+ * An app chord a plugin page forwarded: it acts as the same keys pressed here would, if it is one a page may pass on
+ * (`FORWARDED`). Only from the frame that has the focus, right after the person's key press (the caller checks), so it
+ * is the person's own key, handed on; it is the client's key table that decides what it does, never the page.
  */
 export function forwardedChord(s: Shortcut): Hit | null {
   if (!active || !activeEntry) return null
   const key = { code: s.code, key: '', ctrlKey: s.ctrl, altKey: s.alt, shiftKey: s.shift, metaKey: s.meta, repeat: false }
+  const hit = resolve(key, current)
+  if (hit?.kind !== 'command' || !FORWARDED.has(hit.id)) return null
   const press = { isTrusted: true, isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} }
-  return handle(press, resolve(key, current), active, activeEntry, activePlugin ?? undefined)
+  return handle(press, hit, active, activeEntry)
 }
 
 /** Runs one of the window's commands as its key would: for a menu item that offers the same command. */

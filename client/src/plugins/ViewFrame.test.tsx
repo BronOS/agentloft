@@ -127,11 +127,13 @@ describe('a view frame', () => {
     expect(document.querySelector('img, b')).toBeNull()
   })
 
-  it('a_chord_from_an_unfocused_frame_is_ignored', async () => {
+  it('a_chord_from_an_unfocused_frame_is_ignored, and so is one the person did not just press', async () => {
     const chords: unknown[] = []
     // Messages on a port arrive in order: a `dirty` after the key says the key was handled.
     let handled: (() => void) | null = null
-    const v = await mount({ onChord: (c) => void chords.push(c), onDirty: () => handled?.() })
+    // The window's activation: a key press in the frame activates it; a page's timer does not.
+    const nav = { userActivation: { isActive: true, hasBeenActive: true } } as unknown as Pick<Navigator, 'userActivation'>
+    const v = await mount({ onChord: (c) => void chords.push(c), onDirty: () => handled?.(), activation: nav })
     const f = v.iframe()!
     const ports = [await handshake(f)]
     expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('ready')
@@ -148,6 +150,10 @@ describe('a view frame', () => {
     expect(chords).toEqual([])
     f.focus()
     expect(document.activeElement).toBe(f)
+    await send()
+    expect(chords).toEqual([chord])
+    // Focused, but no key press of the person's: a page sending on its own.
+    ;(nav.userActivation as { isActive: boolean }).isActive = false
     await send()
     expect(chords).toEqual([chord])
     ports[0]!.close()

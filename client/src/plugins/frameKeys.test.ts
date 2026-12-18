@@ -41,6 +41,33 @@ describe('a chord a page forwarded', () => {
     expect(forwardedChord(k('Meta+KeyK'))).toBeNull()
   })
 
+  it('runs only a command that moves around or opens core’s own dialog: never one that starts or ends a program', () => {
+    setWhere({
+      mac: true,
+      desktop: true,
+      preset: 'cmd',
+      otherPreset: 'ctrl',
+      overlay: 'none',
+      // A New tab menu entry with a shortcut (one that may start an agent), and a plugin action's key.
+      entries: [{ entry: 'agent', shortcut: k('Alt+Meta+KeyA') }],
+      plugins: [{ plugin: 'dev.x.review', action: 'next', shortcut: k('Alt+Meta+KeyN') }],
+    })
+    const ran: string[] = []
+    const run = (id: string) => () => void ran.push(id)
+    off = listen(
+      () => ({ newTab: run('newTab'), closeTab: run('closeTab'), splitRight: run('splitRight'), splitDown: run('splitDown'), nextTab: run('nextTab'), openProject: run('openProject') }) as never,
+      (id) => void ran.push(`entry ${id}`),
+      (p) => void ran.push(`plugin ${p.action}`),
+    )
+    for (const c of ['Meta+KeyT', 'Meta+KeyW', 'Shift+Meta+KeyD', 'Alt+Shift+Meta+KeyD', 'Alt+Meta+KeyA', 'Alt+Meta+KeyN']) expect(forwardedChord(k(c)), c).toBeNull()
+    expect(ran).toEqual([])
+    // Moving to the next tab, or core's own dialog where the person acts again, still works from a page.
+    expect(forwardedChord(k('Ctrl+Tab'))).toEqual({ kind: 'command', id: 'nextTab' })
+    expect(forwardedChord(k('Meta+KeyO'))).toEqual({ kind: 'command', id: 'openProject' })
+    expect(ran).toEqual(['nextTab', 'openProject'])
+    setWhere({ entries: [], plugins: [] })
+  })
+
   it('does nothing while no window listens', () => {
     expect(forwardedChord(k('Shift+Meta+KeyP'))).toBeNull()
   })
