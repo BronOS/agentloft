@@ -121,6 +121,8 @@ test('a view shows in a window; its frame cannot navigate away; links go through
     expect(bridge).toEqual({ own: 'undefined', parentBridge: 'closed' })
 
     // A link after a click goes to the system's browser, through the bridge, and nowhere in the app.
+    // A person clicks the field first: a page field focused with no click is the page taking the keys.
+    await v.page.getByLabel('Link').click()
     await v.page.getByLabel('Link').fill(landing)
     await v.page.getByRole('button', { name: 'Open link' }).click()
     await expect.poll(() => opened(r.app)).toContain(landing)
