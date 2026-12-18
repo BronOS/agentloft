@@ -54,48 +54,51 @@ export async function installTestPlugins(daemon: Daemon, projects: ProjectId[]) 
   return { provider, runtime }
 }
 
-/** A git repository holding a copy of a test plugin, tagged; answers its `file://` URL (debug builds only). */
-export function gitPlugin(daemon: Daemon, name: string, tag: string, edit?: (dir: string) => void): string {
-  const repo = join(daemon.home, 'repos', name)
+function git(cwd: string, ...args: string[]) {
+  return execFileSync(
+    'git',
+    ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, stdio: 'pipe', encoding: 'utf8' },
+  )
+}
+
+/** A git repository under `root` holding a copy of a test plugin, tagged; answers its `file://` URL (debug builds
+ * take `file://` sources). `edit` changes the copy before the commit. */
+export function gitPlugin(root: string, name: string, tag: string, edit?: (dir: string) => void): string {
+  const repo = join(root, 'repos', name)
   mkdirSync(repo, { recursive: true })
   cpSync(join(PLUGINS, name), repo, { recursive: true })
   edit?.(repo)
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', '-c', 'init.defaultBranch=main', ...args], {
-      cwd: repo,
-      stdio: 'pipe',
-    })
-  git('init', '-q')
-  git('add', '-A')
-  git('commit', '-q', '-m', `${name} ${tag}`)
-  git('tag', tag)
+  git(repo, 'init', '-q')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', `${name} ${tag}`)
+  git(repo, 'tag', tag)
   return `file://${repo}`
+}
+
+/** The commit a tag of a repo made by gitPlugin points at. */
+export function commitOf(url: string, tag: string): string {
+  return git(url.slice('file://'.length), 'rev-list', '-n', '1', tag).trim()
 }
 
 /** Moves a tag of a repo made by gitPlugin to a new commit (the "tag moved" case). */
 export function moveTag(url: string, tag: string) {
   const repo = url.slice('file://'.length)
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', ...args], { cwd: repo, stdio: 'pipe' })
   writeFileSync(join(repo, 'MOVED'), 'moved\n')
-  git('add', '-A')
-  git('commit', '-q', '-m', 'moved')
-  git('tag', '-f', tag)
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'moved')
+  git(repo, 'tag', '-f', tag)
 }
 
-/** An index repository (`index.json` at the root of its default branch) listing `entries`; answers its URL. */
-export function indexRepo(daemon: Daemon, entries: object[], revoked: object[] = []): string {
-  const repo = join(daemon.home, 'repos', 'index')
+/** An index repository under `root` (`index.json` at the root of its default branch) listing `entries`; answers its
+ * URL, for the `indexUrl` knob. */
+export function indexRepo(root: string, entries: object[], revoked: object[] = []): string {
+  const repo = join(root, 'repos', 'index')
   mkdirSync(repo, { recursive: true })
   writeFileSync(join(repo, 'index.json'), `${JSON.stringify({ version: 1, plugins: entries, revoked }, null, 2)}\n`)
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', '-c', 'init.defaultBranch=main', ...args], {
-      cwd: repo,
-      stdio: 'pipe',
-    })
-  git('init', '-q')
-  git('add', '-A')
-  git('commit', '-q', '-m', 'index')
+  git(repo, 'init', '-q')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'index')
   return `file://${repo}`
 }
 
@@ -199,4 +202,39 @@ export function actionButton(where: Page | Locator, plugin: string, action: stri
 /** An output of the probe panel, by its label. */
 export function shown(panel: FrameLocator, label: string): Locator {
   return panel.getByRole('status', { name: label, exact: true }).or(panel.getByLabel(label, { exact: true }))
+}
+
+/** Opens `test.runtime`'s panel in `host` through the probe; answers its placement, read from the daemon's views when
+ * the handle does not carry it. */
+export async function openView(
+  owner: Client,
+  project: ProjectId,
+  host: 'zone' | 'tab' | 'overlay' | 'slot',
+  key: string,
+  extra: string[] = [],
+): Promise<number> {
+  const before = new Set((await viewsOf(owner)).map((v) => v.placement))
+  const a = await probeOk(owner, project, ['open-view', host, key, ...extra])
+  if (typeof a.placement === 'number') return a.placement
+  let found: number | undefined
+  await expect
+    .poll(async () => {
+      found = (await viewsOf(owner)).find((v) => v.plugin === RUNTIME && !before.has(v.placement))?.placement
+      return found !== undefined
+    }, { message: `the ${host} view ${key} is placed` })
+    .toBe(true)
+  return found!
+}
+
+/** Goes to a project's window and waits until the view's page is up (`data-view-state="ready"`). */
+export async function showProject(page: Page, daemon: Daemon, project: ProjectId) {
+  await page.goto(`${daemon.url}/p/${project}`)
+  await expect(page.getByRole('banner')).toBeVisible()
+}
+
+export async function untilReady(page: Page | Locator, placement: number) {
+  const v = viewFrame(page, placement)
+  await expect(v.box).toHaveAttribute('data-view-state', 'ready')
+  await expect(shown(v.page, 'Host')).not.toHaveText('…')
+  return v
 }
