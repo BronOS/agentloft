@@ -1051,3 +1051,22 @@ fn plugins_and_agents_share_six() {
     let l = push_overlay(&l, overlay(7, Opener::Shell)).expect("a person's, past the six");
     assert!(push_overlay(&l, voverlay(8, Opener::Client { connection: 1 })).is_ok(), "a view a person opened");
 }
+
+#[test]
+fn a_view_split_beside_a_pane_comes_back_as_a_tab() {
+    let l = Layout { main: vec![top(1), vtop(2)], ..Layout::default() };
+    let out = mv(&l, &view(2), &beside(1, Side::Right)).unwrap();
+    assert_eq!(out.main.len(), 1, "{:?}", out.main);
+    let out = mv(&out, &view(2), &tab()).unwrap();
+    assert_eq!(out.main, vec![top(1), vtop(2)]);
+}
+
+#[test]
+fn a_docked_view_split_beside_a_pane_comes_back_as_a_tab() {
+    let l = Layout { main: vec![top(1)], right: vec![vdocked(2)], ..Layout::default() };
+    let out = mv(&l, &view(2), &beside(1, Side::Right)).unwrap();
+    assert!(out.right.is_empty());
+    assert_eq!(out.main.len(), 1, "{:?}", out.main);
+    let out = mv(&out, &view(2), &tab()).unwrap();
+    assert_eq!(out.main, vec![top(1), vtop(2)]);
+}
