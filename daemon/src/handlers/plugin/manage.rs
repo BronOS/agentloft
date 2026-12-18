@@ -492,6 +492,8 @@ pub async fn keep_index_fresh(s: std::sync::Weak<State>) {
 /// is tried again at the next look.
 pub(crate) async fn index_tick(s: &Arc<State>) -> bool {
     let Ok(m) = manager(s) else { return false };
+    // Stages left unapproved expire, and their checkouts go with them, even when nobody stages again.
+    m.stages.lock().expect("stages").expire(Instant::now());
     let now = s.clock.now().0;
     let due = !m.index.lock().expect("index").as_ref().is_some_and(|c| now - c.at < INDEX_EVERY_MS);
     if !due || !owner_connected(s) {
