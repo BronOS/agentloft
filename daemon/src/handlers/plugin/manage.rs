@@ -47,15 +47,20 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let plugins = m.installed().iter().filter_map(|row| info(s, &m, row, p.project.as_ref())).collect();
         Ok(PluginListResult { plugins, secrets: secrets_info(&m) })
     });
-    r.add::<PluginEnable>(|s, caller, p| {
-        let m = manager(s).map_err(HandlerError)?;
-        let changed = m.enable(&p.plugin, p.project.as_ref(), p.on).map_err(HandlerError)?;
-        if !p.on && !changed.is_empty() {
-            stop_in(s, &m, &p.plugin, &changed, StopReason::Disabled);
+    // Off stops first and waits (up to the stop grace): the backend's stop hook still holds the plugin's grants, so
+    // what its deactivate saves is kept. Only then is the plugin recorded off.
+    r.add_later::<PluginEnable>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+        let s = s.clone();
+        async move {
+            let m = manager(&s).map_err(HandlerError)?;
+            if !p.on {
+                stop_going(&s, &m, &p.plugin, p.project.as_ref()).await;
+            }
+            m.enable(&p.plugin, p.project.as_ref(), p.on).map_err(HandlerError)?;
+            changed_info(&s, &m, &p.plugin);
+            Ok(Empty {})
         }
-        let _ = caller;
-        changed_info(s, &m, &p.plugin);
-        Ok(Empty {})
+        .boxed()
     });
     let l = links.clone();
     r.add::<PluginVisibility>(move |s, caller, p| {
@@ -567,19 +572,26 @@ fn host_key(s: &State, plugin: &PluginId, project: Option<&ProjectId>) -> Result
     }
 }
 
-/// Stops a plugin's backends in these projects (an app plugin's one backend when it is off everywhere).
-fn stop_in(s: &State, m: &Plugins, plugin: &PluginId, projects: &[ProjectId], why: StopReason) {
+/// Stops, and waits for, the backends that turning `plugin` off in `project` (or everywhere) ends: a project
+/// plugin's in each project it leaves, an app plugin's one backend when it is left on nowhere.
+async fn stop_going(s: &State, m: &Plugins, plugin: &PluginId, project: Option<&ProjectId>) {
     let Some(row) = m.row(plugin) else { return };
-    let scope = row.manifest.as_ref().map(|(mf, _)| mf.scope);
-    match scope {
-        Some(PluginScope::Project) => {
-            for p in projects {
-                spawn(s.plugins.hosts.stop(plugin, Some(p), why));
-            }
-        }
-        _ if row.on.is_empty() => spawn(s.plugins.hosts.stop(plugin, None, why)),
-        _ => {}
+    let going: Vec<ProjectId> = match project {
+        Some(p) => row.on.iter().filter(|on| *on == p).cloned().collect(),
+        None => row.on.iter().cloned().collect(),
+    };
+    if going.is_empty() {
+        return;
     }
+    let scope = row.manifest.as_ref().map(|(mf, _)| mf.scope);
+    let stops: Vec<_> = match scope {
+        Some(PluginScope::Project) => {
+            going.iter().map(|p| s.plugins.hosts.stop(plugin, Some(p), StopReason::Disabled)).collect()
+        }
+        _ if going.len() == row.on.len() => vec![s.plugins.hosts.stop(plugin, None, StopReason::Disabled)],
+        _ => Vec::new(),
+    };
+    futures_util::future::join_all(stops).await;
 }
 
 /// Tells the owner's clients a plugin changed.

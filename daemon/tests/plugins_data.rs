@@ -128,3 +128,47 @@ export default definePlugin({
     let after = stdout(&after);
     assert!(after.starts_with("refused") && !after.contains("NotCapable"), "the grant reached Deno's flags: {after}");
 }
+
+/// Turning a plugin off in a project stops its backend first and waits: its deactivate still has the plugin's grants,
+/// so what it saves is kept.
+#[tokio::test]
+async fn disable_lets_deactivate_save() {
+    let folder = Folder::new("pl-off");
+    let m = manifest("dev.it.off", "1.0.0", json!({"contributes": {"commands": [{"name": "bye", "summary": "s"}]}}));
+    let dir = write_plugin(&folder.0.join("pl"), &m);
+    std::fs::write(
+        dir.join("main.ts"),
+        r#"import { definePlugin } from 'agentloft:plugin'
+let store: { get(k: string): Promise<{ value: unknown } | null>; set(k: string, v: unknown): Promise<unknown> }
+export default definePlugin({
+  activate(ctx) {
+    store = ctx.storage.project()
+    ctx.commands.register('bye', async () => ({ stdout: JSON.stringify((await store.get('bye'))?.value ?? null) }))
+  },
+  async deactivate(reason) {
+    await store.set('bye', reason)
+  },
+})
+"#,
+    )
+    .unwrap();
+    let d = plugins::start(&folder.0, json!({}));
+    let mut ws = plugins::owner(&d).await;
+    let added = ws.call("project.add", json!({"folder": folder.0})).await;
+    let project = added["result"]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string();
+    let approved = plugins::link_and_approve(&d, &dir, Some(&project)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let said = |answer: &Value| {
+        use base64::Engine;
+        let s = answer["result"]["stdout"].as_str().unwrap_or_else(|| panic!("{answer}")).to_string();
+        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&s).unwrap_or(s.into_bytes())).unwrap()
+    };
+    assert_eq!(said(&plugins::run_command(&d, &project, "bye", &[]).await), "null", "running, nothing saved yet");
+    let off = ws.call("plugin.enable", json!({"plugin": "dev.it.off", "project": project, "on": false})).await;
+    assert!(off.get("result").is_some(), "{off}");
+    let on = ws.call("plugin.enable", json!({"plugin": "dev.it.off", "project": project, "on": true})).await;
+    assert!(on.get("result").is_some(), "{on}");
+    let after = plugins::run_command(&d, &project, "bye", &[]).await;
+    let log = plugins::plugin_log(&d, "dev.it.off").await;
+    assert_eq!(said(&after), "\"disabled\"", "deactivate saved its reason; log: {log:?}");
+}

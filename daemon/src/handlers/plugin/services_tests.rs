@@ -204,10 +204,16 @@ async fn an_undeclared_service_is_refused() {
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::BadParams);
-    // Only a provider emits.
-    let err =
-        r.call(inbox(), "host.services.emit", json!({"name": "calendar", "event": "e", "data": {}})).await.unwrap_err();
-    assert_eq!(err.reason.as_deref(), Some("undeclared"));
+    assert!(r.seen.lock().unwrap().calls.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_provider_emits() {
+    let r = rig();
+    // `inbox` uses calendar; it does not provide it.
+    let event = json!({"name": "calendar", "event": "e", "data": {}, "project": "p1"});
+    let err = r.call(inbox(), "host.services.emit", event).await.unwrap_err();
+    assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("undeclared")));
     assert!(r.seen.lock().unwrap().calls.is_empty());
 }
 
