@@ -1,6 +1,6 @@
 # 0025. Plugin API 1.0: what it holds, and the freeze as code
 
-Status: accepted (2026-12-17, Step 3.3 design; decisions D7, D10, D20, D25, D32, D41 to D44, D51). Adds to foundations
+Status: accepted (2026-12-17, Step 3.3 design). Adds to foundations
 §3 and §5.
 
 ## Context
@@ -19,20 +19,20 @@ Beyond foundations' first list, 1.0 holds:
   kept timers (`timers.every`, 60 s or more), the plugin's log.
 - **Data:** storage in two stores, `app` and per project, with revisions and caps (1 MiB a value, 1,000 keys a store, 64
   MiB a plugin); secrets per app or per project, kept apart from the plugin's secret settings and from the daemon's
-  sign-in grants, which no plugin call reads (D42); settings from a closed list of field types (`string`, `integer`,
+  sign-in grants, which no plugin call reads; settings from a closed list of field types (`string`, `integer`,
   `number`, `boolean`, `choice`, `secret`, `folder`, `program`, `host`, `argv`, `list`), each marked per project or not.
-- **Reach:** `files` (read, write by revision, list, stat, watch, remove, rename, and one read outside the grants)
-  and `net.fetchPublic`, both done by the daemon (ADR 0026); `blobs` for bytes above 1 MiB to a page or to another
-  plugin (a `BlobRef` in a service call, result or event lets its receiver read that blob, and no other plugin:
-  D44), while a host and the daemon pass larger bytes as a stream on the link (D43); `links.open`; `oauth` run by the
-  daemon, which keeps the refresh token: the provider is passed per call, its authorization host must be in the
-  manifest's `capabilities.oauth` and both hosts in `net`, and the provider's page opens in the person's browser,
-  never in a plugin frame (D41; core has no sign-in dialog in 3.3).
+- **Reach:** `files` (read, write by revision, list, stat, watch, remove, rename, and one read outside the grants) and
+  `net.fetchPublic`, both done by the daemon (ADR 0026); `blobs` for bytes above 1 MiB to a page or to another plugin (a
+  `BlobRef` in a service call, result or event lets its receiver read that blob, and no other plugin), while a host and
+  the daemon pass larger bytes as a stream on the link; `links.open`; `oauth` run by the daemon, which keeps the refresh
+  token: the provider is passed per call, its authorization host must be in the manifest's `capabilities.oauth` and both
+  hosts in `net`, and the provider's page opens in the person's browser, never in a plugin frame (core has no sign-in
+  dialog in 3.3).
 - **UI:** a view handle (close, raise, reveal, title, badge, frame buttons, the outcome of its close); view instances
   with `From`; the `settings` host; the `viewFrame` action place; actions on another plugin's typed overlay
   (`overlayType`, `overlayTypes`); action state per target; setup steps (a step's button runs the plugin's
-  `setup(step, from)`: D51) and an "it works" check; `terminals.reveal`. The `terminals.read` right is names, list,
-  watch and reveal, never a terminal's content, and its approval words say so (D32).
+  `setup(step, from)`) and an "it works" check; `terminals.reveal`. The `terminals.read` right is names, list,
+  watch and reveal, never a terminal's content, and its approval words say so.
 - **In a page:** `setDirty`, `onKey`, `onEscape`, `openUrl`, `copy`, `blobUrl`, `request`, the theme, reconnect
   without a reload.
 - **Conventions:** plural namespaces; `watch` is state (a snapshot, then changes) and `on` is happenings; ids are
@@ -40,13 +40,15 @@ Beyond foundations' first list, 1.0 holds:
   call that creates something returns a handle; caps refuse, never cut. Errors carry one of seven codes, closed per
   major: `refused`, `badParams`, `limited`, `failed`, `timeout`, `cancelled`, `unavailable`.
 
-In the API but not built in Step 3.3: `transfers.offer` answers `unavailable` (D25, ADR 0014's routes are not
-built); `sendToAgent` and `onSendText` are frozen, the popover and the gate come with agents in Step 3.4 (D10);
+In the API but not built in Step 3.3: `transfers.offer` answers `unavailable` (ADR 0014's routes are not
+built); `sendToAgent` and `onSendText` are frozen, the popover and the gate come with agents in Step 3.4;
 `agents` and `rooms` are reserved names. Slots inside another plugin's view are a reserved manifest field. Local
 ports are not in 1.0.
 
-Two behaviours decided with it: in a **view** overlay the page gets Esc first and, unhandled, Esc closes the overlay
-(D7; a terminal overlay keeps Esc for its program); the command palette is core's and is built in Step 3.3 (D10).
+Two behaviours decided with it: in a **view** overlay the page gets Esc first and, unhandled, Esc closes the overlay (a
+terminal overlay keeps Esc for its program); the command palette is core's and is built in Step 3.3: it opens with ⇧⌘P
+or Ctrl+Shift+P (⌥⇧⌘P in a browser), and the tab switcher shows a plugin's tab-switch action as a button that names the
+plugin.
 
 **The freeze is code.** The public types of `ctx` and of the page module are extracted into a committed file
 (`sdk/plugin-api/api.json`) compared byte for byte, and a second test fails any change that is not an addition unless
@@ -64,7 +66,7 @@ both ship with the daemon.
   validator; a closed list of field types makes them true by construction.
 - **Chunked messages for large bytes** (not chosen): every byte would cross the WebSocket beside the terminals, and
   services would still need another way.
-- **Building transfers now** (not chosen, D25): a new route class and a save gate that no goal of this step needs.
+- **Building transfers now** (not chosen): a new route class and a save gate that no goal of this step needs.
 
 ## Consequences
 A plugin written for 1.0 runs on every later 1.x. Adding to the API is cheap and visible in one diff; taking away
