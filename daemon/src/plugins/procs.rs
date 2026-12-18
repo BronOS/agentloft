@@ -5,6 +5,8 @@
 //! to it and stay as zombies, and it could not tell whose they were); the shim is, for its own tree only:
 //! - it starts the program in a process group of its own and passes INT, TERM and HUP on to that group;
 //! - after a TERM, the program has [`GRACE`]; then everything left of the tree is killed;
+//! - USR1 is the daemon's KILL (the shim cannot catch a real one, and its program would outlive it): the tree is
+//!   killed at once;
 //! - when the daemon's lifeline (a pipe the daemon holds the other end of) closes, the tree is killed at once, so a
 //!   daemon that died leaves no language server behind;
 //! - when the program exits, whatever it left (a job that started a session of its own, a double fork) is killed;
@@ -13,6 +15,7 @@
 //! On Linux every orphan of the tree comes back to the shim (`PR_SET_CHILD_SUBREAPER`), so nothing escapes it. macOS
 //! has no subreaper: the shim kills the program's group and its own children, the same limit terminals have there.
 
+pub mod children;
 pub mod env;
 
 use std::ffi::c_int;
@@ -119,7 +122,7 @@ impl Shim {
         cloexec_nonblock(fds[1], true);
         cloexec_nonblock(lifeline, false);
         SIGNAL_PIPE.store(fds[1], Ordering::Relaxed);
-        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGCHLD] {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGUSR1, libc::SIGCHLD] {
             // SAFETY: a handler that only writes one byte to a pipe; SA_RESTART so reads and waits resume.
             unsafe {
                 let mut action: libc::sigaction = std::mem::zeroed();
@@ -185,6 +188,10 @@ impl Shim {
             for &sig in &buf[..n as usize] {
                 let sig = c_int::from(sig);
                 if sig == libc::SIGCHLD {
+                    continue;
+                }
+                if sig == libc::SIGUSR1 {
+                    self.kill_tree();
                     continue;
                 }
                 // SAFETY: signals the program's own group (its pid is the group's id).
@@ -292,6 +299,14 @@ fn children(parent: libc::pid_t) -> Vec<libc::pid_t> {
     pids.truncate((n.max(0) as usize) / std::mem::size_of::<libc::pid_t>());
     pids.retain(|p| *p > 0);
     pids
+}
+
+/// In the child before exec: the lifeline's read end as fd 3, kept across exec. `dup2` onto itself keeps the
+/// close-on-exec flag, so a pipe that already is fd 3 has it cleared instead.
+pub(crate) fn lifeline_at_3(fd: i32) -> std::io::Result<()> {
+    // SAFETY: in the child between fork and exec; fcntl and dup2 are async-signal-safe.
+    let r = if fd == 3 { unsafe { libc::fcntl(3, libc::F_SETFD, 0) } } else { unsafe { libc::dup2(fd, 3) } };
+    if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
 #[cfg(test)]

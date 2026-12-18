@@ -19,7 +19,17 @@ const LIMIT: Duration = Duration::from_secs(20);
 #[test]
 fn reap_entry() {
     let Ok(args) = std::env::var(ENTRY) else { return };
-    let args: Vec<String> = serde_json::from_str(&args).unwrap();
+    // "argv": the shim's arguments are the harness's free arguments after its first `--` (how children.rs starts it).
+    let args: Vec<String> = if args == "argv" {
+        // SAFETY: the program's stdout came as fd 4 (the harness wrote its header to /dev/null): back to fd 1.
+        unsafe {
+            libc::dup2(4, 1);
+            libc::close(4);
+        }
+        std::env::args().skip_while(|a| a != "--").skip(1).collect()
+    } else {
+        serde_json::from_str(&args).unwrap()
+    };
     // The arguments after `--reap`, checked as main.rs checks them.
     let reap = crate::reap_args(&[vec!["--reap".to_string()], args].concat(), false, |_| true).unwrap().unwrap();
     std::process::exit(reap_main(reap));
@@ -46,13 +56,6 @@ fn pipe() -> (OwnedFd, OwnedFd) {
     assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
     use std::os::fd::FromRawFd;
     unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
-}
-
-/// In the child before exec: the lifeline's read end as fd 3, kept across exec. `dup2` onto itself keeps the
-/// close-on-exec flag, so a pipe that already is fd 3 has it cleared instead.
-fn lifeline_at_3(fd: i32) -> std::io::Result<()> {
-    let r = if fd == 3 { unsafe { libc::fcntl(3, libc::F_SETFD, 0) } } else { unsafe { libc::dup2(fd, 3) } };
-    if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
 /// Starts the shim on `sh -c script`, in a fresh folder (the script's cwd, holding its pid files). The lifeline's
