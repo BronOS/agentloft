@@ -1,0 +1,138 @@
+# Writing a plugin: the SDK
+
+A plugin has a backend (a module Deno runs, one process for each app or project it runs in) and, optionally, pages
+(views the person's windows show in a frame). The SDK is two modules and their types:
+
+- `agentloft:plugin`: the backend's module. `definePlugin`, `AgentloftError` and the types of `ctx`.
+- `/sdk/1/view.js`: the page module. `view` and `AgentloftError`.
+
+API 1.x only grows: within a major nothing is removed, renamed, narrowed or made required (a test enforces it, against
+the `api.json` each release keeps). Your plugin's manifest names the lowest SDK it needs.
+
+## Set up types
+
+The host provides `agentloft:plugin` and the daemon serves `/sdk/1/view.js`; nothing is installed from a registry. To
+type-check, point both specifiers at the files of a release (`sdk/releases/<version>/plugin.d.ts` and `view.d.ts`,
+also served next to `view.js`):
+
+```jsonc
+// tsconfig.json
+{
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "lib": ["es2024", "esnext.disposable", "dom"],
+    "paths": {
+      "agentloft:plugin": ["./types/plugin.d.ts"],
+      "/sdk/1/view.js": ["./types/view.d.ts"]
+    }
+  }
+}
+```
+
+`esnext.disposable` (or `esnext`) is needed: every registration is `Disposable`, so `using` works. With Deno, put the
+same mapping under `imports` in `deno.json`.
+
+**Bundling:** keep both specifiers external (esbuild: `--external:agentloft:plugin --external:/sdk/1/view.js`). A
+bundled copy of the backend module breaks `instanceof` and `AgentloftError.is` across the boundary, and a bundled copy
+of `view.js` misses the fixes a newer daemon serves.
+
+## The backend
+
+```ts
+import { definePlugin, AgentloftError } from 'agentloft:plugin'
+
+export default definePlugin({
+  async activate(ctx) {
+    ctx.actions.on('count', async (target, from) => {
+      const store = ctx.storage.project()
+      const entry = await store.get('count')
+      const n = typeof entry?.value === 'number' ? entry.value : 0
+      await store.set('count', n + 1, { ifRevision: entry?.revision ?? null })
+      await ctx.notify(`Counted ${n + 1}`)
+    })
+  },
+  async deactivate(reason, signal) {
+    // 5 s, then the plugin's processes are ended. Registrations end by themselves.
+  },
+})
+```
+
+The conventions of `ctx`:
+
+- **Namespaces are plural nouns** (`ctx.views`, `ctx.files`), except `lifecycle`, `net` and `notify`.
+- **Every call is async** and takes `{ signal?, timeoutMs? }` last. The deadline is 10 s by default and at most 60 s
+  (`oauth.authorize`: 5 min); more is refused with `badParams`.
+- **Errors** are `AgentloftError` with a `code`: `refused`, `badParams`, `limited`, `failed`, `timeout`,
+  `cancelled`, `unavailable`; `reason` says more, `retryMs` when waiting helps. A code this SDK does not know
+  arrives as `failed` with the code as its `reason`. Test with `AgentloftError.is(e)`.
+- **Caps refuse, never cut.** A message over 1 MiB, a file over `maxBytes`, a fifth command at once: the call rejects
+  with `limited`, nothing is truncated (the one exception is `processes.exec`'s `maxOutputBytes`, which says
+  `truncated`).
+- **`watch` is state, `on` is happenings.** A watch calls back with the current state first (a store's entries, a
+  folder's listing, the list of projects), then each change. `on` hears events from the moment it is registered.
+- **Creating calls return handles** whose promises (`closed`, `ended`, `status`) settle once and never reject. A
+  refusal rejects the call itself; there is no handle to clean up.
+- **Everything you register ends at stop**: handlers, watches, holds and handles. Dispose a registration earlier to end
+  it sooner.
+- **Ids are opaque**: compare, store and pass them back; never parse or build one. Timestamps are ISO 8601.
+
+**Who asked.** Every handler gets a `From` (the person, a guest, an agent's `aloft`, another plugin), set by the
+daemon. While a handler runs, every `ctx` call it makes, across `await`, timers and promise chains, carries its
+cause, so the daemon can treat a click-driven `links.open` as the person's. `ctx.origin()` returns that `From`, or
+`null` for the plugin's own work. **This is cooperative**: it helps a well-meaning plugin act as the person asked; it
+is no fence against a hostile one, and the daemon never trusts it for access.
+
+**Open enums.** Types marked `@open` (`Principal`, `StopReason`, `ActionTarget`, `CloseHow`, …) may gain members in a
+minor version. Always handle the unknown case:
+
+```ts
+switch (from.principal.kind) {
+  case 'owner': …; break
+  case 'guest': …; break
+  default: // a kind this plugin does not know: treat it as the least trusted
+}
+```
+
+**No rule rests on the SDK.** The SDK checks what it can early (a `$` key, a cap, a bad option) for a clear error,
+but the daemon checks every call again: a host that skips the SDK and writes its own frames gets the same refusals.
+
+## Pages
+
+```ts
+import { view } from '/sdk/1/view.js'
+
+await view.ready
+view.onMessage((m) => render(m))
+const state = await view.request({ q: 'state' })
+```
+
+- **Load the module from `/sdk/1/view.js`**, the daemon's newest 1.x. A view's CSP allows scripts only from the
+  plugin's own path and the SDK's: no inline scripts, no CDNs.
+- **Messages**: `post` and `request` (with a deadline) go to the backend's `ctx.views.onMessage`; what that handler
+  returns answers the `request`. At most 1 MiB; a top-level key starting with `$` is core's and refused. Before the
+  window connects the page, up to 256 messages or 4 MiB wait; past that a post is refused. Messages from the backend
+  that arrive before your first `onMessage` are kept for it.
+- **Backend down**: while it restarts, `view.backend` is `down` and posts reject with `unavailable`; `onReconnect`
+  fires when it is back. The page is not reloaded: its state is its own.
+- **Guests**: `view.params` is `undefined` in a guest's window, always. Have the backend tell the page what it needs,
+  checking `instance.from` in `onMessage`.
+- **Theme without a flash**: the URL's fragment carries the theme and scheme, applied before the first paint; the
+  `--al-*` CSS variables follow `onTheme`. Link `/sdk/1/al.css` for the app's own look.
+- **Keys**: the page gets the keys it declared in the manifest (`onKey`); the app's own shortcuts are forwarded to the
+  window, so they work with focus in the frame. **Escape** goes to the page first: return `true` from `onEscape` when
+  the page used it (closed its own popup), else the window closes the overlay.
+- **Links and copying**: `openUrl` (http and https only) and `copy` need the person's click in the page. A link in a
+  nested frame opens the same way if that document loads `/sdk/1/frame-links.js`.
+- **Bytes**: `view.blobs.put` uploads up to 64 MiB for the backend's `ctx.blobs.get`; `view.blobUrl(ref)` is a URL an
+  `<img>` can show.
+- `view.sendToAgent` exists and answers `unavailable`: agents come in a later version.
+
+## Versions
+
+Releases live in `sdk/releases/<version>/` (`view.js`, `frame-links.js`, `al.css`, `plugin.d.ts`, `view.d.ts`,
+`api.json`, `index.json` with a sha256 a file). A released file never changes and a released version never
+disappears; `/sdk/1/` serves the newest release of major 1. Until 1.0.0 is cut, that is the dev release `1.0.0-dev`,
+which may still change.
