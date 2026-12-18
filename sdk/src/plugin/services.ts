@@ -47,7 +47,7 @@ export interface ServiceAvailability {
 
 export interface Services {
   /** Answers calls to a service this plugin's manifest `provides`. */
-  provide<S = UntypedService>(name: string, impl: ServiceImpl<S>): Registration
+  provide<S = UntypedService>(name: string, impl: ServiceImpl<NoInfer<S>>): Registration
   /** Calls a service this plugin's manifest `uses`, answered by the project's provider. */
   use<S = UntypedService>(name: string, options?: UseOptions): ServiceClient<S>
   available(name: string, options?: ServiceOptions): Promise<ServiceProvider | null>

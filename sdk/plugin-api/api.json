@@ -2925,8 +2925,8 @@
                   "rest": false
                 },
                 {
-                  "text": "impl: ServiceImpl<S>",
-                  "type": "ServiceImpl<S>",
+                  "text": "impl: ServiceImpl<NoInfer<S>>",
+                  "type": "ServiceImpl<NoInfer<S>>",
                   "optional": false,
                   "rest": false
                 }
