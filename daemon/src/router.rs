@@ -1091,8 +1091,13 @@ mod tests {
         use agentloft_protocol::{CallFrom, CallId, FromPrincipal, GuestAccess};
         let (s, _, hosts) = plugin_world_with_hosts();
         let key = crate::plugins::ports::HostKey { plugin: PluginId("a".into()), project: None };
-        let from =
-            |principal| CallFrom { principal, client: Some(1), project: Some(ProjectId("p1".into())), chain: vec![] };
+        let from = |principal| CallFrom {
+            principal,
+            client: Some(1),
+            project: Some(ProjectId("p1".into())),
+            chain: vec![],
+            guest: None,
+        };
         hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
         hosts.pend(key, CallId(6), from(FromPrincipal::Owner));
         let r = crate::router();

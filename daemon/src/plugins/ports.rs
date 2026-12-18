@@ -235,6 +235,17 @@ pub trait Hosts: Send + Sync {
     fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()>;
     /// Stops a plugin's backends, then starts again those still held.
     fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()>;
+    /// As [`Hosts::restart`], narrowed to the backend that serves `project` (a project plugin's backend there, an app
+    /// plugin's one backend); none: all of them.
+    fn restart_where(
+        &self,
+        plugin: &PluginId,
+        project: Option<&ProjectId>,
+        reason: StopReason,
+    ) -> BoxFuture<'static, ()> {
+        let _ = project;
+        self.restart(plugin, reason)
+    }
     /// The daemon is exiting: stop every backend by `by`.
     fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()>;
     /// A running backend's subscriptions.

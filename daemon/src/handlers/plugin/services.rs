@@ -75,6 +75,15 @@ fn summary(record: &PluginRecord, name: &str) -> ServiceProvider {
     ServiceProvider { plugin: record.id.clone(), version: rules::version(record, name) }
 }
 
+/// What a guest's cause leaves on the next call down a chain: its client and its access (the principal there is the
+/// consumer plugin). Nothing for any other cause.
+fn guest_cause(cause: Option<&CallFrom>) -> (Option<u32>, Option<agentloft_protocol::GuestAccess>) {
+    match cause.and_then(CallFrom::guest_access) {
+        Some(access) => (cause.and_then(|c| c.client), Some(access)),
+        None => (None, None),
+    }
+}
+
 async fn call_service(
     s: &Arc<State>,
     call: &Call,
@@ -99,11 +108,13 @@ async fn call_service(
             e.because("busy")
         })?;
     rules::share_all(s.plugins.blobs.as_ref(), &p.args, &me.id, &provider.id)?;
+    let (client, guest) = guest_cause(call.cause.as_ref());
     let from = CallFrom {
         principal: FromPrincipal::Plugin { plugin: me.id.clone() },
-        client: None,
+        client,
         project: Some(project.clone()),
         chain,
+        guest,
     };
     let what = CallPayload::Service { name: p.name, method: p.method, args: p.args };
     let deadline = std::time::Instant::now() + call.deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -145,7 +156,9 @@ fn emit(s: &State, c: &Caller, p: HostServicesEmitParams) -> Result<Empty, WireE
     }
     within_message_cap(&p.data)?;
     rules::may_emit(scope_of(s), &me.id)?;
-    let chain = rules::chain(c.cause().as_ref(), &me.id)?;
+    let cause = c.cause();
+    let chain = rules::chain(cause.as_ref(), &me.id)?;
+    let (client, guest) = guest_cause(cause.as_ref());
     let registry = &s.plugins.registry;
     for id in registry.on_in(&project) {
         if id == me.id || p.to.as_ref().is_some_and(|to| *to != id) {
@@ -163,9 +176,10 @@ fn emit(s: &State, c: &Caller, p: HostServicesEmitParams) -> Result<Empty, WireE
         rules::share_all(s.plugins.blobs.as_ref(), &p.data, &me.id, &user.id)?;
         let from = CallFrom {
             principal: FromPrincipal::Plugin { plugin: me.id.clone() },
-            client: None,
+            client,
             project: Some(project.clone()),
             chain: chain.clone(),
+            guest,
         };
         let what = CallPayload::ServiceEvent { name: p.name.clone(), event: p.event.clone(), data: p.data.clone() };
         s.plugins.hosts.notify(&key, what, Some(from));

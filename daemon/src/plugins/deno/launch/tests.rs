@@ -258,6 +258,7 @@ async fn a_plugin_on_the_sdk_starts_with_the_real_ctx() {
             client: None,
             project: None,
             chain: vec![],
+            guest: None,
         })
     };
     let went =

@@ -451,6 +451,8 @@ pub trait Model: Send + Sync {
     fn project(&self, id: &ProjectId) -> Option<ProjectRecord>;
     /// Every tab, in tab order.
     fn terminal_records(&self) -> Vec<TerminalRecord>;
+    /// Ticks after every project change the model announces (added, renamed, recoloured, opened, closed, removed).
+    fn project_changes(&self) -> tokio::sync::watch::Receiver<u64>;
 }
 
 /// Terminal records. Each write commits, updates memory, then emits, under the emit mutex.

@@ -156,7 +156,8 @@ async fn a_command_finds_its_project() {
     r.run(Identity::LocalShell, params("greet", "/srv/p2/sub", Some("p1"))).await.unwrap();
     // A relative cwd, an unknown command, a caller the command does not take.
     assert_eq!(r.run(Identity::LocalShell, params("greet", "rel", None)).await.unwrap_err().code, ErrorCode::BadParams);
-    assert_eq!(r.run(Identity::LocalShell, params("nope", "/", None)).await.unwrap_err().code, ErrorCode::Refused);
+    let unknown = r.run(Identity::LocalShell, params("nope", "/", None)).await.unwrap_err();
+    assert_eq!((unknown.code, unknown.reason.as_deref()), (ErrorCode::Refused, Some("notFound")));
     assert_eq!(
         r.run(Identity::LocalShell, params("agents-only", "/", None)).await.unwrap_err().code,
         ErrorCode::Refused
