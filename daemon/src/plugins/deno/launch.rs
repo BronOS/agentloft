@@ -33,6 +33,25 @@ const PINS: &str = include_str!("../../../../runtime/deno.toml");
 #[folder = "../deno-host/src"]
 struct HostLibrary;
 
+/// The SDK's backend module, `agentloft:plugin`: the host library's `ctx` imports it (`../../../sdk/src/plugin/…`)
+/// and a plugin imports it by that name, so both get the one `AgentloftError`. Written beside the host library.
+#[derive(rust_embed::Embed)]
+#[folder = "../sdk/src/plugin"]
+struct PluginSdk;
+
+/// Every file of the runtime: where it goes under the runtime folder, and its bytes.
+fn runtime_files() -> Vec<(PathBuf, std::borrow::Cow<'static, [u8]>)> {
+    let host = HostLibrary::iter().map(|n| {
+        let data = HostLibrary::get(&n).expect("an embedded file").data;
+        (Path::new("deno-host/src").join(n.as_ref()), data)
+    });
+    let sdk = PluginSdk::iter().map(|n| {
+        let data = PluginSdk::get(&n).expect("an embedded file").data;
+        (Path::new("sdk/src/plugin").join(n.as_ref()), data)
+    });
+    host.chain(sdk).collect()
+}
+
 /// This platform's name in the pins.
 pub fn platform() -> String {
     let os = if cfg!(target_os = "macos") { "apple-darwin" } else { "unknown-linux-gnu" };
@@ -116,13 +135,11 @@ impl Pinned {
     }
 }
 
-/// Writes the host library under `runtime` (`<runtime>/deno-host/src/…`), read only, unless it is already there as
-/// built. Returns the folder.
+/// Writes the host library and the SDK's backend module under `runtime` (`<runtime>/deno-host/src/…`,
+/// `<runtime>/sdk/src/plugin/…`), read only, unless they are already there as built. Returns the folder.
 pub fn write_runtime(runtime: &Path) -> std::io::Result<PathBuf> {
-    let same = HostLibrary::iter().all(|name| {
-        let want = HostLibrary::get(&name).map(|f| f.data.into_owned());
-        fs::read(runtime.join("deno-host/src").join(name.as_ref())).ok() == want
-    });
+    let files = runtime_files();
+    let same = files.iter().all(|(path, want)| fs::read(runtime.join(path)).ok().as_deref() == Some(want.as_ref()));
     if same && runtime.exists() {
         return Ok(runtime.to_path_buf());
     }
@@ -141,12 +158,11 @@ pub fn write_runtime(runtime: &Path) -> std::io::Result<PathBuf> {
         make_writable(&tmp)?;
         fs::remove_dir_all(&tmp)?;
     }
-    for name in HostLibrary::iter() {
-        let file = HostLibrary::get(&name).expect("an embedded file");
-        let path = tmp.join("deno-host/src").join(name.as_ref());
+    for (path, data) in &files {
+        let path = tmp.join(path);
         fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent().expect("a file has a parent"))?;
         let mut out = fs::OpenOptions::new().write(true).create_new(true).mode(0o400).open(&path)?;
-        out.write_all(&file.data)?;
+        out.write_all(data)?;
     }
     read_only(&tmp)?;
     fs::rename(&tmp, runtime)?;

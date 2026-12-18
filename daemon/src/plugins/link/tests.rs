@@ -124,7 +124,7 @@ async fn bytes_for_a_stream_that_was_aborted_are_dropped() {
 }
 
 #[tokio::test]
-async fn at_most_32_streams_each_way() {
+async fn the_33rd_stream_is_limited() {
     let (out, _q) = out();
     let daemon = Streams::new(Side::Daemon, out);
     for i in 0..MAX_STREAMS as u32 {
@@ -316,7 +316,8 @@ async fn the_link_ending_aborts_every_stream() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn byte_frames_count_as_life_at_most_once_a_second() {
+async fn a_big_read_never_looks_like_a_hang() {
+    // Each byte or credit frame counts as life at most once a second: a flood never floods the connection loop.
     let (out, _q) = out();
     let daemon = Streams::new(Side::Daemon, out);
     let mut heard = Heard::default();

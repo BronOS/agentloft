@@ -46,6 +46,15 @@ impl Drop for Setup {
 }
 
 fn setup(main: &str) -> Setup {
+    let s = setup_real(main);
+    make_writable(&s.runtime).unwrap();
+    fs::write(s.runtime.join("deno-host/src/ctx/index.ts"), TEST_CTX).unwrap();
+    read_only(&s.runtime).unwrap();
+    s
+}
+
+/// As [`setup`], with the host library's own `ctx` and the SDK, as the daemon writes them.
+fn setup_real(main: &str) -> Setup {
     let root = tempfile::Builder::new().prefix("al").tempdir_in("/tmp").unwrap();
     let data = root.path().join("d");
     fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
@@ -54,10 +63,6 @@ fn setup(main: &str) -> Setup {
     fs::write(package.join("main.ts"), main).unwrap();
     let runtime = root.path().join("rt");
     write_runtime(&runtime).unwrap();
-    make_writable(&runtime).unwrap();
-    fs::create_dir_all(runtime.join("deno-host/src/ctx")).unwrap();
-    fs::write(runtime.join("deno-host/src/ctx/index.ts"), TEST_CTX).unwrap();
-    read_only(&runtime).unwrap();
     Setup { _root: root, data, package, runtime }
 }
 
@@ -222,4 +227,45 @@ async fn the_heap_cap_is_a_crash() {
     let exit = sup.status(&key.plugin)[0].last_exit.clone().unwrap();
     // V8 stops on its heap limit: the code 133 a shell shows is a TRAP signal here.
     assert!(exit.code == Some(133) || exit.signal.as_deref() == Some("TRAP"), "{exit:?}");
+}
+
+/// A plugin as its author writes it, against the runtime the daemon writes: `definePlugin` and `AgentloftError` from
+/// `agentloft:plugin`, an action through `ctx.actions`. It gets to `host.ready` and answers; the `AgentloftError` it
+/// throws reaches the caller with its code and reason.
+const MAIN_SDK: &str = "import { definePlugin, AgentloftError } from 'agentloft:plugin'
+
+export default definePlugin({
+  activate(ctx) {
+    ctx.actions.on('go', () => {})
+    ctx.actions.on('deny', () => {
+      throw new AgentloftError('refused', 'not this one', { reason: 'planned' })
+    })
+  },
+})
+";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_on_the_sdk_starts_with_the_real_ctx() {
+    let s = setup_real(MAIN_SDK);
+    assert!(s.runtime.join("sdk/src/plugin/index.ts").exists() && s.runtime.join("sdk/src/plugin/errors.ts").exists());
+    let (sup, key) = supervisor(&s, Some(pinned_deno()));
+    let deadline = || Instant::now() + Duration::from_secs(60);
+    let call =
+        |name: &str| CallPayload::Action { action: name.into(), target: ActionTarget::Project(ProjectId("p1".into())) };
+    let owner = || {
+        Some(agentloft_protocol::CallFrom {
+            principal: agentloft_protocol::FromPrincipal::Owner,
+            client: None,
+            project: None,
+            chain: vec![],
+        })
+    };
+    let went =
+        tokio::time::timeout(Duration::from_secs(90), sup.call(key.clone(), call("go"), owner(), deadline())).await;
+    let log = || crate::plugins::log::tail(&s.data.join(format!("plugins/logs/{PLUGIN}.log")), 50);
+    went.expect("an answer in time").unwrap_or_else(|e| panic!("{e:?}: {:?}", log()));
+    assert_eq!(sup.status(&key.plugin)[0].state, HostState::Ready, "{:?}", log());
+    let denied = sup.call(key.clone(), call("deny"), owner(), deadline()).await.unwrap_err();
+    assert_eq!((denied.code, denied.reason.as_deref()), (ErrorCode::Refused, Some("planned")), "{denied:?}");
+    tokio::time::timeout(Duration::from_secs(30), sup.stop(&key.plugin, None, StopReason::Disabled)).await.unwrap();
 }

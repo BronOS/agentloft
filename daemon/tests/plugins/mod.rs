@@ -92,7 +92,11 @@ export default definePlugin({
 /// What `reach_plugin`'s backend answered to `ctx.<call>(...args)`, run for the owner in `project`.
 pub async fn reach(d: &Daemon, project: &str, call: &str, args: Value) -> Value {
     let answer = run_command(d, project, "reach", &[call, &args.to_string()]).await;
-    let stdout = answer["result"]["stdout"].as_str().unwrap_or_else(|| panic!("reach {call}: {answer}"));
+    let Some(stdout) = answer["result"]["stdout"].as_str() else {
+        let log = plugin_log(d, "dev.test.reach").await.join("\n");
+        let stderr = d.stderr.lock().unwrap().clone();
+        panic!("reach {call}: {answer}\n-- the plugin's log:\n{log}\n-- the daemon's stderr:\n{stderr}");
+    };
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(stdout).unwrap_or_else(|e| panic!("{e}: {answer}"));
     serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("reach {call}: {e}: {answer}"))

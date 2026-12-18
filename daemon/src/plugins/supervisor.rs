@@ -185,6 +185,8 @@ pub struct Supervisor {
     hosts: Mutex<HashMap<HostKey, Arc<Host>>>,
     changes: broadcast::Sender<HostStatus>,
     next_call: std::sync::atomic::AtomicU32,
+    /// The plugins' programs: a backend's are killed when it ends.
+    children: std::sync::OnceLock<Arc<super::procs::children::Children>>,
 }
 
 impl Supervisor {
@@ -205,7 +207,13 @@ impl Supervisor {
             hosts: Mutex::default(),
             changes: broadcast::channel(64).0,
             next_call: std::sync::atomic::AtomicU32::new(0),
+            children: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The programs a backend's end kills.
+    pub fn kill_children_with(&self, children: Arc<super::procs::children::Children>) {
+        let _ = self.children.set(children);
     }
 
     fn host(&self, key: &HostKey) -> Arc<Host> {
@@ -339,7 +347,7 @@ impl Supervisor {
         if inner.run != run || inner.state() == HostState::Stopping || !inner.running() {
             return;
         }
-        self.end_run(&mut inner, exit, why);
+        self.end_run(&host.key, &mut inner, exit, why);
         let now = tokio::time::Instant::now();
         inner.crashes.push_back(now);
         while inner.crashes.front().is_some_and(|t| now.duration_since(*t) > CRASH_WINDOW) {
@@ -373,7 +381,11 @@ impl Supervisor {
 
     /// What every end of a run does: pending calls answered, subscriptions and the backend's own holds ended, the
     /// process forgotten (answering a oneshot never blocks, so this runs under the host's lock).
-    fn end_run(&self, inner: &mut Inner, exit: Exit, why: String) {
+    fn end_run(&self, key: &HostKey, inner: &mut Inner, exit: Exit, why: String) {
+        // Its programs die with it.
+        if let Some(children) = self.children.get() {
+            children.kill_all(key);
+        }
         for (_, p) in inner.pending.drain() {
             let _ = p.answer.send(Err(backend_down("the backend ended")));
         }
@@ -383,6 +395,19 @@ impl Supervisor {
         inner.process = None;
         inner.pid = None;
         inner.last_exit = Some(LastExit { code: exit.code, signal: exit.signal.map(signal_name), why });
+    }
+
+    /// Waits while the backend is stopping.
+    async fn until_stopped(&self, host: &Arc<Host>, deadline: tokio::time::Instant) -> Result<(), WireError> {
+        let mut changed = host.changed.subscribe();
+        while host.lock().state() == HostState::Stopping {
+            match tokio::time::timeout_at(deadline, changed.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return Err(backend_down("the backend is gone")),
+                Err(_) => return Err(WireError::new(ErrorCode::Timeout, "the backend did not stop in time")),
+            }
+        }
+        Ok(())
     }
 
     /// Waits until the backend is ready, or refuses.
@@ -475,19 +500,24 @@ impl Supervisor {
             inner.pending.insert(call, Pending { from, answer: tx });
             inner.idle_epoch += 1;
         }
+        // Past its deadline, or given up by its caller (cancelled, its connection closed: this future is dropped), the
+        // call is forgotten and the backend hears `abort`.
+        let mut give_up = GiveUp { sup: self, host: &host, call, armed: true };
         if !self.wire.send(&host.key, &data) {
+            give_up.armed = false;
             self.forget(&host, call);
             return Err(backend_down("the backend's link is closed"));
         }
         match tokio::time::timeout_at(deadline, rx).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err(backend_down("the backend ended")),
-            Err(_) => {
-                if self.forget(&host, call) {
-                    self.notify(&host.key, CallPayload::Abort { call: CallId(call) }, None);
-                }
-                Err(WireError::new(ErrorCode::Timeout, "no answer in time"))
+            Ok(Ok(answer)) => {
+                give_up.armed = false;
+                answer
             }
+            Ok(Err(_)) => {
+                give_up.armed = false;
+                Err(backend_down("the backend ended"))
+            }
+            Err(_) => Err(WireError::new(ErrorCode::Timeout, "no answer in time")),
         }
     }
 
@@ -536,7 +566,7 @@ impl Supervisor {
         };
         let mut inner = host.lock();
         if inner.run == run {
-            self.end_run(&mut inner, exit, format!("stopped: {}", stop_word(why)));
+            self.end_run(&host.key, &mut inner, exit, format!("stopped: {}", stop_word(why)));
             self.set_state(&host, &mut inner, HostState::Absent);
         }
     }
@@ -601,7 +631,7 @@ fn stop_word(why: StopReason) -> &'static str {
     }
 }
 
-fn signal_name(sig: i32) -> String {
+pub(crate) fn signal_name(sig: i32) -> String {
     match sig {
         libc::SIGTERM => "TERM".into(),
         libc::SIGKILL => "KILL".into(),
@@ -650,13 +680,22 @@ impl Hosts for Supervisor {
         deadline: Instant,
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
         let host = self.host(&key);
-        if let Err(e) = self.start(&host) {
-            return async move { Err(e) }.boxed();
-        }
         let Some(me) = self.me.upgrade() else {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
         };
-        async move { me.call_ready(host, what, from, deadline).await }.boxed()
+        // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop.
+        if host.lock().state() != HostState::Stopping
+            && let Err(e) = self.start(&host)
+        {
+            return async move { Err(e) }.boxed();
+        }
+        async move {
+            let deadline_at = on_tokio(deadline);
+            me.until_stopped(&host, deadline_at).await?;
+            me.start(&host)?;
+            me.call_ready(host, what, from, deadline).await
+        }
+        .boxed()
     }
 
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {
@@ -837,15 +876,46 @@ impl Hosts for Supervisor {
     }
 }
 
+/// A call still pending when its future ends without an answer: forgotten, and its backend told `abort`.
+struct GiveUp<'a> {
+    sup: &'a Supervisor,
+    host: &'a Arc<Host>,
+    call: u32,
+    armed: bool,
+}
+
+impl Drop for GiveUp<'_> {
+    fn drop(&mut self) {
+        if self.armed && self.sup.forget(self.host, self.call) {
+            self.sup.notify(&self.host.key, CallPayload::Abort { call: CallId(self.call) }, None);
+        }
+    }
+}
+
 /// The daemon's hosts: backends in the pinned Deno, their links served by the daemon, their streams in `links`.
-pub fn build(deps: &Deps, registry: Arc<dyn Registry>, links: Arc<super::link::Links>) -> Arc<dyn Hosts> {
+pub fn build(
+    deps: &Deps,
+    registry: Arc<dyn Registry>,
+    links: Arc<super::link::Links>,
+    children: Option<Arc<super::procs::children::Children>>,
+) -> Arc<dyn Hosts> {
     let port = deps.port;
     let mut launch =
         super::deno::launch::DenoLaunch::new(deps.data.clone(), registry.clone(), deps.clock.clone(), port);
     launch.deno_path = deps.knobs.deno_path.clone();
     launch.heap_mb = deps.knobs.heap_mb;
     let wire = wire::DaemonWire { daemon: deps.daemon.clone(), links };
-    Supervisor::new(registry, Arc::new(launch), Arc::new(wire), deps.clock.clone(), Timings::from_knobs(&deps.knobs))
+    let sup = Supervisor::new(
+        registry,
+        Arc::new(launch),
+        Arc::new(wire),
+        deps.clock.clone(),
+        Timings::from_knobs(&deps.knobs),
+    );
+    if let Some(children) = children {
+        sup.kill_children_with(children);
+    }
+    sup
 }
 
 pub mod wire;

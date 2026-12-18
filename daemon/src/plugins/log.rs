@@ -151,10 +151,7 @@ impl PluginLog {
 
     pub(crate) fn open_with(dir: &Path, plugin: &PluginId, rotate_at: u64) -> Result<PluginLog, String> {
         let name = &plugin.0;
-        if name.is_empty()
-            || name.starts_with('.')
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
-        {
+        if !is_plugin_id(name) {
             return Err(format!("{name:?} is not a plugin id"));
         }
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -194,6 +191,11 @@ impl PluginLog {
     pub fn tail(&self, lines: usize) -> Vec<String> {
         tail(&self.path, lines)
     }
+}
+
+/// A plugin id fit to name its log file: letters, digits, `-` and `.`, never a leading `.`.
+pub fn is_plugin_id(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
 }
 
 /// The last `lines` lines (at most [`TAIL_MAX`]) of the log at `path` and its older file, oldest first.
