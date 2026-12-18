@@ -150,6 +150,6 @@ const state = await view.request({ q: 'state' })
 ## Versions
 
 Releases live in `sdk/releases/<version>/` (`view.js`, `frame-links.js`, `al.css`, `plugin.d.ts`, `view.d.ts`,
-`api.json`, `index.json` with a sha256 a file). A released file never changes and a released version never
+`api.json`, `manifest.schema.json`, `since.json`, `index.json` with a sha256 a file). A released file never changes and a released version never
 disappears; `/sdk/1/` serves the newest release of major 1. Until 1.0.0 is cut, that is the dev release `1.0.0-dev`,
 which may still change.
