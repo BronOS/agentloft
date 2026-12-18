@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
 
 const INIT: Init = {
-  kind: 'tab',
+  host: 'tab',
   width: 800,
   height: 600,
   from: { principal: 'owner' },
