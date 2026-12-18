@@ -3,11 +3,13 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
+import { appKeys } from '@agentloft/sdk/keymap.ts'
+import { setWhere, where } from '../keys.ts'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
 import { BarSlots } from './BarSlot.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, CloseUnsaved, HostsContext, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, CloseUnsaved, HostsContext, keysOf, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -177,5 +179,18 @@ describe('a plugin’s settings view', () => {
     expect(section.querySelector('.al-set-card.sv .vplace')).not.toBeNull()
     expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 9 } })
     expect(document.querySelector('.vframe[data-placement="9"] iframe')?.getAttribute('src')).toMatch(/^\/v\/tk2\/.*#al=n2\./)
+  })
+})
+
+describe('the keys a view’s page keeps', () => {
+  it('its plugin’s declared chords, less any the app or the person already has', () => {
+    setWhere({ preset: 'ctrl', plugins: [{ plugin: 'dev.x.review', action: 'next', shortcut: { code: 'KeyN', ctrl: true, alt: true, shift: false, meta: false } }] })
+    const app = appKeys(where())[0]!
+    const fmt = (k: typeof app) => [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.meta && 'Meta', k.code].filter(Boolean).join('+')
+    const free = { code: 'KeyJ', ctrl: false, alt: true, shift: true, meta: false }
+    expect(appKeys(where()).map(fmt)).not.toContain('Alt+Shift+KeyJ')
+    const keys = keysOf(view(5, { keys: ['Alt+Shift+KeyJ', fmt(app), 'Ctrl+Alt+KeyN'] }))
+    expect(keys.declared).toEqual([free])
+    expect(keysOf(view(5)).declared).toEqual([])
   })
 })

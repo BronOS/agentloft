@@ -2,7 +2,7 @@
 // core's header and keeps a place under it; the frame layer draws the view's page over that place (`FrameLayer.tsx`),
 // so moving the view moves only the place. Core's header names the plugin on every view: a page cannot pass for core.
 
-import { appKeys, chord } from '@agentloft/sdk/keymap.ts'
+import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
 import { placements as viewsOf } from '@agentloft/sdk/layout.ts'
 import type { Layout, PlacementId, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -183,6 +183,17 @@ function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layou
   return { kind: v?.place ?? 'tab' }
 }
 
+/** The keys a view's page is told: the app's and the person's chords, which it sends on, and the chords its plugin
+ * declared for it (the manifest's `keys`), which it keeps, less any of the others. */
+export function keysOf(v: ViewInfo | undefined): ReturnType<typeof pageKeys> {
+  const w = where()
+  return pageKeys(
+    appKeys(w),
+    (w.plugins ?? []).map((k) => chord(k.shortcut, w.preset) ?? k.shortcut),
+    (v?.keys ?? []).map(parse),
+  )
+}
+
 /** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
 function LiveView({ placement, size, shown, onEscape, handle }: { placement: PlacementId; size: { width: number; height: number }; shown: boolean; onEscape?: () => void; handle?: (h: FrameHandle | null) => void }): ReactNode {
   const { session, model, look, guest } = useApp()
@@ -194,8 +205,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const termFont = model.settings?.termFont ?? 'Menlo'
   const termSize = model.settings?.termSize ?? 13
   const theme = useMemo(() => pageTheme(look, { family: termFont, size: termSize }), [look, termFont, termSize])
-  const w = where()
-  const keys = pageKeys(appKeys(w), (w.plugins ?? []).map((k) => chord(k.shortcut, w.preset) ?? k.shortcut), [])
+  const keys = keysOf(v)
   const [attached, setAttached] = useState<(Attached & { instance: number }) | null>(null)
   const page = useRef<FrameHandle | null>(null)
 
