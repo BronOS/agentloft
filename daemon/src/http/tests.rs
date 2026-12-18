@@ -45,18 +45,24 @@ pub(crate) async fn start(files: Option<&[(&str, &str)]>) -> Live {
 
 /// [`start`], with the front door's clock (what a redeem is checked against) given.
 pub(crate) async fn start_with(files: Option<&[(&str, &str)]>, front_clock: Arc<dyn Clock>) -> Live {
-    start_full(files, front_clock, None).await
+    start_full(files, front_clock, None, None).await
 }
 
 /// [`start`], serving views' files from `views`.
 pub(crate) async fn start_views(views: crate::plugins::page_files::PageFiles) -> Live {
-    start_full(Some(CLIENT), Arc::new(crate::ports::SystemClock), Some(views)).await
+    start_full(Some(CLIENT), Arc::new(crate::ports::SystemClock), Some(views), None).await
+}
+
+/// `start_views`, with an upload's body given `deadline` to arrive.
+pub(crate) async fn start_views_within(views: crate::plugins::page_files::PageFiles, deadline: Duration) -> Live {
+    start_full(Some(CLIENT), Arc::new(crate::ports::SystemClock), Some(views), Some(deadline)).await
 }
 
 async fn start_full(
     files: Option<&[(&str, &str)]>,
     front_clock: Arc<dyn Clock>,
     views: Option<crate::plugins::page_files::PageFiles>,
+    body_deadline: Option<Duration>,
 ) -> Live {
     let dir = files.map(|files| {
         let dir = TestDir::new();
@@ -106,8 +112,12 @@ async fn start_full(
         clock.clone(),
     ));
     let front = Front::new(links.clone(), mem.clone(), front_clock, files);
-    let front = Arc::new(match views {
+    let front = match views {
         Some(views) => front.with_views(views),
+        None => front,
+    };
+    let front = Arc::new(match body_deadline {
+        Some(d) => front.with_body_deadline(d),
         None => front,
     });
     tokio::spawn(serve(listener, app(daemon, front)));

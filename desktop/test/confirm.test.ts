@@ -118,6 +118,21 @@ test('Install: worded from the stage main read itself, bound to its manifest', (
   assert.equal(widenWords(what, null, { staged: evil })!.message, 'Allow agentloft to install Nice Allow 1?')
 })
 
+test('Install: data kept from another source and the project it turns on in, as the approval says', () => {
+  const what = { kind: 'install', stage: 's1', manifestHash: HASH } as const
+  const old = staged({ oldData: { source: { kind: 'git', url: 'https://github.com/good/mail', tag: 'v1', commit: 'c'.repeat(40) } } })
+  // The stage keeps another source's data: the approval must say what the page chose, and the dialog says it.
+  assert.equal(widenWords(what, null, { staged: old }), null, 'old data, no choice: nothing asked')
+  const keep = widenWords({ ...what, oldData: 'keep' }, null, { staged: old })!.detail
+  assert.match(keep, /It keeps the data and sign-ins Reviewer left when installed from https:\/\/github\.com\/good\/mail at v1: this code can read them\./)
+  const del = widenWords({ ...what, oldData: 'delete' }, null, { staged: old })!.detail
+  assert.match(del, /It deletes the data Reviewer left when installed from https:\/\/github\.com\/good\/mail at v1\./)
+  assert.equal(widenWords({ ...what, oldData: 'keep' }, null, { staged: staged() }), null, 'a choice about data there is not')
+  // The project it turns on in, by the name main read.
+  assert.match(widenWords({ ...what, enableIn: 'p1' }, null, { staged: staged(), project: 'harbor-api' })!.detail, /\nIt is turned on in harbor-api\./)
+  assert.equal(widenWords({ ...what, enableIn: 'p1' }, null, { staged: staged() }), null, 'an unknown project')
+})
+
 test('SettingsGrant: the daemon’s own words for what the setting allows', () => {
   const what = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: 'gopls' } as const
   const permission = { key: 'run', tone: 'run', text: ['Run ', { code: 'gopls' }, ' as you, outside the sandbox'] } as never

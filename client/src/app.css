@@ -31,7 +31,7 @@ body { margin: 0; overflow: hidden; }
 .pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--al-term-bg); }
 .term-host { position: absolute; inset: 6px 4px 6px 10px; }
 .centre > .al-empty { margin: auto; }
-.reconnecting { position: absolute; z-index: 30; left: 50%; top: 10px; translate: -50% 0; min-width: min(460px, calc(100vw - 32px)); }
+.reconnecting { position: absolute; z-index: 30; left: 50%; bottom: 12px; translate: -50% 0; min-width: min(460px, calc(100vw - 32px)); }
 
 /* The tab finder (⇧⌘A) */
 .finder { padding: 0; }

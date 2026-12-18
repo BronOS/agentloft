@@ -541,7 +541,8 @@ export interface Commands {
 export interface Timers {
   /**
    * Runs `handler` every `seconds` (60 or more), even when the plugin is not running: the daemon starts it. Call it
-   * in `activate` each time; the same name replaces the last. At most 16.
+   * in `activate` each time; the same name replaces the last. At most 16. Refused in a guest's call (reason
+   * `guestCause`): a guest's act cannot keep a timer.
    */
   every(name: string, seconds: number, handler: (name: string) => void | Promise<void>, options?: ProjectOptions): Promise<void>
   cancel(name: string, options?: ProjectOptions): Promise<void>

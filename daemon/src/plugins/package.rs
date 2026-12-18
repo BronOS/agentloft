@@ -27,12 +27,16 @@ pub enum LinkOut {
     TooDeep { path: PathBuf },
     /// The walk did not end by its deadline.
     Slow,
+    /// More entries than [`MAX_ENTRIES`] (a dependency folder, say): not walked to the end.
+    TooBig { entries: usize },
 }
 
 /// The deepest a package's folders may nest.
 pub const MAX_DEPTH: usize = 64;
 /// How long a walk may take when its caller names no deadline.
 pub const WALK_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// The most files, folders and links a package may hold: the walk (at every start of a linked plugin) stays short.
+pub const MAX_ENTRIES: usize = 100_000;
 
 impl fmt::Display for LinkOut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -43,6 +47,7 @@ impl fmt::Display for LinkOut {
             LinkOut::Unreadable { path, error } => write!(f, "cannot read {}: {error}", path.display()),
             LinkOut::TooDeep { path } => write!(f, "{} is more than {MAX_DEPTH} folders deep", path.display()),
             LinkOut::Slow => write!(f, "its folders took too long to check"),
+            LinkOut::TooBig { entries } => write!(f, "the package holds more than {entries} files and folders"),
         }
     }
 }
@@ -56,8 +61,19 @@ pub fn no_link_out(dir: &Path) -> Result<(), LinkOut> {
 }
 
 /// [`no_link_out`] by `deadline`: folders at most [`MAX_DEPTH`] deep (each link is resolved through at most that many
-/// folders), and the walk refused (`Slow`) once the deadline passes.
+/// folders), at most [`MAX_ENTRIES`] entries, and the walk refused (`Slow`) once the deadline passes.
 pub fn no_link_out_by(dir: &Path, deadline: std::time::Instant) -> Result<(), LinkOut> {
+    walk(dir, MAX_ENTRIES, deadline)
+}
+
+/// [`no_link_out`], refusing past `max` entries.
+#[cfg(test)]
+fn no_link_out_within(dir: &Path, max: usize) -> Result<(), LinkOut> {
+    walk(dir, max, std::time::Instant::now() + WALK_LIMIT)
+}
+
+fn walk(dir: &Path, max: usize, deadline: std::time::Instant) -> Result<(), LinkOut> {
+    let mut seen = 0usize;
     let unreadable = |path: &Path, e: io::Error| LinkOut::Unreadable { path: path.to_path_buf(), error: e.to_string() };
     let root = fs::canonicalize(dir).map_err(|e| unreadable(Path::new("."), e))?;
     let mut pending = vec![(root.clone(), 0usize)];
@@ -70,6 +86,10 @@ pub fn no_link_out_by(dir: &Path, deadline: std::time::Instant) -> Result<(), Li
         for entry in entries {
             if std::time::Instant::now() >= deadline {
                 return Err(LinkOut::Slow);
+            }
+            seen += 1;
+            if seen > max {
+                return Err(LinkOut::TooBig { entries: max });
             }
             let entry = entry.map_err(|e| unreadable(&rel(&folder), e))?;
             let path = entry.path();
@@ -119,6 +139,23 @@ mod tests {
         let (_outer, pkg) = package();
         let past = std::time::Instant::now() - std::time::Duration::from_secs(1);
         assert_eq!(no_link_out_by(&pkg, past), Err(LinkOut::Slow));
+    }
+
+    #[test]
+    fn a_package_past_its_entries_is_refused() {
+        let (_outer, pkg) = package();
+        let count = |p: &Path| walk_count(p);
+        let n = count(&pkg);
+        assert_eq!(no_link_out_within(&pkg, n), Ok(()));
+        assert_eq!(no_link_out_within(&pkg, n - 1), Err(LinkOut::TooBig { entries: n - 1 }));
+    }
+
+    fn walk_count(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| 1 + if e.path().is_dir() { walk_count(&e.path()) } else { 0 })
+            .sum()
     }
 
     #[test]

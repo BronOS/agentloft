@@ -7,7 +7,7 @@ import { HereContext, WinContext, type Win } from '../context.ts'
 import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
 
 afterEach(() => {
-  act(() => endCloseQuestion(7))
+  act(() => endCloseQuestion(7, 3))
   cleanup()
 })
 beforeAll(() => {
@@ -62,11 +62,13 @@ describe('the question before closing an unsaved view', () => {
     expect(question()).toBeNull()
   })
 
-  it('ends when this window’s close of that view is over; another view’s does not end it', { timeout: 2000 }, () => {
+  it('ends when the daemon says that question ended; another question’s end does not end it', { timeout: 2000 }, () => {
     asked()
-    act(() => endCloseQuestion(8))
+    // Another view's question, and an earlier question about this view, answered meanwhile.
+    act(() => endCloseQuestion(8, 3))
+    act(() => endCloseQuestion(7, 2))
     expect(question()).toBeTruthy()
-    act(() => endCloseQuestion(7))
+    act(() => endCloseQuestion(7, 3))
     expect(question()).toBeNull()
   })
 

@@ -40,8 +40,8 @@ pub struct Limiter {
 
 #[derive(Default)]
 struct Inner {
-    /// The last gesture in each connection.
-    gestures: HashMap<ConnectionId, Time>,
+    /// The last gesture in each connection, by the plugin whose page or button it was in.
+    gestures: HashMap<(ConnectionId, PluginId), Time>,
     /// When each plugin's recent links and clipboard writes went out.
     sent: HashMap<PluginId, VecDeque<Time>>,
 }
@@ -127,7 +127,8 @@ impl Effects for Limiter {
                 e.retry_ms = Some(wait);
                 return Err(e);
             }
-            inner.gestures.get(&connection).is_some_and(|t| (0..=GESTURE_MS).contains(&(now.0 - t.0)))
+            let key = (connection, by.clone());
+            inner.gestures.get(&key).is_some_and(|t| (0..=GESTURE_MS).contains(&(now.0 - t.0)))
         };
         let data = ClientEffectData { placement, plugin: by.clone(), effect, click };
         // Delivered outside the lock: the outbox takes its own.
@@ -146,11 +147,11 @@ impl Effects for Limiter {
         Err(refused("no owner's client connection to do it in", reason::NO_CLIENT))
     }
 
-    fn gesture(&self, connection: ConnectionId) {
+    fn gesture(&self, connection: ConnectionId, plugin: &PluginId) {
         let now = self.clock.now();
         let mut inner = self.inner.lock().expect("effects lock");
         inner.gestures.retain(|_, t| now.0 - t.0 <= GESTURE_MS);
-        inner.gestures.insert(connection, now);
+        inner.gestures.insert((connection, plugin.clone()), now);
     }
 }
 

@@ -52,6 +52,9 @@ const LAYOUT: Layout = {
   slots: [8],
 }
 
+/** The daemon's answer to an attach, as it always gives one: a test that does not answer it itself gets this. */
+const ATTACHED = { instance: 1, url: '/v/tk0/dev.x.review@1.0.0/views/review/index.html', nonce: 'n0', from: { kind: 'person' } }
+
 function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; live?: boolean; answer?: (m: string, p: unknown) => unknown }) {
   const closed: number[] = []
   const win: Win = {
@@ -73,7 +76,12 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; liv
         <HostsContext.Provider value={hosts}>{ui}</HostsContext.Provider>
       </HereContext.Provider>
     </WinContext.Provider>,
-    { guest: opts.guest ?? false, live: opts.live ?? true, views: opts.views, ...(opts.answer ? { answer: opts.answer as never } : {}) },
+    {
+      guest: opts.guest ?? false,
+      live: opts.live ?? true,
+      views: opts.views,
+      answer: ((m: string, p: unknown) => opts.answer?.(m, p) ?? (m === 'view.attach' ? ATTACHED : undefined)) as never,
+    },
   )
   return { ...r, closed, hosts }
 }
@@ -220,7 +228,7 @@ describe('a plugin’s settings view', () => {
         <SettingsView placement={9} />
         <section className="al-set-group" aria-label="Permissions" />
       </>,
-      { live: true, views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })] },
+      { live: true, views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })], answer: ((m: string) => (m === 'view.attach' ? ATTACHED : {})) as never },
     )
     expect(screen.getByRole('region', { name: 'Rules' }).nextElementSibling).toBe(screen.getByRole('region', { name: 'Permissions' }))
   })
@@ -262,6 +270,8 @@ function heard(port: MessagePort): Record<string, unknown>[] {
 
 /** How many times a view was attached. */
 const attaches = (calls: { method: string }[]) => calls.filter((c) => c.method === 'view.attach').length
+/** A new place for a view, as a split or a panel draws one. */
+const place = () => document.body.appendChild(document.createElement('div'))
 
 describe('a page and the window’s connection', () => {
   const ATTACH = { instance: 3, url: '/v/tk1/dev.x.review@1.0.0/views/review/index.html#al=n1.hearth.dark', nonce: 'n1', from: { kind: 'person' } }
@@ -271,6 +281,20 @@ describe('a page and the window’s connection', () => {
       <ViewLayer placements={[5]} />
     </>
   )
+
+  it('loads its page once: moving the view to another host (a split, a panel) moves the same frame, no second load', async () => {
+    const { calls, hosts } = inWindow(<ViewLayer placements={[5]} />, { views: [view(5)], answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    await act(async () => void hosts.set(5, place()))
+    const frame = document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!
+    const src = frame.getAttribute('src')
+    expect(src).toContain('/v/tk1/')
+    for (let i = 0; i < 2; i++) {
+      await act(async () => void hosts.set(5, place()))
+      expect(document.querySelector('.vframe[data-placement="5"] iframe')).toBe(frame)
+    }
+    expect(frame.getAttribute('src')).toBe(src)
+    expect(attaches(calls)).toBe(1)
+  })
 
   it('is attached only once the window is connected, and afresh on each new connection', async () => {
     const { calls, setClient } = inWindow(both, { views: [view(5)], live: false, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })

@@ -136,7 +136,12 @@ pub fn parse(bytes: &[u8], serves: &dyn Fn(&str) -> Verdict, allow_file: bool) -
         let Some(name) = text(&v["name"], MAX_NAME) else { continue };
         let Some(repo) = v["repo"].as_str().filter(|r| SourceUrl::parse(r, allow_file).is_ok()) else { continue };
         let Some(tag) = v["tag"].as_str().filter(|t| tag_ok(t).is_ok()) else { continue };
-        let Some(version) = v["version"].as_str().filter(|s| Version::parse(s).is_some()) else { continue };
+        // Shown as written in Discover: a plain semver only (S20).
+        let Some(version) =
+            v["version"].as_str().filter(|s| Version::parse(s).is_some() && agentloft_protocol::is_semver(s))
+        else {
+            continue;
+        };
         let Some(sdk) = v["sdk"].as_str() else { continue };
         if index.entries.iter().any(|e| e.id == id) || index.hidden.iter().any(|h| h.id == id) {
             continue;
@@ -346,6 +351,16 @@ mod tests {
         for bad in ["1.0", ">=1.0", "^1", "^1.0.0.0", "^01.0", "^1.0-dev", "^a.b", ""] {
             assert_eq!(sdk_verdict(bad, &[v("1.0.0")]), Verdict::Bad, "{bad}");
         }
+    }
+
+    /// S20: an entry's version reaches Discover as written, so it is a plain semver or the entry is skipped.
+    #[test]
+    fn an_entrys_version_is_plain_semver() {
+        let mut bad = entry("dev.a.bad", "^1.0");
+        bad["version"] = json!("1.0.0-\u{202E}lanif");
+        let file = json!({"version": 1, "plugins": [bad, entry("dev.a.ok", "^1.0")], "revoked": []});
+        let index = parse(file.to_string().as_bytes(), &one_dev(), false).unwrap();
+        assert_eq!(index.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["dev.a.ok"]);
     }
 
     #[test]

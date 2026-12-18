@@ -71,7 +71,8 @@ describe('approving a staged plugin', () => {
       const o = open(staged(), async (w) => (asked.push(w), null))
       arm()
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install and turn on' })))
-      expect(asked).toEqual([{ kind: 'install', stage: 'st1', manifestHash: 'h1' }])
+      // The system's dialog is asked about exactly what the install then sends: the project it turns on in, too.
+      expect(asked).toEqual([{ kind: 'install', stage: 'st1', manifestHash: 'h1', enableIn: 'p1' }])
       expect(o.calls).toEqual([])
       cleanup()
       const p = open(staged(), async () => 'ap-1')
@@ -91,6 +92,21 @@ describe('approving a staged plugin', () => {
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install and turn on' })))
       expect(screen.getByText(/could not read what this plugin asks for/)).toBeTruthy()
       expect(o.calls).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('kept data from another source is asked about in the system’s dialog with the answer the install sends', async () => {
+    vi.useFakeTimers()
+    try {
+      const asked: unknown[] = []
+      const o = open(staged({ oldData: { source: { kind: 'git', url: 'https://github.com/good/mail', tag: 'v1', commit: 'c1' } } }), async (w) => (asked.push(w), 'ap-2'))
+      arm()
+      fireEvent.click(screen.getByRole('radio', { name: /Keep it/ }))
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install and turn on' })))
+      expect(asked).toEqual([{ kind: 'install', stage: 'st1', manifestHash: 'h1', oldData: 'keep', enableIn: 'p1' }])
+      expect(o.calls).toEqual([['approve', { stage: 'st1', enableIn: 'p1', oldData: 'keep', approval: 'ap-2' }]])
     } finally {
       vi.useRealTimers()
     }

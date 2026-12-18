@@ -12,7 +12,7 @@
 //! - Reads: the package, the host library and the host's own data folders. Writes: the data folders only. No grant
 //!   names a project or any other folder: project files go through the daemon.
 //! - Net: the approved host names, always with the deny list (loopback, the private and link-local IPv4 ranges,
-//!   `localhost`, `[::1]`, the daemon's port). Deno checks the IPv4 ranges again after DNS and on every redirect, and
+//!   `localhost`, `[::1]`, the unspecified `[::]`, the daemon's port). Deno checks the IPv4 ranges again after DNS and on every redirect, and
 //!   maps `::ffff:a.b.c.d` to the IPv4 address before checking; IPv6 ranges cannot be listed, only single hosts.
 //! - The heap is capped; a host past it exits 133, which the supervisor counts as a crash.
 
@@ -62,6 +62,9 @@ pub const DENY_NET: &[&str] = &[
     "localhost",
     "[::1]",
     "[::ffff:127.0.0.1]",
+    // The unspecified address: a connect to it lands on this machine (on Linux, `::1`).
+    "[::]",
+    "[::ffff:0.0.0.0]",
 ];
 
 /// The folders a host's command line names. All absolute.

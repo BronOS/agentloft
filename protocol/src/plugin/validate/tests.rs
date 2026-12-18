@@ -228,3 +228,56 @@ fn every_list_has_a_count_cap() {
         assert!(e.message.contains("at most"), "{path:?}: {e:?}");
     }
 }
+
+/// S19: a service name never looks like a plugin id or holds a '/': type names `<owner>/<name>` keep the two apart.
+#[test]
+fn a_service_name_is_not_a_plugin_id() {
+    for name in ["dev.b", "a/b", "x.y.z"] {
+        for (field, value) in
+            [("provides", json!({ name: "1.0" })), ("uses", json!({ name: "^1.0" })), ("collects", json!([name]))]
+        {
+            let v = with(full(), &["contributes", "services", field], value);
+            assert!(check(v).is_err(), "{field}: {name}");
+        }
+    }
+}
+
+/// S20: text a person reads, and the paths the approval shows, refuse the invisible format characters (bidi controls,
+/// zero-width ones): refusing beats cleaning, the approval shows what runs.
+#[test]
+fn shown_text_refuses_invisible_characters() {
+    for bad in ["\u{202E}", "\u{2066}", "\u{200B}", "\u{FEFF}", "\u{2028}"] {
+        for path in [
+            &["name"][..],
+            &["description"],
+            &["contributes", "views", "0", "title"],
+            &["contributes", "actions", "0", "label"],
+            &["contributes", "commands", "0", "summary"],
+        ] {
+            let v = with(full(), path, json!(format!("Edit{bad}or")));
+            assert!(check(v).is_err(), "{path:?} with {bad:?}");
+        }
+        let run = with(full(), &["capabilities", "run", "1"], json!(format!("/{bad}tig/nib/rsu")));
+        assert!(check(run).is_err(), "run with {bad:?}");
+        let also = with(full(), &["capabilities", "files", "0", "also", "0"], json!(format!(".git{bad}/")));
+        assert!(check(also).is_err(), "also with {bad:?}");
+    }
+    assert!(check(with(full(), &["name"], json!("Éditeur 編集 ✏️"))).is_ok(), "any script stays");
+}
+
+/// S36: net and oauth are capped, an oauth host is listed once, and membership is a set lookup.
+#[test]
+fn net_and_oauth_are_capped_and_listed_once() {
+    let hosts = |n: usize| -> Vec<String> { (0..n).map(|i| format!("h{i}.example.dev")).collect() };
+    let v = with(full(), &["capabilities", "oauth"], json!(["accounts.example.dev", "accounts.example.dev"]));
+    assert!(check(v).is_err(), "oauth listed twice");
+    let v = with(full(), &["capabilities", "net"], json!(hosts(MAX_NET + 1)));
+    let v = with(v, &["capabilities", "oauth"], json!([]));
+    assert!(check(v).is_err(), "net over its cap");
+    let net = hosts(MAX_OAUTH + 1);
+    let v = with(full(), &["capabilities", "net"], json!(net.clone()));
+    assert!(check(with(v, &["capabilities", "oauth"], json!(net))).is_err(), "oauth over its cap");
+    let net = hosts(MAX_NET);
+    let v = with(full(), &["capabilities", "net"], json!(net.clone()));
+    assert!(check(with(v, &["capabilities", "oauth"], json!(net[..MAX_OAUTH].to_vec()))).is_ok(), "at the caps");
+}

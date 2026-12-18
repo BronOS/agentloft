@@ -143,7 +143,7 @@ fn effect_caps() {
 fn a_gesture_is_good_for_two_seconds() {
     let w = world();
     w.effects.send(OWNER, link(0), &a()).unwrap();
-    w.effects.gesture(OWNER);
+    w.effects.gesture(OWNER, &a());
     at(&w, GESTURE_MS);
     w.effects.send_in(OWNER, Effect::Copy { text: "t".into() }, &a(), Some(PlacementId(7))).unwrap();
     at(&w, GESTURE_MS + 1);
@@ -156,15 +156,28 @@ fn a_gesture_is_good_for_two_seconds() {
     assert_eq!(sent[1]["effect"], serde_json::json!({"kind": "copy", "text": "t"}));
     // Another connection's gesture is not this one's.
     let w = world();
-    w.effects.gesture(GUEST);
+    w.effects.gesture(GUEST, &a());
     w.effects.send(OWNER, link(0), &a()).unwrap();
     assert_eq!(effects_in(&w.owner)[0]["click"], false);
+}
+
+/// S17: a gesture is the plugin's whose page or button the person used: another plugin acting in that window in the
+/// next 2 s still gets the one-click notice.
+#[test]
+fn a_gesture_is_one_plugins() {
+    let w = world();
+    let b = PluginId("b".into());
+    w.effects.gesture(OWNER, &a());
+    w.effects.send(OWNER, link(0), &b).unwrap();
+    w.effects.send(OWNER, link(1), &a()).unwrap();
+    let clicks: Vec<bool> = effects_in(&w.owner).iter().map(|d| d["click"].as_bool().unwrap()).collect();
+    assert_eq!(clicks, [false, true], "b's link waits for its own click; a's acts at once");
 }
 
 #[test]
 fn a_guest_cause_opens_no_link() {
     let w = world();
-    w.effects.gesture(GUEST);
+    w.effects.gesture(GUEST, &a());
     for effect in [link(0), Effect::Copy { text: "x".into() }, Effect::Focus { placement: PlacementId(1) }] {
         let e = w.effects.send(GUEST, effect, &a()).unwrap_err();
         assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("noClient")));

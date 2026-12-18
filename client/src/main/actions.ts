@@ -62,8 +62,6 @@ export interface ActionDeps {
   shown(): number | null
   notice(text: string, opts?: { error?: boolean }): void
   ask(d: Ask): void
-  /** This window's close of a view is over, closed or kept: a question about it here ends. */
-  closeAsked(placement: number): void
   panel(which: Zone, open?: boolean): void
   /** A terminal this window opened (the person's act): the window may switch to it. */
   opened(terminal: number): void
@@ -295,11 +293,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     closeView(placement) {
       const p = d.project()
-      if (!p) return
-      void d
-        .call('view.close', { project: p.id, placement })
-        .then(() => {}, fail('The view was not closed.'))
-        .finally(() => d.closeAsked(placement))
+      if (p) d.call('view.close', { project: p.id, placement }).catch(fail('The view was not closed.'))
     },
     press(terminal, button) {
       d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))

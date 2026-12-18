@@ -78,6 +78,8 @@ struct Live {
 #[derive(Default)]
 struct Table {
     live: HashMap<u32, Live>,
+    /// Places taken by starts still under way (counted against the caps with the live ones).
+    starting: HashMap<u32, HostKey>,
     next: u32,
     starts: HashMap<PluginId, VecDeque<tokio::time::Instant>>,
 }
@@ -145,8 +147,9 @@ impl Children {
     ) -> Result<Started, WireError> {
         let mut table = self.lock();
         table.live.retain(|_, l| l.exit.borrow().is_none());
-        let of_host = table.live.values().filter(|l| &l.key == key).count();
-        let of_plugin = table.live.values().filter(|l| l.key.plugin == key.plugin).count();
+        let keys = || table.live.values().map(|l| &l.key).chain(table.starting.values());
+        let of_host = keys().filter(|k| *k == key).count();
+        let of_plugin = keys().filter(|k| k.plugin == key.plugin).count();
         if of_host >= LIVE_PER_HOST {
             return Err(limited(&format!("at most {LIVE_PER_HOST} programs at once")));
         }
@@ -167,7 +170,10 @@ impl Children {
         starts.push_back(now);
         table.next = table.next.wrapping_add(1).max(1);
         let child = ChildId(table.next);
+        table.starting.insert(child.0, key.clone());
         drop(table);
+        // Its place goes back unless it ends up live.
+        let _place = Place { children: self, child };
         let env = env_for(child)?;
 
         let failed = |e: std::io::Error| WireError::new(ErrorCode::Failed, format!("the program did not start: {e}"));
@@ -209,7 +215,10 @@ impl Children {
             let stderr = pipe::Receiver::from_owned_fd(OwnedFd::from(stderr))?;
             Ok((stdin, stdout, stderr))
         })();
-        self.lock().live.insert(child.0, Live { key: key.clone(), shim: pid as i32, exit: ended.clone() });
+        let mut table = self.lock();
+        table.starting.remove(&child.0);
+        table.live.insert(child.0, Live { key: key.clone(), shim: pid as i32, exit: ended.clone() });
+        drop(table);
         let (stdin, stdout, stderr) = pipes.map_err(|e| {
             let _ = self.kill(key, child, KillSignal::Kill);
             failed(e)
@@ -283,6 +292,18 @@ impl Children {
         let ended = exit.wait_for(Option::is_some).await.ok().and_then(|e| *e).unwrap_or_default();
         on_drop.armed = false;
         Ok(Output { exit: ended, stdout: out, stderr: err, truncated: cut_out || cut_err })
+    }
+}
+
+/// A start's place in the caps, given back when the start fails.
+struct Place<'a> {
+    children: &'a Children,
+    child: ChildId,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.children.lock().starting.remove(&self.child.0);
     }
 }
 

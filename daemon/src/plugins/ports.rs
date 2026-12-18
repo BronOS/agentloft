@@ -262,6 +262,12 @@ pub trait Hosts: Send + Sync {
     fn changes(&self) -> broadcast::Receiver<agentloft_protocol::HostChangedData>;
     /// Stops a plugin's backends (one project's, or all of them).
     fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()>;
+    /// While the guard lives, the backends a turn-off ends (one project's, or all of the plugin's) do not start: a
+    /// trigger between the stop and the plugin recorded off starts nothing.
+    fn turning_off(&self, plugin: &PluginId, project: Option<&ProjectId>) -> HoldGuard {
+        let _ = (plugin, project);
+        HoldGuard::new(|| {})
+    }
     /// Stops a plugin's backends, then starts again those still held.
     fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()>;
     /// As [`Hosts::restart`], narrowed to the backend that serves `project` (a project plugin's backend there, an app
@@ -380,8 +386,9 @@ pub trait Effects: Send + Sync {
     ) -> Result<(), WireError> {
         self.send(connection, effect, by)
     }
-    /// A person's gesture in this connection, now (an action press, a page message stamped with one).
-    fn gesture(&self, _connection: ConnectionId) {}
+    /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
+    /// message stamped with one): it lets that plugin's effects act at once, not another's (S17).
+    fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId) {}
 }
 
 /// Plugins' actions (§9): what clients draw, a person's press, a backend's state and watch.

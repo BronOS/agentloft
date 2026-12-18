@@ -313,6 +313,9 @@ mod testing {
         pub package: PathBuf,
         pub data: PathBuf,
         pub reloads: AtomicU32,
+        /// Runs inside each re-read of the linked folder.
+        #[allow(clippy::type_complexity)]
+        pub on_reload: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     }
 
     impl OneRecord {
@@ -322,7 +325,13 @@ mod testing {
         }
 
         pub fn of(record: PluginRecord, package: PathBuf, data: PathBuf) -> OneRecord {
-            OneRecord { record: Arc::new(record), package, data, reloads: AtomicU32::new(0) }
+            OneRecord {
+                record: Arc::new(record),
+                package,
+                data,
+                reloads: AtomicU32::new(0),
+                on_reload: Default::default(),
+            }
         }
     }
 
@@ -354,6 +363,9 @@ mod testing {
         }
         fn reload_linked(&self, _: &PluginId) -> Result<Reloaded, WireError> {
             self.reloads.fetch_add(1, Ordering::SeqCst);
+            if let Some(hook) = self.on_reload.lock().expect("on_reload").as_ref() {
+                hook();
+            }
             Ok(Reloaded::Current)
         }
         fn changes(&self) -> watch::Receiver<u64> {
@@ -368,11 +380,23 @@ mod testing {
         picks: std::sync::Mutex<std::collections::HashMap<(ProjectId, String), PluginId>>,
         data: PathBuf,
         tick: watch::Sender<u64>,
+        /// What every `$project` and `$setting` root grants, when set.
+        pub roots: std::sync::Mutex<Option<Granted>>,
     }
 
     impl ManyRecords {
         pub fn new(data: PathBuf) -> ManyRecords {
-            ManyRecords { records: Default::default(), picks: Default::default(), data, tick: watch::channel(0).0 }
+            ManyRecords {
+                records: Default::default(),
+                picks: Default::default(),
+                data,
+                tick: watch::channel(0).0,
+                roots: Default::default(),
+            }
+        }
+
+        fn root(&self) -> Option<Granted> {
+            self.roots.lock().unwrap().clone()
         }
 
         pub fn add(&self, record: PluginRecord) {
@@ -401,10 +425,10 @@ mod testing {
             Some(project.map_or_else(|| base.join("app"), |p| base.join(&p.0)))
         }
         fn setting_root(&self, _: &PluginId, _: Option<&ProjectId>, _: &str) -> Option<Granted> {
-            None
+            self.root()
         }
         fn project_root(&self, _: &PluginId, _: &ProjectId) -> Option<Granted> {
-            None
+            self.root()
         }
         fn provider(&self, project: &ProjectId, service: &str) -> Option<PluginId> {
             let records = self.records.lock().unwrap();
