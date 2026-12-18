@@ -89,6 +89,8 @@ label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .pl-item + .pl-item { border-top: 1px solid var(--al-border); }
 .pl-item > .al-notice { margin: 0 14px 12px 60px; }
 .disc-search { width: 100%; margin-bottom: 16px; }
+/* A failed refresh over an index already read: the notice stands apart from the search under it. */
+.al-notice + .disc-search { margin-top: 12px; }
 .back-link { margin-bottom: 16px; }
 .detail-head h1 { margin: 0; font-size: var(--al-text-xl); }
 .page-src { margin: -10px 0 16px; }
