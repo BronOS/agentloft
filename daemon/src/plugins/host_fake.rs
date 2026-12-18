@@ -66,6 +66,8 @@ pub struct FakeLaunch {
     pub starts: Mutex<Vec<HostKey>>,
     /// The daemon's log lines, in order.
     pub notes: Mutex<Vec<String>>,
+    /// Set: every launch fails (Deno gone, a broken linked manifest).
+    pub fail: std::sync::atomic::AtomicBool,
 }
 
 struct FakeProcess {
@@ -98,6 +100,9 @@ impl Launch for FakeLaunch {
     }
 
     fn launch(&self, key: &HostKey) -> Result<Launched, WireError> {
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(WireError::new(ErrorCode::Unavailable, "Deno did not start"));
+        }
         self.starts.lock().expect("starts").push(key.clone());
         let script = self.script.lock().expect("script").clone();
         let (host_stdin, daemon_writes) = tokio::io::duplex(1 << 20);

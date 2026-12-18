@@ -470,3 +470,83 @@ async fn a_dropped_restart_still_restarts() {
     until(&r, HostState::Ready).await;
     assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
 }
+
+/// An answer above the cap answers its call `limited` (`tooBig`) at once: the caller never waits for the deadline.
+#[tokio::test(start_paused = true)]
+async fn a_too_big_answer_answers_the_call() {
+    let big = "a".repeat(crate::plugins::ports::MAX_PLUGIN_DATA + 1);
+    let r = rig(Script::on(move |_, c| match &c.what {
+        CallPayload::Action { .. } => Act::Reply(Ok(json!(big))),
+        _ => Act::Reply(Ok(json!({}))),
+    }));
+    let t = tokio::time::Instant::now();
+    let err = r.sup.call(r.key.clone(), action(), None, Instant::now() + Duration::from_secs(30)).await.unwrap_err();
+    assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Limited, Some(reason::TOO_BIG)), "{err:?}");
+    assert!(t.elapsed() < Duration::from_secs(30), "answered before the deadline");
+    assert!(r.sup.status(&r.key.plugin)[0].holds.is_empty(), "nothing left pending");
+}
+
+/// Subscription ids never repeat across a backend's runs, so a late signal or end of an old run's subscription never
+/// lands on one of the new run's.
+#[tokio::test(start_paused = true)]
+async fn subscription_ids_never_repeat_across_runs() {
+    let r = rig(Script::default());
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let old = r.sup.subs(&r.key).unwrap();
+    let first = old.add(|| {}).unwrap();
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let new = r.sup.subs(&r.key).unwrap();
+    let second = new.add(|| {}).unwrap();
+    assert_ne!(first, second, "the new run reuses the old run's id");
+    assert!(!new.remove(first), "the old run's id ends nothing of the new run");
+    assert!(new.is_open(second));
+}
+
+/// A restart from the plugin's page of a failed backend that nothing holds announces its new state.
+#[tokio::test(start_paused = true)]
+async fn a_restart_of_a_failed_backend_announces_it() {
+    let r = crashing();
+    let view = held(&r).await;
+    for _ in 0..3 {
+        crash_and_wait(&r).await;
+    }
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Failed).await;
+    drop(view);
+    let mut changes = r.sup.changes();
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    let changed = tokio::time::timeout(Duration::from_secs(1), changes.recv()).await.expect("a change").unwrap();
+    assert_eq!(changed.host.state, HostState::Absent);
+}
+
+/// `restarts` counts the restarts after crashes in a row: a start by need or a person's Restart is not one, so a
+/// window shows "restarting" only after a crash.
+#[tokio::test(start_paused = true)]
+async fn only_a_crash_makes_a_start_a_restart() {
+    let r = crashing();
+    let view = held(&r).await;
+    crash_and_wait(&r).await;
+    assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 1);
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    until(&r, HostState::Ready).await;
+    assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 0, "a person's restart");
+    crash_and_wait(&r).await;
+    drop(view);
+    r.sup.stop(&r.key.plugin, None, StopReason::Idle).await;
+    r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
+    assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 0, "a start by need");
+}
+
+/// A restart after a crash that cannot start (Deno gone, a broken linked manifest) is a crash too: retried after the
+/// backoff, and failed past the limit, never silent.
+#[tokio::test(start_paused = true)]
+async fn a_restart_that_cannot_start_counts_as_a_crash() {
+    let r = crashing();
+    let _view = held(&r).await;
+    r.launch.fail.store(true, Ordering::SeqCst);
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Failed).await;
+    let notes = r.launch.notes.lock().unwrap().clone();
+    assert!(notes.iter().filter(|n| n.starts_with("did not start")).count() >= 3, "{notes:#?}");
+}

@@ -1052,7 +1052,8 @@ async fn instances_stay_mounted_across_a_restart() {
         tokio::task::yield_now().await;
     }
     let all = backend();
-    assert_eq!(all[all.len() - 2..], ["restarting", "up"], "stopping, as before; then stopped on purpose: not a crash");
+    // A stop on purpose is not a crash, even after an earlier crash's restart (`restarts` 1): up both times.
+    assert_eq!(all[all.len() - 2..], ["up", "up"], "stopping and stopped on purpose: not a crash");
     assert_eq!(w.views.infos()[0].backend, agentloft_protocol::Backend::Up);
 }
 
