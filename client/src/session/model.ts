@@ -83,6 +83,19 @@ export function apply(m: Model, c: Change): Model {
     case 'terminal.size':
     case 'frame.event':
       return m
+    // The plugins' events: drawn by the plugin pieces of the client, not this model.
+    case 'plugin.changed':
+    case 'plugin.removed':
+    case 'plugin.host':
+    case 'action.changed':
+    case 'view.changed':
+    case 'view.removed':
+    case 'view.message':
+    case 'view.askClose':
+    case 'client.effect':
+    case 'notice.show':
+    case 'plugin.call':
+      return m
   }
 }
 
