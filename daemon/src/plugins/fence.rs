@@ -1,0 +1,432 @@
+//! The fence (ADR 0026): how the daemon opens a file or folder a plugin names beneath one of its grants (the project
+//! folder, a folder saved in its settings). One function, [`Root::open_at`], does every lookup, and nothing is checked
+//! by path before it is opened: the daemon holds the grant's folder open and resolves the rest beneath it, following
+//! links that stay inside the grant and refusing every way out (a link leaving it, an absolute link, a `..` above it).
+//! On Linux the kernel does this (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS`); elsewhere the daemon's own
+//! walk does, one name at a time with `O_NOFOLLOW`, resolving links on folders it holds open (`fence_macos.rs`). The
+//! walk also builds on Linux, where a property test runs both on the same trees and compares them.
+//!
+//! The write deny list is applied to the resolved path of what was opened, at any depth, so an alias (`gl -> .git`)
+//! is no way around it. Names are compared case-folded on every system, because macOS's default volume (and a
+//! case-folding folder on Linux) gives `.GIT` and `.git` the same folder.
+//!
+//! [`open_outside`] is the one read outside every grant (`ctx.files.readOutside`): core's outside-file rule
+//! (`outside.rs`) applied to both the named path and the real path of what was opened.
+
+use std::ffi::{CString, OsStr, OsString};
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Component, Path, PathBuf};
+
+use libc::c_int;
+
+use super::outside::{self, OutsideEnv};
+
+#[cfg(target_os = "linux")]
+#[path = "fence_linux.rs"]
+mod kernel;
+#[path = "fence_macos.rs"]
+mod walk;
+
+#[cfg(test)]
+#[path = "fence_tests.rs"]
+mod tests;
+
+/// The most links one lookup follows, as the kernel's own limit.
+pub const MAX_LINKS: usize = 40;
+
+/// Why the fence said no: one fixed word each, safe for `access.log` (never the path).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not a relative path the wire allows (absolute, `..`, NUL).
+    BadPath,
+    /// It leads outside the grant (a link out, an absolute link, `..` above the root).
+    Outside,
+    /// A write under a folder on the deny list that the manifest did not declare.
+    Denied,
+    /// A write through a read-only grant.
+    ReadOnly,
+    NotFound,
+    /// Not a regular file where one is needed (a folder, a pipe, a device).
+    NotFile,
+    NotDir,
+    /// Something already has that name (an exclusive create, a rename onto it).
+    Exists,
+    /// More than [`MAX_LINKS`] links, or a link that leads to itself.
+    Loop,
+    /// This system cannot open beneath a folder without following links (an old kernel, a seccomp filter).
+    Platform,
+    /// Anything else the system refused (permissions, a full disk).
+    Failed,
+}
+
+impl Refusal {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Refusal::BadPath => "badPath",
+            Refusal::Outside => "outside",
+            Refusal::Denied => "denied",
+            Refusal::ReadOnly => "readOnly",
+            Refusal::NotFound => "notFound",
+            Refusal::NotFile => "notFile",
+            Refusal::NotDir => "notDir",
+            Refusal::Exists => "exists",
+            Refusal::Loop => "loop",
+            Refusal::Platform => "platform",
+            Refusal::Failed => "failed",
+        }
+    }
+
+    /// The refusal a failed system call means.
+    pub fn from_io(e: &io::Error) -> Refusal {
+        match e.raw_os_error() {
+            Some(libc::EXDEV) => Refusal::Outside,
+            Some(libc::ELOOP) => Refusal::Loop,
+            Some(libc::ENOENT) => Refusal::NotFound,
+            Some(libc::ENOTDIR) => Refusal::NotDir,
+            Some(libc::EEXIST) | Some(libc::ENOTEMPTY) => Refusal::Exists,
+            Some(libc::ENOSYS) => Refusal::Platform,
+            _ => Refusal::Failed,
+        }
+    }
+}
+
+/// A path beneath a root: names only, no `.`, no `..`. From the wire it is relative and `/`-separated, `""` the root;
+/// as the result of a lookup it is where the opened thing really is, which may hold names that are not UTF-8.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RelPath(Vec<OsString>);
+
+impl RelPath {
+    /// The root itself.
+    pub fn root() -> RelPath {
+        RelPath(Vec::new())
+    }
+
+    /// A path as a plugin names it. Absolute paths, `..` and NUL are refused before anything is opened; `.` and empty
+    /// names (`a//b`, a trailing `/`) are dropped.
+    pub fn parse(text: &str) -> Result<RelPath, Refusal> {
+        if text.starts_with('/') || text.contains('\0') {
+            return Err(Refusal::BadPath);
+        }
+        let mut names = Vec::new();
+        for name in text.split('/') {
+            match name {
+                "" | "." => {}
+                ".." => return Err(Refusal::BadPath),
+                _ => names.push(OsString::from(name)),
+            }
+        }
+        Ok(RelPath(names))
+    }
+
+    pub fn names(&self) -> &[OsString] {
+        &self.0
+    }
+
+    pub fn is_root(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The folder it is in and its own name; `None` for the root.
+    pub fn split_leaf(&self) -> Option<(RelPath, &OsStr)> {
+        let (leaf, parent) = self.0.split_last()?;
+        Some((RelPath(parent.to_vec()), leaf.as_os_str()))
+    }
+
+    pub fn join(&self, name: &OsStr) -> RelPath {
+        let mut names = self.0.clone();
+        names.push(name.to_os_string());
+        RelPath(names)
+    }
+
+    /// `/`-joined, for the plugin's log (never `access.log`).
+    pub fn display(&self) -> String {
+        self.0.iter().map(|n| n.to_string_lossy()).collect::<Vec<_>>().join("/")
+    }
+
+    /// The path for a system call: `.` for the root.
+    fn c_path(&self) -> CString {
+        if self.0.is_empty() {
+            return CString::new(".").expect("no NUL");
+        }
+        let mut bytes = Vec::new();
+        for (i, n) in self.0.iter().enumerate() {
+            if i > 0 {
+                bytes.push(b'/');
+            }
+            bytes.extend_from_slice(n.as_bytes());
+        }
+        CString::new(bytes).unwrap_or_else(|_| CString::new(".").expect("no NUL"))
+    }
+}
+
+/// The names under which a write runs something as the person on a routine step (a commit, a `cd`, opening the
+/// folder in an editor or an agent), refused at any depth unless the manifest declares the exact path (`also`).
+const DENIED: [&str; 9] =
+    [".git", ".claude", ".codex", ".envrc", ".vscode", ".idea", ".mcp.json", ".husky", ".githooks"];
+
+/// A name as a case-insensitive volume compares it: invisible format characters dropped (an older macOS volume
+/// ignored them, so `.g\u{200c}it` was `.git` there), then each character upper- then lower-cased, which folds the
+/// Kelvin sign to `k` and the long s to `s`. Normalization (NFC) changes no name on the list: composing never yields
+/// an ASCII letter and no ASCII letter decomposes, so a name equal to one of them after NFC is already equal before.
+fn fold(name: &OsStr) -> String {
+    name.to_string_lossy()
+        .chars()
+        .filter(|&c| !matches!(c as u32, 0x00ad | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0xfeff))
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether `name` is on the write deny list.
+pub fn denied_name(name: &OsStr) -> bool {
+    let folded = fold(name);
+    DENIED.contains(&folded.as_str())
+}
+
+/// Whether a write may touch `real` (a resolved path beneath the root): no name in it is on the deny list, unless an
+/// `also` entry of the manifest is a prefix of it that reaches that name. `also: [".git"]` opens `.git` and
+/// everything in it at the root, never a nested `sub/.git`.
+pub fn may_write(real: &RelPath, also: &[RelPath]) -> bool {
+    real.0.iter().enumerate().all(|(i, name)| {
+        !denied_name(name)
+            || also.iter().any(|a| {
+                a.0.len() > i && a.0.len() <= real.0.len() && a.0.iter().zip(&real.0).all(|(x, y)| fold(x) == fold(y))
+            })
+    })
+}
+
+/// How lookups beneath a root are done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// The kernel resolves beneath the root (`openat2`, Linux 5.6 and later).
+    #[cfg(target_os = "linux")]
+    Kernel,
+    /// The daemon's own walk.
+    Walk,
+}
+
+impl How {
+    /// This system's way.
+    pub fn native() -> How {
+        #[cfg(target_os = "linux")]
+        return How::Kernel;
+        #[cfg(not(target_os = "linux"))]
+        return How::Walk;
+    }
+}
+
+/// What a lookup opened, and where it really is beneath the root.
+#[derive(Debug)]
+pub struct Opened {
+    pub fd: OwnedFd,
+    pub real: RelPath,
+}
+
+/// One grant's folder, held open for one call.
+#[derive(Debug)]
+pub struct Root {
+    dir: OwnedFd,
+    real: PathBuf,
+    write: bool,
+    also: Vec<RelPath>,
+    how: How,
+}
+
+impl Root {
+    /// Opens a grant's folder (the stored, canonical path of the approved grant: the one path the fence trusts as
+    /// given). Refused with [`Refusal::Platform`] when this system cannot open beneath it without following links.
+    pub fn open(path: &Path, write: bool, also: Vec<RelPath>) -> Result<Root, Refusal> {
+        Root::open_with(path, write, also, How::native())
+    }
+
+    pub fn open_with(path: &Path, write: bool, also: Vec<RelPath>, how: How) -> Result<Root, Refusal> {
+        let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Refusal::BadPath)?;
+        if !path.is_absolute() {
+            return Err(Refusal::BadPath);
+        }
+        // SAFETY: a valid C string; the descriptor returned is owned here.
+        let fd = unsafe { libc::open(c.as_ptr(), libc::O_DIRECTORY | libc::O_RDONLY | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(Refusal::from_io(&io::Error::last_os_error()));
+        }
+        // SAFETY: `fd` was just opened and is not owned elsewhere.
+        let dir = unsafe { OwnedFd::from_raw_fd(fd) };
+        let real = fd_path(dir.as_fd()).map_err(|e| Refusal::from_io(&e))?;
+        #[cfg(target_os = "linux")]
+        if how == How::Kernel {
+            kernel::probe(dir.as_fd())?;
+        }
+        Ok(Root { dir, real, write, also, how })
+    }
+
+    /// The root's real path.
+    pub fn real(&self) -> &Path {
+        &self.real
+    }
+
+    pub fn writable(&self) -> bool {
+        self.write
+    }
+
+    /// Opens `rel` beneath the root with `flags` for its last name, following links that stay inside the root and
+    /// refusing every way out. The answer says where the opened thing really is.
+    pub fn open_at(&self, rel: &RelPath, flags: c_int) -> Result<Opened, Refusal> {
+        let flags = flags | libc::O_CLOEXEC | libc::O_NOCTTY;
+        match self.how {
+            #[cfg(target_os = "linux")]
+            How::Kernel => {
+                let fd = kernel::open_beneath(self.dir.as_fd(), &rel.c_path(), flags)?;
+                let real = self.beneath(&fd_path(fd.as_fd()).map_err(|e| Refusal::from_io(&e))?)?;
+                Ok(Opened { fd, real })
+            }
+            How::Walk => {
+                let (fd, names) = walk::open(self.dir.as_fd(), rel.names(), flags)?;
+                Ok(Opened { fd, real: RelPath(names) })
+            }
+        }
+    }
+
+    /// The folder `rel` is in, opened (links in it followed as [`Root::open_at`] does), and `rel`'s own name. The root
+    /// has no folder: [`Refusal::BadPath`].
+    pub fn parent(&self, rel: &RelPath) -> Result<(Opened, OsString), Refusal> {
+        let (parent, leaf) = rel.split_leaf().ok_or(Refusal::BadPath)?;
+        let dir = self.open_at(&parent, libc::O_DIRECTORY | libc::O_RDONLY)?;
+        Ok((dir, leaf.to_os_string()))
+    }
+
+    /// A folder beneath the root as a real path, for a child's working folder (the child itself runs outside every
+    /// fence, so this checks the name the plugin gave, nothing more).
+    pub fn dir(&self, rel: &RelPath) -> Result<PathBuf, Refusal> {
+        let opened = self.open_at(rel, libc::O_DIRECTORY | libc::O_RDONLY)?;
+        let mut path = self.real.clone();
+        path.extend(opened.real.names());
+        Ok(path)
+    }
+
+    /// Whether a write may touch `real`: a writable grant, and the deny list (with the manifest's `also`) allows it.
+    pub fn check_write(&self, real: &RelPath) -> Result<(), Refusal> {
+        if !self.write {
+            return Err(Refusal::ReadOnly);
+        }
+        if !may_write(real, &self.also) {
+            return Err(Refusal::Denied);
+        }
+        Ok(())
+    }
+
+    /// The root's own descriptor, for the `*at` calls of an operation.
+    pub fn fd(&self) -> BorrowedFd<'_> {
+        self.dir.as_fd()
+    }
+
+    /// `path` (an opened thing's real path) as names beneath the root; anything else is outside.
+    fn beneath(&self, path: &Path) -> Result<RelPath, Refusal> {
+        let rest = path.strip_prefix(&self.real).map_err(|_| Refusal::Outside)?;
+        let mut names = Vec::new();
+        for c in rest.components() {
+            match c {
+                Component::Normal(n) => names.push(n.to_os_string()),
+                _ => return Err(Refusal::Outside),
+            }
+        }
+        Ok(RelPath(names))
+    }
+}
+
+/// The real path of an open descriptor, as the system names it now.
+pub fn fd_path(fd: BorrowedFd) -> io::Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut buf = vec![0u8; libc::PATH_MAX as usize + 1];
+        // SAFETY: `buf` holds PATH_MAX + 1 bytes, as F_GETPATH requires.
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        buf.truncate(len);
+        Ok(PathBuf::from(OsString::from_vec(buf)))
+    }
+}
+
+/// Reads the link `name` in folder `dir` without following anything.
+pub(crate) fn readlinkat(dir: BorrowedFd, name: &OsStr) -> io::Result<OsString> {
+    let c = CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: `buf` is `buf.len()` bytes long; the call writes at most that many.
+    let n = unsafe { libc::readlinkat(dir.as_raw_fd(), c.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
+    if n < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    buf.truncate(n as usize);
+    Ok(OsString::from_vec(buf))
+}
+
+/// `openat` of one name in `dir`, nothing more.
+pub(crate) fn openat(dir: BorrowedFd, name: &OsStr, flags: c_int, mode: libc::mode_t) -> io::Result<OwnedFd> {
+    let c = CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    loop {
+        // SAFETY: a valid C string and descriptor; the result is owned below.
+        let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), flags, libc::c_uint::from(mode)) };
+        if fd >= 0 {
+            // SAFETY: just opened, owned by nobody else.
+            return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+        }
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::EINTR) {
+            return Err(e);
+        }
+    }
+}
+
+/// The one read outside every grant: `path` must be absolute, and neither it nor the real path of what was opened
+/// may be refused by core's outside-file rule. Only a regular file is answered (opened without blocking, so a pipe
+/// cannot hang the daemon), with its real path.
+pub fn open_outside(path: &Path, env: &OutsideEnv) -> Result<(File, PathBuf), Refusal> {
+    if !path.is_absolute() {
+        return Err(Refusal::BadPath);
+    }
+    if outside::refused(path, env) {
+        return Err(Refusal::Outside);
+    }
+    let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Refusal::BadPath)?;
+    #[cfg(target_os = "linux")]
+    let first = libc::O_PATH | libc::O_CLOEXEC;
+    #[cfg(not(target_os = "linux"))]
+    let first = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
+    // SAFETY: a valid C string; the result is owned below.
+    let fd = unsafe { libc::open(c.as_ptr(), first) };
+    if fd < 0 {
+        return Err(Refusal::from_io(&io::Error::last_os_error()));
+    }
+    // SAFETY: just opened, owned by nobody else.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let real = fd_path(fd.as_fd()).map_err(|e| Refusal::from_io(&e))?;
+    if outside::refused(&real, env) {
+        return Err(Refusal::Outside);
+    }
+    // On Linux the first open only named the file (`O_PATH` reads nothing and opens no device); this one opens the
+    // same file for reading, through the descriptor, never the path again.
+    #[cfg(target_os = "linux")]
+    let fd = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let again = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+            .open(format!("/proc/self/fd/{}", fd.as_raw_fd()))
+            .map_err(|e| Refusal::from_io(&e))?;
+        OwnedFd::from(again)
+    };
+    let file = File::from(fd);
+    let meta = file.metadata().map_err(|e| Refusal::from_io(&e))?;
+    if !meta.file_type().is_file() {
+        return Err(Refusal::NotFile);
+    }
+    Ok((file, real))
+}
