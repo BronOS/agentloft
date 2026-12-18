@@ -252,7 +252,7 @@ function Pane({
   const buttons = guest ? null : <HoverButtons terminal={terminal} title={label(tab)} />
   if (lone)
     return (
-      <div className="cpane lone">
+      <div className="cpane lone" data-terminal={terminal}>
         {term}
         {buttons}
       </div>
@@ -265,6 +265,7 @@ function Pane({
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       className={`cpane${focused ? ' focus' : ''}`}
+      data-terminal={terminal}
       onMouseDown={choose}
       onContextMenu={
         guest || !onMenu

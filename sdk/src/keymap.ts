@@ -328,6 +328,7 @@ export const TAKEN: Record<Preset, string[]> = {
     'Ctrl+KeyO',
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Ctrl+Digit${n}`),
     'Ctrl+Comma',
+    'Ctrl+Period',
     'Ctrl+Equal',
     'Ctrl+Minus',
     'Ctrl+Digit0',

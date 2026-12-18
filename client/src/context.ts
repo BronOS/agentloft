@@ -37,6 +37,7 @@ export type Ask =
   | { kind: 'rename'; item: LayoutItem }
   | { kind: 'close'; terminals: number[] }
   | { kind: 'palette'; rows: readonly PaletteRow[] }
+  | { kind: 'pluginButtons'; terminal: number }
 
 /** One main window: what its parts read, and what they do through it. */
 export interface Win {

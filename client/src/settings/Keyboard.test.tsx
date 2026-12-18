@@ -59,8 +59,8 @@ describe('the scheme is this kind of device’s', () => {
     const mine = screen.getByRole('combobox', { name: 'Scheme on this computer' }) as HTMLSelectElement
     expect(mine.value).toBe('ctrl')
     expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys', 'Ctrl keys · default', 'Ctrl+Shift keys'])
-    expect(screen.getByText('This scheme takes 9 Ctrl keys from programs')).toBeTruthy()
-    expect(screen.getByText(/Ctrl\+T, Ctrl\+W, Ctrl\+J, Ctrl\+O, Ctrl\+1…9, Ctrl\+,, Ctrl\+=, Ctrl\+-, Ctrl\+0 go to agentloft/)).toBeTruthy()
+    expect(screen.getByText('This scheme takes 10 Ctrl keys from programs')).toBeTruthy()
+    expect(screen.getByText(/Ctrl\+T, Ctrl\+W, Ctrl\+J, Ctrl\+O, Ctrl\+1…9, Ctrl\+,, Ctrl\+\., Ctrl\+=, Ctrl\+-, Ctrl\+0 go to agentloft/)).toBeTruthy()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Use Ctrl+Shift' })))
     expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'keyPreset', value: { mac: 'cmd', other: 'ctrlShift' } } })
     // A Mac's scheme is not on this computer's page: a Mac keeps its own.

@@ -90,6 +90,7 @@ const MOCKUP: Record<Exclude<CommandId, 'overlays'>, Row> = {
   settings: { k: ['M+,', 'C+,', 'C+S+,'] },
   openProject: { k: ['M+O', 'C+O', 'C+S+O'] },
   palette: { k: ['S+M+P', 'C+S+P', 'C+A+S+P'], b: ['A+S+M+P', 'C+A+S+P', 'C+A+S+P'] },
+  pluginButtons: { k: ['M+.', 'C+.', 'C+S+.'] },
   copy: { k: ['M+C', 'C+S+C', 'C+S+C'] },
   paste: { k: ['M+V', 'C+S+V', 'C+S+V'] },
   clear: { k: ['M+K', 'C+S+K', 'C+S+K'] },
@@ -100,6 +101,7 @@ const MOCKUP: Record<Exclude<CommandId, 'overlays'>, Row> = {
 
 const MOCK_CODES: Record<string, string> = {
   ',': 'Comma',
+  '.': 'Period',
   '=': 'Equal',
   '-': 'Minus',
   '[': 'BracketLeft',

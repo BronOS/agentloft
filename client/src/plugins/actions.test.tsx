@@ -6,7 +6,7 @@ import { renderInApp, tab } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
 import { Switcher } from '../main/Switcher.tsx'
-import { ActionGroups, HoverButtons, PluginMenuItems } from './ActionButtons.tsx'
+import { ActionGroups, HoverButtons, PluginButtonsMenu, PluginMenuItems } from './ActionButtons.tsx'
 import { actionsAt, byPlugin, paletteActions, sameTarget } from './actions.ts'
 import { pluginRows } from './Palette.tsx'
 
@@ -143,6 +143,25 @@ describe('the plugins’ buttons in core’s places', () => {
       { actions: [review, again, note, action({ plugin: 'dev.x.notes', action: 's', place: 'tabSwitch', targets: [{ target: { terminal: 3 } }] })], guest: true },
     )
     expect(document.querySelector('[data-action]')).toBeNull()
+  })
+
+  it('⌘. lists the terminal’s hover buttons as a menu, each with its plugin; none says so', async () => {
+    HTMLElement.prototype.showPopover ??= function (this: HTMLElement) {
+      this.setAttribute('data-open', '')
+    }
+    HTMLElement.prototype.hidePopover ??= function (this: HTMLElement) {
+      this.removeAttribute('data-open')
+    }
+    const { calls } = inWindow(<PluginButtonsMenu terminal={3} title="server" onClose={() => {}} />, { actions: [review] })
+    expect(screen.getByText('Buttons on server')).toBeTruthy()
+    const item = screen.getByRole('menuitem', { name: /Review/ })
+    expect(item.textContent).toBe('ReviewReviewer')
+    fireEvent.click(item)
+    await act(async () => {})
+    expect(calls).toContainEqual({ method: 'action.press', params: { project: 'p1', plugin: 'dev.x.review', action: 'review', target: { terminal: 3 } } })
+    cleanup()
+    inWindow(<PluginButtonsMenu terminal={4} title="t4" onClose={() => {}} />, { actions: [review] })
+    expect((screen.getByRole('menuitem', { name: 'No plugin adds a button to this terminal' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('switcher_shows_from_button: the selected row has its plugin’s tab-switch buttons', async () => {

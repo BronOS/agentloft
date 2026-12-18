@@ -5,7 +5,7 @@ import type { ActionPlace, ActionTarget } from '@agentloft/sdk/protocol.gen.ts'
 import { Fragment, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Icon } from '../ui/kit.tsx'
-import { MenuItem } from '../ui/menu.tsx'
+import { ContextMenu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { actionHook, actionsAt, byPlugin, pressParams, type Shown } from './actions.ts'
 import './plugins.css'
 
@@ -103,4 +103,34 @@ export function ActionGroups({ place, target, onPress }: { place: ActionPlace; t
       ))}
     </span>
   ))
+}
+
+/** Where the buttons menu opens: the terminal's bottom-right corner, where its hover buttons are. */
+function cornerOf(terminal: number): MenuAt {
+  const el = document.querySelector<HTMLElement>(`[data-terminal="${terminal}"]`) ?? document.querySelector<HTMLElement>('.centre')
+  const r = el?.getBoundingClientRect()
+  return { x: r ? Math.max(8, r.right - 260) : 8, y: r ? Math.max(8, r.bottom - 160) : 8, back: el?.querySelector<HTMLElement>('textarea') ?? null }
+}
+
+/** ⌘.: the terminal's hover buttons as a menu, so the keyboard reaches what the pointer finds in the corner. */
+export function PluginButtonsMenu({ terminal, title, onClose }: { terminal: number | null; title: string; onClose: () => void }): ReactNode {
+  const shown = usePluginActions('terminalHover', terminal === null ? null : { terminal })
+  const press = usePress()
+  return (
+    <ContextMenu at={terminal === null ? null : cornerOf(terminal)} label={`Plugin buttons on ${title}`} onClose={onClose}>
+      <div className="al-menu-cap">{`Buttons on ${title}`}</div>
+      {shown.length === 0 ? (
+        <MenuItem disabled onSelect={() => {}}>
+          <span className="al-lbl">No plugin adds a button to this terminal</span>
+        </MenuItem>
+      ) : (
+        shown.map((s) => (
+          <MenuItem key={actionHook(s)} {...common(s)} onSelect={() => press(s)}>
+            <Inner s={s} />
+            <span className="al-hint">{s.pluginName}</span>
+          </MenuItem>
+        ))
+      )}
+    </ContextMenu>
+  )
 }

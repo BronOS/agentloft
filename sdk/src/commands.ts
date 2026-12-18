@@ -23,7 +23,7 @@ export type TabCommand =
   | 'focusDown'
 export type PanelCommand = 'leftPanel' | 'bottomPanel' | 'rightPanel'
 export type OverlayCommand = 'overlays'
-export type AppCommand = 'settings' | 'openProject' | 'palette'
+export type AppCommand = 'settings' | 'openProject' | 'palette' | 'pluginButtons'
 /** Acted on by the focused terminal itself, never by the window. */
 export type TerminalCommand = 'copy' | 'paste' | 'clear' | 'bigger' | 'smaller' | 'normal'
 export type CommandId = TabCommand | PanelCommand | OverlayCommand | AppCommand | TerminalCommand
@@ -151,6 +151,12 @@ export const COMMANDS: Record<CommandId, Command> = {
     label: 'Command palette',
     keys: three('Shift+Meta+KeyP', 'Ctrl+Shift+KeyP', 'Ctrl+Alt+Shift+KeyP'),
     browser: { cmd: 'Alt+Shift+Meta+KeyP', ctrl: 'Ctrl+Alt+Shift+KeyP' },
+  },
+  // The buttons plugins put on the focused terminal's corner, as a menu: the keyboard reaches what the pointer finds.
+  pluginButtons: {
+    area: 'In a terminal',
+    label: 'Plugin buttons on this terminal',
+    keys: three('Meta+Period', 'Ctrl+Period', 'Ctrl+Shift+Period'),
   },
   copy: { area: 'In a terminal', label: 'Copy', keys: three('Meta+KeyC', 'Ctrl+Shift+KeyC', 'Ctrl+Shift+KeyC') },
   paste: { area: 'In a terminal', label: 'Paste', keys: three('Meta+KeyV', 'Ctrl+Shift+KeyV', 'Ctrl+Shift+KeyV') },

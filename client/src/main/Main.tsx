@@ -303,6 +303,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       handlers.current.palette = () =>
         askDialog({ kind: 'palette', rows: [...coreRows(handlers.current), ...pluginRows(model, project?.id ?? null, viewed.view.focused, pressAction)] })
     byKey.current = (entry) => openEntryByKey(win, entry, model.settings?.newTabMenu ?? [])
+    // ⌘.: the focused terminal's plugin buttons, as a menu.
+    if (!guest)
+      handlers.current.pluginButtons = () => {
+        const t = viewed.view.focused
+        if (t === null) notice('Focus a terminal first: this lists the buttons plugins put on it')
+        else askDialog({ kind: 'pluginButtons', terminal: t })
+      }
     // A plugin's key presses its palette action here, as its palette row would; one it has not listed here says so.
     byPluginKey.current = (k) => {
       if (guest || !project) return
@@ -363,4 +370,5 @@ const NONE: CommandHandlers = {
   settings: null,
   openProject: null,
   palette: null,
+  pluginButtons: null,
 }

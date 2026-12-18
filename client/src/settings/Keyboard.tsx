@@ -46,9 +46,11 @@ const ROWS: TableRow[] = [
   one('overlays'),
   one('settings'),
   one('openProject'),
+  one('palette'),
   one('copy'),
   one('paste'),
   one('clear'),
+  one('pluginButtons'),
   { label: 'Text bigger, smaller, back to normal', ids: ['bigger', 'smaller', 'normal'] },
 ]
 
