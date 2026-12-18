@@ -58,6 +58,7 @@ fn deps(domains: &Arc<SqlDomains>, data: &Path) -> Deps {
         fanout: Arc::new(crate::ports::fake::RecordingFanout::default()),
         daemon: Default::default(),
         port: 0,
+        tokens: Default::default(),
     }
 }
 

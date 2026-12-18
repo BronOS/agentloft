@@ -32,6 +32,8 @@ pub struct Deps {
     pub daemon: Arc<std::sync::OnceLock<std::sync::Weak<crate::server::Daemon<crate::state::State>>>>,
     /// The daemon's own loopback port: a backend may never reach it (0: none bound, as in tests).
     pub port: u16,
+    /// The run tokens: a plugin's program gets one (`AGENTLOFT_TOKEN`), so `aloft` inside it is that plugin's child.
+    pub tokens: Arc<crate::auth::AgentTokens>,
 }
 
 #[derive(Clone)]
@@ -56,10 +58,16 @@ impl Hub {
         // The supervisor reads the registry; its links are the streams port's. The views talk to its backends.
         let registry = super::registry::build(deps);
         let links = Arc::new(super::link::Links::default());
-        let hosts = super::supervisor::build(deps, registry.clone(), links.clone());
+        // The plugins' programs, one table for the daemon (none when the lifeline cannot be made: spawns refuse).
+        let children = super::procs::children::Shim::daemon()
+            .and_then(super::procs::children::Children::new)
+            .map(Arc::new)
+            .map_err(|e| eprintln!("agentloft: plugin programs cannot start: {e}"))
+            .ok();
+        let hosts = super::supervisor::build(deps, registry.clone(), links.clone(), children.clone());
         Hub {
             views: super::views::build(deps, hosts.clone()),
-            work: super::work::Work::build(deps, registry.clone(), hosts.clone()),
+            work: super::work::Work::build(deps, registry.clone(), hosts.clone(), children),
             hosts,
             registry,
             streams: links,
