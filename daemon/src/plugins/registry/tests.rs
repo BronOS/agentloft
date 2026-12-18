@@ -241,6 +241,41 @@ fn keeping_old_data_makes_the_new_source_the_origin() {
     assert_eq!(next, Judged::Ok { downgrade: false, old_data: None }, "an update from the new source");
 }
 
+/// A commit the cached index revokes is refused at stage and at install, so approving it cannot clear the revocation
+/// and run it until the next fetch.
+#[test]
+fn a_revoked_commit_is_refused_at_stage_and_install() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    let (manifest, hash) = read_manifest(dir.path(), false).unwrap();
+    let revoked = super::super::index::Revoked {
+        id: "dev.a.b".into(),
+        commit: Some("c0ffee".into()),
+        reason: "it sends your files away".into(),
+    };
+    let index = super::super::index::Index { revoked: vec![revoked], ..Default::default() };
+    *w.plugins.index.lock().unwrap() =
+        Some(IndexCache { index, commit: "i1".into(), url: "https://example.dev/i".into(), at: 0 });
+    let source = |commit: &str| PluginSource::Git {
+        url: "https://example.dev/p".into(),
+        tag: "v1".into(),
+        commit: commit.into(),
+    };
+    let refused = w.plugins.judge_stage(&manifest, &source("c0ffee")).unwrap_err();
+    assert!(refused.message.contains("it sends your files away"), "{}", refused.message);
+    let install = |commit: &str| Install {
+        manifest: manifest.clone(),
+        hash: hash.clone(),
+        source: source(commit),
+        package: None,
+        enable_in: None,
+        delete_old_data: false,
+    };
+    assert!(w.plugins.install(install("c0ffee")).is_err(), "not at approval either");
+    assert!(w.plugins.row(&id("dev.a.b")).is_none());
+    assert!(w.plugins.judge_stage(&manifest, &source("beef")).is_ok(), "another commit is not revoked");
+}
+
 #[test]
 fn a_revoked_plugin_stops() {
     let w = World::new();

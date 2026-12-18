@@ -215,6 +215,7 @@ impl Plugins {
     /// adds may be taken. Answers whether it is a downgrade, and the source of data kept from another origin.
     pub fn judge_stage(&self, m: &Manifest, source: &PluginSource) -> Result<(bool, Option<PluginSource>), WireError> {
         use super::install::{Judged, judge};
+        self.not_revoked(&m.id, source)?;
         let (downgrade, old_data) = match judge(&self.before(&m.id), &m.version, source) {
             Judged::OtherOrigin { first } => {
                 return Err(refused(format!("{} is installed from {}: uninstall it first", m.id.0, describe(&first))));
@@ -319,9 +320,26 @@ impl Plugins {
             .collect()
     }
 
-    /// Installs or updates. The caller has checked the approval, the stage, the downgrade and old-data choices.
+    /// Refuses a commit the last index read revokes: staging and approving it would clear the revocation and run it
+    /// until the next fetch. A linked folder has no commit; only a revocation of the whole id reaches it, and the
+    /// index speaks of its repositories, not of folders, so it is not checked.
+    fn not_revoked(&self, id: &PluginId, source: &PluginSource) -> Result<(), WireError> {
+        let commit = match source {
+            PluginSource::Linked { .. } => return Ok(()),
+            PluginSource::Git { commit, .. } | PluginSource::Index { commit, .. } => commit,
+        };
+        let cache = self.index.lock().expect("index");
+        match cache.as_ref().and_then(|c| c.index.revocation(&id.0, Some(commit))) {
+            Some(reason) => Err(refused(format!("its index revoked this version: {}", crate::label::clean(reason)))),
+            None => Ok(()),
+        }
+    }
+
+    /// Installs or updates. The caller has checked the approval, the stage, the downgrade and old-data choices; a
+    /// revoked commit is refused here too (the index may have been read between stage and approval).
     pub fn install(&self, i: Install) -> Result<PluginRow, WireError> {
         let id = i.manifest.id.clone();
+        self.not_revoked(&id, &i.source)?;
         let before = self.row(&id);
         if i.delete_old_data && before.as_ref().is_some_and(|r| r.state == RowState::Removed) {
             self.delete_data(&id)?;
