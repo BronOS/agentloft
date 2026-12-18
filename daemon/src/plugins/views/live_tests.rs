@@ -530,6 +530,35 @@ async fn a_late_run_end_keeps_the_next_runs_handles() {
     assert_eq!(w.views.list(&key(), None, None)[0].sub, Some(taken), "the new run's handle stays");
 }
 
+/// A placement's handle is taken once per run, however many callers ask at once: they all get the same sub, and no
+/// other sub is left open (one added and dropped would never be signalled). A stress test: it may pass by luck
+/// before the fix, but never fails after it.
+#[test]
+fn concurrent_takes_of_one_handle_leave_one_sub() {
+    for _ in 0..50 {
+        let w = world();
+        let opened = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+        w.hosts.new_run(&key());
+        let subs = w.hosts.subs(&key()).unwrap();
+        let barrier = std::sync::Barrier::new(8);
+        let got: Vec<SubId> = std::thread::scope(|s| {
+            let takers: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        w.views.list(&key(), None, None)[0].sub.expect("a handle")
+                    })
+                })
+                .collect();
+            takers.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(got.iter().all(|s| *s == got[0]), "one handle: {got:?}");
+        let open: Vec<u32> = (1..=8).filter(|n| subs.is_open(SubId(*n))).collect();
+        assert_eq!(open, vec![got[0].0], "no other sub left open");
+        let _ = opened;
+    }
+}
+
 /// A listed placement carries the handle open gives (row 37): the same sub while it is open, a sub of the new run
 /// after a restart, and its close signals that sub.
 #[test]
