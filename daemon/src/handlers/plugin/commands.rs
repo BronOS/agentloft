@@ -171,7 +171,15 @@ fn caller(
         Identity::PluginChild { id, project, .. } => {
             let project = match project {
                 Some(own) => own.clone(),
-                None => by_cwd()?,
+                // An app plugin's program reaches only a project its own plugin is on in.
+                None => {
+                    let named = by_cwd()?;
+                    let on = s.plugins.registry.record(id).is_some_and(|r| r.on.contains(&named));
+                    if !on {
+                        return Err(refused("the calling plugin is not on in this project").because("notOn"));
+                    }
+                    named
+                }
             };
             Ok((FromPrincipal::Plugin { plugin: id.clone() }, CommandCaller::Plugin, project))
         }

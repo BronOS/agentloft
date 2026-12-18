@@ -367,3 +367,53 @@ async fn a_ctx_call_inside_an_event_handler_is_the_emitters_act() {
     let asked = r.start(inbox(), "host.services.available", json!({"name": "calendar"}), Some(call)).await.unwrap();
     assert!(asked.is_ok(), "a ctx call for the event: {asked:?}");
 }
+
+/// A call a guest's act caused stays in the guest's project: an app plugin on in two projects, handling the guest of
+/// p1, may not call (or emit to) a service in p2 for that guest, where p1's guests never see the provider.
+#[tokio::test(start_paused = true)]
+async fn a_guest_cause_stays_in_its_project() {
+    const APP: &str = "dev.example.app";
+    let r = rig();
+    r.fake.mem.seed_project("p2", "p2", "/srv/p2".into());
+    let mut user =
+        record(APP, PluginScope::App, json!({"uses": {"calendar": "^1.0"}, "provides": {"calendar": "1.0"}}));
+    user.on = ["p1", "p2"].iter().map(|p| ProjectId(p.to_string())).collect();
+    let mut cal2 = record(CAL2, PluginScope::App, json!({"provides": {"calendar": "1.0"}}));
+    cal2.on = [ProjectId("p2".into())].into();
+    for rec in [user, cal2] {
+        r.registry.add(rec.clone());
+        r.fake.mem.set_plugin(Arc::new(rec));
+    }
+    r.registry.pick("p2", "calendar", CAL2);
+    let guest = CallFrom {
+        principal: FromPrincipal::Guest { access: agentloft_protocol::GuestAccess::Read },
+        client: Some(7),
+        project: Some(ProjectId("p1".into())),
+        chain: Vec::new(),
+        guest: None,
+    };
+    let (sup, k) = (r.sup.clone(), key(APP, None));
+    let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
+    tokio::spawn(async move { sup.call(k, what, Some(guest), Instant::now() + Duration::from_secs(60)).await });
+    let mut cause = None;
+    for _ in 0..10_000 {
+        cause = (1..20).find(|n| r.sup.pending(&key(APP, None), agentloft_protocol::CallId(*n)).is_some());
+        if cause.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let cause = cause.expect("the guest's call is pending");
+    let app = crate::state::plugin(APP, None);
+    let in_p2 = json!({"name": "calendar", "method": "today", "args": {}, "project": "p2"});
+    let err = r.start(app.clone(), "host.services.call", in_p2.clone(), Some(cause)).await.unwrap().unwrap_err();
+    assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("otherProject")), "{err:?}");
+    let emit = json!({"name": "calendar", "event": "e", "data": {}, "project": "p2"});
+    let err = r.start(app.clone(), "host.services.emit", emit, Some(cause)).await.unwrap().unwrap_err();
+    assert_eq!(err.reason.as_deref(), Some("otherProject"));
+    assert!(r.seen.lock().unwrap().calls.is_empty(), "no provider was asked");
+    // The guest's own project, and the plugin's own work in p2, pass.
+    let in_p1 = json!({"name": "calendar", "method": "today", "args": {}, "project": "p1"});
+    r.start(app.clone(), "host.services.call", in_p1, Some(cause)).await.unwrap().unwrap();
+    r.start(app, "host.services.call", in_p2, None).await.unwrap().unwrap();
+}

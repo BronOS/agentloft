@@ -217,3 +217,26 @@ fn a_backends_error_keeps_its_code_reason_and_retry() {
     let w = super::from_plugin(e(PluginErrorCode::Limited, Some(9)));
     assert_eq!((w.code, w.retry_ms), (ErrorCode::Limited, Some(9)));
 }
+
+/// A plugin's error text reaches people (aloft prints it, the client shows it): it is cleaned of controls (no
+/// terminal escapes: a window title, the clipboard, a link) and cut, once, where the daemon takes it in.
+#[test]
+fn a_backends_error_text_is_cleaned_and_cut() {
+    use agentloft_protocol::{AgentloftError, PluginErrorCode};
+    let e = AgentloftError {
+        code: PluginErrorCode::Failed,
+        message: format!("X\x1b]0;PWNED\x07\x1b[31mRED\u{202e}{}", "y".repeat(10_000)),
+        reason: Some(format!("why\x1b[2J{}", "z".repeat(1000))),
+        retry_ms: None,
+    };
+    let w = super::from_plugin(e);
+    assert!(
+        !w.message.contains('\x1b') && !w.message.contains('\x07') && !w.message.contains('\u{202e}'),
+        "{:?}",
+        w.message
+    );
+    assert!(w.message.starts_with("X"), "{:?}", w.message);
+    assert!(w.message.chars().count() <= super::ERROR_TEXT_MAX + 1, "{}", w.message.chars().count());
+    let reason = w.reason.unwrap();
+    assert!(!reason.contains('\x1b') && reason.chars().count() <= super::ERROR_REASON_MAX + 1, "{reason:?}");
+}

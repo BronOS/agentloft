@@ -178,6 +178,16 @@ impl Drop for HoldGuard {
     }
 }
 
+/// The most subscriptions (watches and handles, every kind together) one backend holds open at once.
+pub const SUBS_MAX: usize = 256;
+
+/// What a handler answers when [`Subs::add`] refuses: the backend holds [`SUBS_MAX`] open.
+pub fn subs_full() -> WireError {
+    let mut e = WireError::new(ErrorCode::Limited, format!("this backend holds {SUBS_MAX} open watches and handles"));
+    e.retry_ms = Some(1000);
+    e.because("busy")
+}
+
 /// A backend's open subscriptions (watches and handles): each has an id and what ends it on the daemon's side,
 /// run when it is removed or when the backend ends.
 #[derive(Default)]
@@ -199,9 +209,15 @@ impl Subs {
         Subs { inner: Mutex::new(SubsInner { last, open: HashMap::new() }) }
     }
 
-    /// A new subscription; `on_drop` ends it on the daemon's side.
+    /// A new subscription; `on_drop` ends it on the daemon's side. None, with `on_drop` run at once, when the backend
+    /// holds [`SUBS_MAX`] open (answer [`subs_full`]).
     pub fn add(&self, on_drop: impl FnOnce() + Send + 'static) -> Option<SubId> {
         let mut s = self.inner.lock().expect("subs lock");
+        if s.open.len() >= SUBS_MAX {
+            drop(s);
+            on_drop();
+            return None;
+        }
         s.last = s.last.checked_add(1)?;
         let id = SubId(s.last);
         s.open.insert(id, Box::new(on_drop));
@@ -552,6 +568,21 @@ mod tests {
         assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Limited, Some(reason::TOO_BIG)));
         let deep = json!({"a": ["x".repeat(MAX_PLUGIN_DATA / 2), "y".repeat(MAX_PLUGIN_DATA / 2)]});
         assert!(within_message_cap(&deep).is_err(), "counted across the whole value");
+    }
+
+    /// One backend holds at most SUBS_MAX open subscriptions of every kind together: a loop of watches makes no
+    /// unbounded tasks. A closed one frees its place.
+    #[test]
+    fn subs_are_capped_per_backend() {
+        let subs = Subs::default();
+        let open: Vec<SubId> = (0..SUBS_MAX).map(|_| subs.add(|| {}).expect("a place")).collect();
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let e = ended.clone();
+        assert!(subs.add(move || e.store(true, std::sync::atomic::Ordering::SeqCst)).is_none(), "one past the cap");
+        assert!(ended.load(std::sync::atomic::Ordering::SeqCst), "a refused one is ended at once");
+        assert!(subs.remove(open[0]));
+        assert!(subs.add(|| {}).is_some());
+        assert_eq!(subs_full().code, ErrorCode::Limited);
     }
 
     #[test]

@@ -12,6 +12,10 @@ use crate::state::State;
 
 /// The most a hold's reason may say (it is shown on the plugin's page).
 pub const HOLD_REASON_MAX: usize = 200;
+/// The most of a backend's error message passed on (it is shown to people).
+pub const ERROR_TEXT_MAX: usize = 300;
+/// The most of a backend's error reason passed on (a word for code).
+pub const ERROR_REASON_MAX: usize = 64;
 
 pub fn register(r: &mut Router<State>) {
     r.add::<HostReady>(|s, c, _| {
@@ -65,7 +69,20 @@ fn refused(message: &str) -> WireError {
     WireError::new(ErrorCode::Refused, message)
 }
 
-/// A backend's error, as the daemon passes it on to whoever made the call.
+/// A plugin's text as people see it: cleaned as a label (no controls, so no terminal escapes; no bidi or invisible
+/// format characters), trimmed and cut to `max` characters, with "…" where it was cut.
+fn shown(text: &str, max: usize) -> String {
+    let clean = crate::label::clean(text);
+    let clean = clean.trim();
+    if clean.chars().count() <= max {
+        return clean.to_string();
+    }
+    let mut cut: String = clean.chars().take(max).collect();
+    cut.push('…');
+    cut
+}
+
+/// A backend's error, as the daemon passes it on to whoever made the call: its text cleaned and cut once, here.
 pub fn from_plugin(e: AgentloftError) -> WireError {
     let code = match e.code {
         PluginErrorCode::Refused => ErrorCode::Refused,
@@ -76,8 +93,8 @@ pub fn from_plugin(e: AgentloftError) -> WireError {
         PluginErrorCode::Cancelled => ErrorCode::Cancelled,
         PluginErrorCode::Unavailable => ErrorCode::Unavailable,
     };
-    let mut w = WireError::new(code, e.message);
-    w.reason = e.reason;
+    let mut w = WireError::new(code, shown(&e.message, ERROR_TEXT_MAX));
+    w.reason = e.reason.map(|r| shown(&r, ERROR_REASON_MAX));
     w.retry_ms = if code == ErrorCode::Limited { e.retry_ms } else { None };
     w
 }
