@@ -32,6 +32,8 @@ pub(crate) struct Running {
     pub stop_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     /// For each stop asked: whether a turn-off of its plugin was held then.
     pub off_held: Mutex<Vec<bool>>,
+    /// For each stop asked: the projects its plugin was on then.
+    pub on_at_stop: Mutex<Vec<(PluginId, Vec<ProjectId>)>>,
     offs: Arc<Mutex<Vec<(u64, PluginId)>>>,
     next_off: std::sync::atomic::AtomicU64,
 }
@@ -89,6 +91,9 @@ impl Hosts for Running {
         let row = self.registry.get().and_then(|reg| reg.row(p)).map(|row| format!("{:?} {}", row.state, row.version));
         self.stops.lock().unwrap().push((p.clone(), r, row));
         self.off_held.lock().unwrap().push(self.offs.lock().unwrap().iter().any(|(_, plugin)| plugin == p));
+        let on =
+            self.registry.get().and_then(|reg| reg.row(p)).map(|row| row.on.into_iter().collect()).unwrap_or_default();
+        self.on_at_stop.lock().unwrap().push((p.clone(), on));
         let stop = self.inner.stop(p, at, r);
         match self.stop_gate.lock().unwrap().clone() {
             Some(gate) => Box::pin(async move {
