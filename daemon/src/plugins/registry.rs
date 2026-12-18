@@ -653,6 +653,13 @@ impl Plugins {
     fn drop_data_files(&self, id: &PluginId) -> Result<(), WireError> {
         self.secrets.delete_plugin(&id.0).map_err(super::secret_store::wire)?;
         let _ = std::fs::remove_dir_all(self.dirs.data.join(&id.0));
+        // Its backends' own folders hold what Deno keeps for it (its localStorage): the app's and every project's.
+        let host = |name: &str| name == id.0 || name.strip_prefix(&id.0).is_some_and(|rest| rest.starts_with('@'));
+        for entry in std::fs::read_dir(&self.dirs.hosts).into_iter().flatten().flatten() {
+            if entry.file_name().to_str().is_some_and(host) {
+                remove_sealed(&entry.path());
+            }
+        }
         // Its log is its data too: the file and the one rotated before it.
         for name in [format!("{}.log", id.0), format!("{}.log.1", id.0)] {
             let _ = std::fs::remove_file(self.dirs.logs.join(name));
@@ -680,6 +687,24 @@ impl Plugins {
 
 fn provides(m: &Manifest, service: &str) -> bool {
     m.contributes.services.as_ref().is_some_and(|s| s.provides.contains_key(service))
+}
+
+/// Removes a folder the daemon made read only (a backend's own folder): each folder gets its write bit back first, links
+/// never followed.
+fn remove_sealed(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fn open_up(dir: &Path) {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                open_up(&entry.path());
+            }
+        }
+    }
+    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+        open_up(dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 fn canonical(path: &Path) -> Option<PathBuf> {
