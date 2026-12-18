@@ -15,6 +15,7 @@ use crate::layout::{self, Place};
 use crate::ports::Time;
 
 pub mod live;
+pub mod typed;
 
 #[cfg(test)]
 mod tests;

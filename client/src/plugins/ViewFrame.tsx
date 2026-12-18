@@ -132,8 +132,10 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       ...(props.current.activation ? { activation: props.current.activation } : {}),
       init: () => {
         const q = props.current
+        const { kind, ...place } = q.host
         return {
-          ...q.host,
+          host: kind,
+          ...place,
           from: attached.from,
           ...(attached.params === undefined ? {} : { params: attached.params }),
           theme: q.theme,

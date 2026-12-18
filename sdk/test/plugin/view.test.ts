@@ -50,10 +50,28 @@ describe('the page module', () => {
     owner.close()
     const guest = harness()
     const { params: _, ...init } = INIT
-    await ready(guest, { ...init, from: { access: 'read', client: 9 } })
+    await ready(guest, { ...init, from: { principal: { kind: 'guest', access: 'read' }, client: 9, project: 'p_one' } })
     assert.equal(guest.view.params, undefined)
     assert.equal(guest.view.from.access, 'read')
     guest.close()
+  })
+
+  it('the_page_reads_the_daemons_from_as_access_and_client', async () => {
+    const owner = harness()
+    await ready(owner)
+    assert.deepEqual(owner.view.from, { access: 'owner', client: 7 }, 'nothing else of the daemon\'s From')
+    owner.close()
+    for (const access of ['read', 'write'] as const) {
+      const guest = harness()
+      await ready(guest, { ...INIT, from: { principal: { kind: 'guest', access }, client: 9 } })
+      assert.deepEqual(guest.view.from, { access, client: 9 })
+      guest.close()
+    }
+    // Not a person: the narrowest access.
+    const other = harness()
+    await ready(other, { ...INIT, from: { principal: { kind: 'plugin', plugin: 'dev.x' }, client: 3 } })
+    assert.deepEqual(other.view.from, { access: 'read', client: 3 })
+    other.close()
   })
 
   it('the_queue_refuses_past_its_cap', async () => {

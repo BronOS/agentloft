@@ -87,6 +87,26 @@ fn install(d: &SqlDomains, id: &str, on: &[&ProjectId], actions: serde_json::Val
     d.set_plugin(Arc::new(r));
 }
 
+/// An app plugin on in `on`, with these contributions.
+fn install_with(d: &SqlDomains, id: &str, on: &[&ProjectId], contributes: serde_json::Value) {
+    d.store()
+        .write(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO plugins (id, version, source_json, first_source, manifest_json, manifest_hash,
+                     grants_json, state)
+                 VALUES (?1, '1.0.0', '{}', '{}', '{}', 'h', '{}', 'ok')",
+                [id],
+            )
+        })
+        .unwrap();
+    let on: Vec<&str> = on.iter().map(|p| p.0.as_str()).collect();
+    let mut r = test_record(id, PluginScope::App, &on, Default::default());
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = contributes;
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    d.set_plugin(Arc::new(r));
+}
+
 fn world() -> World {
     let root = tempfile::tempdir().unwrap();
     let clock = Arc::new(FixedClock(Mutex::new(Time(1_000_000))));
@@ -139,6 +159,7 @@ fn placement(w: &World, by: &str, view: &str, project: &ProjectId) -> PlacementI
         title: None,
         hosts: vec![ViewHost::Tab],
         spot: Spot::Tab,
+        overlay: None,
     };
     match w.d.open_placement(new).unwrap() {
         crate::ports::Opened::New(r) | crate::ports::Opened::Existing(r) => r,
@@ -338,4 +359,59 @@ fn a_guest_snapshot_has_no_actions() {
         plugins: [plugin("a")].into(),
     };
     assert_eq!(crate::access::view_snapshot(&guest, &full).actions, None);
+}
+
+#[test]
+fn an_action_sees_the_daemons_opener() {
+    let w = world();
+    // "ed" shows file overlays; "a" puts Edit on them, and a button on ed's own type, which is not a's to use.
+    install_with(
+        &w.d,
+        "ed",
+        &[&w.p],
+        serde_json::json!({
+            "views": [
+                { "id": "file", "page": "f/index.html", "hosts": ["overlay"], "title": "F", "overlayType": "file" },
+                { "id": "item", "page": "i/index.html", "hosts": ["overlay"], "title": "I", "overlayType": "ed/item" }
+            ],
+            "overlayTypes": [{ "name": "item" }]
+        }),
+    );
+    install_with(
+        &w.d,
+        "a",
+        &[&w.p],
+        serde_json::json!({ "actions": [
+            { "id": "edit", "label": "Edit", "place": "overlayToolbar", "overlayType": "file" },
+            { "id": "theirs", "label": "T", "place": "overlayToolbar", "overlayType": "ed/item" },
+            { "id": "untyped", "label": "U", "place": "overlayToolbar" }
+        ] }),
+    );
+    let data = agentloft_protocol::OverlayData { kind: "file".into(), data: serde_json::json!({ "path": "src/a.rs" }) };
+    let open = |overlay: Option<agentloft_protocol::OverlayData>, project: &ProjectId| NewPlacement {
+        project: project.clone(),
+        plugin: plugin("ed"),
+        view: "file".into(),
+        key: None,
+        params: None,
+        title: None,
+        hosts: vec![ViewHost::Overlay],
+        spot: Spot::Overlay { size: None, by: plugin("ed") },
+        overlay,
+    };
+    w.d.open_placement(open(Some(data.clone()), &w.p)).unwrap();
+    w.d.open_placement(open(None, &w.p)).unwrap();
+    let own = agentloft_protocol::OverlayData { kind: "ed/item".into(), data: serde_json::json!({ "id": 1 }) };
+    w.d.open_placement(NewPlacement { view: "item".into(), ..open(Some(own), &w.p) }).unwrap();
+    let typed = ActionTarget::Overlay(data.clone());
+    assert_eq!(targets(&w, "edit"), vec![typed.clone()], "the typed one only, with the daemon's data");
+    assert!(targets(&w, "theirs").is_empty(), "another plugin's own type");
+    assert!(targets(&w, "untyped").is_empty());
+    let forged =
+        agentloft_protocol::OverlayData { kind: "file".into(), data: serde_json::json!({ "path": "/etc/passwd" }) };
+    assert!(press(&w, "edit", &w.p, ActionTarget::Overlay(forged)).is_err(), "data the daemon did not record");
+    press(&w, "edit", &w.p, typed.clone()).unwrap();
+    let calls = w.hosts.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].what, CallPayload::Action { action: "edit".into(), target: typed });
 }

@@ -1,10 +1,13 @@
 //! A client's side of a view's placement: attach (an instance, its URL and nonce), detach, shown, dirty, and a
-//! person's close. `post`, `act` and `answerClose` are not built yet: they answer `unavailable`.
+//! person's close, a page's message (`post`) and its link or copy (`act`). `answerClose` is not built yet: it answers
+//! `unavailable`.
 
 use agentloft_protocol::{
     CallFrom, Empty, ErrorCode, FromPrincipal, GuestAccess, Target, ViewActCall, ViewAnswerClose, ViewAttach,
     ViewClose, ViewDetach, ViewDirty, ViewLeft, ViewPost, ViewShownSet, WireError,
 };
+
+use futures_util::FutureExt;
 
 use crate::access::{Identity, Resolved};
 use crate::plugins::ports::Attacher;
@@ -35,7 +38,15 @@ pub fn register(r: &mut Router<State>) {
         }
         s.plugins.views.close(p.placement, "person").map(|()| Empty {}).map_err(HandlerError)
     });
-    super::stub::<ViewPost>(r);
+    r.add_later::<ViewPost>(crate::router::Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move {
+            let deadline =
+                std::time::Instant::now() + call.deadline.saturating_duration_since(tokio::time::Instant::now());
+            s.plugins.views.post(call.connection, p, deadline).await.map(|()| Empty {}).map_err(HandlerError)
+        }
+        .boxed()
+    });
     r.add::<ViewActCall>(|s, caller, p| {
         s.plugins.views.act(caller.connection, &p).map(|()| Empty {}).map_err(HandlerError)
     });

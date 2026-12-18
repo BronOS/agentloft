@@ -110,8 +110,14 @@ view.onMessage((m) => render(m))
 const state = await view.request({ q: 'state' })
 ```
 
-- **Load the module from `/sdk/1/view.js`**, the daemon's newest 1.x. A view's CSP allows scripts only from the
-  plugin's own path and the SDK's: no inline scripts, no CDNs.
+- **Load the module from `/sdk/1/view.js`**, the daemon's newest 1.x.
+- **Scripts are files.** A view's CSP runs scripts only from files in the plugin's package and the SDK's path. An
+  inline `<script>`, an `onclick="…"` attribute, a `javascript:` URL, `eval` and a CDN are all blocked. Put the code in
+  a file beside the page and load it with `<script type="module" src="./page.js"></script>`. Inline styles are
+  allowed.
+- **No storage in the page.** The page runs sandboxed, with no origin of its own: reading `localStorage`,
+  `sessionStorage`, `indexedDB` or `document.cookie` throws. Keep state in the backend (`ctx.storage`) and ask for it
+  with `view.request`. The page fetches only its own blobs, never another site.
 - **Messages**: `post` and `request` (with a deadline) go to the backend's `ctx.views.onMessage`; what that handler
   returns answers the `request`. At most 1 MiB; a top-level key starting with `$` is core's and refused. Before the
   window connects the page, up to 256 messages or 4 MiB wait; past that a post is refused. Messages from the backend

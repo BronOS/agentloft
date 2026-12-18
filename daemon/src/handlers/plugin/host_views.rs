@@ -1,5 +1,5 @@
-//! A backend's view placements: open, close, raise, set its words, list. `reveal`, `post` and `watch` are not
-//! built yet: they answer `unavailable`.
+//! A backend's view placements: open, close, raise, set its words, list, and a message to one page (`post`).
+//! `reveal` and `watch` are not built yet: they answer `unavailable`.
 
 use agentloft_protocol::{
     Empty, HostViewsClose, HostViewsList, HostViewsListResult, HostViewsOpen, HostViewsPost, HostViewsRaise,
@@ -27,6 +27,9 @@ pub fn register(r: &mut Router<State>) {
         Ok(HostViewsListResult { placements: s.plugins.views.list(&key.plugin, p.view.as_deref(), project) })
     });
     super::stub::<HostViewsReveal>(r);
-    super::stub::<HostViewsPost>(r);
+    r.add::<HostViewsPost>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        s.plugins.views.deliver(&key, p).map(|()| Empty {}).map_err(HandlerError)
+    });
     super::stub::<HostViewsWatch>(r);
 }

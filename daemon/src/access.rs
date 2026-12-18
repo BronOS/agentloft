@@ -626,8 +626,9 @@ macro_rules! owner_only {
 owner_only!(PluginChanged, PluginRemoved, HostChanged, ActionChanged);
 
 /// A view as a guest sees it: who opened it is not said.
+/// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine).
 fn guest_view(view: &ViewInfo) -> ViewInfo {
-    ViewInfo { opener: None, ..view.clone() }
+    ViewInfo { opener: None, overlay_type: None, ..view.clone() }
 }
 
 /// Whether a guest may see a view's placement in a list (the snapshot): one of its project's main-area tabs, of a

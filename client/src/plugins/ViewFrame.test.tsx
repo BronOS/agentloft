@@ -196,7 +196,9 @@ describe('a view frame', () => {
       port.addEventListener('message', (e) => res(e.data as Record<string, unknown>), { once: true })
       port.start()
     })
-    expect(first).toMatchObject({ t: 'init', kind: 'tab', width: 800, height: 600, backend: 'up', blob: '/v/tK/blob', theme: THEME })
+    // The page reads where it is shown as `host` (view.host); `kind` is the name only in a later host message.
+    expect(first).toMatchObject({ t: 'init', host: 'tab', width: 800, height: 600, backend: 'up', blob: '/v/tK/blob', theme: THEME })
+    expect(first).not.toHaveProperty('kind')
     expect((first.keys as { declared: unknown[] }).declared).toHaveLength(1)
     port.close()
   })

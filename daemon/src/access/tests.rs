@@ -658,7 +658,11 @@ fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHos
         backend: agentloft_protocol::Backend::Up,
         dirty: false,
         hosts: vec![place],
-        overlay_type: None,
+        // A typed overlay's data can name a path on the owner's machine.
+        overlay_type: Some(agentloft_protocol::OverlayData {
+            kind: "file".into(),
+            data: serde_json::json!({ "path": FOLDER }),
+        }),
         opener: Some(pid("b")),
         keys: Vec::new(),
     }
@@ -777,7 +781,7 @@ proptest! {
             .map(|v| v.placement)
             .collect();
         prop_assert_eq!(seen.views.iter().map(|v| v.placement).collect::<Vec<_>>(), views);
-        prop_assert!(seen.views.iter().all(|v| v.opener.is_none()));
+        prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none()));
         prop_assert_eq!(seen.seq, full.seq, "the seq is the connection's, whoever asks");
         prop_assert!(!serde_json::to_string(&seen).unwrap().contains(FOLDER));
     }
