@@ -20,6 +20,8 @@ const settings: Settings = {
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
+  pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
+  pluginKeys: [],
 }
 
 function app(login: 'on' | 'off' | 'foreign', answer: 'on' | 'off' | 'foreign' | 'denied' = 'on'): Bridge {

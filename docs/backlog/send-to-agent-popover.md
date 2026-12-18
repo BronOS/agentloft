@@ -7,7 +7,7 @@ added: 2026-12-17
 
 API 1.0 holds the calls (`sendToAgent` in a page, `ctx.views.onSendText` and `onSendOutcome` in a backend, the
 outcome of ADR 0016), so Step 4's plugins can be written against them. In Step 3.3 nothing answers them: there are
-no agents yet, so no send gate and no confirm popover (D10).
+no agents yet, so no send gate and no confirm popover.
 
 Step 3.4 (agents) builds both: core's popover over the view (core's dialog, armed after a moment, never the
 plugin's), the text through the send gate, and the outcome back to the caller. Until then `sendToAgent` answers

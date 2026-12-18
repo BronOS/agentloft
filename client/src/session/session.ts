@@ -80,6 +80,11 @@ const TOPICS = [
   'terminal.changed',
   'settings.changed',
   'access.changed',
+  'plugin.changed',
+  'plugin.removed',
+  'action.changed',
+  'view.changed',
+  'view.removed',
 ] as const satisfies readonly (keyof Events)[]
 
 export function backoffMs(attempt: number): number {

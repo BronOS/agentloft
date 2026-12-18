@@ -5,6 +5,17 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+use agentloft_protocol::HostNotify;
+
+use crate::router::Router;
+use crate::state::State;
+
+/// The handler waits for the hub (the owner's clients and the plugin log); until then `host.notify` answers
+/// `unavailable`.
+pub fn register(r: &mut Router<State>) {
+    super::stub::<HostNotify>(r);
+}
+
 /// Notices a plugin may show in [`WINDOW`].
 pub const PER_MINUTE: usize = 6;
 pub const WINDOW: Duration = Duration::from_secs(60);

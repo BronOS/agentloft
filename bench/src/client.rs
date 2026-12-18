@@ -119,7 +119,7 @@ impl Client {
         self.next_id += 1;
         let (tx, rx) = oneshot::channel();
         self.pending.lock().expect("pending lock").insert(id, tx);
-        let request = ClientMessage::Request { id, method: method.into(), params };
+        let request = ClientMessage::Request { id, method: method.into(), params, cause: None, timeout_ms: None };
         self.sink.send(text(&request)).await.map_err(|e| format!("{method}: {e}"))?;
         Ok(Call(rx))
     }

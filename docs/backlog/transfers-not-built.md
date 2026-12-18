@@ -10,7 +10,7 @@ the tokens, the temp-then-link writer, the name checks, the paste of uploaded pa
 gate for remote windows. None of it is built after Step 3.2.
 
 `ctx.transfers.offer(path)` is in plugin API 1.0, with its capability `transfers.offer`, and answers `unavailable`
-in Step 3.3 (D25). Building it adds a route class beside the view ticket's (ADR 0028), a download in the client and
+in Step 3.3. Building it adds a route class beside the view ticket's (ADR 0028), a download in the client and
 the desktop's Reveal in Finder. Foundations §6 leaves the token, writer and gate rules to the Step 3.1 and 3.6
 designs, from the rows of `docs/v1-invariants.md` section 6. 3.1 did not take them; which step builds them is not
 decided.

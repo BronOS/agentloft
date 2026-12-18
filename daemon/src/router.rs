@@ -4,13 +4,88 @@
 //! state, checks the grant rule, and only then runs the handler.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use agentloft_protocol::{ErrorCode, Method, WireError, all_methods};
+use agentloft_protocol::generate::{is_plugin_child_method, is_plugin_method};
+use agentloft_protocol::{CallFrom, CallId, ErrorCode, Method, Target, WireError, all_methods};
+use futures_util::future::{AbortHandle, BoxFuture};
 use serde_json::Value;
+use tokio::time::Instant;
 
 use crate::access::{Identity, Lookup, allows};
 use crate::outbox::Outbox;
+
+/// Work left for after an answer is queued.
+pub type Afters = Vec<Box<dyn FnOnce() + Send>>;
+
+/// The most deferred calls one connection may have waiting; one more is `limited`.
+pub const MAX_IN_FLIGHT: usize = 64;
+
+/// What a request asks besides its method and params: the pending call it acts for (`for`), and how long its caller
+/// waits (`timeoutMs`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ask {
+    pub cause: Option<u32>,
+    pub timeout_ms: Option<u32>,
+}
+
+/// A deferred method's time limit: what a call gets when it asks for nothing, and the most it may ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    pub default: Duration,
+    pub max: Duration,
+}
+
+impl Limit {
+    /// Every deferred method's unless it says otherwise: 10 s, at most 60 s.
+    pub const DEFAULT: Limit = Limit { default: Duration::from_secs(10), max: Duration::from_secs(60) };
+
+    /// A method that takes a fixed, longer time (signing in, fetching a package): `default` is also its most.
+    pub const fn fixed(secs: u64) -> Limit {
+        Limit { default: Duration::from_secs(secs), max: Duration::from_secs(secs) }
+    }
+
+    /// The time a call gets: its `timeoutMs` if it gave one, which may not pass the most.
+    fn of(self, ask: Ask) -> Result<Duration, WireError> {
+        match ask.timeout_ms.map(|ms| Duration::from_millis(ms.into())) {
+            None => Ok(self.default),
+            Some(asked) if asked <= self.max && !asked.is_zero() => Ok(asked),
+            Some(_) => Err(wire(ErrorCode::BadParams, format!("timeoutMs is 1 to {}", self.max.as_millis()))),
+        }
+    }
+}
+
+/// How a request is answered: now, or by a future the connection awaits beside its other requests, until its
+/// deadline. The future yields the answer and the work its handler left for after it.
+pub enum Answer {
+    Now(Result<Value, WireError>),
+    Later { deadline: Instant, future: BoxFuture<'static, (Result<Value, WireError>, Afters)> },
+}
+
+/// A request's answer and the work its handler left for after the answer is queued (only on success).
+pub struct Dispatched {
+    pub answer: Answer,
+    pub after: Afters,
+}
+
+/// A deferred handler's view of its call: who, from where, for whom, and until when.
+pub struct Call {
+    pub identity: Identity,
+    pub connection: ConnectionId,
+    pub outbox: Outbox,
+    /// The pending call this request acts for (its `for`), when it named one.
+    pub cause: Option<CallFrom>,
+    pub deadline: Instant,
+    after: Arc<Mutex<Afters>>,
+}
+
+impl Call {
+    /// Runs `f` right after this call's answer is queued, if it succeeded.
+    pub fn after_response(&self, f: impl FnOnce() + Send + 'static) {
+        self.after.lock().expect("call lock").push(Box::new(f));
+    }
+}
 
 /// A connection's id, minted by the daemon at `hello` and never reused within its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -24,12 +99,24 @@ pub struct Caller {
     pub outbox: Outbox,
     /// Signed in by a desktop window's one-time ticket: widening from here needs the person's approval.
     ticket: bool,
-    after: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+    after: Mutex<Afters>,
+    /// The cause of the request being handled (its `for`), set for the handler's run only.
+    cause: Mutex<Option<CallFrom>>,
+    /// This connection's deferred calls still waiting, by request id: `cancel` ends one.
+    waiting: Mutex<HashMap<u32, AbortHandle>>,
 }
 
 impl Caller {
     pub fn new(identity: Identity, connection: ConnectionId, outbox: Outbox) -> Caller {
-        Caller { identity, connection, outbox, ticket: false, after: Mutex::new(Vec::new()) }
+        Caller {
+            identity,
+            connection,
+            outbox,
+            ticket: false,
+            after: Mutex::new(Vec::new()),
+            cause: Mutex::new(None),
+            waiting: Mutex::new(HashMap::new()),
+        }
     }
 
     /// The same caller, marked as signed in by a window ticket.
@@ -48,7 +135,9 @@ impl Caller {
         self.after.lock().expect("caller lock").push(Box::new(f));
     }
 
-    /// The server calls this once the response is queued.
+    /// Runs the work left for after the response, as the server does once it is queued (tests and in-process callers
+    /// that use [`Router::dispatch`]).
+    #[cfg(test)]
     pub(crate) fn run_after_response(&self) {
         let pending = std::mem::take(&mut *self.after.lock().expect("caller lock"));
         for f in pending {
@@ -56,9 +145,52 @@ impl Caller {
         }
     }
 
-    /// The server calls this when the response could not be queued.
+    /// Drops the work left for after the response, as the server does when it could not be queued.
+    #[cfg(test)]
     pub(crate) fn drop_after_response(&self) {
         self.after.lock().expect("caller lock").clear();
+    }
+
+    /// The work left for after the current request's answer, taken out of the connection's list: it belongs to that
+    /// request alone.
+    fn take_after(&self) -> Afters {
+        std::mem::take(&mut *self.after.lock().expect("caller lock"))
+    }
+
+    /// The pending call the request being handled acts for, if it named one.
+    pub fn cause(&self) -> Option<CallFrom> {
+        self.cause.lock().expect("caller lock").clone()
+    }
+
+    /// Gives up one of this connection's waiting deferred calls: it is answered `cancelled`. False when no such call
+    /// waits (answered, or never deferred).
+    pub fn cancel(&self, request: u32) -> bool {
+        match self.waiting.lock().expect("caller lock").remove(&request) {
+            Some(handle) => {
+                handle.abort();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Gives up every waiting deferred call (its plugin was turned off, say).
+    pub fn cancel_all(&self) {
+        for (_, handle) in self.waiting.lock().expect("caller lock").drain() {
+            handle.abort();
+        }
+    }
+
+    pub(crate) fn waiting(&self, request: u32, handle: AbortHandle) {
+        self.waiting.lock().expect("caller lock").insert(request, handle);
+    }
+
+    pub(crate) fn answered(&self, request: u32) {
+        self.waiting.lock().expect("caller lock").remove(&request);
+    }
+
+    pub(crate) fn in_flight(&self) -> usize {
+        self.waiting.lock().expect("caller lock").len()
     }
 }
 
@@ -101,10 +233,68 @@ impl From<WireError> for HandlerError {
     }
 }
 
-type Entry<S> = Box<dyn Fn(&S, &Caller, Value) -> Result<Value, WireError> + Send + Sync>;
+/// A deferred call past its checks: what runs it, given the state.
+type Start<S> = Box<dyn FnOnce(Arc<S>) -> Answer + Send>;
+
+/// A registered method's parse, check and call, answering an `R`.
+type Handler<S, R> = Box<dyn Fn(&S, &Caller, Ask, Value) -> Result<R, WireError> + Send + Sync>;
+
+enum Entry<S> {
+    Now(Handler<S, Value>),
+    Later(Handler<S, Start<S>>),
+}
 
 pub struct Router<S> {
     entries: HashMap<&'static str, Entry<S>>,
+}
+
+/// A plugin's backend calls only the host methods and liveness; a program it started, only the commands and
+/// liveness. Everything else is refused before the grant is looked up.
+fn reachable(who: &Identity, method: &str) -> bool {
+    match who {
+        Identity::Plugin { .. } => is_plugin_method(method),
+        Identity::PluginChild { .. } => is_plugin_child_method(method),
+        Identity::Owner { .. } | Identity::LocalShell | Identity::Guest { .. } | Identity::Agent { .. } => true,
+    }
+}
+
+fn refusal<M: Method>() -> WireError {
+    wire(ErrorCode::Refused, format!("{} requires {}", M::NAME, M::CAPABILITY.name()))
+}
+
+/// Every check before a handler runs: the structural rule, the cause, the live grant narrowed to that cause, the
+/// target, and the grant rule. Answers the target and the cause. No grant (an ended guest, a removed device, a
+/// plugin turned off), an unknown target, a spent cause and one the caller may not touch all get the same refusal,
+/// word for word: the answer must not tell a caller what exists.
+fn admit<M: Method, S: Lookup>(
+    state: &S,
+    caller: &Caller,
+    ask: Ask,
+    params: &M::Params,
+) -> Result<(Target, Option<CallFrom>), WireError> {
+    let target = M::target(params);
+    let refuse = |exists: bool| {
+        // Every refused call is audited (foundations §2).
+        crate::audit::refused(caller.connection, &caller.identity, M::NAME, M::CAPABILITY, &target, exists);
+        Err(refusal::<M>())
+    };
+    if !reachable(&caller.identity, M::NAME) {
+        return refuse(true);
+    }
+    // A `for` comes only from a plugin's link, and names a call still pending to that backend.
+    let cause = match ask.cause {
+        None => None,
+        Some(call) => match (&caller.identity, state.cause(&caller.identity, CallId(call))) {
+            (Identity::Plugin { .. }, Some(from)) => Some(from),
+            _ => return refuse(true),
+        },
+    };
+    let grant = state.grant(&caller.identity).map(|g| g.caused_by(cause.as_ref()));
+    let resolved = state.resolve(&target);
+    match (&grant, &resolved) {
+        (Some(grant), Some(r)) if allows(grant, M::CAPABILITY, r) => Ok((target, cause)),
+        _ => refuse(resolved.is_some()),
+    }
 }
 
 fn wire(code: ErrorCode, message: impl Into<String>) -> WireError {
@@ -118,36 +308,17 @@ impl<S> Default for Router<S> {
 }
 
 impl<S: Lookup + 'static> Router<S> {
-    /// Registers the handler of `M`. A second handler for the same method is a programming error.
+    /// Registers the handler of `M`, answered at once. A second handler for the same method is a programming error.
     pub fn add<M: Method + 'static>(
         &mut self,
         handler: impl Fn(&S, &Caller, M::Params) -> Result<M::Result, HandlerError> + Send + Sync + 'static,
     ) {
-        let entry: Entry<S> = Box::new(move |state, caller, params| {
+        let entry = Entry::Now(Box::new(move |state, caller, ask, params| {
             // Params first: the target the grant is checked against is read out of them.
             let params: M::Params =
                 serde_json::from_value(params).map_err(|e| wire(ErrorCode::BadParams, e.to_string()))?;
-            let target = M::target(&params);
-            // No grant (an ended guest, a removed device), an unknown target and one the caller may not touch all
-            // get the same refusal, word for word: the answer must not tell a caller what exists.
-            let grant = state.grant(&caller.identity);
-            let resolved = state.resolve(&target);
-            let allowed = match (&grant, &resolved) {
-                (Some(grant), Some(resolved)) => allows(grant, M::CAPABILITY, resolved),
-                _ => false,
-            };
-            if !allowed {
-                // Every refused call is audited (foundations §2).
-                crate::audit::refused(
-                    caller.connection,
-                    &caller.identity,
-                    M::NAME,
-                    M::CAPABILITY,
-                    &target,
-                    resolved.is_some(),
-                );
-                return Err(wire(ErrorCode::Refused, format!("{} requires {}", M::NAME, M::CAPABILITY.name())));
-            }
+            let (target, cause) = admit::<M, S>(state, caller, ask, &params)?;
+            *caller.cause.lock().expect("caller lock") = cause;
             // A handler that refuses on a rule of its own (a late check, a missing approval, the wrong connection) is
             // audited as the grant's refusal is.
             let result = handler(state, caller, params).map_err(|e| {
@@ -155,9 +326,65 @@ impl<S: Lookup + 'static> Router<S> {
                     crate::audit::refused(caller.connection, &caller.identity, M::NAME, M::CAPABILITY, &target, true);
                 }
                 e.0
-            })?;
-            serde_json::to_value(result).map_err(|e| wire(ErrorCode::Failed, e.to_string()))
-        });
+            });
+            *caller.cause.lock().expect("caller lock") = None;
+            serde_json::to_value(result?).map_err(|e| wire(ErrorCode::Failed, e.to_string()))
+        }));
+        let previous = self.entries.insert(M::NAME, entry);
+        assert!(previous.is_none(), "two handlers for {}", M::NAME);
+    }
+
+    /// Registers the handler of `M`, answered later: the same checks as [`Router::add`], then the future runs
+    /// beside the connection's other requests (pings included) until its deadline, from `limit` and the call's
+    /// `timeoutMs`. A call past its deadline is answered `timeout`, a cancelled one `cancelled`; a closed
+    /// connection drops it.
+    pub fn add_later<M: Method + 'static>(
+        &mut self,
+        limit: Limit,
+        handler: impl Fn(&Arc<S>, Call, M::Params) -> BoxFuture<'static, Result<M::Result, HandlerError>>
+        + Send
+        + Sync
+        + 'static,
+    ) where
+        S: Send + Sync,
+        M::Params: Send,
+    {
+        let handler = Arc::new(handler);
+        let entry = Entry::Later(Box::new(move |state, caller, ask, params| {
+            let params: M::Params =
+                serde_json::from_value(params).map_err(|e| wire(ErrorCode::BadParams, e.to_string()))?;
+            let (target, cause) = admit::<M, S>(state, caller, ask, &params)?;
+            let deadline = Instant::now() + limit.of(ask)?;
+            let after = Arc::new(Mutex::new(Vec::new()));
+            let call = Call {
+                identity: caller.identity.clone(),
+                connection: caller.connection,
+                outbox: caller.outbox.clone(),
+                cause,
+                deadline,
+                after: after.clone(),
+            };
+            let (who, connection) = (caller.identity.clone(), caller.connection);
+            let handler = handler.clone();
+            Ok(Box::new(move |state: Arc<S>| {
+                let future = handler(&state, call, params);
+                Answer::Later {
+                    deadline,
+                    future: Box::pin(async move {
+                        let result = future.await.map_err(|e| {
+                            if e.0.code == ErrorCode::Refused {
+                                crate::audit::refused(connection, &who, M::NAME, M::CAPABILITY, &target, true);
+                            }
+                            e.0
+                        });
+                        let result = result
+                            .and_then(|r| serde_json::to_value(r).map_err(|e| wire(ErrorCode::Failed, e.to_string())));
+                        let after = std::mem::take(&mut *after.lock().expect("call lock"));
+                        (result, after)
+                    }),
+                }
+            }) as Start<S>)
+        }));
         let previous = self.entries.insert(M::NAME, entry);
         assert!(previous.is_none(), "two handlers for {}", M::NAME);
     }
@@ -168,9 +395,28 @@ impl<S: Lookup + 'static> Router<S> {
         all_methods().into_iter().map(|m| m.name).filter(|n| !self.entries.contains_key(n)).collect()
     }
 
+    /// Answers a request as the server does: now, or later. The work the handler left for after its answer comes
+    /// with it, so a request's after-work never runs on another request's answer.
+    pub fn handle(&self, state: &Arc<S>, caller: &Caller, method: &str, params: Value, ask: Ask) -> Dispatched {
+        let answer = match self.entries.get(method) {
+            Some(Entry::Now(entry)) => Answer::Now(entry(state, caller, ask, params)),
+            Some(Entry::Later(entry)) => match entry(state, caller, ask, params) {
+                Ok(start) => start(state.clone()),
+                Err(e) => Answer::Now(Err(e)),
+            },
+            None => Answer::Now(Err(wire(ErrorCode::UnknownMethod, format!("no method {method}")))),
+        };
+        Dispatched { answer, after: caller.take_after() }
+    }
+
+    /// A request answered at once, its after-work left on the caller (`Caller::run_after_response`), as tests and
+    /// in-process callers use it. A deferred method gets past its checks and is then answered `failed`: it needs
+    /// [`Router::handle`].
     pub fn dispatch(&self, state: &S, caller: &Caller, method: &str, params: Value) -> Result<Value, WireError> {
         match self.entries.get(method) {
-            Some(entry) => entry(state, caller, params),
+            Some(Entry::Now(entry)) => entry(state, caller, Ask::default(), params),
+            Some(Entry::Later(entry)) => entry(state, caller, Ask::default(), params)
+                .and_then(|_| Err(wire(ErrorCode::Failed, format!("{method} answers later: use Router::handle")))),
             None => Err(wire(ErrorCode::UnknownMethod, format!("no method {method}"))),
         }
     }
@@ -183,8 +429,8 @@ mod tests {
     use crate::state::{State, fake_state, guest, owner};
     use crate::terminal::fake::FakeScript;
     use agentloft_protocol::{
-        DeviceId, Empty, GuestId, Launch, Ping, PingResult, ProjectId, ProjectInfo, ProjectUpdate, ServerMessage,
-        TerminalAttach, TerminalAttachResult, TerminalClose, TerminalId, TerminalInput, TerminalOpen,
+        ChildId, DeviceId, Empty, GuestId, Launch, Ping, PingResult, PluginId, ProjectId, ProjectInfo, ProjectUpdate,
+        ServerMessage, TerminalAttach, TerminalAttachResult, TerminalClose, TerminalId, TerminalInput, TerminalOpen,
         TerminalOpenResult,
     };
     use serde_json::json;
@@ -263,7 +509,8 @@ mod tests {
             "access.revokeInvite" => json!({"invite": "i1"}),
             "access.removeGuest" => json!({"guest": "g1"}),
             "access.removeDevice" => json!({"device": "d1"}),
-            other => panic!("no sample params for {other}: add them here"),
+            other => agentloft_protocol::plugin::examples::example_params(other)
+                .unwrap_or_else(|| panic!("no sample params for {other}: add them here")),
         }
     }
 
@@ -277,6 +524,8 @@ mod tests {
             Identity::Guest { id: GuestId("g-ended".into()) },
             Identity::Owner { device: DeviceId("d-removed".into()) },
             Identity::Agent { terminal: TerminalId(99) },
+            Identity::Plugin { id: PluginId("uninstalled".into()), project: None },
+            Identity::PluginChild { id: PluginId("uninstalled".into()), project: None, child: ChildId(1) },
         ];
         for who in nobody {
             let c = caller(&s, who.clone());
@@ -637,5 +886,179 @@ mod tests {
             let welcome = first(token, v).await;
             assert_eq!(welcome["client"], crate::http::client_build(), "{token}");
         }
+    }
+
+    // ---- plugins ------------------------------------------------------------------------------------------------
+
+    /// Projects p1 and p2, terminal 1 in p1; plugin `a` on in p1 with every right, plugin `b` on in p2.
+    fn plugin_world() -> (Arc<State>, Arc<crate::ports::fake::MemModel>) {
+        let f = crate::state::fake(&["p1", "p2"], FakeScript::default());
+        f.state.open(&ProjectId("p1".into()), Launch::Shell, None, &owner(), 80, 24).unwrap();
+        let rights = crate::access::Rights {
+            protocol: [
+                agentloft_protocol::ProtocolRight::Notify,
+                agentloft_protocol::ProtocolRight::TerminalsOpen,
+                agentloft_protocol::ProtocolRight::TerminalsRead,
+                agentloft_protocol::ProtocolRight::LinksOpen,
+            ]
+            .into(),
+            run: true,
+            files_read: true,
+            files_write: true,
+            net_public: true,
+            oauth: true,
+        };
+        f.mem.seed_plugin("a", &["p1"], rights.clone());
+        f.mem.seed_plugin("b", &["p2"], rights);
+        (f.state, f.mem)
+    }
+
+    fn app(id: &str) -> Identity {
+        Identity::Plugin { id: PluginId(id.into()), project: None }
+    }
+
+    fn not_refused(r: &Router<State>, s: &Arc<State>, c: &Caller, method: &str, params: Value) -> bool {
+        r.dispatch(s, c, method, params).map_or_else(|e| e.code != ErrorCode::Refused, |_| true)
+    }
+
+    /// A plugin's backend calls the host methods and liveness only: every other method is refused, on the
+    /// structural rule, whatever its grant would say.
+    #[tokio::test]
+    async fn a_plugin_is_refused_every_core_method() {
+        let (s, _) = plugin_world();
+        let r = crate::router();
+        let c = caller(&s, app("a"));
+        for m in agentloft_protocol::all_methods() {
+            if agentloft_protocol::generate::is_plugin_method(m.name) {
+                continue;
+            }
+            let err = r.dispatch(&s, &c, m.name, sample(m.name)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{}", m.name);
+        }
+        // Its own methods pass the grant check (and meet a stub).
+        for method in ["system.ping", "host.ready", "host.notify", "host.files.read", "host.processes.exec"] {
+            assert!(not_refused(&r, &s, &c, method, sample(method)), "{method}");
+        }
+    }
+
+    /// A program a plugin started reaches the plugin commands and liveness, nothing else.
+    #[tokio::test]
+    async fn a_plugin_child_reaches_only_commands() {
+        let (s, _) = plugin_world();
+        let r = crate::router();
+        let c = caller(&s, Identity::PluginChild { id: PluginId("a".into()), project: None, child: ChildId(1) });
+        for m in agentloft_protocol::all_methods() {
+            let reaches = agentloft_protocol::generate::is_plugin_child_method(m.name);
+            let out = r.dispatch(&s, &c, m.name, sample(m.name));
+            assert_eq!(out.map_or_else(|e| e.code != ErrorCode::Refused, |_| true), reaches, "{}", m.name);
+        }
+    }
+
+    /// A project-scoped backend's project is its identity's: naming another is refused, naming none means its own.
+    #[tokio::test]
+    async fn a_project_host_cannot_name_another_project() {
+        let (s, mem) = plugin_world();
+        mem.seed_plugin("a", &["p1", "p2"], crate::access::Rights::default());
+        let r = crate::router();
+        let c = caller(&s, Identity::Plugin { id: PluginId("a".into()), project: Some(ProjectId("p1".into())) });
+        let timer = |project: Option<&str>| json!({"name": "t", "seconds": 60, "project": project});
+        assert!(not_refused(&r, &s, &c, "host.timers.every", timer(None)));
+        assert!(not_refused(&r, &s, &c, "host.timers.every", timer(Some("p1"))));
+        let err = r.dispatch(&s, &c, "host.timers.every", timer(Some("p2"))).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Refused, "on in p2 too, but not its project");
+    }
+
+    /// An app-scoped backend names the project per call, and only one it is on in.
+    #[tokio::test]
+    async fn an_app_host_is_refused_a_project_where_it_is_off() {
+        let (s, _) = plugin_world();
+        let r = crate::router();
+        let c = caller(&s, app("a"));
+        let notify = |project: &str| json!({"text": "x", "project": project});
+        assert!(not_refused(&r, &s, &c, "host.notify", notify("p1")));
+        assert_eq!(r.dispatch(&s, &c, "host.notify", notify("p2")).unwrap_err().code, ErrorCode::Refused);
+        assert_eq!(r.dispatch(&s, &c, "host.notify", notify("nope")).unwrap_err().code, ErrorCode::Refused);
+    }
+
+    /// The grant is read on every call: a plugin removed since its last call is nobody on the next.
+    #[tokio::test]
+    async fn a_disabled_plugin_is_refused_on_its_next_call() {
+        let (s, mem) = plugin_world();
+        let r = crate::router();
+        let c = caller(&s, app("a"));
+        assert!(not_refused(&r, &s, &c, "host.ready", sample("host.ready")));
+        mem.seed_plugin("a", &[], crate::access::Rights::default());
+        assert_eq!(r.dispatch(&s, &c, "host.ready", sample("host.ready")).unwrap_err().code, ErrorCode::Refused);
+        mem.remove_plugin("a");
+        assert_eq!(r.dispatch(&s, &c, "system.ping", json!({})).unwrap_err().code, ErrorCode::Refused);
+    }
+
+    /// A `for` comes only from a plugin's link and names a call pending to it: from a client, or naming nothing
+    /// pending, the call is refused before its grant is read.
+    #[tokio::test]
+    async fn a_for_from_a_client_or_a_spent_cause_is_refused() {
+        let (s, _) = plugin_world();
+        let r = crate::router();
+        let ask = Ask { cause: Some(1), timeout_ms: None };
+        let owner_call = r.handle(&s, &caller(&s, owner()), "system.ping", json!({}), ask);
+        assert!(matches!(owner_call.answer, Answer::Now(Err(ref e)) if e.code == ErrorCode::Refused));
+        let plugin_call = r.handle(&s, &caller(&s, app("a")), "host.ready", sample("host.ready"), ask);
+        assert!(matches!(plugin_call.answer, Answer::Now(Err(ref e)) if e.code == ErrorCode::Refused), "not pending");
+        let plain = r.handle(&s, &caller(&s, app("a")), "system.ping", json!({}), Ask::default());
+        assert!(matches!(plain.answer, Answer::Now(Ok(_))));
+    }
+
+    /// A placement or plugin that does not exist is refused, even for the owner.
+    #[tokio::test]
+    async fn an_unknown_view_is_refused_for_the_owner() {
+        let (s, _) = plugin_world();
+        let r = crate::router();
+        let c = caller(&s, owner());
+        assert_eq!(r.dispatch(&s, &c, "view.attach", json!({"placement": 99})).unwrap_err().code, ErrorCode::Refused);
+        let status = |p: &str| json!({"plugin": p});
+        assert_eq!(r.dispatch(&s, &c, "plugin.status", status("nope")).unwrap_err().code, ErrorCode::Refused);
+        assert_eq!(r.dispatch(&s, &c, "plugin.status", status("a")).unwrap_err().code, ErrorCode::Unavailable);
+    }
+
+    /// A request's after-work runs on its own answer: a sync call's runs when that call is answered, whatever
+    /// waits beside it, and a failed call's never runs.
+    #[tokio::test]
+    async fn after_runs_when_its_own_answer_is_queued() {
+        let (s, _) = plugin_world();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut r: Router<State> = Router::default();
+        let h = hits.clone();
+        r.add::<Ping>(move |_, c, _| {
+            let h = h.clone();
+            c.after_response(move || {
+                h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            });
+            Ok(PingResult { protocol: 1 })
+        });
+        let c = caller(&s, owner());
+        let first = r.handle(&s, &c, "system.ping", json!({}), Ask::default());
+        assert_eq!(first.after.len(), 1, "its own");
+        let second = r.handle(&s, &c, "system.ping", json!({}), Ask::default());
+        assert_eq!(second.after.len(), 1, "not the first's as well");
+        for f in first.after.into_iter().chain(second.after) {
+            f();
+        }
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// A deferred method's `timeoutMs` may not pass its most; within it, it narrows the default.
+    #[tokio::test]
+    async fn a_timeout_above_the_most_is_bad_params() {
+        let (s, _) = plugin_world();
+        let mut r: Router<State> = Router::default();
+        r.add_later::<Ping>(Limit::DEFAULT, |_, _, _| Box::pin(async { Ok(PingResult { protocol: 1 }) }));
+        let c = caller(&s, owner());
+        let ask = |ms| Ask { cause: None, timeout_ms: Some(ms) };
+        let over = r.handle(&s, &c, "system.ping", json!({}), ask(60_001));
+        assert!(matches!(over.answer, Answer::Now(Err(ref e)) if e.code == ErrorCode::BadParams));
+        let within = r.handle(&s, &c, "system.ping", json!({}), ask(500));
+        let Answer::Later { deadline, future } = within.answer else { panic!("deferred") };
+        assert!(deadline <= Instant::now() + Duration::from_millis(500));
+        assert!(future.await.0.is_ok());
     }
 }
