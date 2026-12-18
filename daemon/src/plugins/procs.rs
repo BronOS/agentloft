@@ -13,6 +13,8 @@
 //! On Linux every orphan of the tree comes back to the shim (`PR_SET_CHILD_SUBREAPER`), so nothing escapes it. macOS
 //! has no subreaper: the shim kills the program's group and its own children, the same limit terminals have there.
 
+pub mod env;
+
 use std::ffi::c_int;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
