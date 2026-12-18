@@ -31,9 +31,16 @@ struct Rig {
     router: Router<State>,
     timers: Arc<Timers>,
     fired: Arc<Mutex<Vec<String>>>,
+    wire: Arc<DirectWire>,
+    sup: Arc<Supervisor>,
 }
 
 fn rig() -> Rig {
+    rig_with(true)
+}
+
+/// `serving`: the daemon already serves the backends' links (else a start is refused until `serve`).
+fn rig_with(serving: bool) -> Rig {
     let store = Arc::new(crate::store::Store::memory().unwrap());
     store
         .write(|tx| {
@@ -63,10 +70,13 @@ fn rig() -> Rig {
         Arc::new(crate::ports::SystemClock),
         Timings::from_knobs(&Default::default()),
     );
-    let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    if serving {
+        let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    }
     let clock = Arc::new(TokioClock(tokio::time::Instant::now()));
     let timers = Timers::new(store, clock, registry.clone(), sup.clone(), None);
     let t2 = timers.clone();
+    let (w2, s2) = (wire.clone(), sup.clone());
     let fake = crate::state::fake_with(&["p1"], crate::terminal::fake::FakeScript::default(), move |ports, _| {
         ports.plugins.registry = registry;
         ports.plugins.hosts = sup;
@@ -75,7 +85,13 @@ fn rig() -> Rig {
     fake.mem.set_plugin(Arc::new(record));
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { fake, router, timers, fired }
+    Rig { fake, router, timers, fired, wire: w2, sup: s2 }
+}
+
+impl Rig {
+    fn serve(&self) {
+        let _ = self.wire.supervisor.set(Arc::downgrade(&self.sup));
+    }
 }
 
 impl Rig {
@@ -136,4 +152,23 @@ async fn the_stand_in_keeps_no_timer() {
     let c = Caller::new(who.clone(), ConnectionId(9), Outbox::new(who, f.state.clone(), Limits::default()));
     let err = router.dispatch(&f.state, &c, "host.timers.every", json!({"name": "t", "seconds": 60})).unwrap_err();
     assert_eq!(err.code, ErrorCode::Unavailable);
+}
+
+/// A timer due while its start is refused (the daemon not serving links yet, at start, when a timer missed while it was
+/// down is due) is not put off a whole period: it fires soon after the daemon serves.
+#[tokio::test(start_paused = true)]
+async fn a_timer_whose_start_is_refused_fires_soon_after() {
+    let r = rig_with(false);
+    tokio::spawn(r.timers.clone().run());
+    r.call("host.timers.every", json!({"name": "t", "seconds": 600})).unwrap();
+    tokio::time::sleep(Duration::from_secs(601)).await;
+    assert!(r.fired.lock().unwrap().is_empty(), "its start was refused");
+    r.serve();
+    for _ in 0..60_000 {
+        if !r.fired.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(*r.fired.lock().unwrap(), ["t"], "fired within a minute, not a period later");
 }
