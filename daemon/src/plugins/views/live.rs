@@ -195,6 +195,24 @@ impl Live {
         self.ended(ended);
     }
 
+    /// Tickets whose holder may no longer load their plugin's pages die (S23): a device revoked, a guest removed or its
+    /// closure shrunk, a plugin off everywhere or uninstalled. Access that comes back mints a fresh one.
+    fn prune_tickets(&self) {
+        // Read outside the tickets' lock: the model and the records take their own.
+        let dead: Vec<(Identity, PluginId)> = self
+            .tickets
+            .holders()
+            .into_iter()
+            .filter(|(who, plugin)| {
+                let Some(grant) = self.model.grant(who) else { return true };
+                self.records.plugin(plugin).is_none_or(|r| !crate::plugins::page_files::may_see(&grant, &r))
+            })
+            .collect();
+        if !dead.is_empty() {
+            self.tickets.forget(|who, plugin| dead.iter().any(|(w, p)| w == who && p == plugin));
+        }
+    }
+
     /// Whether a guest may still see a placement: what `allows` decides for `view.use` from the live grant.
     fn guest_may(&self, who: &Identity, placement: PlacementId) -> bool {
         let Some(grant) = self.model.grant(who) else { return false };
@@ -390,12 +408,14 @@ impl Live {
                     // Missed moves: the prune reads every guest's grant now; a missed gain is drawn on the next sync.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         me.prune_guests();
+                        me.prune_tickets();
                         continue;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
                 if !moved.lost.is_empty() {
                     me.prune_guests();
+                    me.prune_tickets();
                 }
                 for id in moved.gained {
                     if let Some(view) = me.placements.placement(id).and_then(|r| me.info(&r)) {
@@ -632,6 +652,7 @@ impl Views for Live {
                 self.gone(&r, "project", false);
             }
         }
+        self.prune_tickets();
     }
 
     fn removed(&self, plugin: &PluginId) {
@@ -646,6 +667,7 @@ impl Views for Live {
         for r in closed {
             self.gone(&r, "plugin", saw.contains(&r.id));
         }
+        self.prune_tickets();
     }
 
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
@@ -976,6 +998,8 @@ impl Views for Live {
         for id in dirty {
             self.changed(id);
         }
+        // A revoked device's or removed guest's sockets close: its tickets go with its grant.
+        self.prune_tickets();
     }
 
     fn instances(

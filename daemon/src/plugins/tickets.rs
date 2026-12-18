@@ -40,6 +40,11 @@ impl Tickets {
         self.inner.lock().expect("tickets lock").by_ticket.get(ticket).cloned()
     }
 
+    /// Every ticket's holder and plugin.
+    pub fn holders(&self) -> Vec<(Identity, PluginId)> {
+        self.inner.lock().expect("tickets lock").by_holder.keys().cloned().collect()
+    }
+
     /// The tickets that match `dead` die.
     pub fn forget(&self, dead: impl Fn(&Identity, &PluginId) -> bool) {
         let mut t = self.inner.lock().expect("tickets lock");

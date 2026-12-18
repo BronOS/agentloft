@@ -908,6 +908,35 @@ async fn a_shrink_ends_a_guests_instance_at_once() {
     assert!(calls(&w).contains(&CallPayload::ViewDisconnect { instance: guest.instance }));
 }
 
+/// S23: a ticket dies when its holder may no longer see the plugin: a guest's on a shrink, everyone's when the
+/// plugin is off everywhere. Access that comes back gets a fresh ticket, never the old one.
+#[tokio::test]
+async fn a_ticket_dies_with_the_right_to_see_its_plugin() {
+    let w = world();
+    let ann = guest_of_all_tabs(&w);
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let ticket_of = |url: &str| url.split('/').nth(2).unwrap().to_string();
+    let guest = w.views.attach(Attacher { identity: ann, ..attacher(2, true) }, placement).unwrap();
+    let mine = Attacher { identity: Identity::LocalShell, ..attacher(1, false) };
+    let owner = w.views.attach(mine.clone(), placement).unwrap();
+    let (theirs, ours) = (ticket_of(&guest.url), ticket_of(&owner.url));
+    settle().await;
+    w.views.follow_moves(crate::ports::Model::closure_moves(&*w.d));
+    mark(&w, false);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(w.views.holder(&theirs).is_none(), "the guest's, on the shrink");
+    assert!(w.views.holder(&ours).is_some(), "the owner's stays");
+    record(&w.d, &[]);
+    w.views.removed(&a());
+    assert!(w.views.holder(&ours).is_none(), "off everywhere");
+    record(&w.d, &[&w.p]);
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let again = w.views.attach(mine, placement).unwrap();
+    assert_ne!(ticket_of(&again.url), ours, "a fresh one");
+}
+
 /// D9: a guest hears a view's removal only when it could see the view, a main-area tab of a plugin in its closure.
 /// A hidden plugin's closes and a seen plugin's panel views say nothing to guests; the owner hears every one.
 #[tokio::test]
