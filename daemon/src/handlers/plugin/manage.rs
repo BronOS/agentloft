@@ -196,8 +196,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
 }
 
-/// How long fetching a package or the index may take.
+/// How long a call that fetches or stops (a stage, an approval, the index, an uninstall) may take in all.
 const STAGE_SECS: u64 = 90;
+/// How long one fetch (a stage's checkout, the index) may run: the install limit the messages name.
+const FETCH_LIMIT: Duration = crate::plugins::git::INSTALL_LIMITS.time;
 /// How often the index is fetched again on its own.
 const INDEX_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -208,6 +210,13 @@ fn stage_error(e: StageError) -> WireError {
         StageError::Unknown => WireError::new(ErrorCode::Refused, "no such stage: stage it again")
             .because(agentloft_protocol::reason::NOT_FOUND),
     }
+}
+
+/// Whether `who` may act on a folder on this machine (link one, approve its change): the trusted device and the
+/// local shell, as `plugin.link`'s grant says.
+fn may_link(s: &State, who: &Identity) -> bool {
+    let link = agentloft_protocol::Capability::PluginLink;
+    s.model.grant(who).is_some_and(|g| crate::access::allows(&g, link, &crate::access::Resolved::None))
 }
 
 /// Whose stages a caller reaches: its own, but the local shell (this computer's person, the desktop app's main
@@ -289,7 +298,7 @@ fn stage(
 /// `plugin.stage`: a git tag, an index entry, or an installed plugin's update.
 async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> Result<Staged, WireError> {
     let m = manager(s)?;
-    let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+    let deadline = Instant::now() + FETCH_LIMIT;
     let (url, tag, index_id) = match source {
         StageSource::Git { url, tag } => (url, tag, None),
         StageSource::Index { id } => {
@@ -303,6 +312,14 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
             let row = row.ok_or_else(|| WireError::new(ErrorCode::BadParams, "no such plugin is installed"))?;
             match row.source {
                 PluginSource::Linked { .. } => {
+                    // A folder on this machine: only where a folder may be linked (the trusted device, the local
+                    // shell), as at its install.
+                    if !may_link(s, owner) {
+                        return Err(WireError::new(
+                            ErrorCode::Refused,
+                            "a linked folder's change is approved on this computer's own device or with aloft",
+                        ));
+                    }
                     let (mm, id) = (m.clone(), plugin.clone());
                     let reloaded = blocking(move || mm.reload_linked(&id)).await?;
                     if reloaded == Reloaded::Current {
@@ -435,7 +452,22 @@ async fn approve(
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
             m.install(*install).map_err(HandlerError)?
         }
-        Approving::Pending { plugin, hash } => m.approve_pending(&plugin, &hash).map_err(HandlerError)?,
+        Approving::Pending { plugin, hash } => {
+            // What is approved is the folder as it is now, not the change read at the stage.
+            let now_hash = match m.row(&plugin).map(|r| r.source) {
+                Some(PluginSource::Linked { path }) => {
+                    read_manifest(std::path::Path::new(&path), plugin.0.starts_with("agentloft.")).map(|(_, h)| h).ok()
+                }
+                _ => None,
+            };
+            if now_hash.as_deref() != Some(hash.as_str()) {
+                return Err(HandlerError(WireError::new(
+                    ErrorCode::Refused,
+                    "the manifest changed since it was staged: stage it again",
+                )));
+            }
+            m.approve_pending(&plugin, &hash).map_err(HandlerError)?
+        }
     };
     if was.is_some() {
         // A backend a call started while the stop ran runs the old code: it ends too. The old version's placements
@@ -490,6 +522,8 @@ pub async fn keep_index_fresh(s: std::sync::Weak<State>) {
 /// is tried again at the next look.
 pub(crate) async fn index_tick(s: &Arc<State>) -> bool {
     let Ok(m) = manager(s) else { return false };
+    // Stages left unapproved expire, and their checkouts go with them, even when nobody stages again.
+    m.stages.lock().expect("stages").expire(Instant::now());
     let now = s.clock.now().0;
     let due = !m.index.lock().expect("index").as_ref().is_some_and(|c| now - c.at < INDEX_EVERY_MS);
     if !due || !owner_connected(s) {
@@ -514,7 +548,7 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
             .map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
         let git = m.git()?;
         let staging = m.dirs().staging.clone();
-        let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+        let deadline = Instant::now() + FETCH_LIMIT;
         let at = url.clone();
         let (idx, commit) = blocking(move || {
             std::fs::create_dir_all(&staging).map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;

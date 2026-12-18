@@ -344,7 +344,20 @@ pub fn permissions(m: &Manifest) -> Vec<Permission> {
 
 /// What `new` may do that `old` could not; empty: the update needs no approval.
 pub fn widening(old: &Manifest, new: &Manifest) -> Vec<Permission> {
-    widening_lines(&caps(old), &caps(new)).into_iter().map(permission).collect()
+    let mut out = widening_lines(&caps(old), &caps(new));
+    if old.scope == agentloft_protocol::PluginScope::Project && new.scope == agentloft_protocol::PluginScope::App {
+        // One backend for every project it is on: it reaches each of them (their folders through `$project`).
+        let mut l = line(
+            "scope:app".into(),
+            Tone::Read,
+            "warn",
+            vec![t("Serve every project it is on from one backend, which reaches all of them")],
+            Some("Until now each project had its own backend, which reached only that project."),
+        );
+        l.new = true;
+        out.insert(0, l);
+    }
+    out.into_iter().map(permission).collect()
 }
 
 /// On an update: what was already allowed and stays.
@@ -705,5 +718,30 @@ mod tests {
         );
         assert_eq!(for_grants("x", &[g(GrantKind::Host, "h.org")]).tone, agentloft_protocol::Tone::Net);
         assert_eq!(for_grants("x", &[]).tone, agentloft_protocol::Tone::Other);
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn at(scope: &str) -> Manifest {
+        serde_json::from_value(serde_json::json!({
+            "api": 2, "id": "dev.a.b", "name": "B", "version": "1.0.0", "sdk": "^1.0", "scope": scope, "main": "main.ts",
+            "capabilities": { "files": [{ "root": "$project", "access": "read" }] }
+        }))
+        .unwrap()
+    }
+
+    /// From one backend per project to one for every project: that backend now reaches each project's folder through
+    /// `$project`, so the update asks again, and says so.
+    #[test]
+    fn a_project_plugin_becoming_an_app_plugin_is_a_widening() {
+        let wider = widening(&at("project"), &at("app"));
+        assert!(!wider.is_empty(), "the update dialog asks");
+        let said = serde_json::to_string(&wider).unwrap();
+        assert!(said.contains("every project"), "{said}");
+        assert!(widening(&at("app"), &at("project")).is_empty(), "narrower is no widening");
+        assert!(widening(&at("app"), &at("app")).is_empty());
     }
 }
