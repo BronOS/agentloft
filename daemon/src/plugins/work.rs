@@ -46,7 +46,7 @@ impl Work {
             records: Some(deps.records.clone()),
             timers: Some(timers),
             children,
-            tokens: None,
+            tokens: Some(deps.tokens.clone()),
             base: tokio::sync::OnceCell::new(),
         })
     }

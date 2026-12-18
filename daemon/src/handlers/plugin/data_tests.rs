@@ -159,6 +159,7 @@ pub(crate) fn rig_full(
         model: d.clone(),
         daemon: Default::default(),
         port: 0,
+        tokens: Default::default(),
         placements: d.clone(),
         fanout: Arc::new(crate::ports::fake::RecordingFanout::default()),
     };
