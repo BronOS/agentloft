@@ -17,9 +17,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use agentloft_protocol::{
-    AccessChanged, AccessInfo, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, LayoutChanged,
-    LayoutChangedData, LayoutItem, PrincipalKind, ProjectColor, ProjectId, ProjectInfo, ProjectLayout, ScopeKind,
-    Settings, StateSnapshot, Target, TerminalChanged, TerminalId,
+    AccessChanged, AccessInfo, ChildId, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, LayoutChanged,
+    LayoutChangedData, LayoutItem, PluginId, PrincipalKind, ProjectColor, ProjectId, ProjectInfo, ProjectLayout,
+    ScopeKind, Settings, StateSnapshot, Target, TerminalChanged, TerminalId,
 };
 
 use crate::access::{Grant, Identity, Resolved, Scope, Visible};
@@ -103,6 +103,12 @@ fn identity_json(who: &Identity) -> String {
         Identity::LocalShell => serde_json::json!({ "kind": "localShell" }),
         Identity::Guest { id } => serde_json::json!({ "kind": "guest", "guest": id.0 }),
         Identity::Agent { terminal } => serde_json::json!({ "kind": "agent", "terminal": terminal.0 }),
+        Identity::Plugin { id, project } => {
+            serde_json::json!({ "kind": "plugin", "plugin": id.0, "project": project.as_ref().map(|p| &p.0) })
+        }
+        Identity::PluginChild { id, project, child } => serde_json::json!({
+            "kind": "pluginChild", "plugin": id.0, "project": project.as_ref().map(|p| &p.0), "child": child.0
+        }),
     };
     v.to_string()
 }
@@ -115,6 +121,12 @@ fn identity_from(text: &str) -> Option<Identity> {
         "localShell" => Identity::LocalShell,
         "guest" => Identity::Guest { id: GuestId(s("guest")?) },
         "agent" => Identity::Agent { terminal: TerminalId(u32::try_from(v["terminal"].as_u64()?).ok()?) },
+        "plugin" => Identity::Plugin { id: PluginId(s("plugin")?), project: s("project").map(ProjectId) },
+        "pluginChild" => Identity::PluginChild {
+            id: PluginId(s("plugin")?),
+            project: s("project").map(ProjectId),
+            child: ChildId(u32::try_from(v["child"].as_u64()?).ok()?),
+        },
         _ => return None,
     })
 }
@@ -581,11 +593,13 @@ impl Model for SqlDomains {
                 .guests
                 .get(id)
                 .filter(|g| m.project(&g.project).is_some())
-                .map(|g| Grant::Guest { project: g.project.clone(), scope: g.scope.clone() }),
+                .map(|g| Grant::Guest { project: g.project.clone(), scope: g.scope.clone(), plugins: BTreeSet::new() }),
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
                 .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
+            // No plugin record yet: nobody (fail closed).
+            Identity::Plugin { .. } | Identity::PluginChild { .. } => None,
         }
     }
 
@@ -612,6 +626,8 @@ impl Model for SqlDomains {
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
+            // No plugin or placement records yet: nothing resolves (fail closed).
+            Target::Plugin(_) | Target::View(_) => None,
         }
     }
 
@@ -635,6 +651,9 @@ impl Model for SqlDomains {
             settings: Some(settings),
             access: Some(access),
             recent: Some(recent),
+            plugins: Some(Vec::new()),
+            views: Vec::new(),
+            actions: Some(Vec::new()),
         }
     }
 

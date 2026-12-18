@@ -17,6 +17,7 @@ pub mod handlers {
     pub mod frame;
     pub mod layout;
     pub mod overlay;
+    pub mod plugin;
     pub mod settings;
     pub mod state;
     pub mod terminal;
@@ -150,6 +151,7 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
     handlers::agents::register(&mut r);
+    handlers::plugin::register(&mut r);
     r
 }
 

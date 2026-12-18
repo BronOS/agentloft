@@ -41,6 +41,7 @@ pub mod generate;
 mod method;
 mod methods;
 pub mod paths;
+pub mod plugin;
 pub mod routes;
 
 pub use capability::{Capability, Target};
@@ -48,7 +49,8 @@ pub use envelope::{ClientMessage, ErrorCode, PrincipalKind, ServerMessage, WireE
 pub use event::{Event, EventInfo};
 pub use method::{Method, MethodInfo};
 pub use methods::*;
+pub use plugin::*;
 
 /// The protocol version a `hello` carries; a `hello` with another version is answered `protocolMismatch` and closed
 /// (foundations §6, "Versions").
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;

@@ -1,0 +1,814 @@
+// Generated from the Rust protocol types by `cargo run -p agentloft-protocol --bin gen`.
+// Do not edit: change protocol/src and regenerate. A plugin's backend speaks this over its link.
+
+export const PROTOCOL_VERSION = 4;
+/** The largest `data` a view message carries, serialised. */
+export const MAX_PLUGIN_MESSAGE = 1048576;
+
+export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
+
+export type ProjectId = string;
+
+export type TerminalId = number;
+
+export type Empty = Record<symbol, never>;
+
+export type PingParams = Record<symbol, never>;
+
+export type PingResult = { protocol: number, };
+
+export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<string>, } | { "kind": "agent", agent: AgentId, model?: string, effort?: string, };
+
+export type Zone = "left" | "right" | "bottom";
+
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info";
+
+export type AgentId = string;
+
+export type PluginId = string;
+
+export type PlacementId = number;
+
+export type InstanceId = number;
+
+export type CallId = number;
+
+export type SubId = number;
+
+export type StreamId = number;
+
+export type ChildId = number;
+
+export type HoldId = number;
+
+export type GrantId = string;
+
+export type BlobRef = { 
+/**
+ * 128 random bits, hex.
+ */
+id: string, 
+/**
+ * Bytes; at most 64 MiB.
+ */
+size: number, 
+/**
+ * `type/subtype`, served as the blob's Content-Type.
+ */
+type: string, };
+
+export type Manifest = { 
+/**
+ * The manifest dialect: always 2. A cc-cockpit manifest (`1`) is refused with its own words.
+ */
+api: number, id: PluginId, 
+/**
+ * At most 40 characters, shown as text.
+ */
+name: string, 
+/**
+ * `MAJOR.MINOR.PATCH`, an optional pre-release, no build metadata.
+ */
+version: string, 
+/**
+ * The SDK range it was written for: `^M.m` only.
+ */
+sdk: string, scope: PluginScope, 
+/**
+ * The backend's module, relative to the package, `.ts` or `.js`.
+ */
+main: string, description?: string, author?: string, 
+/**
+ * An `https:` address.
+ */
+homepage?: string, icon?: CoreIcon, 
+/**
+ * Absent or `aware: false`: hidden from guests.
+ */
+guests?: Guests, 
+/**
+ * The steps that make the plugin work (a sign-in, a program to install), and whether it has an "it works" check.
+ */
+setup?: Setup, capabilities: Capabilities, contributes: Contributes, };
+
+export type PluginScope = "app" | "project";
+
+export type Guests = { 
+/**
+ * The plugin was written with guests in mind: what a guest causes is narrowed, and its views may be shown to
+ * guests the owner lets see them.
+ */
+aware: boolean, };
+
+export type Setup = { steps: Array<SetupStep>, 
+/**
+ * The plugin answers "it works" (`plugin.check`).
+ */
+check: boolean, };
+
+export type SetupStep = { id: string, title: string, text: string, button: string, };
+
+export type Capabilities = { 
+/**
+ * Host names with an optional port, `"public"` (any public host, through the daemon's fetch), and
+ * `"$setting:<key>"` for a `host` setting (a grant when the owner saves it).
+ */
+net: Array<string>, 
+/**
+ * Folders: `$project`, `$data`, `$setting:<key>` for a `folder` setting.
+ */
+files: Array<FilesGrant>, 
+/**
+ * Programs: names, absolute paths, or `$setting:<key>` for a `program` or `argv` setting.
+ */
+run: Array<string>, 
+/**
+ * Core rights.
+ */
+protocol: Array<ProtocolRight>, 
+/**
+ * The hosts it signs in at (OAuth authorization hosts); each is also in `net`.
+ */
+oauth: Array<string>, };
+
+export type FilesGrant = { 
+/**
+ * `$project`, `$data` or `$setting:<key>`.
+ */
+root: string, access: Access, 
+/**
+ * Paths under the root a write may touch although the deny list protects them (`.git/`), exactly there.
+ */
+also?: Array<string>, };
+
+export type Access = "read" | "write";
+
+export type ProtocolRight = "notify" | "terminals.open" | "terminals.read" | "files.outside" | "links.open" | "transfers.offer" | "agents.read" | "agents.open" | "agents.send" | "rooms";
+
+export type Contributes = { views: Array<ViewDecl>, actions: Array<ActionDecl>, commands: Array<CommandDecl>, skills: Array<SkillDecl>, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, };
+
+export type ViewHost = "zone" | "slot" | "tab" | "overlay" | "settings";
+
+export type ViewDecl = { id: string, 
+/**
+ * The page, relative to the package (`views/editor/index.html`); its folder is what the view's ticket serves.
+ */
+page: string, hosts: Array<ViewHost>, title: string, icon?: CoreIcon, 
+/**
+ * The panel a zone view opens in when it names none.
+ */
+zone?: Zone, 
+/**
+ * Chords the page takes while it has focus (`Ctrl+Shift+KeyD`); the app's own keys win.
+ */
+keys?: Array<string>, 
+/**
+ * The overlay type this view shows, when it opens as a typed overlay.
+ */
+overlayType?: string, };
+
+export type ActionPlace = "tabMenu" | "terminalHover" | "viewFrame" | "overlayToolbar" | "palette" | "tabSwitch";
+
+export type ActionTargetKind = "terminal" | "view" | "overlay" | "project";
+
+export type ActionDecl = { id: string, label: string, icon?: CoreIcon, place: ActionPlace, 
+/**
+ * For `viewFrame`: which of its own views.
+ */
+view?: string, 
+/**
+ * For `overlayToolbar`: overlays of this type, opened by any plugin allowed to.
+ */
+overlayType?: string, 
+/**
+ * What it acts on; absent, what its place implies.
+ */
+targets?: Array<ActionTargetKind>, };
+
+export type CommandCaller = "agent" | "localShell" | "plugin" | "owner";
+
+export type CommandDecl = { 
+/**
+ * `[a-z][a-z0-9-]{0,31}`, not a core command.
+ */
+name: string, summary: string, usage?: string, 
+/**
+ * It reads its standard input.
+ */
+stdin: boolean, 
+/**
+ * Who may run it; absent, every caller.
+ */
+callers?: Array<CommandCaller>, };
+
+export type SkillDecl = { dir: string, };
+
+export type SettingsDecl = { fields: Array<Field>, };
+
+export type FieldType = "string" | "integer" | "number" | "boolean" | "choice" | "secret" | "folder" | "program" | "argv" | "host" | "list";
+
+export type ChoiceOption = { id: string, label: string, };
+
+export type Field = { 
+/**
+ * `[a-zA-Z][a-zA-Z0-9]{0,40}`.
+ */
+key: string, type: FieldType, label: string, description?: string, default?: JsonValue, 
+/**
+ * Each project may have its own value (default no).
+ */
+perProject: boolean, 
+/**
+ * `string`: at most 4096.
+ */
+maxLength?: number, 
+/**
+ * `string`.
+ */
+multiline?: boolean, 
+/**
+ * `integer`, `number`.
+ */
+min?: number, max?: number, 
+/**
+ * `choice`.
+ */
+options?: Array<ChoiceOption>, 
+/**
+ * `folder`: read or write.
+ */
+access?: Access, 
+/**
+ * `folder`: the folder must exist when saved.
+ */
+mustExist?: boolean, 
+/**
+ * `argv`, `list`: at most 100.
+ */
+maxItems?: number, 
+/**
+ * `list`: the fields of each item (no `secret`, no `list`).
+ */
+of?: Array<Field>, };
+
+export type ServicesDecl = { 
+/**
+ * Name → the version it provides, `M.m`.
+ */
+provides: { [key in string]: string }, 
+/**
+ * Name → the range it needs, `^M.m`.
+ */
+uses: { [key in string]: string }, 
+/**
+ * Names whose every provider in the project it calls.
+ */
+collects: Array<string>, };
+
+export type OverlayTypeDecl = { name: string, schema: Array<Field>, };
+
+export type GuestAccess = "read" | "write";
+
+export type FromPrincipal = { "kind": "owner" } | { "kind": "guest", access: GuestAccess, } | { "kind": "agent", terminal: TerminalId, } | { "kind": "localShell" } | { "kind": "plugin", plugin: PluginId, };
+
+export type From = { principal: FromPrincipal, 
+/**
+ * The client connection the person acted in, when there is one.
+ */
+client?: number, project?: ProjectId, 
+/**
+ * The plugins a service call passed through, oldest first, at most 8 (informational).
+ */
+chain?: Array<PluginId>, };
+
+export type PluginErrorCode = "refused" | "badParams" | "limited" | "failed" | "timeout" | "cancelled" | "unavailable";
+
+export type AgentloftError = { code: PluginErrorCode, message: string, reason?: string, 
+/**
+ * With `limited`: milliseconds until the call may succeed.
+ */
+retryMs?: number, };
+
+export type StopReason = "idle" | "disabled" | "update" | "uninstall" | "restart" | "revoked" | "daemonStop";
+
+export type CallPayload = { "kind": "view.connect", "payload": { instance: InstanceId, placement: PlacementId, view: string, host: ViewHost, 
+/**
+ * Never for a guest's instance.
+ */
+params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
+/**
+ * Base64.
+ */
+stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { placement: PlacementId, } } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } };
+
+export type PluginCallData = { 
+/**
+ * The backend's own plugin (the target of the grant check).
+ */
+plugin: PluginId, call: CallId, 
+/**
+ * Who caused it; absent for the daemon's own calls (a timer, a stop, a signal).
+ */
+from?: From, 
+/**
+ * Milliseconds left to answer; absent for an unanswered kind.
+ */
+deadline?: number, } & ({ "kind": "view.connect", "payload": { instance: InstanceId, placement: PlacementId, view: string, host: ViewHost, 
+/**
+ * Never for a guest's instance.
+ */
+params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
+/**
+ * Base64.
+ */
+stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { placement: PlacementId, } } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } });
+
+export type OverlayData = { type: string, data: JsonValue, };
+
+export type ActionTarget = { "terminal": TerminalId } | { "view": PlacementId } | { "overlay": OverlayData } | { "project": ProjectId };
+
+export type ActionState = { hidden?: boolean, disabled?: boolean, pressed?: boolean, busy?: boolean, 
+/**
+ * Replaces the manifest's label (plain text, capped).
+ */
+label?: string, badge?: string, };
+
+export type HostActionsUpdateParams = { action: string, 
+/**
+ * Absent: the state on every target.
+ */
+target?: ActionTarget, state: ActionState, project?: ProjectId, };
+
+export type HostActionsWatchParams = { action: string, };
+
+export type SubResult = { sub: SubId, };
+
+export type NoticeLevel = "info" | "warn" | "error";
+
+export type Focus = "take" | "mark" | "none";
+
+export type HostViewsOpenParams = { view: string, host: ViewHost, project?: ProjectId, 
+/**
+ * One placement per key: opening it again answers the same one.
+ */
+key?: string, 
+/**
+ * Given to owner instances only; kept with the placement.
+ */
+params?: JsonValue, title?: string, 
+/**
+ * An overlay's size, percent of the window.
+ */
+size?: number, focus?: Focus, client?: number, overlay?: OverlayData, };
+
+export type HostViewsOpenResult = { placement: PlacementId, 
+/**
+ * Its outcome (`closed { how }`) arrives on this.
+ */
+sub: SubId, };
+
+export type HostPlacementParams = { placement: PlacementId, };
+
+export type HostViewsRevealParams = { placement: PlacementId, client: number, };
+
+export type HostViewsSetParams = { placement: PlacementId, title?: string, 
+/**
+ * `""` clears it.
+ */
+badge?: string, meta?: string, };
+
+export type HostViewsListParams = { view?: string, project?: ProjectId, };
+
+export type PlacementInfo = { placement: PlacementId, view: string, project?: ProjectId, host: ViewHost, key?: string, params?: JsonValue, };
+
+export type HostViewsListResult = { placements: Array<PlacementInfo>, };
+
+export type HostViewsPostParams = { placement: PlacementId, instance: InstanceId, data: JsonValue, 
+/**
+ * The page's request this answers.
+ */
+re?: number, error?: AgentloftError, };
+
+export type HostViewsWatchParams = { view?: string, };
+
+export type TerminalPlace = { "kind": "tab" } | { "kind": "beside", terminal: TerminalId, } | { "kind": "into", terminal: TerminalId, } | { "kind": "overlay", size?: number, };
+
+export type RootPath = { root: FileRoot, 
+/**
+ * Relative, `/`-separated; `""` is the root.
+ */
+path: string, };
+
+export type HostTerminalsOpenParams = { project?: ProjectId, launch: Launch, cwd?: RootPath, title?: string, place?: TerminalPlace, key?: string, focus?: Focus, };
+
+export type HostTerminalsOpenResult = { terminal: TerminalId, 
+/**
+ * Its end (`ended { code }`) arrives on this.
+ */
+sub: SubId, };
+
+export type HostTerminalParams = { terminal: TerminalId, };
+
+export type HostTerminalsListParams = { project?: ProjectId, };
+
+export type TerminalSummary = { terminal: TerminalId, project: ProjectId, title: string, 
+/**
+ * It is running.
+ */
+running: boolean, 
+/**
+ * This plugin opened it.
+ */
+mine: boolean, };
+
+export type HostTerminalsListResult = { terminals: Array<TerminalSummary>, };
+
+export type HostTerminalsRevealParams = { terminal: TerminalId, client: number, };
+
+export type HostLinksOpenParams = { url: string, client: number, };
+
+export type HostReadyParams = { 
+/**
+ * The SDK version the backend's library speaks.
+ */
+sdk: string, };
+
+export type HostPlugin = { id: PluginId, version: string, dataDir: string, };
+
+export type HostProject = { id: ProjectId, name: string, folder: string, };
+
+export type HostReadyResult = { plugin: HostPlugin, 
+/**
+ * A project-scoped backend's project.
+ */
+project?: HostProject, };
+
+export type HostReplyParams = { call: CallId, result?: JsonValue, error?: AgentloftError, };
+
+export type HostCancelParams = { 
+/**
+ * The id of one of this backend's own requests still waiting.
+ */
+request: number, };
+
+export type HostHoldParams = { 
+/**
+ * Shown on the plugin's page and in `aloft plugin status`.
+ */
+reason: string, };
+
+export type HostHoldResult = { hold: HoldId, };
+
+export type HostReleaseParams = { hold: HoldId, };
+
+export type HostUnwatchParams = { sub: SubId, };
+
+export type HostTimersEveryParams = { name: string, 
+/**
+ * At least 60.
+ */
+seconds: number, project?: ProjectId, };
+
+export type HostTimersCancelParams = { name: string, project?: ProjectId, };
+
+export type ProjectSummary = { id: ProjectId, name: string, 
+/**
+ * Only to a plugin on in it.
+ */
+folder?: string, open: boolean, 
+/**
+ * An owner client shows it now.
+ */
+shown: boolean, };
+
+export type HostProjectsListResult = { projects: Array<ProjectSummary>, };
+
+export type HostServicesCallParams = { name: string, method: string, args: JsonValue, project?: ProjectId, };
+
+export type HostServicesCallResult = { result: JsonValue, };
+
+export type HostServiceParams = { name: string, project?: ProjectId, };
+
+export type ServiceProvider = { plugin: PluginId, version: string, };
+
+export type HostServicesAvailableResult = { 
+/**
+ * `null`: no provider.
+ */
+provider: ServiceProvider | null, };
+
+export type HostServicesCollectResult = { providers: Array<ServiceProvider>, };
+
+export type HostServicesEmitParams = { name: string, event: string, data: JsonValue, 
+/**
+ * Only this plugin.
+ */
+to?: PluginId, project?: ProjectId, };
+
+export type StdinMode = "pipe" | "null";
+
+export type HostProcessesSpawnParams = { argv: Array<string>, cwd?: RootPath, env?: { [key in string]: string }, stdin: StdinMode, project?: ProjectId, };
+
+export type HostProcessesSpawnResult = { child: ChildId, stdin?: StreamId, stdout: StreamId, stderr: StreamId, 
+/**
+ * Its exit arrives on this.
+ */
+sub: SubId, };
+
+export type HostProcessesExecParams = { argv: Array<string>, cwd?: RootPath, env?: { [key in string]: string }, 
+/**
+ * Base64.
+ */
+input?: string, 
+/**
+ * Per stream; default and most 1 MiB.
+ */
+maxOutputBytes?: number, project?: ProjectId, };
+
+export type HostProcessesExecResult = { code?: number, signal?: string, 
+/**
+ * Base64.
+ */
+stdout: string, 
+/**
+ * Base64.
+ */
+stderr: string, 
+/**
+ * Output stopped at `maxOutputBytes`.
+ */
+truncated: boolean, };
+
+export type KillSignal = "TERM" | "KILL" | "INT" | "HUP";
+
+export type HostProcessesKillParams = { child: ChildId, signal?: KillSignal, };
+
+export type HostProcessesWhichParams = { name: string, };
+
+export type HostProcessesWhichResult = { path?: string, };
+
+export type Store = { "scope": "app" } | { "scope": "project", project?: ProjectId, };
+
+export type HostStorageKeyParams = { store: Store, key: string, };
+
+export type HostStorageGetResult = { value?: JsonValue, revision?: string, };
+
+export type HostStorageSetParams = { store: Store, key: string, value: JsonValue, 
+/**
+ * Only if the stored revision is this one (`null`: only if absent).
+ */
+ifRevision?: string | null, };
+
+export type RevisionResult = { revision: string, };
+
+export type HostStorageDeleteParams = { store: Store, key: string, ifRevision?: string, };
+
+export type HostStorageListParams = { store: Store, prefix?: string, after?: string, limit?: number, };
+
+export type StorageKey = { key: string, revision: string, };
+
+export type HostStorageListResult = { keys: Array<StorageKey>, next?: string, };
+
+export type HostStorageWatchParams = { store: Store, prefix?: string, };
+
+export type HostSecretKeyParams = { key: string, project?: ProjectId, };
+
+export type HostSecretValueResult = { value?: string, };
+
+export type HostSecretsSetParams = { key: string, value: string, project?: ProjectId, };
+
+export type HostProjectParams = { project?: ProjectId, };
+
+export type HostSettingsGetResult = { 
+/**
+ * Key → value, merged (the project's own over the all-projects value); secrets are never here.
+ */
+values: JsonValue, };
+
+export type HostNotifyParams = { text: string, level?: NoticeLevel, project?: ProjectId, client?: number, };
+
+export type HostTransfersOfferParams = { path: string, client?: number, };
+
+export type HostTransfersOfferResult = { offered: boolean, };
+
+export type FileRoot = { "kind": "project", project?: ProjectId, } | { "kind": "setting", key: string, project?: ProjectId, };
+
+export type HostFilesReadParams = { root: FileRoot, path: string, maxBytes?: number, };
+
+export type HostFilesReadResult = { revision: string, size: number, 
+/**
+ * Base64.
+ */
+bytes?: string, stream?: StreamId, };
+
+export type HostFilesWriteParams = { root: FileRoot, path: string, 
+/**
+ * Base64, at most 1 MiB; more as a stream.
+ */
+bytes?: string, stream?: StreamId, 
+/**
+ * Only if the file's revision is this one; `null`: only if it does not exist.
+ */
+ifRevision?: string | null, 
+/**
+ * Mode 0600.
+ */
+private?: boolean, };
+
+export type HostFilesListParams = { root: FileRoot, path: string, after?: string, limit?: number, };
+
+export type FileKind = "file" | "dir" | "link" | "other";
+
+export type FileEntry = { name: string, kind: FileKind, size: number, 
+/**
+ * RFC 3339.
+ */
+mtime: string, 
+/**
+ * It is a link that stays inside the grant (`kind` is its target's).
+ */
+link?: boolean, };
+
+export type HostFilesListResult = { entries: Array<FileEntry>, next?: string, 
+/**
+ * Names that are not UTF-8, left out.
+ */
+skipped?: number, };
+
+export type HostFilesPathParams = { root: FileRoot, path: string, };
+
+export type FileStat = { kind: FileKind, size: number, mtime: string, revision: string, link?: boolean, };
+
+export type HostFilesStatResult = { 
+/**
+ * `null`: it does not exist.
+ */
+stat: FileStat | null, };
+
+export type HostFilesRenameParams = { root: FileRoot, from: string, to: string, };
+
+export type HostFilesReadOutsideParams = { 
+/**
+ * Absolute.
+ */
+path: string, maxBytes?: number, };
+
+export type HostNetFetchPublicParams = { url: string, maxBytes?: number, };
+
+export type HostNetFetchPublicResult = { status: number, type?: string, 
+/**
+ * Base64.
+ */
+bytes?: string, stream?: StreamId, };
+
+export type OAuthProvider = { authUrl: string, tokenUrl: string, clientId: string, clientSecret?: string, scopes: Array<string>, params?: { [key in string]: string }, };
+
+export type HostOAuthAuthorizeParams = { provider: OAuthProvider, client?: number, project?: ProjectId, };
+
+export type OAuthToken = { grant: GrantId, accessToken: string, 
+/**
+ * RFC 3339.
+ */
+expiresAt: string, grantedScopes: Array<string>, };
+
+export type HostOAuthGrantParams = { grant: GrantId, };
+
+export type HostBlobsPutParams = { type: string, size: number, stream: StreamId, };
+
+export type HostBlobsGetParams = { ref: BlobRef, };
+
+export type HostBlobsGetResult = { type: string, size: number, stream: StreamId, };
+
+export type HostMethods = {
+  /** Liveness check; answers the daemon's protocol version. */
+  "system.ping": { params: PingParams; result: PingResult };
+  /** Set one of the plugin's actions' state, on one target or every one. */
+  "host.actions.update": { params: HostActionsUpdateParams; result: Empty };
+  /** Watch the targets where one of the plugin's actions shows; the first signal is the snapshot. */
+  "host.actions.watch": { params: HostActionsWatchParams; result: SubResult };
+  /** Place one of the plugin's views; refused at once on a cap. */
+  "host.views.open": { params: HostViewsOpenParams; result: HostViewsOpenResult };
+  /** Close one of the plugin's placements. */
+  "host.views.close": { params: HostPlacementParams; result: Empty };
+  /** Bring one of the plugin's overlays to the top of its stack. */
+  "host.views.raise": { params: HostPlacementParams; result: Empty };
+  /** Show and focus a placement in one client, in answer to a gesture there. */
+  "host.views.reveal": { params: HostViewsRevealParams; result: Empty };
+  /** Set a placement's title, badge or meta line. */
+  "host.views.set": { params: HostViewsSetParams; result: Empty };
+  /** The plugin's placements. */
+  "host.views.list": { params: HostViewsListParams; result: HostViewsListResult };
+  /** A message to one instance of one of the plugin's views. */
+  "host.views.post": { params: HostViewsPostParams; result: Empty };
+  /** Watch the instances of the plugin's views (who, shown); the first signal is the snapshot. */
+  "host.views.watch": { params: HostViewsWatchParams; result: SubResult };
+  /** Open a terminal in a project for the plugin (it runs as the person). */
+  "host.terminals.open": { params: HostTerminalsOpenParams; result: HostTerminalsOpenResult };
+  /** Close a terminal the plugin opened (never a typed one). */
+  "host.terminals.close": { params: HostTerminalParams; result: Empty };
+  /** The project's terminals: names and states, never content. */
+  "host.terminals.list": { params: HostTerminalsListParams; result: HostTerminalsListResult };
+  /** Watch the project's terminals (names and states); the first signal is the snapshot. */
+  "host.terminals.watch": { params: HostTerminalsListParams; result: SubResult };
+  /** Bring a terminal to the front in one client, in answer to an owner's gesture there. */
+  "host.terminals.reveal": { params: HostTerminalsRevealParams; result: Empty };
+  /** Open an http(s) address in the person's browser, on one client. */
+  "host.links.open": { params: HostLinksOpenParams; result: Empty };
+  /** The backend's first call: who it is and where. */
+  "host.ready": { params: HostReadyParams; result: HostReadyResult };
+  /** Answer a call the daemon made (`plugin.call`). */
+  "host.reply": { params: HostReplyParams; result: Empty };
+  /** Give up one of the backend's own waiting requests (it answers `cancelled`). */
+  "host.cancel": { params: HostCancelParams; result: Empty };
+  /** Keep the backend running until released (8 a plugin). */
+  "host.hold": { params: HostHoldParams; result: HostHoldResult };
+  /** Release a hold. */
+  "host.release": { params: HostReleaseParams; result: Empty };
+  /** End a watch. */
+  "host.unwatch": { params: HostUnwatchParams; result: Empty };
+  /** Keep a timer: the daemon starts the backend when it is due (16 a plugin). */
+  "host.timers.every": { params: HostTimersEveryParams; result: Empty };
+  /** Drop a kept timer. */
+  "host.timers.cancel": { params: HostTimersCancelParams; result: Empty };
+  /** The projects the plugin is on in. */
+  "host.projects.list": { params: Empty; result: HostProjectsListResult };
+  /** Watch the projects the plugin is on in; the first signal is the snapshot. */
+  "host.projects.watch": { params: Empty; result: SubResult };
+  /** Call the project's provider of a service the plugin uses. */
+  "host.services.call": { params: HostServicesCallParams; result: HostServicesCallResult };
+  /** Which plugin provides a service in the project, if any. */
+  "host.services.available": { params: HostServiceParams; result: HostServicesAvailableResult };
+  /** Every provider of a service the plugin collects, in the project. */
+  "host.services.collect": { params: HostServiceParams; result: HostServicesCollectResult };
+  /** A provider's event to the running users of its service (50 a second). */
+  "host.services.emit": { params: HostServicesEmitParams; result: Empty };
+  /** Watch a service's availability and pick; the first signal is the snapshot. */
+  "host.services.watch": { params: HostServiceParams; result: SubResult };
+  /** Start a program from the plugin's run list, with byte streams. */
+  "host.processes.spawn": { params: HostProcessesSpawnParams; result: HostProcessesSpawnResult };
+  /** Run a program from the plugin's run list to its end, output capped. */
+  "host.processes.exec": { params: HostProcessesExecParams; result: HostProcessesExecResult };
+  /** Signal one of the plugin's programs (its group). */
+  "host.processes.kill": { params: HostProcessesKillParams; result: Empty };
+  /** Where a program of the plugin's run list is found, if anywhere. */
+  "host.processes.which": { params: HostProcessesWhichParams; result: HostProcessesWhichResult };
+  /** Read a stored value. */
+  "host.storage.get": { params: HostStorageKeyParams; result: HostStorageGetResult };
+  /** Store a value (1 MiB a value, 1,000 keys a store). */
+  "host.storage.set": { params: HostStorageSetParams; result: RevisionResult };
+  /** Delete a stored value. */
+  "host.storage.delete": { params: HostStorageDeleteParams; result: Empty };
+  /** List stored keys, a page at a time. */
+  "host.storage.list": { params: HostStorageListParams; result: HostStorageListResult };
+  /** Watch stored keys (keys and revisions, never values); the first signal is the snapshot. */
+  "host.storage.watch": { params: HostStorageWatchParams; result: SubResult };
+  /** Read one of the plugin's secrets. */
+  "host.secrets.get": { params: HostSecretKeyParams; result: HostSecretValueResult };
+  /** Keep one of the plugin's secrets. */
+  "host.secrets.set": { params: HostSecretsSetParams; result: Empty };
+  /** Forget one of the plugin's secrets. */
+  "host.secrets.delete": { params: HostSecretKeyParams; result: Empty };
+  /** The plugin's settings, merged for a project. */
+  "host.settings.get": { params: HostProjectParams; result: HostSettingsGetResult };
+  /** One secret setting's value. */
+  "host.settings.secret": { params: HostSecretKeyParams; result: HostSecretValueResult };
+  /** Watch the plugin's settings; the first signal is the snapshot. */
+  "host.settings.watch": { params: HostProjectParams; result: SubResult };
+  /** Show a notice in the owner's clients (6 a minute). */
+  "host.notify": { params: HostNotifyParams; result: Empty };
+  /** Offer a file to a client as a download (not built yet: `unavailable`). */
+  "host.transfers.offer": { params: HostTransfersOfferParams; result: HostTransfersOfferResult };
+  /** Read a file under a granted folder. */
+  "host.files.read": { params: HostFilesReadParams; result: HostFilesReadResult };
+  /** Write a file under a granted folder (its parents made). */
+  "host.files.write": { params: HostFilesWriteParams; result: RevisionResult };
+  /** List a folder under a granted folder, a page at a time. */
+  "host.files.list": { params: HostFilesListParams; result: HostFilesListResult };
+  /** A file's kind, size, time and revision. */
+  "host.files.stat": { params: HostFilesPathParams; result: HostFilesStatResult };
+  /** Watch one folder (not its subfolders); the first signal is `ready`. */
+  "host.files.watch": { params: HostFilesPathParams; result: SubResult };
+  /** Remove a file or an empty folder. */
+  "host.files.remove": { params: HostFilesPathParams; result: Empty };
+  /** Rename within one granted folder; never overwrites. */
+  "host.files.rename": { params: HostFilesRenameParams; result: Empty };
+  /** Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). */
+  "host.files.readOutside": { params: HostFilesReadOutsideParams; result: HostFilesReadResult };
+  /** GET a public address through the daemon (16 MiB, 30 s). */
+  "host.net.fetchPublic": { params: HostNetFetchPublicParams; result: HostNetFetchPublicResult };
+  /** Sign the person in at a provider (in their browser, 5 min); the daemon keeps the refresh token. */
+  "host.oauth.authorize": { params: HostOAuthAuthorizeParams; result: OAuthToken };
+  /** A fresh access token for a grant. */
+  "host.oauth.refresh": { params: HostOAuthGrantParams; result: OAuthToken };
+  /** Forget a grant here. */
+  "host.oauth.forget": { params: HostOAuthGrantParams; result: Empty };
+  /** Keep bytes as a blob (64 MiB, 1 h). */
+  "host.blobs.put": { params: HostBlobsPutParams; result: BlobRef };
+  /** Read a blob the plugin may read, as a stream. */
+  "host.blobs.get": { params: HostBlobsGetParams; result: HostBlobsGetResult };
+};
+
+export type HostEvents = {
+  /** The daemon calls a plugin's backend (directed to that backend only). */
+  "plugin.call": PluginCallData;
+};

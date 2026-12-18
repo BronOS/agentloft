@@ -1,6 +1,6 @@
 # 0027. A folder, program or host chosen in a plugin's settings becomes a grant when the owner saves it
 
-Status: accepted (2026-12-17, Step 3.3 design; decisions D11, D21). Changes foundations §5's "approved at install".
+Status: accepted (2026-12-17, Step 3.3 design). Changes foundations §5's "approved at install".
 
 ## Context
 Foundations had every capability approved at install. The paper ports found reach that cannot be known then: Team
@@ -15,11 +15,12 @@ that can change a setting widen it: a prompt-injected agent passing `--export ~/
   `net: $setting:<key>` for a `host` field.
 - The value becomes a grant **only when an owner saves it**, in core's own dialog, which names the folder, program or
   host in plain words. It is an audited widening. A changed value drops the old grant and asks again. From a desktop
-  window the save goes through the system's dialog, as every widening does (ADR 0023).
+  window the save also needs the system's own dialog, after core's, worded by the app's main process from its own
+  read of the daemon, never from the page (as ADR 0023 does for pairing and invites).
 - An agent or a guest setting it grants nothing.
 - A folder is reached through `ctx.files` like the project's (ADR 0026), so it needs no restart. A program is checked
   when it is started. A host joins the allow list, which Deno fixes at start, so saving a host restarts the plugin's
-  host; loopback and private addresses stay denied whatever is typed (D21).
+  host; loopback and private addresses stay denied whatever is typed.
 - The install approval says so: "may reach folders, and run programs, that you choose in its settings".
 
 ## Alternatives

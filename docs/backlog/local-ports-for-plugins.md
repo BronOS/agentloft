@@ -11,6 +11,6 @@ the hole it closes (an allowed name that resolves to loopback).
 
 The shape decided for later: a minor version adds local ports relayed through the daemon, if a plugin needs one.
 Nothing in Step 3.3 does. What would settle its value: the first plugin that needs one (an LM Studio entry was in the
-Discover mock-up and was taken out for this reason, D23 of the 3.3 run), and whether the Browser's proxy (Step 3.5,
+Discover mock-up and was taken out for this reason), and whether the Browser's proxy (Step 3.5,
 ADR 0013) already gives the relay. A suggestion, not decided: the port is one the person names in the plugin's
 settings, a grant at save as in ADR 0027.

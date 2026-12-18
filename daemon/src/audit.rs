@@ -68,6 +68,9 @@ pub fn name(who: &Identity) -> String {
         Identity::LocalShell => "local shell".into(),
         Identity::Guest { id } => format!("guest {}", id.0),
         Identity::Agent { terminal } => format!("agent of terminal {}", terminal.0),
+        Identity::Plugin { id, project: None } => format!("plugin {}", id.0),
+        Identity::Plugin { id, project: Some(p) } => format!("plugin {} in project {}", id.0, p.0),
+        Identity::PluginChild { id, child, .. } => format!("program {} of plugin {}", child.0, id.0),
     }
 }
 
@@ -77,6 +80,8 @@ fn target_name(target: &Target) -> String {
         Target::Project(p) => format!("project {}", p.0),
         Target::Terminal(t) => format!("terminal {}", t.0),
         Target::Layout { project, .. } => format!("layout of project {}", project.0),
+        Target::Plugin(p) => format!("plugin {}", p.0),
+        Target::View(v) => format!("view {}", v.0),
     }
 }
 
@@ -153,6 +158,22 @@ pub fn approved(by: &Identity, what: &Approve) {
             fields.insert("scope".into(), serde_json::to_value(scope).unwrap_or_default());
             fields.insert("tabs".into(), tabs.iter().map(|t| t.0).collect::<Vec<_>>().into());
             fields.insert("expires".into(), serde_json::to_value(expires).unwrap_or_default())
+        }
+        Approve::Install { stage, .. } => {
+            fields.insert("what".into(), "install".into());
+            fields.insert("stage".into(), stage.0.clone().into())
+        }
+        // The key only: a value is the person's.
+        Approve::SettingsGrant { plugin, project, key, .. } => {
+            fields.insert("what".into(), "settingsGrant".into());
+            fields.insert("plugin".into(), plugin.0.clone().into());
+            fields.insert("project".into(), project.as_ref().map(|p| p.0.clone()).into());
+            fields.insert("key".into(), key.clone().into())
+        }
+        Approve::Visibility { plugin, project } => {
+            fields.insert("what".into(), "visibility".into());
+            fields.insert("plugin".into(), plugin.0.clone().into());
+            fields.insert("project".into(), project.0.clone().into())
         }
     };
     always("approved", fields);
