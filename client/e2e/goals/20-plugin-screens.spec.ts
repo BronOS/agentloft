@@ -235,8 +235,7 @@ test('a widening update of a linked plugin asks again; a narrowing does not', as
   m.capabilities.net = [...m.capabilities.net, 'api.example.com']
   writeFileSync(manifest, JSON.stringify(m, null, 2))
   await owner.call('plugin.restart', { plugin: RUNTIME })
-  // The folder is read when a host starts: a call starts it by need, and the start finds it asks for more.
-  await probe(owner, harbor, ['who'])
+  // Restart reads the folder again, running or not, and finds it asks for more.
   await expect
     .poll(async () => (await owner.call('plugin.list', {})).plugins.find((p) => p.id === RUNTIME)!.state, { message: 'it waits for approval' })
     .toBe('needsApproval')
@@ -273,7 +272,8 @@ test('Discover lists the index entry, hides the one needing a newer agentloft, a
   await page.goto(`${daemon.url}/p/${harbor}`)
   await page.goto(`${daemon.url}/settings/plugins/discover`)
   await expect(page.getByRole('button', { name: /Test hidden/ })).toBeVisible()
-  await expect(page.getByText('Test future')).toHaveCount(0)
+  // No card for it; the line below names it ("Test future needs …"), as the mock-up's note does.
+  await expect(page.getByRole('button', { name: /Test future/ })).toHaveCount(0)
   await expect(page.getByText(/1 plugin is hidden because it needs a newer agentloft/)).toBeVisible()
 
   await page.getByRole('button', { name: /Test hidden/ }).click()
