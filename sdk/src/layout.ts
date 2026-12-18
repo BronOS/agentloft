@@ -4,7 +4,7 @@
 // A tab's key is what a view remembers it by: a node's id, or `t<terminal>` for a lone pane, which has no node. Node
 // ids are never reused, so an old key either names the same tab or nothing.
 
-import type { Docked, Group, Item, Layout, Opener, Overlay, PlacementId, Split, TerminalId, Top } from './protocol.gen.ts'
+import type { Docked, Group, Item, Layout, Leaf, Opener, Overlay, PlacementId, Split, TerminalId, Top } from './protocol.gen.ts'
 
 export type Side = 'left' | 'right' | 'up' | 'down'
 
@@ -110,6 +110,11 @@ export function placements(i: Top | Item | Docked | Overlay): PlacementId[] {
 }
 
 /** `t12` for a lone pane, `v3` for a lone view, else the node's id. */
+/** A leaf's key, as `keyOf` gives its pane's: `t12`, `v3`. */
+export function leafKey(l: Leaf): string {
+  return typeof l === 'number' ? `t${l}` : `v${l.view}`
+}
+
 export function keyOf(t: Top | Item): string {
   return t.kind === 'pane' ? `t${t.terminal}` : t.kind === 'view' ? `v${t.placement}` : t.id
 }
@@ -132,13 +137,12 @@ export function allPlacements(l: Layout): PlacementId[] {
 type Rect = { x0: number; y0: number; x1: number; y1: number }
 
 /** Where each pane of `i` sits in a unit square, its splits cut evenly (sizes are each window's own, not known here). */
-function rects(i: Item, r: Rect, out: Map<number, Rect>): void {
-  if (i.kind === 'pane') {
-    out.set(i.terminal, r)
+function rects(i: Item, r: Rect, out: Map<string, { leaf: Leaf; r: Rect }>): void {
+  // A view is a pane like a terminal's: it takes its share of the space, and the keys move into it and out of it.
+  if (i.kind === 'pane' || i.kind === 'view') {
+    out.set(keyOf(i), { leaf: i.kind === 'pane' ? i.terminal : { view: i.placement }, r })
     return
   }
-  // A view takes its share of the space; the keys do not move into it from a terminal.
-  if (i.kind === 'view') return
   const n = i.children.length
   i.children.forEach((c, k) => {
     const cut =
@@ -155,15 +159,15 @@ const EPS = 1e-9
  * The pane of `i` across the edge of `from` on `side`: of those touching that edge, the one sharing the most of it,
  * and on a tie the first (topmost or leftmost). Null at the outer edge, or when `from` is not in `i`.
  */
-export function neighbour(i: Item, from: number, side: Side): number | null {
-  const all = new Map<number, Rect>()
+export function neighbour(i: Item, from: Leaf, side: Side): Leaf | null {
+  const all = new Map<string, { leaf: Leaf; r: Rect }>()
   rects(i, { x0: 0, y0: 0, x1: 1, y1: 1 }, all)
-  const f = all.get(from)
+  const f = all.get(leafKey(from))?.r
   if (!f) return null
   const across = side === 'left' || side === 'right'
-  let best: number | null = null
+  let best: Leaf | null = null
   let most = EPS
-  for (const [t, r] of all) {
+  for (const { leaf: t, r } of all.values()) {
     const touches =
       side === 'left'
         ? Math.abs(r.x1 - f.x0) < EPS

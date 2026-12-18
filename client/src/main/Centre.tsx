@@ -3,14 +3,14 @@
 // has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
 // Also the keys that act on panes: split right or down, and focus the pane beside.
 
-import { keyOf, neighbour, panes, topOf, type Side } from '@agentloft/sdk/layout.ts'
+import { keyOf, leafKey, neighbour, panes, topOf, topOfView, type Side } from '@agentloft/sdk/layout.ts'
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
-import type { Item, Split } from '@agentloft/sdk/protocol.gen.ts'
+import type { Item, Leaf, Split } from '@agentloft/sdk/protocol.gen.ts'
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { navigate } from '../router.ts'
 import { HoverButtons } from '../plugins/ActionButtons.tsx'
-import { ViewHost } from '../plugins/ViewHost.tsx'
+import { focusPage, ViewHost } from '../plugins/ViewHost.tsx'
 import { focusTerminal, TerminalView } from '../terminal/TerminalView.tsx'
 import { ContextMenu, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { Notice, SecondsUntil } from '../ui/kit.tsx'
@@ -23,11 +23,28 @@ import { label, viewName } from './tabs.ts'
 
 type SplitNode = { kind: 'split' } & Split
 
+/** Whether an item holds the pane of this key. */
+const holds = (i: Item, key: string): boolean => (i.kind === 'split' ? i.children.some((c) => holds(c, key)) : keyOf(i) === key)
+
 /** Shows a terminal of the tab row as a person's pick: its tab, member and pane, with the keys. */
 export function goTo(w: Pick<Win, 'project' | 'guest'>, terminal: number): void {
   if (!w.project) return
   navigate(w.guest ? { page: 'guest', terminal } : { page: 'main', project: w.project.id, terminal })
   focusTerminal(terminal)
+}
+
+/** Shows a view of the tab row as a person's pick, with the keys in its page. */
+export function goToView(w: Pick<Win, 'project' | 'guest'>, view: number): void {
+  if (!w.project) return
+  navigate(w.guest ? { page: 'guest', view } : { page: 'main', project: w.project.id, view })
+  focusPage(view)
+}
+
+/** The view whose page holds the keys now, if one of the window's does. */
+function viewWithKeys(): number | null {
+  const at = document.activeElement
+  const p = at instanceof HTMLIFrameElement ? at.closest<HTMLElement>('.vframe[data-placement]')?.dataset.placement : undefined
+  return p === undefined ? null : Number(p)
 }
 
 /** The keys that act on the panes of the tab on show. */
@@ -40,14 +57,23 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
     const t = focused()
     if (t !== null) void w.actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: t, side } })
   }
+  // A view's page holding the keys is the pane they move from (its page sends the app's keys on); else the terminal.
+  const from = (): Leaf | null => {
+    const v = viewWithKeys()
+    if (v !== null && topOfView(w.layout, v)) return { view: v }
+    return focused()
+  }
   const move = (side: Side) => () => {
-    const t = focused()
-    const top = t === null ? null : topOf(w.layout, t)
-    if (t === null || !top || top.kind === 'pane' || top.kind === 'view') return
+    const f = from()
+    const top = f === null ? null : typeof f === 'number' ? topOf(w.layout, f) : topOfView(w.layout, f.view)
+    if (f === null || !top || top.kind === 'pane' || top.kind === 'view') return
     // A group draws its shown member: the panes beside are in it.
-    const drawn = top.kind === 'group' ? top.members.find((m) => panes(m).includes(t)) : top
-    const next = drawn ? neighbour(drawn, t, side) : null
-    if (next !== null) goTo(w, next)
+    const key = leafKey(f)
+    const drawn = top.kind === 'group' ? top.members.find((m) => holds(m, key)) : top
+    const next = drawn ? neighbour(drawn, f, side) : null
+    if (next === null) return
+    if (typeof next === 'number') goTo(w, next)
+    else goToView(w, next.view)
   }
   if (w.guest) return { splitRight: null, splitDown: null, focusLeft: null, focusRight: null, focusUp: null, focusDown: null }
   return {

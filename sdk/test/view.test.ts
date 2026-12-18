@@ -293,8 +293,11 @@ describe('plugin views in a layout', () => {
     assert.equal(topOf(l, 2)?.kind, 'group')
     assert.deepEqual(members(l), [1, 2])
     assert.deepEqual(allPlacements(l), [5, 6, 7, 8, 9, 10])
-    // A view takes its share of a split; the keys do not move into it from a terminal.
-    assert.equal(neighbour(split, 1, 'right'), null)
+    // A view is a pane of its split: the keys move into it and out of it, as between terminals.
+    assert.deepEqual(neighbour(split, 1, 'right'), { view: 5 })
+    assert.equal(neighbour(split, { view: 5 }, 'left'), 1)
+    assert.equal(neighbour(split, { view: 5 }, 'right'), null)
+    assert.equal(neighbour(split, { view: 6 }, 'left'), null, 'a view not in it has no neighbour')
   })
 
   it('a view’s tab is picked by its placement: selected, its group showing it, and no terminal chosen', () => {
