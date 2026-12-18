@@ -1,0 +1,52 @@
+import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { act, cleanup, fireEvent } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { renderInApp } from '../../test/app.tsx'
+import { HereContext, WinContext, type Win } from '../context.ts'
+import type { Actions } from './actions.ts'
+import { Overlays, showFromMark } from './Overlays.tsx'
+
+afterEach(cleanup)
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+  }
+})
+
+const pad: ViewInfo = { placement: 7, project: 'p1', plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'overlay', title: 'Pad', backend: 'up', dirty: false, hosts: ['overlay'] }
+const LAYOUT: Layout = { main: [], left: [], right: [], bottom: [], overlays: [{ placement: 7, opener: { kind: 'shell' } }], slots: [] }
+
+describe('a plugin view on top of the overlays', () => {
+  it('an Esc its page does not use closes the view, as the person closing it', async () => {
+    const closed: number[] = []
+    const win = {
+      project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+      layout: LAYOUT,
+      tabs: new Map(),
+      views: new Map([[7, pad]]),
+      view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+      guest: false,
+      panels: { left: false, bottom: false, right: false },
+      actions: { closeView: (p: number) => void closed.push(p) } as unknown as Actions,
+      ask: () => {},
+      notice: () => {},
+    } as unknown as Win
+    renderInApp(
+      <WinContext.Provider value={win}>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+          <Overlays />
+        </HereContext.Provider>
+      </WinContext.Provider>,
+      { views: [pad] },
+    )
+    await act(async () => showFromMark())
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.ovl')!
+    expect(dialog.hasAttribute('open')).toBe(true)
+    // No page to hear it here: unused, so the view closes (the stack does not merely hide).
+    await act(async () => void fireEvent.keyDown(dialog, { key: 'Escape' }))
+    expect(closed).toEqual([7])
+  })
+})
