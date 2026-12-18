@@ -8,6 +8,7 @@ import { setWhere, where } from '../keys.ts'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
 import { BarSlots } from './BarSlot.tsx'
+import { pageSrc } from './ViewFrame.tsx'
 import { Hosts } from './frames.ts'
 import { blobBase, CloseUnsaved, HostsContext, keysOf, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
@@ -110,7 +111,7 @@ describe('a view in its host', () => {
       </>,
       {
         views: [view(5)],
-        answer: (m) => (m === 'view.attach' ? { instance: 3, url: '/v/tk1/dev.x.review@1.0.0/views/review/index.html', nonce: 'n1', from: { kind: 'person' } } : {}),
+        answer: (m) => (m === 'view.attach' ? { instance: 3, url: '/v/tk1/dev.x.review@1.0.0/views/review/index.html#al=n1.hearth.dark', nonce: 'n1', from: { kind: 'person' } } : {}),
       },
     )
     await act(async () => {})
@@ -131,6 +132,11 @@ describe('which views a layer draws', () => {
     expect(windowPlacements(LAYOUT, true)).toEqual([5])
     // The owner's window layer: the tab row's, the panels' and the bar's slots; overlays are their dialog's.
     expect(windowPlacements(LAYOUT, false)).toEqual([5, 6, 8])
+  })
+
+  it('the page’s address carries one fragment, this window’s, in place of the daemon’s', () => {
+    expect(pageSrc('/v/t/a@1.0.0/views/v/index.html#al=n.hearth.dark', 'n', { name: 'hearth', scheme: 'light' })).toBe('/v/t/a@1.0.0/views/v/index.html#al=n.hearth.light')
+    expect(pageSrc('/v/t/a@1.0.0/views/v/index.html', 'n', { name: 'hearth', scheme: 'dark' })).toBe('/v/t/a@1.0.0/views/v/index.html#al=n.hearth.dark')
   })
 
   it('a page’s blobs are beside its ticket', () => {

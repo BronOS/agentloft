@@ -69,6 +69,13 @@ export interface ViewFrameProps {
 
 type Ask = { act: Act; answer: (yes: boolean) => void }
 
+/** The page's address: the daemon's, with this window's fragment (`#al=<nonce>.<theme>.<scheme>`) in place of any it
+ * came with. The page reads the fragment whole, and this window's look is the one it is drawn in. */
+export function pageSrc(url: string, nonce: string, theme: { name: string; scheme: string }): string {
+  const at = url.indexOf('#')
+  return `${at < 0 ? url : url.slice(0, at)}#al=${nonce}.${theme.name}.${theme.scheme}`
+}
+
 export function ViewFrame(p: ViewFrameProps): ReactNode {
   // A Reload is a new instance of the page: a new attach, a new frame.
   const [round, setRound] = useState(0)
@@ -266,7 +273,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       {attached ? (
         <iframe
           ref={frame}
-          src={`${attached.url}#al=${attached.nonce}.${p.theme.name}.${p.theme.scheme}`}
+          src={pageSrc(attached.url, attached.nonce, p.theme)}
           sandbox="allow-scripts"
           title={`${p.title}, a view from ${p.pluginName}`}
           inert={state === 'restarting' || state === 'stopped'}
