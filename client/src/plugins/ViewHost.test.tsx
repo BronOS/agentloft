@@ -280,6 +280,21 @@ describe('a page and the window’s connection', () => {
     </>
   )
 
+  it('loads its page once: moving the view to another host (a split, a panel) moves the same frame, no second load', async () => {
+    const { calls, hosts } = inWindow(<ViewLayer placements={[5]} />, { views: [view(5)], answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    const place = () => document.body.appendChild(document.createElement('div'))
+    await act(async () => void hosts.set(5, place()))
+    const frame = document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!
+    const src = frame.getAttribute('src')
+    expect(src).toContain('/v/tk1/')
+    for (let i = 0; i < 2; i++) {
+      await act(async () => void hosts.set(5, place()))
+      expect(document.querySelector('.vframe[data-placement="5"] iframe')).toBe(frame)
+    }
+    expect(frame.getAttribute('src')).toBe(src)
+    expect(attaches(calls)).toBe(1)
+  })
+
   it('is attached only once the window is connected, and afresh on each new connection', async () => {
     const { calls, setClient } = inWindow(both, { views: [view(5)], live: false, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
     await act(async () => {})
