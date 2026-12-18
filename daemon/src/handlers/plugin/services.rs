@@ -205,7 +205,8 @@ fn watch(s: &Arc<State>, call: &Call, p: HostServiceParams) -> Result<SubResult,
         loop {
             let now = provider_of(&state, &project, &p.name).map(|r| summary(&r, &p.name));
             if last.as_ref() != Some(&now) {
-                state.plugins.hosts.signal(&key, sub, serde_json::json!({ "provider": now }));
+                let snapshot = agentloft_protocol::ListSignal::Snapshot(serde_json::json!({ "provider": now }));
+                state.plugins.hosts.signal(&key, sub, serde_json::to_value(snapshot).unwrap_or_default());
                 last = Some(now);
             }
             if changes.changed().await.is_err() {

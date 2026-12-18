@@ -231,10 +231,12 @@ async fn available_collect_and_watch_name_the_providers() {
     r.run(me.clone()).await;
     let sub = r.call(inbox(), "host.services.watch", json!({"name": "calendar"})).await.unwrap()["sub"].clone();
     until(|| r.seen.lock().unwrap().signals.len() == 1).await;
-    assert_eq!(r.seen.lock().unwrap().signals[0], json!({"provider": {"plugin": CAL, "version": "1.2"}}));
+    // The shape the host library reads (`ListSignal::Snapshot`, as every watch of a whole state).
+    let first = agentloft_protocol::ListSignal::Snapshot(json!({"provider": {"plugin": CAL, "version": "1.2"}}));
+    assert_eq!(r.seen.lock().unwrap().signals[0], serde_json::to_value(first).unwrap());
     r.registry.pick("p1", "calendar", CAL2);
     until(|| r.seen.lock().unwrap().signals.len() == 2).await;
-    assert_eq!(r.seen.lock().unwrap().signals[1]["provider"]["plugin"], CAL2);
+    assert_eq!(r.seen.lock().unwrap().signals[1]["snapshot"]["provider"]["plugin"], CAL2);
     // A change that moves no pick sends nothing; an unwatch ends it.
     r.registry.pick("p1", "calendar", CAL2);
     tokio::time::sleep(Duration::from_millis(50)).await;
