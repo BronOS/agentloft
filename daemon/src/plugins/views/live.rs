@@ -75,6 +75,12 @@ struct Inner {
     /// The close questions waiting for an answer, by id.
     asks: HashMap<u32, Ask>,
     last_ask: u32,
+    /// Each backend's state as last told, to tell a crash (running, then absent) from a stop on purpose.
+    hosts: HashMap<HostKey, HostState>,
+    /// Backends that crashed and wait out their backoff: their views read `restarting`.
+    crashed: HashSet<HostKey>,
+    /// The instances a backend's run knew when it ended: told to the next run once it is ready.
+    stale: HashMap<HostKey, Vec<InstanceId>>,
 }
 
 /// A close question: the placement, the clients asked, and where the first answer goes.
@@ -207,14 +213,67 @@ impl Live {
 
     fn host_changed(&self, change: &HostChangedData) {
         let Some(record) = self.records.plugin(&change.plugin) else { return };
-        for r in self.placements.placements_of(&change.plugin) {
-            if host_key(&record, r.project.as_ref()).project != change.host.project {
-                continue;
+        let key = HostKey { plugin: change.plugin.clone(), project: change.host.project.clone() };
+        let placements: Vec<PlacementRecord> = self
+            .placements
+            .placements_of(&change.plugin)
+            .into_iter()
+            .filter(|r| host_key(&record, r.project.as_ref()) == key)
+            .collect();
+        let state = change.host.state;
+        let replay = {
+            let mut inner = self.inner();
+            let before = inner.hosts.insert(key.clone(), state);
+            let was_running = matches!(before, Some(HostState::Starting | HostState::Ready));
+            if state == HostState::Absent && was_running {
+                inner.crashed.insert(key.clone());
+            } else if state != HostState::Absent {
+                inner.crashed.remove(&key);
             }
-            if let Some(view) = self.info_as(&r, Some(&change.host)) {
+            match state {
+                // A run ended or ends: the instances it knew, for the next one.
+                HostState::Absent | HostState::Failed | HostState::Stopping => {
+                    let ids: BTreeSet<PlacementId> = placements.iter().map(|r| r.id).collect();
+                    let known = inner.instances.of_all().filter(|i| ids.contains(&i.placement)).map(|i| i.id).collect();
+                    inner.stale.entry(key.clone()).or_insert(known);
+                    Vec::new()
+                }
+                HostState::Ready => inner.stale.remove(&key).unwrap_or_default(),
+                HostState::Starting => Vec::new(),
+            }
+        };
+        for r in &placements {
+            if let Some(view) = self.info_as(r, Some(&change.host)) {
                 broadcast::<ViewChanged>(&*self.fanout, &ViewChangedData { view });
             }
         }
+        for instance in replay {
+            self.reconnect(&key, &placements, instance);
+        }
+    }
+
+    /// Tells a backend's new run one page it had (§3: instances stay mounted): `view.connect` with its `From`, then
+    /// `view.shown` when it is in sight. Nothing for a page gone meanwhile.
+    fn reconnect(&self, key: &HostKey, placements: &[PlacementRecord], instance: InstanceId) {
+        let found = {
+            let inner = self.inner();
+            inner
+                .instances
+                .get(instance)
+                .map(|i| (i.placement, i.from.clone(), i.shown, inner.guests.contains_key(&i.connection)))
+        };
+        let Some((placement, Some(from), shown, guest)) = found else { return };
+        let Some(r) = placements.iter().find(|r| r.id == placement) else { return };
+        let Some(host) = self.host_of(r) else { return };
+        let params = if guest { None } else { r.params.clone() };
+        let connect = CallPayload::ViewConnect { instance, placement, view: r.view.clone(), host, params };
+        let (hosts, key) = (self.hosts.clone(), key.clone());
+        tokio::spawn(async move {
+            let deadline = Instant::now() + CONNECT_DEADLINE;
+            if hosts.call(key.clone(), connect, Some(from), deadline).await.is_ok() && shown {
+                hosts.notify(&key, CallPayload::ViewShown { instance }, None);
+            }
+        });
     }
 
     /// An instance started, ended, or was shown or hidden.
@@ -252,7 +311,13 @@ impl Live {
         let place = self.host_of(r)?;
         let key = host_key(&record, r.project.as_ref());
         let now = || self.hosts.status(&r.plugin).into_iter().find(|s| s.project == key.project);
-        let backend = backend_of(known.cloned().or_else(now).as_ref());
+        let status = known.cloned().or_else(now);
+        let absent = status.as_ref().is_none_or(|s| s.state == HostState::Absent);
+        let backend = if absent && self.inner().crashed.contains(&key) {
+            agentloft_protocol::Backend::Restarting
+        } else {
+            backend_of(status.as_ref())
+        };
         let dirty = !self.inner().instances.dirty(r.id).is_empty();
         Some(ViewInfo {
             placement: r.id,

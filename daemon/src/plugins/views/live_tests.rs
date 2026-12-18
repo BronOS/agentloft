@@ -748,3 +748,95 @@ async fn a_restart_reaches_the_windows_as_view_changed() {
         "never for another backend"
     );
 }
+
+/// Design §3: "View instances are the daemon's and stay mounted: the page hears backend down, then up, with the same
+/// instance ids, no reload." A restarted backend is told each page again (`view.connect` with its `From`, then
+/// `view.shown`), and the page's next post reaches it on the same instance. While it waits out its backoff after a
+/// crash, the windows read `restarting`.
+#[tokio::test]
+async fn instances_stay_mounted_across_a_restart() {
+    use agentloft_protocol::{HostChangedData, HostState, HostStatus};
+    let w = world();
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let window = crate::outbox::Outbox::new(Identity::LocalShell, Arc::new(Over(w.d.clone())), Default::default());
+    w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, window.clone());
+    let (tx, rx) = tokio::sync::broadcast::channel(16);
+    w.views.follow_hosts(rx);
+    let status = |state, restarts| HostStatus {
+        project: None,
+        state,
+        pid: None,
+        since: String::new(),
+        restarts,
+        holds: vec![],
+        last_exit: None,
+    };
+    let tell = |state, restarts| {
+        tx.send(HostChangedData { plugin: PluginId("a".into()), host: status(state, restarts) }).unwrap();
+    };
+    tell(HostState::Starting, 0);
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    tell(HostState::Ready, 0);
+    settle().await;
+    w.views
+        .shown(
+            ConnectionId(1),
+            &agentloft_protocol::ViewShownParams { placement, instance: mine.instance, shown: true },
+        )
+        .unwrap();
+    let connects = |w: &World| {
+        w.hosts
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| matches!(c.what, CallPayload::ViewConnect { .. }))
+            .map(|c| (c.what.clone(), c.from.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(connects(&w).len(), 1);
+    let backend = || -> Vec<String> {
+        window
+            .queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+            .filter(|e| e["topic"] == "view.changed")
+            .map(|e| e["data"]["view"]["backend"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let told = backend().len();
+    // A crash: the backend is gone, waiting out its backoff.
+    tell(HostState::Absent, 0);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(backend()[told..], ["restarting"], "a crashed backend in its backoff");
+    assert_eq!(w.views.infos()[0].backend, agentloft_protocol::Backend::Restarting, "and as a window reads it later");
+    tell(HostState::Starting, 1);
+    tell(HostState::Ready, 1);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let seen = connects(&w);
+    assert_eq!(seen.len(), 2, "told the page again: {seen:?}");
+    assert_eq!(seen[1], seen[0], "the same instance, placement and From");
+    let all = calls(&w);
+    let again = all.iter().rposition(|c| c == &seen[1].0).unwrap();
+    let after = &all[again..];
+    assert!(after.contains(&CallPayload::ViewShown { instance: mine.instance }), "{after:?}");
+    assert_eq!(backend().last().map(String::as_str), Some("up"));
+    post(&w, 1, mine.instance, placement, serde_json::json!("again")).unwrap();
+    assert!(
+        calls(&w).iter().any(|c| matches!(c, CallPayload::ViewMessage { instance, .. } if *instance == mine.instance))
+    );
+    // A stop on purpose, and a backend never started, read as before.
+    tell(HostState::Stopping, 1);
+    tell(HostState::Absent, 1);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let all = backend();
+    assert_eq!(all[all.len() - 2..], ["restarting", "up"], "stopping, as before; then stopped on purpose: not a crash");
+    assert_eq!(w.views.infos()[0].backend, agentloft_protocol::Backend::Up);
+}
