@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use super::knobs::Knobs;
 use super::ports::*;
-use crate::ports::Clock;
+use crate::ports::{Clock, Model};
+use crate::store::Store;
 
 /// What the areas are built from.
 #[derive(Clone)]
@@ -18,6 +19,10 @@ pub struct Deps {
     pub knobs: Arc<Knobs>,
     /// The records in the domain's memory.
     pub records: Arc<dyn PluginRecords>,
+    /// The domain's store (one connection): plugin rows, storage and settings.
+    pub store: Arc<Store>,
+    /// The live projects and their folders.
+    pub model: Arc<dyn Model>,
 }
 
 #[derive(Clone)]
