@@ -33,3 +33,21 @@ The Chromium project uses Playwright's `Desktop Chrome`, which sends a Windows u
 `navigator.platform` stays the real one (`MacIntel` on a Mac). A spec that needs to know the platform must not read one
 signal and expect the app to have read the other: on CI's Mac runner they disagree.
 
+
+## Plugin views in the e2e goals
+
+Goals 13 to 20 (`e2e/goals/1[3-9]-*.spec.ts`, `20-plugin-screens.spec.ts`) drive the test plugins in `plugins/`
+(see its README) through the real daemon. `e2e/goals/plugin-helpers.ts` starts a debug daemon with `--plugin-test`
+(short idle, backoff and grace times), links the plugins as the trusted device (the data folder's `local-token`, the
+way this machine's own window signs in), and runs the plugin's `probe` command to ask its backend what it saw. Only a
+debug daemon takes `--plugin-test` and `file://` sources, so these goals run against `cargo build -p
+agentloft-daemon`, never the release build.
+
+The page hooks the specs read, and the client keeps:
+
+- `data-placement="<n>"` on a view's box: the placement's number.
+- `data-view-state` on the same box: `loading`, `ready`, `restarting`, `stopped` or `left` (the page navigated away).
+- `data-plugin="<id>"` on what a plugin contributes (a view's box, a tab, a caption).
+- `data-action="<plugin>/<action>"` on an action's button, wherever it is drawn.
+
+The clipboard's contents are read back in Chromium only; in WebKit the specs check the notice and its button.
