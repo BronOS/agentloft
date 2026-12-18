@@ -413,6 +413,34 @@ async fn removing_a_project_takes_its_plugins_off_there() {
     assert_eq!(row["on"], json!([r.p2.0]), "the list says so");
 }
 
+/// A person's close waits for the person (row 31): a dirty view's question may stand for minutes, not the 10 s of
+/// a plain call, so `view.close` takes a long limit, its most as its default.
+#[tokio::test]
+async fn a_persons_close_may_wait_minutes() {
+    use crate::ports::Placements as _;
+    let r = rig(&["one"]);
+    let new = crate::ports::NewPlacement {
+        project: r.p1.clone(),
+        plugin: PluginId("dev.t.one".into()),
+        view: "v".into(),
+        key: None,
+        params: None,
+        title: None,
+        hosts: vec![agentloft_protocol::ViewHost::Tab],
+        spot: crate::plugins::views::Spot::Tab,
+        overlay: None,
+    };
+    let (crate::ports::Opened::New(id) | crate::ports::Opened::Existing(id)) = r.d.open_placement(new).unwrap();
+    let ask = |ms| crate::router::Ask { cause: None, timeout_ms: Some(ms) };
+    let close = json!({ "project": r.p1, "placement": id });
+    let d = r.router.handle(&r.state, &r.caller(&owner()), "view.close", close.clone(), ask(300_000));
+    if let crate::router::Answer::Now(e) = &d.answer {
+        panic!("five minutes asked: {e:?}");
+    }
+    let d = r.router.handle(&r.state, &r.caller(&owner()), "view.close", close, ask(300_001));
+    assert!(matches!(d.answer, crate::router::Answer::Now(Err(_))), "past the most: refused");
+}
+
 /// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
 /// see that hold it back; marking those shows it, and its row is sent again although only the other one changed.
 #[tokio::test]

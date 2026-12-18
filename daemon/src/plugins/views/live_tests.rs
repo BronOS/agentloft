@@ -699,6 +699,18 @@ async fn close_waits_for_the_dirty_answer() {
     assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("dirty")));
 }
 
+/// A close question whose call ended (cancelled, or its connection gone) is dropped with it: nobody answers it.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_close_drops_its_question() {
+    let (w, placement, [one, ..], _) = dirty_world();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let waiting = w.views.ask_close(placement, deadline);
+    let ask = u32::try_from(asked(&one)[0]).unwrap();
+    drop(waiting);
+    let answer = agentloft_protocol::ViewAnswerCloseParams { placement, ask, close: true };
+    assert!(w.views.answer_close(ConnectionId(1), &answer).is_err(), "no such question any more");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_dirty_close_waits_for_the_person() {
     let (w, placement, _, [first, ..]) = dirty_world();

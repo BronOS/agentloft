@@ -91,6 +91,18 @@ struct Handle {
     run: std::sync::Weak<Subs>,
 }
 
+/// A close question while its call waits: dropped with the call, it takes the question away.
+struct PendingAsk {
+    inner: Arc<Mutex<Inner>>,
+    ask: u32,
+}
+
+impl Drop for PendingAsk {
+    fn drop(&mut self) {
+        self.inner.lock().expect("views lock").asks.remove(&self.ask);
+    }
+}
+
 /// A close question: the placement, the clients asked, and where the first answer goes.
 struct Ask {
     placement: PlacementId,
@@ -880,10 +892,11 @@ impl Views for Live {
                 outbox.send_event::<ViewAskClose>(&data);
             });
         }
-        let inner = self.inner.clone();
+        // The question goes with the call, answered, timed out or dropped (cancelled, its connection gone).
+        let pending = PendingAsk { inner: self.inner.clone(), ask };
         async move {
             let answer = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), rx).await;
-            inner.lock().expect("views lock").asks.remove(&ask);
+            drop(pending);
             let kept = || WireError::new(ErrorCode::Refused, "it has unsaved changes").because(reason::DIRTY);
             match answer {
                 Ok(Ok(true)) => Ok(()),
