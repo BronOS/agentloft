@@ -81,8 +81,17 @@ fn a_login_shell_that_hangs_is_killed_with_what_it_started() {
     let dir = tempfile::tempdir().unwrap();
     let pidfile = dir.path().join("pid");
     let shell = script(dir.path(), "hang", &format!("sleep 300 & echo $! > {}; wait", pidfile.display()));
-    assert_eq!(bounded(shell, Duration::from_millis(300)), None);
-    let pid: libc::pid_t = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+    // Under load the shell can be killed before it has started its child and said its pid: that run proves nothing,
+    // so it runs again with twice the bound (300 ms, then up to about 10 s), each run still killed at its bound.
+    let mut wait = Duration::from_millis(300);
+    let pid: libc::pid_t = loop {
+        assert_eq!(bounded(shell.clone(), wait), None, "a shell that hangs gives no PATH");
+        if let Some(pid) = std::fs::read_to_string(&pidfile).ok().and_then(|s| s.trim().parse().ok()) {
+            break pid;
+        }
+        assert!(wait < Duration::from_secs(10), "the shell never started its child");
+        wait *= 2;
+    };
     // The background sleep was in the shell's group: it is gone (or a zombie of init's for a moment).
     let mut gone = false;
     for _ in 0..500 {
