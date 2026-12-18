@@ -787,6 +787,26 @@ async fn a_shrink_ends_the_instance_before_the_next_post() {
     assert_eq!(disconnects(), 2);
 }
 
+/// A shrink ends a guest's instance at once, not only before the next post: the backend no longer holds or lists
+/// a page its guest may not see.
+#[tokio::test]
+async fn a_shrink_ends_a_guests_instance_at_once() {
+    let w = world();
+    let ann = guest_of_all_tabs(&w);
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let guest = w.views.attach(Attacher { identity: ann, ..attacher(2, true) }, placement).unwrap();
+    let owner = w.views.attach(attacher(1, false), placement).unwrap();
+    settle().await;
+    w.views.follow_moves(crate::ports::Model::closure_moves(&*w.d));
+    mark(&w, false);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let left: Vec<_> = w.views.instances(&PluginId("a".into()), None, None).into_iter().map(|i| i.instance).collect();
+    assert_eq!(left, vec![owner.instance], "the guest's instance ended; the owner's stays");
+    assert!(calls(&w).contains(&CallPayload::ViewDisconnect { instance: guest.instance }));
+}
+
 /// D87: a backend sees its views' instances (which page, who, in sight), and hears each change.
 #[tokio::test]
 async fn a_backend_watches_its_instances() {
@@ -996,7 +1016,7 @@ async fn a_growth_tells_a_connected_guest_its_new_views() {
     let (guest, owner) = (outbox(ann.clone()), outbox(Identity::LocalShell));
     w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, owner.clone());
     w.fanout.add_connection(ConnectionId(2), ann, guest.clone());
-    w.views.follow_gains(crate::ports::Model::closure_gains(&*w.d));
+    w.views.follow_moves(crate::ports::Model::closure_moves(&*w.d));
     let changed = |o: &crate::outbox::Outbox| -> Vec<serde_json::Value> {
         o.queued_text()
             .iter()

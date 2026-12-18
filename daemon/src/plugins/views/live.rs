@@ -356,18 +356,26 @@ impl Live {
         }
     }
 
-    /// Follows the guests' closure: each view it gains reaches the connected guests as `view.changed` (D90).
-    pub fn follow_gains(&self, mut gains: tokio::sync::broadcast::Receiver<crate::ports::ClosureGain>) {
+    /// Follows the guests' closure: each view it gains reaches the connected guests as `view.changed` (D90); a
+    /// shrink ends the guests' instances it hides at once (its backend no longer holds or lists them).
+    pub fn follow_moves(&self, mut moves: tokio::sync::broadcast::Receiver<crate::ports::ClosureMove>) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let me = self.clone();
         rt.spawn(async move {
             loop {
-                let gain = match gains.recv().await {
-                    Ok(gain) => gain,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                let moved = match moves.recv().await {
+                    Ok(moved) => moved,
+                    // Missed moves: the prune reads every guest's grant now; a missed gain is drawn on the next sync.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        me.prune_guests();
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
-                for id in gain.placements {
+                if !moved.lost.is_empty() {
+                    me.prune_guests();
+                }
+                for id in moved.gained {
                     if let Some(view) = me.placements.placement(id).and_then(|r| me.info(&r)) {
                         broadcast::<crate::access::GuestViewChanged>(&*me.fanout, &ViewChangedData { view });
                     }
