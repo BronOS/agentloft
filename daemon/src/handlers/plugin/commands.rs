@@ -85,15 +85,9 @@ impl Drop for Registered {
 
 async fn run(s: &Arc<State>, call: Call, p: CommandRunParams) -> Result<CommandRunResult, WireError> {
     let registry = &s.plugins.registry;
-    let plugin = registry.command(&p.name).ok_or_else(|| refused("no such command"))?;
-    let record = registry.record(&plugin).ok_or_else(|| refused("no such command"))?;
-    let decl = record
-        .manifest
-        .contributes
-        .commands
-        .iter()
-        .find(|c| c.name == p.name)
-        .ok_or_else(|| refused("no such command"))?;
+    let plugin = registry.command(&p.name).ok_or_else(no_such_command)?;
+    let record = registry.record(&plugin).ok_or_else(no_such_command)?;
+    let decl = record.manifest.contributes.commands.iter().find(|c| c.name == p.name).ok_or_else(no_such_command)?;
     if !Path::new(&p.cwd).is_absolute() {
         return Err(bad_params("cwd is an absolute folder"));
     }
@@ -200,6 +194,11 @@ fn project_holding(s: &State, cwd: &Path) -> Option<ProjectId> {
 
 fn refused(message: &str) -> WireError {
     WireError::new(ErrorCode::Refused, message)
+}
+
+/// A name no installed plugin's command has: a missing target, told apart from a refused grant by its reason.
+fn no_such_command() -> WireError {
+    refused("no such command").because("notFound")
 }
 
 fn bad_params(message: &str) -> WireError {
