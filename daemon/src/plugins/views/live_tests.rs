@@ -188,6 +188,38 @@ fn view_overlay_caps() {
     assert!(w.views.open(&key(), open(&w, ViewHost::Overlay, None)).is_ok(), "a minute later");
 }
 
+/// Row 32 / S24: tabs, zones and slots are capped like overlays: a plugin keeps at most [`PLACEMENTS_PER_HOST`] open
+/// in one project and place, and opens at most [`PLACEMENTS_PER_MINUTE`] a minute; refused at once. A keyed open
+/// of a placement already there counts for neither.
+#[test]
+fn a_plugins_tabs_are_capped() {
+    use super::super::{PLACEMENTS_PER_HOST, PLACEMENTS_PER_MINUTE};
+    let w = world();
+    let mut tabs = Vec::new();
+    for n in 0..PLACEMENTS_PER_HOST {
+        let k = (n == 0).then_some("k");
+        tabs.push(w.views.open(&key(), open(&w, ViewHost::Tab, k)).unwrap().placement);
+    }
+    let full = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap_err();
+    assert_eq!(full.refusal, Some(LayoutRefusal::Full { cap: PLACEMENTS_PER_HOST as u32 }));
+    assert!(w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).is_ok(), "already there");
+    for t in tabs {
+        w.views.close(t, "person").unwrap();
+    }
+    for _ in PLACEMENTS_PER_HOST..PLACEMENTS_PER_MINUTE {
+        w.views
+            .open(&key(), open(&w, ViewHost::Zone, None))
+            .map(|o| w.views.close(o.placement, "person"))
+            .unwrap()
+            .unwrap();
+    }
+    let fast = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap_err();
+    assert_eq!(fast.code, ErrorCode::Limited);
+    assert!(fast.retry_ms.is_some());
+    *w.clock.0.lock().unwrap() = Time(1_060_000);
+    assert!(w.views.open(&key(), open(&w, ViewHost::Tab, None)).is_ok(), "a minute later");
+}
+
 #[test]
 fn a_key_opens_once() {
     let w = world();

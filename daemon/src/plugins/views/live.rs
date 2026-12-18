@@ -22,7 +22,7 @@ use agentloft_protocol::{
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
-use super::{OverlayRate, Spot, host_at};
+use super::{OpenRate, Spot, host_at};
 use crate::access::{Identity, Resolved};
 use crate::plugins::instances::{Instance, Instances, Link};
 use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Subs, Views};
@@ -67,7 +67,9 @@ mod tests;
 #[derive(Default)]
 struct Inner {
     instances: Instances,
-    rate: OverlayRate,
+    rate: OpenRate,
+    /// Tabs, zones and slots opened, by plugin, in the last minute.
+    placed: OpenRate,
     /// Each open placement's handle: the backend run that opened or re-took it, and the `sub` its `closed` outcome
     /// goes on. Dropped when that run ends.
     subs: HashMap<PlacementId, Handle>,
@@ -483,6 +485,16 @@ impl Live {
         Some(host_key(&record, r.project.as_ref()))
     }
 
+    /// Whether the plugin's placement of this view under this key is already in the project.
+    fn keyed_there(&self, by: &HostKey, project: &ProjectId, view: &str, key: Option<&str>) -> bool {
+        key.is_some_and(|k| {
+            self.placements
+                .placements_of(&by.plugin)
+                .iter()
+                .any(|r| r.project.as_ref() == Some(project) && r.view == view && r.key.as_deref() == Some(k))
+        })
+    }
+
     /// The backend's handle on a placement: the one this run took while it is open, else a new one (true).
     fn handle(&self, by: &HostKey, id: PlacementId) -> Result<(SubId, bool), WireError> {
         let held = self.inner().subs.get(&id).filter(|h| &h.key == by).map(|h| (h.sub, h.run.clone()));
@@ -663,8 +675,30 @@ impl Views for Live {
         let overlay = matches!(spot, Spot::Overlay { .. });
         if overlay {
             let now = self.clock.now();
-            self.inner().rate.take(&by.plugin, now).map_err(|retry_ms| {
+            self.inner().rate.take(&by.plugin, now, super::OVERLAYS_PER_MINUTE).map_err(|retry_ms| {
                 let mut e = WireError::new(ErrorCode::Limited, "10 overlays a minute");
+                e.retry_ms = Some(retry_ms);
+                e
+            })?;
+        }
+        // Tabs, zones and slots: capped open per project and place, and opened per minute, like overlays (§16). A keyed
+        // open of one already there counts for neither.
+        let placed = !overlay && !self.keyed_there(by, &project, &p.view, p.key.as_deref());
+        if placed {
+            let open = self
+                .placements
+                .placements_of(&by.plugin)
+                .iter()
+                .filter(|r| r.project.as_ref() == Some(&project) && !r.settings && self.host_of(r) == Some(p.host))
+                .count();
+            if open >= super::PLACEMENTS_PER_HOST {
+                let mut e = WireError::new(ErrorCode::Refused, format!("{} open there", super::PLACEMENTS_PER_HOST));
+                e.refusal = Some(agentloft_protocol::LayoutRefusal::Full { cap: super::PLACEMENTS_PER_HOST as u32 });
+                return Err(e);
+            }
+            let now = self.clock.now();
+            self.inner().placed.take(&by.plugin, now, super::PLACEMENTS_PER_MINUTE).map_err(|retry_ms| {
+                let mut e = WireError::new(ErrorCode::Limited, "30 tabs, zones and slots a minute");
                 e.retry_ms = Some(retry_ms);
                 e
             })?;
@@ -683,6 +717,9 @@ impl Views for Live {
         let opened = self.placements.open_placement(new);
         if overlay && !matches!(opened, Ok(Opened::New(_))) {
             self.inner().rate.give_back(&by.plugin);
+        }
+        if placed && !matches!(opened, Ok(Opened::New(_))) {
+            self.inner().placed.give_back(&by.plugin);
         }
         let id = match opened.map_err(|e| HandlerError::from(e).0)? {
             Opened::Existing(id) | Opened::New(id) => id,
