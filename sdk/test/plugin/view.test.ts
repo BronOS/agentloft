@@ -8,7 +8,19 @@ import { join } from 'node:path'
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import { harness, INIT, NONCE, settle } from './view-harness.ts'
 
-const ready = async (h: ReturnType<typeof harness>, init: unknown = INIT) => {
+type H = ReturnType<typeof harness>
+
+/** The window's side of one post: the page's next message is a post, answered `done`; gives it without its id. */
+const answered = async (h: H, p: Promise<void>): Promise<Record<string, unknown>> => {
+  const m = await h.next()
+  assert.equal(typeof m['post'], 'number', 'a post carries its id')
+  h.send({ t: 'done', id: m['post'] })
+  await p
+  const { post: _, ...rest } = m
+  return rest
+}
+
+const ready = async (h: H, init: unknown = INIT) => {
   h.givePort()
   h.send(init)
   await h.view.ready
@@ -20,7 +32,7 @@ describe('the page module', () => {
     assert.deepEqual(h.parentPosts, [{ type: 'al-ready', nonce: NONCE }], 'al-ready goes to the parent once, with the nonce')
     assert.equal(h.attrs['data-theme'], 'hearth', 'the fragment names the theme before first paint')
     assert.equal(h.attrs['data-scheme'], 'dark')
-    void h.view.post({ early: 1 })
+    const early = h.view.post({ early: 1 })
     h.givePort('wrong')
     h.givePort(NONCE, { another: 'window' })
     h.send(INIT)
@@ -31,7 +43,7 @@ describe('the page module', () => {
     await h.view.ready
     assert.equal(h.view.host, 'tab')
     assert.deepEqual(h.view.size, { width: 640, height: 480 })
-    assert.deepEqual(await h.next(), { t: 'msg', data: { early: 1 } }, 'a post before the port is sent after init')
+    assert.deepEqual(await answered(h, early), { t: 'msg', data: { early: 1 } }, 'a post before the port is sent after init')
     const src = readFileSync(join(import.meta.dirname, '../../view/src/channel.ts'), 'utf8')
     assert.doesNotMatch(src, /\.origin\b/, 'the module never reads event.origin')
     h.close()
@@ -76,14 +88,16 @@ describe('the page module', () => {
 
   it('the_queue_refuses_past_its_cap', async () => {
     const h = harness()
-    for (let i = 0; i < 256; i++) await h.view.post({ i })
+    const queued: Promise<void>[] = []
+    for (let i = 0; i < 256; i++) queued.push(h.view.post({ i }))
     await assert.rejects(h.view.post({ i: 256 }), (e: unknown) => AgentloftError.is(e) && e.code === 'limited' && e.reason === 'queueFull')
     const big = 'x'.repeat(1024 * 1024 - 20)
     const h2 = harness()
-    for (let i = 0; i < 4; i++) await h2.view.post({ big })
+    // Never connected: these wait out a short deadline.
+    for (let i = 0; i < 4; i++) void h2.view.post({ big }, { timeoutMs: 50 }).catch(() => {})
     await assert.rejects(h2.view.post({ big }), (e: unknown) => AgentloftError.is(e) && e.code === 'limited', 'past 4 MiB queued')
     await ready(h)
-    for (let i = 0; i < 256; i++) assert.deepEqual(await h.next(), { t: 'msg', data: { i } }, 'in order, none lost')
+    for (let i = 0; i < 256; i++) assert.deepEqual(await answered(h, queued[i]!), { t: 'msg', data: { i } }, 'in order, none lost')
     h.close()
     h2.close()
   })
@@ -92,8 +106,40 @@ describe('the page module', () => {
     const h = harness()
     await ready(h)
     await assert.rejects(h.view.post({ text: 'x'.repeat(1024 * 1024) }), (e: unknown) => AgentloftError.is(e) && e.code === 'limited')
-    await h.view.post({ small: true })
-    assert.deepEqual(await h.next(), { t: 'msg', data: { small: true } }, 'the refused post sent nothing')
+    assert.deepEqual(await answered(h, h.view.post({ small: true })), { t: 'msg', data: { small: true } }, 'the refused post sent nothing')
+    h.close()
+  })
+
+  it('a_post_waits_for_the_daemon_and_rejects_with_its_refusal', async () => {
+    const h = harness()
+    await ready(h)
+    const ok = h.view.post({ n: 1 })
+    const m = await h.next()
+    assert.equal(m['req'], undefined, 'a post is not a request')
+    h.send({ t: 'done', id: m['post'] })
+    await ok
+    const refused = h.view.post({ n: 2 })
+    const m2 = await h.next()
+    h.send({ t: 'done', id: m2['post'], error: { code: 'unavailable', message: 'that page is gone', reason: 'gone' } })
+    await assert.rejects(refused, (e: unknown) => AgentloftError.is(e) && e.code === 'unavailable' && e.reason === 'gone')
+    await assert.rejects(h.view.post({ n: 3 }, { timeoutMs: 20 }), (e: unknown) => AgentloftError.is(e) && e.code === 'timeout')
+    await h.next()
+    await assert.rejects(h.view.post({ n: 4 }, { timeoutMs: 0 }), (e: unknown) => AgentloftError.is(e) && e.code === 'badParams')
+    const aborted = new AbortController()
+    const cancelled = h.view.post({ n: 5 }, { signal: aborted.signal })
+    await h.next()
+    aborted.abort()
+    await assert.rejects(cancelled, (e: unknown) => AgentloftError.is(e) && e.code === 'cancelled')
+    // One counter for posts and effects: a late done for a post never answers an effect.
+    const p = h.view.post({ n: 6 })
+    const pm = await h.next()
+    const copy = h.view.copy('x')
+    const am = await h.next()
+    assert.equal(am['id'], (pm['post'] as number) + 1)
+    h.send({ t: 'done', id: am['id'] })
+    await copy
+    h.send({ t: 'done', id: pm['post'] })
+    await p
     h.close()
   })
 
@@ -102,8 +148,7 @@ describe('the page module', () => {
     await ready(h)
     await assert.rejects(h.view.post({ $cc: 1 }), (e: unknown) => AgentloftError.is(e) && e.code === 'badParams')
     await assert.rejects(h.view.request({ $x: 1 }), (e: unknown) => AgentloftError.is(e) && e.code === 'badParams')
-    await h.view.post({ nested: { $ok: 1 } })
-    assert.deepEqual(await h.next(), { t: 'msg', data: { nested: { $ok: 1 } } }, 'only a top-level key is core\'s')
+    assert.deepEqual(await answered(h, h.view.post({ nested: { $ok: 1 } })), { t: 'msg', data: { nested: { $ok: 1 } } }, 'only a top-level key is core\'s')
     h.close()
   })
 
@@ -156,8 +201,11 @@ describe('the page module', () => {
     h.view.onReconnect(() => void reconnects++)
     const waiting = h.view.request({ q: 1 })
     await h.next()
+    const posting = h.view.post({ p: 1 })
+    await h.next()
     h.send({ t: 'state', backend: 'down' })
     await assert.rejects(waiting, (e: unknown) => AgentloftError.is(e) && e.reason === 'backendDown')
+    await assert.rejects(posting, (e: unknown) => AgentloftError.is(e) && e.reason === 'backendDown', 'a post in flight too')
     await assert.rejects(h.view.post({}), (e: unknown) => AgentloftError.is(e) && e.code === 'unavailable' && e.reason === 'backendDown')
     h.send({ t: 'state', backend: 'up' })
     await settle()
