@@ -224,6 +224,23 @@ fn an_uninstall_whose_data_cannot_go_leaves_the_plugin_installed() {
     assert_eq!(w.plugins.secrets.get(&key).unwrap(), None, "its secrets went with it");
 }
 
+/// Keeping another source's data (the person's choice) makes the new source the plugin's origin: its next update
+/// from there is an update, not "installed from <old>: uninstall it first".
+#[test]
+fn keeping_old_data_makes_the_new_source_the_origin() {
+    use super::super::install::{Judged, judge};
+    let w = World::new();
+    let one = folder(&manifest("dev.a.b", json!({})));
+    let two = folder(&manifest("dev.a.b", json!({})));
+    link(&w, one.path(), None);
+    w.plugins.uninstall(&id("dev.a.b"), false).unwrap();
+    link(&w, two.path(), None);
+    let from_two = PluginSource::Linked { path: two.path().to_str().unwrap().into() };
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().first_source, from_two);
+    let next = judge(&w.plugins.before(&id("dev.a.b")), "1.0.1", &from_two);
+    assert_eq!(next, Judged::Ok { downgrade: false, old_data: None }, "an update from the new source");
+}
+
 #[test]
 fn a_revoked_plugin_stops() {
     let w = World::new();

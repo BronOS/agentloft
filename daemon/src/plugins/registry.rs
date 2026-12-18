@@ -349,7 +349,12 @@ impl Plugins {
             id: id.clone(),
             version: i.manifest.version.clone(),
             commit,
-            first_source: before.as_ref().map_or_else(|| i.source.clone(), |r| r.first_source.clone()),
+            // A kept row from another source hands its data on (the person chose to keep it): the new source is the
+            // origin from now on, so its next update is not refused as another origin's.
+            first_source: before
+                .as_ref()
+                .filter(|r| r.state != RowState::Removed)
+                .map_or_else(|| i.source.clone(), |r| r.first_source.clone()),
             source: i.source,
             manifest: Some((Arc::new(i.manifest), i.hash)),
             state: RowState::Ok,
