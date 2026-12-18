@@ -140,6 +140,8 @@ test('a guest posting in a page changes nothing it may not', async ({ context, p
   await expect(shown(v.page, 'Pong')).toHaveText(/^pong 1 for guest$/)
   expect((await probeOk(owner, project, ['seen', 'view.message'])).seen.length).toBeGreaterThan(before)
   // No effect reaches a guest: the link button does nothing it can see open.
+  // A person clicks the field first: a page field focused with no click is the page taking the keys.
+  await v.page.getByLabel('Link').click()
   await v.page.getByLabel('Link').fill('http://127.0.0.1:9/never')
   await v.page.getByRole('button', { name: 'Open link' }).click()
   await expect(shown(v.page, 'Effect')).toHaveText(/^refused/)
