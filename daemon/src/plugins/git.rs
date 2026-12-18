@@ -755,9 +755,6 @@ fn last_lines(said: &[u8]) -> String {
     if clean.is_empty() { "no reason given".into() } else { clean }
 }
 
-/// The git to run: the first `git` in `path` (the login shell's PATH, absolute entries only), else
-/// `/usr/bin/git`. On macOS `/usr/bin/git` is a shim that opens an installer when the command line tools are
-/// missing, so it counts only when `xcode-select -p` says they are there.
 /// A process's resident size (macOS, where an address-space cap is not enforced); 0 when it cannot be read.
 #[cfg(target_os = "macos")]
 fn resident_bytes(pid: libc::pid_t) -> u64 {
@@ -780,17 +777,49 @@ pub fn git_version(said: &str) -> Option<(u32, u32)> {
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
+/// How long `git --version` may take at the daemon's start.
+const VERSION_WAIT: Duration = Duration::from_secs(5);
+
 /// The git at `git`, when its version is at least [`MIN_GIT`]; else the person's words.
 pub fn git_at(git: PathBuf, home: PathBuf, allow_file: bool) -> Result<SystemGit, String> {
-    let said = Command::new(&git)
+    git_at_within(git, home, allow_file, VERSION_WAIT)
+}
+
+/// [`git_at`], with `git --version` given `wait`: past it, git and its children (its own process group) are
+/// killed and it is refused.
+fn git_at_within(git: PathBuf, home: PathBuf, allow_file: bool, wait: Duration) -> Result<SystemGit, String> {
+    let mut child = Command::new(&git)
         .arg("--version")
         .env_clear()
         .envs(environment(&home))
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .process_group(0)
+        .spawn()
         .map_err(|_| "git could not be run".to_string())?;
-    let (major, minor) = git_version(&String::from_utf8_lossy(&said.stdout))
+    let deadline = Instant::now() + wait;
+    let mut pause = Duration::from_millis(1);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(50));
+            }
+            _ => {
+                // SAFETY: kill(2) on the child's own process group (it was started as its leader).
+                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+                let _ = child.wait();
+                return Err("git did not say its version in time: agentloft needs git 2.37 or later".into());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take(4096).read_to_end(&mut out);
+    }
+    let (major, minor) = git_version(&String::from_utf8_lossy(&out))
         .ok_or_else(|| "the version of git could not be read: agentloft needs git 2.37 or later".to_string())?;
     if (major, minor) < MIN_GIT {
         return Err(format!(
@@ -801,6 +830,9 @@ pub fn git_at(git: PathBuf, home: PathBuf, allow_file: bool) -> Result<SystemGit
     Ok(SystemGit { git, home, allow_file })
 }
 
+/// The git to run: the first `git` in `path` (the login shell's PATH, absolute entries only), else
+/// `/usr/bin/git`. On macOS `/usr/bin/git` is a shim that opens an installer when the command line tools are
+/// missing, so it counts only when `xcode-select -p` says they are there.
 pub fn find_git(path: &[PathBuf]) -> Option<PathBuf> {
     let executable = |p: &Path| {
         use std::os::unix::fs::PermissionsExt;
@@ -1063,6 +1095,17 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
         assert!(git_at(fake("odd", "what"), home.path().into(), true).is_err(), "an unknown version is refused");
         assert!(git_at(fake("new", "git version 2.37.0"), home.path().into(), true).is_ok());
         assert!(git_at(system_git(), home.path().into(), true).is_ok(), "this machine's git");
+    }
+
+    /// A git that does not answer `--version` in time (a hung wrapper, a child holding its output) is refused, and it
+    /// and its children are ended: the daemon's start never waits on it.
+    #[test]
+    fn a_git_that_does_not_answer_its_version_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("slow");
+        crate::plugins::procs::env::write_executable(&path, "#!/bin/sh\nsleep 30\necho 'git version 2.40.0'\n");
+        let said = git_at_within(path, home.path().into(), true, Duration::from_millis(200)).map(|_| ()).unwrap_err();
+        assert_eq!(said, "git did not say its version in time: agentloft needs git 2.37 or later");
     }
 
     /// git runs under an address-space cap, which its helpers inherit: a commit or tree object inflated whole (a
