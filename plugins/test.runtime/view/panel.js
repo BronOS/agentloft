@@ -19,6 +19,19 @@ function send(msg) {
 // The window connects the page first: `view.host`, `size`, `from` and `theme` are known once this resolves.
 await view.ready
 
+// Opened with params {"grabFocus":true}: the page keeps taking the focus from its own script, with no gesture, as a
+// hostile page would; the owner's keys must still go where the owner clicked.
+if (view.params?.grabFocus) {
+  const grab = document.createElement('input')
+  grab.id = 'grab'
+  grab.setAttribute('aria-label', 'Grabbed keys')
+  document.body.prepend(grab)
+  setInterval(() => {
+    window.focus()
+    grab.focus()
+  }, 100)
+}
+
 function describe() {
   show('host', view.host)
   show('size', `${view.size.width}x${view.size.height}`)
