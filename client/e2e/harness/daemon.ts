@@ -27,8 +27,11 @@ export interface HarnessDaemon {
 }
 
 export async function startDaemon(clientDir: string): Promise<HarnessDaemon> {
-  const dataDir = mkdtempSync('/tmp/al-h-')
-  const home = join(dataDir, 'home')
+  // The data folder and HOME side by side: the daemon grants nothing beneath its data folder.
+  const root = mkdtempSync('/tmp/al-h-')
+  const dataDir = join(root, 'd')
+  mkdirSync(dataDir, { mode: 0o700 })
+  const home = join(root, 'home')
   const folder = join(home, 'harbor')
   mkdirSync(folder, { recursive: true })
   const env: NodeJS.ProcessEnv = {
@@ -95,7 +98,7 @@ export async function startDaemon(clientDir: string): Promise<HarnessDaemon> {
         await Promise.race([gone, new Promise((r) => setTimeout(r, 5000))])
         if (child.exitCode === null) child.kill('SIGKILL')
       }
-      rmSync(dataDir, { recursive: true, force: true })
+      rmSync(root, { recursive: true, force: true })
     },
   }
 }
