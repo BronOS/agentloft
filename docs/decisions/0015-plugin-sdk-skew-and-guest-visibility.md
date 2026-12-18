@@ -1,7 +1,8 @@
 # 0015. Plugin SDK skew and guest visibility by static closure
 
 Status: accepted (2026-12-15, open questions round). Refined by ADR 0029 (which SDK release a page is served) and
-ADR 0031 (a plugin must also be guest-aware; guests see views only as main-area tabs).
+ADR 0031 (a plugin must also be guest-aware; guests see views only as main-area tabs; every provider on in the
+project counts, not only the picked one).
 
 ## Context
 v2 serves versioned, immutable SDK bundles, so a plugin needing a newer one on an older daemon is the remaining

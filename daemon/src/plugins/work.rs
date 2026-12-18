@@ -94,10 +94,17 @@ impl Work {
         self.timers.as_ref().ok_or_else(not_built)
     }
 
-    /// A test's: these programs and tokens, and this base environment.
+    /// The daemon's data folder: a program's `AGENTLOFT_DATA_DIR`, so that `aloft` in it finds the daemon's own socket
+    /// (`<data>/run/aloft.sock`, which fits a socket address or the daemon would not have started).
+    pub fn data_dir(&self) -> Result<&std::path::Path, WireError> {
+        self.data.as_deref().ok_or_else(not_built)
+    }
+
+    /// A test's: this data folder, these programs and tokens, and this base environment.
     #[cfg(test)]
-    pub fn with_children(children: Arc<Children>, tokens: Arc<AgentTokens>, base: BaseEnv) -> Work {
+    pub fn with_children(data: PathBuf, children: Arc<Children>, tokens: Arc<AgentTokens>, base: BaseEnv) -> Work {
         Work {
+            data: Some(data),
             children: Some(children),
             tokens: Some(tokens),
             base: tokio::sync::OnceCell::new_with(Some(base)),

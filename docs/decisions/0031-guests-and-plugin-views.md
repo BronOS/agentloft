@@ -27,9 +27,12 @@ Step 3.2 shows a guest the main area only: zones, slots and overlays are refused
 - **A hidden view leaves its tab group's name.** A guest of all tabs sees a group's name as before when a view in it
   is hidden from them: a name that vanished whenever a view joined the group would be a channel from the plugin to
   the guest.
-- **The closure (ADR 0015)** is one pure function over the plugins on in the project, the provider picks and the
-  visibility marks, recomputed on every change and property-tested: adding a hidden linked plugin never widens what a
-  guest sees. When it shrinks, the guest's views are closed and their ticket dies before the next message (ADR 0028).
+- **The closure (ADR 0015)** is one pure function over the plugins on in the project and the visibility marks,
+  recomputed on every change and property-tested: adding a hidden linked plugin never widens what a guest sees. Two
+  plugins are linked when one uses or collects a service the other provides, and every provider on in the project
+  counts, not only the picked one, so a provider pick never widens what a guest sees either (coarser than the picks
+  ADR 0015 named, failing closed). A whole linked group is seen, or none of it. When the closure shrinks, the guest's
+  views are closed and their ticket dies before the next message (ADR 0028).
 - **Always, for a guest:** a projection never carries a view's `params` (the backend tells the page what it needs on
   connect); no actions; no links and no clipboard; a guest's cause cannot spawn, send to an agent, write a file,
   sign in, open a terminal or offer a transfer (ADR 0024). The

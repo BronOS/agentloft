@@ -6,7 +6,7 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft overlay close <terminal>
        aloft service install [--daemon <path>] | uninstall | status
        aloft plugin link|install|list|status|log|restart|enable|disable|uninstall ... (aloft plugin for more)
-       aloft <command> [args...]   a plugin's own command";
+       aloft [--stdin] <command> [args...]   a plugin's own command (--stdin: send stdin, read to its end)";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -37,14 +37,22 @@ async fn plugin(args: &[String]) {
     }
 }
 
-/// A plugin's command; usage when no plugin has one by that name.
+/// A plugin's command; usage when no plugin has one by that name. `--stdin` first reads stdin to its end, before
+/// anything connects; without it the command gets none.
 async fn command(name: &str, args: &[String]) {
+    let (name, args, stdin) = match (name, args.split_first()) {
+        ("--stdin", Some((name, rest))) => {
+            let stdin = aloft::command::read_stdin(&mut std::io::stdin()).unwrap_or_else(|e| fail(&e));
+            (name.as_str(), rest, Some(stdin))
+        }
+        (name, _) => (name, args, None),
+    };
     if !aloft::command::is_command_name(name) {
         fail(USAGE);
     }
     let (socket, token) = daemon();
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
-    match aloft::command::fall_through(&socket, &token, name, args, &mut out, &mut err).await {
+    match aloft::command::fall_through(&socket, &token, name, args, stdin, &mut out, &mut err).await {
         Ok(Some(code)) => std::process::exit(code),
         Ok(None) => fail(USAGE),
         Err(e) => fail(&e),

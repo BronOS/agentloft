@@ -24,15 +24,20 @@ pub const OVERLAYS_PER_MINUTE: usize = 10;
 const MINUTE_MS: i64 = 60_000;
 
 /// The views runtime over the domain's placements and these backends.
-pub fn build(deps: &Deps, hosts: Arc<dyn super::ports::Hosts>) -> Arc<dyn Views> {
-    Arc::new(live::Live::new(
+pub fn build(
+    deps: &Deps,
+    hosts: Arc<dyn super::ports::Hosts>,
+    effects: Arc<dyn super::ports::Effects>,
+) -> Arc<dyn Views> {
+    let live = live::Live::new(
         deps.placements.clone(),
         deps.records.clone(),
         hosts,
         deps.model.clone(),
         deps.fanout.clone(),
         deps.clock.clone(),
-    ))
+    );
+    Arc::new(live.with_effects(effects))
 }
 
 /// The host a place in the layout is, for a view; none for a leaf with no place.

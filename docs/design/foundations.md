@@ -144,8 +144,9 @@ plugin's page files and blobs are served under a ticket per device or guest and 
 checked live, not a sign-in (ADR 0028).
 
 **Guest visibility of plugins** is a static closure (ADR 0015): a guest sees a plugin's views only when every plugin
-linked to it through services, in either direction (manifests and the project's provider picks), is visible to that
-guest. There is no run-time provenance; it is coarser than v1 and fails closed. A plugin must also declare itself
+linked to it through services, in either direction, is visible to that guest. Linked is read from the manifests:
+every provider on in the project counts, not only the picked one, so a pick never widens what a guest sees. There is
+no run-time provenance; it is coarser than v1 and fails closed. A plugin must also declare itself
 guest-aware and be marked visible to guests in that project by the owner, or it is hidden from guests altogether, and
 a guest sees plugin views only as tabs in the main area (ADR 0031).
 

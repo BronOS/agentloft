@@ -4,6 +4,9 @@
 //! - **Echo:** one key in flight at a time into `cat`, timed from sending `terminal.input` to the output frame that
 //!   holds its echo; letters a to z in turn, a newline every 64 keys, the first keys a warm-up left out.
 //! - **Ping under a flood:** `system.ping` from a second connection while a viewer takes a terminal's flood of output.
+//! - **A plugin's backend:** the resident memory of the bench plugin's (`bench/plugin/`) idle Deno backend, reported.
+//! - **Echo while a plugin is busy:** the echo measure while that backend reads and writes its store in a loop, held
+//!   to the echo budget.
 //!
 //! `--terminals N` measures with N terminals open: N - 1 more idle shells, each attached by a watcher that keeps
 //! taking their frames, beside the one a measure opens.
@@ -25,7 +28,7 @@ use crate::client::{Client, Received};
 use crate::daemon::Daemon;
 use crate::stats::{EchoModel, key, ms, percentile};
 
-const USAGE: &str = "usage: agentloft-bench [--daemon <path>] [--only rss,echo,flood] [--rss-budget-mb <n>] \
+const USAGE: &str = "usage: agentloft-bench [--daemon <path>] [--only rss,echo,flood,host,echo-busy] [--rss-budget-mb <n>] \
 [--echo-p99-ms <n>] [--echo-target-ms <n>] [--flood-ping-p99-ms <n>] [--terminals <n>] [--time-limit-secs <n>] \
 [--memory-cap-mb <n>]";
 
@@ -36,12 +39,19 @@ const WARM_UP_KEYS: usize = 50;
 const PINGS: usize = 200;
 const SETTLE: Duration = Duration::from_secs(5);
 const FLOOD: &str = "read go; seq 1 2000000";
+/// The bench's own plugin, linked from the source tree the bench was built from.
+const PLUGIN_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/plugin");
+const PLUGIN: &str = "dev.agentloft.bench";
+/// One `busy` command's length: well inside a command's 30 s.
+const BUSY_MS: u32 = 3000;
 
 struct Options {
     daemon: PathBuf,
     rss: bool,
     echo: bool,
     flood: bool,
+    host: bool,
+    echo_busy: bool,
     rss_budget_mb: f64,
     echo_p99_ms: f64,
     /// Shown beside the echo gate: the number aimed for on a person's machine.
@@ -61,6 +71,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
         rss: true,
         echo: true,
         flood: true,
+        host: true,
+        echo_busy: true,
         rss_budget_mb: 50.0,
         echo_p99_ms: 50.0,
         echo_target_ms: 10.0,
@@ -79,12 +91,14 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
             "--daemon" => o.daemon = PathBuf::from(it.next().ok_or("--daemon needs a path")?),
             "--only" => {
                 let list = it.next().ok_or("--only needs a list")?;
-                (o.rss, o.echo, o.flood) = (false, false, false);
+                (o.rss, o.echo, o.flood, o.host, o.echo_busy) = (false, false, false, false, false);
                 for name in list.split(',') {
                     match name {
                         "rss" => o.rss = true,
                         "echo" => o.echo = true,
                         "flood" => o.flood = true,
+                        "host" => o.host = true,
+                        "echo-busy" => o.echo_busy = true,
                         other => return Err(format!("--only: no measure called {other}")),
                     }
                 }
@@ -154,15 +168,23 @@ async fn main() -> ExitCode {
     }
     let mut passed = true;
     let mut ran = true;
-    let measures: [(bool, &str); 3] = [(options.rss, "rss"), (options.echo, "echo"), (options.flood, "flood")];
+    let measures: [(bool, &str); 5] = [
+        (options.rss, "rss"),
+        (options.echo, "echo"),
+        (options.flood, "flood"),
+        (options.host, "host"),
+        (options.echo_busy, "echo-busy"),
+    ];
     for (wanted, name) in measures {
         if !wanted {
             continue;
         }
         let outcome = match name {
             "rss" => idle_rss(&daemon, &options).await,
-            "echo" => echo(&daemon, &options).await,
-            _ => flood(&daemon, &options).await,
+            "echo" => echo(&daemon, &options, "echo p99").await,
+            "flood" => flood(&daemon, &options).await,
+            "host" => host_rss(&daemon).await,
+            _ => echo_busy(&daemon, &options).await,
         };
         if let Some(why) = daemon.stopped.lock().expect("stopped lock").clone() {
             println!("{name}: FAIL ({why})");
@@ -313,7 +335,7 @@ async fn receive_until(
     last.or(Some(Instant::now()))
 }
 
-async fn echo(daemon: &Daemon, o: &Options) -> Outcome {
+async fn echo(daemon: &Daemon, o: &Options, label: &str) -> Outcome {
     let mut client = Client::connect(daemon.addr, &daemon.token).await?;
     let terminal = open(&mut client, daemon, &["/bin/cat"]).await?;
     attach(&mut client, terminal).await?;
@@ -346,7 +368,7 @@ async fn echo(daemon: &Daemon, o: &Options) -> Outcome {
     client.close().await;
     if let Some(i) = timed_out {
         println!(
-            "echo p99: FAIL (key {i} not echoed within {} ms; a timed-out key counts as a failure)",
+            "{label}: FAIL (key {i} not echoed within {} ms; a timed-out key counts as a failure)",
             SAMPLE_DEADLINE.as_millis()
         );
         return Ok(false);
@@ -359,7 +381,7 @@ async fn echo(daemon: &Daemon, o: &Options) -> Outcome {
     let p50 = percentile(&samples, 50.0).ok_or("no samples")?;
     let pass = ms(p99) < o.echo_p99_ms;
     println!(
-        "echo p99: {:.2} ms (p50 {:.2} ms, {} keys after {} warm-up, one in flight) (budget < {} ms, target < {} ms) {}",
+        "{label}: {:.2} ms (p50 {:.2} ms, {} keys after {} warm-up, one in flight) (budget < {} ms, target < {} ms) {}",
         ms(p99),
         ms(p50),
         samples.len(),
@@ -430,6 +452,83 @@ async fn flood(daemon: &Daemon, o: &Options) -> Outcome {
     Ok(pass)
 }
 
+/// The bench plugin linked, approved and on in the bench's project (once a run); the project.
+async fn with_plugin(client: &mut Client, daemon: &Daemon) -> Result<String, String> {
+    let added = client.call("project.add", json!({"folder": daemon.project_dir})).await?;
+    let project = added.get("id").and_then(Value::as_str).ok_or(format!("project.add answered {added}"))?.to_string();
+    if client.call("plugin.status", json!({"plugin": PLUGIN})).await.is_ok() {
+        return Ok(project);
+    }
+    let staged = client.call("plugin.link", json!({"path": PLUGIN_DIR})).await?;
+    let stage = staged.get("stage").cloned().ok_or(format!("plugin.link answered {staged}"))?;
+    client.call("plugin.approve", json!({"stage": stage, "enableIn": project})).await?;
+    Ok(project)
+}
+
+/// `aloft bench <verb> <arg>` in `project`, which starts the backend if it is not running; sent, not yet answered.
+async fn send_verb(client: &mut Client, project: &str, verb: &str, arg: &str) -> Result<client::Call, String> {
+    let params = json!({"run": 1, "name": "bench", "argv": [verb, arg], "cwd": "/", "project": project});
+    client.send("command.run", params).await
+}
+
+/// A verb's answer: its exit code must be 0.
+async fn verb_done(call: client::Call, verb: &str) -> Result<(), String> {
+    let answer = call.answer().await?;
+    match answer.get("code").and_then(Value::as_i64) {
+        Some(0) => Ok(()),
+        _ => Err(format!("bench {verb}: {answer}")),
+    }
+}
+
+async fn bench_verb(client: &mut Client, project: &str, verb: &str, arg: &str) -> Result<(), String> {
+    verb_done(send_verb(client, project, verb, arg).await?, verb).await
+}
+
+async fn host_rss(daemon: &Daemon) -> Outcome {
+    let mut client = Client::connect(daemon.addr, &daemon.token).await?;
+    let project = with_plugin(&mut client, daemon).await?;
+    bench_verb(&mut client, &project, "echo", "up").await?;
+    tokio::time::sleep(SETTLE).await;
+    let status = client.call("plugin.status", json!({"plugin": PLUGIN})).await?;
+    let pid = status
+        .get("hosts")
+        .and_then(Value::as_array)
+        .and_then(|hosts| hosts.iter().find_map(|h| h.get("pid").and_then(Value::as_u64)))
+        .ok_or(format!("plugin.status gave no backend pid: {status}"))?;
+    let mb = daemon::rss_kb(pid as u32)? as f64 / 1024.0;
+    println!("host rss: {mb:.1} MB, the bench plugin's idle backend after {} s (report)", SETTLE.as_secs());
+    client.close().await;
+    Ok(true)
+}
+
+async fn echo_busy(daemon: &Daemon, o: &Options) -> Outcome {
+    let mut busy = Client::connect(daemon.addr, &daemon.token).await?;
+    let project = with_plugin(&mut busy, daemon).await?;
+    // Started before the echo, so the backend is up and working through the whole measure.
+    bench_verb(&mut busy, &project, "echo", "up").await?;
+    // The first round is on its way before the first key.
+    let busy_ms = BUSY_MS.to_string();
+    let first = send_verb(&mut busy, &project, "busy", &busy_ms).await?;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker = {
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            verb_done(first, "busy").await?;
+            let mut rounds = 1u32;
+            while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                bench_verb(&mut busy, &project, "busy", &busy_ms).await?;
+                rounds += 1;
+            }
+            busy.close().await;
+            Ok::<u32, String>(rounds)
+        })
+    };
+    let outcome = echo(daemon, o, "echo p99 while a plugin is busy").await;
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    worker.await.map_err(|e| format!("the busy worker: {e}"))??;
+    outcome
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,5 +557,15 @@ mod tests {
         assert!(release_only(false, Ok("debug\n".into())).unwrap_err().contains("the daemon is a debug build"));
         assert!(release_only(false, Err("old".into())).is_err());
         assert!(release_only(false, Ok("".into())).is_err());
+    }
+
+    #[test]
+    fn the_plugin_measures_are_picked_by_name() {
+        let only = |v: &str| parse(["--daemon", "/bin/sh", "--only", v].map(String::from));
+        let o = only("host,echo-busy").unwrap();
+        assert!(o.host && o.echo_busy && !o.rss && !o.echo && !o.flood);
+        let o = only("echo").unwrap();
+        assert!(!o.host && !o.echo_busy && o.echo);
+        assert!(std::path::Path::new(PLUGIN_DIR).join("plugin.json").is_file(), "{PLUGIN_DIR}");
     }
 }

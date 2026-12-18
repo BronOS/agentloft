@@ -45,6 +45,7 @@ pub struct Hub {
     pub blobs: Arc<dyn Blobs>,
     pub effects: Arc<dyn Effects>,
     pub views: Arc<dyn Views>,
+    pub actions: Arc<dyn Actions>,
     pub secrets: Arc<dyn SecretStore>,
     pub clock: Arc<dyn Clock>,
     pub knobs: Arc<Knobs>,
@@ -65,15 +66,17 @@ impl Hub {
             .map_err(|e| eprintln!("agentloft: plugin programs cannot start: {e}"))
             .ok();
         let hosts = super::supervisor::build(deps, registry.clone(), links.clone(), children.clone());
+        let effects = super::effects::build(deps);
         Hub {
-            views: super::views::build(deps, hosts.clone()),
+            views: super::views::build(deps, hosts.clone(), effects.clone()),
+            actions: super::actions::build(deps, &registry, hosts.clone(), effects.clone()),
             work: super::work::Work::build(deps, registry.clone(), hosts.clone(), children),
             hosts,
             registry,
             streams: links,
             fence: super::fence::build(deps),
             blobs: super::blobs::build(deps),
-            effects: super::effects::build(deps),
+            effects,
             secrets: super::secret_store::build(deps),
             clock: deps.clock.clone(),
             knobs: deps.knobs.clone(),
@@ -91,6 +94,7 @@ impl Hub {
             blobs: no.clone(),
             effects: no.clone(),
             views: no.clone(),
+            actions: no.clone(),
             secrets: no,
             clock: Arc::new(crate::ports::SystemClock),
             knobs: Arc::default(),
