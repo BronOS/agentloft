@@ -32,6 +32,9 @@ const MAX_URL: usize = 2048;
 const MAX_STDERR: usize = 4096;
 /// What a step that answers nothing may still print before it counts as wrong.
 const CHATTER: u64 = 64 * 1024;
+/// The address space a git run may take (Linux, with its helpers; on macOS git's own resident size is watched): an
+/// object git inflates whole (a commit, a tree) cannot take the machine's memory.
+pub const GIT_MEMORY: u64 = 1 << 30;
 /// How often a running git is checked against its deadline and the folder's size.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -477,6 +480,20 @@ impl SystemGit {
             .stderr(Stdio::piped())
             // Its own group, so a timeout takes git's helpers (git-remote-https) too.
             .process_group(0);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setrlimit is async-signal-safe, and nothing else runs between fork and exec.
+            unsafe {
+                cmd.pre_exec(|| {
+                    let cap = libc::rlimit { rlim_cur: GIT_MEMORY, rlim_max: GIT_MEMORY };
+                    if libc::setrlimit(libc::RLIMIT_AS, &cap) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         let mut child = cmd.spawn().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => GitError::NotInstalled,
             _ => GitError::Failed(e.to_string()),
@@ -526,6 +543,11 @@ impl SystemGit {
             if let Some((dir, max)) = watch
                 && folder_bytes(dir) > max
             {
+                kill(&mut child);
+                return Err(GitError::TooBig);
+            }
+            #[cfg(target_os = "macos")]
+            if resident_bytes(pid) > GIT_MEMORY {
                 kill(&mut child);
                 return Err(GitError::TooBig);
             }
@@ -736,6 +758,18 @@ fn last_lines(said: &[u8]) -> String {
 /// The git to run: the first `git` in `path` (the login shell's PATH, absolute entries only), else
 /// `/usr/bin/git`. On macOS `/usr/bin/git` is a shim that opens an installer when the command line tools are
 /// missing, so it counts only when `xcode-select -p` says they are there.
+/// A process's resident size (macOS, where an address-space cap is not enforced); 0 when it cannot be read.
+#[cfg(target_os = "macos")]
+fn resident_bytes(pid: libc::pid_t) -> u64 {
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+    // SAFETY: info is a proc_taskinfo of the size passed; the call writes at most that much.
+    let got = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&mut info as *mut libc::proc_taskinfo).cast(), size)
+    };
+    if got == size { info.pti_resident_size } else { 0 }
+}
+
 /// The oldest git used: 2.37 added `http.curloptResolve`, which pins a source's host to the address checked public.
 pub const MIN_GIT: (u32, u32) = (2, 37);
 
@@ -1029,6 +1063,20 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
         assert!(git_at(fake("odd", "what"), home.path().into(), true).is_err(), "an unknown version is refused");
         assert!(git_at(fake("new", "git version 2.37.0"), home.path().into(), true).is_ok());
         assert!(git_at(system_git(), home.path().into(), true).is_ok(), "this machine's git");
+    }
+
+    /// git runs under an address-space cap, which its helpers inherit: a commit or tree object inflated whole (a
+    /// 400 MiB message in a small pack) cannot take the machine's memory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn git_runs_under_a_memory_cap() {
+        let (git, home) = real();
+        let wrapper = home.path().join("git");
+        crate::plugins::procs::env::write_executable(&wrapper, "#!/bin/sh\nulimit -v\n");
+        let git = SystemGit { git: wrapper, ..git };
+        let stage = tempfile::tempdir().unwrap();
+        let out = git.run(stage.path(), &Step::Init, soon(), None, 64).unwrap();
+        assert_eq!(String::from_utf8_lossy(&out).trim(), (GIT_MEMORY >> 10).to_string(), "in KiB");
     }
 
     /// The install caps are what the design names: a minute, 50 MiB, 5,000 files.
