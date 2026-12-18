@@ -1,0 +1,848 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "description": "A plugin's whole declaration.",
+  "type": "object",
+  "properties": {
+    "api": {
+      "description": "The manifest dialect: always 2. A cc-cockpit manifest (`1`) is refused with its own words.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "author": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "capabilities": {
+      "$ref": "#/$defs/Capabilities",
+      "default": {
+        "files": [],
+        "net": [],
+        "oauth": [],
+        "protocol": [],
+        "run": []
+      }
+    },
+    "contributes": {
+      "$ref": "#/$defs/Contributes",
+      "default": {
+        "actions": [],
+        "commands": [],
+        "overlayTypes": [],
+        "skills": [],
+        "views": []
+      }
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "guests": {
+      "description": "Absent or `aware: false`: hidden from guests.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Guests"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "homepage": {
+      "description": "An `https:` address.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "icon": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CoreIcon"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "id": {
+      "$ref": "#/$defs/PluginId"
+    },
+    "main": {
+      "description": "The backend's module, relative to the package, `.ts` or `.js`.",
+      "type": "string"
+    },
+    "name": {
+      "description": "At most 40 characters, shown as text.",
+      "type": "string"
+    },
+    "scope": {
+      "$ref": "#/$defs/PluginScope"
+    },
+    "sdk": {
+      "description": "The SDK range it was written for: `^M.m` only.",
+      "type": "string"
+    },
+    "setup": {
+      "description": "The steps that make the plugin work (a sign-in, a program to install), and whether it has an \"it works\" check.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Setup"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "version": {
+      "description": "`MAJOR.MINOR.PATCH`, an optional pre-release, no build metadata.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "api",
+    "id",
+    "name",
+    "version",
+    "sdk",
+    "scope",
+    "main"
+  ],
+  "$defs": {
+    "Access": {
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ]
+    },
+    "ActionDecl": {
+      "type": "object",
+      "properties": {
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoreIcon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "overlayType": {
+          "description": "For `overlayToolbar`: overlays of this type, opened by any plugin allowed to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "place": {
+          "$ref": "#/$defs/ActionPlace"
+        },
+        "targets": {
+          "description": "What it acts on; absent, what its place implies.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ActionTargetKind"
+          }
+        },
+        "view": {
+          "description": "For `viewFrame`: which of its own views.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "place"
+      ]
+    },
+    "ActionPlace": {
+      "description": "Where an action's button is drawn.",
+      "type": "string",
+      "enum": [
+        "tabMenu",
+        "terminalHover",
+        "viewFrame",
+        "overlayToolbar",
+        "palette",
+        "tabSwitch"
+      ]
+    },
+    "ActionTargetKind": {
+      "description": "The kinds of thing an action may act on.",
+      "type": "string",
+      "enum": [
+        "terminal",
+        "view",
+        "overlay",
+        "project"
+      ]
+    },
+    "Capabilities": {
+      "description": "What the plugin may reach. Absent: nothing.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "description": "Folders: `$project`, `$data`, `$setting:<key>` for a `folder` setting.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FilesGrant"
+          }
+        },
+        "net": {
+          "description": "Host names with an optional port, `\"public\"` (any public host, through the daemon's fetch), and\n`\"$setting:<key>\"` for a `host` setting (a grant when the owner saves it).",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "oauth": {
+          "description": "The hosts it signs in at (OAuth authorization hosts); each is also in `net`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "protocol": {
+          "description": "Core rights.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProtocolRight"
+          }
+        },
+        "run": {
+          "description": "Programs: names, absolute paths, or `$setting:<key>` for a `program` or `argv` setting.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ChoiceOption": {
+      "description": "One choice of a `choice` field.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "CommandCaller": {
+      "description": "Who may run a plugin's command.",
+      "type": "string",
+      "enum": [
+        "agent",
+        "localShell",
+        "plugin",
+        "owner"
+      ]
+    },
+    "CommandDecl": {
+      "description": "`aloft <name>`.",
+      "type": "object",
+      "properties": {
+        "callers": {
+          "description": "Who may run it; absent, every caller.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommandCaller"
+          }
+        },
+        "name": {
+          "description": "`[a-z][a-z0-9-]{0,31}`, not a core command.",
+          "type": "string"
+        },
+        "stdin": {
+          "description": "It reads its standard input.",
+          "type": "boolean",
+          "default": false
+        },
+        "summary": {
+          "type": "string"
+        },
+        "usage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "summary"
+      ]
+    },
+    "Contributes": {
+      "description": "What the plugin adds to the app.",
+      "type": "object",
+      "properties": {
+        "actions": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ActionDecl"
+          }
+        },
+        "commands": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CommandDecl"
+          }
+        },
+        "overlayTypes": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/OverlayTypeDecl"
+          }
+        },
+        "services": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServicesDecl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingsDecl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skills": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SkillDecl"
+          }
+        },
+        "views": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ViewDecl"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "CoreIcon": {
+      "description": "The icons a frame's button may show: the core set only, never one an opener supplies.",
+      "type": "string",
+      "enum": [
+        "check",
+        "play",
+        "refresh",
+        "external",
+        "pen",
+        "search",
+        "trash",
+        "info"
+      ]
+    },
+    "Field": {
+      "description": "One settings field. The type-specific keys are allowed only on their type (`validate`).",
+      "type": "object",
+      "properties": {
+        "access": {
+          "description": "`folder`: read or write.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Access"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default": true,
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "`[a-zA-Z][a-zA-Z0-9]{0,40}`.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxItems": {
+          "description": "`argv`, `list`: at most 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "maxLength": {
+          "description": "`string`: at most 4096.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "min": {
+          "description": "`integer`, `number`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "multiline": {
+          "description": "`string`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "mustExist": {
+          "description": "`folder`: the folder must exist when saved.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "of": {
+          "description": "`list`: the fields of each item (no `secret`, no `list`).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Field"
+          }
+        },
+        "options": {
+          "description": "`choice`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ChoiceOption"
+          }
+        },
+        "perProject": {
+          "description": "Each project may have its own value (default no).",
+          "type": "boolean",
+          "default": false
+        },
+        "type": {
+          "$ref": "#/$defs/FieldType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "type",
+        "label"
+      ]
+    },
+    "FieldType": {
+      "description": "The type of a settings field: a closed list (no regex, no references).",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "choice"
+          ]
+        },
+        {
+          "description": "Kept in the secret store; never in `settings.get`; top level only, no default.",
+          "type": "string",
+          "const": "secret"
+        },
+        {
+          "description": "A folder: a grant when the owner saves it.",
+          "type": "string",
+          "const": "folder"
+        },
+        {
+          "description": "A program: a grant when the owner saves it.",
+          "type": "string",
+          "const": "program"
+        },
+        {
+          "description": "A command line whose first item is a program: a grant when the owner saves it.",
+          "type": "string",
+          "const": "argv"
+        },
+        {
+          "description": "A host name with an optional port: a net grant when the owner saves it.",
+          "type": "string",
+          "const": "host"
+        },
+        {
+          "description": "A list of records of the fields in `of`.",
+          "type": "string",
+          "const": "list"
+        }
+      ]
+    },
+    "FilesGrant": {
+      "description": "One folder grant.",
+      "type": "object",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/Access"
+        },
+        "also": {
+          "description": "Paths under the root a write may touch although the deny list protects them (`.git/`), exactly there.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "root": {
+          "description": "`$project`, `$data` or `$setting:<key>`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "access"
+      ]
+    },
+    "Guests": {
+      "type": "object",
+      "properties": {
+        "aware": {
+          "description": "The plugin was written with guests in mind: what a guest causes is narrowed, and its views may be shown to\nguests the owner lets see them.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "aware"
+      ]
+    },
+    "OverlayTypeDecl": {
+      "description": "An overlay type this plugin opens overlays with: `<pluginId>/<name>` by its full name, its data declared.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Field"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "PluginId": {
+      "description": "A plugin's id: reverse-DNS, `[a-z0-9-]+(\\.[a-z0-9-]+)+`, at most 64 characters. It keys storage, secrets and\ngrants for the plugin's life. `agentloft.*` is reserved for plugins bundled with the daemon.",
+      "type": "string"
+    },
+    "PluginScope": {
+      "description": "One backend per machine (`app`, the project passed per call) or one per open project (`project`).",
+      "type": "string",
+      "enum": [
+        "app",
+        "project"
+      ]
+    },
+    "ProtocolRight": {
+      "description": "A core right a plugin may ask for. The reserved ones are for later steps and refused by this daemon.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "notify",
+            "terminals.open",
+            "files.outside",
+            "links.open",
+            "transfers.offer",
+            "agents.open",
+            "agents.send"
+          ]
+        },
+        {
+          "description": "Names, list, watch and bringing one to the front; never what a terminal shows.",
+          "type": "string",
+          "const": "terminals.read"
+        },
+        {
+          "description": "Reserved for the agent adapters.",
+          "type": "string",
+          "const": "agents.read"
+        },
+        {
+          "description": "Reserved for rooms.",
+          "type": "string",
+          "const": "rooms"
+        }
+      ]
+    },
+    "ServicesDecl": {
+      "description": "Versioned service contracts.",
+      "type": "object",
+      "properties": {
+        "collects": {
+          "description": "Names whose every provider in the project it calls.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "provides": {
+          "description": "Name → the version it provides, `M.m`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "uses": {
+          "description": "Name → the range it needs, `^M.m`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false
+    },
+    "SettingsDecl": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Field"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "fields"
+      ]
+    },
+    "Setup": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "description": "The plugin answers \"it works\" (`plugin.check`).",
+          "type": "boolean",
+          "default": false
+        },
+        "steps": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SetupStep"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SetupStep": {
+      "description": "One step of the plugin's setup, drawn by core with the plugin's words; its button runs the plugin's `setup`.",
+      "type": "object",
+      "properties": {
+        "button": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "text",
+        "button"
+      ]
+    },
+    "SkillDecl": {
+      "description": "A folder holding `SKILL.md`, installed for agents by their adapters.",
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dir"
+      ]
+    },
+    "ViewDecl": {
+      "type": "object",
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ViewHost"
+          }
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoreIcon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "Chords the page takes while it has focus (`Ctrl+Shift+KeyD`); the app's own keys win.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "overlayType": {
+          "description": "The overlay type this view shows, when it opens as a typed overlay.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "page": {
+          "description": "The page, relative to the package (`views/editor/index.html`); its folder is what the view's ticket serves.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "zone": {
+          "description": "The panel a zone view opens in when it names none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Zone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "page",
+        "hosts",
+        "title"
+      ]
+    },
+    "ViewHost": {
+      "description": "Where a view may be shown.",
+      "oneOf": [
+        {
+          "description": "A tab in the left, right or bottom panel.",
+          "type": "string",
+          "const": "zone"
+        },
+        {
+          "description": "The top bar.",
+          "type": "string",
+          "const": "slot"
+        },
+        {
+          "description": "A tab of the main area.",
+          "type": "string",
+          "const": "tab"
+        },
+        {
+          "description": "Over the window, in the project's stack of overlays.",
+          "type": "string",
+          "const": "overlay"
+        },
+        {
+          "description": "Under the plugin's settings rows, on its settings page.",
+          "type": "string",
+          "const": "settings"
+        }
+      ]
+    },
+    "Zone": {
+      "description": "A panel a terminal can dock in.",
+      "type": "string",
+      "enum": [
+        "left",
+        "right",
+        "bottom"
+      ]
+    }
+  }
+}
