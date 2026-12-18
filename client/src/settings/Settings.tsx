@@ -38,7 +38,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     id: 'keyboard',
     label: 'Keyboard',
     icon: 'keyboard',
-    render: () => <Keyboard />,
+    render: ({ sub }) => <Keyboard sub={sub} />,
     finds: ['Keyboard shortcuts', 'Scheme', 'On Macs', 'On Linux and other computers'],
   },
   {

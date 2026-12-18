@@ -143,3 +143,68 @@ describe('an entry’s key is told in this device’s words', () => {
     })
   }
 })
+
+const section = () => screen.getByRole('region', { name: 'From plugins' })
+
+describe('From plugins', () => {
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute('open', '')
+    }
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+      this.removeAttribute('open')
+    }
+  })
+  const plugins = [{ id: 'dev.x.notes', name: 'Field notes' }, { id: 'dev.x.review', name: 'Reviewer' }] as never
+  const actions = [
+    { plugin: 'dev.x.notes', action: 'new', label: 'New note', place: 'palette', targets: [{ target: { project: 'p1' } }] },
+    { plugin: 'dev.x.review', action: 'review', label: 'Review the diff', place: 'palette', targets: [] },
+    { plugin: 'dev.x.review', action: 'hover', label: 'Not in the palette', place: 'terminalHover', targets: [] },
+  ] as never
+  const keyed = { ...base, pluginKeys: [{ plugin: 'dev.x.notes', action: 'new', shortcut: sc('KeyN', { ctrl: true, alt: true }) }] }
+
+  it('lists each palette command once, with the key the person gave it or none', () => {
+    setWhere({ mac: false })
+    renderInApp(<Keyboard />, { settings: keyed, plugins, actions })
+    const rows = [...section().querySelectorAll('.kb-row')].map((r) => r.textContent)
+    expect(rows).toEqual(['Field notes › New noteCtrl+Alt+NChange', 'Reviewer › Review the diffno keyAdd a key'])
+  })
+
+  it('Add a key records a chord and saves it in pluginKeys', async () => {
+    setWhere({ mac: false })
+    const { calls } = renderInApp(<Keyboard />, { settings: keyed, plugins, actions })
+    fireEvent.click(within(section()).getByRole('button', { name: 'Add a key to Reviewer › Review the diff' }))
+    const rec = screen.getByRole('button', { name: /^Key/ })
+    fireEvent.keyDown(rec, { code: 'KeyR', key: 'r', ctrlKey: true, altKey: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await act(async () => {})
+    expect(calls).toContainEqual({
+      method: 'settings.set',
+      params: { key: 'pluginKeys', value: [...keyed.pluginKeys, { plugin: 'dev.x.review', action: 'review', shortcut: sc('KeyR', { ctrl: true, alt: true }) }] },
+    })
+  })
+
+  it('a core key, or another command’s, cannot be saved', () => {
+    setWhere({ mac: false })
+    renderInApp(<Keyboard />, { settings: keyed, plugins, actions })
+    fireEvent.click(within(section()).getByRole('button', { name: 'Add a key to Reviewer › Review the diff' }))
+    const rec = screen.getByRole('button', { name: /^Key/ })
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    fireEvent.keyDown(rec, { code: 'KeyT', key: 't', ctrlKey: true })
+    expect(save.disabled).toBe(true)
+    expect(screen.getByText('Ctrl+T is “New tab”')).toBeTruthy()
+    fireEvent.keyDown(rec, { code: 'KeyN', key: 'n', ctrlKey: true, altKey: true })
+    expect(save.disabled).toBe(true)
+    expect(screen.getByText('Ctrl+Alt+N is “Field notes › New note”’s')).toBeTruthy()
+  })
+
+  it('Change, then Clear, takes the key away', async () => {
+    setWhere({ mac: false })
+    const { calls } = renderInApp(<Keyboard />, { settings: keyed, plugins, actions })
+    fireEvent.click(within(section()).getByRole('button', { name: 'Change the key of Field notes › New note' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await act(async () => {})
+    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'pluginKeys', value: [] } })
+  })
+})

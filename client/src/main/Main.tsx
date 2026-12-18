@@ -8,7 +8,7 @@ import { createView, type ClientView } from '@agentloft/sdk/view.ts'
 import { panes, topOf } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
-import { listen, setWhere } from '../keys.ts'
+import { listen, setWhere, type PluginKeyRun } from '../keys.ts'
 import { navigate } from '../router.ts'
 import { focus } from '../terminal/focus.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
@@ -16,7 +16,7 @@ import { toast, Toasts } from '../ui/toast.tsx'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
-import { pressParams, type Shown } from '../plugins/actions.ts'
+import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
 import { PluginNoticeList, PluginNotices, runEffect } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
@@ -211,7 +211,16 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
 
   const handlers = useRef<CommandHandlers>(NONE)
   const byKey = useRef<(entry: string) => void>(() => {})
-  useEffect(() => listen(() => handlers.current, (entry) => byKey.current(entry)), [])
+  const byPluginKey = useRef<PluginKeyRun>(() => {})
+  useEffect(
+    () =>
+      listen(
+        () => handlers.current,
+        (entry) => byKey.current(entry),
+        (p) => byPluginKey.current(p),
+      ),
+    [],
+  )
   useEffect(() => setWhere({ project: project?.id ?? null }), [project?.id])
 
   // The key a browser's column of the table has not: ⌃Tab opens the switcher there too.
@@ -294,6 +303,14 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       handlers.current.palette = () =>
         askDialog({ kind: 'palette', rows: [...coreRows(handlers.current), ...pluginRows(model, project?.id ?? null, viewed.view.focused, pressAction)] })
     byKey.current = (entry) => openEntryByKey(win, entry, model.settings?.newTabMenu ?? [])
+    // A plugin's key presses its palette action here, as its palette row would; one it has not listed here says so.
+    byPluginKey.current = (k) => {
+      if (guest || !project) return
+      const s = paletteActions(model.actions, model.plugins, project.id, viewed.view.focused).find((x) => x.plugin === k.plugin && x.action === k.action)
+      if (!s) return notice(`${model.plugins?.find((p) => p.id === k.plugin)?.name ?? k.plugin}: nothing to do here`)
+      if (s.disabled) return notice(`${s.pluginName}: ${s.label} is not available now`)
+      pressAction(s)
+    }
   })
   const here: Here = { tab, fresh, pick }
 

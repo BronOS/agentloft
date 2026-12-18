@@ -52,13 +52,21 @@ type Press = Pick<KeyboardEvent, 'isTrusted' | 'isComposing' | 'repeat' | 'preve
  * What one key press does: `null` when it is not the app's here (it goes on to the terminal or the field). A key of the
  * app is stopped before anything below sees it, held down or not; it acts once, on the first press.
  */
-export function handle(e: Press, hit: Hit | null, handlers: () => CommandHandlers, entry: (id: EntryId) => void): Hit | null {
+export function handle(
+  e: Press,
+  hit: Hit | null,
+  handlers: () => CommandHandlers,
+  entry: (id: EntryId) => void,
+  plugin: (p: Extract<Hit, { kind: 'plugin' }>) => void = () => {},
+): Hit | null {
   // Only a person's key: a paste or a program's output carrying a chord's bytes is no key press at all, and a script's
   // synthetic event is not trusted. Nor a key that confirms an IME's composition.
   if (!e.isTrusted || e.isComposing || hit === null || ownDialogOpen()) return null
   let run: (() => void) | null
   if (hit.kind === 'entry') {
     run = () => entry(hit.entry)
+  } else if (hit.kind === 'plugin') {
+    run = () => plugin(hit)
   } else {
     // The focused terminal acts on its own keys (copy, paste, clear, text size).
     if (isTerminalCommand(hit.id)) return null
@@ -73,10 +81,11 @@ export function handle(e: Press, hit: Hit | null, handlers: () => CommandHandler
 
 /** One capture listener on the window for the app's keys, and in the desktop app its menu's commands, which run the
  * same handlers (the menu shows a key but never takes it, so each reaches the page once); returns their removal. */
-export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => void): () => void {
+export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => void, plugin?: PluginKeyRun): () => void {
   active = handlers
   activeEntry = entry
-  const onKey = (e: KeyboardEvent) => void handle(e, resolve(e, current), handlers, entry)
+  activePlugin = plugin ?? null
+  const onKey = (e: KeyboardEvent) => void handle(e, resolve(e, current), handlers, entry, plugin)
   addEventListener('keydown', onKey, { capture: true })
   const offMenu = bridge?.onCommand((id) => {
     if (!isTerminalCommand(id) && !ownDialogOpen()) handlers()[id]?.()
@@ -85,6 +94,7 @@ export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => 
     if (active === handlers) {
       active = null
       activeEntry = null
+      activePlugin = null
     }
     removeEventListener('keydown', onKey, { capture: true })
     offMenu?.()
@@ -94,6 +104,10 @@ export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => 
 /** The handlers of the window listening now. */
 let active: (() => CommandHandlers) | null = null
 let activeEntry: ((id: EntryId) => void) | null = null
+let activePlugin: PluginKeyRun | null = null
+
+/** Runs a plugin's action by the key the person gave it. */
+export type PluginKeyRun = (p: Extract<Hit, { kind: 'plugin' }>) => void
 
 /**
  * An app chord a plugin page forwarded: it acts as the same keys pressed here would. Only from the frame that has the
@@ -104,7 +118,7 @@ export function forwardedChord(s: Shortcut): Hit | null {
   if (!active || !activeEntry) return null
   const key = { code: s.code, key: '', ctrlKey: s.ctrl, altKey: s.alt, shiftKey: s.shift, metaKey: s.meta, repeat: false }
   const press = { isTrusted: true, isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} }
-  return handle(press, resolve(key, current), active, activeEntry)
+  return handle(press, resolve(key, current), active, activeEntry, activePlugin ?? undefined)
 }
 
 /** Runs one of the window's commands as its key would: for a menu item that offers the same command. */

@@ -35,9 +35,11 @@ export interface Where {
   overlay: 'none' | 'keyless' | 'keys'
   /** The project this window shows; an entry of another project has no key here. */
   project?: string | null
+  /** The keys the person gave plugins' palette actions (Settings › Keyboard). A plugin brings no key of its own. */
+  plugins?: readonly { plugin: string; action: string; shortcut: Shortcut }[]
 }
 
-export type Hit = { kind: 'command'; id: CommandId } | { kind: 'entry'; entry: EntryId }
+export type Hit = { kind: 'command'; id: CommandId } | { kind: 'entry'; entry: EntryId } | { kind: 'plugin'; plugin: string; action: string }
 
 type Key = Pick<KeyboardEvent, 'code' | 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'repeat'> & {
   getModifierState?: KeyboardEvent['getModifierState']
@@ -171,6 +173,12 @@ export function resolve(e: Key, w: Where): Hit | null {
     if (!visible(x.scope, w.project)) continue
     const k = chord(x.shortcut, w.preset)
     if (k && same(k, ev)) return x.entry === QUICK ? { kind: 'command', id: 'overlays' } : { kind: 'entry', entry: x.entry }
+  }
+  // A plugin's key, last: core's keys and the menu's entries win it. Over an overlay the program keeps it.
+  if (w.overlay !== 'none') return null
+  for (const x of w.plugins ?? []) {
+    const k = chord(x.shortcut, w.preset)
+    if (k && same(k, ev)) return { kind: 'plugin', plugin: x.plugin, action: x.action }
   }
   return null
 }

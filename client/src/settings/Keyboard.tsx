@@ -1,5 +1,6 @@
 // Settings › Keyboard: the scheme for each kind of computer, every app key with the browser's stand-in, the Ctrl keys a
-// scheme takes from programs, and the New tab menu's own shortcuts as they act on this computer.
+// scheme takes from programs, the New tab menu's own shortcuts as they act on this computer, and the keys given to
+// plugins' palette commands.
 
 import type { EntryPlace, MenuEntry, Preset, Settings } from '@agentloft/sdk/protocol.gen.ts'
 import { COMMANDS, type Command, type CommandId } from '@agentloft/sdk/commands.ts'
@@ -11,6 +12,7 @@ import { navigate } from '../router.ts'
 import { Notice } from '../ui/kit.tsx'
 import './keyboard.css'
 import { Group, Head, Row, useSet } from './parts.tsx'
+import { paletteCommands, PluginKeysSection } from './PluginKeys.tsx'
 
 export const SCHEMES: Record<Preset, { name: string; help: string }> = {
   cmd: { name: '⌘ keys', help: 'App keys use ⌘ (Super on Linux), so every Ctrl key stays with the program.' },
@@ -120,7 +122,7 @@ export function entryKey(e: MenuEntry, w: Where, labelOf: (id: string) => string
   return { keys, lost, takes }
 }
 
-export function Keyboard() {
+export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
   const { model } = useApp()
   const set = useSet()
   const s = model.settings
@@ -224,6 +226,14 @@ export function Keyboard() {
           })}
         </div>
       </section>
+      <PluginKeysSection
+        commands={paletteCommands(model.actions, model.plugins)}
+        keys={s.pluginKeys}
+        w={w}
+        entryLabel={labelOf}
+        save={(keys) => set({ key: 'pluginKeys', value: keys })}
+        focus={sub === 'plugins'}
+      />
       <p className="kb-note">agentloft never uses a held Space, so dictation in Claude Code keeps working.</p>
     </>
   )

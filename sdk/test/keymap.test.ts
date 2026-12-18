@@ -404,3 +404,24 @@ describe('words', () => {
     assert.equal(accelerator('overlays', where()), 'Ctrl+`')
   })
 })
+
+describe('plugins’ keys', () => {
+  const note = { plugin: 'dev.x.notes', action: 'new', shortcut: sc('Ctrl+Alt+KeyN') }
+  it('a key the person gave a plugin’s command is that command, after core’s keys and the entries', () => {
+    const w = where({ plugins: [note] })
+    assert.deepEqual(resolve(press('Ctrl+Alt+KeyN'), w), { kind: 'plugin', plugin: 'dev.x.notes', action: 'new' })
+    // A core key and an entry's key win it.
+    const core = where({ plugins: [{ ...note, shortcut: sc('Ctrl+KeyT') }] })
+    assert.deepEqual(resolve(press('Ctrl+KeyT'), core), cmd('newTab'))
+    const entry = where({ entries: [{ entry: 'logs', shortcut: sc('Ctrl+Alt+KeyN') }], plugins: [note] })
+    assert.deepEqual(resolve(press('Ctrl+Alt+KeyN'), entry), { kind: 'entry', entry: 'logs' })
+    // Never the program's, in a terminal: the app has it.
+    assert.equal(terminalKey(press('Ctrl+Alt+KeyN'), w), 'app')
+  })
+
+  it('over an overlay the program keeps it; with no key given, nothing', () => {
+    assert.equal(resolve(press('Ctrl+Alt+KeyN'), where({ plugins: [note], overlay: 'keys' })), null)
+    assert.equal(resolve(press('Ctrl+Alt+KeyN'), where({ plugins: [note], overlay: 'keyless' })), null)
+    assert.equal(resolve(press('Ctrl+Alt+KeyN'), where()), null)
+  })
+})

@@ -31,7 +31,7 @@ export function App({ session }: { session: Session }) {
     session.setAppearance(appearanceOf(palette(look)))
   }, [look, settings, session])
 
-  // The keys follow the settings: this kind of device's preset, and the New tab menu's own shortcuts.
+  // The keys follow the settings: this kind of device's preset, the New tab menu's own shortcuts, the plugins' keys.
   useEffect(() => {
     if (!settings) return
     const { mac } = where()
@@ -40,6 +40,7 @@ export function App({ session }: { session: Session }) {
       preset: mac ? keyPreset.mac : keyPreset.other,
       otherPreset: mac ? keyPreset.other : keyPreset.mac,
       entries: settings.newTabMenu.flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
+      plugins: settings.pluginKeys,
     })
   }, [settings])
 
