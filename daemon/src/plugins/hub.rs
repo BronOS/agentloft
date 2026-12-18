@@ -23,6 +23,9 @@ pub struct Deps {
     pub store: Arc<Store>,
     /// The live projects and their folders.
     pub model: Arc<dyn Model>,
+    /// The daemon, set once it is built (after the hub): a backend's link is served by it. Empty: a start answers
+    /// `unavailable`.
+    pub daemon: Arc<std::sync::OnceLock<std::sync::Weak<crate::server::Daemon<crate::state::State>>>>,
 }
 
 #[derive(Clone)]

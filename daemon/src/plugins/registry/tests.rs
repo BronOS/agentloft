@@ -54,6 +54,7 @@ fn deps(domains: &Arc<SqlDomains>, data: &Path) -> Deps {
         records: domains.clone(),
         store: domains.plugin_store(),
         model: domains.clone(),
+        daemon: Default::default(),
     }
 }
 

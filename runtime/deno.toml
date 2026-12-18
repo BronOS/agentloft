@@ -1,0 +1,25 @@
+# The Deno that runs plugin hosts: one pinned version, one sha256 per platform (ADR 0026). The daemon never runs a
+# `deno` from PATH: it finds this file's binary beside itself (or `target/runtime/deno` in development, put there by
+# `scripts/fetch-deno`) and refuses to start a host when the binary's sha256 is not the one below. Changing it is an
+# agentloft release.
+#
+# Per platform: `zip` is the sha256 of the release asset `deno-<platform>.zip`, `deno` the sha256 of the binary in
+# it (both from the release's own `.sha256sum` files, checked against the download).
+
+version = "2.9.9"
+
+[x86_64-unknown-linux-gnu]
+zip = "96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909"
+deno = "db2a5857522380eb5181819a52be76d0d2dec03145873e0da95a322bf9ebd730"
+
+[aarch64-unknown-linux-gnu]
+zip = "038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1"
+deno = "f09244447cc8b457198f4979fd1533b7ad6d65816ac5260aecbe8d1d508e12a5"
+
+[x86_64-apple-darwin]
+zip = "a9b39ef1fb1839eb3a5c37573f3967ce43be4ea0cc0592cacec7a924b2f9e6cb"
+deno = "020cfa102189d8da4f8d4f0b74490edec1d8211033a55af2eba144740b51a9f1"
+
+[aarch64-apple-darwin]
+zip = "09a92f9c78ae8f6215631156dd5585f038aa81f9e20d185d6f8a7dcfe925e17f"
+deno = "ae2721a7c8ab143131475fe3c28f36ac8b8a0fc0570821cb441e39e2f9e7f98d"
