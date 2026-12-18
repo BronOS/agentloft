@@ -47,7 +47,7 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
     };
     let origin = front_door::canonical_origin(front.port());
     // A slot per read, across every page and within its ticket's share, held until its body is sent (V1, P1).
-    let slot = match front.reads.take(&ticket) {
+    let slot = match front.reads.take(&ticket, files.guest(&ticket)) {
         Ok(slot) => slot,
         Err(busy) => return busy,
     };
@@ -81,6 +81,9 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
 pub(super) const READS_AT_ONCE: usize = 32;
 /// A ticket's share of them (P1): slow reads on one ticket, a guest's say, never starve every other page.
 pub(super) const READS_PER_TICKET: usize = 8;
+/// The guests' tickets' share of them all together (r3-2): a guest that sees many plugins, a ticket each, never takes
+/// the owner's pages' reads.
+pub(super) const GUEST_READS: usize = 8;
 /// A read's time to be sent: this, and more for a bigger file (`READ_MIN_RATE`).
 const READ_BASE: std::time::Duration = std::time::Duration::from_secs(30);
 /// The slowest a read may go, in bytes a second, before it gives its slot back.
@@ -91,25 +94,33 @@ fn read_deadline(size: u64) -> std::time::Duration {
     READ_BASE + std::time::Duration::from_secs(size / READ_MIN_RATE)
 }
 
-/// The `/v/` reads' slots: the cap across every page, and each ticket's share of it.
+/// The `/v/` reads' slots: the cap across every page, the guests' pool in it, and each ticket's share.
 pub(super) struct Reads {
     all: std::sync::Arc<tokio::sync::Semaphore>,
+    guests: std::sync::Arc<tokio::sync::Semaphore>,
     by_ticket: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
 }
 
-/// One read's slot: in the cap, and in its ticket's share. Given back when dropped.
+/// One read's slot: in the cap, in the guests' pool for a guest's ticket, and in its ticket's share. Given back when
+/// dropped.
 pub(super) struct ReadSlot {
     _all: tokio::sync::OwnedSemaphorePermit,
+    _guests: Option<tokio::sync::OwnedSemaphorePermit>,
     _mine: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl Reads {
     pub(super) fn new() -> Reads {
-        Reads { all: std::sync::Arc::new(tokio::sync::Semaphore::new(READS_AT_ONCE)), by_ticket: Default::default() }
+        Reads {
+            all: std::sync::Arc::new(tokio::sync::Semaphore::new(READS_AT_ONCE)),
+            guests: std::sync::Arc::new(tokio::sync::Semaphore::new(GUEST_READS)),
+            by_ticket: Default::default(),
+        }
     }
 
-    /// A slot for one read on `ticket`, or the answer that there is none free now.
-    pub(super) fn take(&self, ticket: &str) -> Result<ReadSlot, Response> {
+    /// A slot for one read on `ticket` (a guest's, or one nobody holds, when `guest`), or the answer that there is
+    /// none free now.
+    pub(super) fn take(&self, ticket: &str, guest: bool) -> Result<ReadSlot, Response> {
         let busy = || {
             let mut busy =
                 agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::Limited, "too many reads at once");
@@ -125,8 +136,12 @@ impl Reads {
                 .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(READS_PER_TICKET)));
             share.clone().try_acquire_owned().map_err(|_| busy())?
         };
+        let guests = match guest {
+            true => Some(self.guests.clone().try_acquire_owned().map_err(|_| busy())?),
+            false => None,
+        };
         let all = self.all.clone().try_acquire_owned().map_err(|_| busy())?;
-        Ok(ReadSlot { _all: all, _mine: mine })
+        Ok(ReadSlot { _all: all, _guests: guests, _mine: mine })
     }
 
     #[cfg(test)]
@@ -466,13 +481,13 @@ mod tests {
     async fn reads_at_once_are_capped_for_as_long_as_their_bodies() {
         let reads = Reads::new();
         let tickets: Vec<String> = (0..READS_AT_ONCE).map(|i| format!("t{i}")).collect();
-        let held: Vec<_> = tickets[1..].iter().map(|t| reads.take(t).ok().unwrap()).collect();
+        let held: Vec<_> = tickets[1..].iter().map(|t| reads.take(t, false).ok().unwrap()).collect();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("big.bin");
         let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(&path, &bytes).unwrap();
-        let slot = reads.take(&tickets[0]).ok().unwrap();
-        let Err(busy) = reads.take("another") else { panic!("over the cap") };
+        let slot = reads.take(&tickets[0], false).ok().unwrap();
+        let Err(busy) = reads.take("another", false) else { panic!("over the cap") };
         assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
         drop(held);
         let body = streamed(std::fs::File::open(&path).unwrap(), bytes.len() as u64, slot);
@@ -490,12 +505,32 @@ mod tests {
     #[test]
     fn one_ticket_holds_only_its_share_of_the_reads() {
         let reads = Reads::new();
-        let mine: Vec<_> = (0..READS_PER_TICKET).map(|_| reads.take("slow").ok().unwrap()).collect();
-        let Err(busy) = reads.take("slow") else { panic!("past its share") };
+        let mine: Vec<_> = (0..READS_PER_TICKET).map(|_| reads.take("slow", false).ok().unwrap()).collect();
+        let Err(busy) = reads.take("slow", false) else { panic!("past its share") };
         assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert!(reads.take("other").is_ok(), "another page still reads");
+        assert!(reads.take("other", false).is_ok(), "another page still reads");
         drop(mine);
-        assert!(reads.take("slow").is_ok(), "its share frees with its reads");
+        assert!(reads.take("slow", false).is_ok(), "its share frees with its reads");
+    }
+
+    /// r3-2: guests' tickets together hold at most `GUEST_READS`: a guest that sees many plugins (a ticket each) never
+    /// takes the owner's reads.
+    #[test]
+    fn guests_together_hold_only_their_pool() {
+        let reads = Reads::new();
+        let mut guests = Vec::new();
+        for ticket in ["g1", "g2", "g3", "g4"] {
+            for _ in 0..READS_PER_TICKET {
+                if let Ok(slot) = reads.take(ticket, true) {
+                    guests.push(slot);
+                }
+            }
+        }
+        assert_eq!(guests.len(), GUEST_READS, "the guests' pool");
+        let owner: Vec<_> = (0..READS_PER_TICKET).map(|_| reads.take("owner", false).ok().unwrap()).collect();
+        assert_eq!(owner.len(), READS_PER_TICKET, "the owner's pages still read");
+        drop(guests);
+        assert!(reads.take("g1", true).is_ok(), "the pool frees with its reads");
     }
 
     /// P1: a read that is not sent by its deadline (a base, and more for a bigger file) gives its slot back, even
@@ -506,7 +541,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("page.js");
         std::fs::write(&path, vec![b'x'; 300_000]).unwrap();
-        let body = streamed(std::fs::File::open(&path).unwrap(), 300_000, reads.take("slow").ok().unwrap());
+        let body = streamed(std::fs::File::open(&path).unwrap(), 300_000, reads.take("slow", false).ok().unwrap());
         tokio::time::sleep(read_deadline(300_000) - std::time::Duration::from_secs(1)).await;
         assert_eq!(reads.free(), READS_AT_ONCE - 1, "held before its deadline");
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
