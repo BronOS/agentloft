@@ -289,6 +289,60 @@ async fn the_stop_hook_runs_inside_its_grace() {
     assert_eq!(std::fs::read_to_string(data_dir.join("stopped-by-idle")).unwrap().trim(), "idle");
 }
 
+/// The SDK's `StopReason` includes `uninstall`: an uninstall that keeps the data runs the stop hook with it, as a
+/// restart and turning it off do (`the_stop_hook_runs_inside_its_grace`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stop_hook_runs_on_uninstall() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let marked = w.probe(&["mark-on-stop", "stopped-by-uninstall"]).await;
+    ok(&marked);
+    let data_dir = PathBuf::from(marked["dataDir"].as_str().expect("the plugin's data folder"));
+
+    let mut ws = plugins::owner(&w.d).await;
+    let gone = ws.call("plugin.uninstall", json!({"plugin": RUNTIME, "deleteData": false})).await;
+    assert!(gone.get("result").is_some(), "{gone}");
+    // The plugin is unknown now (its status is refused): the mark is the one sign of the hook.
+    let mark = data_dir.join("stopped-by-uninstall");
+    let deadline = Instant::now() + STATE;
+    while !mark.exists() {
+        assert!(Instant::now() < deadline, "the stop hook wrote nothing in {}\n{}", data_dir.display(), w.log());
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&mark).unwrap().trim(), "uninstall");
+}
+
+/// A grant the owner clears stays cleared, even while another of the plugin's settings is saved from another window at
+/// the same moment: the other save must not publish the settings as they were before the clear.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cleared_grant_stays_cleared_beside_another_save() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let mut a = plugins::owner(&w.d).await;
+    let mut b = plugins::owner(&w.d).await;
+    let grant = |value: Value| json!({"plugin": RUNTIME, "key": "tool", "value": value});
+    let mut came_back = Vec::new();
+    for i in 0..20 {
+        let r = a.call("plugin.settings.grant", grant(json!("/bin/true"))).await;
+        assert!(r.get("result").is_some(), "{r}");
+        let other = json!({"plugin": RUNTIME, "key": "greeting", "value": format!("g{i}")});
+        let (cleared, saved) =
+            tokio::join!(a.call("plugin.settings.grant", grant(Value::Null)), b.call("plugin.settings.set", other));
+        assert!(cleared.get("result").is_some() && saved.get("result").is_some(), "{cleared} {saved}");
+        let got = a.call("plugin.settings.get", json!({"plugin": RUNTIME})).await;
+        let tool = got["result"]["fields"].as_array().unwrap().iter().find(|f| f["key"] == "tool").unwrap().clone();
+        if !tool["value"].is_null() {
+            came_back.push(i);
+        }
+    }
+    // What it means: the plugin may run the program the owner just removed.
+    let ran = w.probe(&["exec", "/bin/true"]).await;
+    assert!(came_back.is_empty(), "the cleared grant came back in rounds {came_back:?}; the last exec: {ran}");
+    assert_eq!(ran["ok"], false, "{ran}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_plugin_calls_an_app_plugin_service() {
     let w = World::new(2).await;
