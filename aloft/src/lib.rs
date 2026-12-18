@@ -21,10 +21,9 @@ pub mod overlay;
 pub mod plugin;
 pub mod service;
 
-/// The names `aloft` keeps for itself: no plugin command may take one. The interface task moves this list into the
-/// protocol crate, where the manifest's check reads it too.
-pub const CORE_COMMANDS: &[&str] =
-    &["open", "overlay", "service", "plugin", "help", "secrets", "agent", "room", "hook"];
+/// The names `aloft` keeps for itself: no plugin command may take one. One list, in the protocol crate, which the
+/// manifest's check reads too.
+pub use agentloft_protocol::CORE_COMMANDS;
 
 /// Every wait on the daemon is bounded.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);

@@ -8,6 +8,8 @@
 
 use std::collections::BTreeSet;
 
+use agentloft_protocol::{Access, CoreIcon, Manifest, Permission, ProtocolRight, WordPart};
+
 /// One part of a line: plain text, or a name drawn as code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
@@ -56,8 +58,7 @@ pub struct Caps {
     pub net: Vec<String>,
     /// Authorization hosts.
     pub oauth: Vec<String>,
-    /// Protocol rights (`notify`, `terminals.open`, ...).
-    pub protocol: Vec<String>,
+    pub protocol: Vec<ProtocolRight>,
     pub provides: Vec<String>,
     /// Services used or collected.
     pub uses: Vec<String>,
@@ -97,21 +98,30 @@ fn line(key: String, tone: Tone, icon: &'static str, text: Vec<Part>, more: Opti
     Line { key, tone, icon, text, more, new: false }
 }
 
-/// The words for a protocol right. Every right 1.0 knows has its own; one this build does not know is shown by name,
-/// as something the person should ask about, never left out.
-fn right(name: &str) -> (&'static str, Vec<Part>) {
-    match name {
-        "terminals.read" => ("term", vec![t("See your terminals' names and bring one to the front")]),
-        "files.outside" => ("file", vec![t("Read files outside the project that you open from it, read-only")]),
-        "links.open" => ("external", vec![t("Open links in your browser when you click")]),
-        "transfers.offer" => ("file", vec![t("Offer files for you to download")]),
-        "notify" => ("bell", vec![t("Show notifications")]),
-        other => ("warn", vec![t("Use "), c(other), t(", which this version of agentloft cannot describe")]),
+/// The words for a protocol right: one arm each, so a new right does not compile without its words.
+/// `terminals.open` is drawn with `run` instead (see [`lines`]).
+fn right(r: ProtocolRight) -> (&'static str, Vec<Part>) {
+    match r {
+        ProtocolRight::TerminalsRead => ("term", vec![t("See your terminals' names and bring one to the front")]),
+        ProtocolRight::FilesOutside => {
+            ("file", vec![t("Read files outside the project that you open from it, read-only")])
+        }
+        ProtocolRight::LinksOpen => ("external", vec![t("Open links in your browser when you click")]),
+        ProtocolRight::TransfersOffer => ("file", vec![t("Offer files for you to download")]),
+        ProtocolRight::Notify => ("bell", vec![t("Show notifications")]),
+        ProtocolRight::TerminalsOpen => {
+            ("warn", vec![t("Open terminals in your projects; what runs in them runs as you")])
+        }
+        // Reserved for later steps: a manifest asking for one is refused today, but the words exist.
+        ProtocolRight::AgentsRead => ("term", vec![t("See your agents and what they are doing")]),
+        ProtocolRight::AgentsOpen => ("warn", vec![t("Start agents in your projects")]),
+        ProtocolRight::AgentsSend => ("warn", vec![t("Send text to your agents")]),
+        ProtocolRight::Rooms => ("link", vec![t("Join your agents' rooms")]),
     }
 }
 
 /// Every permission of `caps`, in the one order.
-pub fn permissions(caps: &Caps) -> Vec<Line> {
+pub fn lines(caps: &Caps) -> Vec<Line> {
     let mut out = Vec::new();
     // What runs as the person.
     let named: Vec<&str> = caps.run.iter().map(String::as_str).filter(|r| !setting(r)).collect();
@@ -127,7 +137,7 @@ pub fn permissions(caps: &Caps) -> Vec<Line> {
             Some("A program it runs can do anything you can."),
         ));
     }
-    if caps.protocol.iter().any(|p| p == "terminals.open") {
+    if caps.protocol.contains(&ProtocolRight::TerminalsOpen) {
         out.push(line(
             "p:terminals.open".into(),
             Tone::Run,
@@ -222,9 +232,9 @@ pub fn permissions(caps: &Caps) -> Vec<Line> {
             Some("The sign-in is kept in agentloft's secret store."),
         ));
     }
-    for p in caps.protocol.iter().filter(|p| *p != "terminals.open") {
+    for &p in caps.protocol.iter().filter(|p| **p != ProtocolRight::TerminalsOpen) {
         let (icon, text) = right(p);
-        out.push(line(format!("p:{p}"), Tone::Other, icon, text, None));
+        out.push(line(format!("p:{}", p.name()), Tone::Other, icon, text, None));
     }
     for s in &caps.provides {
         out.push(line(
@@ -262,6 +272,85 @@ pub fn permissions(caps: &Caps) -> Vec<Line> {
     out
 }
 
+/// The words' view of a manifest.
+pub fn caps(m: &Manifest) -> Caps {
+    let c = &m.capabilities;
+    let services = m.contributes.services.as_ref();
+    let mut uses: Vec<String> = services.map(|s| s.uses.keys().cloned().collect()).unwrap_or_default();
+    for name in services.map(|s| s.collects.clone()).unwrap_or_default() {
+        if !uses.contains(&name) {
+            uses.push(name);
+        }
+    }
+    Caps {
+        run: c.run.clone(),
+        files: c
+            .files
+            .iter()
+            .map(|f| Files { root: f.root.clone(), write: f.access == Access::Write, also: f.also.clone() })
+            .collect(),
+        net: c.net.clone(),
+        oauth: c.oauth.clone(),
+        protocol: c.protocol.clone(),
+        provides: services.map(|s| s.provides.keys().cloned().collect()).unwrap_or_default(),
+        uses,
+        commands: m.contributes.commands.iter().map(|c| c.name.clone()).collect(),
+        guests_aware: m.guests.as_ref().is_some_and(|g| g.aware),
+        views: !m.contributes.views.is_empty(),
+    }
+}
+
+fn icon(name: &str) -> Option<CoreIcon> {
+    match name {
+        "pen" => Some(CoreIcon::Pen),
+        "info" => Some(CoreIcon::Info),
+        "check" => Some(CoreIcon::Check),
+        "external" => Some(CoreIcon::External),
+        _ => None,
+    }
+}
+
+/// A line as the protocol carries it.
+pub fn permission(l: Line) -> Permission {
+    Permission {
+        key: l.key,
+        tone: match l.tone {
+            Tone::Run => agentloft_protocol::Tone::Run,
+            Tone::Write => agentloft_protocol::Tone::Write,
+            Tone::Net => agentloft_protocol::Tone::Net,
+            Tone::Page => agentloft_protocol::Tone::Page,
+            Tone::Read => agentloft_protocol::Tone::Read,
+            Tone::Other => agentloft_protocol::Tone::Other,
+        },
+        icon: icon(l.icon),
+        text: l
+            .text
+            .into_iter()
+            .map(|p| match p {
+                Part::Text(s) => WordPart::Text(s),
+                Part::Code(code) => WordPart::Code { code },
+            })
+            .collect(),
+        more: l.more.map(str::to_string),
+        new: l.new.then_some(true),
+    }
+}
+
+/// Every permission of a manifest, in the one order.
+pub fn permissions(m: &Manifest) -> Vec<Permission> {
+    lines(&caps(m)).into_iter().map(permission).collect()
+}
+
+/// What `new` may do that `old` could not; empty: the update needs no approval.
+pub fn widening(old: &Manifest, new: &Manifest) -> Vec<Permission> {
+    widening_lines(&caps(old), &caps(new)).into_iter().map(permission).collect()
+}
+
+/// On an update: what was already allowed and stays.
+pub fn kept(old: &Manifest, new: &Manifest) -> Vec<Permission> {
+    kept_lines(&caps(old), &caps(new)).into_iter().map(permission).collect()
+}
+
 fn added(new: &[String], old: &[String]) -> Vec<String> {
     let old: BTreeSet<&String> = old.iter().collect();
     new.iter().filter(|n| !old.contains(n)).cloned().collect()
@@ -279,16 +368,16 @@ fn named_run(key: &str) -> bool {
 
 /// The line for these programs only, if any.
 fn run_line(programs: Vec<String>) -> Option<Line> {
-    permissions(&Caps { run: programs, ..Caps::default() }).into_iter().find(|l| named_run(&l.key))
+    lines(&Caps { run: programs, ..Caps::default() }).into_iter().find(|l| named_run(&l.key))
 }
 
 /// What `new` may do that `old` could not: each line marked new, in the one order. Empty means the update is the
 /// same or narrower and needs no approval. A read that became a write, a new exception to the deny list, a first view
 /// on a plugin with net (its page line) and guest awareness all count; a write that became a read does not.
-pub fn widening(old: &Caps, new: &Caps) -> Vec<Line> {
-    let had: BTreeSet<String> = permissions(old).into_iter().map(|l| l.key).collect();
+pub fn widening_lines(old: &Caps, new: &Caps) -> Vec<Line> {
+    let had: BTreeSet<String> = lines(old).into_iter().map(|l| l.key).collect();
     let mut out = Vec::new();
-    for l in permissions(new) {
+    for l in lines(new) {
         let fresh = if named_run(&l.key) {
             run_line(added(&new.run, &old.run))
         } else if let Some(root) = l.key.strip_prefix("read:") {
@@ -306,9 +395,9 @@ pub fn widening(old: &Caps, new: &Caps) -> Vec<Line> {
 
 /// For an update's dialog: what was already allowed and stays, without what a new line replaces (a read that became
 /// a write).
-pub fn kept(old: &Caps, new: &Caps) -> Vec<Line> {
-    let now: BTreeSet<String> = permissions(new).into_iter().map(|l| l.key).collect();
-    permissions(old)
+pub fn kept_lines(old: &Caps, new: &Caps) -> Vec<Line> {
+    let now: BTreeSet<String> = lines(new).into_iter().map(|l| l.key).collect();
+    lines(old)
         .into_iter()
         .filter_map(|l| {
             if named_run(&l.key) {
@@ -325,6 +414,10 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    fn r(v: &[&str]) -> Vec<ProtocolRight> {
+        v.iter().map(|x| serde_json::from_value(serde_json::json!(x)).unwrap()).collect()
     }
 
     fn render(lines: &[Line]) -> Vec<String> {
@@ -353,7 +446,7 @@ mod tests {
             ],
             net: s(&["api.github.com", "$setting:host"]),
             oauth: s(&["github.com"]),
-            protocol: s(&[
+            protocol: r(&[
                 "notify",
                 "terminals.read",
                 "terminals.open",
@@ -373,7 +466,7 @@ mod tests {
     #[test]
     fn words_order_snapshot() {
         assert_eq!(
-            render(&permissions(&reviewer())),
+            render(&lines(&reviewer())),
             [
                 "Run Run `git` as you, outside the sandbox",
                 "Run Open terminals in your projects; what runs in them runs as you",
@@ -396,35 +489,82 @@ mod tests {
                 "Other Add the command `aloft review`; your agents can run it",
             ]
         );
-        assert_eq!(render(&permissions(&Caps::default())), ["Other Nothing beyond its own views and data"]);
+        assert_eq!(render(&lines(&Caps::default())), ["Other Nothing beyond its own views and data"]);
         let three = Caps { run: s(&["git", "rg", "/opt/bin/x"]), ..Caps::default() };
-        assert_eq!(render(&permissions(&three)), ["Run Run `git`, `rg` and `/opt/bin/x` as you, outside the sandbox"]);
+        assert_eq!(render(&lines(&three)), ["Run Run `git`, `rg` and `/opt/bin/x` as you, outside the sandbox"]);
     }
 
     #[test]
     fn words_for_terminals_also_and_oauth() {
         let caps = Caps {
-            protocol: s(&["terminals.read"]),
+            protocol: r(&["terminals.read"]),
             files: vec![Files { root: "$project".into(), write: true, also: s(&[".git/", ".husky/"]) }],
             oauth: s(&["accounts.google.com"]),
             ..Caps::default()
         };
-        let words = render(&permissions(&caps));
+        let words = render(&lines(&caps));
         assert!(words[0].contains("`.git/`") && words[1].contains("`.husky/`"), "{words:?}");
         assert!(words.iter().any(|w| w == "Other See your terminals' names and bring one to the front"));
         assert!(!words.iter().any(|w| w.contains("what your terminals show")), "names only, never content");
         assert!(words.iter().any(|w| w == "Other Sign in to `accounts.google.com` for you"));
     }
 
+    /// Every right has words of its own, one line each (`right` matches exhaustively, so a new right does not compile
+    /// without words); `terminals.open` is drawn with `run`.
     #[test]
     fn no_capability_without_words() {
-        for right in ["notify", "terminals.open", "terminals.read", "files.outside", "links.open", "transfers.offer"] {
-            let words = permissions(&Caps { protocol: s(&[right]), ..Caps::default() });
-            assert_eq!(words.len(), 1, "{right}");
-            assert!(!render(&words)[0].contains("cannot describe"), "{right} has its own words");
+        let all = r(&[
+            "notify",
+            "terminals.open",
+            "terminals.read",
+            "files.outside",
+            "links.open",
+            "transfers.offer",
+            "agents.read",
+            "agents.open",
+            "agents.send",
+            "rooms",
+        ]);
+        let mut seen = BTreeSet::new();
+        for right in all {
+            let words = lines(&Caps { protocol: vec![right], ..Caps::default() });
+            assert_eq!(words.len(), 1, "{right:?}");
+            assert!(seen.insert(render(&words)[0].clone()), "{right:?} has words of its own");
         }
-        let unknown = permissions(&Caps { protocol: s(&["agents.send"]), ..Caps::default() });
-        assert!(render(&unknown)[0].contains("`agents.send`"), "an unknown right is shown, never dropped");
+        let tone = |p: &str| lines(&Caps { protocol: r(&[p]), ..Caps::default() })[0].tone;
+        assert_eq!(tone("terminals.open"), Tone::Run);
+    }
+
+    /// The wire shape the client draws: text and code parts, the tone, `new` only when set.
+    #[test]
+    fn a_manifest_becomes_permissions() {
+        let m: Manifest = serde_json::from_value(serde_json::json!({
+            "api": 2, "id": "dev.a.b", "name": "B", "version": "1.0.0", "sdk": "^1.0", "scope": "app", "main": "main.ts",
+            "capabilities": { "net": ["api.example.com"], "protocol": ["notify"] },
+            "contributes": { "views": [{ "id": "v", "page": "v/index.html", "hosts": ["tab"], "title": "V" }],
+                             "commands": [{ "name": "bee", "summary": "s" }] }
+        }))
+        .unwrap();
+        let words = serde_json::to_value(permissions(&m)).unwrap();
+        assert_eq!(
+            words,
+            serde_json::json!([
+                { "key": "net:api.example.com", "tone": "net", "text": ["Connect to ", { "code": "api.example.com" }] },
+                { "key": "page", "tone": "page", "icon": "info",
+                  "text": ["Its views can send what they show to any website"],
+                  "more": "A page can leave for another address; the desktop app stops that, a browser cannot." },
+                { "key": "p:notify", "tone": "other", "text": ["Show notifications"] },
+                { "key": "cmd:bee", "tone": "other",
+                  "text": ["Add the command ", { "code": "aloft bee" }, "; your agents can run it"] },
+            ])
+        );
+        let mut wider = m.clone();
+        wider.capabilities.run.push("git".into());
+        let fresh = serde_json::to_value(widening(&m, &wider)).unwrap();
+        assert_eq!(fresh[0]["key"], "run:git");
+        assert_eq!(fresh[0]["new"], true);
+        assert_eq!(kept(&m, &wider).len(), 4);
+        assert!(widening(&wider, &m).is_empty(), "a narrowing asks nothing");
     }
 
     #[test]
@@ -433,23 +573,23 @@ mod tests {
             run: s(&["git"]),
             files: vec![Files { root: "$project".into(), write: false, also: vec![] }],
             net: s(&["api.github.com"]),
-            protocol: s(&["notify"]),
+            protocol: r(&["notify"]),
             views: true,
             ..Caps::default()
         };
-        assert!(widening(&old, &old).is_empty(), "the same asks nothing");
+        assert!(widening_lines(&old, &old).is_empty(), "the same asks nothing");
         let narrower = Caps { run: vec![], protocol: vec![], ..old.clone() };
-        assert!(widening(&old, &narrower).is_empty(), "a narrowing applies at once");
+        assert!(widening_lines(&old, &narrower).is_empty(), "a narrowing applies at once");
         let new = Caps {
             run: s(&["git", "gh"]),
             files: vec![Files { root: "$project".into(), write: true, also: vec![] }],
             net: s(&["api.github.com", "uploads.github.com"]),
-            protocol: s(&["notify", "links.open"]),
+            protocol: r(&["notify", "links.open"]),
             guests_aware: true,
             ..old.clone()
         };
         assert_eq!(
-            render(&widening(&old, &new)),
+            render(&widening_lines(&old, &new)),
             [
                 "Run new Run `gh` as you, outside the sandbox",
                 "Write new Read and change files in this project",
@@ -459,7 +599,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            render(&kept(&old, &new)),
+            render(&kept_lines(&old, &new)),
             [
                 "Run Run `git` as you, outside the sandbox",
                 "Net Connect to `api.github.com`",
@@ -475,9 +615,9 @@ mod tests {
     fn a_new_view_on_a_plugin_with_net_widens() {
         let old = Caps { net: s(&["api.example.com"]), ..Caps::default() };
         let new = Caps { views: true, ..old.clone() };
-        assert_eq!(render(&widening(&old, &new)), ["Page new Its views can send what they show to any website"]);
+        assert_eq!(render(&widening_lines(&old, &new)), ["Page new Its views can send what they show to any website"]);
         let with_view = Caps { views: true, ..Caps::default() };
-        assert!(widening(&with_view, &Caps { views: true, ..with_view.clone() }).is_empty());
+        assert!(widening_lines(&with_view, &Caps { views: true, ..with_view.clone() }).is_empty());
     }
 
     #[test]
@@ -488,7 +628,7 @@ mod tests {
             ..Caps::default()
         };
         assert_eq!(
-            render(&widening(&old, &new)),
+            render(&widening_lines(&old, &new)),
             ["Run new May change `.git/` in your project: what it holds may run as you"]
         );
     }
