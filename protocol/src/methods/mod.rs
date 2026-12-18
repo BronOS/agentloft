@@ -484,6 +484,7 @@ registry! {
         crate::plugin::SecretBackend,
         crate::plugin::SecretState,
         crate::plugin::SecretsInfo,
+        crate::plugin::PluginListParams,
         crate::plugin::PluginListResult,
         crate::plugin::PluginLinkParams,
         crate::plugin::StageSource,
