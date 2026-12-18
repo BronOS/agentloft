@@ -578,3 +578,131 @@ async fn a_restart_that_cannot_start_counts_as_a_crash() {
     let notes = r.launch.notes.lock().unwrap().clone();
     assert!(notes.iter().filter(|n| n.starts_with("did not start")).count() >= 3, "{notes:#?}");
 }
+
+async fn failed(r: &Rig) {
+    let view = held(r).await;
+    for _ in 0..3 {
+        crash_and_wait(r).await;
+    }
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(r, HostState::Failed).await;
+    drop(view);
+}
+
+/// An update, a turn-off or an uninstall ends a failure: the new code (or the next install) starts afresh.
+#[tokio::test(start_paused = true)]
+async fn an_update_or_an_uninstall_clears_a_failure() {
+    for why in [StopReason::Update, StopReason::Disabled] {
+        let r = rig(Script::default());
+        *r.launch.script.lock().unwrap() = Script::on(|_, c| match c.what {
+            CallPayload::Action { .. } => Act::Exit(1),
+            _ => Act::Reply(Ok(json!({}))),
+        });
+        failed(&r).await;
+        r.sup.stop(&r.key.plugin, None, why).await;
+        let s = &r.sup.status(&r.key.plugin)[0];
+        assert_eq!((s.state, s.restarts), (HostState::Absent, 0), "after {why:?}");
+        r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
+    }
+    let r = crashing();
+    failed(&r).await;
+    r.sup.stop(&r.key.plugin, None, StopReason::Uninstall).await;
+    assert!(r.sup.status(&r.key.plugin).is_empty(), "an uninstalled plugin's backend is forgotten");
+}
+
+struct OwnerOnly;
+
+impl crate::access::Lookup for OwnerOnly {
+    fn grant(&self, _: &crate::access::Identity) -> Option<crate::access::Grant> {
+        Some(crate::access::Grant::Owner { trusted: true })
+    }
+}
+
+impl crate::access::Resolve for OwnerOnly {
+    fn resolve(&self, target: &agentloft_protocol::Target) -> Option<crate::access::Resolved> {
+        matches!(target, agentloft_protocol::Target::None).then_some(crate::access::Resolved::None)
+    }
+}
+
+/// The owners' clients hear each backend's change (`plugin.host`), and a failure once more as a notice.
+#[tokio::test(start_paused = true)]
+async fn the_owners_hear_each_change_and_a_failure_as_a_notice() {
+    use crate::access::Identity;
+    use crate::outbox::{Limits, Outbox};
+    let r = crashing();
+    let fanout = Arc::new(crate::ports::fake::RecordingFanout::default());
+    let who = Identity::Owner { device: agentloft_protocol::DeviceId::local() };
+    let owner = Outbox::new(who.clone(), Arc::new(OwnerOnly), Limits::default());
+    fanout.add(who, owner.clone());
+    announce(r.sup.changes(), fanout);
+    failed(&r).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    let events: Vec<serde_json::Value> = owner.queued_text().iter().map(|t| serde_json::from_str(t).unwrap()).collect();
+    let states: Vec<&str> = events
+        .iter()
+        .filter(|e| e["topic"] == "plugin.host")
+        .map(|e| e["data"]["host"]["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states.last(), Some(&"failed"), "{states:?}");
+    let notices: Vec<&serde_json::Value> = events.iter().filter(|e| e["topic"] == "notice.show").collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0]["data"]["plugin"], "dev.example.t");
+    assert_eq!(notices[0]["data"]["level"], "error");
+}
+
+/// Between a turn-off's stop and the plugin recorded off, nothing starts the backend again.
+#[tokio::test(start_paused = true)]
+async fn nothing_starts_a_backend_being_turned_off() {
+    let r = rig(Script::default());
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let off = r.sup.turning_off(&r.key.plugin, None);
+    r.sup.stop(&r.key.plugin, None, StopReason::Disabled).await;
+    let err = r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused, "{err:?}");
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 1);
+    drop(off);
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+}
+
+/// A linked plugin's folder is re-read before each start outside the host's lock (and off the async workers): a big
+/// folder never holds up that host's replies, holds or status.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_linked_folder_is_read_outside_the_hosts_lock() {
+    let r = rig(Script::default());
+    let locked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (sup, key, seen) = (Arc::downgrade(&r.sup), r.key.clone(), locked.clone());
+    *r.registry.on_reload.lock().unwrap() = Some(Box::new(move || {
+        let held = sup.upgrade().is_some_and(|s| s.host_locked(&key));
+        seen.lock().unwrap().push(held);
+    }));
+    tokio::time::timeout(Duration::from_secs(10), r.sup.call(r.key.clone(), action(), None, soon()))
+        .await
+        .expect("in time")
+        .unwrap();
+    assert_eq!(*locked.lock().unwrap(), [false], "the host's lock was held while its folder was read");
+}
+
+/// At the daemon's exit a backend whose stop is already under way (its stop hook and TERM ignored) is killed by the
+/// exit's deadline too, not left to its own graces.
+#[tokio::test(start_paused = true)]
+async fn the_daemon_exit_kills_a_backend_already_stopping() {
+    let r = rig(Script {
+        ignore_term: true,
+        ..Script::on(|_, c| match c.what {
+            CallPayload::Stop { .. } => Act::Ignore,
+            _ => Act::Reply(Ok(json!({}))),
+        })
+    });
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let stopping = r.sup.stop(&r.key.plugin, None, StopReason::Disabled);
+    let stopping = tokio::spawn(stopping);
+    until(&r, HostState::Stopping).await;
+    let t = tokio::time::Instant::now();
+    r.sup.stop_all(Instant::now() + Duration::from_secs(1)).await;
+    stopping.await.unwrap();
+    assert!(t.elapsed() < STOP_GRACE, "killed at the exit's deadline, not after the graces");
+    assert_eq!(state(&r), HostState::Absent);
+    assert_eq!(r.sup.status(&r.key.plugin)[0].last_exit.as_ref().unwrap().signal.as_deref(), Some("KILL"));
+}

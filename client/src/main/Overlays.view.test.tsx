@@ -56,6 +56,19 @@ describe('a plugin view on top of the overlays', () => {
     expect(closed).toEqual([7])
   })
 
+  it('Esc over it is taken at its keydown, never by stopping the dialog’s cancel: the close is the client’s', async () => {
+    const { dialog, closed } = await padOnTop()
+    let cancelled = 0
+    dialog.addEventListener('cancel', () => void cancelled++)
+    // The keydown's default (the browser's close request) is prevented, so no cancel comes: a cancel prevented without
+    // the person's activation works only once, and the next Esc would close the dialog under the page.
+    let notPrevented = true
+    await act(async () => void (notPrevented = fireEvent.keyDown(dialog, { key: 'Escape' })))
+    expect(notPrevented).toBe(false)
+    expect(cancelled).toBe(0)
+    expect(closed).toEqual([7])
+  })
+
   it('its header names no overlay key: that is the terminals’ hint, not a plugin page’s', async () => {
     // The quick terminal's key, which hides the stack.
     setWhere({ preset: 'ctrl', entries: [{ entry: 'quick', shortcut: { code: 'Backquote', ctrl: true, alt: false, shift: false, meta: false } }] })

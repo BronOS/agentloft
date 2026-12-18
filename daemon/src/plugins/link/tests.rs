@@ -118,9 +118,50 @@ async fn bytes_for_a_stream_that_was_aborted_are_dropped() {
     let got: Vec<_> = daemon.take(5).unwrap().collect().await;
     assert_eq!(got, vec![Err(Aborted)]);
     daemon.bytes(5, 0, Bytes::from_static(b"late")).unwrap();
-    daemon.bytes(3, 0, Bytes::from_static(b"older")).unwrap();
     assert_eq!(daemon.open_counts().0, 0);
-    assert!(daemon.take(3).is_none(), "an id below the newest is no new stream");
+    assert!(daemon.take(5).is_none(), "claimed already");
+}
+
+/// Ids are given in order but their first frames may come in any order (a spawn's stderr before its stdout): an id
+/// below the newest is still a stream of its own until it closes.
+#[tokio::test]
+async fn stream_ids_may_arrive_out_of_order() {
+    let (out, _q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    daemon.bytes(5, END, Bytes::from_static(b"five")).unwrap();
+    daemon.bytes(3, END, Bytes::from_static(b"three")).unwrap();
+    let got: Vec<_> = daemon.take(3).expect("3 is a stream of its own").collect().await;
+    assert_eq!(got, vec![Ok(Bytes::from_static(b"three"))]);
+    let early = daemon.take(1).expect("a claim before the first bytes, below the newest");
+    daemon.bytes(1, END, Bytes::from_static(b"one")).unwrap();
+    assert_eq!(early.collect::<Vec<_>>().await, vec![Ok(Bytes::from_static(b"one"))]);
+    // A closed one stays closed: its late bytes open nothing.
+    daemon.bytes(3, 0, Bytes::from_static(b"late")).unwrap();
+    assert!(daemon.take(3).is_none());
+    assert_eq!(daemon.open_counts().0, 1, "only 5, unclaimed");
+}
+
+/// A sender that gives up on streams nobody claimed (a refused call it retries) frees each place at once, and one
+/// past the cap is aborted back to its sender instead of ending the link.
+#[tokio::test]
+async fn an_aborted_stream_frees_its_place_and_one_past_the_cap_is_aborted_back() {
+    let (out, mut q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    for i in 0..2 * MAX_STREAMS as u32 {
+        daemon.bytes(2 * i + 1, ABORT, Bytes::new()).unwrap();
+    }
+    assert_eq!(daemon.open_counts().0, 0);
+    let got: Vec<_> = daemon.take(1).expect("its claim still hears the abort").collect().await;
+    assert_eq!(got, vec![Err(Aborted)]);
+    let base = 4 * MAX_STREAMS as u32 + 1;
+    for i in 0..MAX_STREAMS as u32 {
+        daemon.bytes(base + 2 * i, 0, Bytes::from_static(b"x")).unwrap();
+    }
+    let past = base + 2 * MAX_STREAMS as u32;
+    assert_eq!(daemon.bytes(past, 0, Bytes::from_static(b"x")), Ok(()), "not the link's end");
+    assert_eq!(daemon.open_counts().0, MAX_STREAMS);
+    let frame = decode_all(&q.next().await.unwrap()).await.unwrap().remove(0);
+    assert_eq!(frame, Frame::Bytes { stream: past, flags: ABORT, data: Bytes::new() });
 }
 
 #[tokio::test]
@@ -130,7 +171,8 @@ async fn the_33rd_stream_is_limited() {
     for i in 0..MAX_STREAMS as u32 {
         daemon.bytes(2 * i + 1, 0, Bytes::from_static(b"x")).unwrap();
     }
-    assert_eq!(daemon.bytes(999, 0, Bytes::from_static(b"x")), Err(LinkError::TooManyStreams));
+    daemon.bytes(999, 0, Bytes::from_static(b"x")).unwrap();
+    assert_eq!(daemon.open_counts().0, MAX_STREAMS, "the 33rd is aborted back, not opened");
     let sinks: Vec<ByteSink> = (0..MAX_STREAMS).map(|_| daemon.open().expect("room")).collect();
     assert!(daemon.open().is_none(), "the 33rd outgoing stream is refused");
     let ids: std::collections::BTreeSet<u32> = sinks.iter().map(ByteSink::id).collect();

@@ -51,6 +51,11 @@ impl<T, O: PartialEq> Stages<T, O> {
         self.open.retain(|_, s| now < s.until);
     }
 
+    /// Drops the stages past their time (the daemon's hourly look, so none waits for the next stage).
+    pub fn expire(&mut self, now: Instant) {
+        self.sweep(now);
+    }
+
     /// Keeps `item` and answers its new id (128 random bits, hex).
     pub fn add(&mut self, owner: O, item: T, now: Instant) -> Result<String, StageError> {
         self.sweep(now);
@@ -196,6 +201,14 @@ pub struct FetchedPackage {
     pub manifest_hash: String,
 }
 
+/// A fetch's folder goes with it: discarded, expired unapproved, or left by a failed install. A kept package was
+/// moved out first ([`keep_package`]).
+impl Drop for FetchedPackage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.stage);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchError {
     Git(GitError),
@@ -240,6 +253,7 @@ fn link_out(e: LinkOut) -> FetchError {
     FetchError::LinkOut(match e {
         LinkOut::Leaves { path } | LinkOut::Dangling { path } | LinkOut::Special { path } => path.display().to_string(),
         LinkOut::Unreadable { path, error } => format!("{}: {error}", path.display()),
+        e @ LinkOut::TooBig { .. } => e.to_string(),
     })
 }
 
@@ -456,6 +470,29 @@ mod tests {
         assert_eq!(stages.get(&"owner", &id, t0 + STAGE_TTL - Duration::from_secs(1)), Ok(&1));
         assert_eq!(stages.get(&"owner", &id, t0 + STAGE_TTL), Err(StageError::Unknown));
         assert!(stages.is_empty());
+    }
+
+    /// A stage that expires unapproved takes its checkout with it, not at the next restart.
+    #[test]
+    fn an_expired_stage_removes_its_checkout() {
+        let staging = tempfile::tempdir().unwrap();
+        let stage = staging.path().join("s1");
+        std::fs::create_dir_all(stage.join("package")).unwrap();
+        std::fs::write(stage.join("package/plugin.json"), b"{}").unwrap();
+        let fetched = FetchedPackage {
+            commit: "c".into(),
+            dir: stage.join("package"),
+            stage: stage.clone(),
+            manifest: Vec::new(),
+            manifest_hash: String::new(),
+        };
+        let mut stages = Stages::default();
+        let t0 = Instant::now();
+        stages.add("owner", fetched, t0).unwrap();
+        assert!(stage.exists());
+        let _ = stages.get(&"owner", "none", t0 + STAGE_TTL);
+        assert!(stages.is_empty());
+        assert!(!stage.exists(), "the checkout went with the stage");
     }
 
     #[test]

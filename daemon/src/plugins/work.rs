@@ -37,9 +37,16 @@ impl Work {
     ) -> Arc<Work> {
         let timers =
             timers::Timers::new(deps.store.clone(), deps.clock.clone(), registry, hosts, deps.knobs.timer_min_seconds);
-        // The kept timers run for the daemon's life (a hub built outside a runtime, in a test, runs none).
+        // The kept timers run for the daemon's life (a hub built outside a runtime, in a test, runs none), from when
+        // the daemon serves the backends' links: a timer missed while it was down is due at once.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(timers.clone().run());
+            let (timers, daemon) = (timers.clone(), deps.daemon.clone());
+            runtime.spawn(async move {
+                while daemon.get().is_none() {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                timers.run().await;
+            });
         }
         Arc::new(Work {
             data: Some(deps.data.clone()),

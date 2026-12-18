@@ -52,11 +52,12 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     // what its deactivate saves is kept. Only then is the plugin recorded off.
     r.add_later::<PluginEnable>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
-        async move {
+        // The change runs on its own: a caller that goes away mid-stop (its window closed) never leaves the plugin
+        // stopped but still recorded on.
+        let change = tokio::spawn(async move {
             let m = manager(&s).map_err(HandlerError)?;
-            if !p.on {
-                stop_going(&s, &m, &p.plugin, p.project.as_ref()).await;
-            }
+            // Until the plugin is recorded off, nothing starts the backends it stops.
+            let _off = if p.on { Vec::new() } else { stop_going(&s, &m, &p.plugin, p.project.as_ref()).await };
             let changed = m.enable(&p.plugin, p.project.as_ref(), p.on).map_err(HandlerError)?;
             // Off in a project: its views there close (design §Placement); those where it is still on stay.
             if !p.on && !changed.is_empty() {
@@ -64,6 +65,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             }
             changed_info(&s, &m, &p.plugin);
             Ok(Empty {})
+        });
+        async move {
+            change.await.unwrap_or_else(|_| Err(HandlerError(WireError::new(ErrorCode::Failed, "the change stopped"))))
         }
         .boxed()
     });
@@ -96,6 +100,13 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             m.uninstall(&p.plugin, p.delete_data).map_err(HandlerError)?;
             // A backend a call started while the stop ran ends too: nothing of the plugin is recorded any more.
             spawn(s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall));
+            // Its blobs are not data a person keeps: they go either way, so a later install under the id reads none.
+            let (blobs, id) = (s.plugins.blobs.clone(), p.plugin.clone());
+            let _ = blocking(move || {
+                blobs.remove_plugin(&id);
+                Ok(())
+            })
+            .await;
             s.plugins.views.removed(&p.plugin);
             crate::audit::plugin(
                 Some(&call.identity),
@@ -196,8 +207,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
 }
 
-/// How long fetching a package or the index may take.
+/// How long a call that fetches or stops (a stage, an approval, the index, an uninstall) may take in all.
 const STAGE_SECS: u64 = 90;
+/// How long one fetch (a stage's checkout, the index) may run: the install limit the messages name.
+const FETCH_LIMIT: Duration = crate::plugins::git::INSTALL_LIMITS.time;
 /// How often the index is fetched again on its own.
 const INDEX_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -208,6 +221,13 @@ fn stage_error(e: StageError) -> WireError {
         StageError::Unknown => WireError::new(ErrorCode::Refused, "no such stage: stage it again")
             .because(agentloft_protocol::reason::NOT_FOUND),
     }
+}
+
+/// Whether `who` may act on a folder on this machine (link one, approve its change): the trusted device and the
+/// local shell, as `plugin.link`'s grant says.
+fn may_link(s: &State, who: &Identity) -> bool {
+    let link = agentloft_protocol::Capability::PluginLink;
+    s.model.grant(who).is_some_and(|g| crate::access::allows(&g, link, &crate::access::Resolved::None))
 }
 
 /// Whose stages a caller reaches: its own, but the local shell (this computer's person, the desktop app's main
@@ -289,7 +309,7 @@ fn stage(
 /// `plugin.stage`: a git tag, an index entry, or an installed plugin's update.
 async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> Result<Staged, WireError> {
     let m = manager(s)?;
-    let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+    let deadline = Instant::now() + FETCH_LIMIT;
     let (url, tag, index_id) = match source {
         StageSource::Git { url, tag } => (url, tag, None),
         StageSource::Index { id } => {
@@ -303,6 +323,14 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
             let row = row.ok_or_else(|| WireError::new(ErrorCode::BadParams, "no such plugin is installed"))?;
             match row.source {
                 PluginSource::Linked { .. } => {
+                    // A folder on this machine: only where a folder may be linked (the trusted device, the local
+                    // shell), as at its install.
+                    if !may_link(s, owner) {
+                        return Err(WireError::new(
+                            ErrorCode::Refused,
+                            "a linked folder's change is approved on this computer's own device or with aloft",
+                        ));
+                    }
                     let (mm, id) = (m.clone(), plugin.clone());
                     let reloaded = blocking(move || mm.reload_linked(&id)).await?;
                     if reloaded == Reloaded::Current {
@@ -399,7 +427,12 @@ async fn approve(
     {
         return Err(HandlerError::bad_params("no such project"));
     }
-    let what = Approve::Install { stage: p.stage.clone(), manifest_hash: staged.manifest_hash.clone() };
+    let what = Approve::Install {
+        stage: p.stage.clone(),
+        manifest_hash: staged.manifest_hash.clone(),
+        old_data: p.old_data,
+        enable_in: p.enable_in.clone(),
+    };
     super::settings::approved_as::<PluginApprove>(
         links,
         s,
@@ -435,7 +468,22 @@ async fn approve(
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
             m.install(*install).map_err(HandlerError)?
         }
-        Approving::Pending { plugin, hash } => m.approve_pending(&plugin, &hash).map_err(HandlerError)?,
+        Approving::Pending { plugin, hash } => {
+            // What is approved is the folder as it is now, not the change read at the stage.
+            let now_hash = match m.row(&plugin).map(|r| r.source) {
+                Some(PluginSource::Linked { path }) => {
+                    read_manifest(std::path::Path::new(&path), plugin.0.starts_with("agentloft.")).map(|(_, h)| h).ok()
+                }
+                _ => None,
+            };
+            if now_hash.as_deref() != Some(hash.as_str()) {
+                return Err(HandlerError(WireError::new(
+                    ErrorCode::Refused,
+                    "the manifest changed since it was staged: stage it again",
+                )));
+            }
+            m.approve_pending(&plugin, &hash).map_err(HandlerError)?
+        }
     };
     if was.is_some() {
         // A backend a call started while the stop ran runs the old code: it ends too. The old version's placements
@@ -490,6 +538,8 @@ pub async fn keep_index_fresh(s: std::sync::Weak<State>) {
 /// is tried again at the next look.
 pub(crate) async fn index_tick(s: &Arc<State>) -> bool {
     let Ok(m) = manager(s) else { return false };
+    // Stages left unapproved expire, and their checkouts go with them, even when nobody stages again.
+    m.stages.lock().expect("stages").expire(Instant::now());
     let now = s.clock.now().0;
     let due = !m.index.lock().expect("index").as_ref().is_some_and(|c| now - c.at < INDEX_EVERY_MS);
     if !due || !owner_connected(s) {
@@ -514,7 +564,7 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
             .map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
         let git = m.git()?;
         let staging = m.dirs().staging.clone();
-        let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+        let deadline = Instant::now() + FETCH_LIMIT;
         let at = url.clone();
         let (idx, commit) = blocking(move || {
             std::fs::create_dir_all(&staging).map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
@@ -641,24 +691,31 @@ fn host_key(s: &State, plugin: &PluginId, project: Option<&ProjectId>) -> Result
 
 /// Stops, and waits for, the backends that turning `plugin` off in `project` (or everywhere) ends: a project
 /// plugin's in each project it leaves, an app plugin's one backend when it is left on nowhere.
-async fn stop_going(s: &State, m: &Plugins, plugin: &PluginId, project: Option<&ProjectId>) {
-    let Some(row) = m.row(plugin) else { return };
+/// What it answers keeps those backends from starting again until it is dropped (after the plugin is recorded off).
+async fn stop_going(
+    s: &State,
+    m: &Plugins,
+    plugin: &PluginId,
+    project: Option<&ProjectId>,
+) -> Vec<crate::plugins::ports::HoldGuard> {
+    let Some(row) = m.row(plugin) else { return Vec::new() };
     let going: Vec<ProjectId> = match project {
         Some(p) => row.on.iter().filter(|on| *on == p).cloned().collect(),
         None => row.on.iter().cloned().collect(),
     };
     if going.is_empty() {
-        return;
+        return Vec::new();
     }
     let scope = row.manifest.as_ref().map(|(mf, _)| mf.scope);
-    let stops: Vec<_> = match scope {
-        Some(PluginScope::Project) => {
-            going.iter().map(|p| s.plugins.hosts.stop(plugin, Some(p), StopReason::Disabled)).collect()
-        }
-        _ if going.len() == row.on.len() => vec![s.plugins.hosts.stop(plugin, None, StopReason::Disabled)],
+    let ending: Vec<Option<ProjectId>> = match scope {
+        Some(PluginScope::Project) => going.into_iter().map(Some).collect(),
+        _ if going.len() == row.on.len() => vec![None],
         _ => Vec::new(),
     };
+    let off = ending.iter().map(|p| s.plugins.hosts.turning_off(plugin, p.as_ref())).collect();
+    let stops = ending.iter().map(|p| s.plugins.hosts.stop(plugin, p.as_ref(), StopReason::Disabled));
     futures_util::future::join_all(stops).await;
+    off
 }
 
 /// Every installed plugin as plugin.list gives it with no project: what `state.sync` carries for the owner. Empty

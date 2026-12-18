@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Launch } from '../../src/protocol.gen.ts'
-import { buildDaemon, connect, sleep, startDaemon, until } from './daemon.ts'
+import { buildDaemon, connect, sleep, startDaemon, until, type Daemon } from './daemon.ts'
 
 before(buildDaemon, { timeout: 600_000 })
 
@@ -22,6 +22,15 @@ function alive(pid: number): boolean {
 
 async function run(how: 'stdin' | 'SIGTERM' | 'SIGINT' | 'close'): Promise<void> {
   const d = await startDaemon()
+  // Whatever fails below, the daemon goes with the test: one left running would keep this file from ever ending.
+  try {
+    await exit(d, how)
+  } finally {
+    if (d.proc.exitCode === null && d.proc.signalCode === null) d.proc.kill('SIGKILL')
+  }
+}
+
+async function exit(d: Daemon, how: 'stdin' | 'SIGTERM' | 'SIGINT' | 'close'): Promise<void> {
   const pids = join(d.dir, `pids-${how}`)
   const owner = await connect(d.url, d.tokens.owner)
   // Two terminals, each with a background job and a foreground one; every pid written down.

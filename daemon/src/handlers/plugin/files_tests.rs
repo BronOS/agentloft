@@ -223,6 +223,17 @@ pub(crate) fn rig_as(
     rights: Rights,
     more: impl FnOnce(&mut crate::plugins::Hub) + Send + 'static,
 ) -> Rig {
+    rig_in(plugin, PluginScope::Project, knobs, rights, more)
+}
+
+/// As [`rig_as`], the plugin's scope chosen (an app plugin is on in `p1` only).
+pub(crate) fn rig_in(
+    plugin: &'static str,
+    scope: PluginScope,
+    knobs: crate::plugins::knobs::Knobs,
+    rights: Rights,
+    more: impl FnOnce(&mut crate::plugins::Hub) + Send + 'static,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("project")).unwrap();
     std::fs::create_dir_all(dir.path().join("notes")).unwrap();
@@ -235,13 +246,13 @@ pub(crate) fn rig_as(
         .lock()
         .unwrap()
         .insert("notes".into(), Granted { path: real("notes"), write: false, also: vec![] });
-    let record = crate::plugins::record::test_record(plugin, PluginScope::Project, &["p1"], rights);
+    let record = crate::plugins::record::test_record(plugin, scope, &["p1"], rights);
     folders.records.lock().unwrap().insert(plugin.into(), Arc::new(record.clone()));
     let streams = Arc::new(MemStreams::default());
     let hosts = Arc::new(RunningHosts::default());
     let data = real("data");
     let (f2, s2, h2) = (folders.clone(), streams.clone(), hosts.clone());
-    let fake = crate::state::fake_with(&["p1"], crate::terminal::fake::FakeScript::default(), move |ports, _| {
+    let fake = crate::state::fake_with(&["p1", "p2"], crate::terminal::fake::FakeScript::default(), move |ports, _| {
         ports.plugins.registry = f2;
         ports.plugins.streams = s2;
         ports.plugins.hosts = h2;
@@ -284,6 +295,17 @@ impl Rig {
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, WireError> {
         self.call_for(method, params, None).await
+    }
+
+    /// A call as the plugin's app backend makes it (no project of its own).
+    pub async fn call_app(&self, method: &str, params: Value) -> Result<Value, WireError> {
+        let who = crate::state::plugin(self.plugin, None);
+        let caller = Caller::new(who.clone(), ConnectionId(8), Outbox::new(who, self.state.clone(), Limits::default()));
+        let ask = Ask { cause: None, timeout_ms: None };
+        match self.router.handle(&self.state, &caller, method, params, ask).answer {
+            Answer::Now(r) => r,
+            Answer::Later { future, .. } => future.await.0,
+        }
     }
 
     /// A call with its own deadline, `ms` from now.
@@ -569,6 +591,45 @@ async fn a_stalled_file_write_ends_at_the_deadline() {
     assert_eq!(code(put).0, ErrorCode::Failed, "the read timed out");
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert_eq!(std::fs::read_to_string(r.path("project/x.txt")).unwrap(), "before");
+}
+
+/// A root's project must be one the backend reaches and the plugin is on in: P1's backend never reads P2's folder,
+/// nor P2's saved setting folder.
+#[tokio::test]
+async fn a_root_in_a_project_out_of_reach_is_refused() {
+    let r = rig();
+    std::fs::create_dir_all(r.path("p2")).unwrap();
+    std::fs::write(r.path("p2/secret.md"), "P2").unwrap();
+    let p2 = std::fs::canonicalize(r.path("p2")).unwrap();
+    r.folders.project.lock().unwrap().insert("p2".into(), Granted { path: p2, write: false, also: vec![] });
+    std::fs::write(r.path("notes/n.md"), "n").unwrap();
+    for root in
+        [json!({"kind": "project", "project": "p2"}), json!({"kind": "setting", "key": "notes", "project": "p2"})]
+    {
+        let path = if root["kind"] == "project" { "secret.md" } else { "n.md" };
+        let got = r.call("host.files.read", json!({"root": root, "path": path})).await;
+        assert_eq!(code(got).0, ErrorCode::Refused, "{root}");
+    }
+    let own = json!({"kind": "setting", "key": "notes", "project": "p1"});
+    assert!(r.call("host.files.read", json!({"root": own, "path": "n.md"})).await.is_ok(), "its own project's");
+
+    // An app plugin on in p1 only: p2's folder and its setting folder in p2 are not its to use.
+    let r = rig_in("appreach", PluginScope::App, Default::default(), rights(), |_| {});
+    std::fs::create_dir_all(r.path("p2")).unwrap();
+    std::fs::write(r.path("p2/secret.md"), "P2").unwrap();
+    let p2 = std::fs::canonicalize(r.path("p2")).unwrap();
+    r.folders.project.lock().unwrap().insert("p2".into(), Granted { path: p2, write: false, also: vec![] });
+    std::fs::write(r.path("notes/n.md"), "n").unwrap();
+    for root in
+        [json!({"kind": "project", "project": "p2"}), json!({"kind": "setting", "key": "notes", "project": "p2"})]
+    {
+        let path = if root["kind"] == "project" { "secret.md" } else { "n.md" };
+        let got = r.call_app("host.files.read", json!({"root": root, "path": path})).await;
+        assert_eq!(code(got).0, ErrorCode::Refused, "app plugin: {root}");
+    }
+    let on = json!({"kind": "setting", "key": "notes", "project": "p1"});
+    let ok = r.call_app("host.files.read", json!({"root": on, "path": "n.md"})).await;
+    assert!(ok.is_ok(), "where it is on: {ok:?}");
 }
 
 /// A grant that covers agentloft's data folder (a project or a folder setting at `~`, say) never hands it out: no read,

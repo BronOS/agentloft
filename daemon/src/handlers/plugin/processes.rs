@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{
-    ChildId, Empty, ErrorCode, FileRoot, HandleOutcome, HostProcessesExec, HostProcessesExecParams,
+    Access, ChildId, Empty, ErrorCode, FileRoot, HandleOutcome, HostProcessesExec, HostProcessesExecParams,
     HostProcessesExecResult, HostProcessesKill, HostProcessesSpawn, HostProcessesSpawnParams, HostProcessesSpawnResult,
     HostProcessesWhich, HostProcessesWhichResult, KillSignal, ProjectId, RootPath, SubId, WireError, reason,
 };
@@ -73,7 +73,8 @@ fn record_of(s: &State, key: &HostKey) -> Result<Arc<PluginRecord>, WireError> {
     s.plugins.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))
 }
 
-/// Where no program may run from: every project's folder, and the plugin's data folders (it writes there).
+/// Where no program may run from: every project's folder, the plugin's data folders and every folder a setting lets
+/// it write (ADR 0026: never a folder the plugin may write).
 fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
     let registry = &s.plugins.registry;
     let mut out: Vec<PathBuf> = s
@@ -86,6 +87,13 @@ fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
         .collect();
     out.extend(registry.data_dir(&record.id, None));
     out.extend(record.on.iter().filter_map(|p| registry.data_dir(&record.id, Some(p))));
+    let writable = record.manifest.capabilities.files.iter().filter(|f| f.access == Access::Write);
+    for key in writable.filter_map(|f| f.root.strip_prefix("$setting:")) {
+        let scopes = std::iter::once(None).chain(record.on.iter().map(Some));
+        out.extend(
+            scopes.filter_map(|p| registry.setting_root(&record.id, p, key)).filter(|g| g.write).map(|g| g.path),
+        );
+    }
     out
 }
 
@@ -142,15 +150,19 @@ pub(crate) fn cwd_of(
             .map_err(|e| WireError::new(ErrorCode::Failed, format!("the data folder: {e}")))?;
         return Ok(data);
     };
+    // The root's project is reached as a call's `project` is: the backend's own, and one the plugin is on in.
+    let record = record_of(s, key)?;
+    let reached = |p: &ProjectId| key.project.as_ref().is_none_or(|mine| mine == p) && record.on.contains(p);
     let granted = match &cwd.root {
         FileRoot::Project { project: named } => {
             let p = named.as_ref().or(project).or(key.project.as_ref()).ok_or_else(|| {
                 WireError::new(ErrorCode::BadParams, "an app plugin names the project").because("noProject")
             })?;
-            registry.project_root(&key.plugin, p)
+            registry.project_root(&key.plugin, p).filter(|_| reached(p))
         }
         FileRoot::Setting { key: setting, project: named } => {
-            registry.setting_root(&key.plugin, named.as_ref().or(project).or(key.project.as_ref()), setting)
+            let p = named.as_ref().or(project).or(key.project.as_ref());
+            registry.setting_root(&key.plugin, p, setting).filter(|_| p.is_none_or(reached))
         }
     };
     let granted = granted.ok_or_else(|| refused("no folder is granted there").because("noRoot"))?;
@@ -310,11 +322,15 @@ async fn exec(s: &Arc<State>, call: &Call, p: HostProcessesExecParams) -> Result
     }
     let r = ready(s, call, &p.argv, p.cwd.as_ref(), p.env, p.project.as_ref()).await?;
     let base = s.plugins.work.base_env().await;
-    // A running program holds its backend up; its token goes with it.
-    let held: Mutex<Option<(ChildId, Option<HoldGuard>)>> = Mutex::new(None);
+    // A running program holds its backend up (a backend not taking work runs none); its token goes with it.
+    let held: Mutex<Option<(ChildId, HoldGuard)>> = Mutex::new(None);
     let output = children
         .exec_with(&r.key, &r.program, input, max, |child| {
-            let hold = s.plugins.hosts.hold(&r.key, HoldKind::Process(child)).ok();
+            let hold = s
+                .plugins
+                .hosts
+                .hold(&r.key, HoldKind::Process(child))
+                .map_err(|e| WireError::new(ErrorCode::Unavailable, e.message).because(reason::BACKEND_DOWN))?;
             *held.lock().expect("held lock") = Some((child, hold));
             env_for(s, base, &r, child)
         })

@@ -5,8 +5,9 @@
 //! A structural rule, not a list of known secrets: under the home, a path with a hidden (dot) folder or file in it is
 //! refused, unless that part lies in a toolchain or library folder a language server returns definitions in, or comes
 //! after a `node_modules` folder that is not itself behind another dot folder. Credentials, tokens, shell histories and
-//! app data all live in dot folders and files of the home. The system's process, device and runtime trees are refused,
-//! and so is agentloft's own data folder wherever it is (its local token, store and secrets).
+//! app data all live in dot folders and files of the home. The system's process, device and runtime trees are refused
+//! (not `/run/media`, where removable drives are mounted), and so is agentloft's own data folder wherever it is (its
+//! local token, store and secrets); the fence refuses the same beneath every grant.
 //!
 //! Pure: the caller passes the home and the data folder as the disk names them (each read back from an opened folder,
 //! so they are spelled as the candidate's real path is) and checks both the named path and the real path of what it
@@ -29,6 +30,8 @@ pub struct OutsideEnv<'a> {
 
 /// System trees no definition lives in (process memory and environment, devices, sockets).
 const REFUSED_ROOTS: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
+/// Beneath those, where Linux mounts removable drives (udisks): a project on a USB stick is a folder like any other.
+const ALLOWED_IN_REFUSED: [&str; 1] = ["/run/media"];
 
 /// Folders of the home with no dot in their name that hold credentials or app data (macOS).
 const REFUSED_IN_HOME: [&str; 3] = ["Library/Keychains", "Library/Application Support", "Library/Cookies"];
@@ -81,7 +84,9 @@ pub fn never_granted(path: &Path, data: &[&Path], fold_case: bool) -> bool {
     let Some(p) = parts(path) else { return true };
     let fold = |v: &[String]| -> Vec<String> { v.iter().map(|s| folded(s, fold_case)).collect() };
     let pf = fold(&p);
-    if REFUSED_ROOTS.iter().any(|r| starts_with(&pf, &fold(&parts(Path::new(r)).unwrap_or_default()))) {
+    let under =
+        |roots: &[&str]| roots.iter().any(|r| starts_with(&pf, &fold(&parts(Path::new(r)).unwrap_or_default())));
+    if under(&REFUSED_ROOTS) && !under(&ALLOWED_IN_REFUSED) {
         return true;
     }
     data.iter().any(|d| parts(d).is_none_or(|d| starts_with(&pf, &fold(&d))))
@@ -286,6 +291,20 @@ mod tests {
         assert!(!mac("/Users/me/Projects/x/node_modules/.bin/tsc"));
         assert!(!linux("/home/me/library/keychains/x"), "Linux compares as typed");
         assert!(linux("/home/me/Library/Keychains/x"));
+    }
+
+    #[test]
+    fn removable_drives_are_not_a_system_tree() {
+        for (p, never) in [
+            ("/run/media/me/usb/project/a.ts", false),
+            ("/run/media", false),
+            ("/run/user/1000/gnupg/S.gpg-agent", true),
+            ("/run/mediax/a", true),
+            ("/run", true),
+            ("/proc/self/environ", true),
+        ] {
+            assert_eq!(never_granted(Path::new(p), &[], false), never, "{p}");
+        }
     }
 
     #[test]

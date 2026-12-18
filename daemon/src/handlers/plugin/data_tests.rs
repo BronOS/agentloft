@@ -198,6 +198,7 @@ pub(crate) fn rig_full(
     actions.follow(plugins.changes());
     let (ports, p2, h2) = (d.clone(), plugins.clone(), hosts.clone());
     let fence = crate::plugins::fence::port(data.path().to_path_buf());
+    let blobs = crate::plugins::blobs::build(&deps);
     let f = crate::state::fake_with(&[], crate::terminal::fake::FakeScript::default(), move |p, _| {
         p.model = ports.clone();
         p.records = ports.clone();
@@ -208,6 +209,7 @@ pub(crate) fn rig_full(
         p.plugins.registry = p2;
         p.plugins.hosts = h2;
         p.plugins.fence = fence;
+        p.plugins.blobs = blobs;
         p.plugins.actions = actions;
         p.plugins.knobs = Arc::new(crate::plugins::knobs::Knobs { index_url, ..Default::default() });
         if let Some(views) = views {
@@ -537,6 +539,32 @@ async fn notify_is_capped_and_its_text_cleaned() {
     assert_eq!(e.code, ErrorCode::Limited);
     let empty = r.call(&r.host("notify", &r.p2), "host.notify", json!({ "text": "\u{200B}" })).await;
     assert_eq!(code(empty).0, ErrorCode::BadParams);
+}
+
+/// A notice for one window (`client`) goes to that window only; one for a window that is gone goes nowhere.
+#[tokio::test]
+async fn a_notice_for_one_window_goes_to_it_only() {
+    use crate::router::ConnectionId;
+    // Its own plugin: the six-a-minute gate is one for the whole process.
+    let r = rig(&["notice"]);
+    let host = r.host("notice", &r.p1);
+    let window = |id: u32| {
+        let o = crate::outbox::Outbox::new(owner_id(), r.state.clone(), Default::default());
+        r.fanout.add_connection(ConnectionId(id), owner_id(), o.clone());
+        o
+    };
+    let (one, two) = (window(1), window(2));
+    let notices = |o: &crate::outbox::Outbox| o.queued_text().iter().filter(|t| t.contains("notice.show")).count();
+    r.call(&host, "host.notify", json!({ "text": "here", "client": 1 })).await.unwrap();
+    assert_eq!((notices(&one), notices(&two)), (1, 0), "only in that window");
+    r.call(&host, "host.notify", json!({ "text": "gone", "client": 9 })).await.unwrap();
+    assert_eq!((notices(&one), notices(&two)), (1, 0), "a window that is gone gets nothing, and no other does");
+    r.call(&host, "host.notify", json!({ "text": "all" })).await.unwrap();
+    assert_eq!((notices(&one), notices(&two)), (2, 1), "no client: every window");
+}
+
+fn owner_id() -> Identity {
+    crate::state::owner()
 }
 
 #[tokio::test]

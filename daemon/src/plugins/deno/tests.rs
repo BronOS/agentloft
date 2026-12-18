@@ -31,7 +31,7 @@ fn hosts(list: &[&str]) -> Vec<String> {
 #[test]
 fn flags_snapshot_per_manifest() {
     let deny = "--deny-net=127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,0.0.0.0/8,\
-                localhost,[::1],[::ffff:127.0.0.1],127.0.0.1:7433,[::1]:7433";
+                localhost,[::1],[::ffff:127.0.0.1],[::],[::ffff:0.0.0.0],127.0.0.1:7433,[::1]:7433";
     let head = [
         "run",
         "--no-prompt",
@@ -283,4 +283,39 @@ fn the_import_map_fences_imports_in_real_deno() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "deno failed: {stderr}");
     assert!(stderr.contains(r#"{"lib":"LIB","api":"API","outside":"blocked"}"#), "{stderr}");
+}
+
+/// The unspecified address reaches this machine (on Linux a connect to `::` lands on `::1`, where the daemon listens):
+/// the deny list refuses it, and its mapped form, even for a name the owner allowed that resolves to it. Against the
+/// real Deno, with `[::]` allowed outright and a listener on `[::1]`.
+#[test]
+fn the_unspecified_address_is_denied_in_real_deno() {
+    let Ok(listener) = std::net::TcpListener::bind("[::1]:0") else { panic!("no IPv6 loopback here") };
+    let port = listener.local_addr().unwrap().port();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("probe.ts");
+    std::fs::write(
+        &script,
+        format!(
+            "for (const hostname of ['::', '::ffff:0.0.0.0']) {{\n\
+               try {{ (await Deno.connect({{ hostname, port: {port} }})).close(); console.error(hostname + ' REACHED'); }}\n\
+               catch (e) {{ console.error(hostname + ' ' + e.name); }}\n\
+             }}"
+        ),
+    )
+    .unwrap();
+    let out = std::process::Command::new(pinned_deno())
+        .env_clear()
+        .env("DENO_DIR", dir.path().join("deno"))
+        .args(["run", "--no-prompt", "--no-config", "--no-remote", "--no-npm"])
+        .arg(format!("--allow-net=[::]:{port},[::ffff:0.0.0.0]:{port}"))
+        .arg(format!("--deny-net={}", deny_net(KNOBS.daemon_port).join(",")))
+        .arg(&script)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("REACHED"), "{stderr}");
+    assert!(stderr.contains(":: NotCapable") && stderr.contains("::ffff:0.0.0.0 NotCapable"), "{stderr}");
+    drop(listener);
 }

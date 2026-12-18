@@ -9,10 +9,12 @@
 //! A stream is opened by its first bytes frame; ids are even from the daemon and odd from the host. Each stream may
 //! have [`CREDIT`] bytes in flight: the sender sends no more until the receiver hands credit back as it reads. Bytes
 //! the receiver has not claimed yet are held up to that credit, and dropped (an abort back) after [`UNCLAIMED`]. A
-//! receiver cancels with an abort on the same id. At most [`MAX_STREAMS`] streams are open in each direction.
+//! receiver cancels with an abort on the same id. At most [`MAX_STREAMS`] streams are open in each direction: one more
+//! is aborted back to its sender. Ids are given in order, but their first frames may come in any order: an id is
+//! over once it closed (its late bytes are dropped), not once a higher one was seen.
 //!
 //! Anything else from the host (a length past the cap, an unknown kind, a chunk past its credit or its size, an id of
-//! the daemon's parity, bytes after an end, a 33rd stream) is a bad frame: the host is stopped as crashed.
+//! the daemon's parity, bytes after an end) is a bad frame: the host is stopped as crashed.
 
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -77,8 +79,6 @@ pub enum LinkError {
     AfterEnd(u32),
     /// More credit than was ever used.
     Credit(u32),
-    /// The 33rd open stream.
-    TooManyStreams,
     Io(String),
 }
 
@@ -93,7 +93,6 @@ impl std::fmt::Display for LinkError {
             LinkError::Parity(s) => write!(f, "stream {s}: an id of the other side"),
             LinkError::AfterEnd(s) => write!(f, "stream {s}: bytes after its end"),
             LinkError::Credit(s) => write!(f, "stream {s}: credit never used"),
-            LinkError::TooManyStreams => write!(f, "too many open streams"),
             LinkError::Io(e) => write!(f, "the link failed: {e}"),
         }
     }
@@ -321,12 +320,18 @@ struct Table {
     incoming: HashMap<u32, Incoming>,
     outgoing: HashMap<u32, Arc<Outgoing>>,
     next: u32,
-    /// The highest id the other side has used: its ids only grow, so bytes for a lower id that is not open are late
-    /// (the stream was aborted or swept) and dropped.
-    last_incoming: Option<u32>,
+    /// The other side's ids that closed here, within [`ID_WINDOW`] of its newest: bytes for one are late (the stream
+    /// was aborted or swept) and dropped. Its ids are given in order, but their first frames may come in any order.
+    /// `true`: it ended unclaimed by an abort, so a claim still gets that abort.
+    closed_ids: std::collections::BTreeMap<u32, bool>,
+    /// The newest id the other side has used.
+    newest: Option<u32>,
     /// Set when the link has ended: every stream is aborted and no new one opens.
     closed: bool,
 }
+
+/// How far below the other side's newest id one may still open: far more than can be open or starting at once.
+const ID_WINDOW: u32 = 4096;
 
 impl Table {
     fn add_incoming(&mut self, stream: u32) {
@@ -334,7 +339,28 @@ impl Table {
         let opened = tokio::time::Instant::now();
         self.incoming
             .insert(stream, Incoming { credit: CREDIT, tx, source: Some(rx), opened, ended: false, aborted: false });
-        self.last_incoming = Some(stream);
+        self.seen(stream);
+    }
+
+    fn seen(&mut self, stream: u32) {
+        let newest = self.newest.map_or(stream, |n| n.max(stream));
+        self.newest = Some(newest);
+        let floor = newest.saturating_sub(ID_WINDOW);
+        if self.closed_ids.first_key_value().is_some_and(|(id, _)| *id < floor) {
+            self.closed_ids = self.closed_ids.split_off(&floor);
+        }
+    }
+
+    /// Whether `stream` (not open) is over: closed here, or too far below the newest to be new.
+    fn late(&self, stream: u32) -> bool {
+        self.closed_ids.contains_key(&stream) || self.newest.is_some_and(|n| stream < n.saturating_sub(ID_WINDOW))
+    }
+
+    /// `stream` is over here; `aborted_unclaimed`: a claim still gets its abort.
+    fn close_incoming(&mut self, stream: u32, aborted_unclaimed: bool) {
+        self.incoming.remove(&stream);
+        self.closed_ids.insert(stream, aborted_unclaimed);
+        self.seen(stream);
     }
 }
 
@@ -381,11 +407,17 @@ impl Streams {
         }
         let mut t = self.table();
         if !t.incoming.contains_key(&stream) {
-            if t.closed || t.last_incoming.is_some_and(|last| stream <= last) {
+            if t.closed || t.late(stream) {
                 return Ok(());
             }
             if t.incoming.len() >= MAX_STREAMS {
-                return Err(LinkError::TooManyStreams);
+                // One too many: the sender is told it was aborted (its call fails), the link goes on.
+                t.close_incoming(stream, true);
+                drop(t);
+                if flags & ABORT == 0 {
+                    self.out.control(&Frame::Bytes { stream, flags: ABORT, data: Bytes::new() });
+                }
+                return Ok(());
             }
             t.add_incoming(stream);
         }
@@ -408,9 +440,11 @@ impl Streams {
             let _ = s.tx.send(if flags & ABORT != 0 { Chunk::Abort } else { Chunk::End });
             s.ended = true;
             s.aborted = flags & ABORT != 0;
-            // Claimed: the reader has all it needs. Unclaimed: kept for a claim, or the sweep.
-            if s.source.is_none() {
-                t.incoming.remove(&stream);
+            // Claimed: the reader has all it needs. Unclaimed and aborted: over, its place freed (a claim gets the
+            // abort). Unclaimed and ended: kept for a claim, or the sweep.
+            let (claimed, aborted) = (s.source.is_none(), s.aborted);
+            if claimed || aborted {
+                t.close_incoming(stream, !claimed);
             }
         }
         Ok(())
@@ -453,8 +487,14 @@ impl Streams {
         }
         let mut t = self.table();
         if !t.incoming.contains_key(&stream) {
-            let late = t.last_incoming.is_some_and(|last| stream <= last);
-            if t.closed || late || t.incoming.len() >= MAX_STREAMS {
+            if t.closed_ids.get(&stream) == Some(&true) {
+                // Aborted before anyone claimed it: the claim gets that abort, once.
+                t.closed_ids.insert(stream, false);
+                let (tx, rx) = mpsc::unbounded_channel();
+                let _ = tx.send(Chunk::Abort);
+                return Some(ByteSource { rx, stream, streams: self.clone(), done: false });
+            }
+            if t.closed || t.late(stream) || t.incoming.len() >= MAX_STREAMS {
                 return None;
             }
             t.add_incoming(stream);
@@ -491,7 +531,7 @@ impl Streams {
                 .map(|(id, _)| *id)
                 .collect();
             for id in &stale {
-                t.incoming.remove(id);
+                t.close_incoming(*id, true);
             }
             stale
         };
@@ -541,7 +581,14 @@ impl Streams {
 
     /// The reader is done with `stream` (it read the end, or dropped it early: then the sender is told to stop).
     fn reader_gone(&self, stream: u32, early: bool) {
-        let removed = self.table().incoming.remove(&stream).is_some();
+        let removed = {
+            let mut t = self.table();
+            let open = t.incoming.contains_key(&stream);
+            if open {
+                t.close_incoming(stream, false);
+            }
+            open
+        };
         if early && removed {
             self.out.control(&Frame::Bytes { stream, flags: ABORT, data: Bytes::new() });
         }

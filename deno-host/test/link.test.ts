@@ -11,6 +11,8 @@ import {
   MAX_CHUNK,
   MAX_STREAMS,
   StreamAborted,
+  Streams,
+  UNCLAIMED_MS,
   Writer,
 } from "../src/link.ts";
 
@@ -169,7 +171,16 @@ Deno.test("at most 32 streams each way", async () => {
   for (let i = 0; i <= MAX_STREAMS; i++) {
     w.daemonOut.control({ kind: "bytes", stream: 2 * (i + 1), flags: 0, data: new Uint8Array(1) });
   }
-  await assertRejects(() => w.running, LinkError, "too many");
+  // The 33rd is aborted back; the link goes on.
+  const past = 2 * (MAX_STREAMS + 1);
+  for (let f = await w.daemonIn.next();; f = await w.daemonIn.next()) {
+    if (f?.kind === "bytes" && f.stream === past) {
+      assertEquals(f.flags, ABORT);
+      break;
+    }
+  }
+  w.daemonOut.close();
+  await w.running;
 });
 
 Deno.test("the link ending aborts every stream", async () => {
@@ -178,4 +189,66 @@ Deno.test("the link ending aborts every stream", async () => {
   w.daemonOut.close();
   await w.running;
   await assertRejects(() => reader.read(), StreamAborted);
+});
+
+/** The host's streams alone, with what they send and a clock of the test's. */
+function streamsAlone() {
+  const sent: Frame[] = [];
+  const out = { control: (f: Frame) => sent.push(f), bulk: (f: Frame) => Promise.resolve(void sent.push(f)) };
+  const clock = { now: 1_000 };
+  const s = new Streams(out as unknown as Writer, () => clock.now);
+  const aborts = () =>
+    sent.filter((f) => f.kind === "bytes" && f.flags === ABORT).map((f) => (f as { stream: number }).stream);
+  return { s, sent, clock, aborts };
+}
+
+async function text(r: ReadableStream<Uint8Array>): Promise<string> {
+  return new TextDecoder().decode(new Uint8Array(await new Response(r).arrayBuffer()));
+}
+
+const bytesOf = (t: string) => new TextEncoder().encode(t);
+
+Deno.test("stream ids may arrive out of order; a closed one stays closed", async () => {
+  const { s } = streamsAlone();
+  s.bytes(4, END, bytesOf("four"));
+  s.bytes(2, END, bytesOf("two"));
+  assertEquals(await text(s.read(2)), "two");
+  const early = s.read(0);
+  s.bytes(0, END, bytesOf("zero"));
+  assertEquals(await text(early), "zero");
+  s.bytes(2, 0, bytesOf("late"));
+  let threw = false;
+  try {
+    s.read(2);
+  } catch (e) {
+    threw = e instanceof RangeError;
+  }
+  assertEquals(threw, true, "read already, and over");
+  assertEquals(await text(s.read(4)), "four");
+});
+
+Deno.test("an aborted stream frees its place, and one past the cap is aborted back", async () => {
+  const { s, aborts } = streamsAlone();
+  for (let i = 0; i < 2 * MAX_STREAMS; i++) s.bytes(2 * i, ABORT, new Uint8Array(0));
+  await assertRejects(() => s.read(0).getReader().read(), StreamAborted);
+  const base = 4 * MAX_STREAMS;
+  for (let i = 0; i < MAX_STREAMS; i++) s.bytes(base + 2 * i, 0, new Uint8Array(1));
+  const past = base + 2 * MAX_STREAMS;
+  s.bytes(past, 0, new Uint8Array(1));
+  assertEquals(aborts(), [past], "told the daemon, and the link goes on");
+});
+
+Deno.test("bytes the daemon sent that nobody claims are dropped after a while, telling the daemon", async () => {
+  const { s, clock, aborts } = streamsAlone();
+  s.bytes(2, 0, bytesOf("early"));
+  s.sweep();
+  assertEquals(aborts(), [], "kept for a while");
+  clock.now += UNCLAIMED_MS;
+  s.sweep();
+  assertEquals(aborts(), [2]);
+  await assertRejects(() => s.read(2).getReader().read(), StreamAborted);
+  // A claim before the sweep gets what came early.
+  s.bytes(4, END, bytesOf("all"));
+  assertEquals(await text(s.read(4)), "all");
+  s.close();
 });

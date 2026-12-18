@@ -525,6 +525,10 @@ impl Git for SystemGit {
         }
         let listing = self.run(stage, &Step::List { commit: &commit }, deadline, None, 8 * 1024 * 1024)?;
         let mut entries = parse_ls_tree(&listing)?;
+        // The file cap first: each link below costs a git process.
+        if entries.len() > INSTALL_LIMITS.files {
+            return Err(GitError::TooManyFiles);
+        }
         for e in &mut entries {
             if let EntryKind::Link { target } = &mut e.kind {
                 let path = e.path.clone();
@@ -852,6 +856,23 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
 
     fn soon() -> Instant {
         Instant::now() + Duration::from_secs(30)
+    }
+
+    /// A tree over the file cap is refused as soon as it is listed: no git process is run for each of its links.
+    #[test]
+    fn a_tree_over_the_file_cap_is_refused_before_its_links_are_read() {
+        let repo = Repo::new();
+        repo.write("plugin.json", "{}");
+        for i in 0..INSTALL_LIMITS.files {
+            std::os::unix::fs::symlink("plugin.json", repo.dir.path().join(format!("l{i}"))).unwrap();
+        }
+        repo.commit();
+        repo.git(&["tag", "v1"]);
+        let (git, _home) = real();
+        let stage = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let fetched = git.fetch(&repo.url(), &Ref::Tag("v1".into()), stage.path(), soon(), INSTALL_LIMITS.bytes);
+        assert_eq!(fetched.map(|f| f.entries.len()), Err(GitError::TooManyFiles), "took {:?}", started.elapsed());
     }
 
     #[test]

@@ -132,6 +132,32 @@ async fn child_caps_refuse() {
     }
 }
 
+/// A start's place is taken under the same lock as its count: one made while another is still starting (its
+/// environment being made, its shim forking) cannot pass the cap with it.
+#[tokio::test(start_paused = true)]
+async fn two_starts_at_once_never_pass_the_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let children = Children::new(test_shim()).unwrap();
+    let sleep = sh("exec sleep 30", dir.path());
+    let mut all = Vec::new();
+    for _ in 0..LIVE_PER_HOST - 1 {
+        all.push(children.spawn(&key("a"), &sleep).unwrap());
+    }
+    let mut inner = None;
+    let outer = children.spawn_with(&key("a"), &sleep, |_| {
+        inner = Some(children.spawn(&key("a"), &sleep));
+        Ok(sleep.env.clone())
+    });
+    let inner = inner.expect("the second start ran");
+    assert!(outer.is_ok() != inner.is_ok(), "exactly one of the two got the last place");
+    assert_eq!(inner.err().map(|e| e.code), Some(ErrorCode::Limited));
+    all.push(outer.unwrap());
+    children.kill_all(&key("a"));
+    for s in &all {
+        wait_exit(&s.exit);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_61st_start_in_a_minute_is_limited() {
     let dir = tempfile::tempdir().unwrap();

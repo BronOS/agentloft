@@ -276,6 +276,54 @@ fn a_revoked_commit_is_refused_at_stage_and_install() {
     assert!(w.plugins.judge_stage(&manifest, &source("beef")).is_ok(), "another commit is not revoked");
 }
 
+/// A linked folder edited wider and then put back to what was approved is approved again: nothing waits.
+#[test]
+fn a_linked_folder_put_back_needs_no_approval() {
+    let w = World::new();
+    let approved = manifest("dev.a.b", json!({}));
+    let dir = folder(&approved);
+    link(&w, dir.path(), None);
+    write(dir.path(), &manifest("dev.a.b", json!({ "capabilities": { "run": ["sh"] } })));
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::NeedsApproval);
+    write(dir.path(), &approved);
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::Current);
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().state, RowState::Ok, "nothing waits for approval");
+    assert!(w.plugins.pending(&id("dev.a.b")).is_none());
+    assert!(w.plugins.record(&id("dev.a.b")).is_some(), "it runs again");
+}
+
+/// A folder re-read (a restart) that overlaps an owner's change does not write back the row it read before: the
+/// owner's "guests off" stands (fail-closed).
+#[test]
+fn a_reread_does_not_undo_a_change_made_meanwhile() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let aware = manifest("dev.a.b", json!({ "guests": { "aware": true } }));
+    let dir = folder(&aware);
+    link(&w, dir.path(), Some(p1.clone()));
+    w.plugins.visibility(&id("dev.a.b"), &p1, true).unwrap();
+    // A folder whose walk takes a while, and a new version that asks for nothing more.
+    for i in 0..20_000 {
+        std::fs::write(dir.path().join(format!("f{i}")), b"").unwrap();
+    }
+    let mut next = aware.clone();
+    next["version"] = "1.0.1".into();
+    write(dir.path(), &next);
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let (plugins, b) = (w.plugins.clone(), barrier.clone());
+    let reread = std::thread::spawn(move || {
+        b.wait();
+        plugins.reload_linked(&id("dev.a.b"))
+    });
+    barrier.wait();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    w.plugins.visibility(&id("dev.a.b"), &p1, false).unwrap();
+    assert_eq!(reread.join().unwrap().unwrap(), Reloaded::Current);
+    let row = w.plugins.row(&id("dev.a.b")).unwrap();
+    assert!(row.guests.is_empty(), "the owner's 'guests off' stands: {:?}", row.guests);
+    assert_eq!(row.version, "1.0.1", "and the re-read took the new version");
+}
+
 #[test]
 fn a_revoked_plugin_stops() {
     let w = World::new();

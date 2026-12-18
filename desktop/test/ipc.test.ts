@@ -70,12 +70,16 @@ test('arguments must have the exact shape', () => {
   const grant = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: '/usr/bin/gopls' }
   const vis = { kind: 'visibility', plugin: 'dev.example.reviewer', project: 'p1' }
   const argv = { ...grant, key: 'args', value: ['--stdio', '--log=info'] }
-  for (const ok of [install, grant, { ...grant, project: 'p1' }, vis, argv]) assert.deepEqual(approveOf(ok), ok, JSON.stringify(ok))
+  // An install names what the page chose too: old data kept or deleted, the project it turns on in.
+  const chosen = [{ ...install, oldData: 'keep' }, { ...install, oldData: 'delete', enableIn: 'p1' }, { ...install, enableIn: 'p1' }]
+  for (const ok of [install, ...chosen, grant, { ...grant, project: 'p1' }, vis, argv]) assert.deepEqual(approveOf(ok), ok, JSON.stringify(ok))
   for (const [why, bad] of [
     ['a short hash', { ...install, manifestHash: 'f'.repeat(63) }],
     ['an upper-case hash', { ...install, manifestHash: 'F'.repeat(64) }],
     ['a stage with a slash', { ...install, stage: '../s' }],
     ['install with a plugin', { ...install, plugin: 'dev.example.reviewer' }],
+    ['old data neither kept nor deleted', { ...install, oldData: 'maybe' }],
+    ['a bad project to turn on in', { ...install, enableIn: 'p 1' }],
     ['a plugin id without a dot', { ...vis, plugin: 'reviewer' }],
     ['an upper-case plugin id', { ...vis, plugin: 'Dev.Example' }],
     ['visibility without a project', { kind: 'visibility', plugin: 'dev.example.reviewer' }],

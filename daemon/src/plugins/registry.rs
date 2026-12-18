@@ -105,6 +105,9 @@ pub struct Plugins {
     pub storage: Storage,
     pub secrets: Arc<KeyFile>,
     rows: Mutex<BTreeMap<PluginId, PluginRow>>,
+    /// Held by each change of a row from its read to its write and publish, so two changes never write back each
+    /// other's stale copy (a restart's re-read and an owner's "guests off").
+    edits: Mutex<()>,
     /// A linked plugin's edited manifest that widens, waiting for approval.
     pending: Mutex<HashMap<PluginId, (Arc<Manifest>, String)>>,
     picks: Mutex<Vec<Pick>>,
@@ -190,6 +193,7 @@ impl Plugins {
             storage: Storage::new(deps.store.clone()),
             secrets: super::secret_store::shared(&deps.data),
             rows: Mutex::new(loaded.into_iter().map(|r| (r.id.clone(), r)).collect()),
+            edits: Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
             picks: Mutex::new(picks),
             commands: Mutex::new(BTreeMap::new()),
@@ -340,6 +344,7 @@ impl Plugins {
     pub fn install(&self, i: Install) -> Result<PluginRow, WireError> {
         let id = i.manifest.id.clone();
         self.not_revoked(&id, &i.source)?;
+        let _edit = self.edits.lock().expect("edits");
         let before = self.row(&id);
         if i.delete_old_data && before.as_ref().is_some_and(|r| r.state == RowState::Removed) {
             self.delete_data(&id)?;
@@ -389,6 +394,7 @@ impl Plugins {
 
     /// Accepts a linked plugin's waiting manifest (the person approved it).
     pub fn approve_pending(&self, id: &PluginId, hash: &str) -> Result<PluginRow, WireError> {
+        let _edit = self.edits.lock().expect("edits");
         let (manifest, h) = self.pending(id).ok_or_else(|| refused("nothing waits for approval"))?;
         if h != hash {
             return Err(refused("the manifest changed since it was staged: stage it again"));
@@ -405,6 +411,7 @@ impl Plugins {
 
     /// Turns a plugin on or off in a project, or in every live project (`None`). Answers the projects it changed.
     pub fn enable(&self, id: &PluginId, project: Option<&ProjectId>, on: bool) -> Result<Vec<ProjectId>, WireError> {
+        let _edit = self.edits.lock().expect("edits");
         let mut row = self.installed_row(id)?;
         if row.state == RowState::Revoked && on {
             return Err(refused(format!("its index revoked it: {}", row.revoked_reason.clone().unwrap_or_default())));
@@ -471,6 +478,7 @@ impl Plugins {
 
     /// Lets a project's guests see a guest-aware plugin that is on there, or stops them.
     pub fn visibility(&self, id: &PluginId, project: &ProjectId, guests: bool) -> Result<(), WireError> {
+        let _edit = self.edits.lock().expect("edits");
         let mut row = self.installed_row(id)?;
         if guests {
             let aware = row.manifest.as_ref().is_some_and(|(m, _)| m.guests.as_ref().is_some_and(|g| g.aware));
@@ -527,6 +535,7 @@ impl Plugins {
     /// Uninstalls: the package (not a linked folder), where it is on, guests, picks, settings and their grants go;
     /// its storage, data folder and secrets stay unless `delete_data`.
     pub fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), WireError> {
+        let _edit = self.edits.lock().expect("edits");
         let row = self.installed_row(id)?;
         // Whatever changed before a failure is told: nobody keeps a picture of a plugin that is half gone.
         let done = self.uninstall_row(id, &row, delete_data);
@@ -582,6 +591,7 @@ impl Plugins {
 
     /// Its index revoked it: nothing of it runs from now on, and the reason is kept.
     pub fn revoke(&self, id: &PluginId, reason: &str) -> Result<(), WireError> {
+        let _edit = self.edits.lock().expect("edits");
         let mut row = self.installed_row(id)?;
         row.state = RowState::Revoked;
         row.revoked_reason = Some(crate::label::clean(reason).chars().take(300).collect());
@@ -590,6 +600,7 @@ impl Plugins {
 
     /// A refetch of the pinned tag found another commit.
     pub fn tag_moved(&self, id: &PluginId, commit: &str) -> Result<(), WireError> {
+        let _edit = self.edits.lock().expect("edits");
         let mut row = self.installed_row(id)?;
         row.tag_moved = Some(commit.to_string());
         self.put(row)
@@ -701,15 +712,27 @@ impl Registry for Plugins {
     }
 
     fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError> {
-        let row = self.installed_row(id)?;
-        let PluginSource::Linked { path } = &row.source else { return Ok(Reloaded::Current) };
-        let (current, current_hash) = row.manifest.clone().ok_or_else(|| refused("no such plugin"))?;
-        let (manifest, hash) = read_manifest(Path::new(path), false)?;
+        // The folder is read first, with no lock (its walk can take a while); the row is read again after, under
+        // the edit lock, so a change made meanwhile is the one this builds on.
+        let PluginSource::Linked { path } = self.installed_row(id)?.source else { return Ok(Reloaded::Current) };
+        let (manifest, hash) = read_manifest(Path::new(&path), false)?;
         if manifest.id != *id {
             return Err(refused("the folder's plugin.json names another id"));
         }
+        let _edit = self.edits.lock().expect("edits");
+        let row = self.installed_row(id)?;
+        if !matches!(&row.source, PluginSource::Linked { path: now } if *now == path) {
+            return Ok(Reloaded::Current);
+        }
+        let (current, current_hash) = row.manifest.clone().ok_or_else(|| refused("no such plugin"))?;
         if hash == current_hash {
             self.pending.lock().expect("pending").remove(id);
+            // Put back to what was approved: nothing waits any more.
+            if row.state == RowState::NeedsApproval {
+                let mut row = row;
+                row.state = RowState::Ok;
+                self.put(row)?;
+            }
             return Ok(Reloaded::Current);
         }
         if let Some(clash) = super::install::command_clash(
