@@ -24,13 +24,20 @@ async fn next(rx: &mut mpsc::Receiver<Signal>) -> Signal {
 /// Signals until one of `want` has been seen for every name in it; returns the events seen.
 async fn events_until(rx: &mut mpsc::Receiver<Signal>, want: &[(Kind, &str)]) -> Vec<Event> {
     let mut seen = Vec::new();
-    while !want.iter().all(|(k, n)| seen.iter().any(|e: &Event| e.kind == *k && e.name == *n)) {
+    while !want.iter().all(|(k, n)| seen.iter().any(|e: &Event| meets(e.kind, *k) && e.name == *n)) {
         match next(rx).await {
             Signal::Events(e) => seen.extend(e),
             other => panic!("expected events, got {other:?}"),
         }
     }
     seen
+}
+
+/// Whether an event of kind `got` counts as the `want`ed one. FSEvents merges a path's flags over a short time, so on
+/// macOS a write just after a create comes as created again; the kind never reaches the wire (a backend gets the name
+/// and the entry as it is now), only the name does.
+fn meets(got: Kind, want: Kind) -> bool {
+    got == want || (cfg!(target_os = "macos") && want == Kind::Changed && got == Kind::Created)
 }
 
 /// Every files watch is a descriptor on the daemon's one inotify instance: 200 watches (more than a system may allow
@@ -104,6 +111,7 @@ async fn a_watch_whose_source_ends_says_gone() {
 }
 
 /// The signals until the watch ends (or 5 s pass with none); the last one.
+#[cfg(target_os = "linux")]
 async fn last_signal(rx: &mut mpsc::Receiver<Signal>) -> Option<Signal> {
     let mut last = None;
     while let Ok(Some(s)) = timeout(Duration::from_secs(5), rx.recv()).await {

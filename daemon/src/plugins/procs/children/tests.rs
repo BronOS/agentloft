@@ -53,13 +53,7 @@ async fn ended(started: &mut Started) -> Exit {
     tokio::time::timeout(LIMIT, started.exit.wait_for(Option::is_some)).await.expect("an end in time").unwrap().unwrap()
 }
 
-fn alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only checks that the process exists. A zombie counts as gone.
-    let exists = unsafe { libc::kill(pid, 0) == 0 };
-    exists
-        && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .is_ok_and(|s| s.rsplit(')').next().unwrap().trim_start().starts_with('Z'))
-}
+use crate::plugins::procs::tests::alive;
 
 /// Waits until `file` in `dir` holds a pid.
 async fn pid_in(dir: &Path, file: &str) -> i32 {
@@ -178,7 +172,7 @@ async fn the_61st_start_in_a_minute_is_limited() {
 async fn a_setsid_child_dies_on_stop() {
     let dir = tempfile::tempdir().unwrap();
     let children = Children::new(test_shim()).unwrap();
-    let script = "setsid sh -c 'echo $$ > away; exec sleep 30' & echo $$ > main; wait";
+    let script = concat!(setsid!(), " sh -c 'echo $$ > away; exec sleep 30' & echo $$ > main; wait");
     let mut s = children.spawn(&key("a"), &sh(script, dir.path())).unwrap();
     let (main, away) = (pid_in(dir.path(), "main").await, pid_in(dir.path(), "away").await);
     assert_eq!(children.live(&key("a")), 1);
@@ -216,7 +210,10 @@ async fn a_killed_daemon_leaves_no_child() {
     let dir = tempfile::tempdir().unwrap();
     let children = Children::new(test_shim()).unwrap();
     let mut s = children
-        .spawn(&key("a"), &sh("setsid sh -c 'echo $$ > away; exec sleep 30' & echo $$ > main; wait", dir.path()))
+        .spawn(
+            &key("a"),
+            &sh(concat!(setsid!(), " sh -c 'echo $$ > away; exec sleep 30' & echo $$ > main; wait"), dir.path()),
+        )
         .unwrap();
     let (main, away) = (pid_in(dir.path(), "main").await, pid_in(dir.path(), "away").await);
     // The daemon's end of the lifeline closes with it.

@@ -96,7 +96,7 @@ fn limited(what: &str) -> WireError {
     WireError::new(ErrorCode::Limited, what.to_string())
 }
 
-fn cloexec_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
+pub(super) fn cloexec_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0; 2];
     // SAFETY: pipe fills both descriptors, which are owned from here on; close-on-exec is set before any fork of
     // ours could see them (Linux at once; macOS has no pipe2, so right after).

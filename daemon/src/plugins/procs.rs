@@ -13,7 +13,25 @@
 //! - it exits as the program did: the same code, or the same signal.
 //!
 //! On Linux every orphan of the tree comes back to the shim (`PR_SET_CHILD_SUBREAPER`), so nothing escapes it. macOS
-//! has no subreaper: the shim kills the program's group and its own children, the same limit terminals have there.
+//! has no subreaper: the shim remembers every process it sees below itself (each loop, at most a second apart, and
+//! before it passes a signal on), and at the kill stops then kills the program's group, every process below itself and
+//! every remembered one still alive, with what is below those. A process in a session of its own goes too while its
+//! parent is there, or once a look has seen it; one made and orphaned between two looks (a daemon's `( cmd & )`, a
+//! quick double fork) belongs to launchd, out of reach (`docs/backlog/macos-reaper-misses-a-quick-orphan.md`).
+
+/// The tests' way to start a command in a session of its own: Linux has `setsid(1)`, macOS has none.
+#[cfg(all(test, target_os = "linux"))]
+macro_rules! setsid {
+    () => {
+        "setsid"
+    };
+}
+#[cfg(all(test, target_os = "macos"))]
+macro_rules! setsid {
+    () => {
+        r#"perl -MPOSIX -e "POSIX::setsid() or die; exec @ARGV""#
+    };
+}
 
 pub mod children;
 pub mod env;
@@ -109,6 +127,10 @@ struct Shim {
     ended: Option<Ended>,
     /// When the grace after a TERM runs out.
     deadline: Option<Instant>,
+    /// macOS: every process seen below the shim, with its start (a pid used again is another process), so one
+    /// orphaned since (it belongs to launchd now) is still found at the kill.
+    #[cfg(target_os = "macos")]
+    seen: Vec<(libc::pid_t, Start)>,
 }
 
 impl Shim {
@@ -139,13 +161,23 @@ impl Shim {
         }
         use std::os::unix::process::CommandExt;
         let child = std::process::Command::new(&argv[0]).args(&argv[1..]).process_group(0).spawn()?;
-        Ok(Shim { lifeline, signals: fds[0], program: child.id() as libc::pid_t, ended: None, deadline: None })
+        Ok(Shim {
+            lifeline,
+            signals: fds[0],
+            program: child.id() as libc::pid_t,
+            ended: None,
+            deadline: None,
+            #[cfg(target_os = "macos")]
+            seen: Vec::new(),
+        })
     }
 
     /// Waits for the program's end, a signal, the grace's end or the lifeline's; returns as the program ended.
     fn run(mut self) -> i32 {
         loop {
             self.reap();
+            #[cfg(target_os = "macos")]
+            self.remember();
             if self.ended.is_some() {
                 // What the program left behind goes with it.
                 self.kill_tree();
@@ -194,6 +226,9 @@ impl Shim {
                     self.kill_tree();
                     continue;
                 }
+                // What is below now is remembered before the signal may end its parents.
+                #[cfg(target_os = "macos")]
+                self.remember();
                 // SAFETY: signals the program's own group (its pid is the group's id).
                 unsafe { libc::killpg(self.program, sig) };
                 if sig == libc::SIGTERM && self.deadline.is_none() {
@@ -238,16 +273,50 @@ impl Shim {
     fn kill_tree(&mut self) {
         let until = Instant::now() + KILL_FOR;
         loop {
-            // SAFETY: signals the program's group and this process's children, which are all the shim's to end.
+            // macOS has no subreaper: what left the group is found while its parents are still there, frozen first so
+            // that none forks or is orphaned between the walk and the kill.
+            #[cfg(target_os = "macos")]
+            let tree = {
+                self.seen.retain(|(pid, start)| started(*pid) == Some(*start));
+                freeze_tree(self.program, self.seen.iter().map(|(pid, _)| *pid).collect())
+            };
+            #[cfg(not(target_os = "macos"))]
+            let tree = children(std::process::id() as libc::pid_t);
+            // macOS: a walk that found a live process is followed by another, until one finds none (a fork under way
+            // at the stop finishes after it). On Linux the orphans come back to the shim, which `reap` counts.
+            #[cfg(target_os = "macos")]
+            let found_live = tree.iter().any(|pid| started(*pid).is_some());
+            #[cfg(not(target_os = "macos"))]
+            let found_live = false;
+            // SAFETY: signals the program's group and the shim's tree, which are all the shim's to end.
             unsafe { libc::killpg(self.program, libc::SIGKILL) };
-            for pid in children(std::process::id() as libc::pid_t) {
+            for pid in tree {
                 unsafe { libc::kill(pid, libc::SIGKILL) };
             }
-            let left = self.reap();
+            let left = self.reap() || found_live;
             if !left || Instant::now() >= until {
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// macOS: records every process below the shim and below what it remembers, forgetting those that ended.
+    #[cfg(target_os = "macos")]
+    fn remember(&mut self) {
+        self.seen.retain(|(pid, start)| started(*pid) == Some(*start));
+        let mut todo: Vec<libc::pid_t> = self.seen.iter().map(|(pid, _)| *pid).collect();
+        todo.push(std::process::id() as libc::pid_t);
+        while let Some(parent) = todo.pop() {
+            for pid in children(parent) {
+                if self.seen.iter().any(|(p, _)| *p == pid) {
+                    continue;
+                }
+                if let Some(start) = started(pid) {
+                    self.seen.push((pid, start));
+                    todo.push(pid);
+                }
+            }
         }
     }
 
@@ -290,15 +359,78 @@ fn parent_of(pid: libc::pid_t) -> Option<libc::pid_t> {
     rest.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// The processes whose parent is `parent`.
 #[cfg(target_os = "macos")]
 fn children(parent: libc::pid_t) -> Vec<libc::pid_t> {
-    let mut pids = vec![0 as libc::pid_t; 1024];
-    let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as c_int;
-    // SAFETY: fills at most `bytes` of the buffer and answers how many bytes it wrote.
-    let n = unsafe { libc::proc_listchildpids(parent, pids.as_mut_ptr().cast(), bytes) };
-    pids.truncate((n.max(0) as usize) / std::mem::size_of::<libc::pid_t>());
-    pids.retain(|p| *p > 0);
-    pids
+    let mut len = 256;
+    loop {
+        let mut pids = vec![0 as libc::pid_t; len];
+        let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as c_int;
+        // SAFETY: fills at most `bytes` of the buffer; unlike `proc_listpids` it answers a count of pids, not bytes.
+        let n = unsafe { libc::proc_listchildpids(parent, pids.as_mut_ptr().cast(), bytes) };
+        // A full buffer may have left some out (the call says nothing of it): ask again with more room.
+        if n.max(0) as usize >= len && len < 1 << 16 {
+            len *= 4;
+            continue;
+        }
+        pids.truncate(n.max(0) as usize);
+        pids.retain(|p| *p > 0);
+        return pids;
+    }
+}
+
+/// When a process started, which tells a pid used again from the process once seen under it.
+#[cfg(target_os = "macos")]
+type Start = (u64, u64);
+
+#[cfg(target_os = "macos")]
+fn started(pid: libc::pid_t) -> Option<Start> {
+    // SAFETY: `info` is written by proc_pidinfo, which answers how many bytes it wrote.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as c_int;
+    let n = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
+    };
+    // A zombie has ended: only its parent's wait is left.
+    const SZOMB: u32 = 5;
+    (n == size && info.pbi_status != SZOMB).then_some((info.pbi_start_tvsec, info.pbi_start_tvusec))
+}
+
+/// Every process below the shim and below `orphans` (remembered ones launchd holds now), each stopped (SIGSTOP) as it
+/// is found, walked again until a walk finds none new: a stopped process neither forks nor exits, so what is returned
+/// is the whole tree as it stands. The program's group is stopped first, in one call.
+#[cfg(target_os = "macos")]
+fn freeze_tree(program: libc::pid_t, orphans: Vec<libc::pid_t>) -> Vec<libc::pid_t> {
+    // SAFETY: signals the program's group and processes once below the shim (their start checked), the shim's to end.
+    unsafe { libc::killpg(program, libc::SIGSTOP) };
+    for pid in &orphans {
+        unsafe { libc::kill(*pid, libc::SIGSTOP) };
+    }
+    let shim = std::process::id() as libc::pid_t;
+    let mut found: std::collections::HashSet<libc::pid_t> = orphans.iter().copied().collect();
+    for _ in 0..64 {
+        let mut new = false;
+        let mut walked = std::collections::HashSet::new();
+        let mut todo = vec![shim];
+        todo.extend(&orphans);
+        while let Some(parent) = todo.pop() {
+            if !walked.insert(parent) {
+                continue;
+            }
+            for pid in children(parent) {
+                if found.insert(pid) {
+                    // SAFETY: a process below the shim, the shim's to end.
+                    unsafe { libc::kill(pid, libc::SIGSTOP) };
+                    new = true;
+                }
+                todo.push(pid);
+            }
+        }
+        if !new {
+            break;
+        }
+    }
+    found.into_iter().collect()
 }
 
 /// In the child before exec: the lifeline's read end as fd 3, kept across exec. `dup2` onto itself keeps the

@@ -18,7 +18,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use libc::c_int;
 
@@ -338,6 +338,7 @@ impl RelPath {
     }
 
     /// The path for a system call: `.` for the root.
+    #[cfg(target_os = "linux")]
     fn c_path(&self) -> CString {
         if self.0.is_empty() {
             return CString::new(".").expect("no NUL");
@@ -474,10 +475,11 @@ impl Held {
     /// Whether every folder held is still there: a removed folder has no links left, and one made again under its
     /// name is another folder, so nothing would compare.
     fn present(&self) -> bool {
-        self.dirs.iter().all(|d| {
+        self.dirs.iter().zip(&self.ids).all(|(d, id)| {
             // SAFETY: `st` is written by fstat on success; the descriptor is open.
             let mut st: libc::stat = unsafe { std::mem::zeroed() };
-            (unsafe { libc::fstat(d.as_raw_fd(), &mut st) }) == 0 && st.st_nlink > 0
+            let linked = (unsafe { libc::fstat(d.as_raw_fd(), &mut st) }) == 0 && st.st_nlink > 0;
+            linked && still_named(d.as_fd(), id)
         })
     }
 
@@ -508,6 +510,28 @@ impl Held {
             _ => Err(Refusal::Outside),
         }
     }
+}
+
+/// Whether the held folder `fd` is still where the system names it. APFS keeps a removed folder's link count and
+/// `F_GETPATH` its last name, so there the name must still lead to that very folder (a rename moves the name with it).
+#[cfg(target_os = "macos")]
+fn still_named(fd: BorrowedFd, id: &Id) -> bool {
+    let Ok(path) = fd_path(fd) else { return false };
+    let Ok(c) = CString::new(path.into_os_string().into_vec()) else { return false };
+    // SAFETY: `st` is written by lstat on success; a valid C string.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::lstat(c.as_ptr(), &mut st) } != 0 {
+        return false;
+    }
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+    let now = (st.st_dev as u64, st.st_ino as u64);
+    now == *id
+}
+
+/// Linux counts a removed folder's links as none: the count alone answers.
+#[cfg(not(target_os = "macos"))]
+fn still_named(_: BorrowedFd, _: &Id) -> bool {
+    true
 }
 
 /// How a folder is opened only to be named or walked through.
@@ -746,12 +770,13 @@ impl Root {
     }
 
     /// `path` (an opened thing's real path) as names beneath the root; anything else is outside.
+    #[cfg(target_os = "linux")]
     fn beneath(&self, path: &Path) -> Result<RelPath, Refusal> {
         let rest = path.strip_prefix(&self.real).map_err(|_| Refusal::Outside)?;
         let mut names = Vec::new();
         for c in rest.components() {
             match c {
-                Component::Normal(n) => names.push(n.to_os_string()),
+                std::path::Component::Normal(n) => names.push(n.to_os_string()),
                 _ => return Err(Refusal::Outside),
             }
         }

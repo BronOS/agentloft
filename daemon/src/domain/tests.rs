@@ -408,7 +408,9 @@ fn a_terminals_folder_survives_a_reopen() {
     let s = state(&d);
     assert_eq!(s.dir_of(&record), Some(inner.clone()));
     std::fs::remove_dir(&inner).unwrap();
-    assert_eq!(s.dir_of(&record), Some(root.path().join("a")), "gone: the project's folder");
+    // The project's folder as it was stored: canonical (on macOS the temp folder is behind `/var` → `/private/var`).
+    let project = root.path().join("a").canonicalize().unwrap();
+    assert_eq!(s.dir_of(&record), Some(project), "gone: the project's folder");
     let plain = shell(&d, &p);
     assert_eq!(d.terminal_records().into_iter().find(|r| r.id == plain).unwrap().cwd, None);
 }

@@ -548,6 +548,22 @@ async fn aloft_plugin_link_asks_and_yes_answers() {
     assert!(listed(ws.call("plugin.list", json!({})).await), "not linked");
 }
 
+/// A local shell in a project's folder named through a link (macOS's `/var` → `/private/var`) runs in that project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_named_through_a_link_finds_its_project() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let alias = w.dir.0.join("alias");
+    std::os::unix::fs::symlink(&w.projects[0].1, &alias).unwrap();
+    let mut ws = common::unix(&w.d).await;
+    // On the socket, no token is the local shell.
+    let welcome = ws.hello("").await;
+    assert_eq!(welcome["principal"]["kind"], "localShell", "{welcome}");
+    let answer = ws.call("command.run", json!({"run": 1, "name": "probe", "argv": ["ping"], "cwd": alias})).await;
+    assert!(answer.get("result").is_some(), "{answer}");
+}
+
 /// D76: `aloft <command>` never waits on a stdin it was not told to read. A pipe left open (a tool shell's) gets an
 /// answer, with no input; `--stdin` reads its input to the end and passes it.
 #[tokio::test(flavor = "multi_thread")]

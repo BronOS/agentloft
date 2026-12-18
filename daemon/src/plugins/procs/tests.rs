@@ -52,10 +52,7 @@ impl Drop for Running {
 /// A pipe whose ends no other child inherits (tests run side by side, each starting processes): as the daemon makes
 /// its lifelines.
 fn pipe() -> (OwnedFd, OwnedFd) {
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
-    use std::os::fd::FromRawFd;
-    unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+    children::cloexec_pipe().unwrap()
 }
 
 /// Starts the shim on `sh -c script`, in a fresh folder (the script's cwd, holding its pid files). The lifeline's
@@ -96,7 +93,8 @@ fn pid_in(dir: &Path, file: &str) -> i32 {
 }
 
 /// Whether `pid` is a live process (a zombie counts as gone: it is only waiting to be reaped).
-fn alive(pid: i32) -> bool {
+#[cfg(target_os = "linux")]
+pub(in crate::plugins::procs) fn alive(pid: i32) -> bool {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(stat) => {
             let state = stat[stat.rfind(')').unwrap() + 1..].split_whitespace().next().unwrap().to_string();
@@ -104,6 +102,19 @@ fn alive(pid: i32) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// Whether `pid` is a live process (a zombie counts as gone: it is only waiting to be reaped).
+#[cfg(target_os = "macos")]
+pub(in crate::plugins::procs) fn alive(pid: i32) -> bool {
+    const SZOMB: u32 = 5;
+    // SAFETY: `info` is written by proc_pidinfo, which answers how many bytes it wrote.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let n = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
+    };
+    n == size && info.pbi_status != SZOMB
 }
 
 fn gone(pid: i32) {
@@ -132,7 +143,7 @@ fn ended(r: &mut Running) -> std::process::ExitStatus {
 }
 
 /// A script that leaves a process the program cannot see any more: a double fork into a session of its own.
-const ESCAPE: &str = "setsid sh -c 'sleep 300 & echo $! > escaped; wait' & echo $$ > program; sleep 300";
+const ESCAPE: &str = concat!(setsid!(), " sh -c 'sleep 300 & echo $! > escaped; wait' & echo $$ > program; sleep 300");
 
 #[test]
 fn a_double_forked_child_dies_on_stop() {
@@ -160,11 +171,14 @@ fn a_closed_lifeline_kills_the_tree() {
     gone(escaped);
 }
 
+/// Linux only: on macOS an orphan whose parent has ended belongs to launchd, and nothing can find it (no subreaper).
+#[cfg(target_os = "linux")]
 #[test]
 fn what_a_program_leaves_behind_goes_with_it() {
-    let mut r = shim(
-        "setsid sh -c 'sleep 300 & echo $! > escaped; wait' & sleep 0.2; while [ ! -s escaped ]; do sleep 0.05; done; exit 7",
-    );
+    let mut r = shim(concat!(
+        setsid!(),
+        " sh -c 'sleep 300 & echo $! > escaped; wait' & sleep 0.2; while [ ! -s escaped ]; do sleep 0.05; done; exit 7",
+    ));
     let escaped = pid_in(r.dir.path(), "escaped");
     let status = ended(&mut r);
     assert_eq!(status.code(), Some(7));

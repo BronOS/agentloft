@@ -32,7 +32,8 @@ const MAX_URL: usize = 2048;
 const MAX_STDERR: usize = 4096;
 /// What a step that answers nothing may still print before it counts as wrong.
 const CHATTER: u64 = 64 * 1024;
-/// The address space a git run may take (Linux, with its helpers; on macOS git's own resident size is watched): an
+/// The address space a git run may take (Linux, with its helpers; on macOS the resident size of git's group, its helpers
+/// with it, is watched): an
 /// object git inflates whole (a commit, a tree) cannot take the machine's memory.
 pub const GIT_MEMORY: u64 = 1 << 30;
 /// How often a running git is checked against its deadline and the folder's size.
@@ -547,7 +548,7 @@ impl SystemGit {
                 return Err(GitError::TooBig);
             }
             #[cfg(target_os = "macos")]
-            if resident_bytes(pid) > GIT_MEMORY {
+            if group_resident_bytes(pid) > GIT_MEMORY {
                 kill(&mut child);
                 return Err(GitError::TooBig);
             }
@@ -755,7 +756,32 @@ fn last_lines(said: &[u8]) -> String {
     if clean.is_empty() { "no reason given".into() } else { clean }
 }
 
-/// A process's resident size (macOS, where an address-space cap is not enforced); 0 when it cannot be read.
+/// The resident size of every process in the group `pgid` (macOS, where an address-space cap is not enforced): git
+/// and the helpers that do the inflating (`unpack-objects`, `index-pack`), which share its group.
+#[cfg(target_os = "macos")]
+fn group_resident_bytes(pgid: libc::pid_t) -> u64 {
+    /// `PROC_PGRP_ONLY` of `<sys/proc_info.h>`, which the libc crate does not name.
+    const PROC_PGRP_ONLY: u32 = 2;
+    let mut len = 64;
+    let mut pids = loop {
+        let mut pids = vec![0 as libc::pid_t; len];
+        let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: fills at most `bytes` of the buffer and answers how many bytes it wrote.
+        let n = unsafe { libc::proc_listpids(PROC_PGRP_ONLY, pgid as u32, pids.as_mut_ptr().cast(), bytes) };
+        let got = n.max(0) as usize / std::mem::size_of::<libc::pid_t>();
+        // A full buffer may have left some out: ask again with more room.
+        if got >= len && len < 1 << 16 {
+            len *= 4;
+            continue;
+        }
+        pids.truncate(got);
+        break pids;
+    };
+    pids.retain(|p| *p > 0);
+    pids.iter().map(|p| resident_bytes(*p)).sum()
+}
+
+/// A process's resident size; 0 when it cannot be read.
 #[cfg(target_os = "macos")]
 fn resident_bytes(pid: libc::pid_t) -> u64 {
     let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
@@ -1120,6 +1146,28 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
         let stage = tempfile::tempdir().unwrap();
         let out = git.run(stage.path(), &Step::Init, soon(), None, 64).unwrap();
         assert_eq!(String::from_utf8_lossy(&out).trim(), (GIT_MEMORY >> 10).to_string(), "in KiB");
+    }
+
+    /// On macOS the watch reads git's whole group: a helper's memory (where the inflating happens) counts.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_memory_watch_counts_the_whole_group() {
+        use std::os::unix::process::CommandExt;
+        let script = r#"perl -e '$x = "a" x (64 * 1024 * 1024); open(F, ">", "ready"); close F; sleep 30' & wait"#;
+        let dir = tempfile::tempdir().unwrap();
+        let mut leader =
+            Command::new("/bin/sh").args(["-c", script]).current_dir(dir.path()).process_group(0).spawn().unwrap();
+        let pgid = leader.id() as libc::pid_t;
+        let until = Instant::now() + Duration::from_secs(20);
+        while !dir.path().join("ready").exists() {
+            assert!(Instant::now() < until, "the helper did not fill its memory");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (alone, group) = (resident_bytes(pgid), group_resident_bytes(pgid));
+        // SAFETY: the group started above, this test's own.
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+        let _ = leader.wait();
+        assert!(group >= alone + (64 << 20), "the group's {group} bytes, the leader's {alone}");
     }
 
     /// The install caps are what the design names: a minute, 50 MiB, 5,000 files.
