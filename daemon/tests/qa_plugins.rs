@@ -4,8 +4,8 @@
 //!
 //! Lazy start and idle stop, crash and restart with backoff, the stop hook inside its grace, a command's stdin and
 //! caller, a service call from a project plugin to an app plugin, a view that outlives its backend's restart, the run
-//! list and the fences, a setting per project and a secret that is never written in the clear, and `aloft plugin link`
-//! off a terminal.
+//! list and the fences, a setting per project and a secret that is never written in the clear, `aloft plugin link`
+//! off a terminal, and a plugin child's `aloft`, which may run commands and nothing else.
 
 mod common;
 mod plugins;
@@ -408,8 +408,7 @@ async fn a_setting_per_project_and_a_secret() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn aloft_plugin_link_asks_and_yes_answers() {
-    let aloft = Path::new(env!("CARGO_BIN_EXE_agentloft-daemon")).with_file_name("aloft");
-    assert!(aloft.exists(), "{} is missing: run `cargo build -p aloft` first", aloft.display());
+    let aloft = aloft_bin();
     let w = World::new(1).await;
     let folder = w.dir.0.join("plugins").join("test.hidden");
     copy_dir(&repo_plugins().join("test.hidden"), &folder);
@@ -441,7 +440,50 @@ async fn aloft_plugin_link_asks_and_yes_answers() {
     assert!(listed(ws.call("plugin.list", json!({})).await), "not linked");
 }
 
+/// A program a plugin runs gets an `aloft` that speaks as the plugin, and the plugin may reach only commands: a
+/// plugin's own command answers, and a core method (the plugin list, an overlay) is refused by the daemon. The host's
+/// own link is held to the same rule by its unit test; from outside, the child is the way in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_child_aloft_runs_commands_and_nothing_else() {
+    let aloft = aloft_bin();
+    let aloft = aloft.to_str().unwrap();
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    // The run list holds `$setting:tool`: the owner saves `aloft` there, a grant.
+    let mut ws = plugins::owner(&w.d).await;
+    let r = ws.call("plugin.settings.grant", json!({"plugin": RUNTIME, "key": "tool", "value": aloft})).await;
+    assert!(r.get("result").is_some(), "{r}");
+
+    // A plugin's command: runs, and its caller is the plugin that ran `aloft`.
+    let ran = w.probe(&["exec", aloft, "provider-probe", "who"]).await;
+    ok(&ran);
+    assert_eq!(ran["code"], 0, "{ran}");
+    let who: Value = serde_json::from_str(ran["stdout"].as_str().unwrap().trim()).unwrap_or_else(|_| panic!("{ran}"));
+    assert_eq!(who["ok"], true, "{who}");
+    assert_eq!(who["from"]["principal"], json!({"kind": "plugin", "plugin": RUNTIME}), "{who}");
+
+    // Core methods: refused by the daemon, not lost on the way (the command above reached it the same way).
+    for argv in [vec!["plugin", "list"], vec!["overlay", "--", "true"]] {
+        let mut args = vec!["exec", aloft];
+        args.extend(&argv);
+        let out = w.probe(&args).await;
+        ok(&out);
+        assert_ne!(out["code"], 0, "aloft {argv:?} went through: {out}");
+        let said = format!("{}{}", out["stdout"].as_str().unwrap_or(""), out["stderr"].as_str().unwrap_or(""));
+        assert!(said.contains("refused"), "aloft {argv:?} failed, but not by a refusal: {out}");
+        assert!(!said.contains(PROVIDER), "aloft {argv:?} answered: {out}");
+    }
+}
+
 // ── small tools ──
+
+/// `aloft`, built next to the daemon.
+fn aloft_bin() -> PathBuf {
+    let aloft = Path::new(env!("CARGO_BIN_EXE_agentloft-daemon")).with_file_name("aloft");
+    assert!(aloft.exists(), "{} is missing: run `cargo build -p aloft` first", aloft.display());
+    aloft
+}
 
 fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
