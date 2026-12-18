@@ -29,9 +29,9 @@ three rounds) and QA's blind pass; the suites as QA counted them on the last com
 1342 passed and 1 ignored, sdk 225, client unit 405, Chromium e2e 207 (1 skipped), WebKit e2e 110 (2 skipped),
 desktop unit 57, desktop e2e 35 (1 skipped); bench idle 16.1 MB, echo p99 0.46 ms, flood ping p99 0.19 ms.
 
-## Before Step 3.3 goes into main: the checks on a Mac
+## Next on the Mac: the checks Step 3.3 still owes
 
-Nothing of Step 3.3 ran on macOS, and no branch is pushed for a CI run there: the owner runs these on his Mac
+Step 3.3 is in main (2026-12-18), but nothing of it ran on macOS yet: the owner runs these on his Mac
 (`docs/backlog/plugin-runtime-not-run-on-macos.md`). Run the suites (`CLAUDE.md`, Commands; `scripts/fetch-deno`
 first), then look at what only a Mac has:
 
