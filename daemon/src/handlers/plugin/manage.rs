@@ -309,6 +309,8 @@ fn stage(
 /// `plugin.stage`: a git tag, an index entry, or an installed plugin's update.
 async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> Result<Staged, WireError> {
     let m = manager(s)?;
+    // A stage's place first: no fetch starts that could not be staged, so the cap bounds fetches too.
+    let _slot = m.reserve_stage().map_err(stage_error)?;
     let deadline = Instant::now() + FETCH_LIMIT;
     let (url, tag, index_id) = match source {
         StageSource::Git { url, tag } => (url, tag, None),

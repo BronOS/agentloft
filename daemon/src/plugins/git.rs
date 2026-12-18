@@ -358,6 +358,11 @@ impl SystemGit {
             "submodule.recurse=false".into(),
             "fetch.recurseSubmodules=false".into(),
             "transfer.fsckObjects=true".into(),
+            // A pack's blobs are streamed, not inflated whole in memory, and one thread each: a pack of large zero
+            // blobs costs megabytes, not hundreds of them.
+            "core.bigFileThreshold=1m".into(),
+            "pack.threads=1".into(),
+            "index.threads=1".into(),
             // A redirect would reach a host that was not looked up and checked: none is followed.
             "http.followRedirects=false".into(),
             "advice.detachedHead=false".into(),
@@ -802,9 +807,9 @@ pub(crate) mod tests {
         let what = Ref::Tag("v1.0.0".into());
         let text = |a: Vec<OsString>| a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
         let config = "-c advice.detachedHead=false -c core.askPass=/bin/false -c core.autocrlf=false \
--c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.protectHFS=true -c core.protectNTFS=true \
+-c core.bigFileThreshold=1m -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.protectHFS=true -c core.protectNTFS=true \
 -c core.symlinks=true -c credential.helper= -c fetch.recurseSubmodules=false -c http.followRedirects=false \
--c protocol.allow=never -c protocol.file.allow=never -c protocol.https.allow=always -c submodule.recurse=false \
+-c index.threads=1 -c pack.threads=1 -c protocol.allow=never -c protocol.file.allow=never -c protocol.https.allow=always -c submodule.recurse=false \
 -c transfer.fsckObjects=true";
         let stage = Path::new("/s");
         assert_eq!(text(git.argv(stage, &Step::Init)), format!("{config} init --quiet --bare -- /s/repo.git"));

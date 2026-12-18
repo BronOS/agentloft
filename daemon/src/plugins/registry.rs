@@ -127,8 +127,19 @@ pub struct Plugins {
     pub stages: Mutex<Stages<Staging, Identity>>,
     /// The plugin index as last fetched.
     pub index: Mutex<Option<IndexCache>>,
+    /// Fetches running for a stage: each holds a stage's place until it is staged or fails.
+    fetching: Arc<std::sync::atomic::AtomicUsize>,
     /// The git installs and the index run; none when this machine has none.
     git: Option<Arc<dyn Git>>,
+}
+
+/// A fetch's place among the stages ([`Plugins::reserve_stage`]); given back when dropped.
+pub struct StageSlot(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for StageSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// A stage: the words the person is shown, and what approving them does.
@@ -212,6 +223,7 @@ impl Plugins {
             ticks: watch::channel(0).0,
             stages: Mutex::new(Stages::default()),
             index: Mutex::new(None),
+            fetching: Arc::default(),
             git: system_git(&dirs),
             dirs,
         });
@@ -260,6 +272,19 @@ impl Plugins {
     /// what they judged is past.
     fn drop_stages(&self, id: &PluginId) {
         self.stages.lock().expect("stages").drop_where(|_, st| st.staged.plugin.id == *id);
+    }
+
+    /// Takes a stage's place for a fetch about to start, or refuses (`limited`) when the open stages and the running
+    /// fetches fill every place: no fetch starts that could not be staged. The place is given back when the slot drops.
+    pub fn reserve_stage(&self) -> Result<StageSlot, super::install::StageError> {
+        use std::sync::atomic::Ordering;
+        let mut stages = self.stages.lock().expect("stages");
+        stages.expire(std::time::Instant::now());
+        if stages.len() + self.fetching.load(Ordering::SeqCst) >= super::install::MAX_STAGES {
+            return Err(super::install::StageError::Limited);
+        }
+        self.fetching.fetch_add(1, Ordering::SeqCst);
+        Ok(StageSlot(self.fetching.clone()))
     }
 
     pub fn dirs(&self) -> &PluginDirs {

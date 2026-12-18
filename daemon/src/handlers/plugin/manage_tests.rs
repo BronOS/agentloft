@@ -213,6 +213,21 @@ async fn an_app_plugin_leaving_one_project_restarts_its_backend() {
     assert_eq!(restarts(), 2, "p2 removed, still on in p1");
 }
 
+/// A fetch takes a stage's place before it starts: with every place taken, a git stage is refused before any git
+/// runs (here, before its address is even looked at).
+#[tokio::test]
+async fn a_fetch_waits_for_a_free_stage_before_it_starts() {
+    let r = rig(&[]);
+    let dirs: Vec<_> = (0..crate::plugins::install::MAX_STAGES)
+        .map(|i| folder(&manifest(&format!("dev.i.full{i}"), "1.0.0", json!({}))))
+        .collect();
+    for d in &dirs {
+        link(&r, d.path()).await.unwrap();
+    }
+    let e = stage(&r, json!({ "kind": "git", "url": "https://127.0.0.1/x", "tag": "v1" })).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Limited, "{e:?}");
+}
+
 #[tokio::test]
 async fn a_command_clash_refuses_the_install() {
     let r = rig(&[]);
