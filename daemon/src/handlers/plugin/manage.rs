@@ -601,6 +601,22 @@ pub(crate) fn infos(s: &State) -> Vec<PluginInfo> {
     m.installed().iter().filter_map(|row| info(s, &m, row, None)).collect()
 }
 
+/// `plugin.restart` of a linked plugin: its folder is read again with the install's checks (the manifest, a link out,
+/// the id, the commands; a wider manifest waits for approval) whether or not a backend runs, and the owner's clients
+/// hear `plugin.changed`. Nothing for a plugin from git or the index, or when the registry is not built.
+pub(crate) async fn reread_linked(s: &State, plugin: &PluginId) -> Result<(), WireError> {
+    let Ok(m) = manager(s) else { return Ok(()) };
+    let linked =
+        m.row(plugin).is_some_and(|r| r.state != RowState::Removed && matches!(r.source, PluginSource::Linked { .. }));
+    if !linked {
+        return Ok(());
+    }
+    let (mm, id) = (m.clone(), plugin.clone());
+    let reread = blocking(move || mm.reload_linked(&id)).await;
+    changed_info(s, &m, plugin);
+    reread.map(|_| ())
+}
+
 /// Tells the owner's clients a plugin changed.
 pub(super) fn changed(s: &State, m: &Plugins, plugin: &PluginId) {
     changed_info(s, m, plugin);
