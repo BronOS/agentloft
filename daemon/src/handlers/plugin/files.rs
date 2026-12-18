@@ -161,7 +161,7 @@ pub(super) async fn answer_bytes(
         .await?;
         return Ok((Some(b64::encode(&bytes)), None));
     }
-    let (id, mut sink) = s.plugins.streams.send(key)?;
+    let (id, mut sink) = s.plugins.streams.send_answer(key)?;
     let mut src = tokio::fs::File::from_std(file).take(size);
     tokio::spawn(async move {
         let _ = tokio::io::copy(&mut src, &mut sink).await;
@@ -179,7 +179,7 @@ pub(super) async fn answer_vec(
     if bytes.len() as u64 <= INLINE_MAX {
         return Ok((Some(b64::encode(&bytes)), None));
     }
-    let (id, mut sink) = s.plugins.streams.send(key)?;
+    let (id, mut sink) = s.plugins.streams.send_answer(key)?;
     tokio::spawn(async move {
         let _ = sink.write_all(&bytes).await;
         let _ = sink.shutdown().await;

@@ -336,6 +336,11 @@ pub type ByteSource = Pin<Box<dyn tokio::io::AsyncRead + Send>>;
 pub trait Streams: Send + Sync {
     /// A new stream the daemon writes to the backend.
     fn send(&self, key: &HostKey) -> Result<(StreamId, ByteSink), WireError>;
+    /// A new stream that answers a call (a file's or a blob's bytes, a fetched body): the backend must have read it
+    /// within the link's `ANSWER_DRAIN` of its opening, or it is aborted and the daemon drops what it holds.
+    fn send_answer(&self, key: &HostKey) -> Result<(StreamId, ByteSink), WireError> {
+        self.send(key)
+    }
     /// A stream the backend opened and writes.
     fn receive(&self, key: &HostKey, id: StreamId) -> Result<ByteSource, WireError>;
 }
