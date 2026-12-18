@@ -39,26 +39,99 @@ describe('ctx', () => {
     const { rpc, ctx } = setup()
     let done!: () => void
     const finished = new Promise<void>((r) => (done = r))
+    let leftBehind!: () => void
+    let laterOrigin: unknown = 'unset'
+    const after = new Promise<void>((r) => (leftBehind = r))
     ctx.actions.on('save', async () => {
       await ctx.storage.app.get('after-await')
+      await new Promise<void>((resolve) =>
+        setTimeout(() => {
+          void ctx.secrets.get('in-a-timer').then(() =>
+            Promise.resolve()
+              .then(() => ctx.settings.get())
+              .then(() => resolve()),
+          )
+        }, 1),
+      )
+      // Work the handler leaves behind: it runs after the answer, so it acts as the plugin itself.
       setTimeout(() => {
-        void ctx.secrets.get('in-a-timer').then(() =>
-          Promise.resolve()
-            .then(() => ctx.settings.get())
-            .then(done),
-        )
-      }, 1)
+        laterOrigin = ctx.origin()
+        void ctx.notify('later').then(leftBehind)
+      }, 20)
+      done()
     })
     const call = rpc.invoke('action', { action: 'save', target: { project: 'p1' } })
     await call.reply
     await finished
+    await after
     await ctx.projects.list() // the plugin's own work, outside any handler
     const byMethod = (m: string) => rpc.of(m)[0]!
     assert.equal(byMethod('host.storage.get').for, call.id, 'across an await')
-    assert.equal(byMethod('host.secrets.get').for, call.id, 'in a timer')
+    assert.equal(byMethod('host.secrets.get').for, call.id, 'in a timer while the handler runs')
     assert.equal(byMethod('host.settings.get').for, call.id, 'down a promise chain')
+    assert.equal(rpc.calls.at(-2)!.for, undefined, 'a timer that fires after the handler answered: no cause')
+    assert.equal(laterOrigin, null, 'and there origin() is the plugin itself')
     assert.equal(byMethod('host.projects.list').for, undefined, 'outside a handler: no cause')
     assert.equal(ctx.origin(), null)
+  })
+
+  it('a_guests_call_ends_with_its_handler_and_an_aborted_one_is_cancelled', T, async () => {
+    const { rpc, ctx } = setup()
+    let leftBehind!: Promise<unknown>
+    let laterOrigin: unknown = 'unset'
+    const fired = new Promise<void>((r) =>
+      ctx.actions.on('peek', () => {
+        setTimeout(() => {
+          laterOrigin = ctx.origin()
+          leftBehind = ctx.storage.app.get('after')
+          r()
+        }, 5)
+      }),
+    )
+    await rpc.invoke('action', { action: 'peek', target: { project: 'p1' } }, GUEST).reply
+    await fired
+    await rejectsWith(leftBehind, 'cancelled', 'callEnded')
+    assert.equal(rpc.of('host.storage.get').length, 0, 'refused here: the daemon is never asked')
+    assert.equal(laterOrigin, null)
+
+    // Another plugin's service call made for a guest ends the same way.
+    const forGuest = { principal: { kind: 'plugin', plugin: 'dev.example.other' }, guest: 'read', client: 9 } as never
+    let viaService!: Promise<unknown>
+    const fired2 = new Promise<void>((r) =>
+      ctx.actions.on('peek2', () => {
+        setTimeout(() => {
+          viaService = ctx.storage.app.get('after2')
+          r()
+        }, 5)
+      }),
+    )
+    await rpc.invoke('action', { action: 'peek2', target: { project: 'p1' } }, forGuest).reply
+    await fired2
+    await rejectsWith(viaService, 'cancelled', 'callEnded')
+
+    // Aborted while it runs: its further calls are cancelled here too.
+    let afterAbort!: Promise<unknown>
+    let open!: () => void
+    const gate = new Promise<void>((r) => (open = r))
+    ctx.actions.on('slow', async () => {
+      await gate
+      afterAbort = ctx.storage.app.get('late')
+    })
+    const slow = rpc.invoke('action', { action: 'slow', target: { project: 'p1' } }, OWNER)
+    slow.abort()
+    open()
+    await slow.reply.catch(() => {})
+    await rejectsWith(afterAbort, 'cancelled')
+    assert.equal(rpc.of('host.storage.get').length, 0)
+  })
+
+  it('a_listed_view_hears_its_close', T, async () => {
+    const { rpc, ctx } = setup()
+    const sub = rpc.sub()
+    rpc.answer('host.views.list', { placements: [{ placement: 42, view: 'board', host: 'tab', sub }] })
+    const [v] = await ctx.views.list()
+    rpc.signal(sub, { closed: { how: 'person' } })
+    assert.deepEqual(await v!.closed, { how: 'person' })
   })
 
   it('a_refused_open_gives_no_handle', T, async () => {
@@ -95,6 +168,16 @@ describe('ctx', () => {
     assert.deepEqual(rpc.of('host.terminals.open')[0]!.params['launch'], { kind: 'command', argv: ['make'] })
     rpc.signal(tsub, { ended: { code: 2 } })
     assert.deepEqual(await t.ended, { code: 2 })
+  })
+
+  it('a_terminal_closed_before_its_program_ended_settles_ended', T, async () => {
+    const { rpc, ctx } = setup()
+    const tsub = rpc.sub()
+    rpc.answer('host.terminals.open', { terminal: 6, sub: tsub })
+    const t = await ctx.terminals.open({ launch: 'shell' })
+    // The daemon's outcome when the tab goes while its program still runs: no `ended` comes first.
+    rpc.signal(tsub, { closed: { how: 'closed' } })
+    assert.deepEqual(await t.ended, { code: null })
   })
 
   it('watch_first_signal: a snapshot, then changes; files start ready, then the SDK lists', T, async () => {

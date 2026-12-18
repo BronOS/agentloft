@@ -484,6 +484,37 @@ async fn a_crash_clears_through_the_hosts_changes() {
     assert!(!busy(&w));
 }
 
+/// A follower that lagged missed changes: it reads every backend's state instead, so a lost crash still clears.
+#[tokio::test]
+async fn a_lagging_follower_reads_the_backends_state() {
+    let w = world();
+    terminal(&w, &w.p);
+    update(&w, "hover", None, ActionState { busy: Some(true), ..Default::default() }).unwrap();
+    let (tx, rx) = tokio::sync::broadcast::channel(1);
+    w.actions.follow_hosts(rx);
+    let status = |state| agentloft_protocol::HostStatus {
+        project: None,
+        state,
+        pid: None,
+        since: String::new(),
+        restarts: 0,
+        holds: vec![],
+        last_exit: None,
+    };
+    let failed = status(agentloft_protocol::HostState::Failed);
+    w.hosts.statuses.lock().unwrap().insert(plugin("a"), vec![failed.clone()]);
+    // The crash is lost behind another plugin's change.
+    tx.send(agentloft_protocol::HostChangedData { plugin: plugin("a"), host: failed }).unwrap();
+    let ready = status(agentloft_protocol::HostState::Ready);
+    tx.send(agentloft_protocol::HostChangedData { plugin: plugin("b"), host: ready }).unwrap();
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !w.actions.infos().into_iter().find(|i| i.action == "hover").unwrap().targets[0].state.busy.unwrap_or(false)
+    );
+}
+
 #[test]
 fn a_project_backend_takes_only_its_own_state() {
     let w = world();

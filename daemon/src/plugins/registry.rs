@@ -215,6 +215,7 @@ impl Plugins {
     /// adds may be taken. Answers whether it is a downgrade, and the source of data kept from another origin.
     pub fn judge_stage(&self, m: &Manifest, source: &PluginSource) -> Result<(bool, Option<PluginSource>), WireError> {
         use super::install::{Judged, judge};
+        self.not_revoked(&m.id, source)?;
         let (downgrade, old_data) = match judge(&self.before(&m.id), &m.version, source) {
             Judged::OtherOrigin { first } => {
                 return Err(refused(format!("{} is installed from {}: uninstall it first", m.id.0, describe(&first))));
@@ -319,9 +320,26 @@ impl Plugins {
             .collect()
     }
 
-    /// Installs or updates. The caller has checked the approval, the stage, the downgrade and old-data choices.
+    /// Refuses a commit the last index read revokes: staging and approving it would clear the revocation and run it
+    /// until the next fetch. A linked folder has no commit; only a revocation of the whole id reaches it, and the
+    /// index speaks of its repositories, not of folders, so it is not checked.
+    fn not_revoked(&self, id: &PluginId, source: &PluginSource) -> Result<(), WireError> {
+        let commit = match source {
+            PluginSource::Linked { .. } => return Ok(()),
+            PluginSource::Git { commit, .. } | PluginSource::Index { commit, .. } => commit,
+        };
+        let cache = self.index.lock().expect("index");
+        match cache.as_ref().and_then(|c| c.index.revocation(&id.0, Some(commit))) {
+            Some(reason) => Err(refused(format!("its index revoked this version: {}", crate::label::clean(reason)))),
+            None => Ok(()),
+        }
+    }
+
+    /// Installs or updates. The caller has checked the approval, the stage, the downgrade and old-data choices; a
+    /// revoked commit is refused here too (the index may have been read between stage and approval).
     pub fn install(&self, i: Install) -> Result<PluginRow, WireError> {
         let id = i.manifest.id.clone();
+        self.not_revoked(&id, &i.source)?;
         let before = self.row(&id);
         if i.delete_old_data && before.as_ref().is_some_and(|r| r.state == RowState::Removed) {
             self.delete_data(&id)?;
@@ -349,7 +367,12 @@ impl Plugins {
             id: id.clone(),
             version: i.manifest.version.clone(),
             commit,
-            first_source: before.as_ref().map_or_else(|| i.source.clone(), |r| r.first_source.clone()),
+            // A kept row from another source hands its data on (the person chose to keep it): the new source is the
+            // origin from now on, so its next update is not refused as another origin's.
+            first_source: before
+                .as_ref()
+                .filter(|r| r.state != RowState::Removed)
+                .map_or_else(|| i.source.clone(), |r| r.first_source.clone()),
             source: i.source,
             manifest: Some((Arc::new(i.manifest), i.hash)),
             state: RowState::Ok,
@@ -419,6 +442,33 @@ impl Plugins {
         Ok(ids.into_iter().map(ProjectId).filter(|p| self.model.project(p).is_some()).collect())
     }
 
+    /// A project is being removed: no plugin is on in it or shown to its guests any more, and its picks go. Answers
+    /// the plugins that were on there, each with whether it is still on anywhere.
+    pub fn project_removed(&self, project: &ProjectId) -> Result<Vec<(PluginId, bool)>, WireError> {
+        let mut was_on = Vec::new();
+        for mut row in self.installed() {
+            let on = row.on.remove(project);
+            if on || row.guests.remove(project) {
+                let still = !row.on.is_empty();
+                let id = row.id.clone();
+                self.put(row)?;
+                if on {
+                    was_on.push((id, still));
+                }
+            }
+        }
+        let services: Vec<String> = {
+            let picks = self.picks.lock().expect("picks");
+            picks.iter().filter(|(p, _, _)| p == project).map(|(_, s, _)| s.clone()).collect()
+        };
+        for service in services {
+            self.store.write(|tx| rows::set_pick(tx, project, &service, None)).map_err(failed)?;
+        }
+        self.picks.lock().expect("picks").retain(|(p, _, _)| p != project);
+        self.ticks.send_modify(|t| *t = t.wrapping_add(1));
+        Ok(was_on)
+    }
+
     /// Lets a project's guests see a guest-aware plugin that is on there, or stops them.
     pub fn visibility(&self, id: &PluginId, project: &ProjectId, guests: bool) -> Result<(), WireError> {
         let mut row = self.installed_row(id)?;
@@ -478,10 +528,20 @@ impl Plugins {
     /// its storage, data folder and secrets stay unless `delete_data`.
     pub fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), WireError> {
         let row = self.installed_row(id)?;
+        // Whatever changed before a failure is told: nobody keeps a picture of a plugin that is half gone.
+        let done = self.uninstall_row(id, &row, delete_data);
+        self.publish(id);
+        done
+    }
+
+    fn uninstall_row(&self, id: &PluginId, row: &PluginRow, delete_data: bool) -> Result<(), WireError> {
         if delete_data {
+            // The data first: when it cannot go (the secret store cannot be written), the plugin stays installed and
+            // the uninstall can be tried again, and no later install of the id finds what this one left.
+            self.drop_data_files(id)?;
             self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
             self.rows.lock().expect("rows").remove(id);
-            self.drop_data_files(id)?;
+            self.storage.forget(&id.0);
         } else {
             self.store.write(|tx| rows::remove_keeping_data(tx, id)).map_err(failed)?;
             let mut removed = row.clone();
@@ -499,19 +559,22 @@ impl Plugins {
         if !matches!(row.source, PluginSource::Linked { .. }) {
             let _ = std::fs::remove_dir_all(self.dirs.packages.join(&id.0));
         }
-        self.publish(id);
         Ok(())
     }
 
-    /// Deletes what a removed plugin kept (before another source installs the id, when the person said so).
+    /// Deletes what a removed plugin kept (before another source installs the id, when the person said so): the
+    /// data first, the row after, so a failure keeps the row and its choice.
     fn delete_data(&self, id: &PluginId) -> Result<(), WireError> {
+        self.drop_data_files(id)?;
         self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
         self.rows.lock().expect("rows").remove(id);
-        self.drop_data_files(id)
+        self.storage.forget(&id.0);
+        Ok(())
     }
 
+    /// The secrets first, the one part that can refuse (a locked or unwritable store); then the data folder. Its
+    /// storage goes with its rows, and the cache of it after them.
     fn drop_data_files(&self, id: &PluginId) -> Result<(), WireError> {
-        self.storage.forget(&id.0);
         self.secrets.delete_plugin(&id.0).map_err(super::secret_store::wire)?;
         let _ = std::fs::remove_dir_all(self.dirs.data.join(&id.0));
         Ok(())

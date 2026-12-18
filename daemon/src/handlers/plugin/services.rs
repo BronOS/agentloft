@@ -23,6 +23,9 @@ use crate::plugins::services::{self as rules, IN_FLIGHT_PER_PAIR};
 use crate::router::{Call, Caller, HandlerError, Limit, Router};
 use crate::state::State;
 
+/// How long a service event's handler may run: its call stays pending, and `for` it, that long.
+const EVENT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 static IN_FLIGHT: LazyLock<Slots> = LazyLock::new(|| Slots::new(IN_FLIGHT_PER_PAIR));
 
 pub fn register(r: &mut Router<State>) {
@@ -182,7 +185,11 @@ fn emit(s: &State, c: &Caller, p: HostServicesEmitParams) -> Result<Empty, WireE
             guest,
         };
         let what = CallPayload::ServiceEvent { name: p.name.clone(), event: p.event.clone(), data: p.data.clone() };
-        s.plugins.hosts.notify(&key, what, Some(from));
+        // An answered call, pending while its handler runs: what the handler asks for, `for` it, is the emitter's act.
+        let delivered = s.plugins.hosts.call_running(key, what, Some(from), std::time::Instant::now() + EVENT_WAIT);
+        tokio::spawn(async move {
+            let _ = delivered.await;
+        });
     }
     Ok(Empty {})
 }
@@ -205,7 +212,8 @@ fn watch(s: &Arc<State>, call: &Call, p: HostServiceParams) -> Result<SubResult,
         loop {
             let now = provider_of(&state, &project, &p.name).map(|r| summary(&r, &p.name));
             if last.as_ref() != Some(&now) {
-                state.plugins.hosts.signal(&key, sub, serde_json::json!({ "provider": now }));
+                let snapshot = agentloft_protocol::ListSignal::Snapshot(serde_json::json!({ "provider": now }));
+                state.plugins.hosts.signal(&key, sub, serde_json::to_value(snapshot).unwrap_or_default());
                 last = Some(now);
             }
             if changes.changed().await.is_err() {

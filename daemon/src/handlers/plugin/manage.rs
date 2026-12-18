@@ -50,7 +50,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     // Off stops first and waits (up to the stop grace): the backend's stop hook still holds the plugin's grants, so
     // what its deactivate saves is kept. Only then is the plugin recorded off.
-    r.add_later::<PluginEnable>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+    r.add_later::<PluginEnable>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
@@ -84,21 +84,30 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         m.pick(&p.project, &p.service, p.provider.as_ref()).map_err(HandlerError)?;
         Ok(Empty {})
     });
-    r.add::<PluginUninstall>(|s, caller, p| {
-        let m = manager(s).map_err(HandlerError)?;
-        m.uninstall(&p.plugin, p.delete_data).map_err(HandlerError)?;
-        let stop = s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall);
-        spawn(stop);
-        s.plugins.views.removed(&p.plugin);
-        crate::audit::plugin(
-            Some(&caller.identity),
-            crate::audit::PluginEvent::Removed,
-            &p.plugin,
-            vec![("deleteData", p.delete_data.into())],
-        );
-        marked_others(s, &m, &p.plugin);
-        crate::ports::broadcast::<PluginRemoved>(s.fanout.as_ref(), &PluginRemovedData { plugin: p.plugin });
-        Ok(Empty {})
+    // The backends stop first and are waited for (up to the stop grace), so the stop hook still has the plugin's
+    // grants to save what it keeps; then the removal is recorded and its placements close.
+    r.add_later::<PluginUninstall>(Limit::taking(STAGE_SECS), |s, call, p| {
+        let s = s.clone();
+        async move {
+            let m = manager(&s).map_err(HandlerError)?;
+            if m.row(&p.plugin).is_some_and(|r| r.state != RowState::Removed) {
+                s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall).await;
+            }
+            m.uninstall(&p.plugin, p.delete_data).map_err(HandlerError)?;
+            // A backend a call started while the stop ran ends too: nothing of the plugin is recorded any more.
+            spawn(s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall));
+            s.plugins.views.removed(&p.plugin);
+            crate::audit::plugin(
+                Some(&call.identity),
+                crate::audit::PluginEvent::Removed,
+                &p.plugin,
+                vec![("deleteData", p.delete_data.into())],
+            );
+            marked_others(&s, &m, &p.plugin);
+            crate::ports::broadcast::<PluginRemoved>(s.fanout.as_ref(), &PluginRemovedData { plugin: p.plugin });
+            Ok(Empty {})
+        }
+        .boxed()
     });
     r.add_later::<PluginCheck>(Limit::DEFAULT, |s, call, p| {
         let s = s.clone();
@@ -154,7 +163,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         }
         .boxed()
     });
-    r.add_later::<PluginStage>(Limit::fixed(STAGE_SECS), |s, call, p| {
+    r.add_later::<PluginStage>(Limit::taking(STAGE_SECS), |s, call, p| {
         let s = s.clone();
         async move { stage_source(&s, &call.identity, p.source).await.map_err(HandlerError) }.boxed()
     });
@@ -176,8 +185,12 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         Ok(Empty {})
     });
     let l = links.clone();
-    r.add::<PluginApprove>(move |s, caller, p| approve(&l, s, caller, p));
-    r.add_later::<PluginIndexList>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+    // Deferred: an update stops the old version and waits for it before the new one is recorded.
+    r.add_later::<PluginApprove>(Limit::taking(STAGE_SECS), move |s, call, p| {
+        let (l, s) = (l.clone(), s.clone());
+        async move { approve(&l, &s, &call, p).await }.boxed()
+    });
+    r.add_later::<PluginIndexList>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
         async move { index_list(&s, p.refresh == Some(true)).await.map_err(HandlerError) }.boxed()
     });
@@ -357,14 +370,14 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
     })
 }
 
-fn approve(
+async fn approve(
     links: &Links,
     s: &State,
-    caller: &crate::router::Caller,
+    call: &crate::router::Call,
     p: PluginApproveParams,
 ) -> Result<PluginApproveResult, HandlerError> {
     // A window without an approval never installs, whatever else the call says.
-    if caller.is_by_ticket() && p.approval.is_none() {
+    if call.is_by_ticket() && p.approval.is_none() {
         return Err(HandlerError::refused::<PluginApprove>());
     }
     let m = manager(s).map_err(HandlerError)?;
@@ -372,7 +385,7 @@ fn approve(
     // Read first and checked whole, so a call with bad params keeps its stage and its approval.
     let staged = {
         let mut stages = m.stages.lock().expect("stages");
-        let st = stages.get_by(reach(&caller.identity), &p.stage.0, now).map_err(|e| HandlerError(stage_error(e)))?;
+        let st = stages.get_by(reach(&call.identity), &p.stage.0, now).map_err(|e| HandlerError(stage_error(e)))?;
         st.staged.clone()
     };
     if staged.downgrade && p.downgrade != Some(true) {
@@ -387,24 +400,37 @@ fn approve(
         return Err(HandlerError::bad_params("no such project"));
     }
     let what = Approve::Install { stage: p.stage.clone(), manifest_hash: staged.manifest_hash.clone() };
-    approved::<PluginApprove>(links, s, caller, what, p.approval.as_deref())?;
-    let st = m.stages.lock().expect("stages").take_by(reach(&caller.identity), &p.stage.0, now);
+    super::settings::approved_as::<PluginApprove>(
+        links,
+        s,
+        &call.identity,
+        call.is_by_ticket(),
+        what,
+        p.approval.as_deref(),
+    )?;
+    let st = m.stages.lock().expect("stages").take_by(reach(&call.identity), &p.stage.0, now);
     let st = st.map_err(|e| HandlerError(stage_error(e)))?;
+    // A folder is read in place: what is approved must still be what was staged.
+    if let Approving::Install(install) = &st.approving
+        && let PluginSource::Linked { path } = &install.source
+    {
+        let now_hash =
+            read_manifest(std::path::Path::new(path), install.manifest.id.0.starts_with("agentloft.")).map(|(_, h)| h);
+        if now_hash.as_deref().ok() != Some(install.hash.as_str()) {
+            return Err(HandlerError(WireError::new(
+                ErrorCode::Refused,
+                "the manifest changed since it was staged: stage it again",
+            )));
+        }
+    }
     let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
+    // An update stops the old version first and waits for it (up to the stop grace): its stop hook runs under the
+    // grants it was given, and no package is swapped under a running backend.
+    if was.is_some() {
+        s.plugins.hosts.stop(&staged.plugin.id, None, StopReason::Update).await;
+    }
     let row = match st.approving {
         Approving::Install(mut install) => {
-            // A folder is read in place: what is approved must still be what was staged.
-            if let PluginSource::Linked { path } = &install.source {
-                let now_hash =
-                    read_manifest(std::path::Path::new(path), install.manifest.id.0.starts_with("agentloft."))
-                        .map(|(_, h)| h);
-                if now_hash.as_deref().ok() != Some(install.hash.as_str()) {
-                    return Err(HandlerError(WireError::new(
-                        ErrorCode::Refused,
-                        "the manifest changed since it was staged: stage it again",
-                    )));
-                }
-            }
             install.enable_in = p.enable_in.clone();
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
             m.install(*install).map_err(HandlerError)?
@@ -412,10 +438,13 @@ fn approve(
         Approving::Pending { plugin, hash } => m.approve_pending(&plugin, &hash).map_err(HandlerError)?,
     };
     if was.is_some() {
+        // A backend a call started while the stop ran runs the old code: it ends too. The old version's placements
+        // close (those the new one keeps are kept).
         spawn(s.plugins.hosts.stop(&row.id, None, StopReason::Update));
+        s.plugins.views.removed(&row.id);
     }
     crate::audit::plugin(
-        Some(&caller.identity),
+        Some(&call.identity),
         crate::audit::PluginEvent::Approved,
         &row.id,
         vec![
@@ -495,7 +524,7 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
                 .map_err(|e| index_error(&at, e))
         })
         .await?;
-        revoke_listed(s, m, &idx);
+        revoke_listed(s, m, &idx).await;
         *m.index.lock().expect("index") = Some(IndexCache { index: idx, commit, url, at: now });
     }
     let cache = m.index.lock().expect("index");
@@ -529,17 +558,20 @@ struct IndexSnapshot {
     at: i64,
 }
 
-/// Every installed plugin the index revokes stops, stays off and says why.
-fn revoke_listed(s: &State, m: &Plugins, idx: &index::Index) {
+/// Every installed plugin the index revokes stops (waited for, while it still has its grants), stays off and says
+/// why.
+async fn revoke_listed(s: &State, m: &Plugins, idx: &index::Index) {
     for row in m.installed() {
         if matches!(row.state, RowState::Revoked | RowState::Removed) {
             continue;
         }
         let Some(reason) = idx.revocation(&row.id.0, row.commit.as_deref()) else { continue };
         let reason = reason.to_string();
+        s.plugins.hosts.stop(&row.id, None, StopReason::Disabled).await;
         if m.revoke(&row.id, &reason).is_err() {
             continue;
         }
+        // A backend a call started while the stop ran ends too.
         spawn(s.plugins.hosts.stop(&row.id, None, StopReason::Disabled));
         s.plugins.views.removed(&row.id);
         crate::audit::plugin(None, crate::audit::PluginEvent::Revoked, &row.id, vec![("reason", reason.into())]);
@@ -650,6 +682,33 @@ pub(crate) async fn reread_linked(s: &State, plugin: &PluginId) -> Result<(), Wi
     let reread = blocking(move || mm.reload_linked(&id)).await;
     changed_info(s, &m, plugin);
     reread.map(|_| ())
+}
+
+/// A project is being removed (called by `project.remove` while its layout is still there): its views close, no
+/// plugin is on in it or shown to its guests any more, and the backends that served it stop: a project plugin's
+/// there, an app plugin's when it is on nowhere else now. Nothing when the registry is not built.
+pub(crate) fn project_removed(s: &State, project: &ProjectId) {
+    s.plugins.views.project_removed(project);
+    let Ok(m) = manager(s) else { return };
+    let was_on = match m.project_removed(project) {
+        Ok(was_on) => was_on,
+        Err(e) => {
+            eprintln!("project.remove: taking the plugins off {}: {}", project.0, e.message);
+            return;
+        }
+    };
+    for (plugin, still_on) in was_on {
+        let scope = m
+            .record(&plugin)
+            .map(|r| r.scope())
+            .or_else(|| m.row(&plugin).and_then(|row| row.manifest.map(|(mf, _)| mf.scope)));
+        match scope {
+            Some(PluginScope::Project) => spawn(s.plugins.hosts.stop(&plugin, Some(project), StopReason::Disabled)),
+            _ if !still_on => spawn(s.plugins.hosts.stop(&plugin, None, StopReason::Disabled)),
+            _ => {}
+        }
+        changed_info(s, &m, &plugin);
+    }
 }
 
 /// Tells the owner's clients a plugin changed.

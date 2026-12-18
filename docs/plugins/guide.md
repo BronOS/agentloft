@@ -71,6 +71,9 @@ The conventions of `ctx`:
 - **Caps refuse, never cut.** A message over 1 MiB, a file over `maxBytes`, a fifth command at once: the call rejects
   with `limited`, nothing is truncated (the one exception is `processes.exec`'s `maxOutputBytes`, which says
   `truncated`).
+- **A write grant is trust to put code there.** A plugin that may write a folder (a project, a setting folder) can
+  already change what runs from it, such as its build scripts; the daemon's fence does not look for programs planted
+  there.
 - **`watch` is state, `on` is happenings.** A watch calls back with the current state first (a store's entries, a
   folder's listing, the list of projects), then each change. `on` hears events from the moment it is registered.
 - **Creating calls return handles** whose promises (`closed`, `ended`, `status`) settle once and never reject. A
@@ -81,8 +84,13 @@ The conventions of `ctx`:
 
 **Who asked.** Every handler gets a `From` (the person, a guest, an agent's `aloft`, another plugin), set by the
 daemon. While a handler runs, every `ctx` call it makes, across `await`, timers and promise chains, carries its
-cause, so the daemon can treat a click-driven `links.open` as the person's. `ctx.origin()` returns that `From`, or
-`null` for the plugin's own work. A service call another plugin makes for a guest arrives with that plugin as the
+cause, so the daemon can treat a click-driven `links.open` as the person's. **The cause ends when the handler
+answers**: work it leaves behind (a timer, a promise, a listener that fires later) acts as the plugin itself, with
+the plugin's own grants, and `ctx.origin()` there is `null`. **A guest's call ends outright**: work left behind by a
+call a guest caused (theirs, or another plugin's made for them) has its `ctx` calls rejected with `cancelled` (reason
+`callEnded`), so a guest's act never reaches the plugin's own grants. Do what was asked before you return. Once a
+call is aborted (its caller cancelled, or its deadline passed), the handler's further `ctx` calls reject with
+`cancelled`. `ctx.origin()` returns the handler's `From`, or `null` for the plugin's own work. A service call another plugin makes for a guest arrives with that plugin as the
 principal and `from.guest` set to the guest's access: your calls for it are narrowed as for that guest. **This is cooperative**: it helps a well-meaning plugin act as the person asked; it
 is no fence against a hostile one, and the daemon never trusts it for access.
 
@@ -139,7 +147,8 @@ const state = await view.request({ q: 'state' })
   window, so they work with focus in the frame. **Escape** goes to the page first: return `true` from `onEscape` when
   the page used it (closed its own popup), else the window closes the overlay.
 - **Links and copying**: `openUrl` (http and https only) and `copy` need the person's click in the page. A link in a
-  nested frame opens the same way if that document loads `/sdk/1/frame-links.js`.
+  nested frame opens the same way if that document loads `/sdk/1/frame-links.js`: only the page's own frames, and
+  only on the person's click there.
 - **Bytes**: `view.blobs.put` uploads up to 64 MiB for the backend's `ctx.blobs.get`; `view.blobUrl(ref)` is a URL an
   `<img>` can show.
 - `view.sendToAgent` exists and answers `unavailable`: agents come in a later version.
@@ -147,6 +156,6 @@ const state = await view.request({ q: 'state' })
 ## Versions
 
 Releases live in `sdk/releases/<version>/` (`view.js`, `frame-links.js`, `al.css`, `plugin.d.ts`, `view.d.ts`,
-`api.json`, `index.json` with a sha256 a file). A released file never changes and a released version never
+`api.json`, `manifest.schema.json`, `since.json`, `index.json` with a sha256 a file). A released file never changes and a released version never
 disappears; `/sdk/1/` serves the newest release of major 1. Until 1.0.0 is cut, that is the dev release `1.0.0-dev`,
 which may still change.

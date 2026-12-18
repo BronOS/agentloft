@@ -24,7 +24,7 @@ use crate::state::State;
 static PENDING: LazyLock<Arc<Mutex<HashSet<String>>>> = LazyLock::new(Arc::default);
 
 pub fn register(r: &mut Router<State>) {
-    r.add_later::<HostOAuthAuthorize>(Limit::fixed(300), |s, call, p| {
+    r.add_later::<HostOAuthAuthorize>(Limit::taking(300), |s, call, p| {
         let s = s.clone();
         async move {
             let key = host_of(&call.identity).map_err(HandlerError)?;

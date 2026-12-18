@@ -17,6 +17,7 @@ use agentloft_protocol::{
     ProjectId, SecretState, StopReason, StreamId, SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
     WireError, reason,
 };
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
 
@@ -34,9 +35,14 @@ pub const MAX_PLUGIN_DATA: usize = agentloft_protocol::MAX_PLUGIN_MESSAGE;
 /// The one size check every handler that takes plugin data runs: above the cap the call is `limited`, reason
 /// `tooBig` (bigger goes by blob or stream); nothing is ever cut.
 pub fn within_message_cap(data: &serde_json::Value) -> Result<(), WireError> {
-    let mut counter = Counter(0);
+    within_cap(data, MAX_PLUGIN_DATA)
+}
+
+/// [`within_message_cap`] with another cap (a command's answer carries its output, 1 MiB each way, as base64).
+pub fn within_cap(data: &serde_json::Value, max: usize) -> Result<(), WireError> {
+    let mut counter = Counter { n: 0, max };
     // Serializing into a counter: nothing is allocated for the size.
-    let fits = serde_json::to_writer(&mut counter, data).is_ok() && counter.0 <= MAX_PLUGIN_DATA;
+    let fits = serde_json::to_writer(&mut counter, data).is_ok() && counter.n <= max;
     if fits {
         Ok(())
     } else {
@@ -45,12 +51,15 @@ pub fn within_message_cap(data: &serde_json::Value) -> Result<(), WireError> {
 }
 
 /// Counts bytes; refuses past the cap, so a huge value stops early.
-struct Counter(usize);
+struct Counter {
+    n: usize,
+    max: usize,
+}
 
 impl std::io::Write for Counter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 += buf.len();
-        if self.0 > MAX_PLUGIN_DATA {
+        self.n += buf.len();
+        if self.n > self.max {
             return Err(std::io::Error::other("above the cap"));
         }
         Ok(buf.len())
@@ -183,6 +192,13 @@ struct SubsInner {
 }
 
 impl Subs {
+    /// A new run's subscriptions, numbered on from `prev`'s: an id never repeats across a backend's runs, so a late
+    /// signal or end of the old run's never lands on one of the new run's.
+    pub fn after(prev: &Subs) -> Subs {
+        let last = prev.inner.lock().expect("subs lock").last;
+        Subs { inner: Mutex::new(SubsInner { last, open: HashMap::new() }) }
+    }
+
     /// A new subscription; `on_drop` ends it on the daemon's side.
     pub fn add(&self, on_drop: impl FnOnce() + Send + 'static) -> Option<SubId> {
         let mut s = self.inner.lock().expect("subs lock");
@@ -223,6 +239,18 @@ pub trait Hosts: Send + Sync {
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>>;
     /// An unanswered call to a running backend; dropped when it is not running (never starts one).
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>);
+    /// An answered call to a running backend, pending until its answer or `deadline` (so its handler's ctx calls
+    /// name it); refused when it is not running (never starts one).
+    fn call_running(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        let _ = (key, what, from, deadline);
+        async { Err(not_built()) }.boxed()
+    }
     /// A watch's change or a handle's outcome, to a running backend.
     fn signal(&self, key: &HostKey, sub: SubId, data: serde_json::Value);
     /// Who caused a call still pending to this backend: what a `for` names.
@@ -408,6 +436,9 @@ pub trait Views: Send + Sync {
     /// A plugin was disabled, removed or updated: its placements close, except in the projects it is still on in
     /// with the same manifest (a disable in one project closes that project's).
     fn removed(&self, plugin: &PluginId);
+    /// A project is being removed: every placement in it closes (`closed { how: "project" }`), while its layout is
+    /// still there.
+    fn project_removed(&self, _project: &ProjectId) {}
     /// `host.views.open` from a backend.
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError>;
     /// Closes a placement; `how` is what its backend's `closed` outcome says (`person`, `plugin`).
@@ -415,7 +446,7 @@ pub trait Views: Send + Sync {
     fn raise(&self, placement: PlacementId) -> Result<(), WireError>;
     fn set(&self, p: HostViewsSetParams) -> Result<(), WireError>;
     /// A backend's placements (of one view, in one project).
-    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo>;
+    fn list(&self, by: &HostKey, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo>;
     fn attach(&self, who: Attacher, placement: PlacementId) -> Result<ViewAttachResult, WireError>;
     /// Ends one of the connection's instances (`view.detach`, or `view.left` when its frame navigated).
     fn detach(&self, connection: ConnectionId, placement: PlacementId, instance: InstanceId) -> Result<(), WireError>;

@@ -162,8 +162,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             return
           }
           case 'key':
-            // A chord counts only from the frame that has the focus: a page in the background cannot press keys.
-            if (document.activeElement === el) q.onChord?.(m.chord)
+            // A chord counts only from the frame that has the focus, right after the person's own key press there (it
+            // activates this window too): a page in the background, or one sending on a timer, cannot press keys.
+            if (gesture && document.activeElement === el) q.onChord?.(m.chord)
             return
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })

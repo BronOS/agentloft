@@ -329,7 +329,8 @@ function createView(env) {
       return;
     }
     const d = event.data;
-    if (d !== null && typeof d === "object" && d.type === "al-link" && typeof d.href === "string") {
+    if (d === null || typeof d !== "object" || d.type !== "al-link" || typeof d.href !== "string") return;
+    if (env.isOwnFrame(event.source) && env.hasGesture()) {
       void view2.openUrl(d.href).catch(() => {
       });
     }
@@ -509,6 +510,11 @@ var view = createView({
   // The frame is on another origin, so only the page can measure itself. It measures its content, not a box: the
   // document's scroll height never drops below the frame's, and a body set to `height: 100%` is the frame, so either
   // would let a card only grow (or, with the body's margins, grow every frame).
+  isOwnFrame: (source) => {
+    for (let i = 0; i < window.frames.length; i++) if (window.frames[i] === source) return true;
+    return false;
+  },
+  hasGesture: () => navigator.userActivation?.isActive === true,
   watchContentHeight: (listener) => {
     const measure = () => {
       const body = document.body;

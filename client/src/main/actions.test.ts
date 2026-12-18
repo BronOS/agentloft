@@ -53,14 +53,16 @@ function model(guests: GuestInfo[]): Model {
 }
 
 /** A window's actions over a fake daemon that answers every layout change with the next revision. */
-function win(guests: GuestInfo[]) {
+function win(guests: GuestInfo[], viewClose: () => Promise<unknown> = () => Promise.resolve({})) {
   const notices: string[] = []
   const asked: Ask[] = []
+  const over: number[] = []
   let calls = 0
   const m = model(guests)
   const call = ((method: keyof Methods) => {
     // A fake that loops would never end the test: it answers a few calls at most.
     if (++calls > 10) throw new Error('too many calls')
+    if (method === 'view.close') return viewClose()
     return method.startsWith('layout.') ? Promise.resolve({ rev: 5 }) : Promise.resolve({})
   }) as Call
   const actions = createActions({
@@ -70,13 +72,17 @@ function win(guests: GuestInfo[]) {
     shown: () => 1,
     notice: (text) => notices.push(text),
     ask: (d) => asked.push(d),
+    closeAsked: (placement) => over.push(placement),
     panel: () => {},
     opened: () => {},
     closed: () => {},
     openProject: () => {},
   })
-  return { actions, notices, asked }
+  return { actions, notices, asked, over }
 }
+
+/** Lets a settled call's handlers run. */
+const settle = () => new Promise((r) => setTimeout(r, 0))
 
 /** A refusal's words, checked to be one sentence. */
 function sentence(e: unknown): string {
@@ -110,6 +116,19 @@ describe('actions', () => {
     const alone = win([guest('Ann', { online: false })])
     await alone.actions.move({ kind: 'terminal', terminal: 1 }, { kind: 'dock', where: 'bottom' })
     expect(alone.notices).toEqual([])
+  })
+
+  it('a close of a view that ends, closed or kept, ends its question here', { timeout: 2000 }, async () => {
+    const closed = win([])
+    closed.actions.closeView(7)
+    await settle()
+    expect(closed.over).toEqual([7])
+    // Kept: the daemon's question ran out, or the person elsewhere said go back.
+    const kept = win([], () => Promise.reject(Object.assign(new Error('it has unsaved changes'), { code: 'refused' })))
+    kept.actions.closeView(7)
+    await settle()
+    expect(kept.over).toEqual([7])
+    expect(kept.notices).toHaveLength(1)
   })
 
   it('a stop has its own words', () => {

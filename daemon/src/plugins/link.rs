@@ -221,12 +221,29 @@ enum Chunk {
 pub struct Out {
     control: mpsc::UnboundedSender<Vec<u8>>,
     bulk: mpsc::Sender<Vec<u8>>,
+    queued: Arc<Queued>,
 }
+
+/// The control queue's bytes not yet written, and who waits for room.
+#[derive(Default)]
+struct Queued {
+    bytes: std::sync::atomic::AtomicUsize,
+    room: futures_util::task::AtomicWaker,
+}
+
+/// Past this many control bytes waiting (the other end reads nothing), the link's sink takes no more frames: the
+/// connection's outbox holds them, and its stall rule ends the link. Pongs are not queued meanwhile.
+pub const CONTROL_MAX: usize = MAX_JSON;
+
+/// Messages read from the pipe that the connection loop has not taken yet: past this the reader waits, so the
+/// other end's writes wait too.
+const MESSAGES_QUEUED: usize = 64;
 
 /// The receiving half of [`Out`], for the one task that writes to the pipe.
 pub struct OutQueue {
     control: mpsc::UnboundedReceiver<Vec<u8>>,
     bulk: mpsc::Receiver<Vec<u8>>,
+    queued: Arc<Queued>,
 }
 
 /// Bulk frames that may wait in the queue: a few chunks, so the writer always has one at hand.
@@ -235,13 +252,40 @@ const BULK_QUEUE: usize = 4;
 pub fn out() -> (Out, OutQueue) {
     let (control, control_rx) = mpsc::unbounded_channel();
     let (bulk, bulk_rx) = mpsc::channel(BULK_QUEUE);
-    (Out { control, bulk }, OutQueue { control: control_rx, bulk: bulk_rx })
+    let queued = Arc::new(Queued::default());
+    (Out { control, bulk, queued: queued.clone() }, OutQueue { control: control_rx, bulk: bulk_rx, queued })
 }
 
 impl Out {
     /// Queues a control frame; `false` when the link is gone.
     pub fn control(&self, frame: &Frame) -> bool {
-        self.control.send(frame.encode()).is_ok()
+        use std::sync::atomic::Ordering::SeqCst;
+        let bytes = frame.encode();
+        let n = bytes.len();
+        self.queued.bytes.fetch_add(n, SeqCst);
+        if self.control.send(bytes).is_err() {
+            self.queued.bytes.fetch_sub(n, SeqCst);
+            return false;
+        }
+        true
+    }
+
+    /// The control bytes waiting to be written.
+    pub fn queued(&self) -> usize {
+        self.queued.bytes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn full(&self) -> bool {
+        self.queued() > CONTROL_MAX
+    }
+
+    /// Ready while the control queue has room.
+    fn poll_room(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if !self.full() {
+            return Poll::Ready(());
+        }
+        self.queued.room.register(cx.waker());
+        if self.full() { Poll::Pending } else { Poll::Ready(()) }
     }
 
     async fn bulk(&self, frame: &Frame) -> bool {
@@ -254,7 +298,11 @@ impl OutQueue {
     pub async fn next(&mut self) -> Option<Vec<u8>> {
         tokio::select! {
             biased;
-            Some(f) = self.control.recv() => Some(f),
+            Some(f) = self.control.recv() => {
+                self.queued.bytes.fetch_sub(f.len(), std::sync::atomic::Ordering::SeqCst);
+                self.queued.room.wake();
+                Some(f)
+            }
             Some(f) = self.bulk.recv() => Some(f),
             else => None,
         }
@@ -736,7 +784,7 @@ where
     };
     let stop = Arc::new(Notify::new());
 
-    let (msg_tx, msg_rx) = mpsc::unbounded_channel::<Result<Message, LinkError>>();
+    let (msg_tx, msg_rx) = mpsc::channel::<Result<Message, LinkError>>(MESSAGES_QUEUED);
     tokio::spawn({
         let (streams, out, end) = (streams.clone(), out.clone(), end.clone());
         let mut input = input;
@@ -745,17 +793,20 @@ where
             loop {
                 match read_frame(&mut input).await {
                     Ok(Some(frame)) => {
-                        if frame == Frame::Ping {
+                        // A side that reads nothing gets no more pongs once its queue is full.
+                        if frame == Frame::Ping && !out.full() {
                             out.control(&Frame::Pong);
                         }
                         match heard.frame(frame, &streams) {
                             Ok(Some(msg)) => {
-                                let _ = msg_tx.send(Ok(msg));
+                                if msg_tx.send(Ok(msg)).await.is_err() {
+                                    break;
+                                }
                             }
                             Ok(None) => {}
                             Err(e) => {
                                 end(Ended::Broken(e.clone()));
-                                let _ = msg_tx.send(Err(e));
+                                let _ = msg_tx.send(Err(e)).await;
                                 break;
                             }
                         }
@@ -766,7 +817,7 @@ where
                     }
                     Err(e) => {
                         end(Ended::Broken(e.clone()));
-                        let _ = msg_tx.send(Err(e));
+                        let _ = msg_tx.send(Err(e)).await;
                         break;
                     }
                 }
@@ -819,11 +870,12 @@ where
     Wired { tx: Box::pin(tx), rx, streams, ended }
 }
 
-fn tokio_stream_from(mut rx: mpsc::UnboundedReceiver<Result<Message, LinkError>>) -> LinkStream {
+fn tokio_stream_from(mut rx: mpsc::Receiver<Result<Message, LinkError>>) -> LinkStream {
     Box::pin(futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx)))
 }
 
-/// The sink half of [`wire`]: frames go to the control queue (never blocks); a close ends the link.
+/// The sink half of [`wire`]: frames go to the control queue, which takes no more while it holds over
+/// [`CONTROL_MAX`]; a close ends the link.
 struct LinkTx {
     out: Out,
     stop: Arc<Notify>,
@@ -844,8 +896,11 @@ impl LinkTx {
 impl futures_util::Sink<Message> for LinkTx {
     type Error = LinkError;
 
-    fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), LinkError>> {
-        Poll::Ready(Ok(()))
+    fn poll_ready(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), LinkError>> {
+        if self.closed {
+            return Poll::Ready(Ok(()));
+        }
+        self.out.poll_room(cx).map(Ok)
     }
 
     fn start_send(self: Pin<&mut Self>, msg: Message) -> Result<(), LinkError> {

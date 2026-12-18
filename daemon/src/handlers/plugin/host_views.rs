@@ -53,7 +53,7 @@ pub fn register(r: &mut Router<State>) {
     r.add::<HostViewsList>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
         let project = p.project.as_ref().or(key.project.as_ref());
-        Ok(HostViewsListResult { placements: s.plugins.views.list(&key.plugin, p.view.as_deref(), project) })
+        Ok(HostViewsListResult { placements: s.plugins.views.list(&key, p.view.as_deref(), project) })
     });
     r.add::<HostViewsReveal>(|s, caller, p| {
         super::links::reveal(s, caller, p.client, agentloft_protocol::RevealTarget::Placement(p.placement))

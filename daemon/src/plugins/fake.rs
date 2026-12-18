@@ -159,7 +159,7 @@ impl Views for NotBuilt {
     fn set(&self, _: HostViewsSetParams) -> Result<(), WireError> {
         Err(not_built())
     }
-    fn list(&self, _: &PluginId, _: Option<&str>, _: Option<&ProjectId>) -> Vec<PlacementInfo> {
+    fn list(&self, _: &HostKey, _: Option<&str>, _: Option<&ProjectId>) -> Vec<PlacementInfo> {
         Vec::new()
     }
     fn attach(&self, _: Attacher, _: PlacementId) -> Result<ViewAttachResult, WireError> {
@@ -215,6 +215,12 @@ pub struct RecordingHosts {
     asked: Mutex<u32>,
     /// Each backend's subscriptions: every scripted backend is running.
     subs: Mutex<HashMap<HostKey, Arc<Subs>>>,
+    /// Not started yet: a notification is dropped, as a backend that is not ready drops it; a call starts it.
+    pub cold: AtomicBool,
+    /// The backends each hold was taken on.
+    pub held: Mutex<Vec<HostKey>>,
+    /// What `status` answers, by plugin (none: no backends).
+    pub statuses: Mutex<HashMap<PluginId, Vec<HostStatus>>>,
 }
 
 /// A call's kind, as the wire names it (`view.connect`, `command`, …).
@@ -231,6 +237,15 @@ impl RecordingHosts {
     /// A call from `from` is pending to `key`.
     pub fn pend(&self, key: HostKey, call: CallId, from: CallFrom) {
         self.pending.lock().expect("pending").insert((key, call), from);
+    }
+
+    /// The backend's run ends and a new one starts: the old run's subscriptions end, and the new run's ids start
+    /// again at 1.
+    pub fn new_run(&self, key: &HostKey) {
+        let old = self.subs.lock().expect("subs").insert(key.clone(), Arc::default());
+        if let Some(old) = old {
+            old.clear();
+        }
     }
 
     /// The call was answered.
@@ -253,12 +268,15 @@ impl Hosts for RecordingHosts {
         from: Option<CallFrom>,
         _: Instant,
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        self.cold.store(false, Ordering::SeqCst);
         let kind = self.record(key, what, from);
         let answer = self.replies.lock().expect("replies").get(&kind).cloned().unwrap_or_else(|| Err(not_built()));
         std::future::ready(answer).boxed()
     }
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {
-        self.record(key.clone(), what, from);
+        if !self.cold.load(Ordering::SeqCst) {
+            self.record(key.clone(), what, from);
+        }
     }
     fn signal(&self, key: &HostKey, sub: SubId, data: serde_json::Value) {
         self.record(key.clone(), CallPayload::Signal { sub, data }, None);
@@ -266,11 +284,12 @@ impl Hosts for RecordingHosts {
     fn pending(&self, key: &HostKey, call: CallId) -> Option<CallFrom> {
         self.pending.lock().expect("pending").get(&(key.clone(), call)).cloned()
     }
-    fn hold(&self, _: &HostKey, _: HoldKind) -> Result<HoldGuard, WireError> {
+    fn hold(&self, key: &HostKey, _: HoldKind) -> Result<HoldGuard, WireError> {
+        self.held.lock().expect("held").push(key.clone());
         Ok(HoldGuard::new(|| {}))
     }
-    fn status(&self, _: &PluginId) -> Vec<HostStatus> {
-        Vec::new()
+    fn status(&self, plugin: &PluginId) -> Vec<HostStatus> {
+        self.statuses.lock().expect("statuses").get(plugin).cloned().unwrap_or_default()
     }
     fn changes(&self) -> broadcast::Receiver<agentloft_protocol::HostChangedData> {
         broadcast::channel(1).1

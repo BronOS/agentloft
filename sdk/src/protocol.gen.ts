@@ -820,7 +820,11 @@ export type CallPayload = { "kind": "view.connect", "payload": { instance: Insta
 /**
  * Never for a guest's instance.
  */
-params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
+params?: JsonValue, 
+/**
+ * Whether the page is in sight as this is sent; `view.shown` and `view.hidden` follow its changes.
+ */
+shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
 /**
  * Base64.
  */
@@ -842,7 +846,11 @@ deadline?: number, } & ({ "kind": "view.connect", "payload": { instance: Instanc
 /**
  * Never for a guest's instance.
  */
-params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
+params?: JsonValue, 
+/**
+ * Whether the page is in sight as this is sent; `view.shown` and `view.hidden` follow its changes.
+ */
+shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
 /**
  * Base64.
  */
@@ -1044,7 +1052,12 @@ badge?: string, meta?: string, };
 
 export type HostViewsListParams = { view?: string, project?: ProjectId, };
 
-export type PlacementInfo = { placement: PlacementId, view: string, project?: ProjectId, host: ViewHost, key?: string, params?: JsonValue, };
+export type PlacementInfo = { placement: PlacementId, view: string, project?: ProjectId, host: ViewHost, key?: string, params?: JsonValue, 
+/**
+ * The backend's handle on the placement, as `host.views.open` answers it: its close is signalled there. Absent
+ * when the backend is not running.
+ */
+sub?: SubId, };
 
 export type HostViewsListResult = { placements: Array<PlacementInfo>, };
 

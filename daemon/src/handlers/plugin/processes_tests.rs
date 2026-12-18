@@ -346,7 +346,7 @@ async fn spawn_streams_its_output_and_kill_ends_its_tree() {
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert_eq!(r.signals.lock().unwrap()[0], json!({"code": 0, "signal": null}));
+        assert_eq!(r.signals.lock().unwrap()[0], json!({"exit": {"code": 0}}));
         // A long one: it holds the backend; a kill ends it, and its exit says the signal.
         let long = r.call("host.processes.spawn", json!({"argv": ["sh", "-c", "sleep 30"]})).await.unwrap();
         let holds = r.sup.status(&PluginId(APP.into()))[0].holds.clone();
@@ -359,7 +359,7 @@ async fn spawn_streams_its_output_and_kill_ends_its_tree() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let ended = r.signals.lock().unwrap()[1].clone();
-        assert!(ended["code"] != json!(0), "{ended}");
+        assert!(ended["exit"].is_object() && ended["exit"]["code"] != json!(0), "{ended}");
         assert_eq!(
             r.call("host.processes.kill", json!({"child": long["child"]})).await.unwrap_err().code,
             ErrorCode::Refused

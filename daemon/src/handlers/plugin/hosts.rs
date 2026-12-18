@@ -10,7 +10,7 @@ use crate::router::{HandlerError, Limit, Router};
 use crate::state::State;
 
 /// A restart waits for the stop (5 s for the stop hook, 2 s after TERM) and the start.
-pub const RESTART_LIMIT: Limit = Limit::fixed(15);
+pub const RESTART_LIMIT: Limit = Limit::taking(15);
 /// `plugin.log`'s lines when it asks for no number.
 pub const DEFAULT_LINES: usize = 200;
 
