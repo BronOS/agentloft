@@ -205,3 +205,49 @@ async fn an_oauth_sign_in_leaves_no_refresh_token_anywhere() {
         }
     }
 }
+
+/// A plugin's secret setting and its own secret: kept only sealed in the secret store. Neither is in stderr,
+/// `access.log`, any file of the data folder (the store, the key file, the sealed file), an answer that lists the
+/// settings, or a frame to another owner connection.
+#[tokio::test]
+async fn a_secret_setting_is_kept_only_sealed() {
+    let folder = Folder::new("nosecret-setting");
+    let mut d = plugins::start(&folder.0, json!({}));
+    let mut asker = plugins::owner(&d).await;
+    let mut other_owner = plugins::owner(&d).await;
+    let dir = folder.0.join("secret-plugin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = json!({
+        "api": 2, "id": "dev.nosecret.setting", "name": "S", "version": "1.0.0", "sdk": "^1.0", "scope": "app",
+        "main": "main.ts",
+        "contributes": { "settings": { "fields": [{ "key": "token", "type": "secret", "label": "Token" }] } }
+    });
+    std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.join("main.ts"), "export default {}").unwrap();
+    let approved = plugins::link_and_approve(&d, &dir, None).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let value = "SETTING-NOSECRET-4e9";
+    let set = asker
+        .call("plugin.settings.set", json!({"plugin": "dev.nosecret.setting", "key": "token", "value": value}))
+        .await;
+    assert!(set.get("result").is_some(), "{set}");
+    let got = asker.call("plugin.settings.get", json!({"plugin": "dev.nosecret.setting"})).await;
+    assert_eq!(got["result"]["fields"][0]["set"], true, "{got}");
+    let list = asker.call("plugin.list", json!({})).await;
+    assert_eq!(list["result"]["secrets"]["state"], "ready", "{list}");
+    other_owner.drain(Duration::from_millis(200)).await;
+    d.stop();
+
+    let mut places: Vec<(String, Vec<u8>)> = vec![("stderr".into(), d.stderr.lock().unwrap().clone().into_bytes())];
+    let mut files = Vec::new();
+    files_under(&d.data, &mut files);
+    assert!(files.iter().any(|f| f.ends_with("plugins/secrets.sealed")), "{files:?}");
+    for f in files {
+        places.push((f.display().to_string(), std::fs::read(&f).unwrap()));
+    }
+    places.push(("the other owner".into(), other_owner.seen.join("\n").into_bytes()));
+    places.push(("the asker".into(), asker.seen.join("\n").into_bytes()));
+    for (place, bytes) in &places {
+        assert!(!String::from_utf8_lossy(bytes).contains(value), "the secret setting in {place}");
+    }
+}
