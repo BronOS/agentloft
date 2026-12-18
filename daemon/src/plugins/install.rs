@@ -62,6 +62,18 @@ impl<T, O: PartialEq> Stages<T, O> {
         Ok(id)
     }
 
+    /// Keeps the item `make` builds with its new id.
+    pub fn add_with(&mut self, owner: O, now: Instant, make: impl FnOnce(&str) -> T) -> Result<String, StageError> {
+        self.sweep(now);
+        if self.open.len() >= MAX_STAGES {
+            return Err(StageError::Limited);
+        }
+        let id = format!("{:032x}", rand::random::<u128>());
+        let item = make(&id);
+        self.open.insert(id.clone(), Open { owner, until: now + STAGE_TTL, item });
+        Ok(id)
+    }
+
     pub fn get(&mut self, owner: &O, id: &str, now: Instant) -> Result<&T, StageError> {
         self.sweep(now);
         match self.open.get(id) {
