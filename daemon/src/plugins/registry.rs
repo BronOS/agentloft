@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use agentloft_protocol::paths::{PluginDirs, plugin_dirs};
 use agentloft_protocol::{
-    Access, ErrorCode, Manifest, PluginId, PluginSource, ProjectId, Staged, ValidateOptions, WireError,
+    Access, ErrorCode, GuestsHeldBy, Manifest, PluginId, PluginSource, ProjectId, Staged, ValidateOptions, WireError,
 };
 use tokio::sync::watch;
 
@@ -436,6 +436,19 @@ impl Plugins {
             self.put(row)?;
         }
         Ok(())
+    }
+
+    /// The projects it is marked visible in whose guests the closure still keeps it from, with what holds it back.
+    pub fn guests_held_by(&self, id: &PluginId) -> Vec<GuestsHeldBy> {
+        let records = self.records.plugins();
+        let Some(me) = records.iter().find(|r| &r.id == id) else { return Vec::new() };
+        me.guests
+            .iter()
+            .filter_map(|project| {
+                let by = super::closure::held_by(records.iter().map(|r| r.as_ref()), project, id);
+                (!by.is_empty()).then(|| GuestsHeldBy { project: project.clone(), by: by.into_iter().collect() })
+            })
+            .collect()
     }
 
     /// Picks the provider of a service in a project (`None`: the default rule).

@@ -56,7 +56,11 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             if !p.on {
                 stop_going(&s, &m, &p.plugin, p.project.as_ref()).await;
             }
-            m.enable(&p.plugin, p.project.as_ref(), p.on).map_err(HandlerError)?;
+            let changed = m.enable(&p.plugin, p.project.as_ref(), p.on).map_err(HandlerError)?;
+            // Off in a project: its views there close (design §Placement); those where it is still on stay.
+            if !p.on && !changed.is_empty() {
+                s.plugins.views.removed(&p.plugin);
+            }
             changed_info(&s, &m, &p.plugin);
             Ok(Empty {})
         }
@@ -91,6 +95,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             &p.plugin,
             vec![("deleteData", p.delete_data.into())],
         );
+        marked_others(s, &m, &p.plugin);
         crate::ports::broadcast::<PluginRemoved>(s.fanout.as_ref(), &PluginRemovedData { plugin: p.plugin });
         Ok(Empty {})
     });
@@ -421,6 +426,7 @@ fn approve(
     );
     let info = info(s, &m, &row, None).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
     crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info.clone() });
+    marked_others(s, &m, &row.id);
     Ok(PluginApproveResult { plugin: info })
 }
 
@@ -654,6 +660,17 @@ fn changed_info(s: &State, m: &Plugins, plugin: &PluginId) {
     if let Some(info) = m.row(plugin).as_ref().and_then(|row| info(s, m, row, None)) {
         crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info });
     }
+    marked_others(s, m, plugin);
+}
+
+/// A change to one plugin can move what holds another back from guests (`guestsHeldBy`): every other plugin marked
+/// visible somewhere is sent again.
+fn marked_others(s: &State, m: &Plugins, except: &PluginId) {
+    for row in m.installed().iter().filter(|row| &row.id != except && !row.guests.is_empty()) {
+        if let Some(info) = info(s, m, row, None) {
+            crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info });
+        }
+    }
 }
 
 fn secrets_info(m: &Plugins) -> SecretsInfo {
@@ -718,6 +735,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         approved_at: row.approved_at.map(|t| crate::ports::Time(t).rfc3339()).unwrap_or_default(),
         on: row.on.iter().cloned().collect(),
         guests: row.guests.iter().cloned().collect(),
+        guests_held_by: Some(m.guests_held_by(&row.id)).filter(|held| !held.is_empty()),
         state,
         revoked_reason: row.revoked_reason.clone(),
         update: None,

@@ -52,6 +52,31 @@ pub fn compute<'a>(records: impl IntoIterator<Item = &'a PluginRecord>, project:
     }
 }
 
+/// Why `id`, marked visible in `project`, is still hidden from its guests: the plugins of its linked group there that
+/// guests cannot see themselves (not marked, or not written for guests). Empty when it is seen, or not marked.
+pub fn held_by<'a>(
+    records: impl IntoIterator<Item = &'a PluginRecord>,
+    project: &ProjectId,
+    id: &PluginId,
+) -> BTreeSet<PluginId> {
+    let on: Vec<&PluginRecord> = records.into_iter().filter(|r| r.on.contains(project)).collect();
+    let Some(me) = on.iter().copied().find(|r| &r.id == id) else { return BTreeSet::new() };
+    if !me.seen_by_guests_of(project) || compute(on.iter().copied(), project).contains(id) {
+        return BTreeSet::new();
+    }
+    // Its linked group: the closure shows the whole of it or none.
+    let mut group = BTreeSet::from([id.clone()]);
+    let mut todo = vec![me];
+    while let Some(r) = todo.pop() {
+        for other in on.iter().copied().filter(|o| linked(r, o)) {
+            if group.insert(other.id.clone()) {
+                todo.push(other);
+            }
+        }
+    }
+    on.iter().filter(|r| group.contains(&r.id) && !r.seen_by_guests_of(project)).map(|r| r.id.clone()).collect()
+}
+
 #[cfg(test)]
 #[path = "closure_tests.rs"]
 mod tests;
