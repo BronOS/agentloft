@@ -46,43 +46,54 @@ pub async fn plugin_log(d: &Daemon, plugin: &str) -> Vec<String> {
     serde_json::from_value(answer["result"]["lines"].clone()).unwrap_or_default()
 }
 
-/// A plugin whose one command, `reach <method> <params-json>`, makes that host call from its backend and prints the
-/// answer as JSON: `{"result": …}` or `{"error": {"code", "reason"}}`. Written into `dir` with these capabilities.
+/// A plugin whose one command, `reach <namespace.call> <json args>`, calls `ctx.<namespace>.<call>(...args)` in its
+/// backend and prints the answer as JSON: `{"result": …}` (bytes as `{"utf8": …}`) or `{"error": {"code", "reason"}}`.
+/// Written into `dir` with these capabilities.
 pub fn reach_plugin(dir: &Path, capabilities: Value) -> std::path::PathBuf {
     let manifest = json!({
         "api": 2, "id": "dev.test.reach", "name": "Reach", "version": "1.0.0", "sdk": "^1.0", "scope": "project",
         "main": "main.ts", "capabilities": capabilities,
-        "commands": [{"name": "reach", "summary": "Makes one host call."}],
+        "contributes": {"commands": [{"name": "reach", "summary": "Makes one ctx call."}]},
     });
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
     std::fs::write(
         dir.join("main.ts"),
-        r#"export default {
-  activate(ctx: { rpc: { handle(k: string, cb: (p: { argv: string[] }) => unknown): unknown;
-    call(m: string, p: unknown): Promise<unknown> } }) {
-    ctx.rpc.handle("command", async (p) => {
-      const [method, params] = p.argv;
+        r#"import { definePlugin } from 'agentloft:plugin'
+
+const show = (v: unknown): unknown =>
+  v instanceof Uint8Array ? { utf8: new TextDecoder().decode(v) }
+  : Array.isArray(v) ? v.map(show)
+  : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, show(x)]))
+  : v
+
+export default definePlugin({
+  activate(ctx) {
+    ctx.commands.register('reach', async ({ argv }) => {
+      const [call, args] = argv
+      const [space, name] = call.split('.')
       try {
-        return { stdout: JSON.stringify({ result: await ctx.rpc.call(method, JSON.parse(params ?? "{}")) }), code: 0 };
+        const target = (ctx as unknown as Record<string, Record<string, (...a: unknown[]) => Promise<unknown>>>)[space]
+        const result = await target[name](...JSON.parse(args ?? '[]'))
+        return { stdout: JSON.stringify({ result: show(result) ?? null }) }
       } catch (e) {
-        const err = e as { code?: string; reason?: string };
-        return { stdout: JSON.stringify({ error: { code: err.code, reason: err.reason } }), code: 1 };
+        const err = e as { code?: string; reason?: string; message?: string }
+        return { stdout: JSON.stringify({ error: { code: err.code, reason: err.reason, message: err.message } }), code: 1 }
       }
-    });
+    })
   },
-};
+})
 "#,
     )
     .unwrap();
     dir.to_path_buf()
 }
 
-/// What `reach_plugin`'s backend answered to `method` with `params`, run for the owner in `project`.
-pub async fn reach(d: &Daemon, project: &str, method: &str, params: Value) -> Value {
-    let answer = run_command(d, project, "reach", &[method, &params.to_string()]).await;
-    let stdout = answer["result"]["stdout"].as_str().unwrap_or_else(|| panic!("reach {method}: {answer}"));
+/// What `reach_plugin`'s backend answered to `ctx.<call>(...args)`, run for the owner in `project`.
+pub async fn reach(d: &Daemon, project: &str, call: &str, args: Value) -> Value {
+    let answer = run_command(d, project, "reach", &[call, &args.to_string()]).await;
+    let stdout = answer["result"]["stdout"].as_str().unwrap_or_else(|| panic!("reach {call}: {answer}"));
     use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(stdout).unwrap_or_else(|_| stdout.as_bytes().to_vec());
-    serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("reach {method}: {e}: {answer}"))
+    let bytes = base64::engine::general_purpose::STANDARD.decode(stdout).unwrap_or_else(|e| panic!("{e}: {answer}"));
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("reach {call}: {e}: {answer}"))
 }

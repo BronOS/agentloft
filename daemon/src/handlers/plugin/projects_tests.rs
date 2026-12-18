@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use agentloft_protocol as proto;
 use agentloft_protocol::{ActionTarget, CallPayload, PluginId, PluginScope, ProjectId, WireError};
 use serde_json::{Value, json};
 
@@ -20,11 +21,51 @@ const PROJ: &str = "dev.example.proj";
 /// An owner client shows a view in these projects.
 struct Shown(BTreeSet<ProjectId>);
 
+/// Every other method is the stand-in's.
+const NO: crate::plugins::fake::NotBuilt = crate::plugins::fake::NotBuilt;
+
 impl Views for Shown {
     fn shown_projects(&self) -> BTreeSet<ProjectId> {
         self.0.clone()
     }
     fn removed(&self, _: &PluginId) {}
+    fn open(&self, by: &HostKey, p: proto::HostViewsOpenParams) -> Result<proto::HostViewsOpenResult, WireError> {
+        NO.open(by, p)
+    }
+    fn close(&self, placement: proto::PlacementId, how: &str) -> Result<(), WireError> {
+        NO.close(placement, how)
+    }
+    fn raise(&self, placement: proto::PlacementId) -> Result<(), WireError> {
+        NO.raise(placement)
+    }
+    fn set(&self, p: proto::HostViewsSetParams) -> Result<(), WireError> {
+        NO.set(p)
+    }
+    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<proto::PlacementInfo> {
+        NO.list(plugin, view, project)
+    }
+    fn attach(
+        &self,
+        who: crate::plugins::ports::Attacher,
+        placement: proto::PlacementId,
+    ) -> Result<proto::ViewAttachResult, WireError> {
+        NO.attach(who, placement)
+    }
+    fn detach(&self, c: ConnectionId, placement: proto::PlacementId, i: proto::InstanceId) -> Result<(), WireError> {
+        NO.detach(c, placement, i)
+    }
+    fn shown(&self, c: ConnectionId, p: &proto::ViewShownParams) -> Result<(), WireError> {
+        NO.shown(c, p)
+    }
+    fn dirty(&self, c: ConnectionId, p: &proto::ViewDirtyParams) -> Result<(), WireError> {
+        NO.dirty(c, p)
+    }
+    fn disconnected(&self, c: ConnectionId) {
+        NO.disconnected(c)
+    }
+    fn infos(&self) -> Vec<proto::ViewInfo> {
+        NO.infos()
+    }
 }
 
 struct Rig {
