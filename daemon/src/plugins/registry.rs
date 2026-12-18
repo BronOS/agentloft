@@ -130,7 +130,8 @@ pub struct Plugins {
     /// Fetches running for a stage: each holds a stage's place until it is staged or fails.
     fetching: Arc<std::sync::atomic::AtomicUsize>,
     /// The git installs and the index run; none when this machine has none.
-    git: Option<Arc<dyn Git>>,
+    /// The machine's git, or why there is none to use.
+    git: Result<Arc<dyn Git>, String>,
 }
 
 /// A fetch's place among the stages ([`Plugins::reserve_stage`]); given back when dropped.
@@ -179,12 +180,14 @@ pub fn describe(s: &PluginSource) -> String {
     }
 }
 
-/// The machine's git, with an empty home of its own under `staging/`; `file://` sources only in a debug build.
-fn system_git(dirs: &PluginDirs) -> Option<Arc<dyn Git>> {
+/// The machine's git, with an empty home of its own under `staging/`; `file://` sources only in a debug build. One
+/// older than [`super::git::MIN_GIT`] is not used: the words say to update it.
+fn system_git(dirs: &PluginDirs) -> Result<Arc<dyn Git>, String> {
     let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    let git = super::git::find_git(&path)?;
+    let git = super::git::find_git(&path).ok_or_else(|| "git is not installed on this machine".to_string())?;
     let home = dirs.staging.join("home");
-    Some(Arc::new(super::git::SystemGit { git, home, allow_file: cfg!(debug_assertions) }))
+    let git = super::git::git_at(git, home, cfg!(debug_assertions))?;
+    Ok(Arc::new(git))
 }
 
 /// The hub's registry: the plugin manager of the daemon's data folder.
@@ -236,7 +239,7 @@ impl Plugins {
 
     /// The git to fetch with, or `unavailable` when this machine has none.
     pub fn git(&self) -> Result<Arc<dyn Git>, WireError> {
-        self.git.clone().ok_or_else(|| WireError::new(ErrorCode::Unavailable, "git is not installed on this machine"))
+        self.git.clone().map_err(|why| WireError::new(ErrorCode::Unavailable, why))
     }
 
     /// Judges a manifest about to be staged from `source`: an id stays bound to its first origin, and no command it

@@ -736,6 +736,37 @@ fn last_lines(said: &[u8]) -> String {
 /// The git to run: the first `git` in `path` (the login shell's PATH, absolute entries only), else
 /// `/usr/bin/git`. On macOS `/usr/bin/git` is a shim that opens an installer when the command line tools are
 /// missing, so it counts only when `xcode-select -p` says they are there.
+/// The oldest git used: 2.37 added `http.curloptResolve`, which pins a source's host to the address checked public.
+pub const MIN_GIT: (u32, u32) = (2, 37);
+
+/// `git --version`'s major and minor (`git version 2.34.1`, `… (Apple Git-154)`).
+pub fn git_version(said: &str) -> Option<(u32, u32)> {
+    let v = said.trim().strip_prefix("git version ")?;
+    let mut parts = v.split(|c: char| !c.is_ascii_digit());
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// The git at `git`, when its version is at least [`MIN_GIT`]; else the person's words.
+pub fn git_at(git: PathBuf, home: PathBuf, allow_file: bool) -> Result<SystemGit, String> {
+    let said = Command::new(&git)
+        .arg("--version")
+        .env_clear()
+        .envs(environment(&home))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| "git could not be run".to_string())?;
+    let (major, minor) = git_version(&String::from_utf8_lossy(&said.stdout))
+        .ok_or_else(|| "the version of git could not be read: agentloft needs git 2.37 or later".to_string())?;
+    if (major, minor) < MIN_GIT {
+        return Err(format!(
+            "git {major}.{minor} is too old: agentloft needs git {}.{} or later. Update git.",
+            MIN_GIT.0, MIN_GIT.1
+        ));
+    }
+    Ok(SystemGit { git, home, allow_file })
+}
+
 pub fn find_git(path: &[PathBuf]) -> Option<PathBuf> {
     let executable = |p: &Path| {
         use std::os::unix::fs::PermissionsExt;
@@ -978,6 +1009,26 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
 
     fn soon() -> Instant {
         Instant::now() + Duration::from_secs(30)
+    }
+
+    /// git before 2.37 ignores `http.curloptResolve` without a word, so the pinned address would not hold: refused,
+    /// as is a git whose version cannot be read.
+    #[test]
+    fn a_git_older_than_2_37_is_refused() {
+        assert_eq!(git_version("git version 2.34.1\n"), Some((2, 34)));
+        assert_eq!(git_version("git version 2.39.5 (Apple Git-154)\n"), Some((2, 39)));
+        assert_eq!(git_version("hello"), None);
+        let home = tempfile::tempdir().unwrap();
+        let fake = |name: &str, says: &str| {
+            let path = home.path().join(name);
+            crate::plugins::procs::env::write_executable(&path, &format!("#!/bin/sh\necho '{says}'\n"));
+            path
+        };
+        let old = git_at(fake("old", "git version 2.34.1"), home.path().into(), true).map(|_| ()).unwrap_err();
+        assert_eq!(old, "git 2.34 is too old: agentloft needs git 2.37 or later. Update git.");
+        assert!(git_at(fake("odd", "what"), home.path().into(), true).is_err(), "an unknown version is refused");
+        assert!(git_at(fake("new", "git version 2.37.0"), home.path().into(), true).is_ok());
+        assert!(git_at(system_git(), home.path().into(), true).is_ok(), "this machine's git");
     }
 
     /// The install caps are what the design names: a minute, 50 MiB, 5,000 files.
