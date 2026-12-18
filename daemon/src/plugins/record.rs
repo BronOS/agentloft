@@ -73,7 +73,8 @@ pub fn guest_plugins<'a>(
     records: impl IntoIterator<Item = &'a PluginRecord>,
     project: &ProjectId,
 ) -> BTreeSet<PluginId> {
-    records.into_iter().filter(|r| r.seen_by_guests_of(project)).map(|r| r.id.clone()).collect()
+    // Marked and aware is not enough: nothing linked to it through services may be hidden (the closure).
+    super::closure::compute(records, project)
 }
 
 /// A record for tests: an app or project plugin on in `on`, with `rights` and a minimal manifest.
