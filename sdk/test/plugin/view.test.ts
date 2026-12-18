@@ -293,6 +293,32 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('a_settings_page_reports_its_content_height_and_no_other_host_does', { timeout: 5000 }, async () => {
+    const tab = harness()
+    await ready(tab)
+    assert.equal(tab.watchingHeight(), false, 'a tab never measures itself')
+    tab.close()
+
+    const h = harness()
+    assert.equal(h.watchingHeight(), false, 'nothing is measured before init')
+    await ready(h, { ...INIT, host: 'settings' })
+    assert.equal(h.watchingHeight(), true, 'a settings page watches its content')
+    h.contentHeight(312.2)
+    assert.deepEqual(await h.next(), { t: 'height', px: 313 }, 'whole CSS pixels, rounded up')
+    h.contentHeight(312.9)
+    h.contentHeight(0)
+    h.contentHeight(Number.NaN)
+    h.contentHeight(250_000)
+    await settle()
+    assert.deepEqual(
+      [await h.next(), await h.next()],
+      [{ t: 'height', px: 1 }, { t: 'height', px: 100_000 }],
+      'an unchanged height is not sent again, and the sent one stays from 1 to 100000',
+    )
+    assert.equal(h.pending(), 0)
+    h.close()
+  })
+
   it('reserved_namespaces_are_unavailable: sendToAgent', async () => {
     const h = harness()
     await assert.rejects(h.view.sendToAgent({ text: 'x' }), (e: unknown) => AgentloftError.is(e) && e.code === 'unavailable')

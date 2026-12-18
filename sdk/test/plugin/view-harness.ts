@@ -38,6 +38,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
   const parent = { postMessage: (m: unknown) => void parentPosts.push(m) }
   let onMessage: ((e: { source: unknown; data: unknown; ports: readonly PortLike[] }) => void) | null = null
   let onKey: ((e: KeyLike & KeyEventLike) => void) | null = null
+  let onHeight: ((px: number) => void) | null = null
   const attrs: Record<string, string> = {}
   const props: Record<string, string> = {}
   const fetched: Fetched[] = []
@@ -52,6 +53,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     },
     onWindowMessage: (l) => void (onMessage = l),
     onKeyDown: (l) => void (onKey = l),
+    watchContentHeight: (l) => void (onHeight = l),
   }
   const view = createView(env)
   const channel = new MessageChannel()
@@ -80,6 +82,12 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     givePort(nonce = NONCE, source: unknown = parent) {
       onMessage!({ source, data: { type: 'al-port', nonce }, ports: [channel.port2 as unknown as PortLike] })
       unref()
+    },
+    /** Whether the page asked to watch its content's height. */
+    watchingHeight: () => onHeight !== null,
+    /** The content's height changed, as the window's ResizeObserver would report it. */
+    contentHeight(px: number) {
+      onHeight!(px)
     },
     windowMessage(source: unknown, data: unknown) {
       onMessage!({ source, data, ports: [] })

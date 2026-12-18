@@ -130,6 +130,9 @@ const state = await view.request({ q: 'state' })
   page anything private (a folder path, a setting, a terminal's text), check that instance's `from` (in `onMessage`,
   or the list `ctx.views.watch` gives) and send a guest only what it may see. The page's own `view.from.access` tells
   it what to show or ask for, but by then the data has arrived: the check that keeps it private is the backend's.
+- **A settings page fits its content**: in Settings the card takes the page's height (from 48 to 800 px; past that the
+  page scrolls inside), measured from the body's content, so `html, body { height: 100% }` is fine. Do not size the
+  content by the frame (`vh` units, an element fixed to the bottom): the card would grow to its largest.
 - **Theme without a flash**: the URL's fragment carries the theme and scheme, applied before the first paint; the
   `--al-*` CSS variables follow `onTheme`. Link `/sdk/1/al.css` for the app's own look.
 - **Keys**: the page gets the keys it declared in the manifest (`onKey`); the app's own shortcuts are forwarded to the

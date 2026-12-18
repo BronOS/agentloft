@@ -117,6 +117,7 @@ var MAX_MESSAGE = 1024 * 1024;
 var DEFAULT_TIMEOUT = 1e4;
 var MAX_TIMEOUT = 6e4;
 var EARLY_MESSAGES = 256;
+var MAX_HEIGHT = 1e5;
 var Listeners = class {
   #all = [];
   add(fn) {
@@ -184,6 +185,7 @@ function createView(env) {
   let backend = "up";
   let wentDown = false;
   let nextId = 1;
+  let sentHeight = 0;
   const queue = new Queue();
   const early = [];
   const requests = /* @__PURE__ */ new Map();
@@ -217,6 +219,13 @@ function createView(env) {
     if (init === null) throw new AgentloftError("unavailable", `view.${what} is known once view.ready resolves`, { reason: "notReady" });
     return value;
   };
+  const reportHeight = (px) => {
+    if (!Number.isFinite(px)) return;
+    const whole = Math.min(MAX_HEIGHT, Math.max(1, Math.ceil(px)));
+    if (whole === sentHeight) return;
+    sentHeight = whole;
+    send({ t: "height", px: whole });
+  };
   const escape = () => escapes.newest().some((fn) => fn() === true);
   const onPort = (data) => {
     if (data === null || typeof data !== "object") return;
@@ -233,6 +242,7 @@ function createView(env) {
         backend = i.backend;
         if (env.root !== null) apply(env.root, i.theme);
         for (const q of queue.drain()) send(q);
+        if (i.host === "settings") env.watchContentHeight(reportHeight);
         ready();
         return;
       }
@@ -495,7 +505,46 @@ var view = createView({
     "message",
     (e) => listener({ source: e.source, data: e.data, ports: e.ports })
   ),
-  onKeyDown: (listener) => window.addEventListener("keydown", (e) => listener(e), { capture: true })
+  onKeyDown: (listener) => window.addEventListener("keydown", (e) => listener(e), { capture: true }),
+  // The frame is on another origin, so only the page can measure itself. It measures its content, not a box: the
+  // document's scroll height never drops below the frame's, and a body set to `height: 100%` is the frame, so either
+  // would let a card only grow (or, with the body's margins, grow every frame).
+  watchContentHeight: (listener) => {
+    const measure = () => {
+      const body = document.body;
+      if (body === null) return;
+      const range = document.createRange();
+      range.selectNodeContents(body);
+      const px = (el, side) => el === null ? 0 : parseFloat(getComputedStyle(el)[side]) || 0;
+      let last = body.lastElementChild;
+      while (last !== null && getComputedStyle(last).display === "none") last = last.previousElementSibling;
+      const below = px(last, "marginBottom") + px(body, "paddingBottom") + px(body, "borderBottomWidth") + px(body, "marginBottom");
+      listener(range.getBoundingClientRect().bottom + window.scrollY + below);
+    };
+    let queued = false;
+    const soon = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        measure();
+      });
+    };
+    const sizes = new ResizeObserver(soon);
+    const watch = () => {
+      const body = document.body;
+      if (body === null) return;
+      sizes.observe(body);
+      for (const child of body.children) sizes.observe(child);
+      new MutationObserver((changes) => {
+        for (const c of changes) for (const n of c.addedNodes) if (n.parentNode === body && n instanceof Element) sizes.observe(n);
+        soon();
+      }).observe(body, { childList: true, subtree: true, characterData: true, attributes: true });
+      soon();
+    };
+    if (document.body !== null) watch();
+    else document.addEventListener("DOMContentLoaded", watch, { once: true });
+  }
 });
 export {
   AgentloftError,

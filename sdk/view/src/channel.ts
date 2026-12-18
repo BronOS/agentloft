@@ -29,6 +29,8 @@ const DEFAULT_TIMEOUT = 10_000
 const MAX_TIMEOUT = 60_000
 /** Messages from the backend kept until the page's first `onMessage`. */
 const EARLY_MESSAGES = 256
+/** The tallest content height a settings page reports, in CSS pixels; the window keeps the card far lower. */
+const MAX_HEIGHT = 100_000
 
 /** What the page module needs from its window; the real one is in index.ts, tests give their own. */
 export interface Env {
@@ -39,6 +41,9 @@ export interface Env {
   readonly fetch: Fetch
   onWindowMessage(listener: (event: { source: unknown; data: unknown; ports: readonly PortLike[] }) => void): void
   onKeyDown(listener: (event: KeyLike & KeyEventLike) => void): void
+  /** Starts measuring the content's height in CSS pixels (the body's bottom, its margin included), calling `listener`
+   * once soon and then at most once a frame while it changes. Called once, and only for a settings page. */
+  watchContentHeight(listener: (px: number) => void): void
 }
 
 export interface KeyEventLike {
@@ -78,6 +83,8 @@ type Outgoing =
   | { t: 'key'; chord: Chord }
   | { t: 'esc'; handled: boolean }
   | { t: 'dirty'; dirty: boolean }
+  /** A settings page's content height, so its card fits it. */
+  | { t: 'height'; px: number }
   | { t: 'act'; id: number; act: { kind: 'open'; url: string } | { kind: 'copy'; text: string } }
 
 class Listeners<T extends unknown[]> {
@@ -152,6 +159,7 @@ export function createView(env: Env): View {
   let backend: BackendState = 'up'
   let wentDown = false
   let nextId = 1
+  let sentHeight = 0
   const queue = new Queue<Outgoing>()
   const early: Json[] = []
   const requests = new Map<number, { resolve: (v: Json) => void; reject: (e: AgentloftError) => void }>()
@@ -189,6 +197,15 @@ export function createView(env: Env): View {
     return value as T
   }
 
+  /** Whole CSS pixels from 1 to 100000, sent only when they changed. */
+  const reportHeight = (px: number) => {
+    if (!Number.isFinite(px)) return
+    const whole = Math.min(MAX_HEIGHT, Math.max(1, Math.ceil(px)))
+    if (whole === sentHeight) return
+    sentHeight = whole
+    send({ t: 'height', px: whole })
+  }
+
   /** Esc: the newest handler first; true when one used it. */
   const escape = (): boolean => escapes.newest().some((fn) => fn() === true)
 
@@ -207,6 +224,7 @@ export function createView(env: Env): View {
         backend = i.backend
         if (env.root !== null) apply(env.root, i.theme)
         for (const q of queue.drain()) send(q)
+        if (i.host === 'settings') env.watchContentHeight(reportHeight)
         ready()
         return
       }
