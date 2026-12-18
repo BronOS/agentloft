@@ -6,7 +6,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { openChannel, type Act, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
-import { linkShown, runAct, systemEffects, type EffectDeps } from './effects.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -61,13 +60,10 @@ export interface ViewFrameProps {
   /** A guest's view: no effects at all. */
   guest?: boolean
   handle?: (h: FrameHandle | null) => void
-  effects?: EffectDeps
   /** The client's reading of the person's activation (tests replace it). */
   activation?: Pick<Navigator, 'userActivation'>
   escWait?: number
 }
-
-type Ask = { act: Act; answer: (yes: boolean) => void }
 
 /** The page's address: the daemon's, with this window's fragment (`#al=<nonce>.<theme>.<scheme>`) in place of any it
  * came with. The page reads the fragment whole, and this window's look is the one it is drawn in. */
@@ -90,7 +86,6 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   const [src, setSrc] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [left, setLeft] = useState(false)
-  const [ask, setAsk] = useState<Ask | null>(null)
   // Why the daemon would not attach the view: shown with a way to try again.
   const [failed, setFailed] = useState<string | null>(null)
   // The latest props for the channel's callbacks, which live as long as the instance.
@@ -167,11 +162,10 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
             if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
+            // The daemon does it: it sends the effect back to this window as client.effect, with its verdict on the
+            // click, and the window acts or asks there. The page hears the daemon's answer.
             attached.act(m.act, gesture).then(
-              () =>
-                runAct(m.act, gesture, (act) => new Promise((res) => setAsk({ act, answer: res })), q.effects ?? systemEffects).then(answer, () =>
-                  answer({ code: 'refused', reason: 'notAllowed' }),
-                ),
+              () => answer(null),
               (e: { code?: string; reason?: string }) => answer({ code: e.code ?? 'refused', ...(e.reason ? { reason: e.reason } : {}) }),
             )
             return
@@ -231,10 +225,6 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   }, [ready, down])
 
   const state: ViewState = left ? 'left' : p.backend !== 'up' ? p.backend : ready ? 'ready' : 'loading'
-  const answer = (yes: boolean) => {
-    ask?.answer(yes)
-    setAsk(null)
-  }
 
   if (failed !== null)
     return (
@@ -292,7 +282,6 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           </Notice>
         </div>
       ) : null}
-      {ask ? <AskStrip plugin={p.pluginName} act={ask.act} onAnswer={answer} /> : null}
       {attached ? (
         <iframe
           ref={frame}
@@ -303,27 +292,6 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           hidden={state === 'loading'}
         />
       ) : null}
-    </div>
-  )
-}
-
-/** The page asked without a click from the person: one click of theirs does it. */
-function AskStrip({ plugin, act, onAnswer }: { plugin: string; act: Act; onAnswer: (yes: boolean) => void }): ReactNode {
-  const open = act.kind === 'open'
-  return (
-    <div className="vstrip">
-      <Notice
-        tone="warn"
-        icon={open ? 'external' : 'file'}
-        title={open ? `${plugin} wants to open ${linkShown(act.url) ?? ''}` : `${plugin} wants to copy text`}
-        actions={[
-          { label: open ? 'Open' : 'Copy', primary: true, onClick: () => onAnswer(true) },
-          { label: 'Not now', ghost: true, onClick: () => onAnswer(false) },
-        ]}
-      >
-        {open ? 'It asked without a click from you, so agentloft asks first. ' : 'It asked without a click from you: copy it? '}
-        <span className="url">{open ? act.url : act.text.length > 200 ? `${act.text.slice(0, 200)}…` : act.text}</span>
-      </Notice>
     </div>
   )
 }

@@ -17,6 +17,20 @@ pub fn register(r: &mut Router<State>) {
     });
 }
 
+/// Brings a terminal or a placement to the front in the owner's client behind the call, through the effects'
+/// gesture rule (at once after a gesture there, else the one-click notice). Never for a guest's act (D33).
+pub fn reveal(
+    s: &State,
+    caller: &crate::router::Caller,
+    client: u32,
+    target: agentloft_protocol::RevealTarget,
+) -> Result<Empty, HandlerError> {
+    let key = host_of(&caller.identity).map_err(HandlerError)?;
+    let client = cause_client(caller.cause().as_ref(), client).map_err(HandlerError)?;
+    s.plugins.effects.send(ConnectionId(client), Effect::Reveal { target }, &key.plugin).map_err(HandlerError)?;
+    Ok(Empty {})
+}
+
 /// The client a link may open in: the one named, when it is the owner's client behind the call.
 pub fn cause_client(cause: Option<&CallFrom>, asked: u32) -> Result<u32, WireError> {
     match cause {

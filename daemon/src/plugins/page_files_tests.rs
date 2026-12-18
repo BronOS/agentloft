@@ -39,7 +39,12 @@ fn p1() -> ProjectId {
 }
 
 fn guest_grant(plugins: &[&str]) -> Grant {
-    Grant::Guest { project: p1(), scope: Scope::All, plugins: plugins.iter().map(|p| pid(p)).collect() }
+    Grant::Guest {
+        project: p1(),
+        scope: Scope::All,
+        plugins: plugins.iter().map(|p| pid(p)).collect(),
+        views: BTreeSet::new(),
+    }
 }
 
 /// Plugin `id` with one view whose page is `views/v/index.html`, on in p1 (or nowhere).
@@ -187,8 +192,12 @@ fn a_dead_ticket_is_404() {
     // A guest of a project the plugin is not on in.
     let w = world();
     let t = w.tickets.mint(&guest(), &pid("a"));
-    let other =
-        Grant::Guest { project: ProjectId("p2".into()), scope: Scope::All, plugins: BTreeSet::from([pid("a")]) };
+    let other = Grant::Guest {
+        project: ProjectId("p2".into()),
+        scope: Scope::All,
+        plugins: BTreeSet::from([pid("a")]),
+        views: BTreeSet::new(),
+    };
     w.grants.lock().unwrap().insert(guest(), other);
     assert_eq!(page_of(&w, &t), None, "off in the guest's project");
     // An agent or a plugin holds no view ticket that works.

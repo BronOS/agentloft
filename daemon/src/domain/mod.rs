@@ -310,6 +310,8 @@ pub struct SqlDomains {
     project_seq: tokio::sync::watch::Sender<u64>,
     /// Ticks after every `layout.changed`.
     layout_seq: tokio::sync::watch::Sender<u64>,
+    /// Ticks with every layout and every tab announced.
+    terminal_seq: tokio::sync::watch::Sender<u64>,
 }
 
 impl SqlDomains {
@@ -349,6 +351,7 @@ impl SqlDomains {
             clock,
             project_seq: tokio::sync::watch::channel(0).0,
             layout_seq: tokio::sync::watch::channel(0).0,
+            terminal_seq: tokio::sync::watch::channel(0).0,
         })
     }
 
@@ -406,6 +409,7 @@ impl SqlDomains {
         let data = LayoutChangedData { project: project.clone(), rev: layout.rev, layout: layout.layout, tabs };
         self.send::<LayoutChanged>(&data);
         self.layout_seq.send_modify(|n| *n += 1);
+        self.terminal_seq.send_modify(|n| *n += 1);
     }
 
     /// `terminal.changed` for one tab; nothing for an id that is gone.
@@ -417,6 +421,7 @@ impl SqlDomains {
         let Some((record, title)) = found else { return false };
         let info = tab_info(&record, title.as_ref(), self.status(id));
         self.send::<TerminalChanged>(&info);
+        self.terminal_seq.send_modify(|n| *n += 1);
         true
     }
 
@@ -663,10 +668,16 @@ impl Model for SqlDomains {
             Identity::Owner { device } => m.devices.get(device).map(|d| Grant::Owner { trusted: d.trusted }),
             Identity::LocalShell => Some(Grant::LocalShell),
             Identity::Guest { id } => {
-                m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| Grant::Guest {
-                    project: g.project.clone(),
-                    scope: g.scope.clone(),
-                    plugins: m.guest_plugins.get(&g.project).cloned().unwrap_or_default(),
+                m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| {
+                    let plugins = m.guest_plugins.get(&g.project).cloned().unwrap_or_default();
+                    // Its project's placements of a plugin it may see: the projections decide where they show.
+                    let views = m
+                        .views
+                        .values()
+                        .filter(|r| r.project.as_ref() == Some(&g.project) && plugins.contains(&r.plugin))
+                        .map(|r| r.id)
+                        .collect();
+                    Grant::Guest { project: g.project.clone(), scope: g.scope.clone(), plugins, views }
                 })
             }
             Identity::Agent { terminal } => m
@@ -762,6 +773,10 @@ impl Model for SqlDomains {
 
     fn layout_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.layout_seq.subscribe()
+    }
+
+    fn terminal_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.terminal_seq.subscribe()
     }
 }
 

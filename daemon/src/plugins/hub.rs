@@ -51,7 +51,17 @@ pub struct Hub {
     pub knobs: Arc<Knobs>,
     /// The runtime's own work: logs, children, kept timers.
     pub work: Arc<super::work::Work>,
+    /// The terminal each plugin's `key` opened, per project, while it lives (`host.terminals.open`).
+    pub terminal_keys: Arc<TerminalKeys>,
 }
+
+/// A plugin's open keys: the same key answers the terminal it opened.
+pub type TerminalKeys = std::sync::Mutex<
+    std::collections::HashMap<
+        (agentloft_protocol::PluginId, agentloft_protocol::ProjectId, String),
+        agentloft_protocol::TerminalId,
+    >,
+>;
 
 impl Hub {
     /// The daemon's hub: each area's own build.
@@ -71,6 +81,7 @@ impl Hub {
             views: super::views::build(deps, hosts.clone(), effects.clone()),
             actions: super::actions::build(deps, &registry, hosts.clone(), effects.clone()),
             work: super::work::Work::build(deps, registry.clone(), hosts.clone(), children),
+            terminal_keys: Arc::default(),
             hosts,
             registry,
             streams: links,
@@ -99,6 +110,7 @@ impl Hub {
             clock: Arc::new(crate::ports::SystemClock),
             knobs: Arc::default(),
             work: Arc::new(super::work::Work::none()),
+            terminal_keys: Arc::default(),
         }
     }
 }

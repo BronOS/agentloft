@@ -32,7 +32,7 @@ fn by_agent(terminal: u32) -> Identity {
 }
 
 fn guest(project: &str, scope: Scope) -> Grant {
-    Grant::Guest { project: p(project), scope, plugins: BTreeSet::new() }
+    Grant::Guest { project: p(project), scope, plugins: BTreeSet::new(), views: BTreeSet::new() }
 }
 
 fn pid(id: &str) -> PluginId {
@@ -41,7 +41,7 @@ fn pid(id: &str) -> PluginId {
 
 /// A guest who may see plugin `a`'s views.
 fn guest_seeing_a(project: &str, scope: Scope) -> Grant {
-    Grant::Guest { project: p(project), scope, plugins: BTreeSet::from([pid("a")]) }
+    Grant::Guest { project: p(project), scope, plugins: BTreeSet::from([pid("a")]), views: BTreeSet::new() }
 }
 
 /// Every right a manifest can ask for today.
@@ -240,7 +240,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Grant::Owner { trusted: false } => {
             !plugin_only && cap != Capability::AccessWiden && cap != Capability::PluginLink
         }
-        Grant::Guest { project, scope, plugins } => match cap {
+        Grant::Guest { project, scope, plugins, .. } => match cap {
             Capability::Connected => true,
             Capability::ProjectRead => target_project == Some(project),
             Capability::TerminalRead => {
@@ -744,7 +744,7 @@ proptest! {
         full in any_snapshot(),
         who in any_guest(),
     ) {
-        let Grant::Guest { project, scope, plugins } = &who else { unreachable!() };
+        let Grant::Guest { project, scope, plugins, .. } = &who else { unreachable!() };
         let seen = view_snapshot(&who, &full);
         prop_assert!(seen.projects.len() <= 1);
         prop_assert!(seen.projects.iter().all(|p| &p.id == project && p.folder.is_none()));
@@ -980,21 +980,35 @@ proptest! {
     /// repaired.
     /// Searched as the JSON text the guest would read.
     #[test]
-    fn a_guest_layout_gives_nothing_away(full in any_full_layout(), scope in any_scope(), rev in any::<u32>()) {
+    fn a_guest_layout_gives_nothing_away(
+        full in any_full_layout(),
+        scope in any_scope(),
+        rev in any::<u32>(),
+        views in proptest::collection::btree_set((1u32..20).prop_map(agentloft_protocol::PlacementId), 0..10),
+    ) {
         let project = ProjectLayout { project: p("p1"), rev, layout: full.clone(), repaired: vec![TerminalId(1)] };
-        let seen = guest_layout(&project, &scope);
+        let seen = guest_layout(&project, &scope, &views);
         prop_assert_eq!(seen.rev, 0);
         prop_assert!(seen.repaired.is_empty());
         prop_assert!(seen.layout.left.is_empty() && seen.layout.right.is_empty() && seen.layout.bottom.is_empty());
         prop_assert!(seen.layout.overlays.is_empty() && seen.layout.slots.is_empty());
-        prop_assert!(crate::layout::placements(&seen.layout).is_empty(), "no view until a guest's views are kept");
-        let main_of_full: Vec<TerminalId> = crate::layout::terminals(&Layout { main: full.main.clone(), ..Layout::default() });
+        // Its grant's views in the main area, in their order, and only to a guest of every tab.
+        let main_only = Layout { main: full.main.clone(), ..Layout::default() };
+        let shown: Vec<agentloft_protocol::PlacementId> = crate::layout::placements(&main_only)
+            .into_iter()
+            .filter(|v| scope == Scope::All && views.contains(v))
+            .collect();
+        prop_assert_eq!(crate::layout::placements(&seen.layout), shown.clone());
+        let main_of_full: Vec<TerminalId> = crate::layout::terminals(&main_only);
         let expected: Vec<TerminalId> = main_of_full.into_iter().filter(|t| scope.contains(*t)).collect();
         prop_assert_eq!(crate::layout::terminals(&seen.layout), expected);
         prop_assert_eq!(&seen.layout, &crate::layout::normalize(seen.layout.clone()));
         let text = serde_json::to_string(&seen).unwrap();
-        for word in ["ENTRY-x", "PLUGIN-x", "\"placement\"", "\"entry\"", "\"size\"", "\"opener\"", "\"repaired\":[1"] {
+        for word in ["ENTRY-x", "PLUGIN-x", "\"entry\"", "\"size\"", "\"opener\"", "\"repaired\":[1"] {
             prop_assert!(!text.contains(word), "{} in {}", word, text);
+        }
+        if shown.is_empty() {
+            prop_assert!(!text.contains("\"placement\""), "a view in {}", text);
         }
         // A guest invited to some tabs sees no name at all: a name that comes and goes would tell when a hidden tab
         // joined its group.
@@ -1008,14 +1022,21 @@ proptest! {
         }
     }
 
-    /// A view a guest cannot see changes nothing it is shown: the same projection with every view taken out first.
-    /// No one-way channel from a plugin to a guest through where its views sit.
+    /// A view a guest cannot see changes nothing it is shown: the same projection with every such view taken out
+    /// first. No one-way channel from a plugin to a guest through where its views sit.
     #[test]
-    fn a_hidden_view_changes_nothing_a_guest_sees(full in any_full_layout(), scope in any_scope()) {
+    fn a_hidden_view_changes_nothing_a_guest_sees(
+        full in any_full_layout(),
+        scope in any_scope(),
+        views in proptest::collection::btree_set((1u32..20).prop_map(agentloft_protocol::PlacementId), 0..10),
+    ) {
         let without = crate::layout::placements(&full)
             .into_iter()
+            .filter(|v| !views.contains(v) || scope != Scope::All)
             .fold(full.clone(), |l, view| crate::layout::remove(&l, agentloft_protocol::Leaf::View { view }));
-        let at = |layout: Layout| guest_layout(&ProjectLayout { project: p("p1"), rev: 0, layout, repaired: vec![] }, &scope);
+        let at = |layout: Layout| {
+            guest_layout(&ProjectLayout { project: p("p1"), rev: 0, layout, repaired: vec![] }, &scope, &views)
+        };
         prop_assert_eq!(at(full), at(without));
     }
 }

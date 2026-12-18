@@ -13,7 +13,7 @@ const INIT: Init = {
 }
 
 /** A frame whose window records what it is sent, and an inbox the test delivers to by hand. */
-function rig(activation = false) {
+function rig(activation = false, focused = true) {
   const sent: { message: unknown; transfer?: Transferable[] }[] = []
   const win = {
     postMessage: (message: unknown, _o: string, transfer?: Transferable[]) => void sent.push(transfer ? { message, transfer } : { message }),
@@ -44,6 +44,7 @@ function rig(activation = false) {
     onLeft: () => void left++,
     inbox,
     activation: { userActivation: { isActive: activation, hasBeenActive: activation } as UserActivation },
+    focused: () => focused,
   })
   const ready = (source: unknown, nonce = 'n0nce') => onMessage?.({ source, data: { type: 'al-ready', nonce }, origin: 'null' } as unknown as MessageEvent)
   const load = () => onLoad?.()
@@ -119,6 +120,21 @@ describe('what a page sends', () => {
       p.close()
       r.ch.close()
     }
+  })
+
+  it('a click elsewhere in the window is no gesture for a page whose frame does not have the focus', async () => {
+    // The window's activation lasts seconds after a click on core's own chrome (a tab, a project); a page that acts
+    // then, without the person touching it, is not clicked.
+    const r = rig(true, false)
+    r.ready(r.win)
+    const p = pagePort(r.sent)
+    const arrived = r.arrives()
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    p.postMessage({ t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } })
+    await arrived
+    expect(r.got).toEqual([{ m: { t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } }, gesture: false }])
+    p.close()
+    r.ch.close()
   })
 
   it('drops what it does not know', () => {

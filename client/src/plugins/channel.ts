@@ -132,6 +132,9 @@ export interface ChannelOptions {
   onReady?: () => void
   inbox?: Inbox
   activation?: Activation
+  /** Whether the frame has the focus: a click in the page focuses its frame, one on core's chrome does not. By default,
+   * the document's focus is the frame. */
+  focused?: () => boolean
 }
 
 export interface Channel {
@@ -157,11 +160,14 @@ export function openChannel(o: ChannelOptions): Channel {
     const d: unknown = e.data
     if (!isObj(d) || d.type !== 'al-ready' || d.nonce !== o.nonce) return
     handed = true
+    const focused = o.focused ?? (() => globalThis.document?.activeElement === (o.frame as unknown))
     const ch = new MessageChannel()
     port = ch.port1
     port.addEventListener('message', (m) => {
       const msg = readPage(m.data)
-      if (msg !== null) o.onMessage(msg, gesture(o.activation))
+      // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
+      // click anywhere in it, and only a click in the page counts for the page.
+      if (msg !== null) o.onMessage(msg, gesture(o.activation) && focused())
     })
     port.start()
     // The init goes first, queued on the port before the page holds it.

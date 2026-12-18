@@ -23,7 +23,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
 use super::{OverlayRate, Spot, host_at};
-use crate::access::Resolved;
+use crate::access::{Identity, Resolved};
 use crate::plugins::instances::{Instance, Instances};
 use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Views};
 use crate::plugins::record::PluginRecord;
@@ -67,8 +67,8 @@ struct Inner {
     rate: OverlayRate,
     /// Each open placement's handle: the backend that opened it and the `sub` its `closed` outcome goes on.
     subs: HashMap<PlacementId, (HostKey, SubId)>,
-    /// Connections that attached as a guest.
-    guests: HashSet<ConnectionId>,
+    /// Connections that attached as a guest, and who.
+    guests: HashMap<ConnectionId, Identity>,
     /// The close questions waiting for an answer, by id.
     asks: HashMap<u32, Ask>,
     last_ask: u32,
@@ -120,6 +120,38 @@ fn host_key(record: &PluginRecord, project: Option<&ProjectId>) -> HostKey {
 }
 
 impl Live {
+    /// Ends each guest's instance of a placement that guest may no longer see: its closure shrank, its plugin is no
+    /// longer marked, or the place left the main area (D9, §10). Runs before any message moves either way, so a
+    /// hidden plugin's page and a guest never exchange another one; the backend hears `view.disconnect`.
+    fn prune_guests(&self) {
+        let theirs: Vec<(ConnectionId, PlacementId, InstanceId, Identity)> = {
+            let inner = self.inner();
+            inner
+                .instances
+                .of_all()
+                .filter_map(|i| Some((i.connection, i.placement, i.id, inner.guests.get(&i.connection)?.clone())))
+                .collect()
+        };
+        // Read outside the views lock: the model takes its own.
+        let gone: Vec<_> =
+            theirs.into_iter().filter(|(_, placement, _, who)| !self.guest_may(who, *placement)).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let ended: Vec<Instance> = {
+            let mut inner = self.inner();
+            gone.into_iter().filter_map(|(c, placement, id, _)| inner.instances.detach(c, placement, id)).collect()
+        };
+        self.ended(ended);
+    }
+
+    /// Whether a guest may still see a placement: what `allows` decides for `view.use` from the live grant.
+    fn guest_may(&self, who: &Identity, placement: PlacementId) -> bool {
+        let Some(grant) = self.model.grant(who) else { return false };
+        let Some(seen) = self.model.resolve(&Target::View(placement)) else { return false };
+        crate::access::allows(&grant, agentloft_protocol::Capability::ViewUse, &seen)
+    }
+
     pub fn new(
         placements: Arc<dyn Placements>,
         records: Arc<dyn PluginRecords>,
@@ -284,7 +316,7 @@ impl Views for Live {
             let ids: BTreeSet<PlacementId> = inner
                 .instances
                 .of_all()
-                .filter(|i| i.shown && !inner.guests.contains(&i.connection))
+                .filter(|i| i.shown && !inner.guests.contains_key(&i.connection))
                 .map(|i| i.placement)
                 .collect();
             ids.into_iter().collect()
@@ -425,7 +457,7 @@ impl Views for Live {
         let (instance, old) = {
             let mut inner = self.inner();
             if who.guest {
-                inner.guests.insert(who.connection);
+                inner.guests.insert(who.connection, who.identity.clone());
             }
             inner
                 .instances
@@ -500,7 +532,7 @@ impl Views for Live {
     fn act(&self, connection: ConnectionId, p: &agentloft_protocol::ViewActParams) -> Result<(), WireError> {
         let plugin =
             self.placements.placement(p.placement).map(|r| r.plugin).ok_or_else(|| refused("no such placement"))?;
-        if self.inner().guests.contains(&connection) {
+        if self.inner().guests.contains_key(&connection) {
             return Err(refused("a guest's page opens no link and writes no clipboard").because(reason::NO_CLIENT));
         }
         self.with_mine(connection, p.placement, p.instance, |_| ())?;
@@ -520,6 +552,7 @@ impl Views for Live {
         p: ViewPostParams,
         deadline: Instant,
     ) -> BoxFuture<'static, Result<(), WireError>> {
+        self.prune_guests();
         let checked = (|| {
             message_rules(&p.data)?;
             let r = self.placements.placement(p.placement).ok_or_else(|| refused("no such placement"))?;
@@ -543,6 +576,7 @@ impl Views for Live {
 
     fn deliver(&self, by: &HostKey, p: HostViewsPostParams) -> Result<(), WireError> {
         message_rules(&p.data)?;
+        self.prune_guests();
         let r = self.placements.placement(p.placement).filter(|r| r.plugin == by.plugin);
         r.ok_or_else(|| refused("no such placement"))?;
         let connection = {
@@ -576,7 +610,7 @@ impl Views for Live {
             let mut inner = self.inner();
             // A guest's page never holds an owner's close.
             let asked: HashSet<ConnectionId> =
-                inner.instances.dirty(placement).into_iter().filter(|c| !inner.guests.contains(c)).collect();
+                inner.instances.dirty(placement).into_iter().filter(|c| !inner.guests.contains_key(c)).collect();
             if asked.is_empty() {
                 return std::future::ready(Ok(())).boxed();
             }
