@@ -18,6 +18,8 @@ pub fn register(r: &mut Router<State>) {
         // The placements as clients draw them (a `view.changed` after the seq says the same again).
         full.views = state.plugins.views.infos();
         full.actions = Some(state.plugins.actions.infos());
+        // Read after the seq was taken: a plugin.changed in between says the same again. A guest's view drops it.
+        full.plugins = Some(crate::handlers::plugin::manage::infos(state));
         seed_tab_list(&grant, &full, &caller.outbox);
         let mut seen = view_snapshot(&grant, &full);
         seen.me = principal_kind(&caller.identity, &grant);
