@@ -65,7 +65,7 @@ async fn send_file(
     size: u64,
     until: tokio::time::Instant,
 ) -> Result<agentloft_protocol::StreamId, WireError> {
-    let (id, mut sink) = s.plugins.streams.send(key)?;
+    let (id, mut sink) = s.plugins.streams.send_answer(key)?;
     let mut src = tokio::fs::File::from_std(file).take(size);
     // Dropped unfinished at the end of the time, the sink aborts the stream.
     tokio::spawn(tokio::time::timeout_at(until + STREAM_GRACE, async move {

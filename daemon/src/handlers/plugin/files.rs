@@ -176,7 +176,7 @@ pub(super) async fn answer_bytes(
         .await?;
         return Ok((Some(b64::encode(&bytes)), None));
     }
-    let (id, mut sink) = s.plugins.streams.send(key)?;
+    let (id, mut sink) = s.plugins.streams.send_answer(key)?;
     let mut src = tokio::fs::File::from_std(file).take(size);
     // Dropped unfinished at the end of the time, the sink aborts the stream.
     tokio::spawn(tokio::time::timeout_at(until + STREAM_GRACE, async move {
@@ -196,7 +196,7 @@ pub(super) async fn answer_vec(
     if bytes.len() as u64 <= INLINE_MAX {
         return Ok((Some(b64::encode(&bytes)), None));
     }
-    let (id, mut sink) = s.plugins.streams.send(key)?;
+    let (id, mut sink) = s.plugins.streams.send_answer(key)?;
     tokio::spawn(tokio::time::timeout_at(until + STREAM_GRACE, async move {
         let _ = sink.write_all(&bytes).await;
         let _ = sink.shutdown().await;

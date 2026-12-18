@@ -29,7 +29,21 @@ impl std::fmt::Display for ManifestError {
 impl std::error::Error for ManifestError {}
 
 fn err<T>(field: impl Into<String>, message: impl Into<String>) -> Result<T, ManifestError> {
-    Err(ManifestError { field: field.into(), message: message.into() })
+    Err(ManifestError { field: inert(&field.into()), message: inert(&message.into()) })
+}
+
+/// The most of a manifest error's part shown, in characters.
+const MAX_ERROR_CHARS: usize = 300;
+
+/// Text from the manifest as an error may quote it (S21): its control and invisible characters dropped (an escape
+/// sequence in a key would reach the terminal that prints the error), cut to [`MAX_ERROR_CHARS`].
+fn inert(text: &str) -> String {
+    let mut kept = text.chars().filter(|&c| !c.is_control() && !is_invisible(c));
+    let mut out: String = kept.by_ref().take(MAX_ERROR_CHARS).collect();
+    if kept.next().is_some() {
+        out.push('…');
+    }
+    out
 }
 
 /// The words for a cc-cockpit manifest.
