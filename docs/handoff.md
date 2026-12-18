@@ -75,8 +75,8 @@ Inputs from 3.3:
 ## Open backlog (`docs/backlog/`)
 
 Before plugins are offered to anyone:
-- `default-plugin-index-repo-does-not-exist.md`, `plugin-index-is-not-signed.md`,
-  `tag-moved-and-update-banners-not-built.md`: the index and what an update tells the person.
+- `plugin-index-is-not-signed.md`, `tag-moved-and-update-banners-not-built.md`: the index and what an update tells
+  the person. The default index, `github.com/BronOS/agentloft-plugins`, exists and lists no plugins yet.
 - `plugin-runtime-not-run-on-macos.md`, `git-memory-watch-on-macos-reads-only-the-leader.md`: the Mac.
 - `secrets-keychain-backend-and-migrate.md`: secrets are in a sealed file today.
 
