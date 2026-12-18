@@ -19,6 +19,7 @@ use crate::ports::{Layouts, Placements, Projects, Time};
 use crate::router::ConnectionId;
 
 struct World {
+    fanout: Arc<RecordingFanout>,
     effects: Arc<SeenEffects>,
     d: Arc<SqlDomains>,
     hosts: Arc<RecordingHosts>,
@@ -102,9 +103,9 @@ fn world() -> World {
     hosts.reply("view.connect", Ok(serde_json::Value::Null));
     let fanout = Arc::new(RecordingFanout::default());
     let effects = Arc::new(SeenEffects::default());
-    let views =
-        Live::new(d.clone(), d.clone(), hosts.clone(), d.clone(), fanout, clock.clone()).with_effects(effects.clone());
-    World { effects, d, hosts, clock, views, p, root }
+    let views = Live::new(d.clone(), d.clone(), hosts.clone(), d.clone(), fanout.clone(), clock.clone())
+        .with_effects(effects.clone());
+    World { fanout, effects, d, hosts, clock, views, p, root }
 }
 
 fn open(w: &World, host: ViewHost, key: Option<&str>) -> HostViewsOpenParams {
@@ -382,4 +383,118 @@ fn a_typed_overlay_keeps_the_daemons_data() {
     let opened = w.views.open(&key(), typed(ViewHost::Overlay, &data)).unwrap();
     let info = w.views.infos().into_iter().find(|i| i.placement == opened.placement).unwrap();
     assert_eq!(info.overlay_type, Some(data));
+}
+
+fn post(
+    w: &World,
+    connection: u32,
+    instance: agentloft_protocol::InstanceId,
+    placement: PlacementId,
+    data: serde_json::Value,
+) -> Result<(), agentloft_protocol::WireError> {
+    let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture: true, req: Some(4) };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    futures_util::FutureExt::now_or_never(w.views.post(ConnectionId(connection), p, deadline))
+        .expect("a scripted backend answers at once")
+}
+
+#[tokio::test]
+async fn a_post_reaches_the_backend_with_its_pages_from() {
+    let w = world();
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    let theirs = w.views.attach(attacher(2, true), placement).unwrap();
+    settle().await;
+    post(&w, 1, mine.instance, placement, serde_json::json!({ "n": 1 })).unwrap();
+    post(&w, 2, theirs.instance, placement, serde_json::json!("plain")).unwrap();
+    assert_eq!(post(&w, 2, mine.instance, placement, serde_json::json!(1)).unwrap_err().code, ErrorCode::Refused);
+    let messages: Vec<_> = w
+        .hosts
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| matches!(c.what, CallPayload::ViewMessage { .. }))
+        .map(|c| (c.what.clone(), c.from.as_ref().map(|f| (f.client, f.principal.clone()))))
+        .collect();
+    let message = |instance, data| CallPayload::ViewMessage { instance, data, gesture: true, req: Some(4) };
+    assert_eq!(
+        messages,
+        vec![
+            (message(mine.instance, serde_json::json!({ "n": 1 })), Some((Some(1), FromPrincipal::Owner))),
+            (
+                message(theirs.instance, serde_json::json!("plain")),
+                Some((Some(2), FromPrincipal::Guest { access: agentloft_protocol::GuestAccess::Read }))
+            ),
+        ],
+        "each page's own From"
+    );
+    assert_eq!(*w.effects.0.lock().unwrap(), vec!["gesture 1".to_string(), "gesture 2".to_string()]);
+}
+
+#[tokio::test]
+async fn a_dollar_key_is_refused() {
+    let w = world();
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    settle().await;
+    let e = post(&w, 1, mine.instance, placement, serde_json::json!({ "$cc": 1 })).unwrap_err();
+    assert_eq!(e.code, ErrorCode::BadParams);
+    post(&w, 1, mine.instance, placement, serde_json::json!({ "a": { "$deep": 1 } })).unwrap();
+    let back = |data| agentloft_protocol::HostViewsPostParams {
+        placement,
+        instance: mine.instance,
+        data,
+        re: None,
+        error: None,
+    };
+    assert_eq!(w.views.deliver(&key(), back(serde_json::json!({ "$x": 1 }))).unwrap_err().code, ErrorCode::BadParams);
+}
+
+#[tokio::test]
+async fn a_backends_post_reaches_only_that_page() {
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    let other = w.views.attach(attacher(2, false), placement).unwrap();
+    settle().await;
+    let page = crate::outbox::Outbox::new(Identity::LocalShell, Arc::new(Over(w.d.clone())), Default::default());
+    w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, page.clone());
+    let elsewhere = crate::outbox::Outbox::new(Identity::LocalShell, Arc::new(Over(w.d.clone())), Default::default());
+    w.fanout.add_connection(ConnectionId(2), Identity::LocalShell, elsewhere.clone());
+    let back = |instance, data| agentloft_protocol::HostViewsPostParams {
+        placement,
+        instance,
+        data,
+        re: Some(4),
+        error: None,
+    };
+    w.views.deliver(&key(), back(mine.instance, serde_json::json!({ "ok": true }))).unwrap();
+    let sent: Vec<serde_json::Value> = page.queued_text().iter().map(|t| serde_json::from_str(t).unwrap()).collect();
+    let messages: Vec<_> = sent.iter().filter(|e| e["topic"] == "view.message").collect();
+    assert_eq!(messages.len(), 1, "{sent:?}");
+    assert_eq!(messages[0]["data"]["re"], 4);
+    assert_eq!(messages[0]["data"]["instance"], mine.instance.0);
+    assert!(elsewhere.queued_text().iter().all(|t| !t.contains("view.message")), "never another client's page");
+    let theirs = HostKey { plugin: PluginId("b".into()), project: None };
+    assert!(w.views.deliver(&theirs, back(mine.instance, serde_json::json!(1))).is_err(), "another plugin's placement");
+    w.views.detach(ConnectionId(2), placement, other.instance).unwrap();
+    assert!(w.views.deliver(&key(), back(other.instance, serde_json::json!(1))).is_err(), "a page that is gone");
+}
+
+/// The domain as an outbox's lookup: who has which grant, what a target is.
+struct Over(Arc<SqlDomains>);
+
+impl crate::access::Lookup for Over {
+    fn grant(&self, who: &Identity) -> Option<crate::access::Grant> {
+        crate::ports::Model::grant(&*self.0, who)
+    }
+}
+
+impl crate::access::Resolve for Over {
+    fn resolve(&self, target: &agentloft_protocol::Target) -> Option<crate::access::Resolved> {
+        crate::ports::Model::resolve(&*self.0, target)
+    }
 }
