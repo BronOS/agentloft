@@ -5,7 +5,7 @@ import type { HostStatus, PlacementId, PluginInfo, ProjectInfo } from '@agentlof
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useApp } from '../../context.ts'
 import { navigate } from '../../router.ts'
-import { sessionApi } from './api.ts'
+import { connected, sessionApi } from './api.ts'
 import { Discover, DiscoverDetail } from './Discover.tsx'
 import type { FlowEnv } from './flows.tsx'
 import { Installed } from './Installed.tsx'
@@ -50,7 +50,10 @@ const failed = (hosts: readonly HostStatus[] | undefined) => (hosts ?? []).some(
 
 function useEnv(from: ProjectInfo | null): { env: FlowEnv; trusted: boolean } {
   const { session, model } = useApp()
-  const api = useMemo(() => sessionApi(session), [session])
+  // A new api on each connection: what the screens read, they read again over it (a fresh load connects after they
+  // are drawn; a reconnect may follow changes).
+  const [api, setApi] = useState(() => sessionApi(session))
+  useEffect(() => session.onClient((c) => c && setApi(sessionApi(session))), [session])
   const env = useMemo<FlowEnv>(() => ({ api, project: from ? { id: from.id, name: from.name } : null, projects: model.projects }), [api, from, model.projects])
   return { env, trusted: model.me.kind === 'localShell' || (model.me.kind === 'owner' && model.me.trusted) }
 }
@@ -96,8 +99,8 @@ export function useSettingsView(p: PluginInfo | undefined, project: string | nul
   useEffect(() => {
     if (key === null || id === null || project === null) return
     let live = true
-    session
-      .call('plugin.list', { project })
+    connected(session)
+      .then(() => session.call('plugin.list', { project }))
       .then((r) => live && setRead({ key, view: r.plugins.find((x) => x.id === id)?.settingsView ?? null }))
       .catch(() => live && setRead({ key, view: null }))
     return () => {

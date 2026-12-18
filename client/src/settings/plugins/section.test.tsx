@@ -40,19 +40,31 @@ describe('Settings › Plugins', () => {
   })
 
   it('a plugin’s page is drawn under its nav entry; an id not installed is the index’s', async () => {
-    const { unmount } = renderInApp(<Settings section="plugin" sub="reviewer" />, { plugins: [plugin()], answer })
+    const { unmount } = renderInApp(<Settings section="plugin" sub="reviewer" />, { plugins: [plugin()], answer, live: true })
     await settle()
     expect(screen.getByRole('heading', { level: 1, name: 'Reviewer' })).toBeTruthy()
     expect(screen.getByRole('link', { name: /Reviewer/ }).getAttribute('aria-current')).toBe('page')
     expect(screen.getByRole('link', { name: /^Plugins/ }).getAttribute('aria-current')).toBeNull()
     unmount()
-    const { calls } = renderInApp(<Settings section="plugin" sub="dev.x.other" />, { plugins: [plugin()], answer: (m) => (m === 'plugin.index.list' ? { entries: [], hidden: [], source: 'index' } : undefined) })
+    const { calls } = renderInApp(<Settings section="plugin" sub="dev.x.other" />, { plugins: [plugin()], live: true, answer: (m) => (m === 'plugin.index.list' ? { entries: [], hidden: [], source: 'index' } : undefined) })
     await settle()
     expect(calls.map((c) => c.method)).toContain('plugin.index.list')
   })
 
+  it('Discover on a fresh load: the index is read once the window connects, never refused as not connected', async () => {
+    const index = { entries: [], hidden: [], source: 'index' }
+    const { calls, setClient } = renderInApp(<Settings section="plugins" sub="discover" />, { plugins: [], answer: (m) => (m === 'plugin.index.list' ? index : undefined) })
+    await settle()
+    expect(calls.filter((c) => c.method === 'plugin.index.list')).toHaveLength(0)
+    expect(screen.queryByText(/not connected/)).toBeNull()
+    act(() => setClient('new'))
+    await settle()
+    expect(calls.filter((c) => c.method === 'plugin.index.list').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/not connected/)).toBeNull()
+  })
+
   it('Installed calls the daemon through the session', async () => {
-    const { calls } = renderInApp(<Settings section="plugins" />, { plugins: [plugin({ on: [] })] })
+    const { calls } = renderInApp(<Settings section="plugins" />, { plugins: [plugin({ on: [] })], live: true })
     fireEvent.click(screen.getByRole('switch', { name: 'Reviewer on in harbor' }))
     await settle()
     expect(calls).toContainEqual({ method: 'plugin.enable', params: { plugin: 'reviewer', project: 'p1', on: true } })
@@ -64,6 +76,7 @@ describe('Settings › Plugins', () => {
 
     it('a project plugin’s is the picked project’s, asked for with plugin.list', async () => {
       const { calls } = renderInApp(<Settings section="plugin" sub="reviewer" />, {
+        live: true,
         plugins: [plugin({ scope: 'project' })],
         views: [{ ...rules, hosts: [...rules.hosts] }],
         answer: (m, params) =>
@@ -77,6 +90,25 @@ describe('Settings › Plugins', () => {
       expect(calls).toContainEqual({ method: 'plugin.list', params: { project: 'p1' } })
       expect(screen.getByRole('region', { name: 'Rules' })).toBeTruthy()
       expect(drawn()).not.toBeNull()
+    })
+
+    it('on a fresh load, it is asked for once the window connects', async () => {
+      const { calls, setClient } = renderInApp(<Settings section="plugin" sub="reviewer" />, {
+        plugins: [plugin({ scope: 'project' })],
+        views: [{ ...rules, hosts: [...rules.hosts] }],
+        answer: (m) =>
+          m === 'plugin.list'
+            ? { plugins: [plugin({ scope: 'project', settingsView: 9 })], secrets: { backend: 'file', state: 'ready' } }
+            : m === 'view.attach'
+              ? attach
+              : answer(m),
+      })
+      await settle()
+      expect(calls.map((c) => c.method)).not.toContain('plugin.list')
+      act(() => setClient('new'))
+      await settle()
+      expect(calls).toContainEqual({ method: 'plugin.list', params: { project: 'p1' } })
+      expect(screen.getByRole('region', { name: 'Rules' })).toBeTruthy()
     })
 
     it('an app plugin’s comes with it, and nothing is asked', async () => {

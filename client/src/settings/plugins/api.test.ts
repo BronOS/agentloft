@@ -1,14 +1,54 @@
-import { describe, expect, it } from 'vitest'
-import { sessionApi } from './api.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CONNECT_WAIT_MS, sessionApi } from './api.ts'
+
+afterEach(() => void vi.useRealTimers())
+
+/** A session whose connection comes when the test says. */
+function offline() {
+  const calls: string[] = []
+  const listeners = new Set<(c: unknown) => void>()
+  const session = {
+    client: null as unknown,
+    call: (m: string) => (calls.push(m), Promise.resolve({ entries: [], hidden: [], source: 'index' })),
+    onClient: (l: (c: unknown) => void) => (listeners.add(l), () => void listeners.delete(l)),
+  }
+  const connect = () => {
+    session.client = { connection: 1 }
+    for (const l of listeners) l(session.client)
+  }
+  return { api: sessionApi(session as never), calls, connect, listeners }
+}
 
 const recorder = () => {
   const calls: [string, unknown][] = []
   const answers: Record<string, unknown> = { 'plugin.settings.get': { fields: [] }, 'plugin.status': { hosts: [] }, 'plugin.log': { lines: ['a'] }, 'plugin.settings.grant': { permission: { key: 'k' } } }
-  const api = sessionApi({ call: (m: string, p: unknown) => (calls.push([m, p]), Promise.resolve(answers[m] ?? {})) } as never)
+  const api = sessionApi({ client: {}, onClient: () => () => {}, call: (m: string, p: unknown) => (calls.push([m, p]), Promise.resolve(answers[m] ?? {})) } as never)
   return { api, calls }
 }
 
 describe('sessionApi', () => {
+  it('a call made before the window is connected waits, and goes out once it is', async () => {
+    const s = offline()
+    const read = s.api.indexList()
+    await Promise.resolve()
+    expect(s.calls).toEqual([])
+    s.connect()
+    expect(await read).toEqual({ entries: [], hidden: [], source: 'index' })
+    expect(s.calls).toEqual(['plugin.index.list'])
+    expect(s.listeners.size).toBe(0)
+  })
+
+  it('no connection in time: the call is refused as not connected, and sent nowhere', async () => {
+    vi.useFakeTimers()
+    const s = offline()
+    const read = s.api.indexList()
+    const said = read.catch((e: Error) => e.message)
+    await vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS)
+    expect(await said).toMatch(/not connected/)
+    expect(s.calls).toEqual([])
+    expect(s.listeners.size).toBe(0)
+  })
+
   it('leaves out what is not given, never sends it as undefined', async () => {
     const { api, calls } = recorder()
     await api.restart('dev.x.a')
