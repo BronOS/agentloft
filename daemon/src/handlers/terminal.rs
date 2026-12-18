@@ -61,6 +61,7 @@ pub fn register(r: &mut Router<State>) {
             entry: None,
             size: Some(size),
             colours: state.appearance(caller.connection).unwrap_or_default(),
+            cwd: None,
         };
         let (terminal, _) = state.open_at(caller, open)?;
         Ok(TerminalOpenResult { terminal })
@@ -104,6 +105,7 @@ pub fn register(r: &mut Router<State>) {
             entry: once.then(|| EntryId(entry.id.clone())),
             size: Some(size),
             colours: state.appearance(caller.connection).unwrap_or_default(),
+            cwd: None,
         };
         let (terminal, existing) = state.open_at(caller, open)?;
         if overlay && !existing {

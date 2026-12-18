@@ -3,7 +3,7 @@
 //! one a program set, which often names a path). `open` runs a shell or a command as the person, in a tab, beside or
 //! into a terminal, or over the project (the overlay places it shares with agents); a `key` answers the terminal it
 //! opened while that lives; its outcome comes on the answered `sub`. `close` closes one it opened, never an agent's.
-//! A `cwd` is not built yet: it is refused with `notBuilt` (a terminal runs in its project's folder).
+//! A `cwd` is a folder inside one of the plugin's grants, through the fence (D86); none: the project's folder.
 
 use std::collections::BTreeSet;
 
@@ -97,12 +97,11 @@ pub fn register(r: &mut Router<State>) {
     r.add::<HostTerminalsOpen>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
         let project = project_of(&key, p.project.clone())?;
-        if p.cwd.is_some() {
-            return Err(HandlerError(
-                WireError::new(ErrorCode::Unavailable, "a terminal runs in its project's folder for now")
-                    .because(reason::NOT_BUILT),
-            ));
-        }
+        // Inside a grant, through the fence a child's `cwd` passes (D86).
+        let cwd = match p.cwd.as_ref() {
+            Some(asked) => Some(super::processes::cwd_of(s, &key, Some(&project), Some(asked)).map_err(HandlerError)?),
+            None => None,
+        };
         let keyed = p.key.clone().map(|k| (key.plugin.clone(), project.clone(), k));
         let live = |t: TerminalId| s.model.terminal_records().iter().any(|r| r.id == t);
         let known = keyed.as_ref().and_then(|k| s.plugins.terminal_keys.lock().expect("keys lock").get(k).copied());
@@ -130,6 +129,7 @@ pub fn register(r: &mut Router<State>) {
                     entry: None,
                     size: None,
                     colours: Default::default(),
+                    cwd,
                 };
                 let (t, _) = s.open_at(caller, open)?;
                 if let Some(k) = keyed {

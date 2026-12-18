@@ -171,6 +171,8 @@ pub struct Open {
     /// The first viewport. Without one it starts at [`RESTORED_SIZE`], and the first owner that attaches sizes it.
     pub size: Option<(u16, u16)>,
     pub colours: Colours,
+    /// A folder inside a grant, already through the fence (a plugin's `cwd`, D86); none: the project's folder.
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 /// A connection that hears a frame.
@@ -427,8 +429,13 @@ impl State {
     /// with the agent's label as the title. A panel or overlay entry that is running is answered as it is
     /// (`existing`), an overlay raised, and nothing starts; if that run is closing, this waits for it to go and tries
     /// once more.
+    /// The folder a terminal runs in: the one its opener named while that is still a folder, else its project's.
+    pub(crate) fn dir_of(&self, record: &crate::ports::TerminalRecord) -> Option<std::path::PathBuf> {
+        record.cwd.clone().filter(|d| d.is_dir()).or_else(|| self.model.project(&record.project).map(|p| p.folder))
+    }
+
     pub fn open_at(&self, caller: &Caller, open: Open) -> Result<(TerminalId, bool), HandlerError> {
-        let Open { project, launch, title, frame_title, at, entry, size, colours } = open;
+        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd } = open;
         let (launch, agent, title) = match launch {
             Launch::Agent { agent, model, effort } => {
                 use crate::handlers::agents::table;
@@ -439,9 +446,10 @@ impl State {
             }
             other => (other, None, title),
         };
-        let dir = self.model.project(&project).ok_or("no such project")?.folder;
+        let folder = self.model.project(&project).ok_or("no such project")?.folder;
+        let dir = cwd.clone().unwrap_or(folder);
         if !dir.is_dir() {
-            return Err(format!("the project's folder {} is not a directory", dir.display()).into());
+            return Err(format!("the folder {} is not a directory", dir.display()).into());
         }
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(SHUTTING_DOWN.into());
@@ -449,7 +457,8 @@ impl State {
         if self.spawner.backend.is_none() {
             return Err("no pty backend in this build".into());
         }
-        let new = NewTerminal { project, launch, title, frame_title, by: caller.identity.clone(), at, entry, agent };
+        let by = caller.identity.clone();
+        let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd };
         for attempt in 0..2 {
             let record = match self.records.create_terminal(new.clone())? {
                 Created::New(record) => record,
@@ -600,6 +609,7 @@ impl State {
             at: At::Main(MoveTo::Tab { before: None }),
             entry: None,
             agent: None,
+            cwd: None,
         };
         let record = match self.records.create_terminal(new).map_err(|e| format!("{e:?}"))? {
             Created::New(record) => record,
@@ -788,9 +798,9 @@ impl State {
             (None, Some(d)) => d.run,
             (None, None) => return Err("the tab is still opening".into()),
         };
-        let dir = self.model.project(&record.project).map(|p| p.folder).ok_or("terminal closed")?;
+        let dir = self.dir_of(&record).ok_or("terminal closed")?;
         if !dir.is_dir() {
-            return Err(format!("the project's folder {} is not a directory", dir.display()));
+            return Err(format!("the folder {} is not a directory", dir.display()));
         }
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(SHUTTING_DOWN.into());

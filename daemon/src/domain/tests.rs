@@ -376,6 +376,37 @@ fn layout_of(d: &SqlDomains, p: &ProjectId) -> agentloft_protocol::ProjectLayout
     d.snapshot(&AllRunning, &mut || 0).layouts.into_iter().find(|l| &l.project == p).expect("its layout")
 }
 
+/// D86: the folder a plugin's terminal runs in is kept; a restart runs there while it is still a folder.
+#[test]
+fn a_terminals_folder_survives_a_reopen() {
+    use crate::ports::{Model, NewTerminal, Records};
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (p, id, inner);
+    {
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        p = d.add(folder(&root, "a")).unwrap().id;
+        inner = folder(&root, "a/web");
+        let new = NewTerminal {
+            cwd: Some(inner.clone()),
+            ..NewTerminal::tab(&p, crate::ports::Launch::Shell, None, &Identity::LocalShell)
+        };
+        id = match d.create_terminal(new).unwrap() {
+            crate::ports::Created::New(r) => r.id,
+            other => panic!("{other:?}"),
+        };
+    }
+    let d = Arc::new(SqlDomains::open(data.path(), clock()).unwrap());
+    let record = d.terminal_records().into_iter().find(|r| r.id == id).unwrap();
+    assert_eq!(record.cwd.as_deref(), Some(inner.as_path()));
+    let s = state(&d);
+    assert_eq!(s.dir_of(&record), Some(inner.clone()));
+    std::fs::remove_dir(&inner).unwrap();
+    assert_eq!(s.dir_of(&record), Some(root.path().join("a")), "gone: the project's folder");
+    let plain = shell(&d, &p);
+    assert_eq!(d.terminal_records().into_iter().find(|r| r.id == plain).unwrap().cwd, None);
+}
+
 #[test]
 fn a_layout_survives_a_reopen() {
     use crate::ports::{LayoutChange, Layouts};

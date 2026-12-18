@@ -475,7 +475,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
     }
 
     let mut stmt = c.prepare(
-        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by, t.frame_title, t.frame_by, t.agent
+        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by, t.frame_title, t.frame_by, t.agent, t.cwd
          FROM terminals t JOIN projects p ON p.id = t.project_id
          ORDER BY p.position, p.created_at, t.id",
     )?;
@@ -484,10 +484,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
             (r.get::<_, u32>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?),
             (r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?),
             (r.get::<_, Option<String>>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?),
+            r.get::<_, Option<String>>(9)?,
         ))
     })?;
     for row in rows {
-        let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent)) = row?;
+        let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent), cwd) = row?;
         let launch = match (kind.as_str(), argv) {
             ("command", Some(argv)) => match serde_json::from_str::<Vec<String>>(&argv) {
                 Ok(argv) if !argv.is_empty() => Launch::Command { argv },
@@ -512,6 +513,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
                 buttons: Vec::new(),
                 by,
             }),
+            cwd: cwd.map(std::path::PathBuf::from),
         });
     }
 
