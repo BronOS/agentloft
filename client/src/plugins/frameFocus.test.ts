@@ -88,7 +88,23 @@ describe('focus entering a plugin’s frame', () => {
     expect(document.activeElement).toBe(term)
   })
 
-  it('a pointer resting on a frame while the person types elsewhere lets no grab through', { timeout: 2000 }, () => {
+  it('a Tab the terminal keeps (completion: the focus stays) lets no grab through before its keyup', { timeout: 2000 }, () => {
+    const grabbed: HTMLIFrameElement[] = []
+    const stop = onFrameGrab((f) => void grabbed.push(f))
+    // The terminal keeps Tab for its shell's completion.
+    term.addEventListener('keydown', (e) => e.key === 'Tab' && e.preventDefault())
+    term.focus()
+    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }))
+    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    vi.runAllTimers()
+    // Tab still held: the page grabs.
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+    expect(grabbed).toEqual([frame])
+    stop()
+  })
+
+    it('a pointer resting on a frame while the person types elsewhere lets no grab through', { timeout: 2000 }, () => {
     term.focus()
     over(frame)
     term.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))

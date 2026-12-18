@@ -50,7 +50,8 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   let over: EventTarget | null = null
   // The person typed here since the pointer came over `over`: it is resting there, not pressing.
   let typed = false
-  // A Tab pressed here, for the one move it makes: its keyup goes to the frame it moved into, if it did.
+  // A Tab that moved the focus, for that one move. Only one nobody kept (a terminal keeps it for its shell's completion,
+  // and the focus stays), read once its keydown is done, and only until the move it makes has been checked.
   let tab = false
   // The frame the person (or this window) moved the focus into, for as long as it stays there.
   let entered: HTMLIFrameElement | null = null
@@ -64,11 +65,16 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     if (e.relatedTarget === null) over = null
   }
   const onDown = (e: KeyboardEvent) => {
-    if (e.key === 'Tab') tab = true
-    else if (!MODIFIERS.has(e.key)) typed = true
-  }
-  const onUp = (e: KeyboardEvent) => {
-    if (e.key === 'Tab') tab = false
+    if (e.key !== 'Tab') {
+      if (!MODIFIERS.has(e.key)) typed = true
+      return
+    }
+    // The move a Tab makes comes after its keydown, and the check of it a task later: this task runs between.
+    win.setTimeout(() => {
+      if (e.defaultPrevented) return
+      tab = true
+      win.setTimeout(() => void (tab = false), 0)
+    }, 0)
   }
   const onFocusIn = (e: FocusEvent) => {
     const t = e.target
@@ -117,7 +123,6 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   doc.addEventListener('pointerover', onOver, true)
   doc.addEventListener('pointerout', onOut, true)
   doc.addEventListener('keydown', onDown, true)
-  doc.addEventListener('keyup', onUp, true)
   doc.addEventListener('focusin', onFocusIn, true)
   doc.addEventListener('focusout', onBlur, true)
   win.addEventListener('blur', onBlur)
@@ -125,7 +130,6 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     doc.removeEventListener('pointerover', onOver, true)
     doc.removeEventListener('pointerout', onOut, true)
     doc.removeEventListener('keydown', onDown, true)
-    doc.removeEventListener('keyup', onUp, true)
     doc.removeEventListener('focusin', onFocusIn, true)
     doc.removeEventListener('focusout', onBlur, true)
     win.removeEventListener('blur', onBlur)
