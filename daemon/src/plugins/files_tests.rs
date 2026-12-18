@@ -313,6 +313,28 @@ fn remove_takes_a_file_a_link_or_an_empty_folder() {
     assert_eq!(fs::read_to_string(w.base.join("outside/secret")).unwrap(), "SECRET", "a link's target stays");
 }
 
+/// A grant above the data folder: renaming or removing a folder that holds it is refused (it would give the data folder
+/// a name no spelling matches), and when someone else renames one, the data folder is still refused by identity.
+#[test]
+fn a_folder_holding_the_data_folder_is_never_renamed_and_its_new_name_is_no_way_in() {
+    let w = World::new();
+    fs::create_dir_all(w.at("x/sub/data")).unwrap();
+    fs::write(w.at("x/sub/data/local-token"), "TOKEN").unwrap();
+    fs::write(w.at("x/note"), "n").unwrap();
+    let root = w.root(true).never(vec![w.at("x/sub/data")]).unwrap();
+    assert_eq!(read(&root, &rel("x/sub/data/local-token"), 1 << 20).err(), Some(Refusal::Outside));
+    assert_eq!(rename(&root, &rel("x/sub"), &rel("x/sub2")), Err(Refusal::Outside));
+    assert_eq!(rename(&root, &rel("x"), &rel("y")), Err(Refusal::Outside));
+    assert_eq!(remove(&root, &rel("x/sub")), Err(Refusal::Outside));
+    assert!(w.at("x/sub/data/local-token").exists(), "nothing moved");
+    rename(&root, &rel("x/note"), &rel("x/note2")).unwrap();
+
+    fs::rename(w.at("x/sub"), w.at("x/sub2")).unwrap();
+    assert_eq!(read(&root, &rel("x/sub2/data/local-token"), 1 << 20).err(), Some(Refusal::Outside));
+    assert_eq!(put(&root, "x/sub2/data/new", "x", &IfRevision::Any), Err(Refusal::Outside));
+    assert!(!w.at("x/sub2/data/new").exists());
+}
+
 #[test]
 fn rename_never_overwrites() {
     let w = World::new();
