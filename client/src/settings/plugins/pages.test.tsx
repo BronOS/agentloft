@@ -98,6 +98,47 @@ describe('Discover', () => {
   })
 })
 
+describe('the plugin index', () => {
+  it('Change… saves the address, then Discover reads the index again from it', async () => {
+    const f = fakeApi()
+    render(<Discover plugins={[]} env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+    const field = screen.getByLabelText('Git repository') as HTMLInputElement
+    expect(field.value).toBe('https://github.com/BronOS/agentloft-plugins')
+    const use = screen.getByRole('button', { name: 'Use this index' }) as HTMLButtonElement
+    expect(use.disabled).toBe(true)
+    fireEvent.change(field, { target: { value: ' https://github.com/me/plugins ' } })
+    fireEvent.click(use)
+    await settle()
+    expect(f.calls.slice(1)).toEqual([
+      ['setIndex', 'https://github.com/me/plugins'],
+      ['indexList', true],
+    ])
+    expect(screen.queryByLabelText('Git repository')).toBeNull()
+  })
+
+  it('an address the daemon refuses keeps the dialog open, with its words', async () => {
+    const f = fakeApi({ setIndex: async () => Promise.reject(new Error('not a public git repository')) })
+    render(<Discover plugins={[]} env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+    fireEvent.change(screen.getByLabelText('Git repository'), { target: { value: 'ssh://x' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Use this index' }))
+    await settle()
+    expect(screen.getByText('not a public git repository')).toBeTruthy()
+    expect(screen.getByLabelText('Git repository')).toBeTruthy()
+  })
+
+  it('an index that cannot be read can still be changed', async () => {
+    const f = fakeApi({ indexList: async () => Promise.reject(new Error('the index could not be fetched')) })
+    render(<Discover plugins={[]} env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Change the index…' }))
+    expect(screen.getByLabelText('Git repository')).toBeTruthy()
+  })
+})
+
 describe('a plugin’s page', () => {
   const setup = [
     { id: 'connect', title: 'Connect an account', text: 'It signs in through your browser.', button: 'Connect…' },

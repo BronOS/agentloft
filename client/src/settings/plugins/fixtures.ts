@@ -92,6 +92,7 @@ export function fakeApi(over: Partial<PluginApi> = {}): { api: PluginApi; calls:
     setup: async () => {},
     check: async () => ({ ok: true, message: 'It works.' }),
     visibility: async () => {},
+    setIndex: async () => {},
     indexList: async () => ({ entries: ENTRIES, hidden: [{ id: 'legacy', name: 'Legacy sync', needs: '0.4.3' }], fetched: '2026-12-17T10:00:00Z', source: 'https://github.com/BronOS/agentloft-plugins' }),
   }
   const merged = { ...base, ...over }

@@ -8,30 +8,39 @@ import { Icon, Notice } from '../../ui/kit.tsx'
 import { Head } from '../parts.tsx'
 import { PluginIcon } from './Approve.tsx'
 import { stageThen, useFlows, type FlowEnv } from './flows.tsx'
+import { IndexDialog } from './IndexDialog.tsx'
 import { PluginTabs } from './Installed.tsx'
 import type { IndexEntry, PluginApi, PluginInfo } from './shapes.ts'
 import './plugins.css'
 
 type Index = Awaited<ReturnType<PluginApi['indexList']>>
 
-function useIndex(api: PluginApi): { index: Index | null; error: string | null } {
+/** The index as the daemon read it; `round` > 0 asks it to fetch again (after the address changed). */
+function useIndex(api: PluginApi, round = 0): { index: Index | null; error: string | null } {
   const [index, setIndex] = useState<Index | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     let gone = false
-    api.indexList().then(
-      (i) => !gone && setIndex(i),
+    const read = round > 0 ? api.indexList(true) : api.indexList()
+    read.then(
+      (i) => {
+        if (gone) return
+        setIndex(i)
+        setError(null)
+      },
       (e: unknown) => !gone && setError(why(e)),
     )
     return () => {
       gone = true
     }
-  }, [api])
+  }, [api, round])
   return { index, error }
 }
 
 export function Discover({ plugins, env }: { plugins: readonly PluginInfo[]; env: FlowEnv }): ReactNode {
-  const { index, error } = useIndex(env.api)
+  const [round, setRound] = useState(0)
+  const [changing, setChanging] = useState(false)
+  const { index, error } = useIndex(env.api, round)
   const [query, setQuery] = useState('')
   const installed = new Set(plugins.map((p) => p.id))
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -39,6 +48,11 @@ export function Discover({ plugins, env }: { plugins: readonly PluginInfo[]; env
     (e) => !installed.has(e.id) && words.every((w) => `${e.name} ${e.description} ${e.author ?? ''}`.toLowerCase().includes(w)),
   )
   const hidden = index?.hidden ?? []
+  const change = (
+    <button type="button" className="al-small al-ghost" onClick={() => setChanging(true)}>
+      Change…
+    </button>
+  )
   return (
     <>
       <Head title="Plugins" sub="Only plugins you have not installed are listed here." />
@@ -48,10 +62,22 @@ export function Discover({ plugins, env }: { plugins: readonly PluginInfo[]; env
           <Icon name="git" />
           From the index at <code>{index.source.replace(/^https:\/\//, '')}</code>
           {index.fetched ? `, checked ${new Date(index.fetched).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.` : ', not fetched yet.'}
+          {change}
         </p>
       ) : null}
+      {changing ? (
+        <IndexDialog
+          api={env.api}
+          current={index?.source ?? ''}
+          onClose={() => setChanging(false)}
+          onDone={() => {
+            setChanging(false)
+            setRound((r) => r + 1)
+          }}
+        />
+      ) : null}
       {error ? (
-        <Notice tone="error" title="Can’t read the plugin index">
+        <Notice tone="error" title="Can’t read the plugin index" actions={[{ label: 'Change the index…', onClick: () => setChanging(true) }]}>
           {error}
         </Notice>
       ) : null}

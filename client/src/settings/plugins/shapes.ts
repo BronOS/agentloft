@@ -48,4 +48,6 @@ export interface PluginApi {
   /** Whether guests see an aware plugin's views in a project; turning it on widens what guests see. */
   visibility(plugin: PluginId, project: ProjectId, guests: boolean, approval?: string): Promise<void>
   indexList(refresh?: boolean): Promise<PluginIndexListResult>
+  /** The index's address (a setting of the app's). */
+  setIndex(url: string): Promise<void>
 }

@@ -42,5 +42,6 @@ export function sessionApi(session: Pick<Session, 'call'>): PluginApi {
     visibility: async (plugin, project, guests, approval) =>
       void (await c('plugin.visibility', { plugin, project, guests, ...(approval === undefined ? {} : { approval }) })),
     indexList: (refresh) => c('plugin.index.list', refresh === undefined ? {} : { refresh }),
+    setIndex: async (url) => void (await c('settings.set', { key: 'pluginIndex', value: url })),
   }
 }
