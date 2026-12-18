@@ -28,6 +28,7 @@ pub mod outbox;
 // Until the plugin skeleton lands with its own `plugins/mod.rs`: the runtime's pure parts, built and tested here.
 pub mod plugins {
     pub mod deno;
+    pub mod link;
 }
 pub mod ports;
 pub mod projects;

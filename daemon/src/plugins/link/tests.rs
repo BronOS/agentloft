@@ -1,0 +1,350 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use futures_util::StreamExt;
+use tokio::io::AsyncWriteExt;
+use tokio_tungstenite::tungstenite::Message;
+
+use super::*;
+
+/// Every test ends within this, so a red one fails in seconds.
+const LIMIT: Duration = Duration::from_secs(10);
+
+async fn decode_all(bytes: &[u8]) -> Result<Vec<Frame>, LinkError> {
+    let mut r = bytes;
+    let mut frames = Vec::new();
+    while let Some(f) = read_frame(&mut r).await? {
+        frames.push(f);
+    }
+    Ok(frames)
+}
+
+fn raw(kind: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = ((payload.len() + 1) as u32).to_be_bytes().to_vec();
+    out.push(kind);
+    out.extend_from_slice(payload);
+    out
+}
+
+fn bytes_payload(stream: u32, flags: u8, len: usize) -> Vec<u8> {
+    let mut p = stream.to_be_bytes().to_vec();
+    p.push(flags);
+    p.extend(std::iter::repeat_n(7u8, len));
+    p
+}
+
+#[tokio::test]
+async fn frames_survive_any_split_of_the_pipe() {
+    let frames = vec![
+        Frame::Json(r#"{"type":"request","id":1,"method":"host.ready","params":{}}"#.into()),
+        Frame::Bytes { stream: 3, flags: 0, data: Bytes::from(vec![0u8, 255, 10, 13]) },
+        Frame::Bytes { stream: 3, flags: END, data: Bytes::new() },
+        Frame::Bytes { stream: 5, flags: 0, data: Bytes::from(vec![42u8; MAX_CHUNK]) },
+        Frame::Credit { stream: 2, bytes: 65536 },
+        Frame::Ping,
+        Frame::Pong,
+        Frame::Json("{}".into()),
+    ];
+    let wire: Vec<u8> = frames.iter().flat_map(Frame::encode).collect();
+    // Written in odd pieces through a small pipe, read as frames on the other end.
+    let (mut w, mut r) = tokio::io::duplex(1000);
+    let writer = tokio::spawn(async move {
+        for (i, piece) in wire.chunks(1 + 997 % 13).enumerate() {
+            w.write_all(piece).await.unwrap();
+            if i % 7 == 0 {
+                tokio::task::yield_now().await;
+            }
+        }
+    });
+    let mut got = Vec::new();
+    while let Some(f) = tokio::time::timeout(LIMIT, read_frame(&mut r)).await.unwrap().unwrap() {
+        got.push(f);
+        if got.len() == frames.len() {
+            break;
+        }
+    }
+    writer.await.unwrap();
+    assert_eq!(got, frames);
+}
+
+#[tokio::test]
+async fn a_frame_past_its_credit_is_a_crash() {
+    // A length that lies, past the cap: refused before its payload is read (none follows here).
+    let huge = ((MAX_JSON + 64) as u32).to_be_bytes();
+    assert_eq!(decode_all(&huge).await, Err(LinkError::Length((MAX_JSON + 64) as u32)));
+    assert_eq!(decode_all(&0u32.to_be_bytes()).await, Err(LinkError::Length(0)));
+    // A length longer than what follows: the pipe ends inside the frame.
+    let mut short = 100u32.to_be_bytes().to_vec();
+    short.extend_from_slice(&[0u8; 10]);
+    assert_eq!(decode_all(&short).await, Err(LinkError::Truncated));
+    // A chunk above 256 KiB.
+    let big = raw(1, &bytes_payload(3, 0, MAX_CHUNK + 1));
+    assert_eq!(decode_all(&big).await, Err(LinkError::PastCredit(3)));
+    // Malformed payloads and kinds.
+    assert_eq!(decode_all(&raw(9, b"")).await, Err(LinkError::UnknownKind(9)));
+    assert_eq!(decode_all(&raw(3, b"x")).await, Err(LinkError::Payload(3)));
+    assert_eq!(decode_all(&raw(2, b"1234")).await, Err(LinkError::Payload(2)));
+    assert_eq!(decode_all(&raw(1, b"123")).await, Err(LinkError::Payload(1)));
+    assert_eq!(decode_all(&raw(1, &bytes_payload(3, 4, 0))).await, Err(LinkError::Payload(1)), "an unknown flag");
+    assert_eq!(decode_all(&raw(0, &[0xff, 0xfe])).await, Err(LinkError::Payload(0)), "JSON that is not UTF-8");
+
+    // Bytes past a stream's credit, over two frames of allowed size.
+    let (out, _q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    daemon.bytes(3, 0, Bytes::from(vec![0u8; MAX_CHUNK])).unwrap();
+    assert_eq!(daemon.bytes(3, 0, Bytes::from(vec![0u8; 1])), Err(LinkError::PastCredit(3)));
+}
+
+#[tokio::test]
+async fn a_host_may_not_use_the_daemons_stream_ids_or_write_after_an_end() {
+    let (out, _q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    assert_eq!(daemon.bytes(4, 0, Bytes::from_static(b"x")), Err(LinkError::Parity(4)));
+    assert_eq!(daemon.credit(5, 10), Err(LinkError::Parity(5)), "credit only for the daemon's own streams");
+    daemon.bytes(7, END, Bytes::from_static(b"last")).unwrap();
+    assert_eq!(daemon.bytes(7, 0, Bytes::from_static(b"more")), Err(LinkError::AfterEnd(7)));
+    // Credit for bytes never sent.
+    let sink = daemon.open().unwrap();
+    assert_eq!(daemon.credit(sink.id(), 1), Err(LinkError::Credit(sink.id())));
+}
+
+#[tokio::test]
+async fn bytes_for_a_stream_that_was_aborted_are_dropped() {
+    let (out, _q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    // An abort that overtook its stream's bytes: the stream is over, the late bytes open nothing.
+    daemon.bytes(5, ABORT, Bytes::new()).unwrap();
+    let got: Vec<_> = daemon.take(5).unwrap().collect().await;
+    assert_eq!(got, vec![Err(Aborted)]);
+    daemon.bytes(5, 0, Bytes::from_static(b"late")).unwrap();
+    daemon.bytes(3, 0, Bytes::from_static(b"older")).unwrap();
+    assert_eq!(daemon.open_counts().0, 0);
+    assert!(daemon.take(3).is_none(), "an id below the newest is no new stream");
+}
+
+#[tokio::test]
+async fn at_most_32_streams_each_way() {
+    let (out, _q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    for i in 0..MAX_STREAMS as u32 {
+        daemon.bytes(2 * i + 1, 0, Bytes::from_static(b"x")).unwrap();
+    }
+    assert_eq!(daemon.bytes(999, 0, Bytes::from_static(b"x")), Err(LinkError::TooManyStreams));
+    let sinks: Vec<ByteSink> = (0..MAX_STREAMS).map(|_| daemon.open().expect("room")).collect();
+    assert!(daemon.open().is_none(), "the 33rd outgoing stream is refused");
+    let ids: std::collections::BTreeSet<u32> = sinks.iter().map(ByteSink::id).collect();
+    assert!(ids.iter().all(|id| id % 2 == 0) && ids.len() == MAX_STREAMS, "even, distinct: {ids:?}");
+    drop(sinks);
+    assert!(daemon.open().is_some(), "a closed stream frees its place");
+}
+
+/// Two sides wired back to back: everything one queues is decoded and handed to the other.
+struct Pair {
+    daemon: Arc<Streams>,
+    host: Arc<Streams>,
+    pumps: Vec<tokio::task::JoinHandle<()>>,
+    /// Data frames seen going each way, by (direction, stream): bytes.
+    seen: Arc<std::sync::Mutex<Vec<(bool, Frame)>>>,
+}
+
+fn pair() -> Pair {
+    let (dout, dq) = out();
+    let (hout, hq) = out();
+    let daemon = Streams::new(Side::Daemon, dout);
+    let host = Streams::new(Side::Host, hout);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let pump = |mut q: OutQueue, to: Arc<Streams>, down: bool, seen: Arc<std::sync::Mutex<Vec<(bool, Frame)>>>| {
+        tokio::spawn(async move {
+            let mut heard = Heard::default();
+            while let Some(bytes) = q.next().await {
+                let frame = decode_all(&bytes).await.unwrap().remove(0);
+                seen.lock().unwrap().push((down, frame.clone()));
+                heard.frame(frame, &to).unwrap();
+            }
+        })
+    };
+    let pumps = vec![pump(dq, host.clone(), true, seen.clone()), pump(hq, daemon.clone(), false, seen.clone())];
+    Pair { daemon, host, pumps, seen }
+}
+
+impl Drop for Pair {
+    fn drop(&mut self) {
+        for p in &self.pumps {
+            p.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stream_arrives_whole_in_order_under_credit() {
+    let p = pair();
+    let mut sink = p.daemon.open().unwrap();
+    let id = sink.id();
+    let data: Vec<u8> = (0..(700 * 1024)).map(|i| (i % 251) as u8).collect();
+    let expected = data.clone();
+    let send = tokio::spawn(async move {
+        sink.send(Bytes::from(data)).await.unwrap();
+        sink.finish().await.unwrap();
+    });
+    let mut source = p.host.take(id).expect("claim");
+    let mut got = Vec::new();
+    tokio::time::timeout(LIMIT, async {
+        while let Some(chunk) = source.next().await {
+            got.extend_from_slice(&chunk.unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    send.await.unwrap();
+    assert_eq!(got, expected);
+    let seen = p.seen.lock().unwrap();
+    let credits = seen.iter().filter(|(down, f)| !down && matches!(f, Frame::Credit { .. })).count();
+    assert!(credits > 0, "the reader handed credit back");
+    assert!(seen.iter().all(|(_, f)| match f {
+        Frame::Bytes { data, .. } => data.len() <= MAX_CHUNK,
+        _ => true,
+    }));
+    drop(seen);
+    assert_eq!(p.daemon.open_counts(), (0, 0));
+}
+
+#[tokio::test]
+async fn a_sender_stops_at_its_credit_until_the_reader_reads() {
+    let p = pair();
+    let mut sink = p.daemon.open().unwrap();
+    let id = sink.id();
+    let send = tokio::spawn(async move { sink.send(Bytes::from(vec![1u8; 300 * 1024])).await.map(|_| sink) });
+    // Nobody reads: once 256 KiB went out, the sender waits.
+    let sent = |seen: &Arc<std::sync::Mutex<Vec<(bool, Frame)>>>| -> usize {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .map(|(_, f)| match f {
+                Frame::Bytes { data, .. } => data.len(),
+                _ => 0,
+            })
+            .sum()
+    };
+    tokio::time::timeout(LIMIT, async {
+        while sent(&p.seen) < CREDIT as usize {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(sent(&p.seen), CREDIT as usize, "no byte past the credit");
+    assert!(!send.is_finished());
+    // The reader reads: the rest follows.
+    let mut source = p.host.take(id).unwrap();
+    let mut got = 0;
+    tokio::time::timeout(LIMIT, async {
+        while got < 300 * 1024 {
+            got += source.next().await.unwrap().unwrap().len();
+        }
+    })
+    .await
+    .unwrap();
+    let sink = tokio::time::timeout(LIMIT, send).await.unwrap().unwrap().unwrap();
+    drop(sink);
+}
+
+#[tokio::test]
+async fn a_reader_that_drops_the_stream_stops_the_sender() {
+    let p = pair();
+    let mut sink = p.daemon.open().unwrap();
+    let source = p.host.take(sink.id()).unwrap();
+    sink.send(Bytes::from_static(b"first")).await.unwrap();
+    drop(source);
+    let ended = tokio::time::timeout(LIMIT, async {
+        loop {
+            if sink.send(Bytes::from(vec![0u8; 64 * 1024])).await.is_err() {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the sender heard the abort");
+}
+
+#[tokio::test]
+async fn a_sender_that_drops_the_stream_aborts_the_reader() {
+    let p = pair();
+    let mut sink = p.host.open().unwrap();
+    let id = sink.id();
+    assert_eq!(id % 2, 1, "the host's ids are odd");
+    sink.send(Bytes::from_static(b"part")).await.unwrap();
+    drop(sink);
+    let mut source = p.daemon.take(id).unwrap();
+    let items: Vec<Result<Bytes, Aborted>> = tokio::time::timeout(LIMIT, source.by_ref().collect()).await.unwrap();
+    assert_eq!(items, vec![Ok(Bytes::from_static(b"part")), Err(Aborted)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bytes_nobody_claims_are_dropped_after_ten_seconds() {
+    let (out, mut q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    daemon.bytes(9, 0, Bytes::from_static(b"early")).unwrap();
+    daemon.sweep();
+    assert_eq!(daemon.open_counts().0, 1, "kept for a while");
+    tokio::time::advance(UNCLAIMED).await;
+    daemon.sweep();
+    assert_eq!(daemon.open_counts().0, 0);
+    let frame = decode_all(&q.next().await.unwrap()).await.unwrap().remove(0);
+    assert_eq!(frame, Frame::Bytes { stream: 9, flags: ABORT, data: Bytes::new() });
+    // A claim before the sweep gets what came early.
+    daemon.bytes(11, END, Bytes::from_static(b"all")).unwrap();
+    let got: Vec<_> = daemon.take(11).unwrap().collect().await;
+    assert_eq!(got, vec![Ok(Bytes::from_static(b"all"))]);
+}
+
+#[tokio::test]
+async fn the_link_ending_aborts_every_stream() {
+    let (out, _q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    daemon.bytes(1, 0, Bytes::from_static(b"x")).unwrap();
+    let mut source = daemon.take(1).unwrap();
+    let mut sink = daemon.open().unwrap();
+    daemon.close();
+    assert_eq!(source.next().await, Some(Ok(Bytes::from_static(b"x"))));
+    assert_eq!(source.next().await, Some(Err(Aborted)));
+    assert_eq!(sink.send(Bytes::from_static(b"y")).await, Err(Aborted));
+    assert!(daemon.open().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn byte_frames_count_as_life_at_most_once_a_second() {
+    let (out, _q) = out();
+    let daemon = Streams::new(Side::Daemon, out);
+    let mut heard = Heard::default();
+    let frame = |n: u8| Frame::Bytes { stream: 1, flags: 0, data: Bytes::from(vec![n]) };
+    assert_eq!(heard.frame(frame(1), &daemon).unwrap(), Some(Message::Pong(Bytes::new())));
+    assert_eq!(heard.frame(frame(2), &daemon).unwrap(), None);
+    tokio::time::advance(ALIVE_EVERY).await;
+    assert_eq!(heard.frame(frame(3), &daemon).unwrap(), Some(Message::Pong(Bytes::new())));
+    assert_eq!(heard.frame(Frame::Json("{}".into()), &daemon).unwrap(), Some(Message::text("{}")));
+    assert_eq!(heard.frame(Frame::Ping, &daemon).unwrap(), Some(Message::Ping(Bytes::new())));
+}
+
+#[tokio::test]
+async fn control_frames_go_out_before_bulk() {
+    let (o, mut q) = out();
+    assert!(o.bulk(&Frame::Bytes { stream: 0, flags: 0, data: Bytes::from_static(b"bulk") }).await);
+    assert!(o.control(&Frame::Json("{}".into())));
+    assert_eq!(decode_all(&q.next().await.unwrap()).await.unwrap()[0], Frame::Json("{}".into()));
+    assert!(matches!(decode_all(&q.next().await.unwrap()).await.unwrap()[0], Frame::Bytes { .. }));
+}
+
+#[test]
+fn what_the_connection_sends_becomes_a_frame_or_the_end() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    assert_eq!(to_host(Message::text("{}")), ToHost::Frame(Frame::Json("{}".into())));
+    assert_eq!(to_host(Message::Ping(Bytes::new())), ToHost::Frame(Frame::Ping));
+    let close = CloseFrame { code: CloseCode::from(4403), reason: "access removed".into() };
+    assert_eq!(to_host(Message::Close(Some(close))), ToHost::Close(Some(4403)));
+    assert_eq!(to_host(Message::Binary(Bytes::from_static(b"terminal"))), ToHost::Close(None));
+}
