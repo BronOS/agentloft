@@ -96,7 +96,8 @@ test("a tab's menu says which plugin added the item", async ({ page }) => {
 
 test('the command palette lists the plugin row and runs it', async ({ page }) => {
   await page.getByRole('tabpanel').locator('.xterm').click()
-  await page.keyboard.press('Control+Shift+KeyP')
+  // In a browser the palette is Ctrl+Alt+Shift+P: the browser keeps Ctrl+Shift+P for a private window.
+  await page.keyboard.press('Control+Alt+Shift+KeyP')
   const palette = page.getByRole('dialog', { name: 'Command palette' })
   await expect(palette).toBeVisible()
   await palette.getByRole('combobox', { name: 'Command' }).fill('probe panel')

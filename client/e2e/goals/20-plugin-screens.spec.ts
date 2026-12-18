@@ -154,7 +154,8 @@ test('from a git tag: the commit is shown, and that is what installs', async ({ 
   await dlg.getByLabel('Repository').fill(url)
   await dlg.getByLabel('Tag').fill('v1.0.0')
   await dlg.getByRole('button', { name: 'Fetch' }).click()
-  await expect(dlg.getByText(commit.slice(0, 7))).toBeVisible()
+  // The commit is shown (short, and again in the fetched summary): at least once.
+  await expect(dlg.getByText(commit.slice(0, 7)).first()).toBeVisible()
   await dlg.getByRole('button', { name: 'Next' }).click()
 
   const approve = page.getByRole('dialog', { name: 'Install Test provider?' })
@@ -168,7 +169,7 @@ test('from a git tag: the commit is shown, and that is what installs', async ({ 
   await owner.call('plugin.enable', { plugin: PROVIDER, project: harbor, on: true })
   const echoed = await probeOk(owner, harbor, ['service', 'echo', '{"n":7}'])
   expect(echoed.result.args).toEqual({ n: 7 })
-  expect(echoed.result.from.principal).toMatchObject({ kind: 'plugin', id: RUNTIME })
+  expect(echoed.result.from.principal).toMatchObject({ kind: 'plugin', plugin: RUNTIME })
 })
 
 test('a setting per project and a secret', async ({ context, page }) => {
