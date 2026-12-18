@@ -66,7 +66,7 @@ pub fn example_params(method: &str) -> Option<Value> {
         "host.services.call" => json!({"name": "s", "method": "m", "args": {}}),
         "host.services.available" | "host.services.collect" | "host.services.watch" => json!({"name": "s"}),
         "host.services.emit" => json!({"name": "s", "event": "e", "data": {}}),
-        "host.processes.spawn" => json!({"argv": ["x"], "stdin": "null"}),
+        "host.processes.spawn" => json!({"argv": ["x"]}),
         "host.processes.exec" => json!({"argv": ["x"]}),
         "host.processes.kill" => json!({"child": 1}),
         "host.processes.which" => json!({"name": "x"}),
