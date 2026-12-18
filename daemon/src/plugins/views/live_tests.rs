@@ -807,6 +807,35 @@ async fn a_shrink_ends_a_guests_instance_at_once() {
     assert!(calls(&w).contains(&CallPayload::ViewDisconnect { instance: guest.instance }));
 }
 
+/// D9: a guest hears a view's removal only when it could see the view, a main-area tab of a plugin in its closure.
+/// A hidden plugin's closes and a seen plugin's panel views say nothing to guests; the owner hears every one.
+#[tokio::test]
+async fn a_guest_hears_only_the_removal_of_a_view_it_saw() {
+    let w = world();
+    let ann = guest_of_all_tabs(&w);
+    let outbox = |who: Identity| crate::outbox::Outbox::new(who, Arc::new(Over(w.d.clone())), Default::default());
+    let (guest, owner) = (outbox(ann.clone()), outbox(Identity::LocalShell));
+    w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, owner.clone());
+    w.fanout.add_connection(ConnectionId(2), ann, guest.clone());
+    let removed = |o: &crate::outbox::Outbox| -> Vec<u64> {
+        o.queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+            .filter(|e| e["topic"] == "view.removed")
+            .map(|e| e["data"]["placement"].as_u64().unwrap())
+            .collect()
+    };
+    let tab = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let zone = w.views.open(&key(), open(&w, ViewHost::Zone, None)).unwrap().placement;
+    w.views.close(zone, "person").unwrap();
+    w.views.close(tab, "person").unwrap();
+    mark(&w, false);
+    let hidden = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.views.close(hidden, "person").unwrap();
+    assert_eq!(removed(&guest), vec![u64::from(tab.0)], "only the tab it saw");
+    assert_eq!(removed(&owner), vec![u64::from(zone.0), u64::from(tab.0), u64::from(hidden.0)]);
+}
+
 /// D87: a backend sees its views' instances (which page, who, in sight), and hears each change.
 #[tokio::test]
 async fn a_backend_watches_its_instances() {

@@ -1147,3 +1147,17 @@ fn a_plugin_kind_says_which_plugin() {
     let me = Identity::Plugin { id: pid("a"), project: Some(p("p1")) };
     assert_eq!(principal_kind(&me, &app_a()), PrincipalKind::Plugin { plugin: pid("a"), project: Some(p("p1")) });
 }
+
+/// A view's removal: the owner hears every one; a guest only as `GuestViewRemoved`, sent when it could see the view
+/// (D9), and only a guest who sees every tab of that project.
+#[test]
+fn a_views_removal_reaches_a_guest_only_when_it_saw_the_view() {
+    let data = agentloft_protocol::ViewRemovedData { project: p("p1"), placement: agentloft_protocol::PlacementId(4) };
+    assert!(ViewRemoved::view(&Grant::LocalShell, &data).is_some());
+    assert!(ViewRemoved::view(&guest_seeing_a("p1", Scope::All), &data).is_none(), "not the plain event");
+    assert!(GuestViewRemoved::view(&guest_seeing_a("p1", Scope::All), &data).is_some());
+    assert!(GuestViewRemoved::view(&guest_seeing_a("p2", Scope::All), &data).is_none(), "another project");
+    let some = guest_seeing_a("p1", Scope::Only(BTreeSet::new()));
+    assert!(GuestViewRemoved::view(&some, &data).is_none(), "it sees no views");
+    assert!(GuestViewRemoved::view(&Grant::LocalShell, &data).is_none(), "an owner keeps the view");
+}

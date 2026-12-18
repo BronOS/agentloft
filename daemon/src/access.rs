@@ -653,12 +653,13 @@ impl Visible for ViewChanged {
     }
 }
 
+/// A view's removal reaches guests only as [`GuestViewRemoved`], sent when they could see the view before it closed
+/// (D9): by the time this is sent the placement is gone, and nothing here could tell a hidden plugin's from a seen one.
 impl Visible for ViewRemoved {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
-            Grant::Guest { project, .. } => (project == &data.project).then(|| data.clone()),
-            Grant::Agent { .. } | Grant::Plugin(_) => None,
+            Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_) => None,
         }
     }
 }
@@ -680,7 +681,10 @@ impl agentloft_protocol::Event for GuestViewRemoved {
 impl Visible for GuestViewRemoved {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
-            Grant::Guest { project, .. } => (project == &data.project).then(|| data.clone()),
+            // A guest who sees only some tabs sees no views (`guest_sees_view`).
+            Grant::Guest { project, scope, .. } => {
+                (project == &data.project && *scope == Scope::All).then(|| data.clone())
+            }
             Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } | Grant::Plugin(_) => None,
         }
     }

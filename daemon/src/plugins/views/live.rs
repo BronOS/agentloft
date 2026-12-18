@@ -479,7 +479,16 @@ impl Live {
     }
 
     /// A placement closed: its instances end, its backend hears `closed { how }`, clients hear `view.removed`.
-    fn gone(&self, r: &PlacementRecord, how: &str) {
+    /// Whether a project's guests may see a placement now: a main-area tab of a plugin in their closure. Read before
+    /// it closes; only then does a guest hear its removal (D9: a hidden plugin's opens and closes never reach one).
+    fn guests_see(&self, r: &PlacementRecord) -> bool {
+        let Some(project) = &r.project else { return false };
+        let records = self.records.plugins();
+        let closure = crate::plugins::record::guest_plugins(records.iter().map(|r| r.as_ref()), project);
+        closure.contains(&r.plugin) && self.info(r).is_some_and(|v| v.place == ViewHost::Tab)
+    }
+
+    fn gone(&self, r: &PlacementRecord, how: &str, guests_saw: bool) {
         let (ended, sub) = {
             let mut inner = self.inner();
             (inner.instances.closed_placement(r.id), inner.subs.remove(&r.id))
@@ -503,7 +512,11 @@ impl Live {
             subs.remove(h.sub);
         }
         if let Some(project) = r.project.clone() {
-            broadcast::<ViewRemoved>(&*self.fanout, &ViewRemovedData { project, placement: r.id });
+            let data = ViewRemovedData { project, placement: r.id };
+            broadcast::<ViewRemoved>(&*self.fanout, &data);
+            if guests_saw {
+                broadcast::<crate::access::GuestViewRemoved>(&*self.fanout, &data);
+            }
         }
     }
 
@@ -562,12 +575,14 @@ impl Views for Live {
     fn removed(&self, plugin: &PluginId) {
         let record = self.records.plugin(plugin);
         let keep = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
+        let saw: BTreeSet<PlacementId> =
+            self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
         let mut closed = self.placements.close_plugin(plugin, &keep);
         if record.is_none() {
             closed.extend(self.placements.forget_settings(plugin));
         }
         for r in closed {
-            self.gone(&r, "plugin");
+            self.gone(&r, "plugin", saw.contains(&r.id));
         }
     }
 
@@ -648,8 +663,9 @@ impl Views for Live {
     }
 
     fn close(&self, placement: PlacementId, how: &str) -> Result<(), WireError> {
+        let saw = self.placements.placement(placement).is_some_and(|r| self.guests_see(&r));
         let r = self.placements.close_placement(placement).map_err(|_| refused("no such placement"))?;
-        self.gone(&r, how);
+        self.gone(&r, how, saw);
         Ok(())
     }
 
