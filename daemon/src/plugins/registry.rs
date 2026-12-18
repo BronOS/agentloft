@@ -478,10 +478,20 @@ impl Plugins {
     /// its storage, data folder and secrets stay unless `delete_data`.
     pub fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), WireError> {
         let row = self.installed_row(id)?;
+        // Whatever changed before a failure is told: nobody keeps a picture of a plugin that is half gone.
+        let done = self.uninstall_row(id, &row, delete_data);
+        self.publish(id);
+        done
+    }
+
+    fn uninstall_row(&self, id: &PluginId, row: &PluginRow, delete_data: bool) -> Result<(), WireError> {
         if delete_data {
+            // The data first: when it cannot go (the secret store cannot be written), the plugin stays installed and
+            // the uninstall can be tried again, and no later install of the id finds what this one left.
+            self.drop_data_files(id)?;
             self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
             self.rows.lock().expect("rows").remove(id);
-            self.drop_data_files(id)?;
+            self.storage.forget(&id.0);
         } else {
             self.store.write(|tx| rows::remove_keeping_data(tx, id)).map_err(failed)?;
             let mut removed = row.clone();
@@ -499,19 +509,22 @@ impl Plugins {
         if !matches!(row.source, PluginSource::Linked { .. }) {
             let _ = std::fs::remove_dir_all(self.dirs.packages.join(&id.0));
         }
-        self.publish(id);
         Ok(())
     }
 
-    /// Deletes what a removed plugin kept (before another source installs the id, when the person said so).
+    /// Deletes what a removed plugin kept (before another source installs the id, when the person said so): the
+    /// data first, the row after, so a failure keeps the row and its choice.
     fn delete_data(&self, id: &PluginId) -> Result<(), WireError> {
+        self.drop_data_files(id)?;
         self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
         self.rows.lock().expect("rows").remove(id);
-        self.drop_data_files(id)
+        self.storage.forget(&id.0);
+        Ok(())
     }
 
+    /// The secrets first, the one part that can refuse (a locked or unwritable store); then the data folder. Its
+    /// storage goes with its rows, and the cache of it after them.
     fn drop_data_files(&self, id: &PluginId) -> Result<(), WireError> {
-        self.storage.forget(&id.0);
         self.secrets.delete_plugin(&id.0).map_err(super::secret_store::wire)?;
         let _ = std::fs::remove_dir_all(self.dirs.data.join(&id.0));
         Ok(())

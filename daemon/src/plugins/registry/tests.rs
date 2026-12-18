@@ -196,6 +196,34 @@ fn uninstall_keeps_data_unless_asked() {
     assert!(dir.path().join("plugin.json").exists(), "a linked folder is never deleted");
 }
 
+/// Deleting the data fails half way (the secret store cannot be written): the plugin stays installed and listed,
+/// its secrets stay, and the uninstall can be tried again; nothing is left that a later install of the id could read.
+#[test]
+fn an_uninstall_whose_data_cannot_go_leaves_the_plugin_installed() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let key = super::super::secret_store::SecretKey {
+        plugin: "dev.a.b".into(),
+        scope: "app".into(),
+        namespace: super::super::secret_store::Namespace::Secret,
+        name: "token".into(),
+    };
+    w.plugins.secrets.set(&key, "s3cret").unwrap();
+    let sealed = w._data.path().join("plugins");
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let failed = w.plugins.uninstall(&id("dev.a.b"), true);
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(failed.is_err(), "the secrets could not go");
+    assert!(w.plugins.record(&id("dev.a.b")).is_some(), "still installed, as everyone sees it");
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().state, RowState::Ok);
+    assert_eq!(w.plugins.secrets.get(&key).unwrap().as_deref(), Some("s3cret"));
+    w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
+    assert!(w.plugins.row(&id("dev.a.b")).is_none());
+    assert_eq!(w.plugins.secrets.get(&key).unwrap(), None, "its secrets went with it");
+}
+
 #[test]
 fn a_revoked_plugin_stops() {
     let w = World::new();
