@@ -375,3 +375,21 @@ async fn a_call_ends_at_its_deadline_and_the_waiting_are_capped() {
     assert_eq!((limited["id"].as_u64(), limited["error"]["code"].as_str()), (Some(999), Some("limited")));
     assert_eq!(answer(&mut ws).await["id"].as_u64(), Some(1000), "a ping is still answered");
 }
+
+/// A request id that is still waiting is refused at once, before its method runs: a reuse would overwrite the
+/// first call's cancel handle, and a run of them would pass the cap on calls waiting. The first still answers.
+#[tokio::test(start_paused = true)]
+async fn a_request_id_still_waiting_is_refused() {
+    let d = waiting_daemon(Duration::from_secs(5));
+    let mut ws = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
+    request(&mut ws, 7, "daemon.stop", json!({})).await;
+    request(&mut ws, 7, "daemon.stop", json!({})).await;
+    let again = answer(&mut ws).await;
+    assert_eq!((again["id"].as_u64(), again["error"]["code"].as_str()), (Some(7), Some("badMessage")), "{again}");
+    let first = answer(&mut ws).await;
+    assert_eq!((first["id"].as_u64(), first["type"].as_str()), (Some(7), Some("response")), "{first}");
+    // Answered: the id is free again.
+    request(&mut ws, 7, "system.ping", json!({})).await;
+    assert_eq!(answer(&mut ws).await["type"].as_str(), Some("response"));
+}

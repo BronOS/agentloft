@@ -194,7 +194,7 @@ fn a_key_opens_once() {
     let one = w.views.open(&key(), open(&w, ViewHost::Tab, Some("notes"))).unwrap();
     let two = w.views.open(&key(), open(&w, ViewHost::Tab, Some("notes"))).unwrap();
     assert_eq!((one.placement, one.sub), (two.placement, two.sub), "the same placement and handle");
-    assert_eq!(w.views.list(&a(), None, None).len(), 1);
+    assert_eq!(w.views.list(&key(), None, None).len(), 1);
     let unlisted = w.views.open(&key(), open(&w, ViewHost::Slot, None)).unwrap_err();
     assert_eq!(unlisted.refusal, Some(LayoutRefusal::NoHost), "a host the manifest does not list");
 }
@@ -260,7 +260,7 @@ fn placements_follow_the_plugin() {
     // Turned off in q: q's placement closes, and its backend hears how.
     record(&w.d, &[&w.p]);
     w.views.removed(&a());
-    let left: BTreeSet<_> = w.views.list(&a(), None, None).into_iter().map(|i| i.placement).collect();
+    let left: BTreeSet<_> = w.views.list(&key(), None, None).into_iter().map(|i| i.placement).collect();
     assert_eq!(left, BTreeSet::from([in_p.placement]));
     let heard = calls(&w);
     assert!(
@@ -415,6 +415,25 @@ fn a_views_handle_belongs_to_the_run_that_took_it() {
     w.views.close(again.placement, "person").unwrap();
     assert_eq!(signalled(&w), vec![again.sub], "only the re-taken handle");
     assert!(subs.is_open(watch), "the new run's watch stays open");
+}
+
+/// A listed placement carries the handle open gives (row 37): the same sub while it is open, a sub of the new run
+/// after a restart, and its close signals that sub.
+#[test]
+fn a_listed_placement_carries_its_handle() {
+    let w = world();
+    let opened = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+    let listed = w.views.list(&key(), None, None);
+    assert_eq!(listed[0].sub, Some(opened.sub), "the handle open gave");
+    w.hosts.new_run(&key());
+    let subs = w.hosts.subs(&key()).unwrap();
+    let watch = subs.add(|| {}).unwrap();
+    let relisted = w.views.list(&key(), None, None)[0].sub.expect("a handle of the new run");
+    assert_ne!(relisted, watch);
+    assert_eq!(w.views.list(&key(), None, None)[0].sub, Some(relisted), "taken once per run");
+    w.views.close(opened.placement, "person").unwrap();
+    assert!(calls(&w).iter().any(|c| matches!(c, CallPayload::Signal { sub, .. } if *sub == relisted)));
+    assert!(subs.is_open(watch));
 }
 
 #[test]
@@ -699,6 +718,18 @@ async fn close_waits_for_the_dirty_answer() {
     assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("dirty")));
 }
 
+/// A close question whose call ended (cancelled, or its connection gone) is dropped with it: nobody answers it.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_close_drops_its_question() {
+    let (w, placement, [one, ..], _) = dirty_world();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let waiting = w.views.ask_close(placement, deadline);
+    let ask = u32::try_from(asked(&one)[0]).unwrap();
+    drop(waiting);
+    let answer = agentloft_protocol::ViewAnswerCloseParams { placement, ask, close: true };
+    assert!(w.views.answer_close(ConnectionId(1), &answer).is_err(), "no such question any more");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_dirty_close_waits_for_the_person() {
     let (w, placement, _, [first, ..]) = dirty_world();
@@ -850,7 +881,7 @@ fn a_removed_projects_views_close() {
     there.project = Some(q.clone());
     let there = w.views.open(&key(), there).unwrap();
     w.views.project_removed(&w.p);
-    let left: BTreeSet<_> = w.views.list(&a(), None, None).into_iter().map(|i| i.placement).collect();
+    let left: BTreeSet<_> = w.views.list(&key(), None, None).into_iter().map(|i| i.placement).collect();
     assert_eq!(left, BTreeSet::from([there.placement]));
     assert!(
         calls(&w)

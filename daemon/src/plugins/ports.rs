@@ -443,7 +443,7 @@ pub trait Views: Send + Sync {
     fn raise(&self, placement: PlacementId) -> Result<(), WireError>;
     fn set(&self, p: HostViewsSetParams) -> Result<(), WireError>;
     /// A backend's placements (of one view, in one project).
-    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo>;
+    fn list(&self, by: &HostKey, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo>;
     fn attach(&self, who: Attacher, placement: PlacementId) -> Result<ViewAttachResult, WireError>;
     /// Ends one of the connection's instances (`view.detach`, or `view.left` when its frame navigated).
     fn detach(&self, connection: ConnectionId, placement: PlacementId, instance: InstanceId) -> Result<(), WireError>;

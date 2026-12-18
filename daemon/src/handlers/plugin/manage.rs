@@ -50,7 +50,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     // Off stops first and waits (up to the stop grace): the backend's stop hook still holds the plugin's grants, so
     // what its deactivate saves is kept. Only then is the plugin recorded off.
-    r.add_later::<PluginEnable>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+    r.add_later::<PluginEnable>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
@@ -86,7 +86,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     // The backends stop first and are waited for (up to the stop grace), so the stop hook still has the plugin's
     // grants to save what it keeps; then the removal is recorded and its placements close.
-    r.add_later::<PluginUninstall>(Limit::fixed(STAGE_SECS), |s, call, p| {
+    r.add_later::<PluginUninstall>(Limit::taking(STAGE_SECS), |s, call, p| {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
@@ -163,7 +163,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         }
         .boxed()
     });
-    r.add_later::<PluginStage>(Limit::fixed(STAGE_SECS), |s, call, p| {
+    r.add_later::<PluginStage>(Limit::taking(STAGE_SECS), |s, call, p| {
         let s = s.clone();
         async move { stage_source(&s, &call.identity, p.source).await.map_err(HandlerError) }.boxed()
     });
@@ -186,11 +186,11 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     let l = links.clone();
     // Deferred: an update stops the old version and waits for it before the new one is recorded.
-    r.add_later::<PluginApprove>(Limit::fixed(STAGE_SECS), move |s, call, p| {
+    r.add_later::<PluginApprove>(Limit::taking(STAGE_SECS), move |s, call, p| {
         let (l, s) = (l.clone(), s.clone());
         async move { approve(&l, &s, &call, p).await }.boxed()
     });
-    r.add_later::<PluginIndexList>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+    r.add_later::<PluginIndexList>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
         async move { index_list(&s, p.refresh == Some(true)).await.map_err(HandlerError) }.boxed()
     });

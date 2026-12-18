@@ -430,7 +430,12 @@ badge?: string, meta?: string, };
 
 export type HostViewsListParams = { view?: string, project?: ProjectId, };
 
-export type PlacementInfo = { placement: PlacementId, view: string, project?: ProjectId, host: ViewHost, key?: string, params?: JsonValue, };
+export type PlacementInfo = { placement: PlacementId, view: string, project?: ProjectId, host: ViewHost, key?: string, params?: JsonValue, 
+/**
+ * The backend's handle on the placement, as `host.views.open` answers it: its close is signalled there. Absent
+ * when the backend is not running.
+ */
+sub?: SubId, };
 
 export type HostViewsListResult = { placements: Array<PlacementInfo>, };
 

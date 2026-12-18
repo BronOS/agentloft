@@ -116,6 +116,8 @@ pub(crate) struct Rig {
     pub fanout: Arc<crate::ports::fake::RecordingFanout>,
     /// What each started program was given (its argv, its folder).
     pub log: Arc<crate::terminal::fake::FakeLog>,
+    /// The domain behind every store port.
+    pub d: Arc<SqlDomains>,
     _dirs: Vec<tempfile::TempDir>,
 }
 
@@ -235,7 +237,7 @@ pub(crate) fn rig_full(
     let links = Arc::new(crate::auth::Links::on(crate::DEFAULT_PORT));
     super::super::register_with(&mut router, links.clone());
     let (p1, p2) = (projects[0].clone(), projects[1].clone());
-    Rig { state: f.state, router, plugins, hosts, p1, p2, links, fanout: f.fanout, log: f.log, _dirs: dirs }
+    Rig { state: f.state, router, plugins, hosts, p1, p2, links, fanout: f.fanout, log: f.log, d, _dirs: dirs }
 }
 
 pub(crate) fn write_manifest(dir: &Path, m: &Value) {

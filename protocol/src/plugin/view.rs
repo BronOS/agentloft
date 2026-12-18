@@ -484,6 +484,11 @@ pub struct PlacementInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub params: Option<serde_json::Value>,
+    /// The backend's handle on the placement, as `host.views.open` answers it: its close is signalled there. Absent
+    /// when the backend is not running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sub: Option<SubId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

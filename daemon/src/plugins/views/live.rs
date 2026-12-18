@@ -91,6 +91,18 @@ struct Handle {
     run: std::sync::Weak<Subs>,
 }
 
+/// A close question while its call waits: dropped with the call, it takes the question away.
+struct PendingAsk {
+    inner: Arc<Mutex<Inner>>,
+    ask: u32,
+}
+
+impl Drop for PendingAsk {
+    fn drop(&mut self) {
+        self.inner.lock().expect("views lock").asks.remove(&self.ask);
+    }
+}
+
 /// A close question: the placement, the clients asked, and where the first answer goes.
 struct Ask {
     placement: PlacementId,
@@ -470,6 +482,21 @@ impl Live {
         Some(host_key(&record, r.project.as_ref()))
     }
 
+    /// The backend's handle on a placement: the one this run took while it is open, else a new one (true).
+    fn handle(&self, by: &HostKey, id: PlacementId) -> Result<(SubId, bool), WireError> {
+        let held = self.inner().subs.get(&id).filter(|h| &h.key == by).map(|h| (h.sub, h.run.clone()));
+        if let Some((sub, run)) = held
+            && let Some(subs) = self.run_of(&Handle { key: by.clone(), sub, run })
+            && subs.is_open(sub)
+        {
+            return Ok((sub, false));
+        }
+        let subs = self.hosts.subs(by).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "the backend stopped"))?;
+        let sub = subs.add(|| {}).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no subscription ids left"))?;
+        self.inner().subs.insert(id, Handle { key: by.clone(), sub, run: Arc::downgrade(&subs) });
+        Ok((sub, true))
+    }
+
     /// The run a handle belongs to, while it is the backend's current one.
     fn run_of(&self, h: &Handle) -> Option<Arc<Subs>> {
         let now = self.hosts.subs(&h.key)?;
@@ -657,22 +684,12 @@ impl Views for Live {
             self.inner().rate.give_back(&by.plugin);
         }
         let id = match opened.map_err(|e| HandlerError::from(e).0)? {
-            Opened::Existing(id) => {
-                let held = self.inner().subs.get(&id).filter(|h| &h.key == by).map(|h| (h.sub, h.run.clone()));
-                if let Some((sub, run)) = held
-                    && let Some(subs) = self.run_of(&Handle { key: by.clone(), sub, run })
-                    && subs.is_open(sub)
-                {
-                    return Ok(HostViewsOpenResult { placement: id, sub });
-                }
-                id
-            }
-            Opened::New(id) => id,
+            Opened::Existing(id) | Opened::New(id) => id,
         };
-        let subs = self.hosts.subs(by).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "the backend stopped"))?;
-        let sub = subs.add(|| {}).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no subscription ids left"))?;
-        self.inner().subs.insert(id, Handle { key: by.clone(), sub, run: Arc::downgrade(&subs) });
-        self.changed(id);
+        let (sub, taken) = self.handle(by, id)?;
+        if taken {
+            self.changed(id);
+        }
         Ok(HostViewsOpenResult { placement: id, sub })
     }
 
@@ -699,9 +716,9 @@ impl Views for Live {
         Ok(())
     }
 
-    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+    fn list(&self, by: &HostKey, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
         self.placements
-            .placements_of(plugin)
+            .placements_of(&by.plugin)
             .into_iter()
             .filter(|r| view.is_none_or(|v| v == r.view) && project.is_none_or(|p| r.project.as_ref() == Some(p)))
             .filter_map(|r| {
@@ -712,6 +729,7 @@ impl Views for Live {
                     project: r.project,
                     key: r.key,
                     params: r.params,
+                    sub: self.handle(by, r.id).ok().map(|(sub, _)| sub),
                 })
             })
             .collect()
@@ -879,10 +897,11 @@ impl Views for Live {
                 outbox.send_event::<ViewAskClose>(&data);
             });
         }
-        let inner = self.inner.clone();
+        // The question goes with the call, answered, timed out or dropped (cancelled, its connection gone).
+        let pending = PendingAsk { inner: self.inner.clone(), ask };
         async move {
             let answer = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), rx).await;
-            inner.lock().expect("views lock").asks.remove(&ask);
+            drop(pending);
             let kept = || WireError::new(ErrorCode::Refused, "it has unsaved changes").because(reason::DIRTY);
             match answer {
                 Ok(Ok(true)) => Ok(()),
