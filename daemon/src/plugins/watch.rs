@@ -261,6 +261,20 @@ mod linux {
         id: u64,
     }
 
+    #[cfg(test)]
+    impl Registered {
+        pub(super) fn wd(&self) -> i32 {
+            self.wd
+        }
+    }
+
+    /// The watch descriptors the kernel lists for the instance now.
+    #[cfg(test)]
+    pub(super) fn live() -> HashSet<i32> {
+        let sh = shared().expect("the instance");
+        listed(&std::fs::read_to_string(format!("/proc/self/fdinfo/{}", sh.ino.as_raw_fd())).unwrap_or_default())
+    }
+
     impl Drop for Registered {
         fn drop(&mut self) {
             let Some(sh) = shared() else { return };
@@ -314,7 +328,8 @@ mod linux {
     }
 
     /// Reads the kernel's events for every watch, for the daemon's life. A watch whose folder is gone is taken off its
-    /// list, which ends it with `Gone` (its sink dropped closes its queue); a failed read ends every watch.
+    /// list, which ends it with `Gone` (its sink dropped closes its queue). A failed read ends every watch there is
+    /// (their events may be lost) and reading goes on, so a watch started later still hears its folder.
     fn read(sh: &'static Shared) {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -324,8 +339,13 @@ mod linux {
                 if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
                     continue;
                 }
-                sh.watches.lock().clear();
-                return;
+                for (wd, list) in sh.watches.lock().drain() {
+                    gone(&list);
+                    // SAFETY: the instance is open; a descriptor the kernel already removed answers EINVAL.
+                    unsafe { libc::inotify_rm_watch(sh.ino.as_raw_fd(), wd) };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                continue;
             }
             let n = n as usize;
             let mut map = sh.watches.lock();
@@ -348,6 +368,13 @@ mod linux {
                         map.retain(|wd, list| live.contains(wd) || gone(list));
                     }
                 } else if mask & GONE != 0 {
+                    // A folder moved (or unmounted) keeps its kernel watch: take it off, as a dropped watch would have
+                    // (the watch's own drop no longer finds it), before its watches hear `Gone`. `IN_IGNORED` says the
+                    // kernel already did.
+                    if mask & libc::IN_IGNORED == 0 {
+                        // SAFETY: the instance is open; a descriptor the kernel already removed answers EINVAL.
+                        unsafe { libc::inotify_rm_watch(sh.ino.as_raw_fd(), wd) };
+                    }
                     map.remove(&wd).as_deref().map(gone);
                 } else if !name.is_empty()
                     && let Some(list) = map.get(&wd)
