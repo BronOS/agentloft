@@ -154,7 +154,6 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     shown: () => now.current.tab?.terminal ?? null,
     notice,
     ask: askDialog,
-    closeAsked: endCloseQuestion,
     panel: setPanel,
     opened: (terminal) => {
       const { project: p, tab: from, model: m } = now.current
@@ -314,10 +313,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       const b = c.on('client.effect', (d) => void runEffect(d, names(), notices, reveal))
       // A view this window marked not saved is being closed: the person answers here.
       const q = c.on('view.askClose', (d) => askDialog({ kind: 'closeView', placement: d.placement, ask: d.ask }))
+      const e = c.on('view.askEnded', (d) => endCloseQuestion(d.placement, d.ask))
       off = () => {
         a()
         b()
         q()
+        e()
       }
     }
     watch(session.client)
