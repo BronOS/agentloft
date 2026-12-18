@@ -257,7 +257,8 @@ fn stage(
     source: PluginSource,
     approving: Approving,
 ) -> Result<Staged, WireError> {
-    let (downgrade, old_data) = m.judge_stage(manifest, &source)?;
+    let judgment = m.judgment(manifest, &source)?;
+    let (downgrade, old_data) = (judgment.downgrade, judgment.old_data.clone());
     let installed = m.row(&manifest.id).filter(|r| r.state != RowState::Removed);
     let before = installed.as_ref().and_then(|r| r.manifest.as_ref().map(|(old, _)| (r, old.clone())));
     let (permissions, kept, installed) = match before {
@@ -289,7 +290,7 @@ fn stage(
     };
     let mut stages = m.stages.lock().expect("stages");
     let id = stages
-        .add_with(owner.clone(), Instant::now(), |id| Staging { staged: staged(id), approving })
+        .add_with(owner.clone(), Instant::now(), |id| Staging { staged: staged(id), approving, judged: Some(judgment) })
         .map_err(stage_error)?;
     let answer = stages.get(owner, &id, Instant::now()).map_err(stage_error)?.staged.clone();
     drop(stages);
@@ -452,6 +453,16 @@ async fn approve(
             )));
         }
     }
+    // Judged again before anything stops (and once more under the registry's lock as it installs): another origin, a
+    // command or a version installed since the stage refuses it.
+    if let (Approving::Install(install), Some(judged)) = (&st.approving, &st.judged)
+        && m.judgment(&install.manifest, &install.source).map_err(HandlerError)? != *judged
+    {
+        return Err(HandlerError(WireError::new(
+            ErrorCode::Refused,
+            "what is installed changed since this was staged: stage it again",
+        )));
+    }
     let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
     // An update stops the old version first and waits for it (up to the stop grace): its stop hook runs under the
     // grants it was given, and no package is swapped under a running backend.
@@ -462,7 +473,7 @@ async fn approve(
         Approving::Install(mut install) => {
             install.enable_in = p.enable_in.clone();
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
-            m.install(*install).map_err(HandlerError)?
+            m.install_judged(*install, st.judged.as_ref()).map_err(HandlerError)?
         }
         Approving::Pending { plugin, hash } => {
             // What is approved is the folder as it is now, not the change read at the stage.

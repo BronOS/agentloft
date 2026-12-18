@@ -164,6 +164,33 @@ async fn uninstall_removes_the_plugins_blobs() {
     assert!(blobs.open(&id, &blob).is_none(), "the blob went with the plugin");
 }
 
+/// What a stage judged is judged again when it is approved: another origin installed meanwhile, or a command taken
+/// meanwhile, refuses the older stage; an install drops the id's other stages.
+#[tokio::test]
+async fn a_stage_is_judged_again_when_approved() {
+    let r = rig(&[]);
+    let (x, y) =
+        (folder(&manifest("dev.i.twice", "1.0.0", json!({}))), folder(&manifest("dev.i.twice", "1.0.0", json!({}))));
+    let from_x = link(&r, x.path()).await.unwrap();
+    let from_y = link(&r, y.path()).await.unwrap();
+    approve(&r, &from_y, json!({})).await.unwrap();
+    assert_eq!(
+        err(approve(&r, &from_x, json!({})).await),
+        ErrorCode::Refused,
+        "installed from another folder meanwhile"
+    );
+    let row = r.plugins.row(&PluginId("dev.i.twice".into())).unwrap();
+    assert!(
+        matches!(row.source, agentloft_protocol::PluginSource::Linked { ref path } if path.contains(y.path().file_name().unwrap().to_str().unwrap()))
+    );
+    let bee = json!({ "contributes": { "commands": [{ "name": "bee", "summary": "s" }] } });
+    let (a, b) = (folder(&manifest("dev.i.ca", "1.0.0", bee.clone())), folder(&manifest("dev.i.cb", "1.0.0", bee)));
+    let (sa, sb) = (link(&r, a.path()).await.unwrap(), link(&r, b.path()).await.unwrap());
+    approve(&r, &sa, json!({})).await.unwrap();
+    assert_eq!(err(approve(&r, &sb, json!({})).await), ErrorCode::Refused, "bee was taken meanwhile");
+    assert!(r.plugins.row(&PluginId("dev.i.cb".into())).is_none());
+}
+
 #[tokio::test]
 async fn a_command_clash_refuses_the_install() {
     let r = rig(&[]);
