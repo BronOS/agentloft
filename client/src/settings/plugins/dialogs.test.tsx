@@ -44,7 +44,8 @@ describe('adding a plugin', () => {
     let closed = 0
     render(<AddGit api={f.api} onStaged={() => {}} onClose={() => void closed++} url="https://github.com/x/r" tag="v0.8.0" />)
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Fetch' })))
-    expect(screen.getByText(/installs this commit/).textContent).toContain('keeps 4e1d9b2')
+    // Only what is so: the commit it installs. Nothing promises a check of the tag later, which is not built.
+    expect(screen.getByText(/installs this commit/).textContent).toBe('agentloft installs this commit.')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(f.calls.at(-1)).toEqual(['discard', 'st1'])
     expect(closed).toBe(1)
