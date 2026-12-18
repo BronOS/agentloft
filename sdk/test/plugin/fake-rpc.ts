@@ -110,8 +110,8 @@ export class FakeRpc implements Rpc {
         },
       })
     },
-    write: (id?: number): { id: number; stream: WritableStream<Uint8Array> } => {
-      const sid = id ?? this.#nextStream++
+    write: (): { id: number; stream: WritableStream<Uint8Array> } => {
+      const sid = this.#nextStream++
       const parts: Uint8Array[] = []
       this.written.set(sid, parts)
       return { id: sid, stream: new WritableStream<Uint8Array>({ write: (ch) => void parts.push(ch) }) }

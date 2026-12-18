@@ -21,16 +21,16 @@ export interface Rpc {
   current(): From | null
   readonly streams: {
     read(id: number): ReadableStream<Uint8Array>
-    /** A stream to the daemon: a new id of the host's own, or the one the daemon named for it. */
-    write(id?: number): { id: number; stream: WritableStream<Uint8Array> }
+    /** A new stream to the daemon, by an id of the host's own, which the call it belongs to names. */
+    write(): { id: number; stream: WritableStream<Uint8Array> }
   }
 }
 
-/** What the host knows at start (`host.ready`'s answer, and the approved manifest's command names). */
+/** What the host knows at start: `host.ready`'s answer, the manifest's command names included. */
 export interface HostInfo {
   readonly plugin: Omit<PluginInfo, 'sdk'>
   readonly project?: ProjectInfo
-  /** The manifest's commands; a name off it is refused before the daemon is asked. */
+  /** The manifest's commands (in `host.ready`'s answer); a name off it is refused before the daemon is asked. */
   readonly commands?: readonly string[]
 }
 

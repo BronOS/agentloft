@@ -11,22 +11,23 @@ const argvOf = (argv: readonly string[]): string[] => {
   return [...argv]
 }
 
-type Spawned = { child: number; stdin?: number; stdout: number; stderr: number; sub: number }
+type Spawned = { child: number; stdout: number; stderr: number; sub: number }
 
 export function processes(host: Host): Processes {
   return {
     async spawn(argv: readonly string[], options?: SpawnOptions): Promise<Child> {
-      const r = await host.call<Spawned>(
-        'host.processes.spawn',
-        {
-          argv: argvOf(argv),
-          cwd: wirePlace(host, options?.cwd, options?.project),
-          env: options?.env,
-          stdin: options?.stdin ?? 'null',
-          project: options?.project,
-        },
-        options,
-      )
+      const mode = options?.stdin ?? 'null'
+      if (mode !== 'pipe' && mode !== 'null') throw bad('stdin is "pipe" or "null"')
+      const params = { argv: argvOf(argv), cwd: wirePlace(host, options?.cwd, options?.project), env: options?.env, project: options?.project }
+      // A piped stdin is a stream the host opens first and names in the spawn.
+      const input = mode === 'pipe' ? host.rpc.streams.write() : undefined
+      let r: Spawned
+      try {
+        r = await host.call<Spawned>('host.processes.spawn', { ...params, stdin: input?.id }, options)
+      } catch (e) {
+        await input?.stream.abort(e).catch(() => {})
+        throw e
+      }
       const status = outcome<ChildStatus>(
         host,
         r.sub,
@@ -35,7 +36,7 @@ export function processes(host: Host): Processes {
       )
       const stdout = host.rpc.streams.read(r.stdout)
       const stderr = host.rpc.streams.read(r.stderr)
-      const stdin = r.stdin === undefined ? null : host.rpc.streams.write(r.stdin).stream
+      const stdin = input?.stream ?? null
       const child = r.child
       const ends = host.register(() => {
         stdout.cancel().catch(() => {})

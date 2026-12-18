@@ -263,6 +263,24 @@ describe('ctx', () => {
     assert.deepEqual(rpc.of('host.links.open')[0]!.params, { url: 'https://example.com/', client: 7 })
   })
 
+  it('a piped stdin is a stream the host opens and names in the spawn', T, async () => {
+    const { rpc, ctx } = setup()
+    rpc.answer('host.processes.spawn', (p: Record<string, unknown>) => ({ child: 4, stdout: 1, stderr: 2, sub: rpc.sub(), got: p['stdin'] }))
+    const child = await ctx.processes.spawn(['cat'], { stdin: 'pipe' })
+    const id = rpc.of('host.processes.spawn')[0]!.params['stdin']
+    assert.equal(typeof id, 'number')
+    const w = child.stdin!.getWriter()
+    await w.write(new Uint8Array([1, 2]))
+    assert.equal(rpc.written.get(id as number)!.length, 1, 'what the plugin writes goes to the stream it named')
+    const plain = await ctx.processes.spawn(['ls'])
+    assert.equal(plain.stdin, null)
+    assert.equal('stdin' in rpc.of('host.processes.spawn')[1]!.params, false, 'no stdin: none named')
+    rpc.answer('host.processes.spawn', () => {
+      throw { code: 'refused', message: 'not in run' }
+    })
+    await rejectsWith(ctx.processes.spawn(['rm'], { stdin: 'pipe' }), 'refused')
+  })
+
   it('bytes: inline when small, a stream when large; caps refuse', T, async () => {
     const { rpc, ctx } = setup()
     rpc.answer('host.files.read', { revision: 'r', size: 3, bytes: btoa('abc') })
