@@ -225,6 +225,12 @@ async fn exec_runs_a_listed_program_with_its_token_and_an_allowlisted_env() {
                 .await
                 .unwrap_err();
             assert_eq!(err.code, ErrorCode::BadParams, "{bad}");
+            // A long-lived program's env map is the same allowlist.
+            let err = r
+                .call("host.processes.spawn", json!({"argv": ["sh", "-c", "true"], "env": {bad: "x"}}))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::BadParams, "spawn {bad}");
         }
         // The absolute entry, and input on stdin.
         let input = r

@@ -319,3 +319,15 @@ fn the_unspecified_address_is_denied_in_real_deno() {
     assert!(stderr.contains(":: NotCapable") && stderr.contains("::ffff:0.0.0.0 NotCapable"), "{stderr}");
     drop(listener);
 }
+
+/// fetchPublic's caps are the same on both sides: 16 MiB (the host library refuses a larger maxBytes before it asks)
+/// and 30 s.
+#[test]
+fn fetch_publics_caps_are_16_mib_and_30_seconds_on_both_sides() {
+    use crate::plugins::fetch::{FETCH_DEADLINE, FETCH_MAX};
+    assert_eq!(FETCH_MAX, 16 * 1024 * 1024);
+    assert_eq!(FETCH_DEADLINE, std::time::Duration::from_secs(30));
+    let net = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../deno-host/src/ctx/net.ts");
+    let net = std::fs::read_to_string(net).unwrap();
+    assert!(net.contains("export const MAX_FETCH = 16 * 1024 * 1024;"), "the host library's cap moved");
+}
