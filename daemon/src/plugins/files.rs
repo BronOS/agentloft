@@ -284,21 +284,9 @@ pub fn write(
     let dir = ensure_dir(root, &parent, private)?;
     let (dir, leaf) = real_target(root, dir, leaf, rel)?;
     root.check_write(&dir.real.join(&leaf))?;
-    let _guard = lock(root, &dir.real.join(&leaf));
-    let now = lstat_at(dir.fd.as_fd(), &leaf)?;
-    if let Some(st) = &now
-        && kind_of(st) != Kind::File
-        && kind_of(st) != Kind::Link
-    {
-        return Err(Refusal::NotFile);
-    }
-    match (if_revision, &now) {
-        (IfRevision::Any, _) => {}
-        (IfRevision::Absent, Some(_)) => return Err(Refusal::Exists),
-        (IfRevision::Absent, None) => {}
-        (IfRevision::Is(want), Some(st)) if revision(st) == *want => {}
-        (IfRevision::Is(_), _) => return Err(Refusal::Stale),
-    }
+    // Checked before the bytes are read (a refusal costs no read), then again under the lock, just before the rename:
+    // the bytes go into the temporary file unlocked, so a stream that stalls holds no other write's lock.
+    let now = replaceable(dir.fd.as_fd(), &leaf, if_revision)?;
     let mode = if private {
         0o600
     } else {
@@ -316,15 +304,36 @@ pub fn write(
     )
     .map_err(io_refusal)?;
     let done = fill(fd, src, max, mode).and_then(|()| {
+        let _guard = lock(root, &dir.real.join(&leaf));
+        replaceable(dir.fd.as_fd(), &leaf, if_revision)?;
         let exclusive = matches!(if_revision, IfRevision::Absent);
-        rename_at(dir.fd.as_fd(), &temp, dir.fd.as_fd(), &leaf, exclusive)
+        rename_at(dir.fd.as_fd(), &temp, dir.fd.as_fd(), &leaf, exclusive)?;
+        let st = lstat_at(dir.fd.as_fd(), &leaf)?.ok_or(Refusal::Failed)?;
+        Ok(revision(&st))
     });
-    if let Err(r) = done {
+    if done.is_err() {
         let _ = unlink_at(dir.fd.as_fd(), &temp, false);
-        return Err(r);
     }
-    let st = lstat_at(dir.fd.as_fd(), &leaf)?.ok_or(Refusal::Failed)?;
-    Ok(revision(&st))
+    done
+}
+
+/// What a write would replace at `leaf` (nothing, a file or a link), when `if_revision` allows it.
+fn replaceable(dir: BorrowedFd, leaf: &OsStr, if_revision: &IfRevision) -> Result<Option<libc::stat>, Refusal> {
+    let now = lstat_at(dir, leaf)?;
+    if let Some(st) = &now
+        && kind_of(st) != Kind::File
+        && kind_of(st) != Kind::Link
+    {
+        return Err(Refusal::NotFile);
+    }
+    match (if_revision, &now) {
+        (IfRevision::Any, _) => {}
+        (IfRevision::Absent, Some(_)) => return Err(Refusal::Exists),
+        (IfRevision::Absent, None) => {}
+        (IfRevision::Is(want), Some(st)) if revision(st) == *want => {}
+        (IfRevision::Is(_), _) => return Err(Refusal::Stale),
+    }
+    Ok(now)
 }
 
 /// Copies `src` into the temporary file, at most `max` bytes, then sets its mode and makes it durable.

@@ -537,6 +537,21 @@ async fn a_stalled_blob_stream_ends_at_the_deadline() {
     assert_eq!(r.state.plugins.blobs.put(&plugin, "image/png", b"after").unwrap().size, 5, "nothing held");
 }
 
+/// A file write whose stream stalls ends at the call's deadline, and leaves the file as it was.
+#[tokio::test]
+async fn a_stalled_file_write_ends_at_the_deadline() {
+    let r = rig();
+    std::fs::write(r.path("project/x.txt"), "before").unwrap();
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(11, stalled);
+    let started = std::time::Instant::now();
+    let params = json!({"root": project(), "path": "x.txt", "stream": 11});
+    let put = r.call_timed("host.files.write", params, 300).await;
+    assert_eq!(code(put).0, ErrorCode::Failed, "the read timed out");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(std::fs::read_to_string(r.path("project/x.txt")).unwrap(), "before");
+}
+
 #[tokio::test]
 async fn an_outside_read_follows_cores_rule() {
     let r = rig();
