@@ -580,3 +580,45 @@ async fn an_update_or_an_uninstall_clears_a_failure() {
     r.sup.stop(&r.key.plugin, None, StopReason::Uninstall).await;
     assert!(r.sup.status(&r.key.plugin).is_empty(), "an uninstalled plugin's backend is forgotten");
 }
+
+struct OwnerOnly;
+
+impl crate::access::Lookup for OwnerOnly {
+    fn grant(&self, _: &crate::access::Identity) -> Option<crate::access::Grant> {
+        Some(crate::access::Grant::Owner { trusted: true })
+    }
+}
+
+impl crate::access::Resolve for OwnerOnly {
+    fn resolve(&self, target: &agentloft_protocol::Target) -> Option<crate::access::Resolved> {
+        matches!(target, agentloft_protocol::Target::None).then_some(crate::access::Resolved::None)
+    }
+}
+
+/// The owners' clients hear each backend's change (`plugin.host`), and a failure once more as a notice.
+#[tokio::test(start_paused = true)]
+async fn the_owners_hear_each_change_and_a_failure_as_a_notice() {
+    use crate::access::Identity;
+    use crate::outbox::{Limits, Outbox};
+    let r = crashing();
+    let fanout = Arc::new(crate::ports::fake::RecordingFanout::default());
+    let who = Identity::Owner { device: agentloft_protocol::DeviceId::local() };
+    let owner = Outbox::new(who.clone(), Arc::new(OwnerOnly), Limits::default());
+    fanout.add(who, owner.clone());
+    announce(r.sup.changes(), fanout);
+    failed(&r).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    let events: Vec<serde_json::Value> = owner.queued_text().iter().map(|t| serde_json::from_str(t).unwrap()).collect();
+    let states: Vec<&str> = events
+        .iter()
+        .filter(|e| e["topic"] == "plugin.host")
+        .map(|e| e["data"]["host"]["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states.last(), Some(&"failed"), "{states:?}");
+    let notices: Vec<&serde_json::Value> = events.iter().filter(|e| e["topic"] == "notice.show").collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0]["data"]["plugin"], "dev.example.t");
+    assert_eq!(notices[0]["data"]["level"], "error");
+}

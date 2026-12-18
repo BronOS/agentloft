@@ -1079,6 +1079,36 @@ impl Drop for GiveUp<'_> {
 }
 
 /// The daemon's hosts: backends in the pinned Deno, their links served by the daemon, their streams in `links`.
+/// Each backend's change to the owners' clients (`plugin.host`), and one notice when a backend fails (design §4:
+/// "a notice, Restart").
+pub fn announce(
+    changes: broadcast::Receiver<agentloft_protocol::HostChangedData>,
+    fanout: Arc<dyn crate::ports::Fanout>,
+) {
+    use agentloft_protocol::{HostChanged, NoticeLevel, NoticeShow, NoticeShowData};
+    let mut changes = changes;
+    tokio::spawn(async move {
+        loop {
+            let change = match changes.recv().await {
+                Ok(c) => c,
+                // Missed changes: the next one is the state now.
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            crate::ports::broadcast::<HostChanged>(fanout.as_ref(), &change);
+            if change.host.state == HostState::Failed {
+                let text = format!(
+                    "Its backend stopped after {} crashes within 5 minutes. Restart it from its page.",
+                    MAX_CRASHES + 1
+                );
+                let notice =
+                    NoticeShowData { plugin: change.plugin.clone(), text, level: NoticeLevel::Error, placement: None };
+                crate::ports::broadcast::<NoticeShow>(fanout.as_ref(), &notice);
+            }
+        }
+    });
+}
+
 pub fn build(
     deps: &Deps,
     registry: Arc<dyn Registry>,
@@ -1101,6 +1131,7 @@ pub fn build(
     if let Some(children) = children {
         sup.kill_children_with(children);
     }
+    announce(sup.changes(), deps.fanout.clone());
     sup
 }
 
