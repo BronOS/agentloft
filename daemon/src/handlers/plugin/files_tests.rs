@@ -589,6 +589,22 @@ async fn a_blob_put_takes_a_file_call_slot() {
     assert!(put.is_ok(), "{put:?}");
 }
 
+/// One plugin has at most 32 of the daemon's places for stream-fed work, so one plugin cannot take them all.
+#[tokio::test]
+async fn stream_fed_work_is_capped_per_plugin() {
+    let r = rig_as("fedcap", Default::default(), rights(), |_| {});
+    let mine = crate::plugins::hub::STREAM_FED_PER_PLUGIN;
+    let held: Vec<_> = (0..mine).filter_map(|_| STREAM_FED_PER_PLUGIN_SLOTS.try_take(r.plugin)).collect();
+    assert_eq!(held.len(), mine);
+    r.streams.incoming.lock().unwrap().insert(24, b"text".to_vec());
+    let write = r.call("host.files.write", json!({"root": project(), "path": "w.txt", "stream": 24})).await;
+    assert_eq!(code(write), (ErrorCode::Limited, Some("busy".into())));
+    assert_eq!(r.state.plugins.stream_fed.available_permits(), crate::plugins::hub::STREAM_FED_MAX, "none taken");
+    drop(held);
+    let write = r.call("host.files.write", json!({"root": project(), "path": "w.txt", "stream": 24})).await;
+    assert!(write.is_ok(), "{write:?}");
+}
+
 /// Work a backend's stream feeds on a blocking thread (a file write, a blob put) has a cap for the daemon, so the
 /// backends together never hold the whole blocking pool.
 #[tokio::test]
