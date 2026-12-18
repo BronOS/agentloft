@@ -4,7 +4,7 @@
 // only this daemon's socket in the temp data folder can answer.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +27,28 @@ function removeTree(dir: string) {
   }
   rmSync(dir, { recursive: true, force: true })
 }
+/** How old a data folder of this fixture must be before a later run removes it: no run lasts this long. */
+const STALE_MS = 3 * 60 * 60 * 1000
+let swept = false
+
+/** Removes the data folders a run stopped before its cleanup (a timeout, a kill) left behind: only this fixture's (a
+ * `home` and a store inside; the desktop fixture's have `h`), and only hours old, so no live run loses its folder. */
+function sweepStale() {
+  if (swept) return
+  swept = true
+  for (const name of readdirSync('/tmp')) {
+    if (!name.startsWith('al-e2e-')) continue
+    const dir = join('/tmp', name)
+    try {
+      if (Date.now() - statSync(dir).mtimeMs < STALE_MS) continue
+      if (!existsSync(join(dir, 'home')) || !existsSync(join(dir, 'agentloft.db'))) continue
+      removeTree(dir)
+    } catch {
+      // Another run's, or gone meanwhile.
+    }
+  }
+}
+
 const BIN = process.env.AGENTLOFT_BIN_DIR ?? join(ROOT, 'target', 'debug')
 /** Every wait here is bounded. */
 const START_MS = 15_000
@@ -107,12 +129,14 @@ function launch(env: NodeJS.ProcessEnv, port: number, extra: string[]): Promise<
   })
 }
 
+/** Resolves once the daemon has exited: past `STOP_MS` it is killed, and then waited for too (bounded), so nothing it
+ * writes on its way out (its last log line, its database pages) lands after its folder is removed. */
 function exited(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
-      resolve()
+      setTimeout(resolve, STOP_MS)
     }, STOP_MS)
     child.once('exit', () => {
       clearTimeout(timer)
@@ -146,6 +170,7 @@ export type PluginKnobs = {
 
 export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs } = {}): Promise<Daemon> {
   // Under /tmp, not the macOS temp folder: the socket path must stay short.
+  if (!opts.dataDir) sweepStale()
   const dataDir = opts.dataDir ?? mkdtempSync('/tmp/al-e2e-')
   const home = join(dataDir, 'home')
   mkdirSync(home, { recursive: true })
@@ -259,7 +284,10 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
     async stop() {
       for (const c of clients.splice(0)) c.close()
       await exited(child)
-      if (!opts.dataDir) removeTree(dataDir)
+      if (opts.dataDir) return
+      removeTree(dataDir)
+      // Killed past its wait, the daemon may still be on its way out: whatever it writes then goes when it exits.
+      if (child.exitCode === null && child.signalCode === null) child.once('exit', () => removeTree(dataDir))
     },
   }
 }
