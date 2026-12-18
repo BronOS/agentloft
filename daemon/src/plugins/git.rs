@@ -319,11 +319,24 @@ pub fn environment(home: &Path) -> Vec<(OsString, OsString)> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step<'a> {
     Init,
-    Fetch { url: &'a SourceUrl, what: &'a Ref },
+    /// `pin`: `host:port:address`, the public address the host was looked up to, which git's curl must use.
+    Fetch {
+        url: &'a SourceUrl,
+        what: &'a Ref,
+        pin: Option<&'a str>,
+    },
     Resolve,
-    List { commit: &'a str },
-    Checkout { commit: &'a str, into: &'a Path },
-    Read { commit: &'a str, path: &'a str },
+    List {
+        commit: &'a str,
+    },
+    Checkout {
+        commit: &'a str,
+        into: &'a Path,
+    },
+    Read {
+        commit: &'a str,
+        path: &'a str,
+    },
 }
 
 impl SystemGit {
@@ -345,7 +358,8 @@ impl SystemGit {
             "submodule.recurse=false".into(),
             "fetch.recurseSubmodules=false".into(),
             "transfer.fsckObjects=true".into(),
-            "http.followRedirects=initial".into(),
+            // A redirect would reach a host that was not looked up and checked: none is followed.
+            "http.followRedirects=false".into(),
             "advice.detachedHead=false".into(),
         ];
         c.sort();
@@ -366,7 +380,9 @@ impl SystemGit {
             Step::Init => {
                 a.extend(["init".into(), "--quiet".into(), "--bare".into(), "--".into(), repo.into_os_string()]);
             }
-            Step::Fetch { url, what } => a.extend([
+            Step::Fetch { url, what, pin } => a.extend([
+                "-c".into(),
+                format!("http.curloptResolve={}", pin.unwrap_or("")).into(),
                 git_dir,
                 "fetch".into(),
                 "--quiet".into(),
@@ -517,8 +533,11 @@ impl Git for SystemGit {
             tag_ok(tag)?;
         }
         let _ = SourceUrl::parse(url.as_str(), self.allow_file)?;
+        // The host is looked up and checked before any git runs, and git's curl is pinned to that address.
+        let pin = public_pin(url)?;
         self.run(stage, &Step::Init, deadline, None, CHATTER)?;
-        self.run(stage, &Step::Fetch { url, what }, deadline, Some((stage, max_bytes)), CHATTER)?;
+        let fetch = Step::Fetch { url, what, pin: pin.as_deref() };
+        self.run(stage, &fetch, deadline, Some((stage, max_bytes)), CHATTER)?;
         let commit = String::from_utf8_lossy(&self.run(stage, &Step::Resolve, deadline, None, 128)?).trim().to_string();
         if !commit_ok(&commit) {
             return Err(GitError::Failed("no commit at that tag".into()));
@@ -583,6 +602,31 @@ pub fn parse_ls_tree(out: &[u8]) -> Result<Vec<Entry>, GitError> {
         entries.push(Entry { path, kind, size });
     }
     Ok(entries)
+}
+
+/// For an https source: `host:port:address` of the host looked up now, when every address it has is on the public
+/// internet ([`super::address::public`], the rule `fetchPublic` keeps); else refused. None for a file:// source.
+fn public_pin(url: &SourceUrl) -> Result<Option<String>, GitError> {
+    use std::net::ToSocketAddrs;
+    let Some(rest) = url.as_str().strip_prefix("https://") else { return Ok(None) };
+    let authority = rest.split_once('/').map_or(rest, |(a, _)| a);
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().map_err(|_| GitError::BadUrl("a port that is not a number".into()))?),
+        None => (authority, 443),
+    };
+    let addrs: Vec<std::net::SocketAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| GitError::Failed(format!("{} could not be looked up", printable(host))))?
+        .collect();
+    let first = addrs.first().ok_or_else(|| GitError::Failed(format!("{} has no address", printable(host))))?;
+    if addrs.iter().any(|a| !super::address::public(a.ip())) {
+        return Err(GitError::BadUrl(format!("{} is not on the public internet", printable(host))));
+    }
+    let ip = match first.ip() {
+        std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+        v4 => v4.to_string(),
+    };
+    Ok(Some(format!("{host}:{port}:{ip}")))
 }
 
 /// The bytes of every file under `dir` (links not followed); a folder that cannot be read counts as nothing.
@@ -759,15 +803,15 @@ pub(crate) mod tests {
         let text = |a: Vec<OsString>| a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
         let config = "-c advice.detachedHead=false -c core.askPass=/bin/false -c core.autocrlf=false \
 -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.protectHFS=true -c core.protectNTFS=true \
--c core.symlinks=true -c credential.helper= -c fetch.recurseSubmodules=false -c http.followRedirects=initial \
+-c core.symlinks=true -c credential.helper= -c fetch.recurseSubmodules=false -c http.followRedirects=false \
 -c protocol.allow=never -c protocol.file.allow=never -c protocol.https.allow=always -c submodule.recurse=false \
 -c transfer.fsckObjects=true";
         let stage = Path::new("/s");
         assert_eq!(text(git.argv(stage, &Step::Init)), format!("{config} init --quiet --bare -- /s/repo.git"));
         assert_eq!(
-            text(git.argv(stage, &Step::Fetch { url: &url, what: &what })),
+            text(git.argv(stage, &Step::Fetch { url: &url, what: &what, pin: Some("example.dev:443:93.184.215.14") })),
             format!(
-                "{config} --git-dir=/s/repo.git fetch --quiet --depth=1 --no-tags --no-recurse-submodules \
+                "{config} -c http.curloptResolve=example.dev:443:93.184.215.14 --git-dir=/s/repo.git fetch --quiet --depth=1 --no-tags --no-recurse-submodules \
 --end-of-options https://example.dev/a/b refs/tags/v1.0.0"
             )
         );
@@ -856,6 +900,22 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
 
     fn soon() -> Instant {
         Instant::now() + Duration::from_secs(30)
+    }
+
+    /// A git host that is not on the public internet (this machine, the person's network, a metadata address) is
+    /// refused before any git runs.
+    #[test]
+    fn a_git_host_that_is_not_public_is_refused_before_git_runs() {
+        let (git, _home) = real();
+        for url in
+            ["https://127.0.0.1/x", "https://localhost:8443/x", "https://10.0.0.1/x", "https://169.254.169.254/x"]
+        {
+            let stage = tempfile::tempdir().unwrap();
+            let parsed = SourceUrl::parse(url, false).unwrap();
+            let r = git.fetch(&parsed, &Ref::Tag("v1".into()), stage.path(), soon(), INSTALL_LIMITS.bytes);
+            assert!(matches!(r, Err(GitError::BadUrl(_))), "{url}: {r:?}");
+            assert!(!stage.path().join("repo.git").exists(), "{url}: no git ran");
+        }
     }
 
     /// A tree over the file cap is refused as soon as it is listed: no git process is run for each of its links.
