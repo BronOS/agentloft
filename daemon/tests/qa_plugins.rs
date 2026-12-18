@@ -46,11 +46,13 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// A daemon with one project (or two), and the test plugins copied next to it, not yet linked.
+/// Fields drop in order: the daemon stops before its folder goes, or what it writes while stopping (a plugin's log
+/// line) puts the folder back.
 struct World {
+    d: Daemon,
     dir: Folder,
     /// Where the daemon's folders are: `dir` itself, or a folder below it (a long data folder).
     base: PathBuf,
-    d: Daemon,
     projects: Vec<(String, PathBuf)>,
 }
 
