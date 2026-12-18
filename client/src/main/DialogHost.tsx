@@ -31,10 +31,10 @@ export function askDialog(a: Ask): void {
 
 const done = () => set(null)
 
-/** This window's close of a view is over, closed or kept: a question about it shown here is over too (the daemon
- * no longer waits for its answer). */
-export function endCloseQuestion(placement: number): void {
-  if (current?.kind === 'closeView' && current.placement === placement) done()
+/** The daemon says a question about closing a view ended (answered in any window, timed out, or the close stopped):
+ * it goes from here if this window shows that one. */
+export function endCloseQuestion(placement: number, ask: number): void {
+  if (current?.kind === 'closeView' && current.placement === placement && current.ask === ask) done()
 }
 
 const subscribe = (l: () => void) => {
@@ -60,7 +60,7 @@ export function DialogHost() {
   const closeAsked = asked?.kind === 'closeView' ? asked : null
   const unsaved = closeAsked ? model.views[closeAsked.placement]?.dirty === true : false
   useEffect(() => {
-    if (closeAsked && !unsaved) endCloseQuestion(closeAsked.placement)
+    if (closeAsked && !unsaved) endCloseQuestion(closeAsked.placement, closeAsked.ask)
   }, [closeAsked, unsaved])
 
   return (

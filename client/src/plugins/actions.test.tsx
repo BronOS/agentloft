@@ -39,15 +39,31 @@ describe('which actions a place shows', () => {
 
   it('only its place, only its target, never a hidden one; the target’s own label and state win', () => {
     const all = [review, again, note]
-    expect(actionsAt(all, PLUGINS, 'terminalHover', { terminal: 3 }).map((s) => s.label)).toEqual(['Review'])
-    expect(actionsAt(all, PLUGINS, 'terminalHover', { terminal: 4 })).toEqual([])
-    expect(actionsAt(all, PLUGINS, 'terminalHover', { terminal: 9 })).toEqual([])
-    const menu = actionsAt(all, PLUGINS, 'tabMenu', { terminal: 3 })
+    expect(actionsAt(all, PLUGINS, 'terminalHover', { terminal: 3 }, 'p1').map((s) => s.label)).toEqual(['Review'])
+    expect(actionsAt(all, PLUGINS, 'terminalHover', { terminal: 4 }, 'p1')).toEqual([])
+    expect(actionsAt(all, PLUGINS, 'terminalHover', { terminal: 9 }, 'p1')).toEqual([])
+    const menu = actionsAt(all, PLUGINS, 'tabMenu', { terminal: 3 }, 'p1')
     expect(menu.map((s) => [s.label, s.disabled, s.busy, s.badge])).toEqual([
       ['Review again', true, true, undefined],
       ['Note this tab', false, false, '2'],
     ])
     expect(byPlugin(menu).map((g) => g.pluginName)).toEqual(['Reviewer', 'Notes'])
+  })
+
+  it('a typed overlay’s state is this project’s: the same data in another project has its own', () => {
+    const file = { overlay: { type: 'file', data: { path: 'README.md' } } }
+    const open = action({
+      plugin: 'dev.x.notes',
+      action: 'open',
+      place: 'overlayToolbar',
+      targets: [
+        { target: file, project: 'p2', badge: '9', disabled: true },
+        { target: file, project: 'p1', badge: '1' },
+      ],
+    })
+    expect(actionsAt([open], PLUGINS, 'overlayToolbar', file, 'p1').map((s) => [s.badge, s.disabled])).toEqual([['1', false]])
+    expect(actionsAt([open], PLUGINS, 'overlayToolbar', file, 'p2').map((s) => [s.badge, s.disabled])).toEqual([['9', true]])
+    expect(actionsAt([open], PLUGINS, 'overlayToolbar', file, 'p3')).toEqual([])
   })
 
   it('a palette action aims at the selected tab when it lists it, else at the project', () => {
