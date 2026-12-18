@@ -189,11 +189,13 @@ export async function signInTrusted(context: BrowserContext, page: Page, daemon:
   await page.evaluate(async () => void (await document.fonts.ready))
 }
 
-/** The element that holds a view's frame (`data-placement`), and the page inside it. */
-export function viewFrame(page: Page | Locator, placement: number): { box: Locator; page: FrameLocator } {
+/** The element that holds a view's frame (`data-placement`), the one that says its state (`data-view-state`, on the
+ * frame's body inside it), and the page inside it. */
+export function viewFrame(page: Page | Locator, placement: number): { box: Locator; state: Locator; page: FrameLocator } {
   const box = page.locator(`[data-placement="${placement}"]`)
+  const state = box.locator('xpath=self::*[@data-view-state]').or(box.locator('[data-view-state]')).first()
   const frame = box.locator('xpath=self::iframe').or(box.locator('iframe')).first()
-  return { box, page: frame.contentFrame() }
+  return { box, state, page: frame.contentFrame() }
 }
 
 /** A plugin's button in its place: `data-action="<plugin>/<action>"`. */
@@ -236,7 +238,7 @@ export async function showProject(page: Page, daemon: Daemon, project: ProjectId
 
 export async function untilReady(page: Page | Locator, placement: number) {
   const v = viewFrame(page, placement)
-  await expect(v.box).toHaveAttribute('data-view-state', 'ready')
+  await expect(v.state).toHaveAttribute('data-view-state', 'ready')
   await expect(shown(v.page, 'Host')).not.toHaveText('…')
   return v
 }

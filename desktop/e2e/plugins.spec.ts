@@ -7,7 +7,7 @@ import { cpSync, mkdirSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
-import { expect, test, type ElectronApplication, type FrameLocator, type Page } from '@playwright/test'
+import { expect, test, type ElectronApplication, type FrameLocator, type Locator, type Page } from '@playwright/test'
 import type { Client } from '@agentloft/sdk/client.ts'
 import {
   answerDialogs,
@@ -75,9 +75,12 @@ async function ready(): Promise<Ready & { placement: number }> {
   }
 }
 
-function view(page: Page, placement: number): { box: ReturnType<Page['locator']>; page: FrameLocator } {
+/** A view's box (`data-placement`), the element that says its state (`data-view-state`, the frame's body inside the
+ * box), and its page. */
+function view(page: Page, placement: number): { box: Locator; state: Locator; page: FrameLocator } {
   const box = page.locator(`[data-placement="${placement}"]`)
-  return { box, page: box.locator('xpath=self::iframe').or(box.locator('iframe')).first().contentFrame() }
+  const state = box.locator('xpath=self::*[@data-view-state]').or(box.locator('[data-view-state]')).first()
+  return { box, state, page: box.locator('xpath=self::iframe').or(box.locator('iframe')).first().contentFrame() }
 }
 const out = (f: FrameLocator, label: string) => f.getByLabel(label, { exact: true })
 
@@ -94,7 +97,7 @@ test('a view shows in a window; its frame cannot navigate away; links go through
   const r = await ready()
   try {
     const v = view(r.page, r.placement)
-    await expect(v.box).toHaveAttribute('data-view-state', 'ready')
+    await expect(v.state).toHaveAttribute('data-view-state', 'ready')
     await expect(out(v.page, 'Host')).toHaveText('zone')
     const iframe = v.box.locator('xpath=self::iframe').or(v.box.locator('iframe')).first()
     const src = await iframe.getAttribute('src')
@@ -123,7 +126,7 @@ test('a view shows in a window; its frame cannot navigate away; links go through
     await v.page.locator('body').evaluate((_b, to) => void (location.href = to), landing)
     await v.page.getByRole('button', { name: 'Ping backend' }).click()
     await expect(out(v.page, 'Pong')).toHaveText(/^pong 1 for owner$/)
-    await expect(v.box).toHaveAttribute('data-view-state', 'ready')
+    await expect(v.state).toHaveAttribute('data-view-state', 'ready')
     expect(await iframe.evaluate((f: HTMLIFrameElement) => f.src)).toBe(new URL(src!, `http://localhost:${r.port}`).href)
   } finally {
     await r.done()

@@ -86,9 +86,9 @@ test('a crash: the page stays, says so, and reconnects without a reload', async 
 
   await probeOk(owner, project, ['crash'])
   // The frame says the backend is restarting (or already back), and the page is never reloaded.
-  await expect(v.box).toHaveAttribute('data-view-state', /restarting|ready/)
+  await expect(v.state).toHaveAttribute('data-view-state', /restarting|ready/)
   await untilHosts(owner, RUNTIME, (h) => h.some((x) => x.state === 'ready' && x.pid !== before!.pid), 'a new host')
-  await expect(v.box).toHaveAttribute('data-view-state', 'ready')
+  await expect(v.state).toHaveAttribute('data-view-state', 'ready')
   await expect(shown(v.page, 'Reconnects')).toHaveText('1')
   await expect(shown(v.page, 'Backend')).toHaveText('up')
   await expect(shown(v.page, 'Count')).toHaveText('2')

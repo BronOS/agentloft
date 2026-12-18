@@ -82,7 +82,7 @@ test('a tab moved into a split and back keeps its page', async ({ page }) => {
   await untilLayout(owner, project, (l) => l.main.length === 1, 'one split')
   await expect(page.getByRole('group', { name: /Probe panel/ })).toBeVisible()
   await expect(shown(v.page, 'Count')).toHaveText('3')
-  await expect(v.box).toHaveAttribute('data-view-state', 'ready')
+  await expect(v.state).toHaveAttribute('data-view-state', 'ready')
 
   // And back to a tab of its own.
   await owner.call('layout.move', { project, item: { kind: 'view', placement }, to: { kind: 'tab' } })

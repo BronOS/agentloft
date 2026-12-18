@@ -67,9 +67,9 @@ test('opened as a top-level URL the page is still opaque', async ({ context, pag
 test('a page that navigates itself loses its channel; Reload brings it back', async ({ page }) => {
   const v = await untilReady(page, placement)
   await v.page.getByRole('button', { name: 'Leave this page' }).click()
-  await expect(v.box).toHaveAttribute('data-view-state', 'left')
+  await expect(v.state).toHaveAttribute('data-view-state', 'left')
   await expect(page.getByText('This view left its page')).toBeVisible()
   await page.getByRole('button', { name: 'Reload' }).click()
-  await expect(v.box).toHaveAttribute('data-view-state', 'ready')
+  await expect(v.state).toHaveAttribute('data-view-state', 'ready')
   await expect(shown(v.page, 'Host')).toHaveText('zone')
 })
