@@ -34,12 +34,13 @@
 
 pub mod fake;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use agentloft_protocol::{
     AgentId, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem, LayoutRefusal, MoveTo,
-    NodeId, Opener, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind,
-    Target, TerminalId, WireError,
+    NodeId, Opener, PlacementId, PluginId, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings,
+    StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
 };
 
 pub use agentloft_protocol::{Launch, TabState};
@@ -487,6 +488,70 @@ pub trait Layouts: Send + Sync {
     fn change(&self, project: &ProjectId, change: LayoutChange) -> Result<u32, LayoutError>;
     /// A live project's `rev` and layout.
     fn layout(&self, project: &ProjectId) -> Option<(u32, Layout)>;
+}
+
+/// A view placement as the domain keeps it: its row (the leaf is in its project's layout). The badge is memory only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacementRecord {
+    pub id: PlacementId,
+    /// `None` for a plugin's settings view (no row, no leaf).
+    pub project: Option<ProjectId>,
+    pub plugin: PluginId,
+    /// The view's id in the manifest.
+    pub view: String,
+    pub key: Option<String>,
+    /// The opener's params: owner instances only.
+    pub params: Option<serde_json::Value>,
+    pub title: Option<String>,
+    pub meta: Option<String>,
+    pub badge: Option<String>,
+}
+
+/// A new placement in a project's layout.
+#[derive(Debug, Clone)]
+pub struct NewPlacement {
+    pub project: ProjectId,
+    pub plugin: PluginId,
+    pub view: String,
+    pub key: Option<String>,
+    pub params: Option<serde_json::Value>,
+    pub title: Option<String>,
+    /// The hosts the view's manifest lists.
+    pub hosts: Vec<ViewHost>,
+    pub spot: crate::plugins::views::Spot,
+}
+
+/// What opening a placement did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    New(PlacementId),
+    /// One with the same key was open: nothing changed.
+    Existing(PlacementId),
+}
+
+/// A placement's backend-set words: each `Some` replaces, `Some("")` clears.
+#[derive(Debug, Clone, Default)]
+pub struct PlacementChange {
+    pub title: Option<String>,
+    pub badge: Option<String>,
+    pub meta: Option<String>,
+}
+
+/// The view placements. Each change commits the row and its leaf in one transaction, updates memory, then emits
+/// `layout.changed`, under the emit mutex.
+pub trait Placements: Send + Sync {
+    /// Places a view; a key already open in the project for that plugin and view answers that placement.
+    fn open_placement(&self, new: NewPlacement) -> Result<Opened, LayoutError>;
+    /// Closes one: its row and its leaf.
+    fn close_placement(&self, id: PlacementId) -> Result<PlacementRecord, DomainError>;
+    /// Closes the plugin's placements in every project not in `keep`.
+    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>) -> Vec<PlacementRecord>;
+    fn set_placement(&self, id: PlacementId, change: PlacementChange) -> Result<PlacementRecord, DomainError>;
+    /// Brings an overlay placement to the top of its stack; answers the layout's `rev`.
+    fn raise_placement(&self, id: PlacementId) -> Result<u32, LayoutError>;
+    fn placement(&self, id: PlacementId) -> Option<PlacementRecord>;
+    /// The plugin's placements, by id.
+    fn placements_of(&self, plugin: &PluginId) -> Vec<PlacementRecord>;
 }
 
 pub trait Projects: Send + Sync {

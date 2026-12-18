@@ -1039,6 +1039,9 @@ impl Connections for State {
         if !heard.is_empty() {
             self.records.clear_buttons(&heard);
         }
+        drop(_frames);
+        // Its views' instances end, and their holds on the backends.
+        self.plugins.views.disconnected(connection);
     }
 
     /// A guest starts with its tab list as of now recorded as sent: a client that never calls `state.sync` is not

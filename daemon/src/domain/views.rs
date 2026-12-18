@@ -1,0 +1,279 @@
+//! View placements as the domain keeps them: one `views` row per placement (its plugin, its view, the dedupe key, the
+//! opener's params, the backend's title and meta) and its leaf in the project's layout, written in one transaction.
+//! The id comes from the store's counter (`meta.next_placement_id`), never reused. A badge is memory only. The loader
+//! drops a leaf with no row and a row with no leaf.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use agentloft_protocol::{Layout, PlacementId, PluginId, ProjectId, ViewHost};
+use rusqlite::{Connection, params};
+
+use super::{Mem, SqlDomains, layouts};
+use crate::layout;
+use crate::ports::{DomainError, LayoutError, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements};
+
+#[cfg(test)]
+#[path = "views_tests.rs"]
+mod tests;
+
+/// Every readable row; one that cannot be read is left out with a line on stderr (its leaf goes at the repair).
+pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, PlacementRecord>> {
+    let mut stmt =
+        c.prepare("SELECT placement, project, plugin, view, key, params_json, title, meta_json FROM views")?;
+    type Row = (u32, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = stmt
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut out = BTreeMap::new();
+    for (id, project, plugin, view, key, params, title, meta) in rows {
+        let params = match params.map(|p| serde_json::from_str(&p)).transpose() {
+            Ok(p) => p,
+            Err(_) => {
+                eprintln!("store: placement {id} has unreadable params; it is left out");
+                continue;
+            }
+        };
+        let meta = match meta.map(|m| serde_json::from_str::<String>(&m)).transpose() {
+            Ok(m) => m,
+            Err(_) => {
+                eprintln!("store: placement {id} has an unreadable meta line; it is left out");
+                continue;
+            }
+        };
+        let id = PlacementId(id);
+        let record = PlacementRecord {
+            id,
+            project: Some(ProjectId(project)),
+            plugin: PluginId(plugin),
+            view,
+            key,
+            params,
+            title,
+            meta,
+            badge: None,
+        };
+        out.insert(id, record);
+    }
+    Ok(out)
+}
+
+/// The placements of `project` that have a row: what its layout may name.
+pub(super) fn of_project(views: &BTreeMap<PlacementId, PlacementRecord>, project: &ProjectId) -> BTreeSet<PlacementId> {
+    views.values().filter(|r| r.project.as_ref() == Some(project)).map(|r| r.id).collect()
+}
+
+/// The rows whose leaf the layouts lack: the loader deletes them.
+pub(super) fn orphans(m: &Mem) -> Vec<PlacementId> {
+    m.views
+        .values()
+        .filter(|r| match &r.project {
+            Some(p) => {
+                let l = m.layouts.get(p).map(|k| &k.layout);
+                l.and_then(|l| layout::place_of(l, r.id)).is_none()
+            }
+            None => false,
+        })
+        .map(|r| r.id)
+        .collect()
+}
+
+pub(super) fn delete(c: &Connection, ids: &[PlacementId]) -> rusqlite::Result<()> {
+    for id in ids {
+        c.execute("DELETE FROM views WHERE placement = ?1", [id.0])?;
+    }
+    Ok(())
+}
+
+impl Mem {
+    /// The hosts a placement's view lists in its plugin's manifest; none for an unknown placement or plugin.
+    pub(super) fn view_hosts(&self, id: PlacementId) -> Option<Vec<ViewHost>> {
+        let r = self.views.get(&id)?;
+        let plugin = self.plugins.get(&r.plugin)?;
+        plugin.manifest.contributes.views.iter().find(|d| d.id == r.view).map(|d| d.hosts.clone())
+    }
+}
+
+fn words(s: Option<String>) -> Option<String> {
+    s.filter(|s| !s.is_empty())
+}
+
+impl SqlDomains {
+    /// Commits a project's new layout and the row deletes that go with it, swaps memory, emits `layout.changed`.
+    /// Under the emit mutex.
+    fn commit_views(&self, project: &ProjectId, after: &Layout, gone: &[PlacementId]) -> Result<u32, DomainError> {
+        self.store.transact(|tx| {
+            delete(tx, gone)?;
+            layouts::save(tx, project, after)?;
+            Ok::<_, DomainError>(())
+        })?;
+        let rev = {
+            let mut m = self.write();
+            for id in gone {
+                m.views.remove(id);
+            }
+            m.layouts.entry(project.clone()).or_default().layout = after.clone();
+            m.bump(project)
+        };
+        self.send_layout(project);
+        Ok(rev)
+    }
+}
+
+impl Placements for SqlDomains {
+    fn open_placement(&self, new: NewPlacement) -> Result<Opened, LayoutError> {
+        let NewPlacement { project, plugin, view, key, params, title, hosts, spot } = new;
+        let params_json =
+            params.as_ref().map(serde_json::to_string).transpose().map_err(|e| DomainError::Invalid(e.to_string()))?;
+        let _emit = self.emitting();
+        let (id, after) = {
+            let m = self.read();
+            m.project(&project).ok_or(DomainError::NotFound)?;
+            if let Some(k) = &key {
+                let same = |r: &&PlacementRecord| {
+                    r.project.as_ref() == Some(&project)
+                        && r.plugin == plugin
+                        && r.view == view
+                        && r.key.as_ref() == Some(k)
+                };
+                if let Some(r) = m.views.values().find(same) {
+                    return Ok(Opened::Existing(r.id));
+                }
+            }
+            let id = u32::try_from(m.next_placement)
+                .ok()
+                .filter(|id| *id > 0)
+                .map(PlacementId)
+                .ok_or_else(|| DomainError::Store("no placement ids left".into()))?;
+            let before = m.layouts.get(&project).map(|k| k.layout.clone()).unwrap_or_default();
+            let after = crate::plugins::views::open_in(&before, id, &hosts, spot, &mut layouts::new_node)
+                .map_err(LayoutError::Refused)?;
+            (id, after)
+        };
+        let title = words(title);
+        self.store.transact(|tx| {
+            tx.execute(
+                "INSERT INTO views (placement, project, plugin, view, key, params_json, title)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id.0, project.0, plugin.0, view, key, params_json, title],
+            )?;
+            layouts::save(tx, &project, &after)?;
+            tx.execute(
+                "UPDATE meta SET value = ?1 WHERE key = 'next_placement_id'",
+                [(u64::from(id.0) + 1).to_string()],
+            )?;
+            Ok::<_, DomainError>(())
+        })?;
+        {
+            let mut m = self.write();
+            m.next_placement = u64::from(id.0) + 1;
+            let record = PlacementRecord {
+                id,
+                project: Some(project.clone()),
+                plugin,
+                view,
+                key,
+                params,
+                title,
+                meta: None,
+                badge: None,
+            };
+            m.views.insert(id, record);
+            m.layouts.entry(project.clone()).or_default().layout = after;
+            m.bump(&project);
+        }
+        self.send_layout(&project);
+        Ok(Opened::New(id))
+    }
+
+    fn close_placement(&self, id: PlacementId) -> Result<PlacementRecord, DomainError> {
+        let _emit = self.emitting();
+        let (record, before) = {
+            let m = self.read();
+            let r = m.views.get(&id).cloned().ok_or(DomainError::NotFound)?;
+            let project = r.project.clone().ok_or(DomainError::NotFound)?;
+            let before = m.layouts.get(&project).map(|k| k.layout.clone()).unwrap_or_default();
+            (r, before)
+        };
+        let project = record.project.clone().expect("checked above");
+        self.commit_views(&project, &layout::remove(&before, id), &[id])?;
+        Ok(record)
+    }
+
+    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>) -> Vec<PlacementRecord> {
+        let _emit = self.emitting();
+        let by_project: BTreeMap<ProjectId, (Vec<PlacementRecord>, Layout)> = {
+            let m = self.read();
+            let mut out: BTreeMap<ProjectId, (Vec<PlacementRecord>, Layout)> = BTreeMap::new();
+            for r in m.views.values().filter(|r| &r.plugin == plugin) {
+                let Some(p) = r.project.clone().filter(|p| !keep.contains(p)) else { continue };
+                let entry = out
+                    .entry(p.clone())
+                    .or_insert_with(|| (Vec::new(), m.layouts.get(&p).map(|k| k.layout.clone()).unwrap_or_default()));
+                entry.0.push(r.clone());
+            }
+            out
+        };
+        let mut closed = Vec::new();
+        for (project, (records, before)) in by_project {
+            let ids: Vec<PlacementId> = records.iter().map(|r| r.id).collect();
+            let after = ids.iter().fold(before, |l, id| layout::remove(&l, *id));
+            match self.commit_views(&project, &after, &ids) {
+                Ok(_) => closed.extend(records),
+                Err(e) => eprintln!("store: closing a plugin's views in project {} failed: {e:?}", project.0),
+            }
+        }
+        closed
+    }
+
+    fn set_placement(&self, id: PlacementId, change: PlacementChange) -> Result<PlacementRecord, DomainError> {
+        let _emit = self.emitting();
+        let mut r = self.read().views.get(&id).cloned().ok_or(DomainError::NotFound)?;
+        let kept = change.title.is_some() || change.meta.is_some();
+        if let Some(t) = change.title {
+            r.title = words(Some(t));
+        }
+        if let Some(m) = change.meta {
+            r.meta = words(Some(m));
+        }
+        if let Some(b) = change.badge {
+            r.badge = words(Some(b));
+        }
+        if kept && r.project.is_some() {
+            let meta = r.meta.as_ref().map(|m| serde_json::to_string(m).expect("a string serializes"));
+            self.store.transact(|tx| {
+                tx.execute(
+                    "UPDATE views SET title = ?1, meta_json = ?2 WHERE placement = ?3",
+                    params![r.title, meta, id.0],
+                )?;
+                Ok::<_, DomainError>(())
+            })?;
+        }
+        self.write().views.insert(id, r.clone());
+        Ok(r)
+    }
+
+    fn raise_placement(&self, id: PlacementId) -> Result<u32, LayoutError> {
+        let _emit = self.emitting();
+        let (project, before, rev) = {
+            let m = self.read();
+            let project = m.views.get(&id).and_then(|r| r.project.clone()).ok_or(DomainError::NotFound)?;
+            let kept = m.layouts.get(&project).cloned().unwrap_or_default();
+            (project, kept.layout, kept.rev)
+        };
+        let after = layout::raise(&before, id).map_err(LayoutError::Refused)?;
+        if after == before {
+            return Ok(rev);
+        }
+        Ok(self.commit_views(&project, &after, &[])?)
+    }
+
+    fn placement(&self, id: PlacementId) -> Option<PlacementRecord> {
+        self.read().views.get(&id).cloned()
+    }
+
+    fn placements_of(&self, plugin: &PluginId) -> Vec<PlacementRecord> {
+        self.read().views.values().filter(|r| &r.plugin == plugin).cloned().collect()
+    }
+}

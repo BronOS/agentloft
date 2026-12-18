@@ -1,21 +1,75 @@
-//! A client's side of a view's placement: attach, the channel, close.
-//! Not built yet: every method answers `unavailable`.
+//! A client's side of a view's placement: attach (an instance, its URL and nonce), detach, shown, dirty, and a
+//! person's close. `post`, `act` and `answerClose` are not built yet: they answer `unavailable`.
 
 use agentloft_protocol::{
-    ViewActCall, ViewAnswerClose, ViewAttach, ViewClose, ViewDetach, ViewDirty, ViewLeft, ViewPost, ViewShownSet,
+    CallFrom, Empty, ErrorCode, FromPrincipal, GuestAccess, Target, ViewActCall, ViewAnswerClose, ViewAttach,
+    ViewClose, ViewDetach, ViewDirty, ViewLeft, ViewPost, ViewShownSet, WireError,
 };
 
-use crate::router::Router;
+use crate::access::{Identity, Resolved};
+use crate::plugins::ports::Attacher;
+use crate::router::{Caller, HandlerError, Router};
 use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
-    super::stub::<ViewAttach>(r);
-    super::stub::<ViewDetach>(r);
-    super::stub::<ViewLeft>(r);
-    super::stub::<ViewShownSet>(r);
+    r.add::<ViewAttach>(|s, caller, p| {
+        let who = attacher(s, caller, project_of(s, p.placement)).map_err(HandlerError)?;
+        s.plugins.views.attach(who, p.placement).map_err(HandlerError)
+    });
+    r.add::<ViewDetach>(|s, caller, p| {
+        s.plugins.views.detach(caller.connection, p.placement, p.instance).map(|()| Empty {}).map_err(HandlerError)
+    });
+    // The frame loaded a second page: that instance is over, as with a detach.
+    r.add::<ViewLeft>(|s, caller, p| {
+        s.plugins.views.detach(caller.connection, p.placement, p.instance).map(|()| Empty {}).map_err(HandlerError)
+    });
+    r.add::<ViewShownSet>(|s, caller, p| {
+        s.plugins.views.shown(caller.connection, &p).map(|()| Empty {}).map_err(HandlerError)
+    });
+    r.add::<ViewDirty>(|s, caller, p| {
+        s.plugins.views.dirty(caller.connection, &p).map(|()| Empty {}).map_err(HandlerError)
+    });
+    r.add::<ViewClose>(|s, _, p| {
+        if project_of(s, p.placement).as_ref() != Some(&p.project) {
+            return Err(HandlerError(WireError::new(ErrorCode::Refused, "no such placement")));
+        }
+        s.plugins.views.close(p.placement, "person").map(|()| Empty {}).map_err(HandlerError)
+    });
     super::stub::<ViewPost>(r);
-    super::stub::<ViewDirty>(r);
     super::stub::<ViewActCall>(r);
     super::stub::<ViewAnswerClose>(r);
-    super::stub::<ViewClose>(r);
+}
+
+fn project_of(s: &State, placement: agentloft_protocol::PlacementId) -> Option<agentloft_protocol::ProjectId> {
+    match s.model.resolve(&Target::View(placement)) {
+        Some(Resolved::View { project, .. }) => project,
+        _ => None,
+    }
+}
+
+/// The connection as a view's `From`: a person on an owner device or this computer, or a guest (who reads only).
+fn attacher(s: &State, caller: &Caller, project: Option<agentloft_protocol::ProjectId>) -> Result<Attacher, WireError> {
+    let (principal, guest) = match &caller.identity {
+        Identity::Owner { .. } => (FromPrincipal::Owner, false),
+        Identity::LocalShell => (FromPrincipal::LocalShell, false),
+        Identity::Guest { .. } => (FromPrincipal::Guest { access: GuestAccess::Read }, true),
+        _ => return Err(WireError::new(ErrorCode::Refused, "only a person's client shows a view")),
+    };
+    let word = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    let look = s
+        .settings()
+        .map(|st| {
+            (
+                word(serde_json::to_value(st.theme).unwrap_or_default()),
+                word(serde_json::to_value(st.scheme).unwrap_or_default()),
+            )
+        })
+        .unwrap_or_default();
+    Ok(Attacher {
+        connection: caller.connection,
+        identity: caller.identity.clone(),
+        from: CallFrom { principal, client: Some(caller.connection.0), project, chain: Vec::new() },
+        guest,
+        look,
+    })
 }

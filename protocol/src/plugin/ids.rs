@@ -78,6 +78,12 @@ impl From<TerminalId> for Leaf {
     }
 }
 
+impl From<PlacementId> for Leaf {
+    fn from(view: PlacementId) -> Leaf {
+        Leaf::View { view }
+    }
+}
+
 impl Leaf {
     pub fn terminal(self) -> Option<TerminalId> {
         match self {
