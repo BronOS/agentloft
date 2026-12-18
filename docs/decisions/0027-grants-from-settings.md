@@ -18,10 +18,11 @@ that can change a setting widen it: a prompt-injected agent passing `--export ~/
   window the save also needs the system's own dialog, after core's, worded by the app's main process from its own
   read of the daemon, never from the page (as ADR 0023 does for pairing and invites).
 - An agent or a guest setting it grants nothing.
-- A folder is reached through `ctx.files` like the project's (ADR 0026), so it needs no restart. A program is checked
-  when it is started: until an owner has saved one, the entry lists nothing and a start is refused. A host joins the
-  allow list, which Deno fixes at start, so saving a host restarts the plugin's host; loopback and private addresses
-  stay denied whatever is typed.
+- A saved grant restarts the plugin's running backends, whichever kind it is, so the new grant reaches Deno's flags
+  and the runtime at once; the restart follows the save. A host joins the allow list, which Deno fixes at start;
+  loopback and private addresses stay denied whatever is typed. A folder is reached through `ctx.files` like the
+  project's (ADR 0026). A program is checked when it is started: until an owner has saved one, the entry lists nothing
+  and a start is refused.
 - The install approval says so: "may reach folders, and run programs, that you choose in its settings".
 
 ## Alternatives
