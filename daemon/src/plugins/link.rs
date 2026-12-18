@@ -682,5 +682,10 @@ pub fn to_host(msg: Message) -> ToHost {
     }
 }
 
+/// The `Streams` port. Not wired to hosts yet: it refuses.
+pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Streams> {
+    std::sync::Arc::new(super::fake::NotBuilt)
+}
+
 #[cfg(test)]
 mod tests;

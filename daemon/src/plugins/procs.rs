@@ -16,6 +16,7 @@
 pub mod env;
 
 use std::ffi::c_int;
+use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -34,21 +35,28 @@ extern "C" fn on_signal(sig: c_int) {
     unsafe { libc::write(fd, (&byte as *const u8).cast(), 1) };
 }
 
-/// The shim's `main`: `args` are what follows `--reap` on the command line, `<lifeline-fd> -- <program> [args…]`.
+/// `--reap <lifeline-fd> -- argv…` as `crate::reap_args` checked it: the lifeline pipe's descriptor and the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reap {
+    pub lifeline: RawFd,
+    pub argv: Vec<String>,
+}
+
+/// The shim's `main`, for `agentloft-daemon --reap` (`main.rs` calls it before any runtime starts).
 /// Returns the code to exit with when the program's end cannot be repeated as it was (a signal the shim could not
 /// raise on itself), or 2 for a bad call, 127 for a program that did not start.
-pub fn reap_main(args: &[String]) -> i32 {
+pub fn reap_main(reap: Reap) -> i32 {
     let usage = |why: &str| {
         eprintln!(
             "agentloft-daemon --reap: {why} (it is the daemon's, for a plugin's child: --reap <fd> -- <program> …)"
         );
         2
     };
-    let (fd, argv) = match args {
-        [fd, dashes, argv @ ..] if dashes == "--" && !argv.is_empty() => (fd, argv),
-        _ => return usage("bad arguments"),
-    };
-    let Ok(lifeline) = fd.parse::<c_int>() else { return usage("the lifeline is not a file descriptor") };
+    let Reap { lifeline, argv } = reap;
+    if argv.is_empty() {
+        return usage("no program");
+    }
+    let argv = &argv[..];
     // SAFETY: isatty and fstat only read the descriptors' state.
     let on_tty = unsafe { libc::isatty(0) == 1 || libc::isatty(1) == 1 || libc::isatty(2) == 1 };
     if on_tty {

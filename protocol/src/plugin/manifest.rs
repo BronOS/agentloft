@@ -11,7 +11,7 @@ use super::PluginId;
 use crate::methods::{CoreIcon, Zone};
 
 /// A plugin's whole declaration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Manifest {
     /// The manifest dialect: always 2. A cc-cockpit manifest (`1`) is refused with its own words.
@@ -54,14 +54,14 @@ pub struct Manifest {
 }
 
 /// One backend per machine (`app`, the project passed per call) or one per open project (`project`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum PluginScope {
     App,
     Project,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guests {
     /// The plugin was written with guests in mind: what a guest causes is narrowed, and its views may be shown to
@@ -69,7 +69,7 @@ pub struct Guests {
     pub aware: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Setup {
     #[serde(default)]
@@ -80,7 +80,7 @@ pub struct Setup {
 }
 
 /// One step of the plugin's setup, drawn by core with the plugin's words; its button runs the plugin's `setup`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetupStep {
     pub id: String,
@@ -90,7 +90,7 @@ pub struct SetupStep {
 }
 
 /// What the plugin may reach. Absent: nothing.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
     /// Host names with an optional port, `"public"` (any public host, through the daemon's fetch), and
@@ -112,7 +112,7 @@ pub struct Capabilities {
 }
 
 /// One folder grant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilesGrant {
     /// `$project`, `$data` or `$setting:<key>`.
@@ -124,7 +124,7 @@ pub struct FilesGrant {
     pub also: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Access {
     Read,
@@ -132,7 +132,9 @@ pub enum Access {
 }
 
 /// A core right a plugin may ask for. The reserved ones are for later steps and refused by this daemon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
 pub enum ProtocolRight {
     #[serde(rename = "notify")]
     Notify,
@@ -185,7 +187,7 @@ impl ProtocolRight {
 }
 
 /// What the plugin adds to the app.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Contributes {
     #[serde(default)]
@@ -207,7 +209,9 @@ pub struct Contributes {
 }
 
 /// Where a view may be shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ViewHost {
     /// A tab in the left, right or bottom panel.
@@ -222,7 +226,7 @@ pub enum ViewHost {
     Settings,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ViewDecl {
     pub id: String,
@@ -248,7 +252,9 @@ pub struct ViewDecl {
 }
 
 /// Where an action's button is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ActionPlace {
     TabMenu,
@@ -260,7 +266,9 @@ pub enum ActionPlace {
 }
 
 /// The kinds of thing an action may act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ActionTargetKind {
     Terminal,
@@ -269,7 +277,7 @@ pub enum ActionTargetKind {
     Project,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ActionDecl {
     pub id: String,
@@ -293,7 +301,9 @@ pub struct ActionDecl {
 }
 
 /// Who may run a plugin's command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CommandCaller {
     Agent,
@@ -303,7 +313,7 @@ pub enum CommandCaller {
 }
 
 /// `aloft <name>`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CommandDecl {
     /// `[a-z][a-z0-9-]{0,31}`, not a core command.
@@ -322,20 +332,20 @@ pub struct CommandDecl {
 }
 
 /// A folder holding `SKILL.md`, installed for agents by their adapters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SkillDecl {
     pub dir: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsDecl {
     pub fields: Vec<Field>,
 }
 
 /// The type of a settings field: a closed list (no regex, no references).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum FieldType {
     String,
@@ -365,7 +375,7 @@ impl FieldType {
 }
 
 /// One choice of a `choice` field.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChoiceOption {
     pub id: String,
@@ -373,7 +383,7 @@ pub struct ChoiceOption {
 }
 
 /// One settings field. The type-specific keys are allowed only on their type (`validate`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Field {
     /// `[a-zA-Z][a-zA-Z0-9]{0,40}`.
@@ -429,7 +439,7 @@ pub struct Field {
 }
 
 /// Versioned service contracts.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServicesDecl {
     /// Name → the version it provides, `M.m`.
@@ -444,7 +454,7 @@ pub struct ServicesDecl {
 }
 
 /// An overlay type this plugin opens overlays with: `<pluginId>/<name>` by its full name, its data declared.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OverlayTypeDecl {
     pub name: String,

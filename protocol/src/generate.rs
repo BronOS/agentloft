@@ -12,6 +12,9 @@ pub const TS_PATH: &str = "sdk/src/protocol.gen.ts";
 pub const TABLE_PATH: &str = "protocol/capabilities.md";
 pub const PLUGIN_TS_PATH: &str = "sdk/src/plugin.gen.ts";
 pub const SINCE_PATH: &str = "sdk/plugin-api/since.json";
+/// The manifest's JSON schema, for editors and for checking a `plugin.json` outside the daemon (the shapes only:
+/// the rules beyond them are `Manifest::validate`'s).
+pub const MANIFEST_SCHEMA_PATH: &str = "sdk/plugin-api/manifest.schema.json";
 
 /// The methods a plugin's backend may call over its link (the router's structural rule says the same).
 pub fn is_plugin_method(name: &str) -> bool {
@@ -190,7 +193,17 @@ pub fn generated() -> Vec<(&'static str, String)> {
         (TABLE_PATH, capability_table()),
         (PLUGIN_TS_PATH, plugin_typescript()),
         (SINCE_PATH, crate::plugin::since::since_json()),
+        (MANIFEST_SCHEMA_PATH, manifest_schema()),
     ]
+}
+
+/// The manifest's JSON schema, from the Rust type itself (every `deny_unknown_fields` is `additionalProperties:
+/// false`).
+pub fn manifest_schema() -> String {
+    let schema = schemars::schema_for!(crate::plugin::Manifest);
+    let mut text = serde_json::to_string_pretty(&schema).expect("a schema serializes");
+    text.push('\n');
+    text
 }
 
 /// Writes every generated file under `root`.
@@ -235,6 +248,27 @@ mod tests {
             committed(SINCE_PATH) == crate::plugin::since::since_json(),
             "{SINCE_PATH} is stale: run `cargo run -p agentloft-protocol --bin gen` and commit it"
         );
+    }
+
+    #[test]
+    fn committed_manifest_schema_is_current() {
+        assert!(
+            committed(MANIFEST_SCHEMA_PATH) == manifest_schema(),
+            "{MANIFEST_SCHEMA_PATH} is stale: run `cargo run -p agentloft-protocol --bin gen` and commit it"
+        );
+    }
+
+    /// The schema refuses what the type refuses: an unknown field at the top and inside.
+    #[test]
+    fn the_schema_closes_every_object() {
+        let schema: serde_json::Value = serde_json::from_str(&manifest_schema()).unwrap();
+        assert_eq!(schema["additionalProperties"], false, "the top");
+        let defs = schema["$defs"].as_object().expect("definitions");
+        for (name, def) in defs {
+            if def["type"] == "object" && def.get("properties").is_some() {
+                assert_eq!(def["additionalProperties"], false, "{name}");
+            }
+        }
     }
 
     #[test]

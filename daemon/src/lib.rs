@@ -26,13 +26,7 @@ pub mod http;
 pub mod label;
 pub mod layout;
 pub mod outbox;
-// Until the plugin skeleton lands with its own `plugins/mod.rs`: the runtime's pure parts, built and tested here.
-pub mod plugins {
-    pub mod deno;
-    pub mod link;
-    pub mod log;
-    pub mod procs;
-}
+pub mod plugins;
 pub mod ports;
 pub mod projects;
 pub mod restore;
@@ -66,6 +60,7 @@ const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_se
 /// - `--client-dir <folder>` (debug builds only): serve the web client from a folder instead of the embedded build.
 /// - `--outbox-cap-bytes <n>` (for tests, not shown in help): each connection's outbox cap.
 /// - `--paths`: print `{"data": …, "socket": …, "port": …}` and exit, starting nothing (the desktop app reads it).
+/// - `--plugin-test <json>` (debug builds only): the plugin runtime's timings and test seams ([`plugins::knobs`]).
 ///
 /// The data folder (`agentloft_protocol::paths::data_dir`, `AGENTLOFT_DATA_DIR` in tests) holds the store, the token
 /// file, the access log and the local socket. A client signs in from the token file (this Mac), a pairing link or an
@@ -79,6 +74,8 @@ pub struct Config {
     pub client_dir: Option<PathBuf>,
     /// `--paths`: print where the daemon keeps things ([`paths`]) and exit.
     pub paths: bool,
+    /// `--plugin-test`: absent, the runtime's own values.
+    pub plugin_test: plugins::knobs::Knobs,
 }
 
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
@@ -92,6 +89,7 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
     let mut limits = Limits::default();
     let mut client_dir = None;
     let mut paths = false;
+    let mut plugin_test = plugins::knobs::Knobs::default();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -109,6 +107,10 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
                 client_dir = Some(dir);
             }
             "--client-dir" => return Err("--client-dir is for debug builds only".into()),
+            "--plugin-test" if debug => {
+                plugin_test = plugins::knobs::Knobs::parse(&it.next().ok_or("--plugin-test needs its JSON")?)?;
+            }
+            "--plugin-test" => return Err("--plugin-test is for debug builds only".into()),
             "--outbox-cap-bytes" => {
                 let v = it.next().ok_or("--outbox-cap-bytes needs a number")?;
                 limits.cap = v
@@ -121,7 +123,7 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(Config { port, exit_with_stdin, limits, client_dir, paths })
+    Ok(Config { port, exit_with_stdin, limits, client_dir, paths, plugin_test })
 }
 
 /// What `--paths` prints: the data folder, the local socket and the port, as one JSON line. Nothing is opened,
@@ -192,6 +194,42 @@ async fn shutdown_signal(exit_with_stdin: bool) -> &'static str {
     }
 }
 
+/// How long the plugin backends have to stop when the daemon exits.
+const HOSTS_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// The daemon is exiting: every terminal closes and every plugin backend stops, together, each bounded.
+async fn end_programs(state: &State) {
+    let by = std::time::Instant::now() + HOSTS_STOP_WAIT;
+    tokio::join!(state.close_all(handlers::terminal::CLOSE_WAIT), state.plugins.hosts.stop_all(by));
+}
+
+/// `--reap <lifeline-fd> -- argv…`: the hidden mode a plugin's program runs under (`plugins::procs`). `None`: the
+/// arguments are not that mode's. Refused on a terminal (it is never run by hand) and without an open lifeline
+/// descriptor.
+pub fn reap_args(
+    args: &[String],
+    on_a_tty: bool,
+    fd_open: impl Fn(i32) -> bool,
+) -> Option<Result<plugins::procs::Reap, String>> {
+    if args.first().map(String::as_str) != Some("--reap") {
+        return None;
+    }
+    let check = || {
+        if on_a_tty {
+            return Err("--reap is not for a terminal".to_string());
+        }
+        let fd: i32 = args.get(1).and_then(|s| s.parse().ok()).ok_or("--reap needs its lifeline descriptor")?;
+        if fd < 3 || !fd_open(fd) {
+            return Err(format!("--reap: descriptor {fd} is not an open lifeline"));
+        }
+        if args.get(2).map(String::as_str) != Some("--") || args.len() < 4 {
+            return Err("--reap: the program goes after --".into());
+        }
+        Ok(plugins::procs::Reap { lifeline: fd, argv: args[3..].to_vec() })
+    };
+    Some(check())
+}
+
 /// Why the daemon could not start, and the exit code to stop with.
 #[derive(Debug)]
 pub struct Fatal {
@@ -253,6 +291,12 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         agent_tokens: agents.clone(),
         clock: clock.clone(),
         layouts: domains.clone(),
+        plugins: plugins::Hub::real(&plugins::hub::Deps {
+            data: data.clone(),
+            clock: clock.clone(),
+            knobs: Arc::new(config.plugin_test.clone()),
+            records: domains.clone(),
+        }),
     };
     let state = Arc::new(State::new(spawner, ports));
     domains.wire(open.clone(), state.live_status());
@@ -303,9 +347,9 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         }
     };
     if let Some((why, code, reason)) = ending {
-        // Terminals live until closed or the daemon exits: close every one, bounded, before exiting.
-        eprintln!("agentloft-daemon: {why}; closing terminals");
-        state.close_all(handlers::terminal::CLOSE_WAIT).await;
+        // Terminals and plugin backends live until closed or the daemon exits: end every one, bounded, before exiting.
+        eprintln!("agentloft-daemon: {why}; closing terminals and stopping plugins");
+        end_programs(&state).await;
         // Then every connection, after its last events, with the reason (a client otherwise sees the socket drop).
         daemon.close_connections(code, reason, CLOSE_CONNECTIONS_WAIT).await;
     }
@@ -330,6 +374,44 @@ mod tests {
         assert_eq!(parse_args(args(&[])).unwrap().limits, Limits::default());
         assert!(parse_args(args(&["--outbox-cap-bytes", "0"])).is_err());
         assert!(parse_args(args(&["--outbox-cap-bytes", "lots"])).is_err());
+    }
+
+    #[test]
+    fn a_release_build_refuses_plugin_test() {
+        let knobs = args(&["--plugin-test", r#"{"idleMs":5}"#]);
+        assert!(parse_args_for(knobs.clone(), false).unwrap_err().contains("debug builds only"));
+        let debug = parse_args_for(knobs, true).unwrap();
+        assert_eq!(debug.plugin_test.idle_ms, Some(5));
+        assert!(parse_args_for(args(&["--plugin-test", r#"{"nope":1}"#]), true).is_err(), "an unknown knob");
+    }
+
+    #[test]
+    fn reap_refuses_a_tty_and_a_missing_fd() {
+        let open = |fd: i32| fd == 7;
+        let reap = args(&["--reap", "7", "--", "lsp", "--stdio"]);
+        let ok = reap_args(&reap, false, open).unwrap().unwrap();
+        assert_eq!((ok.lifeline, ok.argv), (7, args(&["lsp", "--stdio"])));
+        assert!(reap_args(&reap, true, open).unwrap().is_err(), "on a terminal");
+        assert!(reap_args(&args(&["--reap", "8", "--", "lsp"]), false, open).unwrap().is_err(), "a closed descriptor");
+        assert!(reap_args(&args(&["--reap", "--", "lsp"]), false, open).unwrap().is_err(), "no descriptor");
+        assert!(
+            reap_args(&args(&["--reap", "0", "--", "lsp"]), false, |_| true).unwrap().is_err(),
+            "stdin is no lifeline"
+        );
+        assert!(reap_args(&args(&["--reap", "7", "--"]), false, open).unwrap().is_err(), "no program");
+        assert!(reap_args(&args(&["--port", "1"]), false, open).is_none(), "not the mode");
+    }
+
+    /// The daemon's exit stops every plugin backend, beside closing the terminals.
+    #[tokio::test]
+    async fn daemon_exit_stops_all_hosts() {
+        let hosts = Arc::new(plugins::fake::RecordingHosts::default());
+        let h = hosts.clone();
+        let f = state::fake_with(&["p1"], terminal::fake::FakeScript::default(), move |ports, _| {
+            ports.plugins.hosts = h;
+        });
+        end_programs(&f.state).await;
+        assert!(hosts.stopped_all.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[test]

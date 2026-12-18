@@ -20,7 +20,9 @@ const LIMIT: Duration = Duration::from_secs(20);
 fn reap_entry() {
     let Ok(args) = std::env::var(ENTRY) else { return };
     let args: Vec<String> = serde_json::from_str(&args).unwrap();
-    std::process::exit(reap_main(&args));
+    // The arguments after `--reap`, checked as main.rs checks them.
+    let reap = crate::reap_args(&[vec!["--reap".to_string()], args].concat(), false, |_| true).unwrap().unwrap();
+    std::process::exit(reap_main(reap));
 }
 
 /// A running shim, with the daemon's end of its lifeline.
@@ -196,14 +198,10 @@ fn the_shim_exits_as_the_program_did() {
 
 #[test]
 fn a_bad_call_is_refused() {
-    assert_eq!(reap_main(&[]), 2);
-    assert_eq!(reap_main(&["3".into(), "/bin/true".into()]), 2, "no --");
-    assert_eq!(reap_main(&["x".into(), "--".into(), "/bin/true".into()]), 2, "not a descriptor");
-    assert_eq!(reap_main(&["3".into(), "--".into()]), 2, "no program");
-    // A descriptor that is not a pipe (stdin of the test, /dev/null or a file).
+    assert_eq!(reap_main(Reap { lifeline: 3, argv: Vec::new() }), 2, "no program");
+    // A descriptor that is not a pipe (a file).
     let file = tempfile::tempfile().unwrap();
-    let fd = file.as_raw_fd().to_string();
-    assert_eq!(reap_main(&[fd, "--".into(), "/bin/true".into()]), 2);
+    assert_eq!(reap_main(Reap { lifeline: file.as_raw_fd(), argv: vec!["/bin/true".into()] }), 2);
 }
 
 #[test]

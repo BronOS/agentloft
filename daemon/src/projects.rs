@@ -196,6 +196,7 @@ mod tests {
             agent_tokens: not_built,
             clock: Arc::new(crate::ports::SystemClock),
             layouts: d.clone(),
+            plugins: crate::plugins::Hub::fake(),
         };
         let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));
         let s = State::new(Spawner { backend: Some(Arc::new(backend)), grid, env: Arc::new(Vec::new) }, ports);
