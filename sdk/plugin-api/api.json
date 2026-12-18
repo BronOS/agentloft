@@ -2145,8 +2145,8 @@
               "typeParams": "",
               "params": [
                 {
-                  "text": "step: number",
-                  "type": "number",
+                  "text": "stepId: string",
+                  "type": "string",
                   "optional": false,
                   "rest": false
                 },
@@ -2964,6 +2964,25 @@
           "type": "string"
         }
       }
+    },
+    "SettingType": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"string\" | \"integer\" | \"number\" | \"boolean\" | \"choice\" | \"secret\" | \"folder\" | \"program\" | \"host\" | \"argv\" | \"list\"",
+      "union": [
+        "\"string\"",
+        "\"integer\"",
+        "\"number\"",
+        "\"boolean\"",
+        "\"choice\"",
+        "\"secret\"",
+        "\"folder\"",
+        "\"program\"",
+        "\"host\"",
+        "\"argv\"",
+        "\"list\""
+      ],
+      "open": true
     },
     "Settings": {
       "kind": "interface",

@@ -196,6 +196,25 @@ export interface Secrets {
 
 // settings
 
+/**
+ * The type of a field in the manifest's `settings`: what its value is and how the settings page asks for it.
+ * `folder`, `program` and `host` are grants: the person picks them, and the plugin gets that much reach.
+ * `argv` and `list` are lists of strings; `secret` is read with `settings.secret`, never in `get`.
+ * @open
+ */
+export type SettingType =
+  | 'string'
+  | 'integer'
+  | 'number'
+  | 'boolean'
+  | 'choice'
+  | 'secret'
+  | 'folder'
+  | 'program'
+  | 'host'
+  | 'argv'
+  | 'list'
+
 /** The values the person set on the plugin's settings page, a project's own over the all-projects ones. */
 export type SettingsValues = Readonly<Record<string, Json>>
 

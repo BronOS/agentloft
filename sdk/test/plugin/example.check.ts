@@ -84,7 +84,7 @@ export default definePlugin({
     if (reason === 'idle' && !signal.aborted) return
   },
   check: () => ({ ok: true, message: 'Signed in' }),
-  setup: (step) => {
-    if (step < 0) throw new AgentloftError('badParams', 'no such step')
+  setup: (stepId) => {
+    if (stepId !== 'sign-in') throw new AgentloftError('badParams', `no step "${stepId}"`)
   },
 })

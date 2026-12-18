@@ -40,8 +40,8 @@ export interface PluginDefinition {
   deactivate?(reason: StopReason, signal: AbortSignal): void | Promise<void>
   /** The "it works" check, 10 s. */
   check?(from: From): CheckResult | Promise<CheckResult>
-  /** A setup step's button, by the step's place in the manifest's `setup.steps` (from 0). Counts as the person's click. */
-  setup?(step: number, from: From): void | Promise<void>
+  /** A setup step's button, by the step's `id` in the manifest's `setup.steps`. Counts as the person's click. */
+  setup?(stepId: string, from: From): void | Promise<void>
 }
 
 /** Marks the plugin's default export. Returns what it is given. */
