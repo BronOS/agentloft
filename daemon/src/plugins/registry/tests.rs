@@ -276,6 +276,22 @@ fn a_revoked_commit_is_refused_at_stage_and_install() {
     assert!(w.plugins.judge_stage(&manifest, &source("beef")).is_ok(), "another commit is not revoked");
 }
 
+/// A linked folder edited wider and then put back to what was approved is approved again: nothing waits.
+#[test]
+fn a_linked_folder_put_back_needs_no_approval() {
+    let w = World::new();
+    let approved = manifest("dev.a.b", json!({}));
+    let dir = folder(&approved);
+    link(&w, dir.path(), None);
+    write(dir.path(), &manifest("dev.a.b", json!({ "capabilities": { "run": ["sh"] } })));
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::NeedsApproval);
+    write(dir.path(), &approved);
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::Current);
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().state, RowState::Ok, "nothing waits for approval");
+    assert!(w.plugins.pending(&id("dev.a.b")).is_none());
+    assert!(w.plugins.record(&id("dev.a.b")).is_some(), "it runs again");
+}
+
 #[test]
 fn a_revoked_plugin_stops() {
     let w = World::new();

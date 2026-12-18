@@ -683,6 +683,12 @@ impl Registry for Plugins {
         }
         if hash == current_hash {
             self.pending.lock().expect("pending").remove(id);
+            // Put back to what was approved: nothing waits any more.
+            if row.state == RowState::NeedsApproval {
+                let mut row = row;
+                row.state = RowState::Ok;
+                self.put(row)?;
+            }
             return Ok(Reloaded::Current);
         }
         if let Some(clash) = super::install::command_clash(
