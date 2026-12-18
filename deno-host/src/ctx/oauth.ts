@@ -4,7 +4,8 @@ import { type Host, MAX_AUTHORIZE, bad } from './host.ts'
 
 function checkProvider(p: OAuthProvider): void {
   for (const k of ['authUrl', 'tokenUrl'] as const) {
-    if (typeof p?.[k] !== 'string' || !p[k].startsWith('https://')) throw bad(`provider.${k} must be an https URL`)
+    // The daemon holds the scheme rule (https, or http only to a test daemon's own server): not repeated here.
+    if (typeof p?.[k] !== 'string' || p[k] === '') throw bad(`provider.${k} is a URL`)
   }
   if (typeof p.clientId !== 'string' || p.clientId === '') throw bad('provider.clientId is required')
   if (!Array.isArray(p.scopes)) throw bad('provider.scopes is a list')
