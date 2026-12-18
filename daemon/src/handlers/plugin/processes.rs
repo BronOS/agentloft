@@ -142,15 +142,19 @@ pub(crate) fn cwd_of(
             .map_err(|e| WireError::new(ErrorCode::Failed, format!("the data folder: {e}")))?;
         return Ok(data);
     };
+    // The root's project is reached as a call's `project` is: the backend's own, and one the plugin is on in.
+    let record = record_of(s, key)?;
+    let reached = |p: &ProjectId| key.project.as_ref().is_none_or(|mine| mine == p) && record.on.contains(p);
     let granted = match &cwd.root {
         FileRoot::Project { project: named } => {
             let p = named.as_ref().or(project).or(key.project.as_ref()).ok_or_else(|| {
                 WireError::new(ErrorCode::BadParams, "an app plugin names the project").because("noProject")
             })?;
-            registry.project_root(&key.plugin, p)
+            registry.project_root(&key.plugin, p).filter(|_| reached(p))
         }
         FileRoot::Setting { key: setting, project: named } => {
-            registry.setting_root(&key.plugin, named.as_ref().or(project).or(key.project.as_ref()), setting)
+            let p = named.as_ref().or(project).or(key.project.as_ref());
+            registry.setting_root(&key.plugin, p, setting).filter(|_| p.is_none_or(reached))
         }
     };
     let granted = granted.ok_or_else(|| refused("no folder is granted there").because("noRoot"))?;

@@ -380,11 +380,24 @@ mod testing {
         picks: std::sync::Mutex<std::collections::HashMap<(ProjectId, String), PluginId>>,
         data: PathBuf,
         tick: watch::Sender<u64>,
+        /// The folder every `$project` and `$setting` root grants (read only), when set.
+        pub roots: std::sync::Mutex<Option<PathBuf>>,
     }
 
     impl ManyRecords {
         pub fn new(data: PathBuf) -> ManyRecords {
-            ManyRecords { records: Default::default(), picks: Default::default(), data, tick: watch::channel(0).0 }
+            ManyRecords {
+                records: Default::default(),
+                picks: Default::default(),
+                data,
+                tick: watch::channel(0).0,
+                roots: Default::default(),
+            }
+        }
+
+        fn root(&self) -> Option<Granted> {
+            let path = self.roots.lock().unwrap().clone()?;
+            Some(Granted { path, write: false, also: Vec::new() })
         }
 
         pub fn add(&self, record: PluginRecord) {
@@ -413,10 +426,10 @@ mod testing {
             Some(project.map_or_else(|| base.join("app"), |p| base.join(&p.0)))
         }
         fn setting_root(&self, _: &PluginId, _: Option<&ProjectId>, _: &str) -> Option<Granted> {
-            None
+            self.root()
         }
         fn project_root(&self, _: &PluginId, _: &ProjectId) -> Option<Granted> {
-            None
+            self.root()
         }
         fn provider(&self, project: &ProjectId, service: &str) -> Option<PluginId> {
             let records = self.records.lock().unwrap();
