@@ -312,7 +312,7 @@ impl Supervisor {
         inner.run += 1;
         inner.pid = launched.pid;
         inner.process = Some(launched.process.clone());
-        inner.subs = Arc::default();
+        inner.subs = Arc::new(Subs::after(&inner.subs));
         inner.restart_scheduled = false;
         let run = inner.run;
         self.set_state(host, &mut inner, HostState::Starting);

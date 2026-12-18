@@ -192,6 +192,13 @@ struct SubsInner {
 }
 
 impl Subs {
+    /// A new run's subscriptions, numbered on from `prev`'s: an id never repeats across a backend's runs, so a late
+    /// signal or end of the old run's never lands on one of the new run's.
+    pub fn after(prev: &Subs) -> Subs {
+        let last = prev.inner.lock().expect("subs lock").last;
+        Subs { inner: Mutex::new(SubsInner { last, open: HashMap::new() }) }
+    }
+
     /// A new subscription; `on_drop` ends it on the daemon's side.
     pub fn add(&self, on_drop: impl FnOnce() + Send + 'static) -> Option<SubId> {
         let mut s = self.inner.lock().expect("subs lock");

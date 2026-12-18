@@ -484,3 +484,20 @@ async fn a_too_big_answer_answers_the_call() {
     assert!(t.elapsed() < Duration::from_secs(30), "answered before the deadline");
     assert!(r.sup.status(&r.key.plugin)[0].holds.is_empty(), "nothing left pending");
 }
+
+/// Subscription ids never repeat across a backend's runs, so a late signal or end of an old run's subscription never
+/// lands on one of the new run's.
+#[tokio::test(start_paused = true)]
+async fn subscription_ids_never_repeat_across_runs() {
+    let r = rig(Script::default());
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let old = r.sup.subs(&r.key).unwrap();
+    let first = old.add(|| {}).unwrap();
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let new = r.sup.subs(&r.key).unwrap();
+    let second = new.add(|| {}).unwrap();
+    assert_ne!(first, second, "the new run reuses the old run's id");
+    assert!(!new.remove(first), "the old run's id ends nothing of the new run");
+    assert!(new.is_open(second));
+}

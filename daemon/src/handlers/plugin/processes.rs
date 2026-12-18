@@ -235,6 +235,8 @@ async fn spawn(
     let crate::plugins::procs::children::Started { stdin, mut stdout, mut stderr, mut exit, .. } = started;
     let (sub_tx, sub_rx) = tokio::sync::oneshot::channel::<SubId>();
     let (k2, c2, t2) = (key.clone(), children.clone(), tokens.clone());
+    // The run that opens the exit's subscription: a later run's are never this one's to signal or end.
+    let run_subs = subs.clone();
     tokio::spawn(async move {
         // The plugin's stdin feed ends when the program exits: a writer it keeps open never holds the exit back.
         let feed = tokio::spawn(async move {
@@ -272,13 +274,13 @@ async fn spawn(
             let _ = tokio::time::timeout(DRAIN_AFTER_EXIT, &mut drain).await;
         }
         t2.forget_for(&child_identity(&k2, child), child.0);
-        if let Ok(sub) = sub_rx.await {
+        if let Ok(sub) = sub_rx.await
+            && hosts.subs(&k2).is_some_and(|now| Arc::ptr_eq(&now, &run_subs))
+        {
             let signal = ended.signal.map(crate::plugins::supervisor::signal_name);
             let outcome = HandleOutcome::Exit { code: ended.code, signal };
             hosts.signal(&k2, sub, serde_json::to_value(outcome).unwrap_or_default());
-            if let Some(subs) = hosts.subs(&k2) {
-                subs.remove(sub);
-            }
+            run_subs.remove(sub);
         }
         drop(hold);
         drop(c2);
