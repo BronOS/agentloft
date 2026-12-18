@@ -187,6 +187,11 @@ impl Caller {
         self.waiting.lock().expect("caller lock").insert(request, handle);
     }
 
+    /// Whether a deferred call with this request id still waits.
+    pub(crate) fn is_waiting(&self, request: u32) -> bool {
+        self.waiting.lock().expect("caller lock").contains_key(&request)
+    }
+
     pub(crate) fn answered(&self, request: u32) {
         self.waiting.lock().expect("caller lock").remove(&request);
     }
