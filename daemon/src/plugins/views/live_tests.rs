@@ -274,6 +274,89 @@ fn placements_follow_the_plugin() {
     assert!(w.d.placements_of(&a()).is_empty());
 }
 
+fn host_status(state: agentloft_protocol::HostState, restarts: u32) -> agentloft_protocol::HostStatus {
+    agentloft_protocol::HostStatus {
+        project: None,
+        state,
+        pid: None,
+        since: String::new(),
+        restarts,
+        holds: vec![],
+        last_exit: None,
+    }
+}
+
+/// A page opened on a cold backend: a backend not ready drops a notification, so what the page did before the
+/// connect's answer follows that answer. The connect says whether the page was in sight; shown since: `view.shown`
+/// after it. Closed since: `view.disconnect` after it, so the backend keeps no instance of a page gone.
+#[tokio::test]
+async fn a_cold_backend_hears_what_a_page_did_while_it_started() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.hosts.cold.store(true, SeqCst);
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    let show = agentloft_protocol::ViewShownParams { placement, instance: mine.instance, shown: true };
+    w.views.shown(ConnectionId(1), &show).unwrap();
+    settle().await;
+    let all = calls(&w);
+    let connect = all.iter().position(|c| matches!(c, CallPayload::ViewConnect { .. })).expect("connected");
+    assert!(matches!(all[connect], CallPayload::ViewConnect { shown: false, .. }), "hidden as it was sent");
+    assert_eq!(all[connect + 1..], [CallPayload::ViewShown { instance: mine.instance }]);
+    w.hosts.cold.store(true, SeqCst);
+    let second = w.views.attach(attacher(2, false), placement).unwrap();
+    w.views.detach(ConnectionId(2), placement, second.instance).unwrap();
+    settle().await;
+    let all = calls(&w);
+    let connect = all
+        .iter()
+        .rposition(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == second.instance))
+        .expect("connected");
+    assert_eq!(all[connect + 1..], [CallPayload::ViewDisconnect { instance: second.instance }]);
+}
+
+/// A page attached while its backend has failed: the connect fails, but the page still holds the backend (so "Start
+/// again" starts it), and the run that becomes ready is told the page, once.
+#[tokio::test]
+async fn a_page_attached_to_a_failed_backend_connects_when_one_is_ready() {
+    use agentloft_protocol::{HostChangedData, HostState};
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let (tx, rx) = tokio::sync::broadcast::channel(16);
+    w.views.follow_hosts(rx);
+    let tell = |state, restarts| {
+        tx.send(HostChangedData { plugin: PluginId("a".into()), host: host_status(state, restarts) }).unwrap();
+    };
+    let yield_all = || async {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tell(HostState::Failed, 3);
+    yield_all().await;
+    w.hosts.reply("view.connect", Err(agentloft_protocol::WireError::new(ErrorCode::Unavailable, "failed")));
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    yield_all().await;
+    let connects = |w: &World| {
+        calls(w)
+            .iter()
+            .filter(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == mine.instance))
+            .count()
+    };
+    assert_eq!(connects(&w), 1);
+    assert_eq!(*w.hosts.held.lock().unwrap(), vec![key()], "held although the connect failed");
+    w.hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    w.hosts.new_run(&key());
+    tell(HostState::Starting, 0);
+    tell(HostState::Ready, 0);
+    yield_all().await;
+    assert_eq!(connects(&w), 2, "the ready run is told the page");
+    tell(HostState::Ready, 0);
+    yield_all().await;
+    assert_eq!(connects(&w), 2, "once per run");
+    assert_eq!(w.hosts.held.lock().unwrap().len(), 1, "one hold");
+}
+
 /// A placement's handle belongs to the run that took it: sub ids start again at 1 on each run, so a new run's watch
 /// can have the old handle's id. A re-take by key after a restart gets a handle of the new run, and a close signals
 /// only the run that holds the handle; the new run's watch stays open.
@@ -853,11 +936,11 @@ async fn instances_stay_mounted_across_a_restart() {
     }
     let seen = connects(&w);
     assert_eq!(seen.len(), 2, "told the page again: {seen:?}");
-    assert_eq!(seen[1], seen[0], "the same instance, placement and From");
-    let all = calls(&w);
-    let again = all.iter().rposition(|c| c == &seen[1].0).unwrap();
-    let after = &all[again..];
-    assert!(after.contains(&CallPayload::ViewShown { instance: mine.instance }), "{after:?}");
+    let mut first = seen[0].clone();
+    if let CallPayload::ViewConnect { shown, .. } = &mut first.0 {
+        *shown = true;
+    }
+    assert_eq!(seen[1], first, "the same instance, placement and From; in sight now");
     assert_eq!(backend().last().map(String::as_str), Some("up"));
     post(&w, 1, mine.instance, placement, serde_json::json!("again")).unwrap();
     assert!(
