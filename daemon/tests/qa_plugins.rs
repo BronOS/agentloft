@@ -343,6 +343,26 @@ async fn a_cleared_grant_stays_cleared_beside_another_save() {
     assert_eq!(ran["ok"], false, "{ran}");
 }
 
+/// "Also delete its data and sign-ins" takes everything the plugin kept: what its backend wrote to Deno's own
+/// `localStorage` too, so a new install of the same plugin starts empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_plugins_data_takes_its_local_storage() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    assert_eq!(
+        ok(&w.probe(&["local-storage", "set", "kept-before-uninstall"]).await)["value"],
+        "kept-before-uninstall"
+    );
+
+    let mut ws = plugins::owner(&w.d).await;
+    let gone = ws.call("plugin.uninstall", json!({"plugin": RUNTIME, "deleteData": true})).await;
+    assert!(gone.get("result").is_some(), "{gone}");
+    w.link(RUNTIME).await;
+    let after = w.probe(&["local-storage", "get"]).await;
+    assert_eq!(ok(&after)["value"], Value::Null, "the new install read the old one's localStorage: {after}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_plugin_calls_an_app_plugin_service() {
     let w = World::new(2).await;
