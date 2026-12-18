@@ -163,7 +163,8 @@ A connection receives an event only if its principal holds the capability on the
 ## HTTP routes
 
 Every route the daemon serves. `static` is public code with no data (ADR 0020), `redeem` is authenticated by
-the one-time secret in its body, `socket` by the credential in `hello`.
+the one-time secret in its body, `socket` by the credential in `hello`, `ticket` by the view ticket in its path
+(one holder, one plugin, checked at each request).
 
 | Route | Auth | What it serves |
 |---|---|---|
@@ -177,6 +178,9 @@ the one-time secret in its body, `socket` by the credential in `hello`.
 | `GET /join` | `static` | Redeems an invite from its fragment (the page; the secret never reaches the server here). |
 | `GET /assets/{*rest}` | `static` | The client's hashed, immutable files. |
 | `GET /boot.js` | `static` | Sets the theme before the first paint. |
-| `GET /theme/{*rest}` | `static` | The component stylesheet and theme files. |
+| `GET /theme/{*rest}` | `static` | The component stylesheet and theme files (readable cross-origin, like `/sdk/`). |
+| `GET /sdk/{*rest}` | `static` | The plugin SDK's released files: `/sdk/<M.m.p>/…` (immutable) or `/sdk/<major>/…`, the newest release of that major this daemon carries (`no-cache`, an ETag). Readable cross-origin, sandboxed when opened. |
+| `GET /v/{ticket}/{*rest}` | `ticket` | A view's page files (`<plugin>@<version>/<path>`, only from its declared view folders) and its blobs (`blob/<id>`), while the ticket's holder may see the plugin; anything else is 404. Sandboxed, `no-store`. |
+| `POST /v/{ticket}/blob` | `ticket` | A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket. |
 | `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

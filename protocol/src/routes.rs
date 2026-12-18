@@ -18,6 +18,9 @@ pub enum Auth {
     Redeem,
     /// The WebSocket: the principal comes from the credential in its first frame, `hello`.
     Socket,
+    /// A view ticket in the path: a capability for one plugin's page files and blobs, held by one owner device or
+    /// guest and checked live at each request. Not a sign-in secret: it reaches no socket and no other plugin.
+    Ticket,
 }
 
 impl Auth {
@@ -26,6 +29,7 @@ impl Auth {
             Auth::Static => "static",
             Auth::Redeem => "redeem",
             Auth::Socket => "socket",
+            Auth::Ticket => "ticket",
         }
     }
 }
@@ -71,7 +75,26 @@ pub const ROUTES: &[Route] = &[
     page("/join", "Redeems an invite from its fragment (the page; the secret never reaches the server here)."),
     page("/assets/{*rest}", "The client's hashed, immutable files."),
     page("/boot.js", "Sets the theme before the first paint."),
-    page("/theme/{*rest}", "The component stylesheet and theme files."),
+    page("/theme/{*rest}", "The component stylesheet and theme files (readable cross-origin, like `/sdk/`)."),
+    page(
+        "/sdk/{*rest}",
+        "The plugin SDK's released files: `/sdk/<M.m.p>/…` (immutable) or `/sdk/<major>/…`, the newest release of that \
+         major this daemon carries (`no-cache`, an ETag). Readable cross-origin, sandboxed when opened.",
+    ),
+    Route {
+        method: HttpMethod::Get,
+        path: "/v/{ticket}/{*rest}",
+        auth: Auth::Ticket,
+        doc: "A view's page files (`<plugin>@<version>/<path>`, only from its declared view folders) and its blobs \
+              (`blob/<id>`), while the ticket's holder may see the plugin; anything else is 404. Sandboxed, `no-store`.",
+    },
+    Route {
+        method: HttpMethod::Post,
+        path: "/v/{ticket}/blob",
+        auth: Auth::Ticket,
+        doc: "A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or \
+              `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket.",
+    },
     Route {
         method: HttpMethod::Post,
         path: "/auth/redeem",
@@ -94,6 +117,9 @@ mod tests {
                 Auth::Static => assert_eq!(r.method, HttpMethod::Get, "{}: static files are GET only", r.path),
                 Auth::Redeem => assert_eq!((r.method, r.path), (HttpMethod::Post, "/auth/redeem")),
                 Auth::Socket => assert_eq!((r.method, r.path), (HttpMethod::Get, "/ws")),
+                Auth::Ticket => {
+                    assert!(r.path.starts_with("/v/{ticket}/"), "{}: a ticket is the path's first segment", r.path)
+                }
             }
         }
         assert_eq!(ROUTES.iter().filter(|r| r.auth == Auth::Redeem).count(), 1);
@@ -101,7 +127,8 @@ mod tests {
     }
 
     /// A secret travels only in a fragment or a POST body, never in a path: no route captures a segment after
-    /// `/open` or `/join`.
+    /// `/open` or `/join`. A view ticket is in a path, and is not a sign-in secret: it reaches one plugin's files and
+    /// blobs for one holder, never the socket (`/ws` reads only `hello`).
     #[test]
     fn no_route_takes_a_secret_in_its_path() {
         for r in ROUTES {

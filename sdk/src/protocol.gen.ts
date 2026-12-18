@@ -1228,6 +1228,13 @@ export type SecretState = "ready" | "locked";
 
 export type SecretsInfo = { backend: SecretBackend, state: SecretState, };
 
+export type PluginListParams = { 
+/**
+ * The project the list is for: a project plugin's settings view is that project's. Without it, a project
+ * plugin's settings view is absent.
+ */
+project?: ProjectId, };
+
 export type PluginListResult = { plugins: Array<PluginInfo>, secrets: SecretsInfo, };
 
 export type PluginLinkParams = { 
@@ -1771,7 +1778,7 @@ export type Methods = {
   /** "Stop agentloft and all sessions": every program ends and the daemon exits; connections close with 4410. Requires `daemon.stop`. */
   "daemon.stop": { params: Empty; result: Empty };
   /** The installed plugins, and the secret store's state. Requires `plugin.read`. */
-  "plugin.list": { params: Empty; result: PluginListResult };
+  "plugin.list": { params: PluginListParams; result: PluginListResult };
   /** Stage a plugin from a folder on this machine (the trusted device and the local shell only). Requires `plugin.link`. */
   "plugin.link": { params: PluginLinkParams; result: Staged };
   /** Fetch and check a plugin from git or the index, ready for approval; installs nothing. Requires `plugin.install`. */

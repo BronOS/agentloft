@@ -177,7 +177,8 @@ pub fn capability_table() -> String {
     out.push_str(
         "\n## HTTP routes\n\n\
          Every route the daemon serves. `static` is public code with no data (ADR 0020), `redeem` is authenticated by\n\
-         the one-time secret in its body, `socket` by the credential in `hello`.\n\n\
+         the one-time secret in its body, `socket` by the credential in `hello`, `ticket` by the view ticket in its path\n\
+         (one holder, one plugin, checked at each request).\n\n\
          | Route | Auth | What it serves |\n|---|---|---|\n",
     );
     for r in crate::routes::ROUTES {

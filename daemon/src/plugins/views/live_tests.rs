@@ -15,7 +15,7 @@ use crate::plugins::fake::{RecordingHosts, kind_of};
 use crate::plugins::ports::{Attacher, HostKey, PluginRecords, Views};
 use crate::plugins::record::test_record;
 use crate::ports::fake::{FixedClock, RecordingFanout};
-use crate::ports::{Placements, Projects, Time};
+use crate::ports::{Layouts, Placements, Projects, Time};
 use crate::router::ConnectionId;
 
 struct World {
@@ -51,7 +51,8 @@ fn record(d: &SqlDomains, on: &[&ProjectId]) {
     let mut r = test_record("a", PluginScope::App, &on, Default::default());
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"] = serde_json::json!({ "views": [
-        { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] }
+        { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] },
+        { "id": "s", "page": "views/s/index.html", "hosts": ["settings"], "title": "S" }
     ] });
     r.manifest = Arc::new(serde_json::from_value(m).unwrap());
     d.set_plugin(Arc::new(r));
@@ -257,6 +258,27 @@ fn a_views_declared_keys_reach_the_client() {
     let w = world();
     w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap();
     assert_eq!(w.views.infos()[0].keys, vec!["Ctrl+Shift+KeyD".to_string()]);
+}
+
+#[tokio::test]
+async fn the_settings_view_is_one_standing_placement() {
+    let w = world();
+    let id = w.views.settings_view(&a(), None).expect("a settings placement");
+    assert_eq!(w.views.settings_view(&a(), None), Some(id), "minted once");
+    assert_eq!(w.views.settings_view(&a(), Some(&w.p)), None, "an app plugin's is not per project");
+    assert!(crate::layout::placements(&w.d.layout(&w.p).unwrap().1).is_empty(), "no leaf");
+    let info = w.views.infos().into_iter().find(|i| i.placement == id).unwrap();
+    assert_eq!((info.place, info.project), (ViewHost::Settings, None));
+    let shown = w.views.attach(attacher(1, false), id).unwrap();
+    assert!(shown.url.contains("/a@1.0.0/views/s/index.html#al="), "{}", shown.url);
+    // Off everywhere, still installed: its settings page stays. Uninstalled: it goes.
+    record(&w.d, &[]);
+    w.views.removed(&a());
+    assert_eq!(w.views.settings_view(&a(), None), Some(id));
+    w.d.remove_plugin(&a());
+    w.views.removed(&a());
+    assert!(w.d.placement(id).is_none());
+    settle().await;
 }
 
 #[tokio::test]

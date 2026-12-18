@@ -260,3 +260,40 @@ async fn a_secret_setting_is_kept_only_sealed() {
         assert!(!String::from_utf8_lossy(bytes).contains(value), "the secret setting in {place}");
     }
 }
+
+/// A secret a running backend keeps (`ctx.secrets.set`): it reaches the sealed file only. It is in no stderr line, no
+/// other file of the data folder, the plugin's log, or a frame to another owner connection.
+#[tokio::test]
+async fn a_backends_secret_is_kept_only_sealed() {
+    let folder = Folder::new("nosecret-backend");
+    let mut d = plugins::start(&folder.0, json!({}));
+    let mut asker = plugins::owner(&d).await;
+    let mut other_owner = plugins::owner(&d).await;
+    let project = asker.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let plugin = plugins::reach_plugin(&folder.0.join("secret-backend"), json!({}));
+    let approved = plugins::link_and_approve(&d, &plugin, Some(&project)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let value = "BACKEND-NOSECRET-5d2";
+    let set = plugins::reach(&d, &project, "secrets.set", json!(["token", value])).await;
+    let log = plugins::plugin_log(&d, "dev.test.reach").await;
+    assert!(set.get("result").is_some(), "{set}; log: {log:?}");
+    let got = plugins::reach(&d, &project, "secrets.get", json!(["token"])).await;
+    assert_eq!(got["result"], value, "the backend reads its own secret back");
+    other_owner.drain(std::time::Duration::from_millis(200)).await;
+    let log = plugins::plugin_log(&d, "dev.test.reach").await.join("\n");
+    d.stop();
+
+    let mut places: Vec<(String, Vec<u8>)> = vec![("stderr".into(), d.stderr.lock().unwrap().clone().into_bytes())];
+    let mut files = Vec::new();
+    files_under(&d.data, &mut files);
+    assert!(files.iter().any(|f| f.ends_with("plugins/secrets.sealed")), "{files:?}");
+    for f in files {
+        places.push((f.display().to_string(), std::fs::read(&f).unwrap()));
+    }
+    places.push(("the plugin's log".into(), log.into_bytes()));
+    places.push(("the other owner".into(), other_owner.seen.join("\n").into_bytes()));
+    for (place, bytes) in &places {
+        assert!(!String::from_utf8_lossy(bytes).contains(value), "the backend's secret in {place}");
+    }
+}
