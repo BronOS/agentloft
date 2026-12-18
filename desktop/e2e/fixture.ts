@@ -7,7 +7,7 @@ import { Client } from '@agentloft/sdk/client.ts'
 import { connect } from 'node:net'
 import WebSocket from 'ws'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 
@@ -42,7 +42,7 @@ export function sandbox(): Sandbox {
     AGENTLOFT_DAEMON: BIN.daemon,
     AGENTLOFT_ALOFT: BIN.aloft,
   })
-  return { dir, home, data, env, done: () => rmSync(dir, { recursive: true, force: true }) }
+  return { dir, home, data, env, done: () => removeTree(dir) }
 }
 
 export async function freePort(): Promise<number> {
@@ -56,9 +56,9 @@ export async function freePort(): Promise<number> {
   })
 }
 
-/** A daemon on the sandbox's data; it ends with the test (its stdin closes). */
-export async function daemon(sb: Sandbox, port: number): Promise<ChildProcess & { log(): string }> {
-  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin'], { env: sb.env, stdio: ['pipe', 'ignore', 'pipe'] })
+/** A daemon on the sandbox's data; it ends with the test (its stdin closes). `args` adds flags (`--plugin-test`). */
+export async function daemon(sb: Sandbox, port: number, args: string[] = []): Promise<ChildProcess & { log(): string }> {
+  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin', ...args], { env: sb.env, stdio: ['pipe', 'ignore', 'pipe'] })
   let err = ''
   child.stderr!.on('data', (b: Buffer) => (err += b.toString()))
   Object.assign(child, { log: () => err })
@@ -210,4 +210,19 @@ export async function windowAt(app: ElectronApplication, prefix: string): Promis
       ...app.windows().map((w) => w.waitForEvent('framenavigated', { timeout: 0 }).catch(() => {})),
     ])
   }
+}
+
+/** Removes a throwaway folder. The daemon installs the plugin host's runtime read-only, so the folders get their write
+ * bit back first, or the removal stops at them. */
+function removeTree(dir: string) {
+  const writable = (d: string) => {
+    chmodSync(d, 0o700)
+    for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) writable(join(d, e.name))
+  }
+  try {
+    writable(dir)
+  } catch {
+    // Gone already, or not ours to change: the removal says which.
+  }
+  rmSync(dir, { recursive: true, force: true })
 }

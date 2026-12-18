@@ -4,7 +4,7 @@
 // only this daemon's socket in the temp data folder can answer.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,21 @@ import { Client } from '@agentloft/sdk/client.ts'
 import type { AccessInviteParams, InviteExpiry, ProjectId, ScopeKind, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+/** Removes a throwaway folder. The daemon installs the plugin host's runtime read-only, so the folders get their write
+ * bit back first, or the removal stops at them. */
+function removeTree(dir: string) {
+  const writable = (d: string) => {
+    chmodSync(d, 0o700)
+    for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) writable(join(d, e.name))
+  }
+  try {
+    writable(dir)
+  } catch {
+    // Gone already, or not ours to change: the removal says which.
+  }
+  rmSync(dir, { recursive: true, force: true })
+}
 const BIN = process.env.AGENTLOFT_BIN_DIR ?? join(ROOT, 'target', 'debug')
 /** Every wait here is bounded. */
 const START_MS = 15_000
@@ -42,6 +57,11 @@ export type Daemon = {
   seed(tabs: number): Promise<Seeded>
   /** A one-time guest link, made by the owner. */
   invite(opts: InviteOpts): Promise<string>
+  /** The token file's credential: the trusted device (this machine), which a plugin's linked install needs. The daemon
+   * writes a fresh one at each start, so read it again after `restart()`. */
+  localToken(): string
+  /** A connection as the trusted device, signed in with `localToken()`. Closed by stop() and restart(). */
+  trusted(): Promise<Client>
   /** Stops the daemon and starts it again on the same data and port. */
   restart(): Promise<void>
   /** Stops the daemon and removes its data. */
@@ -58,8 +78,8 @@ function run(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<strin
   })
 }
 
-function launch(env: NodeJS.ProcessEnv, port: number): Promise<{ child: ChildProcess; port: number }> {
-  const child = spawn(join(BIN, 'agentloft-daemon'), ['--exit-with-stdin', '--port', String(port)], {
+function launch(env: NodeJS.ProcessEnv, port: number, extra: string[]): Promise<{ child: ChildProcess; port: number }> {
+  const child = spawn(join(BIN, 'agentloft-daemon'), ['--exit-with-stdin', '--port', String(port), ...extra], {
     env,
     stdio: ['pipe', 'pipe', 'inherit'],
   })
@@ -108,7 +128,23 @@ export function secretOf(link: string): string {
   return new URL(link).hash.slice(1)
 }
 
-export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daemon> {
+/** The debug build's test knobs for plugins (`--plugin-test`, refused by a release build): short waits, and where the
+ * index and Deno are. Every field is optional. */
+export type PluginKnobs = {
+  idleMs?: number
+  backoffMs?: [number, number, number]
+  stopGraceMs?: number
+  timerMinSeconds?: number
+  netAllow?: string[]
+  indexUrl?: string
+  denoPath?: string
+  heapMb?: number
+  silenceMs?: number
+  pingMs?: number
+  readyMs?: number
+}
+
+export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs } = {}): Promise<Daemon> {
   // Under /tmp, not the macOS temp folder: the socket path must stay short.
   const dataDir = opts.dataDir ?? mkdtempSync('/tmp/al-e2e-')
   const home = join(dataDir, 'home')
@@ -121,7 +157,8 @@ export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daem
     HOME: home,
     SHELL: '/bin/sh',
   }
-  let { child, port } = await launch(env, 0)
+  const extra = opts.plugins ? ['--plugin-test', JSON.stringify(opts.plugins)] : []
+  let { child, port } = await launch(env, 0, extra)
   const url = `http://localhost:${port}`
   const clients: Client[] = []
   const folder = (name: string) => {
@@ -163,12 +200,26 @@ export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daem
     return ownerClient
   }
 
+  const localToken = () => readFileSync(join(dataDir, 'local-token'), 'utf8').trim()
+  let trustedClient: Promise<Client> | null = null
+  const trusted = () => {
+    trustedClient ??= (async () => {
+      const client = await Client.connect(`ws://localhost:${port}/ws`, localToken())
+      clients.push(client)
+      return client
+    })()
+    trustedClient.catch(() => (trustedClient = null))
+    return trustedClient
+  }
+
   return {
     url,
     dataDir,
     home,
     ownerLink,
     owner,
+    localToken,
+    trusted,
     async seed(n) {
       const client = await owner()
       const project = (await client.call('project.add', { folder: folder('harbor') })).id
@@ -201,13 +252,14 @@ export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daem
     async restart() {
       for (const c of clients.splice(0)) c.close()
       ownerClient = null
+      trustedClient = null
       await exited(child)
-      ;({ child } = await launch(env, port))
+      ;({ child } = await launch(env, port, extra))
     },
     async stop() {
       for (const c of clients.splice(0)) c.close()
       await exited(child)
-      if (!opts.dataDir) rmSync(dataDir, { recursive: true, force: true })
+      if (!opts.dataDir) removeTree(dataDir)
     },
   }
 }

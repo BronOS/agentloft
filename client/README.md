@@ -34,6 +34,18 @@ The Chromium project uses Playwright's `Desktop Chrome`, which sends a Windows u
 signal and expect the app to have read the other: on CI's Mac runner they disagree.
 
 
+## Plugin views in the e2e goals
+
+Goals 13 to 20 (`e2e/goals/1[3-9]-*.spec.ts`, `20-plugin-screens.spec.ts`) drive the test plugins in `plugins/`
+(see its README) through the real daemon. `e2e/goals/plugin-helpers.ts` starts a debug daemon with `--plugin-test`
+(short idle, backoff and grace times), links the plugins as the trusted device (the data folder's `local-token`, the
+way this machine's own window signs in), and runs the plugin's `probe` command to ask its backend what it saw. Only a
+debug daemon takes `--plugin-test` and `file://` sources, so these goals run against `cargo build -p
+agentloft-daemon`, never the release build.
+
+The specs select by the hooks below. The clipboard's contents are read back in Chromium only; in WebKit the specs check
+the notice and its button.
+
 ## Test hooks for plugins
 
 Stable attributes a spec may select by; each is set by core, never by a plugin's page.

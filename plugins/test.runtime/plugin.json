@@ -1,0 +1,62 @@
+{
+  "api": 2,
+  "id": "test.runtime",
+  "name": "Test runtime",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "project",
+  "main": "backend/main.ts",
+  "description": "Exercises the plugin runtime end to end. For agentloft's own tests.",
+  "guests": { "aware": true },
+  "setup": { "steps": [], "check": true },
+  "capabilities": {
+    "net": ["public", "$setting:host"],
+    "files": [
+      { "root": "$project", "access": "read" },
+      { "root": "$data", "access": "write" },
+      { "root": "$setting:exportDir", "access": "write" }
+    ],
+    "run": ["git", "$setting:tool"],
+    "protocol": ["notify", "terminals.open", "terminals.read", "links.open"]
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "panel",
+        "page": "view/index.html",
+        "title": "Probe panel",
+        "hosts": ["zone", "tab", "overlay", "slot", "settings"],
+        "zone": "right",
+        "keys": ["Ctrl+Shift+KeyY"]
+      },
+      {
+        "id": "file",
+        "page": "view/index.html",
+        "title": "Probe panel for a file",
+        "hosts": ["overlay"],
+        "overlayType": "file"
+      }
+    ],
+    "actions": [
+      { "id": "ping", "label": "Ping", "place": "viewFrame", "view": "panel" },
+      { "id": "hover", "label": "Probe this terminal", "place": "terminalHover" },
+      { "id": "file-tool", "label": "Probe this file", "place": "overlayToolbar", "overlayType": "file" },
+      { "id": "open-panel", "label": "Open the probe panel", "place": "palette" },
+      { "id": "tab-menu", "label": "Probe this tab", "place": "tabMenu" },
+      { "id": "switch", "label": "Probe from the switcher", "place": "tabSwitch" }
+    ],
+    "commands": [
+      { "name": "probe", "summary": "Ask the test runtime plugin", "usage": "probe <verb> [args...]", "stdin": true }
+    ],
+    "settings": {
+      "fields": [
+        { "key": "greeting", "type": "string", "label": "Greeting", "default": "hello", "maxLength": 80, "perProject": true },
+        { "key": "token", "type": "secret", "label": "Token" },
+        { "key": "exportDir", "type": "folder", "label": "Export folder", "access": "write" },
+        { "key": "tool", "type": "program", "label": "Extra tool" },
+        { "key": "host", "type": "host", "label": "Extra host" }
+      ]
+    },
+    "services": { "uses": { "test-echo": "^1.0" } }
+  }
+}

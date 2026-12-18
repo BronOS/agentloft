@@ -30,6 +30,18 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
+        // The daemon installs a plugin host's runtime read-only: give the folders their write bit back, or the removal
+        // stops at them and leaves the folder in /tmp.
+        fn writable(dir: &Path) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    writable(&entry.path());
+                }
+            }
+        }
+        writable(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
