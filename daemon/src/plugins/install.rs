@@ -240,6 +240,7 @@ fn link_out(e: LinkOut) -> FetchError {
     FetchError::LinkOut(match e {
         LinkOut::Leaves { path } | LinkOut::Dangling { path } | LinkOut::Special { path } => path.display().to_string(),
         LinkOut::Unreadable { path, error } => format!("{}: {error}", path.display()),
+        e @ LinkOut::TooBig { .. } => e.to_string(),
     })
 }
 

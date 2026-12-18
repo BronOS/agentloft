@@ -636,3 +636,21 @@ async fn nothing_starts_a_backend_being_turned_off() {
     drop(off);
     r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
 }
+
+/// A linked plugin's folder is re-read before each start outside the host's lock (and off the async workers): a big
+/// folder never holds up that host's replies, holds or status.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_linked_folder_is_read_outside_the_hosts_lock() {
+    let r = rig(Script::default());
+    let locked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (sup, key, seen) = (Arc::downgrade(&r.sup), r.key.clone(), locked.clone());
+    *r.registry.on_reload.lock().unwrap() = Some(Box::new(move || {
+        let held = sup.upgrade().is_some_and(|s| s.host_locked(&key));
+        seen.lock().unwrap().push(held);
+    }));
+    tokio::time::timeout(Duration::from_secs(10), r.sup.call(r.key.clone(), action(), None, soon()))
+        .await
+        .expect("in time")
+        .unwrap();
+    assert_eq!(*locked.lock().unwrap(), [false], "the host's lock was held while its folder was read");
+}

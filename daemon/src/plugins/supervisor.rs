@@ -253,6 +253,12 @@ impl Supervisor {
             .clone()
     }
 
+    /// Whether `key`'s host lock is held right now (for tests).
+    #[cfg(test)]
+    pub(crate) fn host_locked(&self, key: &HostKey) -> bool {
+        self.existing(key).is_some_and(|h| h.inner.try_lock().is_err())
+    }
+
     fn existing(&self, key: &HostKey) -> Option<Arc<Host>> {
         self.hosts.lock().expect("hosts lock").get(key).cloned()
     }
@@ -281,9 +287,20 @@ impl Supervisor {
 
     // ---- starting --------------------------------------------------------------------------------------------
 
-    /// Starts the backend if it is absent; refused when it failed or cannot start.
-    fn start(&self, host: &Arc<Host>) -> Result<(), WireError> {
-        self.start_as(host, "started", false)
+    /// A linked plugin's folder read again (outside any lock, off the async workers: a big folder takes a while),
+    /// then [`Supervisor::start_as`].
+    async fn start_fresh(&self, host: &Arc<Host>, word: &str, after_crash: bool) -> Result<(), WireError> {
+        if host.lock().state() == HostState::Absent {
+            let (registry, plugin) = (self.registry.clone(), host.key.plugin.clone());
+            let reloaded = tokio::task::spawn_blocking(move || registry.reload_linked(&plugin))
+                .await
+                .unwrap_or_else(|_| Err(backend_down("the plugin's folder could not be read")));
+            if let Err(e) = reloaded {
+                self.launch.note(&host.key, &format!("did not start: {}", e.message));
+                return Err(e);
+            }
+        }
+        self.start_as(host, word, after_crash)
     }
 
     /// [`Supervisor::start`], its log line saying `word` (`started`, `restarted`); `after_crash`: a restart after a
@@ -311,7 +328,7 @@ impl Supervisor {
         if !on {
             return Err(refused("the plugin is not on there"));
         }
-        let launched = self.registry.reload_linked(&key.plugin).and_then(|_| self.launch.launch(key));
+        let launched = self.launch.launch(key);
         let launched = launched.inspect_err(|e| self.launch.note(key, &format!("did not start: {}", e.message)))?;
         let link = super::link::wire(launched.input, launched.output, super::link::Side::Daemon);
         let ended = link.ended.clone();
@@ -439,7 +456,7 @@ impl Supervisor {
                     }
                     inner.restarts += 1;
                 }
-                if let Err(e) = me.start_as(&host, "restarted after a crash", true) {
+                if let Err(e) = me.start_fresh(&host, "restarted after a crash", true).await {
                     // Not started (Deno gone, a broken linked manifest): a crash too, retried or failed.
                     let mut inner = host.lock();
                     inner.restart_scheduled = false;
@@ -816,15 +833,10 @@ impl Hosts for Supervisor {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
         };
         // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop.
-        if host.lock().state() != HostState::Stopping
-            && let Err(e) = self.start(&host)
-        {
-            return async move { Err(e) }.boxed();
-        }
         async move {
             let deadline_at = on_tokio(deadline);
             me.until_stopped(&host, deadline_at).await?;
-            me.start(&host)?;
+            me.start_fresh(&host, "started", false).await?;
             me.call_ready(host, what, from, deadline).await
         }
         .boxed()
@@ -959,7 +971,7 @@ impl Hosts for Supervisor {
                     !inner.holds.is_empty()
                 };
                 if held {
-                    let _ = me.start_as(&host, "restarted", false);
+                    let _ = me.start_fresh(&host, "restarted", false).await;
                 }
             }
         });
