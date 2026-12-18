@@ -49,11 +49,23 @@ pub fn plugin_typescript() -> String {
     let cfg = ts_rs::Config::new();
     let decls = ts_declarations(&cfg);
     let methods: Vec<_> = all_methods().into_iter().filter(|m| is_plugin_method(m.name)).collect();
-    let mut want: std::collections::BTreeSet<String> =
-        ["PluginCallData", "Manifest", "AgentloftError", "PluginErrorCode", "CallPayload"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+    let mut want: std::collections::BTreeSet<String> = [
+        "PluginCallData",
+        "Manifest",
+        "AgentloftError",
+        "PluginErrorCode",
+        "CallPayload",
+        "ListSignal",
+        "StorageSignal",
+        "FilesSignal",
+        "HandleOutcome",
+        "CommandReply",
+        "SendTextReply",
+        "OAuthReason",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
     for m in &methods {
         want.insert(m.params_ts.clone());
         want.insert(m.result_ts.clone());

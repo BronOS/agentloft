@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Field, PlacementId, PluginId, PluginScope, StageId, ViewHost};
+use super::{PlacementId, PluginId, PluginScope, StageId, ViewHost};
 use crate::capability::Target;
 use crate::methods::{CoreIcon, Empty, ProjectId};
 
@@ -518,14 +518,44 @@ method!(PluginLog, "plugin.log", "The tail of a plugin's log.", PluginRead, Plug
     Target::Plugin(p.plugin.clone())
 });
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+/// A settings field as `plugin.settings.get` shows it: the manifest's field with its saved value. `folder`,
+/// `program` and `host` are saved through `plugin.settings.grant`, the rest through `plugin.settings.set`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct SettingField {
+    pub key: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub help: Option<String>,
+    #[serde(rename = "type")]
+    #[ts(rename = "type")]
+    pub kind: super::FieldType,
+    /// `choice` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub choices: Option<Vec<String>>,
+    /// `folder` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub access: Option<super::Access>,
+    pub per_project: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default: Option<serde_json::Value>,
+    /// The saved value (the project's own where it has one, else the all-projects value); never a secret's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub value: Option<serde_json::Value>,
+    /// `secret` only: whether a value is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub set: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PluginSettingsGetResult {
-    pub fields: Vec<Field>,
-    /// Key → value (the project's own where it has one, else the all-projects value); secrets are never here.
-    pub values: serde_json::Value,
-    /// The secret fields that have a value.
-    pub secrets_set: Vec<String>,
+    pub fields: Vec<SettingField>,
 }
 
 method!(PluginSettingsGet, "plugin.settings.get", "A plugin's settings: its fields and values.", PluginRead, PluginProjectParams => PluginSettingsGetResult, |p| {

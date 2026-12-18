@@ -48,6 +48,7 @@ mod host;
 mod ids;
 mod manage;
 mod manifest;
+mod signal;
 pub mod since;
 mod validate;
 mod view;
@@ -61,6 +62,7 @@ pub use host::*;
 pub use ids::*;
 pub use manage::*;
 pub use manifest::*;
+pub use signal::*;
 pub use validate::*;
 pub use view::*;
 
