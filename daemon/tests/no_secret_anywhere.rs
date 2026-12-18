@@ -264,7 +264,6 @@ async fn a_secret_setting_is_kept_only_sealed() {
 /// A secret a running backend keeps (`ctx.secrets.set`): it reaches the sealed file only. It is in no stderr line, no
 /// other file of the data folder, the plugin's log, or a frame to another owner connection.
 #[tokio::test]
-#[ignore = "needs a running plugin backend"]
 async fn a_backends_secret_is_kept_only_sealed() {
     let folder = Folder::new("nosecret-backend");
     let mut d = plugins::start(&folder.0, json!({}));
