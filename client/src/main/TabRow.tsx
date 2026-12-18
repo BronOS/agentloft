@@ -15,7 +15,7 @@ import { menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { createPending, dropMove, dropSpot, type Pending } from './drag.ts'
 import { MemberList } from './MemberList.tsx'
 import { TitleEditor } from './rename.tsx'
-import { askGroup, itemOf, TabMenu } from './TabMenu.tsx'
+import { askGroup, itemOf, TabMenu, ViewMark } from './TabMenu.tsx'
 import { commandLine } from './argv.ts'
 import { focusedPane, needsYou, rowItem, tabStatus, type RowItem, type Views } from './tabs.ts'
 
@@ -342,15 +342,3 @@ function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean
   return `${r.text}${line}.${more}`
 }
 
-/** A view's mark where a terminal has its status: the plugin's icon, or a status shape when it is not up. */
-function ViewMark({ placement }: { placement: number }) {
-  const { views } = useWin()
-  const v = views.get(placement)
-  if (v?.backend === 'restarting') return <Status st="busy" label="Its backend is restarting" />
-  if (v?.backend === 'stopped') return <Status st="exited" label="Its backend stopped" />
-  return (
-    <span className="vic">
-      <Icon name={v?.pluginIcon ?? 'puzzle'} />
-    </span>
-  )
-}

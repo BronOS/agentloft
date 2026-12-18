@@ -85,6 +85,9 @@ export function ViewFrame(p: ViewFrameProps): ReactNode {
 function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   const frame = useRef<HTMLIFrameElement>(null)
   const [attached, setAttached] = useState<Attached | null>(null)
+  // The page's address, fixed when it is attached: a new address would be a new page, which the frame takes for the
+  // view leaving. A later look goes to the page over the channel.
+  const [src, setSrc] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [left, setLeft] = useState(false)
   const [ask, setAsk] = useState<Ask | null>(null)
@@ -104,6 +107,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       (a) => {
         if (gone) return a.detach()
         mine = a
+        setSrc(pageSrc(a.url, a.nonce, props.current.theme))
         setAttached(a)
       },
       (e: unknown) => {
@@ -290,7 +294,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       {attached ? (
         <iframe
           ref={frame}
-          src={pageSrc(attached.url, attached.nonce, p.theme)}
+          src={src ?? undefined}
           sandbox="allow-scripts"
           title={`${p.title}, a view from ${p.pluginName}`}
           inert={state === 'restarting' || state === 'stopped'}

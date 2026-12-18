@@ -194,6 +194,12 @@ export function keysOf(v: ViewInfo | undefined): ReturnType<typeof pageKeys> {
   )
 }
 
+/** A refused call, as a page's request hears it. */
+function wireError(e: unknown): { code: string; message: string } {
+  const code = typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string' ? e.code : 'failed'
+  return { code, message: e instanceof Error ? e.message : String(e) }
+}
+
 /** A number for each live client the session has had, as a frame's key. */
 const connections = new WeakMap<object, number>()
 let nextConnection = 1
@@ -228,14 +234,25 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
     })
     const at = { placement, instance: a.instance }
     const fire = (p: Promise<unknown>) => void p.catch(() => {})
+    let said: boolean | null = null
     const mine: Attached & { instance: number } = {
       instance: a.instance,
       url: a.url,
       nonce: a.nonce,
       from: a.from,
       ...(a.params === undefined ? {} : { params: a.params }),
-      post: (data, gesture, req) => fire(session.call('view.post', { ...at, data: data as never, gesture, ...(req === undefined ? {} : { req }) })),
-      dirty: (dirty) => fire(session.call('view.dirty', { ...at, dirty })),
+      post: (data, gesture, req) => {
+        const sent = session.call('view.post', { ...at, data: data as never, gesture, ...(req === undefined ? {} : { req }) })
+        if (req === undefined) return fire(sent)
+        // A request the daemon refused is answered here, at once: no backend will.
+        sent.catch((e: unknown) => page.current?.send({ t: 'msg', data: null, re: req, error: wireError(e) }))
+      },
+      // Told only when it changes: a page may say so on every keystroke.
+      dirty: (dirty) => {
+        if (dirty === said) return
+        said = dirty
+        fire(session.call('view.dirty', { ...at, dirty }))
+      },
       act: async (act, gesture) => void (await session.call('view.act', { ...at, act, gesture })),
       shown: (s) => fire(session.call('view.shown', { ...at, shown: s })),
       left: () => fire(session.call('view.left', at)),
