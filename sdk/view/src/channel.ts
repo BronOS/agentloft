@@ -73,7 +73,8 @@ interface Keys {
 }
 
 type Outgoing =
-  | { t: 'msg'; data: Json; req?: number }
+  /** A request has `req` (answered by a `msg` with `re`), a post has `post` (answered by `done`): never both. */
+  | { t: 'msg'; data: Json; req?: number; post?: number }
   | { t: 'key'; chord: Chord }
   | { t: 'esc'; handled: boolean }
   | { t: 'dirty'; dirty: boolean }
@@ -154,7 +155,9 @@ export function createView(env: Env): View {
   const queue = new Queue<Outgoing>()
   const early: Json[] = []
   const requests = new Map<number, { resolve: (v: Json) => void; reject: (e: AgentloftError) => void }>()
+  // Effects and posts, both answered by `done` with their id (one counter for every id the page gives).
   const acts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
+  const posts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
   const messages = new Listeners<[Json]>()
   const resizes = new Listeners<[ViewSize]>()
   const themes = new Listeners<[ViewTheme]>()
@@ -251,9 +254,11 @@ export function createView(env: Env): View {
           reconnects.emit()
         }
         if (next === 'down') {
-          for (const [id, p] of requests) {
-            requests.delete(id)
-            p.reject(new AgentloftError('unavailable', 'the plugin stopped before it answered', { reason: 'backendDown' }))
+          for (const table of [requests, posts] as Map<number, { reject: (e: AgentloftError) => void }>[]) {
+            for (const [id, p] of table) {
+              table.delete(id)
+              p.reject(new AgentloftError('unavailable', 'the plugin stopped before it answered', { reason: 'backendDown' }))
+            }
           }
         }
         return
@@ -265,9 +270,10 @@ export function createView(env: Env): View {
       case 'done': {
         const id = m['id']
         if (typeof id !== 'number') return
-        const pending = acts.get(id)
+        const table = acts.has(id) ? acts : posts
+        const pending = table.get(id)
         if (pending === undefined) return
-        acts.delete(id)
+        table.delete(id)
         if (m['error'] !== undefined) pending.reject(toError(m['error'] as WireError))
         else pending.resolve()
         return
@@ -326,6 +332,61 @@ export function createView(env: Env): View {
     })
   }
 
+  /** A post or a request: checked, sent (or queued), then waiting for its answer, its deadline or its signal. */
+  function waitFor<T>(
+    table: Map<number, { resolve: (v: T) => void; reject: (e: AgentloftError) => void }>,
+    what: string,
+    message: Json,
+    options: RequestOptions | undefined,
+    wrap: (data: Json, id: number) => Outgoing,
+  ): Promise<T> {
+    let text: string
+    let bytes: number
+    let ms: number
+    try {
+      ;({ text, bytes } = check(message, what))
+      ms = deadline(options)
+    } catch (e) {
+      return Promise.reject(e)
+    }
+    if (init !== null && backend === 'down') {
+      return Promise.reject(new AgentloftError('unavailable', 'the plugin is not running; try again when it is back', { reason: 'backendDown' }))
+    }
+    const id = nextId++
+    return new Promise<T>((resolve, reject) => {
+      const signal = options?.signal
+      const end = () => {
+        table.delete(id)
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', abort)
+      }
+      const abort = () => {
+        end()
+        reject(new AgentloftError('cancelled', `${what} was aborted`))
+      }
+      const timer = setTimeout(() => {
+        end()
+        reject(new AgentloftError('timeout', `${what} had no answer in ${ms} ms`))
+      }, ms)
+      if (signal?.aborted) return abort()
+      signal?.addEventListener('abort', abort, { once: true })
+      table.set(id, {
+        resolve: (v) => {
+          end()
+          resolve(v)
+        },
+        reject: (e) => {
+          end()
+          reject(e)
+        },
+      })
+      out(wrap(JSON.parse(text) as Json, id), bytes).catch((e: unknown) => {
+        end()
+        reject(e)
+      })
+    })
+  }
+
   const view: View = {
     ready: readyPromise,
     get host() {
@@ -346,59 +407,11 @@ export function createView(env: Env): View {
     get backend() {
       return backend
     },
-    async post(message) {
-      const { text, bytes } = check(message, 'view.post')
-      if (init !== null && backend === 'down') {
-        throw new AgentloftError('unavailable', 'the plugin is not running; try again when it is back', { reason: 'backendDown' })
-      }
-      return out({ t: 'msg', data: JSON.parse(text) as Json }, bytes)
+    post(message, options) {
+      return waitFor(posts, 'view.post', message, options, (data, id) => ({ t: 'msg', data, post: id })).then(() => {})
     },
     request(message, options) {
-      let text: string
-      let bytes: number
-      let ms: number
-      try {
-        ;({ text, bytes } = check(message, 'view.request'))
-        ms = deadline(options)
-      } catch (e) {
-        return Promise.reject(e)
-      }
-      if (init !== null && backend === 'down') {
-        return Promise.reject(new AgentloftError('unavailable', 'the plugin is not running', { reason: 'backendDown' }))
-      }
-      const id = nextId++
-      return new Promise<Json>((resolve, reject) => {
-        const signal = options?.signal
-        const end = () => {
-          requests.delete(id)
-          clearTimeout(timer)
-          signal?.removeEventListener('abort', abort)
-        }
-        const abort = () => {
-          end()
-          reject(new AgentloftError('cancelled', 'view.request was aborted'))
-        }
-        const timer = setTimeout(() => {
-          end()
-          reject(new AgentloftError('timeout', `view.request had no answer in ${ms} ms`))
-        }, ms)
-        if (signal?.aborted) return abort()
-        signal?.addEventListener('abort', abort, { once: true })
-        requests.set(id, {
-          resolve: (v) => {
-            end()
-            resolve(v)
-          },
-          reject: (e) => {
-            end()
-            reject(e)
-          },
-        })
-        out({ t: 'msg', data: JSON.parse(text) as Json, req: id }, bytes).catch((e: unknown) => {
-          end()
-          reject(e)
-        })
-      })
+      return waitFor(requests, 'view.request', message, options, (data, id) => ({ t: 'msg', data, req: id }))
     },
     onMessage(handler) {
       const r = messages.add(handler)

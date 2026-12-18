@@ -142,6 +142,10 @@ describe('what a page sends', () => {
     expect(readPage({ t: 'msg', data: 1, req: 7 })).toEqual({ t: 'msg', data: 1, req: 7 })
     expect(readPage({ t: 'msg', data: 1, req: 'x' })).toBeNull()
     expect(readPage({ t: 'msg', data: 1, req: -1 })).toBeNull()
+    // A post that wants its answer carries its own id; a message is a post or a request, never both.
+    expect(readPage({ t: 'msg', data: 1, post: 3 })).toEqual({ t: 'msg', data: 1, post: 3 })
+    expect(readPage({ t: 'msg', data: 1, post: 'x' })).toBeNull()
+    expect(readPage({ t: 'msg', data: 1, post: 3, req: 4 })).toBeNull()
     expect(readPage({ t: 'act', id: 1, act: { kind: 'focus' } })).toBeNull()
     expect(readPage({ t: 'act', id: -1, act: { kind: 'open', url: 'https://a' } })).toBeNull()
     expect(readPage({ t: 'key', chord: { code: 'KeyP', ctrl: 1 } })).toBeNull()

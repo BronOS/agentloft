@@ -188,6 +188,7 @@ function createView(env) {
   const early = [];
   const requests = /* @__PURE__ */ new Map();
   const acts = /* @__PURE__ */ new Map();
+  const posts = /* @__PURE__ */ new Map();
   const messages = new Listeners();
   const resizes = new Listeners();
   const themes = new Listeners();
@@ -279,9 +280,11 @@ function createView(env) {
           reconnects.emit();
         }
         if (next === "down") {
-          for (const [id, p] of requests) {
-            requests.delete(id);
-            p.reject(new AgentloftError("unavailable", "the plugin stopped before it answered", { reason: "backendDown" }));
+          for (const table of [requests, posts]) {
+            for (const [id, p] of table) {
+              table.delete(id);
+              p.reject(new AgentloftError("unavailable", "the plugin stopped before it answered", { reason: "backendDown" }));
+            }
           }
         }
         return;
@@ -293,9 +296,10 @@ function createView(env) {
       case "done": {
         const id = m["id"];
         if (typeof id !== "number") return;
-        const pending = acts.get(id);
+        const table = acts.has(id) ? acts : posts;
+        const pending = table.get(id);
         if (pending === void 0) return;
-        acts.delete(id);
+        table.delete(id);
         if (m["error"] !== void 0) pending.reject(toError(m["error"]));
         else pending.resolve();
         return;
@@ -350,6 +354,54 @@ function createView(env) {
       });
     });
   };
+  function waitFor(table, what, message, options, wrap) {
+    let text;
+    let bytes;
+    let ms;
+    try {
+      ;
+      ({ text, bytes } = check(message, what));
+      ms = deadline(options);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    if (init !== null && backend === "down") {
+      return Promise.reject(new AgentloftError("unavailable", "the plugin is not running; try again when it is back", { reason: "backendDown" }));
+    }
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      const end = () => {
+        table.delete(id);
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+      };
+      const abort = () => {
+        end();
+        reject(new AgentloftError("cancelled", `${what} was aborted`));
+      };
+      const timer = setTimeout(() => {
+        end();
+        reject(new AgentloftError("timeout", `${what} had no answer in ${ms} ms`));
+      }, ms);
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      table.set(id, {
+        resolve: (v) => {
+          end();
+          resolve(v);
+        },
+        reject: (e) => {
+          end();
+          reject(e);
+        }
+      });
+      out(wrap(JSON.parse(text), id), bytes).catch((e) => {
+        end();
+        reject(e);
+      });
+    });
+  }
   const view2 = {
     ready: readyPromise,
     get host() {
@@ -370,60 +422,12 @@ function createView(env) {
     get backend() {
       return backend;
     },
-    async post(message) {
-      const { text, bytes } = check(message, "view.post");
-      if (init !== null && backend === "down") {
-        throw new AgentloftError("unavailable", "the plugin is not running; try again when it is back", { reason: "backendDown" });
-      }
-      return out({ t: "msg", data: JSON.parse(text) }, bytes);
+    post(message, options) {
+      return waitFor(posts, "view.post", message, options, (data, id) => ({ t: "msg", data, post: id })).then(() => {
+      });
     },
     request(message, options) {
-      let text;
-      let bytes;
-      let ms;
-      try {
-        ;
-        ({ text, bytes } = check(message, "view.request"));
-        ms = deadline(options);
-      } catch (e) {
-        return Promise.reject(e);
-      }
-      if (init !== null && backend === "down") {
-        return Promise.reject(new AgentloftError("unavailable", "the plugin is not running", { reason: "backendDown" }));
-      }
-      const id = nextId++;
-      return new Promise((resolve, reject) => {
-        const signal = options?.signal;
-        const end = () => {
-          requests.delete(id);
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", abort);
-        };
-        const abort = () => {
-          end();
-          reject(new AgentloftError("cancelled", "view.request was aborted"));
-        };
-        const timer = setTimeout(() => {
-          end();
-          reject(new AgentloftError("timeout", `view.request had no answer in ${ms} ms`));
-        }, ms);
-        if (signal?.aborted) return abort();
-        signal?.addEventListener("abort", abort, { once: true });
-        requests.set(id, {
-          resolve: (v) => {
-            end();
-            resolve(v);
-          },
-          reject: (e) => {
-            end();
-            reject(e);
-          }
-        });
-        out({ t: "msg", data: JSON.parse(text), req: id }, bytes).catch((e) => {
-          end();
-          reject(e);
-        });
-      });
+      return waitFor(requests, "view.request", message, options, (data, id) => ({ t: "msg", data, req: id }));
     },
     onMessage(handler) {
       const r = messages.add(handler);

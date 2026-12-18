@@ -118,8 +118,9 @@ const state = await view.request({ q: 'state' })
 - **No storage in the page.** The page runs sandboxed, with no origin of its own: reading `localStorage`,
   `sessionStorage`, `indexedDB` or `document.cookie` throws. Keep state in the backend (`ctx.storage`) and ask for it
   with `view.request`. The page fetches only its own blobs, never another site.
-- **Messages**: `post` and `request` (with a deadline) go to the backend's `ctx.views.onMessage`; what that handler
-  returns answers the `request`. At most 1 MiB; a top-level key starting with `$` is core's and refused. Before the
+- **Messages**: `post` and `request` go to the backend's `ctx.views.onMessage`, each with a deadline (10 s by default,
+  60 s at most). What the handler returns answers the `request`; a `post` resolves once the message is delivered and
+  rejects with the daemon's refusal (the page gone, the backend down, a limit). At most 1 MiB; a top-level key starting with `$` is core's and refused. Before the
   window connects the page, up to 256 messages or 4 MiB wait; past that a post is refused. Messages from the backend
   that arrive before your first `onMessage` are kept for it.
 - **Backend down**: while it restarts, `view.backend` is `down` and posts reject with `unavailable`; `onReconnect`

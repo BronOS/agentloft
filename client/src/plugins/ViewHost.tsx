@@ -15,7 +15,7 @@ import { Dialog } from '../ui/dialog.tsx'
 import { Icon } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
 import { ActionGroups } from './ActionButtons.tsx'
-import type { HostSize, PageTheme } from './channel.ts'
+import type { HostSize, PageError, PageTheme } from './channel.ts'
 import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
 import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
@@ -195,9 +195,10 @@ export function keysOf(v: ViewInfo | undefined): ReturnType<typeof pageKeys> {
 }
 
 /** A refused call, as a page's request hears it. */
-function wireError(e: unknown): { code: string; message: string } {
-  const code = typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string' ? e.code : 'failed'
-  return { code, message: e instanceof Error ? e.message : String(e) }
+function wireError(e: unknown): PageError {
+  const o = typeof e === 'object' && e !== null ? (e as { code?: unknown; reason?: unknown }) : {}
+  const code = typeof o.code === 'string' ? o.code : 'failed'
+  return { code, ...(typeof o.reason === 'string' ? { reason: o.reason } : {}), message: e instanceof Error ? e.message : String(e) }
 }
 
 /** A number for each live client the session has had, as a frame's key. */
@@ -241,11 +242,21 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       nonce: a.nonce,
       from: a.from,
       ...(a.params === undefined ? {} : { params: a.params }),
-      post: (data, gesture, req) => {
+      post: (data, gesture, id) => {
+        const req = id && 'req' in id ? id.req : undefined
         const sent = session.call('view.post', { ...at, data: data as never, gesture, ...(req === undefined ? {} : { req }) })
-        if (req === undefined) return fire(sent)
-        // A request the daemon refused is answered here, at once: no backend will.
-        sent.catch((e: unknown) => page.current?.send({ t: 'msg', data: null, re: req, error: wireError(e) }))
+        if (id === undefined) return fire(sent)
+        if ('req' in id) {
+          // A request the daemon refused is answered here, at once: no backend will.
+          sent.catch((e: unknown) => page.current?.send({ t: 'msg', data: null, re: id.req, error: wireError(e) }))
+          return
+        }
+        // A post is done when the daemon's view.post answers; refused, with its code and reason.
+        const n = id.post
+        sent.then(
+          () => page.current?.send({ t: 'done', id: n }),
+          (e: unknown) => page.current?.send({ t: 'done', id: n, error: wireError(e) }),
+        )
       },
       // Told only when it changes: a page may say so on every keystroke.
       dirty: (dirty) => {

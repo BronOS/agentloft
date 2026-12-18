@@ -147,8 +147,12 @@ export interface View {
     readonly from: PageFrom;
     readonly theme: ViewTheme;
     readonly backend: BackendState;
-    /** Sends a message to the backend's `onMessage`. At most 1 MiB; a top-level key starting with `$` is refused. */
-    post(message: Json): Promise<void>;
+    /**
+     * Sends a message to the backend's `onMessage`; resolves once the daemon has delivered it, and rejects with the
+     * daemon's refusal (the page gone, the backend down, a limit) or at its deadline (10 s by default, 60 s at most).
+     * At most 1 MiB; a top-level key starting with `$` is refused.
+     */
+    post(message: Json, options?: RequestOptions): Promise<void>;
     /** Sends a message and waits for the backend handler's answer (10 s by default, 60 s at most). */
     request(message: Json, options?: RequestOptions): Promise<Json>;
     /** Messages the backend posts to this page. Messages that came before the first handler are given to it. */
