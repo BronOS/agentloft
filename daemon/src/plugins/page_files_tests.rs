@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{DeviceId, ErrorCode, GuestId, PluginId, PluginScope, ProjectId};
 
-use super::{Got, PageFiles, PutRefused, page_file};
+use super::{DataFolder, Got, PageFiles, PutRefused, page_file};
 use crate::access::{Grant, Identity, Scope};
 use crate::plugins::blobs::BlobStore;
 use crate::plugins::record::{PluginRecord, test_record};
@@ -95,7 +95,7 @@ pub(crate) fn world() -> World {
         grant: Arc::new(move |who| g.lock().unwrap().get(who).cloned()),
         package: Arc::new(move |id| Some((r.lock().unwrap().get(id)?.clone(), dir.join(&id.0)))),
         blobs,
-        never: Vec::new(),
+        never: None,
     };
     World { files, tickets, grants, records, root }
 }
@@ -118,10 +118,10 @@ fn page_files_never_reach_the_data_folder() {
     let mut w = world();
     let t = |w: &World, id: &str| w.tickets.mint(&owner(), &pid(id));
     let (a, b) = (t(&w, "a"), t(&w, "b"));
-    w.files.never = vec![w.root.path().join("a")];
+    w.files.never = Some(Arc::new(DataFolder::open(&w.root.path().join("a"))));
     assert_eq!(page(&w, &a, "a@1.0.0/views/v/index.html"), None, "a package in the data folder");
     assert!(page(&w, &b, "b@1.0.0/views/v/index.html").is_some(), "another package");
-    w.files.never = vec![w.root.path().join("b/views/v/css")];
+    w.files.never = Some(Arc::new(DataFolder::open(&w.root.path().join("b/views/v/css"))));
     assert_eq!(page(&w, &b, "b@1.0.0/views/v/css/app.css"), None, "the data folder inside a package");
     assert!(page(&w, &b, "b@1.0.0/views/v/index.html").is_some());
     // An installed package lives in the data folder, under its packages: served. A folder elsewhere in it is not.
@@ -129,11 +129,29 @@ fn page_files_never_reach_the_data_folder() {
     let installed = package(&agentloft_protocol::paths::plugin_dirs(&data).packages, "c");
     let c = record("c", true);
     assert!(
-        page_file(&c, &installed, "c@1.0.0/views/v/index.html", std::slice::from_ref(&data)).is_some(),
+        page_file(&c, &installed, "c@1.0.0/views/v/index.html", Some(&DataFolder::open(&data))).is_some(),
         "installed"
     );
     let elsewhere = package(&agentloft_protocol::paths::plugin_dirs(&data).data, "c");
-    assert!(page_file(&c, &elsewhere, "c@1.0.0/views/v/index.html", &[data]).is_none(), "another plugin's data");
+    assert!(
+        page_file(&c, &elsewhere, "c@1.0.0/views/v/index.html", Some(&DataFolder::open(&data))).is_none(),
+        "another plugin's data"
+    );
+}
+
+/// r3-1: the data folder is the one held open since the start, compared by identity, not whatever its path names on
+/// each request: moved into a linked package later, it is still refused there.
+#[test]
+fn a_data_folder_moved_into_a_package_is_still_refused() {
+    let mut w = world();
+    let data = w.root.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("local-token"), "secret").unwrap();
+    w.files.never = Some(Arc::new(DataFolder::open(&data)));
+    let b = w.tickets.mint(&owner(), &pid("b"));
+    std::fs::rename(&data, w.root.path().join("b/views/v/data")).unwrap();
+    assert_eq!(page(&w, &b, "b@1.0.0/views/v/data/local-token"), None, "the data folder, by its new name");
+    assert!(page(&w, &b, "b@1.0.0/views/v/index.html").is_some());
 }
 
 #[test]
@@ -186,9 +204,9 @@ fn a_page_at_the_root_declares_the_whole_package_but_no_dotfile() {
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"]["views"][0]["page"] = "index.html".into();
     r.manifest = Arc::new(serde_json::from_value(m).unwrap());
-    assert!(page_file(&r, &dir, "a@1.0.0/other/x.js", &[]).is_some());
-    assert!(page_file(&r, &dir, "a@1.0.0/.secret", &[]).is_none());
-    assert!(page_file(&r, &dir, "a@1.0.0/views/v/out.txt", &[]).is_none(), "a link out of the package");
+    assert!(page_file(&r, &dir, "a@1.0.0/other/x.js", None).is_some());
+    assert!(page_file(&r, &dir, "a@1.0.0/.secret", None).is_none());
+    assert!(page_file(&r, &dir, "a@1.0.0/views/v/out.txt", None).is_none(), "a link out of the package");
 }
 
 /// S22, ADR 0028: a page file's real path is inside the package. A view folder that is (or becomes) a link out of
@@ -203,7 +221,7 @@ fn a_view_folder_linked_out_of_the_package_serves_nothing() {
     std::fs::remove_dir_all(dir.join("views/v")).unwrap();
     std::os::unix::fs::symlink(&documents, dir.join("views/v")).unwrap();
     let r = record("a", true);
-    assert!(page_file(&r, &dir, "a@1.0.0/views/v/taxes.pdf", &[]).is_none(), "outside the package");
+    assert!(page_file(&r, &dir, "a@1.0.0/views/v/taxes.pdf", None).is_none(), "outside the package");
 }
 
 #[test]

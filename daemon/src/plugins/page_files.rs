@@ -48,8 +48,25 @@ pub struct PageFiles {
     pub grant: GrantOf,
     pub package: PackageOf,
     pub blobs: Arc<dyn Blobs>,
-    /// The data folder's spellings: refused beneath every package, as beneath every fenced root (n3).
-    pub never: Vec<PathBuf>,
+    /// The data folder, held open since the start: refused beneath every linked package, as beneath every fenced
+    /// root (n3, r3-1). None: no rule (tests only; `over` always sets it).
+    pub never: Option<Arc<DataFolder>>,
+}
+
+/// agentloft's data folder for the page files: its spellings, and the folder itself held open once, so it is compared
+/// by identity, never by whatever its path names on a later request (r3-1).
+pub struct DataFolder {
+    spellings: Vec<PathBuf>,
+    held: Arc<crate::plugins::fence::Held>,
+}
+
+impl DataFolder {
+    /// Opens it now (the daemon does so once, at its start).
+    pub fn open(data: &Path) -> DataFolder {
+        let spellings = crate::plugins::fence::OutsideRoots::new(None, data.to_path_buf()).data_spellings();
+        let held = Arc::new(crate::plugins::fence::Held::open(&spellings));
+        DataFolder { spellings, held }
+    }
 }
 
 /// Whether a grant may load a plugin's pages now: an owner while it is on in some project, a guest while it is one of
@@ -80,7 +97,7 @@ pub fn page_file(
     record: &PluginRecord,
     package: &Path,
     rest: &str,
-    never: &[PathBuf],
+    never: Option<&DataFolder>,
 ) -> Option<(std::fs::File, String)> {
     use crate::plugins::fence::{RelPath, Root};
     let (at, path) = rest.split_once('/')?;
@@ -91,11 +108,23 @@ pub fn page_file(
     let package = Root::open(&real, false, Vec::new()).ok()?;
     // An installed package is a copy agentloft keeps in its own data folder, under its packages; any other package
     // folder (a linked one) holds no part of the data folder, nor sits in it (n3).
-    let installed = never.iter().any(|data| {
-        let packages = agentloft_protocol::paths::plugin_dirs(data).packages;
-        real.starts_with(packages.canonicalize().unwrap_or(packages))
-    });
-    let package = if installed { package } else { package.never(never.to_vec()).ok()? };
+    let package = match never {
+        None => package,
+        Some(data) => {
+            let installed = data.spellings.iter().any(|spelled| {
+                let packages = agentloft_protocol::paths::plugin_dirs(spelled).packages;
+                real.starts_with(packages.canonicalize().unwrap_or(packages))
+            });
+            if installed {
+                package
+            } else {
+                // No data folder held (it did not open at the start, or it is gone): nothing to compare against, so
+                // nothing served (fails closed, as the fence port).
+                data.held.check().ok()?;
+                package.never_held(data.spellings.clone(), data.held.clone()).ok()?
+            }
+        }
+    };
     let opened = package.open_at(&RelPath::parse(path).ok()?, libc::O_RDONLY).ok()?;
     let declared = record.manifest.contributes.views.iter().any(|v| {
         let folder = v.page.rsplit_once('/').map_or("", |(dir, _)| dir);
@@ -117,7 +146,7 @@ impl PageFiles {
             grant,
             package: Arc::new(move |id| Some((registry.record(id)?, registry.package_dir(id)?))),
             blobs: hub.blobs.clone(),
-            never: crate::plugins::fence::OutsideRoots::new(None, data.to_path_buf()).data_spellings(),
+            never: Some(Arc::new(DataFolder::open(data))),
         }
     }
 
@@ -143,7 +172,7 @@ impl PageFiles {
             let (file, blob) = self.blobs.open(&record.id, &asked)?;
             return Some(Got::Blob { file, size: u64::from(blob.size), kind: blob.kind });
         }
-        let (file, path) = page_file(&record, &package, rest, &self.never)?;
+        let (file, path) = page_file(&record, &package, rest, self.never.as_deref())?;
         let paths = PagePaths {
             package: format!("/v/{ticket}/{}@{}/", record.id.0, record.manifest.version),
             blobs: format!("/v/{ticket}/blob"),
