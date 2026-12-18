@@ -55,11 +55,20 @@ export function AddMenu({ open, trusted }: { open: ReturnType<typeof useFlows>['
         </button>
       )}
     >
-      {/* A linked folder runs its code as the owner: only from the trusted device. */}
-      <MenuItem onSelect={() => open({ kind: 'folder' })} disabled={!trusted} title={trusted ? undefined : 'Only on this Mac, by its owner'}>
+      {/* A linked folder runs its code as the owner: only from the trusted device (the desktop app) or the local shell.
+          Where it can be done goes on a line of its own, so the menu's width never clips the item's name. */}
+      <MenuItem onSelect={() => open({ kind: 'folder' })} disabled={!trusted} className={trusted ? undefined : 'add-folder'}>
         <Icon name="folder" />
-        <span className="al-lbl">From a folder on this computer…</span>
-        {trusted ? null : <span className="al-hint">Only on this Mac, by its owner</span>}
+        {trusted ? (
+          <span className="al-lbl">From a folder on this computer…</span>
+        ) : (
+          <span className="two">
+            <span>From a folder on this computer…</span>
+            <small>
+              In the desktop app, or <code>aloft plugin link</code>
+            </small>
+          </span>
+        )}
       </MenuItem>
       <MenuItem onSelect={() => open({ kind: 'git' })}>
         <Icon name="git" />
