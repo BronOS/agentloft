@@ -88,7 +88,6 @@ async fn with_reach_plugin(d: &Daemon, folder: &std::path::Path, capabilities: V
 /// A backend granted its project's folder reads and writes there, and nothing beside it: not by `..`, not through a
 /// link out, not the deny list, not a file beside it without `files.outside`. Each refusal leaves the disk as it was.
 #[tokio::test]
-#[ignore = "needs a running plugin backend"]
 async fn a_backend_reaches_its_project_and_nothing_beside_it() {
     let folder = Folder::new("reach-files");
     let d = plugins::start(&folder.0, json!({}));
@@ -132,7 +131,6 @@ async fn a_backend_reaches_its_project_and_nothing_beside_it() {
 /// `fetchPublic` refuses this machine's own addresses; a test daemon's `netAllow` knob lets one local server stand in
 /// for a public one, and only that one.
 #[tokio::test]
-#[ignore = "needs a running plugin backend"]
 async fn a_fetch_reaches_only_public_addresses() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
@@ -155,4 +153,21 @@ async fn a_fetch_reaches_only_public_addresses() {
     let answer = plugins::reach(&d, &project, "net.fetchPublic", json!([format!("http://{at}/")])).await;
     assert_eq!(answer["result"]["status"], 200, "{answer}");
     assert_eq!(answer["result"]["bytes"]["utf8"], "public bytes", "{answer}");
+}
+
+/// The SDK leaves the scheme rule to the daemon: plain `http` to a host the manifest lists, which no test knob names,
+/// is refused before any page opens.
+#[tokio::test]
+async fn a_plain_http_sign_in_is_the_daemons_to_refuse() {
+    let folder = Folder::new("reach-oauth-plain");
+    let d = plugins::start(&folder.0, json!({}));
+    let project = with_reach_plugin(&d, &folder.0, json!({"net": ["plain.test"], "oauth": ["plain.test"]})).await;
+    let plain = json!({"authUrl": "http://plain.test/auth", "tokenUrl": "http://plain.test/token", "clientId": "c1",
+        "scopes": []});
+    let refused = plugins::reach(&d, &project, "oauth.authorize", json!([plain])).await;
+    assert_eq!(
+        (&refused["error"]["code"], &refused["error"]["reason"]),
+        (&json!("refused"), &json!("notAllowed")),
+        "{refused}"
+    );
 }

@@ -1,1 +1,146 @@
-//! A view's page files. Not built yet.
+//! A view's page files and blobs, under its ticket (`/v/<ticket>/…`). The ticket is checked live at every request:
+//! its holder must still be someone (a revoked device or a removed guest is nobody), and may still see the plugin (an
+//! owner while it is on somewhere, a guest while it is in the guest's plugins). A page file comes only from a folder a
+//! view of the manifest declares (its page's folder), by its real path, never a hidden name. A miss of any kind looks
+//! the same: `None`, which the route answers 404.
+//!
+//! These calls block (they read files): callers run them off the async workers.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use agentloft_protocol::{BlobRef, ErrorCode, WireError};
+
+use crate::access::{Grant, Identity};
+use crate::auth::front_door::PagePaths;
+use agentloft_protocol::PluginId;
+
+use crate::plugins::ports::Blobs;
+use crate::plugins::record::PluginRecord;
+
+/// The grant an identity holds now (the daemon's one lookup).
+pub type GrantOf = Arc<dyn Fn(&Identity) -> Option<Grant> + Send + Sync>;
+
+/// What a `GET /v/<ticket>/…` serves.
+#[derive(Debug)]
+pub enum Got {
+    Page { bytes: Vec<u8>, path: String, paths: PagePaths },
+    Blob { bytes: Vec<u8>, kind: String },
+}
+
+/// Why a page's blob upload was not kept.
+#[derive(Debug)]
+pub enum PutRefused {
+    /// An unknown or dead ticket: 404, like any miss.
+    Unknown,
+    Refused(WireError),
+}
+
+/// Who holds a ticket, for which plugin (`Views::holder`).
+pub type HolderOf = Arc<dyn Fn(&str) -> Option<(Identity, PluginId)> + Send + Sync>;
+/// An installed plugin's record and package folder (the registry's).
+pub type PackageOf = Arc<dyn Fn(&PluginId) -> Option<(Arc<PluginRecord>, PathBuf)> + Send + Sync>;
+
+pub struct PageFiles {
+    pub holder: HolderOf,
+    pub grant: GrantOf,
+    pub package: PackageOf,
+    pub blobs: Arc<dyn Blobs>,
+}
+
+/// Whether a grant may load a plugin's pages now: an owner while it is on in some project, a guest while it is one of
+/// the plugins its project's guests see. Nobody else.
+pub fn may_see(grant: &Grant, record: &PluginRecord) -> bool {
+    match grant {
+        Grant::Owner { .. } | Grant::LocalShell => !record.on.is_empty(),
+        Grant::Guest { project, plugins, .. } => plugins.contains(&record.id) && record.on.contains(project),
+        Grant::Agent { .. } | Grant::Plugin(_) => false,
+    }
+}
+
+/// Plain names only: no empty, hidden (`.`, `..`, dotfiles) or escaped segment.
+fn plain(path: &str) -> bool {
+    !path.is_empty()
+        && path.split('/').all(|seg| !seg.is_empty() && !seg.starts_with('.') && !seg.contains(['\\', '%', '\0']))
+}
+
+fn hex128(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The file `rest` (`<plugin>@<version>/<path>`) names in `record`'s package at `package`: the plugin and version
+/// in force, a plain path inside a folder some view's page is in, whose real path (links followed) stays inside that
+/// folder and is a file.
+pub fn page_file(record: &PluginRecord, package: &Path, rest: &str) -> Option<(PathBuf, String)> {
+    let (at, path) = rest.split_once('/')?;
+    if at != format!("{}@{}", record.id.0, record.manifest.version) || !plain(path) {
+        return None;
+    }
+    let package = package.canonicalize().ok()?;
+    let real = package.join(path).canonicalize().ok()?;
+    let declared = record.manifest.contributes.views.iter().any(|v| {
+        let folder = v.page.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let inside = folder.is_empty() || path.starts_with(&format!("{folder}/"));
+        inside && package.join(folder).canonicalize().is_ok_and(|root| real.starts_with(root))
+    });
+    (declared && real.is_file()).then(|| (real, path.to_string()))
+}
+
+impl PageFiles {
+    /// Over the daemon's hub; `grant` is the daemon's lookup.
+    pub fn over(hub: &crate::plugins::Hub, grant: GrantOf) -> PageFiles {
+        let (views, registry) = (hub.views.clone(), hub.registry.clone());
+        PageFiles {
+            holder: Arc::new(move |ticket| views.holder(ticket)),
+            grant,
+            package: Arc::new(move |id| Some((registry.record(id)?, registry.package_dir(id)?))),
+            blobs: hub.blobs.clone(),
+        }
+    }
+
+    /// The ticket's grant, plugin record and package folder, while the holder may see the plugin.
+    fn live(&self, ticket: &str) -> Option<(Grant, Arc<PluginRecord>, PathBuf)> {
+        if !hex128(ticket) {
+            return None;
+        }
+        let (who, plugin) = (self.holder)(ticket)?;
+        let grant = (self.grant)(&who)?;
+        let (record, package) = (self.package)(&plugin)?;
+        may_see(&grant, &record).then_some((grant, record, package))
+    }
+
+    /// `GET /v/<ticket>/<rest>`: a page file, or `blob/<id>`.
+    pub fn get(&self, ticket: &str, rest: &str) -> Option<Got> {
+        let (_, record, package) = self.live(ticket)?;
+        if let Some(id) = rest.strip_prefix("blob/") {
+            if !hex128(id) {
+                return None;
+            }
+            let asked = BlobRef { id: id.to_string(), size: 0, kind: String::new() };
+            let (mut file, blob) = self.blobs.open(&record.id, &asked)?;
+            let mut bytes = Vec::with_capacity(blob.size as usize);
+            std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+            return Some(Got::Blob { bytes, kind: blob.kind });
+        }
+        let (real, path) = page_file(&record, &package, rest)?;
+        let bytes = std::fs::read(real).ok()?;
+        let paths = PagePaths {
+            package: format!("/v/{ticket}/{}@{}/", record.id.0, record.manifest.version),
+            blobs: format!("/v/{ticket}/blob"),
+        };
+        Some(Got::Page { bytes, path, paths })
+    }
+
+    /// `POST /v/<ticket>/blob?type=<kind>`: a page's upload, kept for its plugin. A guest's ticket reads only.
+    pub fn put(&self, ticket: &str, kind: &str, bytes: &[u8]) -> Result<BlobRef, PutRefused> {
+        let (grant, record, _) = self.live(ticket).ok_or(PutRefused::Unknown)?;
+        if matches!(grant, Grant::Guest { .. }) {
+            return Err(PutRefused::Refused(WireError::new(ErrorCode::Refused, "a guest's page cannot put blobs")));
+        }
+        self.blobs.put(&record.id, kind, bytes).map_err(PutRefused::Refused)
+    }
+}
+
+#[cfg(test)]
+#[path = "page_files_tests.rs"]
+pub(crate) mod tests;

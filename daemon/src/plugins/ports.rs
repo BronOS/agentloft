@@ -348,6 +348,11 @@ pub trait Views: Send + Sync {
     fn settings_view(&self, _plugin: &PluginId, _project: Option<&ProjectId>) -> Option<PlacementId> {
         None
     }
+    /// Who holds a view ticket, for which plugin; `None` for an unknown one. Whether it may still be used is the
+    /// caller's check, at each request.
+    fn holder(&self, _ticket: &str) -> Option<(crate::access::Identity, PluginId)> {
+        None
+    }
 }
 
 // ---- secrets ----------------------------------------------------------------------------------------------------
