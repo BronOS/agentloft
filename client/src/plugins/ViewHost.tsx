@@ -5,7 +5,7 @@
 import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
 import { placements as viewsOf } from '@agentloft/sdk/layout.ts'
 import type { Layout, PlacementId, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
 import { resolvedScheme } from '../look.ts'
@@ -194,9 +194,28 @@ export function keysOf(v: ViewInfo | undefined): ReturnType<typeof pageKeys> {
   )
 }
 
+/** A refused call, as a page's request hears it. */
+function wireError(e: unknown): { code: string; message: string } {
+  const code = typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string' ? e.code : 'failed'
+  return { code, message: e instanceof Error ? e.message : String(e) }
+}
+
+/** A number for each live client the session has had, as a frame's key. */
+const connections = new WeakMap<object, number>()
+let nextConnection = 1
+function connectionKey(c: object): number {
+  let n = connections.get(c)
+  if (n === undefined) {
+    n = nextConnection++
+    connections.set(c, n)
+  }
+  return n
+}
+
 /** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
 function LiveView({ placement, size, shown, onEscape, handle }: { placement: PlacementId; size: { width: number; height: number }; shown: boolean; onEscape?: () => void; handle?: (h: FrameHandle | null) => void }): ReactNode {
   const { session, model, look, guest } = useApp()
+  const live = useSyncExternalStore((changed) => session.onClient(changed), () => session.client)
   // In a project's window, or on a settings page (no layout there; its notices are the page's toasts).
   const win = useContext(WinContext)
   const layout = win?.layout
@@ -210,17 +229,30 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const page = useRef<FrameHandle | null>(null)
 
   const attach = useCallback(async (): Promise<Attached> => {
-    const a = await session.call('view.attach', { placement })
+    const a = await session.call('view.attach', { placement }).catch((e: unknown) => {
+      throw new Error(refusalWords(e))
+    })
     const at = { placement, instance: a.instance }
     const fire = (p: Promise<unknown>) => void p.catch(() => {})
+    let said: boolean | null = null
     const mine: Attached & { instance: number } = {
       instance: a.instance,
       url: a.url,
       nonce: a.nonce,
       from: a.from,
       ...(a.params === undefined ? {} : { params: a.params }),
-      post: (data, gesture, req) => fire(session.call('view.post', { ...at, data: data as never, gesture, ...(req === undefined ? {} : { req }) })),
-      dirty: (dirty) => fire(session.call('view.dirty', { ...at, dirty })),
+      post: (data, gesture, req) => {
+        const sent = session.call('view.post', { ...at, data: data as never, gesture, ...(req === undefined ? {} : { req }) })
+        if (req === undefined) return fire(sent)
+        // A request the daemon refused is answered here, at once: no backend will.
+        sent.catch((e: unknown) => page.current?.send({ t: 'msg', data: null, re: req, error: wireError(e) }))
+      },
+      // Told only when it changes: a page may say so on every keystroke.
+      dirty: (dirty) => {
+        if (dirty === said) return
+        said = dirty
+        fire(session.call('view.dirty', { ...at, dirty }))
+      },
       act: async (act, gesture) => void (await session.call('view.act', { ...at, act, gesture })),
       shown: (s) => fire(session.call('view.shown', { ...at, shown: s })),
       left: () => fire(session.call('view.left', at)),
@@ -263,8 +295,16 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const restart = () => {
     if (v) session.call('plugin.restart', { plugin: v.plugin, ...(v.project ? { project: v.project } : {}) }).catch((e: unknown) => notice(refusalWords(e), { error: true }))
   }
+  // A page is attached over a live connection, and each connection attaches it afresh: an instance is the connection's.
+  if (!live)
+    return (
+      <div className="vbody" data-view-state="loading">
+        <output className="vload">Connecting to agentloft…</output>
+      </div>
+    )
   return (
     <ViewFrame
+      key={connectionKey(live)}
       pluginName={v?.pluginName ?? 'A plugin'}
       title={v?.title || (v?.pluginName ?? '')}
       backend={v?.backend ?? 'up'}

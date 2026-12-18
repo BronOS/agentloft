@@ -594,6 +594,13 @@ async fn stop_going(s: &State, m: &Plugins, plugin: &PluginId, project: Option<&
     futures_util::future::join_all(stops).await;
 }
 
+/// Every installed plugin as plugin.list gives it with no project: what `state.sync` carries for the owner. Empty
+/// when the registry is not built.
+pub(crate) fn infos(s: &State) -> Vec<PluginInfo> {
+    let Ok(m) = manager(s) else { return Vec::new() };
+    m.installed().iter().filter_map(|row| info(s, &m, row, None)).collect()
+}
+
 /// Tells the owner's clients a plugin changed.
 pub(super) fn changed(s: &State, m: &Plugins, plugin: &PluginId) {
     changed_info(s, m, plugin);
@@ -680,6 +687,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
             PluginScope::Project => project.and_then(|p| s.plugins.views.settings_view(&row.id, Some(p))),
         },
         setup,
+        setup_check: manifest.setup.as_ref().is_some_and(|s| s.check).then_some(true),
         data: Some(data),
     })
 }

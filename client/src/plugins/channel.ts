@@ -24,8 +24,10 @@ export interface PageTheme {
   mono: { family: string; size: number }
 }
 
-/** The page's first state, the first message on the port: nothing comes before it. */
-export interface Init extends HostSize {
+/** The page's first state, the first message on the port: nothing comes before it. Where it is shown is `host`
+ * here (the page's `view.host`), and `kind` only in a later host message. */
+export interface Init extends Omit<HostSize, 'kind'> {
+  host: HostSize['kind']
   from: unknown
   params?: unknown
   theme: PageTheme

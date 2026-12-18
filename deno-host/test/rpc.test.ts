@@ -75,6 +75,26 @@ Deno.test("a call made for a handler carries its cause, through awaits and timer
   assertEquals(reply.for, undefined, "a reply is never sent for the call it answers");
 });
 
+Deno.test("work a handler leaves behind acts as the plugin itself once the call is answered", async () => {
+  const f = fake();
+  let later: () => void = () => {};
+  const fired = new Promise<void>((r) => later = r);
+  f.rpc.handle("view.message", () => {
+    // A timer the handler starts and does not wait for: it runs after the reply.
+    setTimeout(() => {
+      f.rpc.call("host.views.post", { message: "late" });
+      later();
+    }, 5);
+    return {};
+  });
+  f.rpc.open();
+  f.event(42, "view.message");
+  await fired;
+  const sentOrder = f.sent.map((s) => s.method);
+  assertEquals(sentOrder, ["host.reply", "host.views.post"]);
+  assertEquals(f.sent[1].for, undefined, "the call it would name is no longer pending at the daemon");
+});
+
 Deno.test("calls wait until open", async () => {
   const f = fake();
   let ran = 0;

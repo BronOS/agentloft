@@ -1200,7 +1200,11 @@ guests: Array<ProjectId>, state: PluginState, revokedReason?: string, update?: U
 /**
  * Its standing settings view, when it has one.
  */
-settingsView?: PlacementId, setup?: Array<SetupInfo>, data?: DataInfo, };
+settingsView?: PlacementId, setup?: Array<SetupInfo>, 
+/**
+ * The plugin answers "it works" (`plugin.check`): its manifest's `setup.check`. Absent when it does not.
+ */
+setupCheck?: boolean, data?: DataInfo, };
 
 export type HostState = "absent" | "starting" | "ready" | "stopping" | "failed";
 

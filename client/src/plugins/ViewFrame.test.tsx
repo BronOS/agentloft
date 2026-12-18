@@ -80,6 +80,18 @@ describe('a view frame', () => {
     expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('loading')
   })
 
+  it('a new look does not change the page’s address: it goes over the channel, and the page stays', async () => {
+    const v = await mount()
+    const port = await handshake(v.iframe()!)
+    // The look it was opened in comes first, when it says ready; then the new one.
+    await nextOn(port, 'theme')
+    const theme = nextOn(port, 'theme')
+    v.rerender(<ViewFrame {...v.props} theme={{ ...THEME, scheme: 'light' }} />)
+    await act(async () => {})
+    expect(v.iframe()!.getAttribute('src')).toBe('http://localhost:7433/v/tK/reviewer@0.8.0/index.html#al=n0.hearth.dark')
+    expect(await theme).toMatchObject({ t: 'theme', scheme: 'light' })
+  })
+
   it('a_second_load_ends_the_instance', async () => {
     const v = await mount()
     const f = v.iframe()!
@@ -184,7 +196,9 @@ describe('a view frame', () => {
       port.addEventListener('message', (e) => res(e.data as Record<string, unknown>), { once: true })
       port.start()
     })
-    expect(first).toMatchObject({ t: 'init', kind: 'tab', width: 800, height: 600, backend: 'up', blob: '/v/tK/blob', theme: THEME })
+    // The page reads where it is shown as `host` (view.host); `kind` is the name only in a later host message.
+    expect(first).toMatchObject({ t: 'init', host: 'tab', width: 800, height: 600, backend: 'up', blob: '/v/tK/blob', theme: THEME })
+    expect(first).not.toHaveProperty('kind')
     expect((first.keys as { declared: unknown[] }).declared).toHaveLength(1)
     port.close()
   })

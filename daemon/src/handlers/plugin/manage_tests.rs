@@ -357,3 +357,33 @@ async fn the_list_names_an_app_plugins_settings_view() {
     let gone = r.call(&owner(), "plugin.list", json!({ "project": "nope" })).await.unwrap_err();
     assert_eq!(gone.code, ErrorCode::Refused, "an unknown project is refused");
 }
+
+/// The Plugins page shows "Check" only when the manifest says the plugin answers it.
+#[tokio::test]
+async fn the_list_says_when_a_plugin_answers_check() {
+    let r = rig(&[]);
+    for (id, setup) in [("dev.i.chk", json!({"setup": {"check": true}})), ("dev.i.nochk", json!({}))] {
+        let dir = folder(&manifest(id, "1.0.0", setup));
+        approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    }
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    let rows = list["plugins"].as_array().unwrap();
+    let check = |id: &str| rows.iter().find(|p| p["id"] == id).unwrap()["setupCheck"].clone();
+    assert_eq!(check("dev.i.chk"), true);
+    assert_eq!(check("dev.i.nochk"), Value::Null, "absent when it does not");
+}
+
+/// A window loaded after an install shows it: state.sync carries the same plugin list plugin.list gives.
+#[tokio::test]
+async fn state_sync_lists_the_installed_plugins() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.sync", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let mut router = crate::router::Router::default();
+    crate::handlers::state::register(&mut router);
+    let synced = router.dispatch(&r.state, &r.caller(&owner()), "state.sync", json!({})).unwrap();
+    let listed = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    assert_eq!(synced["plugins"][0]["id"], "dev.i.sync", "{synced}");
+    assert_eq!(synced["plugins"][0]["name"], "N");
+    assert_eq!(synced["plugins"], listed["plugins"]);
+}
