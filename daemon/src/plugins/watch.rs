@@ -138,12 +138,22 @@ pub fn start(root: &Root, rel: &RelPath) -> Result<(Watch, mpsc::Receiver<Signal
 
 /// Sends `Ready`, then the raw changes in batches: the first change of a batch waits [`BATCH`] for the ones after it.
 /// Within a batch the last word on a name wins, except that a child created then changed stays created.
+///
+/// The watch's source ends only when the folder is gone or it failed; either way its sink is dropped and `raw` closes,
+/// and that always ends the watch with `Gone` (after a last `Overflow` if changes were lost). So a `Gone` the full queue
+/// dropped still arrives, and a watch whose source died never sits silent.
 async fn batch(mut raw: mpsc::Receiver<Raw>, lost: Arc<AtomicBool>, tx: mpsc::Sender<Signal>) {
     if tx.send(Signal::Ready).await.is_err() {
         return;
     }
     loop {
-        let Some(first) = raw.recv().await else { return };
+        let Some(first) = raw.recv().await else {
+            if lost.swap(false, Ordering::SeqCst) && tx.send(Signal::Overflow).await.is_err() {
+                return;
+            }
+            let _ = tx.send(Signal::Gone).await;
+            return;
+        };
         let mut events: Vec<Event> = Vec::new();
         let mut overflow = false;
         let mut gone = false;
@@ -167,7 +177,10 @@ async fn batch(mut raw: mpsc::Receiver<Raw>, lost: Arc<AtomicBool>, tx: mpsc::Se
             tokio::select! {
                 r = raw.recv() => match r {
                     Some(r) => next = Some(r),
-                    None => return,
+                    None => {
+                        gone = true;
+                        break;
+                    }
                 },
                 () = tokio::time::sleep_until(deadline) => break,
             }
@@ -225,6 +238,15 @@ mod linux {
         Ok(tokio::spawn(read(ino, sink)))
     }
 
+    /// Whether the inotify descriptor still holds its watch (`/proc/self/fdinfo` lists one `inotify wd:` line per
+    /// watch; the kernel removes it with the folder). Unknown counts as yes.
+    fn watching(ino: &OwnedFd) -> bool {
+        match std::fs::read_to_string(format!("/proc/self/fdinfo/{}", ino.as_raw_fd())) {
+            Ok(info) => info.lines().any(|l| l.starts_with("inotify wd:")),
+            Err(_) => true,
+        }
+    }
+
     /// Reads the kernel's events until the folder is gone or the watch is dropped.
     async fn read(ino: AsyncFd<OwnedFd>, sink: RawSink) {
         let mut buf = vec![0u8; 64 * 1024];
@@ -249,6 +271,12 @@ mod linux {
                 at = end;
                 if mask & libc::IN_Q_OVERFLOW != 0 {
                     sink.push(Raw::Overflow);
+                    // The kernel dropped events, perhaps the folder's own `IN_DELETE_SELF`/`IN_IGNORED`: if the watch is
+                    // gone, nothing more will ever come, so say so now.
+                    if !watching(ino.get_ref()) {
+                        sink.push(Raw::Gone);
+                        return;
+                    }
                 } else if mask & GONE != 0 {
                     sink.push(Raw::Gone);
                     return;
