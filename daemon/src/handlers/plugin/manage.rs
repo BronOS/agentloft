@@ -479,12 +479,13 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
         let git = m.git()?;
         let staging = m.dirs().staging.clone();
         let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+        let at = url.clone();
         let (idx, commit) = blocking(move || {
             std::fs::create_dir_all(&staging).map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
             let releases: Vec<_> = SDK_RELEASES.iter().filter_map(|v| Version::parse(v)).collect();
             let serves = |range: &str| sdk_verdict(range, &releases);
             index::fetch(git.as_ref(), &parsed, &staging, deadline, &serves, cfg!(debug_assertions))
-                .map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))
+                .map_err(|e| index_error(&at, e))
         })
         .await?;
         revoke_listed(s, m, &idx);
@@ -493,6 +494,25 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
     let cache = m.index.lock().expect("index");
     let c = cache.as_ref().ok_or_else(|| WireError::new(ErrorCode::Failed, "the index is not fetched"))?;
     Ok(IndexSnapshot { index: c.index.clone(), url: c.url.clone(), at: c.at })
+}
+
+/// An index that could not be read, in the daemon's words with its address. What git said (it reads like a sign-in
+/// problem: "could not read Username … terminal prompts disabled") goes to the daemon's log only.
+fn index_error(url: &str, e: index::FetchIndexError) -> WireError {
+    use crate::plugins::git::GitError;
+    use index::FetchIndexError as F;
+    let words = match &e {
+        F::Git(GitError::Failed(_)) => {
+            format!("The index at {url} could not be read: it may not exist or may be private.")
+        }
+        F::Git(GitError::Timeout) => format!("The index at {url} did not answer in time."),
+        F::Git(GitError::NotInstalled) => e.to_string(),
+        F::Git(other) => format!("The index at {url} could not be read: {other}."),
+        F::Index(why) => format!("The index at {url} is not a plugin index: {why}."),
+        F::Io(_) => format!("The index at {url} could not be read: this computer could not write it down."),
+    };
+    eprintln!("agentloft-daemon: plugin index {url}: {e}");
+    WireError::new(ErrorCode::Failed, words)
 }
 
 /// What one `index.list` answers from.

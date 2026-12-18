@@ -405,3 +405,16 @@ async fn the_local_shell_reaches_a_windows_stage() {
     assert_eq!((gone.code, gone.reason.as_deref()), (ErrorCode::Refused, Some("notFound")), "approved once");
     assert_eq!(super::reach(&owner()), Some(&owner()), "an owner device reaches only its own");
 }
+
+/// A missing or private index repository is said in the daemon's words with its address; git's own words (which read
+/// like a sign-in problem) stay out of the answer.
+#[tokio::test]
+async fn an_unreadable_index_names_its_address_not_gits_words() {
+    let gone = tempfile::tempdir().unwrap();
+    let url = format!("file://{}", gone.path().join("no-such-index").display());
+    let r = rig_with(&[], false, Some(url.clone()));
+    let e = r.call(&owner(), "plugin.index.list", json!({})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Failed);
+    assert_eq!(e.message, format!("The index at {url} could not be read: it may not exist or may be private."));
+    assert!(!e.message.contains("git") && !e.message.contains("fatal"), "{}", e.message);
+}
