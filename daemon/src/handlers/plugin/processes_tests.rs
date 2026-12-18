@@ -233,23 +233,44 @@ async fn exec_runs_a_listed_program_with_its_token_and_an_allowlisted_env() {
 }
 
 #[tokio::test]
-async fn a_program_off_the_list_or_planted_in_the_project_never_runs() {
+async fn a_program_off_the_list_is_refused() {
     tokio::time::timeout(LIMIT, async {
         let r = rig();
         r.run().await;
         let err = r.exec(&["ls"]).await.unwrap_err();
         assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("notListed")));
+        assert_eq!(r.call("host.processes.which", json!({"name": "ls"})).await.unwrap_err().code, ErrorCode::Refused);
+        let which = r.call("host.processes.which", json!({"name": "sh"})).await.unwrap();
+        assert!(which["path"].as_str().unwrap().ends_with("sh"), "{which}");
+    })
+    .await
+    .expect("in time");
+}
+
+#[tokio::test]
+async fn a_program_planted_in_the_project_never_runs() {
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        r.run().await;
+        // Listed both by path and by name, and the project is on the base PATH: neither runs.
         let tool = r.dir.path().join("project/tool");
         for argv0 in [tool.to_str().unwrap(), "tool"] {
             let err = r.exec(&[argv0]).await.unwrap_err();
             assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("notFound")), "{argv0}");
         }
-        let which = r.call("host.processes.which", json!({"name": "sh"})).await.unwrap();
-        assert!(which["path"].as_str().unwrap().ends_with("sh"), "{which}");
         let none = r.call("host.processes.which", json!({"name": "tool"})).await.unwrap();
         assert_eq!(none, json!({}));
-        assert_eq!(r.call("host.processes.which", json!({"name": "ls"})).await.unwrap_err().code, ErrorCode::Refused);
-        // A cwd outside every grant: no folder of the project is granted to it here.
+    })
+    .await
+    .expect("in time");
+}
+
+#[tokio::test]
+async fn a_cwd_outside_every_grant_is_refused() {
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        r.run().await;
+        // No folder of the project is granted to it here.
         let err = r
             .call(
                 "host.processes.exec",
