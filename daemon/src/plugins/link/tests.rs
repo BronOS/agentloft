@@ -668,3 +668,34 @@ async fn a_sink_never_drained_is_aborted_by_its_deadline() {
     assert_eq!(sent, Ok(Err(Aborted)));
     assert_eq!(start.elapsed(), STALL);
 }
+
+/// A host that stops reading its stdin while it makes the daemon answer (an abort for each stream past the cap, a
+/// credit for each chunk read) ends its link as not reading once the control queue passes CONTROL_MAX: the queue
+/// never grows past it.
+#[tokio::test]
+async fn a_host_that_reads_nothing_while_it_floods_ends_its_link() {
+    let (mut host_writes, daemon_reads) = tokio::io::duplex(64 * 1024);
+    // The host's stdin: nobody reads it.
+    let (daemon_writes, _host_stdin) = tokio::io::duplex(1024);
+    let w = wire(daemon_reads, daemon_writes, Side::Daemon);
+    let flood = tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt as _;
+        for i in 0..1_000_000u32 {
+            let frame = Frame::Bytes { stream: 2 * i + 1, flags: 0, data: Bytes::from_static(b"x") };
+            if host_writes.write_all(&frame.encode()).await.is_err() {
+                return i;
+            }
+        }
+        1_000_000
+    });
+    let mut ended = w.ended.clone();
+    let why = tokio::time::timeout(Duration::from_secs(120), ended.wait_for(|e| e.is_some()))
+        .await
+        .expect("the link ended")
+        .unwrap()
+        .clone();
+    assert_eq!(why, Some(Ended::Broken(LinkError::NotReading)));
+    assert!(w.streams.out.queued() <= CONTROL_MAX + 64, "{} queued", w.streams.out.queued());
+    let sent = tokio::time::timeout(Duration::from_secs(60), flood).await.expect("the reader stopped").unwrap();
+    assert!(sent < 1_000_000, "the daemon stopped reading the flood");
+}
