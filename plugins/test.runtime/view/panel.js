@@ -11,31 +11,32 @@ function log(msg) {
   while ($('log').children.length > 50) $('log').firstChild.remove()
 }
 
+// A post while the backend is down rejects (`unavailable`): the page says so instead of throwing.
+function send(msg) {
+  view.post(msg).catch((e) => show('sent', `refused ${e?.code ?? e}`))
+}
+
 function describe() {
   show('host', view.host)
   show('size', `${view.size.width}x${view.size.height}`)
-  show('access', view.from?.access ?? 'unknown')
-  show('client', view.from?.client ?? 'none')
+  show('access', view.from.access)
+  show('client', view.from.client)
   // A guest's page never gets params: undefined shows as "none".
   show('params', view.params === undefined ? 'none' : view.params)
-  show('theme', view.theme?.scheme ?? view.theme?.name ?? 'set')
+  show('theme', view.theme.scheme)
 }
 describe()
-view.onResize?.(() => describe())
-view.onHost?.(() => describe())
-view.onTheme?.(() => describe())
+// A move to another host is a resize too: `view.host` is already the new one.
+view.onResize(() => describe())
+view.onTheme(() => describe())
 
-let backend = 'up'
-show('backend', backend)
-view.onBackend?.((state) => {
-  backend = state
-  show('backend', state)
-})
+show('backend', view.backend)
+view.onBackend((state) => show('backend', state))
 let reconnects = 0
-view.onReconnect?.(() => {
+view.onReconnect(() => {
   show('reconnects', String(++reconnects))
-  show('backend', 'up')
-  view.post({ t: 'hello' })
+  show('backend', view.backend)
+  send({ t: 'hello' })
 })
 
 let pending = null
@@ -47,14 +48,14 @@ view.onMessage((msg) => {
   if (msg?.t === 'blob') pending?.(msg)
   if (msg?.t === 'blob-in') show('upload', msg.error ? `refused ${msg.error.code}` : `${msg.size} bytes ${msg.sha256}`)
 })
-view.post({ t: 'hello' })
+send({ t: 'hello' })
 
 // ── A counter that lives only in the page: it survives a move because the frame is never reloaded ──
 let counted = 0
 $('count').addEventListener('click', () => show('counted', String(++counted)))
 
 let pings = 0
-$('ping').addEventListener('click', () => view.post({ t: 'ping', n: ++pings }))
+$('ping').addEventListener('click', () => send({ t: 'ping', n: ++pings }))
 
 // ── Gestures: the parent decides whether a click backs these ──
 async function effect(fn) {
@@ -82,7 +83,7 @@ $('big').addEventListener('click', async () => {
   show('blob', 'loading')
   const msg = await new Promise((resolve) => {
     pending = resolve
-    view.post({ t: 'blob', size: 5 * 1024 * 1024 })
+    send({ t: 'blob', size: 5 * 1024 * 1024 })
   })
   pending = null
   if (msg.error) return show('blob', `refused ${msg.error.error?.code ?? 'error'}`)
@@ -95,7 +96,7 @@ $('up').addEventListener('click', async () => {
   const bytes = new Uint8Array(2 * 1024 * 1024).map((_, i) => i & 0xff)
   try {
     const ref = await view.blobs.put(bytes, { type: 'application/octet-stream' })
-    view.post({ t: 'blob-in', ref })
+    await view.post({ t: 'blob-in', ref })
     show('upload', 'sent')
   } catch (e) {
     show('upload', `refused ${e?.code ?? e}`)
@@ -152,4 +153,4 @@ view.onEscape(() => {
   $('modal').hidden = true
   return true
 })
-view.onKey?.((chord) => show('key', typeof chord === 'string' ? chord : JSON.stringify(chord)))
+view.onKey((chord) => show('key', typeof chord === 'string' ? chord : JSON.stringify(chord)))

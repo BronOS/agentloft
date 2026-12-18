@@ -9,7 +9,25 @@
 // never written to the log: a child that printed its environment would hand its token to the log.
 
 import { AgentloftError, definePlugin } from 'agentloft:plugin'
-import type { Ctx, From } from 'agentloft:plugin'
+import type {
+  ActionTarget,
+  BlobRef,
+  Child,
+  ClientId,
+  CommandCall,
+  Ctx,
+  From,
+  Json,
+  KillSignal,
+  NoticeLevel,
+  ProjectId,
+  Registration,
+  StopReason,
+  ViewHandle,
+  ViewHost,
+  ViewInstance,
+  ViewOpenOptions,
+} from 'agentloft:plugin'
 
 /** What the plugin heard, newest last: every handler call with its `From`, for tests that check attestation. */
 type Seen = { kind: string; from: From | null; data: unknown; at: number }
@@ -23,7 +41,6 @@ function saw(kind: string, from: From | null, data: unknown) {
 
 type Out = Record<string, unknown>
 type Verb = (args: string[], call: CommandCall) => Promise<Out>
-type CommandCall = { argv: string[]; stdin: Uint8Array | null; cwd: string; from: From; signal: AbortSignal }
 
 // Files the stop hook writes into the data folder (`mark-on-stop`), and that folder: module state, because deactivate
 // runs outside activate's scope.
@@ -43,25 +60,18 @@ function fail(e: unknown): Out {
 }
 
 async function sha256(bytes: Uint8Array): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', bytes)
+  const d = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-async function readAll(stream: ReadableStream<Uint8Array> | null | undefined): Promise<Uint8Array> {
-  if (!stream) return new Uint8Array()
-  const parts: Uint8Array[] = []
-  let n = 0
-  for await (const chunk of stream) {
-    parts.push(chunk)
-    n += chunk.length
-  }
-  const all = new Uint8Array(n)
-  let at = 0
-  for (const p of parts) {
-    all.set(p, at)
-    at += p.length
-  }
-  return all
+/** What the probe says is plain data it built itself: JSON by construction. */
+function json(x: unknown): Json {
+  return x as Json
+}
+
+/** A view handle as data: its methods and its `closed` promise stay behind. */
+function viewData(h: ViewHandle): Out {
+  return { placement: h.placement, view: h.view, host: h.host, project: h.project, key: h.key ?? null }
 }
 
 /** `key=value` arguments after the positional ones, as an object (values parsed as JSON when they parse). */
@@ -86,30 +96,33 @@ export default definePlugin({
     // `test.hidden` is a byte-for-byte copy of this package with its own manifest; command names are unique, so its
     // command takes another name.
     const COMMAND = ctx.plugin.id === 'test.hidden' ? 'probe-hidden' : 'probe'
-    const holds = new Map<string, Disposable>()
-    const children = new Map<string, { kill(sig?: string): void; status: Promise<unknown> }>()
+    const holds = new Map<string, Registration>()
+    const children = new Map<string, Child>()
     // Open view handles by the key the test gave them.
-    const handles = new Map<string, Awaited<ReturnType<Ctx['views']['open']>>>()
+    const handles = new Map<string, ViewHandle>()
     // Connected page instances, newest last, so `post` can reach one.
-    const instances = new Map<string, { post(msg: unknown): void; from: From }>()
+    const instances = new Map<string, ViewInstance>()
+    const project: ProjectId | undefined = ctx.project?.id
 
     // ── Views: everything a page says comes back to it with what the backend saw ──
-    ctx.views.watch('panel', (list) => {
-      saw('views.watch', null, list.map((i) => ({ instance: i.instance, shown: i.shown, from: i.from })))
-    })
-    ctx.views.onMessage('panel', async (msg: any, instance: any) => {
-      saw('view.message', instance.from, msg)
+    ctx.views
+      .watch('panel', (list) => {
+        saw('views.watch', null, list.map((i) => ({ instance: i.instance, shown: i.shown, from: i.from })))
+      })
+      .catch((e) => saw('views.watch', null, fail(e)))
+    ctx.views.onMessage('panel', async (message: Json, instance: ViewInstance) => {
+      saw('view.message', instance.from, message)
       instances.set(String(instance.instance), instance)
-      if (!msg || typeof msg !== 'object') return
+      if (!message || typeof message !== 'object' || Array.isArray(message)) return
+      const msg = message as { readonly [key: string]: Json | undefined }
       switch (msg.t) {
         case 'hello': {
-          const project = ctx.project?.id
           const settings = await ctx.settings.get({ project }).catch(fail)
-          instance.post({ t: 'hello', from: instance.from, settings, plugin: ctx.plugin.id })
+          await instance.post(json({ t: 'hello', from: instance.from, settings, plugin: ctx.plugin.id }))
           return
         }
         case 'ping':
-          instance.post({ t: 'pong', n: msg.n ?? 0, from: instance.from })
+          await instance.post(json({ t: 'pong', n: msg.n ?? 0, from: instance.from }))
           return
         case 'blob': {
           // A blob of `size` bytes with a known pattern, so the page can check it arrived whole.
@@ -118,9 +131,9 @@ export default definePlugin({
           for (let i = 0; i < size; i++) bytes[i] = (i * 31 + 7) & 0xff
           try {
             const ref = await ctx.blobs.put(bytes, { type: 'application/octet-stream' })
-            instance.post({ t: 'blob', ref, sha256: await sha256(bytes) })
+            await instance.post(json({ t: 'blob', ref, sha256: await sha256(bytes) }))
           } catch (e) {
-            instance.post({ t: 'blob', error: fail(e) })
+            await instance.post(json({ t: 'blob', error: fail(e) }))
           }
           return
         }
@@ -128,18 +141,18 @@ export default definePlugin({
           // The page's own openUrl is the gesture path; this is the backend's, for the cause's client.
           try {
             await ctx.links.open(String(msg.url), { client: instance.from.client })
-            instance.post({ t: 'link', ok: true })
+            await instance.post({ t: 'link', ok: true })
           } catch (e) {
-            instance.post({ t: 'link', ...fail(e) })
+            await instance.post(json({ t: 'link', ...fail(e) }))
           }
           return
         case 'blob-in': {
           // A blob the page put: read it back and say what arrived.
           try {
-            const bytes = await ctx.blobs.get(msg.ref)
-            instance.post({ t: 'blob-in', size: bytes.length, sha256: await sha256(bytes) })
+            const bytes = await ctx.blobs.get(msg.ref as unknown as BlobRef)
+            await instance.post({ t: 'blob-in', size: bytes.length, sha256: await sha256(bytes) })
           } catch (e) {
-            instance.post({ t: 'blob-in', ...fail(e) })
+            await instance.post(json({ t: 'blob-in', ...fail(e) }))
           }
           return
         }
@@ -149,7 +162,7 @@ export default definePlugin({
     // ── Actions: each press is recorded with its target and `From`, and counted per action ──
     const presses = new Map<string, number>()
     for (const id of ['ping', 'hover', 'file-tool', 'open-panel', 'tab-menu', 'switch']) {
-      ctx.actions.on(id, async (target: unknown, from: From) => {
+      ctx.actions.on(id, async (target: ActionTarget, from: From) => {
         saw(`action:${id}`, from, target)
         presses.set(id, (presses.get(id) ?? 0) + 1)
         if (id === 'open-panel') {
@@ -157,8 +170,8 @@ export default definePlugin({
         }
         if (id === 'ping') {
           // The button shows its count: the test sees the press reached the backend and came back.
-          await ctx.actions.update('ping', { target: target as any, label: `Ping (${presses.get(id)})` })
-          for (const i of instances.values()) i.post({ t: 'pressed', action: id, n: presses.get(id) })
+          await ctx.actions.update('ping', { target, label: `Ping (${presses.get(id)})` })
+          for (const i of instances.values()) await i.post({ t: 'pressed', action: id, n: presses.get(id) ?? 0 })
         }
       })
     }
@@ -182,23 +195,23 @@ export default definePlugin({
       },
       async read(a) {
         try {
-          const r = await ctx.files.read({ root: { kind: 'project' }, path: a[0] })
-          return { ok: true, revision: r.revision, size: r.size, text: r.bytes ? dec.decode(r.bytes) : null }
+          const r = await ctx.files.read(a[0])
+          return { ok: true, revision: r.revision, size: r.bytes.length, text: dec.decode(r.bytes) }
         } catch (e) {
           return fail(e)
         }
       },
       async 'read-setting'(a) {
         try {
-          const r = await ctx.files.read({ root: { kind: 'setting', key: a[0] }, path: a[1] })
-          return { ok: true, size: r.size, text: r.bytes ? dec.decode(r.bytes) : null }
+          const r = await ctx.files.read(a[1], { root: { setting: a[0] } })
+          return { ok: true, size: r.bytes.length, text: dec.decode(r.bytes) }
         } catch (e) {
           return fail(e)
         }
       },
       async write(a) {
         try {
-          const r = await ctx.files.write({ root: { kind: 'project' }, path: a[0], bytes: enc.encode(a[1] ?? '') })
+          const r = await ctx.files.write(a[0], enc.encode(a[1] ?? ''))
           return { ok: true, revision: r.revision }
         } catch (e) {
           return fail(e)
@@ -206,7 +219,7 @@ export default definePlugin({
       },
       async 'write-setting'(a) {
         try {
-          const r = await ctx.files.write({ root: { kind: 'setting', key: a[0] }, path: a[1], bytes: enc.encode(a[2] ?? '') })
+          const r = await ctx.files.write(a[1], enc.encode(a[2] ?? ''), { root: { setting: a[0] } })
           return { ok: true, revision: r.revision }
         } catch (e) {
           return fail(e)
@@ -270,7 +283,7 @@ export default definePlugin({
       async fetch(a) {
         try {
           const r = await ctx.net.fetchPublic(a[0])
-          return { ok: true, status: r.status, type: r.type ?? null, text: r.bytes ? dec.decode(r.bytes) : null }
+          return { ok: true, status: r.status, type: r.type ?? null, text: dec.decode(r.bytes) }
         } catch (e) {
           return fail(e)
         }
@@ -287,7 +300,7 @@ export default definePlugin({
         // A long-lived child: `git cat-file --batch` waits on its stdin until it closes.
         try {
           const child = await ctx.processes.spawn(a, { stdin: 'pipe' })
-          const id = String(child.id ?? children.size + 1)
+          const id = `c${children.size + 1}`
           children.set(id, child)
           child.status.then((s) => saw('child.status', null, { id, status: s }))
           return { ok: true, child: id }
@@ -298,7 +311,11 @@ export default definePlugin({
       async kill(a) {
         const child = children.get(a[0])
         if (!child) return { ok: false, error: { code: 'badParams', message: `no child ${a[0]}` } }
-        child.kill(a[1] ?? 'TERM')
+        try {
+          await child.kill((a[1] ?? 'TERM') as KillSignal)
+        } catch (e) {
+          return fail(e)
+        }
         return { ok: true, status: await child.status }
       },
       async which(a) {
@@ -314,7 +331,10 @@ export default definePlugin({
         try {
           if (op === 'get') return { ok: true, ...(await store.get(key)) }
           if (op === 'set') return { ok: true, ...(await store.set(key, JSON.parse(value ?? 'null'))) }
-          if (op === 'delete') return { ok: true, ...(await store.delete(key)) }
+          if (op === 'delete') {
+            await store.delete(key)
+            return { ok: true }
+          }
           if (op === 'list') return { ok: true, ...(await store.list({ prefix: key })) }
         } catch (e) {
           return fail(e)
@@ -323,7 +343,6 @@ export default definePlugin({
       },
       async secret(a) {
         const [op, key, value] = a
-        const project = ctx.project?.id
         try {
           if (op === 'get') return { ok: true, value: (await ctx.secrets.get(key, { project })) ?? null }
           if (op === 'set') {
@@ -341,9 +360,9 @@ export default definePlugin({
       },
       async setting(a) {
         try {
-          if (a[0] === 'token') return { ok: true, set: (await ctx.settings.secret('token', { project: ctx.project?.id })) != null }
-          const values = await ctx.settings.get({ project: ctx.project?.id })
-          return { ok: true, value: a[0] ? (values as Record<string, unknown>)[a[0]] ?? null : values }
+          if (a[0] === 'token') return { ok: true, set: (await ctx.settings.secret('token', { project })) != null }
+          const values = await ctx.settings.get({ project })
+          return { ok: true, value: a[0] ? (values[a[0]] ?? null) : values }
         } catch (e) {
           return fail(e)
         }
@@ -351,7 +370,7 @@ export default definePlugin({
       async service(a) {
         // test-echo's methods: `echo` answers its args and the caller the provider saw.
         try {
-          const echo = ctx.services.use('test-echo', { project: ctx.project?.id }) as any
+          const echo = ctx.services.use('test-echo', { project })
           return { ok: true, result: await echo[a[0] ?? 'echo'](a[1] ? JSON.parse(a[1]) : {}) }
         } catch (e) {
           return fail(e)
@@ -359,7 +378,7 @@ export default definePlugin({
       },
       async 'service-available'() {
         try {
-          return { ok: true, available: await ctx.services.available('test-echo', { project: ctx.project?.id }) }
+          return { ok: true, available: await ctx.services.available('test-echo', { project }) }
         } catch (e) {
           return fail(e)
         }
@@ -369,10 +388,12 @@ export default definePlugin({
         const [host, key] = a
         const o = opts(a.slice(2))
         try {
-          const h = await ctx.views.open({ view: 'panel', host, key: key || undefined, ...o } as any)
+          // The test's own words for the options: the daemon is what checks them.
+          const options = { view: 'panel', host: host as ViewHost, ...(key ? { key } : {}), ...o } as ViewOpenOptions
+          const h = await ctx.views.open(options)
           handles.set(key || `${host}-${handles.size + 1}`, h)
-          h.closed.then((c: unknown) => saw('view.closed', null, { key, closed: c }))
-          return { ok: true, placement: h.placement ?? null }
+          h.closed.then((c) => saw('view.closed', null, { key, closed: c }))
+          return { ok: true, placement: h.placement }
         } catch (e) {
           return fail(e)
         }
@@ -390,7 +411,7 @@ export default definePlugin({
       async 'list-views'() {
         // The placements the daemon holds for this backend: a backend that restarted finds its views here.
         try {
-          return { ok: true, views: await ctx.views.list() }
+          return { ok: true, views: (await ctx.views.list()).map(viewData) }
         } catch (e) {
           return fail(e)
         }
@@ -401,7 +422,7 @@ export default definePlugin({
         const o = opts(a.slice(1))
         try {
           if ('title' in o) await h.setTitle(String(o.title))
-          if ('badge' in o) await h.setBadge(o.badge as any)
+          if ('badge' in o) await h.setBadge(o.badge as number | string | null)
           return { ok: true }
         } catch (e) {
           return fail(e)
@@ -410,12 +431,12 @@ export default definePlugin({
       async post(a) {
         // post <json>: to every connected instance (`instance=<id>` for one).
         const o = opts(a.slice(1))
-        const msg = JSON.parse(a[0] ?? '{}')
+        const msg: Json = JSON.parse(a[0] ?? '{}')
         let n = 0
         for (const [id, i] of instances) {
           if (o.instance !== undefined && String(o.instance) !== id) continue
           try {
-            i.post(msg)
+            await i.post(msg)
             n++
           } catch {
             instances.delete(id)
@@ -437,7 +458,7 @@ export default definePlugin({
       },
       async notify(a) {
         try {
-          await ctx.notify(a[0] ?? 'probe', { level: (a[1] as any) ?? 'info' })
+          await ctx.notify(a[0] ?? 'probe', { level: (a[1] ?? 'info') as NoticeLevel })
           return { ok: true }
         } catch (e) {
           return fail(e)
@@ -445,7 +466,8 @@ export default definePlugin({
       },
       async link(a, call) {
         try {
-          await ctx.links.open(a[0], { client: (opts(a.slice(1)).client as string) ?? call.from.client })
+          const client = (opts(a.slice(1)).client as ClientId | undefined) ?? call.from.client
+          await ctx.links.open(a[0], client === undefined ? {} : { client })
           return { ok: true }
         } catch (e) {
           return fail(e)
@@ -453,7 +475,7 @@ export default definePlugin({
       },
       async terminal(a) {
         try {
-          const t = await ctx.terminals.open({ launch: { argv: a }, title: 'probe terminal' } as any)
+          const t = await ctx.terminals.open({ launch: { argv: a }, title: 'probe terminal' })
           return { ok: true, terminal: t.terminal }
         } catch (e) {
           return fail(e)
@@ -478,7 +500,7 @@ export default definePlugin({
       async release(a) {
         const h = holds.get(a[0])
         if (!h) return { ok: false, error: { code: 'badParams', message: `no hold ${a[0]}` } }
-        h[Symbol.dispose]()
+        h.dispose()
         holds.delete(a[0])
         return { ok: true }
       },
@@ -524,20 +546,20 @@ export default definePlugin({
       },
     }
 
-    ctx.commands.register(COMMAND, async (call: any) => {
-      const stdin = call.stdin instanceof Uint8Array ? call.stdin : call.stdin ? await readAll(call.stdin) : null
-      const c: CommandCall = { argv: call.argv, stdin, cwd: call.cwd, from: call.from, signal: call.signal }
-      saw('command', c.from, { argv: c.argv })
-      const [verb, ...args] = c.argv
+    ctx.commands.register(COMMAND, async (call: CommandCall) => {
+      saw('command', call.from, { argv: call.argv })
+      const [verb = '', ...args] = call.argv
       const fn = verbs[verb]
-      const out = fn ? await fn(args, c).catch(fail) : { ok: false, error: { code: 'badParams', message: `unknown verb ${verb}` } }
+      const out = fn ? await fn(args, call).catch(fail) : { ok: false, error: { code: 'badParams', message: `unknown verb ${verb}` } }
       return { stdout: `${JSON.stringify(out)}\n`, code: out.ok ? 0 : 1 }
     })
 
-    ctx.services.watch?.('test-echo', { project: ctx.project?.id }, (a: unknown) => saw('services.watch', null, a))
+    ctx.services
+      .watch('test-echo', (state) => saw('services.watch', null, state), { project })
+      .catch((e) => saw('services.watch', null, fail(e)))
   },
 
-  async deactivate(reason: string) {
+  async deactivate(reason: StopReason) {
     saw('deactivate', null, reason)
     for (const name of marks) await Deno.writeTextFile(`${dataFolder}/${name}`, `${reason}\n`)
   },

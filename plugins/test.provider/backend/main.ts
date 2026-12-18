@@ -4,7 +4,13 @@
 // `provider-probe <verb>` is its own command: `who`, `seen`, `emit <event> <json>`.
 
 import { AgentloftError, definePlugin } from 'agentloft:plugin'
-import type { Ctx, From } from 'agentloft:plugin'
+import type { CommandCall, Ctx, From, Json, ProjectId } from 'agentloft:plugin'
+
+/** The `test-echo` contract, 1.0: each method answers with the caller the daemon attested. */
+interface TestEcho {
+  echo(args: Json): { args: Json; from: From }
+  whoami(args: Json): { plugin: string; from: From }
+}
 
 const seen: { kind: string; from: From | null; data: unknown }[] = []
 function saw(kind: string, from: From | null, data: unknown) {
@@ -19,26 +25,26 @@ function fail(e: unknown) {
 
 export default definePlugin({
   activate(ctx: Ctx) {
-    ctx.services.provide('test-echo', {
-      async echo(args: unknown, from: From) {
+    ctx.services.provide<TestEcho>('test-echo', {
+      async echo(args: Json, from: From) {
         saw('service:echo', from, args)
         return { args, from }
       },
-      async whoami(_args: unknown, from: From) {
+      async whoami(_args: Json, from: From) {
         saw('service:whoami', from, null)
         return { plugin: ctx.plugin.id, from }
       },
     })
 
-    ctx.commands.register('provider-probe', async (call: any) => {
-      const [verb, ...args] = call.argv as string[]
+    ctx.commands.register('provider-probe', async (call: CommandCall) => {
+      const [verb, ...args] = call.argv
       let out: Record<string, unknown>
       try {
-        if (verb === 'who') out = { ok: true, from: call.from, plugin: ctx.plugin, project: (ctx as any).project ?? null }
+        if (verb === 'who') out = { ok: true, from: call.from, plugin: ctx.plugin, project: ctx.project ?? null }
         else if (verb === 'seen') out = { ok: true, seen: args[0] ? seen.filter((s) => s.kind.startsWith(args[0])) : seen }
         else if (verb === 'emit') {
           // emit <project> <event> <json>: only a provider emits, and the event names a project.
-          await ctx.services.emit('test-echo', args[1] ?? 'tick', JSON.parse(args[2] ?? '{}'), { project: args[0] } as any)
+          await ctx.services.emit('test-echo', args[1] ?? 'tick', JSON.parse(args[2] ?? '{}'), { project: args[0] as ProjectId })
           out = { ok: true }
         } else out = { ok: false, error: { code: 'badParams', message: `unknown verb ${verb}` } }
       } catch (e) {

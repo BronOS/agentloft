@@ -90,6 +90,7 @@ test('a crash: the page stays, says so, and reconnects without a reload', async 
   await untilHosts(owner, RUNTIME, (h) => h.some((x) => x.state === 'ready' && x.pid !== before!.pid), 'a new host')
   await expect(v.box).toHaveAttribute('data-view-state', 'ready')
   await expect(shown(v.page, 'Reconnects')).toHaveText('1')
+  await expect(shown(v.page, 'Backend')).toHaveText('up')
   await expect(shown(v.page, 'Count')).toHaveText('2')
   // The new backend answers the same page.
   await v.page.getByRole('button', { name: 'Ping backend' }).click()
