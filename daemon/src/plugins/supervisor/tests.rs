@@ -422,3 +422,50 @@ async fn the_log_says_why_a_backend_failed() {
         ]
     );
 }
+
+/// A stop whose caller is dropped (a closed connection, a cancel, a timeout) still ends the backend.
+#[tokio::test(start_paused = true)]
+async fn a_dropped_stop_still_ends_the_backend() {
+    let r = rig(Script::on(|_, c| match c.what {
+        CallPayload::Stop { .. } => Act::Ignore,
+        _ => Act::Reply(Ok(json!({}))),
+    }));
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let cut = tokio::time::timeout(Duration::from_millis(10), r.sup.stop(&r.key.plugin, None, StopReason::Restart));
+    assert!(cut.await.is_err(), "the stop hook is still running when its caller goes");
+    assert_eq!(state(&r), HostState::Stopping);
+    until(&r, HostState::Absent).await;
+    let s = &r.sup.status(&r.key.plugin)[0];
+    assert!(s.holds.is_empty(), "no call left behind: {:?}", s.holds);
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+}
+
+/// A second stop during a stop waits for it: it returns only once the backend has ended.
+#[tokio::test(start_paused = true)]
+async fn a_second_stop_waits_for_the_first() {
+    let r = rig(Script::on(|_, c| match c.what {
+        CallPayload::Stop { .. } => Act::Ignore,
+        _ => Act::Reply(Ok(json!({}))),
+    }));
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let first = tokio::spawn(r.sup.stop(&r.key.plugin, None, StopReason::Idle));
+    until(&r, HostState::Stopping).await;
+    r.sup.stop(&r.key.plugin, None, StopReason::Disabled).await;
+    assert_eq!(state(&r), HostState::Absent, "the second stop returned before the backend ended");
+    first.await.unwrap();
+}
+
+/// A restart whose caller is dropped mid-stop still starts the backend again when it is held.
+#[tokio::test(start_paused = true)]
+async fn a_dropped_restart_still_restarts() {
+    let r = rig(Script::on(|_, c| match c.what {
+        CallPayload::Stop { .. } => Act::Ignore,
+        _ => Act::Reply(Ok(json!({}))),
+    }));
+    let _view = held(&r).await;
+    let cut = tokio::time::timeout(Duration::from_millis(10), r.sup.restart(&r.key.plugin, StopReason::Restart));
+    assert!(cut.await.is_err());
+    assert_eq!(state(&r), HostState::Stopping);
+    until(&r, HostState::Ready).await;
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+}

@@ -1,5 +1,6 @@
 // A stand-in for the host's runtime core (deno-host/src/rpc.ts) for tests with no daemon: it records every call with
-// the cause the async context gives it, answers from a script, holds signals until a listener comes, and runs
+// the cause the async context gives it while that handler runs (as the real one does: work left behind acts as the
+// plugin), answers from a script, holds signals until a listener comes, and runs
 // plugin.call handlers inside an async context holding their From, as the real one does.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -26,6 +27,8 @@ export class FakeRpc implements Rpc {
   #listeners = new Map<number, (data: unknown) => void>()
   #held = new Map<number, unknown[]>()
   #nextCall = 1
+  /** The plugin.call handlers still running: a cause counts only while its handler runs. */
+  #running = new Set<number>()
   #nextStream = 1000
   #nextSub = 1
 
@@ -44,7 +47,7 @@ export class FakeRpc implements Rpc {
     const store = this.#als.getStore()
     const p = (params ?? {}) as Record<string, unknown>
     const rec: { -readonly [K in keyof Recorded]: Recorded[K] } = { method, params: p }
-    if (store !== undefined) rec.for = store.call
+    if (store !== undefined && this.#running.has(store.call)) rec.for = store.call
     if (options?.timeoutMs !== undefined) rec.timeoutMs = options.timeoutMs
     this.calls.push(rec)
     await Promise.resolve()
@@ -94,12 +97,20 @@ export class FakeRpc implements Rpc {
     const reply =
       handler === undefined
         ? Promise.reject(Object.assign(new Error(`no handler for ${kind}`), { code: 'unavailable' }))
-        : this.#als.run({ from, call: id }, async () => handler(payload, from, ac.signal))
+        : this.#als.run({ from, call: id }, async () => {
+            this.#running.add(id)
+            try {
+              return await handler(payload, from, ac.signal)
+            } finally {
+              this.#running.delete(id)
+            }
+          })
     return { id, reply, abort: () => ac.abort() }
   }
 
   current(): From | null {
-    return this.#als.getStore()?.from ?? null
+    const store = this.#als.getStore()
+    return store !== undefined && this.#running.has(store.call) ? (store.from ?? null) : null
   }
 
   readonly streams = {

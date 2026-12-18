@@ -22,7 +22,7 @@ import { PluginNoticeList, PluginNotices, runEffect, type Reveal } from '../plug
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
-import { askDialog, DialogHost } from './DialogHost.tsx'
+import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays, showFromMark } from './Overlays.tsx'
 import { panelCommands, Panels, showDocked } from './Panels.tsx'
 import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
@@ -154,6 +154,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     shown: () => now.current.tab?.terminal ?? null,
     notice,
     ask: askDialog,
+    closeAsked: endCloseQuestion,
     panel: setPanel,
     opened: (terminal) => {
       const { project: p, tab: from, model: m } = now.current

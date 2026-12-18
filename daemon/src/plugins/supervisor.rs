@@ -19,7 +19,7 @@ use agentloft_protocol::{
     LastExit, PluginCallData, PluginId, ProjectId, StopReason, SubId, WireError, reason,
 };
 use futures_util::FutureExt;
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, Shared};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, oneshot, watch};
 
@@ -149,6 +149,9 @@ struct Inner {
     /// Bumped whenever the holds change, so an idle timer knows it is stale.
     idle_epoch: u64,
     restart_scheduled: bool,
+    /// The stop under way: one task a run, owned here, which every caller awaits (a dropped caller drops only its
+    /// wait).
+    stopping: Option<Shared<BoxFuture<'static, ()>>>,
 }
 
 impl Inner {
@@ -487,13 +490,9 @@ impl Supervisor {
         tokio::spawn(async move {
             tokio::time::sleep(idle).await;
             let Some(me) = me.upgrade() else { return };
-            {
-                let inner = host.lock();
-                if inner.idle_epoch != epoch || inner.run != run || !inner.idle() || !inner.running() {
-                    return;
-                }
-            }
-            me.stop_one(host, StopReason::Idle).await;
+            // Checked and set `stopping` under one lock, so a hold or call taken meanwhile is never stopped.
+            let still = move |inner: &Inner| inner.idle_epoch == epoch && inner.run == run && inner.idle();
+            me.stop_if(host, StopReason::Idle, still).await;
         });
     }
 
@@ -560,17 +559,49 @@ impl Supervisor {
 
     // ---- stopping ----------------------------------------------------------------------------------------------
 
-    /// Stops one backend: its `stop` call within the grace, then the link closed, TERM, the short grace, KILL.
-    async fn stop_one(&self, host: Arc<Host>, why: StopReason) {
-        let (process, run, ready) = {
-            let mut inner = host.lock();
-            if !inner.running() {
-                return;
+    /// Stops one backend, or waits for the stop already under way. The stop runs in its own task, so a caller that
+    /// is dropped (a closed connection, a cancel, a timeout) drops only its wait and the backend still ends.
+    fn stop_one(&self, host: Arc<Host>, why: StopReason) -> BoxFuture<'static, ()> {
+        self.stop_if(host, why, |_| true)
+    }
+
+    /// [`Supervisor::stop_one`], when `still` holds for the running backend (checked under the same lock that marks
+    /// it `stopping`).
+    fn stop_if(&self, host: Arc<Host>, why: StopReason, still: impl FnOnce(&Inner) -> bool) -> BoxFuture<'static, ()> {
+        let mut inner = host.lock();
+        if let Some(stopping) = inner.stopping.clone() {
+            return stopping.boxed();
+        }
+        if !inner.running() || !still(&inner) {
+            return futures_util::future::ready(()).boxed();
+        }
+        let ready = inner.state() == HostState::Ready;
+        self.set_state(&host, &mut inner, HostState::Stopping);
+        let (process, run) = (inner.process.clone(), inner.run);
+        let (me, task_host) = (self.me.clone(), host.clone());
+        let task = tokio::spawn(async move {
+            if let Some(me) = me.upgrade() {
+                me.stop_run(task_host, why, process, run, ready).await;
             }
-            let ready = inner.state() == HostState::Ready;
-            self.set_state(&host, &mut inner, HostState::Stopping);
-            (inner.process.clone(), inner.run, ready)
-        };
+        });
+        let stopping = async move {
+            let _ = task.await;
+        }
+        .boxed()
+        .shared();
+        inner.stopping = Some(stopping.clone());
+        stopping.boxed()
+    }
+
+    /// One stop: its `stop` call within the grace, then the link closed, TERM, the short grace, KILL.
+    async fn stop_run(
+        &self,
+        host: Arc<Host>,
+        why: StopReason,
+        process: Option<Arc<dyn Process>>,
+        run: u64,
+        ready: bool,
+    ) {
         if ready {
             let deadline = Instant::now() + self.timings.stop_grace;
             let call = self.stop_call(&host, why, deadline);
@@ -591,6 +622,7 @@ impl Supervisor {
             None => Exit::default(),
         };
         let mut inner = host.lock();
+        inner.stopping = None;
         if inner.run == run {
             self.end_run(&host.key, &mut inner, exit, format!("stopped: {}", stop_word(why)));
             self.launch.note(&host.key, &format!("stopped: {} ({})", stop_text(why), exit_text(exit)));
@@ -825,7 +857,8 @@ impl Hosts for Supervisor {
             hosts.retain(|h| h.key.project.as_ref().is_none_or(|own| own == p));
         }
         let me = self.me.clone();
-        async move {
+        // Its own task, as a stop is: a caller that is dropped does not lose the start after the stop.
+        let task = tokio::spawn(async move {
             let Some(me) = me.upgrade() else { return };
             futures_util::future::join_all(hosts.iter().cloned().map(|h| me.stop_one(h, reason))).await;
             for host in hosts {
@@ -844,6 +877,9 @@ impl Hosts for Supervisor {
                     let _ = me.start_as(&host, "restarted");
                 }
             }
+        });
+        async move {
+            let _ = task.await;
         }
         .boxed()
     }
