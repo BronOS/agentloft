@@ -38,9 +38,13 @@ use crate::state::State;
 const ANSWER: Duration = Duration::from_secs(10);
 
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
-    r.add::<PluginList>(|s, _, _| {
+    r.add::<PluginList>(|s, _, p| {
+        // The project only picks settings views; an unknown one is refused, as an unknown target is.
+        if p.project.as_ref().is_some_and(|id| s.model.project(id).is_none()) {
+            return Err(HandlerError::refused::<PluginList>());
+        }
         let m = manager(s).map_err(HandlerError)?;
-        let plugins = m.installed().iter().filter_map(|row| info(s, &m, row)).collect();
+        let plugins = m.installed().iter().filter_map(|row| info(s, &m, row, p.project.as_ref())).collect();
         Ok(PluginListResult { plugins, secrets: secrets_info(&m) })
     });
     r.add::<PluginEnable>(|s, caller, p| {
@@ -402,7 +406,7 @@ fn approve(
             ("source", describe(&row.source).into()),
         ],
     );
-    let info = info(s, &m, &row).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
+    let info = info(s, &m, &row, None).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
     crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info.clone() });
     Ok(PluginApproveResult { plugin: info })
 }
@@ -584,7 +588,7 @@ pub(super) fn changed(s: &State, m: &Plugins, plugin: &PluginId) {
 }
 
 fn changed_info(s: &State, m: &Plugins, plugin: &PluginId) {
-    if let Some(info) = m.row(plugin).as_ref().and_then(|row| info(s, m, row)) {
+    if let Some(info) = m.row(plugin).as_ref().and_then(|row| info(s, m, row, None)) {
         crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info });
     }
 }
@@ -598,7 +602,8 @@ fn secrets_info(m: &Plugins) -> SecretsInfo {
 }
 
 /// An installed plugin as the owner sees it; none for a removed one.
-pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow) -> Option<PluginInfo> {
+/// A plugin as a client draws it; its settings view is `project`'s for a project plugin, absent without one.
+pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&ProjectId>) -> Option<PluginInfo> {
     let (manifest, _) = row.manifest.as_ref()?;
     let state = match row.state {
         RowState::Ok => PluginState::Ok,
@@ -658,10 +663,9 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow) -> Option<PluginInfo
         hosts,
         permissions: crate::plugins::words::permissions(manifest),
         grants,
-        // plugin.list names no project: a project plugin's settings view is per project, so it is absent here.
         settings_view: match manifest.scope {
             PluginScope::App => s.plugins.views.settings_view(&row.id, None),
-            PluginScope::Project => None,
+            PluginScope::Project => project.and_then(|p| s.plugins.views.settings_view(&row.id, Some(p))),
         },
         setup,
         data: Some(data),
