@@ -418,3 +418,30 @@ async fn an_unreadable_index_names_its_address_not_gits_words() {
     assert_eq!(e.message, format!("The index at {url} could not be read: it may not exist or may be private."));
     assert!(!e.message.contains("git") && !e.message.contains("fatal"), "{}", e.message);
 }
+
+#[test]
+fn a_linked_folder_under_tilde_is_read_from_the_home_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let real = home.path().canonicalize().unwrap();
+    std::fs::create_dir(real.join("plug")).unwrap();
+    write(&real.join("plug"), &manifest("dev.i.home", "1.0.0", json!({})));
+    let (m, _, source) = super::read_folder("~/plug", Some(&real)).expect("expanded");
+    assert_eq!(m.id.0, "dev.i.home");
+    assert!(format!("{source:?}").contains(real.join("plug").to_str().unwrap()), "linked at its full path: {source:?}");
+    let refused = |p: &str, home: Option<&std::path::Path>| {
+        let e = super::read_folder(p, home).map(|_| ()).expect_err(p);
+        (e.code, e.message)
+    };
+    assert_eq!(refused("plug", Some(&real)), (ErrorCode::BadParams, "a folder is a full path, or ~/…".into()));
+    assert_eq!(refused("~root/plug", Some(&real)).1, "only ~/ is expanded, not another person's ~");
+    assert_eq!(refused("~/plug", None).1, "there is no home folder to expand ~ in");
+}
+
+/// Through the router, the daemon's own home is the one expanded: a missing folder there is not found, not refused.
+/// (Only looked up, never made: the name is one nobody has.)
+#[tokio::test]
+async fn plugin_link_expands_tilde_with_the_daemons_home() {
+    let r = rig(&[]);
+    let e = r.call(&owner(), "plugin.link", json!({ "path": "~/agentloft-no-such-folder-7f3c" })).await.unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), (ErrorCode::BadParams, "no such folder"));
+}

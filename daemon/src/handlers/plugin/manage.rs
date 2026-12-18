@@ -23,6 +23,7 @@ use crate::access::Identity;
 use crate::auth::Links;
 use crate::domain::plugins::{PluginRow, RowState};
 use crate::plugins::git::SourceUrl;
+use crate::plugins::home;
 use crate::plugins::index::{self, SDK_RELEASES, Version, sdk_verdict};
 use crate::plugins::install::{self, MAX_STAGES, StageError};
 use crate::plugins::ports::HostKey;
@@ -129,7 +130,8 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
-            let (manifest, hash, source) = blocking(move || read_folder(&p.path)).await.map_err(HandlerError)?;
+            let (manifest, hash, source) =
+                blocking(move || read_folder(&p.path, home::home().as_deref())).await.map_err(HandlerError)?;
             let approving = match m.pending(&manifest.id) {
                 Some((_, h)) if h == hash && m.row(&manifest.id).is_some_and(|r| r.source == source) => {
                     Approving::Pending { plugin: manifest.id.clone(), hash: hash.clone() }
@@ -197,11 +199,10 @@ fn reach(who: &Identity) -> Option<&Identity> {
 }
 
 /// A folder to link: absolute, read in place; an `agentloft.*` id only from the bundled root (by real path).
-fn read_folder(path: &str) -> Result<(Manifest, String, PluginSource), WireError> {
-    let given = std::path::Path::new(path);
-    if !given.is_absolute() {
-        return Err(WireError::new(ErrorCode::BadParams, "the folder must be an absolute path"));
-    }
+/// A linked plugin's folder as typed: `~/` expanded to `home` (D93), then made real.
+fn read_folder(path: &str, home: Option<&std::path::Path>) -> Result<(Manifest, String, PluginSource), WireError> {
+    let path = home::expand(path, home).map_err(|why| WireError::new(ErrorCode::BadParams, why))?;
+    let given = std::path::Path::new(&path);
     let real = given.canonicalize().map_err(|_| WireError::new(ErrorCode::BadParams, "no such folder"))?;
     if !real.is_dir() {
         return Err(WireError::new(ErrorCode::BadParams, "not a folder"));

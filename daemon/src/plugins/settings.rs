@@ -9,7 +9,7 @@
 //! plugin may use is what the store holds, never what a manifest or a value says.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{Access, Field, FieldType};
@@ -115,8 +115,7 @@ pub fn field<'a>(fields: &'a [Field], key: &str) -> Result<&'a Field, SettingErr
 /// Checks `value` against `field` and answers it as stored (a folder as its real path when it exists, `~/` expanded
 /// to the daemon's home first). `null` is never a value: it clears, and the caller handles it.
 pub fn check(field: &Field, value: &Value) -> Result<Value, SettingError> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute());
-    check_in(field, value, home.as_deref())
+    check_in(field, value, super::home::home().as_deref())
 }
 
 fn check_in(field: &Field, value: &Value, home: Option<&Path>) -> Result<Value, SettingError> {
@@ -225,20 +224,9 @@ fn folder(s: &str, must_exist: bool, home: Option<&Path>) -> Result<String, &'st
     if s.chars().any(char::is_control) {
         return Err("a folder is a full path, or ~/…");
     }
-    let expanded;
-    let s = if s == "~" || s.starts_with("~/") {
-        let home = home.and_then(Path::to_str).ok_or("there is no home folder to expand ~ in")?;
-        expanded = format!("{home}{}", &s[1..]);
-        expanded.as_str()
-    } else if s.starts_with('~') {
-        return Err("only ~/ is expanded, not another person's ~");
-    } else {
-        s
-    };
+    let s = super::home::expand(s, home)?;
+    let s = s.as_str();
     let path = Path::new(s);
-    if !path.is_absolute() {
-        return Err("a folder is a full path, or ~/…");
-    }
     if path.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
         return Err("a folder's path has no . or ..");
     }
@@ -697,6 +685,10 @@ mod tests {
         assert_eq!(refused("~/../etc", Some(&real)), "Exports: a folder's path has no . or ..");
         assert_eq!(refused("~/x", None), "Exports: there is no home folder to expand ~ in");
         assert_eq!(refused("~/a\nb", Some(&real)), "Exports: a folder is a full path, or ~/…");
+
+        // check() expands with the daemon's own home (only looked up, never made: a name nobody has).
+        let mine = crate::plugins::home::home().expect("HOME is set in tests").join("agentloft-no-such-folder-7f3c");
+        assert_eq!(check(exports, &json!("~/agentloft-no-such-folder-7f3c")), Ok(json!(mine.to_str().unwrap())));
     }
 
     #[test]
