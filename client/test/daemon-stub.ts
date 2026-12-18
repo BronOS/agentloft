@@ -110,6 +110,9 @@ export function snapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
     settings: null,
     access: null,
     recent: [],
+    plugins: [],
+    views: [],
+    actions: [],
     ...over,
   }
   const layouts = s.projects.map((p) => flatLayout(p.id, s.tabs))

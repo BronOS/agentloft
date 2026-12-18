@@ -232,7 +232,10 @@ pub fn frame_by(who: &Identity) -> FrameBy {
     match who {
         Identity::Agent { terminal } => FrameBy::Agent { terminal: *terminal },
         Identity::LocalShell => FrameBy::Shell,
-        Identity::Owner { .. } | Identity::Guest { .. } => FrameBy::Person,
+        // A plugin never reaches the frame methods (the router's rule); a terminal it opens is framed as a person's.
+        Identity::Owner { .. } | Identity::Guest { .. } | Identity::Plugin { .. } | Identity::PluginChild { .. } => {
+            FrameBy::Person
+        }
     }
 }
 

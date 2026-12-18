@@ -62,6 +62,8 @@ struct Mem {
     guest_hashes: HashMap<[u8; 32], GuestId>,
     invites: BTreeMap<InviteId, (InviteRecord, [u8; 32])>,
     online: BTreeSet<Identity>,
+    /// Plugins as their grants see them: the projects each is on in and its approved rights.
+    plugins: BTreeMap<agentloft_protocol::PluginId, (BTreeSet<ProjectId>, crate::access::Rights)>,
     /// The last id of each kind handed out; never reused.
     last_project: u32,
     last_terminal: u32,
@@ -258,6 +260,17 @@ impl MemModel {
     }
 
     /// Adds a guest of `project` and the hash its credential is found by.
+    /// A plugin turned on in `on` with `rights` (an empty `on` is a plugin on nowhere: no grant).
+    pub fn seed_plugin(&self, id: &str, on: &[&str], rights: crate::access::Rights) {
+        let on = on.iter().map(|p| ProjectId(p.to_string())).collect();
+        self.write().plugins.insert(agentloft_protocol::PluginId(id.into()), (on, rights));
+    }
+
+    /// The plugin is uninstalled: nobody from here on.
+    pub fn remove_plugin(&self, id: &str) {
+        self.write().plugins.remove(&agentloft_protocol::PluginId(id.into()));
+    }
+
     pub fn seed_guest(&self, project: &ProjectId, name: &str, scope: Scope, hash: [u8; 32]) -> GuestId {
         let mut m = self.write();
         let n = next(&mut m.last_guest).expect("guest ids");
@@ -292,15 +305,36 @@ impl Model for MemModel {
         match who {
             Identity::Owner { device } => m.devices.get(device).map(|d| Grant::Owner { trusted: d.trusted }),
             Identity::LocalShell => Some(Grant::LocalShell),
-            Identity::Guest { id } => m
-                .guests
-                .get(id)
-                .filter(|g| m.project(&g.project).is_some())
-                .map(|g| Grant::Guest { project: g.project.clone(), scope: g.scope.clone() }),
+            Identity::Guest { id } => {
+                m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| Grant::Guest {
+                    project: g.project.clone(),
+                    scope: g.scope.clone(),
+                    plugins: std::collections::BTreeSet::new(),
+                })
+            }
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
                 .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
+            Identity::Plugin { id, project } | Identity::PluginChild { id, project, .. } => {
+                let (on, rights) = m.plugins.get(id)?;
+                // On nowhere, or a project-scoped identity whose project it is off in: nobody.
+                if on.is_empty() || project.as_ref().is_some_and(|p| !on.contains(p)) {
+                    return None;
+                }
+                let via = match who {
+                    Identity::PluginChild { .. } => crate::access::Via::Child,
+                    _ => crate::access::Via::Link,
+                };
+                Some(Grant::Plugin(crate::access::PluginGrant {
+                    id: id.clone(),
+                    home: project.clone(),
+                    on: on.clone(),
+                    rights: rights.clone(),
+                    via,
+                    cause: crate::access::Cause::Own,
+                }))
+            }
         }
     }
 
@@ -327,6 +361,8 @@ impl Model for MemModel {
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
+            Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
+            Target::View(_) => None,
         }
     }
 
@@ -351,6 +387,9 @@ impl Model for MemModel {
             settings: Some(settings),
             access: Some(access),
             recent: Some(recent),
+            plugins: Some(Vec::new()),
+            views: Vec::new(),
+            actions: Some(Vec::new()),
         }
     }
 
@@ -720,6 +759,14 @@ impl SettingsStore for MemModel {
                 SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
                 SettingChange::KeyPreset(v) => s.key_preset = v,
                 SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
+                SettingChange::PluginIndex(v) => {
+                    crate::domain::settings::plugin_index_ok(&v)?;
+                    s.plugin_index = v;
+                }
+                SettingChange::PluginKeys(v) => {
+                    crate::domain::settings::plugin_keys_ok(&v)?;
+                    s.plugin_keys = v;
+                }
             }
             // The default names the shell or an entry in the menu; if its entry went, the shell.
             if s.new_tab_default != SHELL && !s.new_tab_menu.iter().any(|e| e.id == s.new_tab_default) {
@@ -888,7 +935,10 @@ impl AccessStore for MemModel {
                         m.devices.remove(device);
                         m.device_hashes.retain(|_, d| d != device);
                     }
-                    Identity::LocalShell | Identity::Agent { .. } => {}
+                    Identity::LocalShell
+                    | Identity::Agent { .. }
+                    | Identity::Plugin { .. }
+                    | Identity::PluginChild { .. } => {}
                 }
                 m.online.remove(who);
             }
@@ -906,7 +956,10 @@ impl AccessStore for MemModel {
             let known = match who {
                 Identity::Owner { device } => m.devices.contains_key(device),
                 Identity::Guest { id } => m.guests.contains_key(id),
-                Identity::LocalShell | Identity::Agent { .. } => false,
+                Identity::LocalShell
+                | Identity::Agent { .. }
+                | Identity::Plugin { .. }
+                | Identity::PluginChild { .. } => false,
             };
             if !known {
                 return;

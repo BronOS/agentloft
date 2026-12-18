@@ -255,7 +255,10 @@ impl AccessStore for SqlDomains {
                         Identity::Owner { device } => {
                             tx.execute("UPDATE devices SET ended_at = ?1 WHERE id = ?2", params![now.0, device.0])?;
                         }
-                        Identity::LocalShell | Identity::Agent { .. } => {}
+                        Identity::LocalShell
+                        | Identity::Agent { .. }
+                        | Identity::Plugin { .. }
+                        | Identity::PluginChild { .. } => {}
                     }
                 }
                 match what {
@@ -295,7 +298,10 @@ impl AccessStore for SqlDomains {
                         m.devices.remove(device);
                         m.device_hashes.retain(|_, d| d != device);
                     }
-                    Identity::LocalShell | Identity::Agent { .. } => {}
+                    Identity::LocalShell
+                    | Identity::Agent { .. }
+                    | Identity::Plugin { .. }
+                    | Identity::PluginChild { .. } => {}
                 }
                 m.online.remove(who);
             }
@@ -312,7 +318,10 @@ impl AccessStore for SqlDomains {
             let known = match who {
                 Identity::Owner { device } => m.devices.contains_key(device),
                 Identity::Guest { id } => m.guests.contains_key(id),
-                Identity::LocalShell | Identity::Agent { .. } => false,
+                Identity::LocalShell
+                | Identity::Agent { .. }
+                | Identity::Plugin { .. }
+                | Identity::PluginChild { .. } => false,
             };
             if !known {
                 return;

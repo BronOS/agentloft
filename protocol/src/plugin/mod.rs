@@ -42,6 +42,7 @@ mod action;
 mod call;
 mod command;
 mod errors;
+pub mod examples;
 mod from;
 mod host;
 mod ids;

@@ -32,6 +32,8 @@ const base: Settings = {
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
+  pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
+  pluginKeys: [],
 }
 
 const rowOf = (label: string) => screen.getAllByText(label, { selector: '.kb-row > span:first-child, .kb-row > span:first-child *' })[0]!.closest('.kb-row') as HTMLElement
