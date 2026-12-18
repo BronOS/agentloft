@@ -1,5 +1,5 @@
 //! View placements: one of a plugin's views placed in a project's layout (a tab, a zone, a slot, an overlay) or on
-//! its settings page. The rules here are pure: which host a place is, whether a view may be there (D22), how opening
+//! its settings page. The rules here are pure: which host a place is, whether a view may be there, how opening
 //! one changes the layout, and the plugin's overlay rate.
 
 use std::collections::{HashMap, VecDeque};
@@ -46,7 +46,7 @@ pub fn build(
     .with_effects(effects);
     // A backend's restart reaches the windows (the page's onReconnect).
     live.follow_hosts(changes);
-    // A view the guests' closure gains reaches the connected guests (D90).
+    // A view the guests' closure gains reaches the connected guests (ADR 0031).
     live.follow_moves(deps.model.closure_moves());
     Arc::new(live)
 }
@@ -110,7 +110,7 @@ pub fn open_in(
     }
 }
 
-/// A move in the layout, refused `noHost` when it would put a view in a host its manifest does not list (D22).
+/// A move in the layout, refused `noHost` when it would put a view in a host its manifest does not list.
 /// `hosts` gives a placement's listed hosts; one it does not know may not move at all.
 pub fn move_in(
     l: &Layout,

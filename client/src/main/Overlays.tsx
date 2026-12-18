@@ -149,7 +149,7 @@ export function overlayCommands(w: Win): Pick<CommandHandlers, OverlayCommand> &
 
 /**
  * An entry's own key. An overlay entry opens, comes to the top, or hides the stack when it is on top and in sight; an
- * entry that opens anywhere else hides the stack first, ends nothing, and opens in sight with the keys (D30). A panel
+ * entry that opens anywhere else hides the stack first, ends nothing, and opens in sight with the keys. A panel
  * entry opens in its panel, and the window keeps showing its tab.
  */
 export function openEntryByKey(w: Win, entry: EntryId, menu: readonly { id: string; place: string }[]): void {

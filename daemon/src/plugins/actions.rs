@@ -260,7 +260,7 @@ impl Live {
         });
     }
 
-    /// Clears the state a backend set (D83).
+    /// Clears the state a backend set.
     pub fn ended(&self, key: &HostKey) {
         let cleared = {
             let mut inner = self.inner.lock().expect("actions lock");
@@ -300,7 +300,7 @@ impl Live {
         }
     }
 
-    /// Clears a backend's state when it stops, crashes or is gone (D83), while the runtime lives.
+    /// Clears a backend's state when it stops, crashes or is gone, while the runtime lives.
     pub fn follow_hosts(self: &Arc<Self>, mut changes: tokio::sync::broadcast::Receiver<HostChangedData>) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let me: Weak<Live> = Arc::downgrade(self);

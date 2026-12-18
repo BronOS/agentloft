@@ -339,7 +339,7 @@ pub struct SqlDomains {
     layout_seq: tokio::sync::watch::Sender<u64>,
     /// Ticks with every layout and every tab announced.
     terminal_seq: tokio::sync::watch::Sender<u64>,
-    /// Each growth of a project's guest closure (D90).
+    /// Each growth of a project's guest closure (ADR 0031).
     gains: tokio::sync::broadcast::Sender<crate::ports::ClosureMove>,
 }
 
@@ -428,7 +428,7 @@ impl SqlDomains {
 
     /// The guests' closure changed in these projects: their connected guests get their layout as it now shows, and
     /// the removal of each view they can no longer see (an owner's window keeps those).
-    /// The views runtime hears both ways: it describes each view gained (D90) and ends the guests' instances of those
+    /// The views runtime hears both ways: it describes each view gained and ends the guests' instances of those
     /// lost.
     fn tell_guests(&self, moved: Vec<Moved>) {
         for Moved { project, lost, gained } in moved {

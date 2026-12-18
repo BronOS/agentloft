@@ -128,7 +128,7 @@ pub struct TerminalRecord {
     pub agent: Option<AgentId>,
     /// The header its opener set; its buttons are memory only.
     pub frame: Option<Frame>,
-    /// The folder it runs in, when its opener named one inside a grant (D86); none: its project's folder.
+    /// The folder it runs in, when its opener named one inside a grant; none: its project's folder.
     pub cwd: Option<std::path::PathBuf>,
 }
 
@@ -467,7 +467,7 @@ pub trait Model: Send + Sync {
     fn terminal_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         tokio::sync::watch::channel(0).1
     }
-    /// Each move of a project's guest closure, with that project's placements of the plugins it gained (D90) and
+    /// Each move of a project's guest closure, with that project's placements of the plugins it gained (ADR 0031) and
     /// lost. A model without one never sends.
     fn closure_moves(&self) -> tokio::sync::broadcast::Receiver<ClosureMove> {
         tokio::sync::broadcast::channel(1).1

@@ -3,7 +3,7 @@
 //! one a program set, which often names a path). `open` runs a shell or a command as the person, in a tab, beside or
 //! into a terminal, or over the project (the overlay places it shares with agents); a `key` answers the terminal it
 //! opened while that lives; its outcome comes on the answered `sub`. `close` closes one it opened, never an agent's.
-//! A `cwd` is a folder inside one of the plugin's grants, through the fence (D86); none: the project's folder.
+//! A `cwd` is a folder inside one of the plugin's grants, through the fence; none: the project's folder.
 
 use std::collections::BTreeSet;
 
@@ -110,7 +110,7 @@ pub fn register(r: &mut Router<State>) {
         if !on {
             return Err(refuse("the plugin is not on in that project"));
         }
-        // Inside a grant, through the fence a child's `cwd` passes (D86), and in the terminal's own project.
+        // Inside a grant, through the fence a child's `cwd` passes, and in the terminal's own project.
         let cwd = match p.cwd.as_ref() {
             Some(asked) => {
                 let (agentloft_protocol::FileRoot::Project { project: named }

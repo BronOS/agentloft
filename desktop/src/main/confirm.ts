@@ -51,7 +51,7 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' }>, seen: 
     const may = st.permissions.length
       ? `It may:\n${listed.join('\n')}\n${more > 0 ? `…and ${more} more, listed in agentloft’s window.\n` : ''}`
       : 'It asks for no permissions.\n'
-    // Data an earlier install from elsewhere left (its sign-ins too): the new code reads it if kept (D13).
+    // Data an earlier install from elsewhere left (its sign-ins too): the new code reads it if kept (ADR 0030).
     const old = st.oldData
       ? what.oldData === 'keep'
         ? `It keeps the data and sign-ins ${name} left when installed from ${where(st.oldData.source)}: this code can read them.\n`

@@ -1,6 +1,6 @@
 // QA for the plugin screens, beyond the goals: they pass axe as the rest of the client does (both schemes); the
-// uninstall dialog's "Also delete its data and sign-ins" really takes the plugin's secret with it (D13); a view hidden
-// from a guest does not hide its tab group's name (D59).
+// uninstall dialog's "Also delete its data and sign-ins" really takes the plugin's secret with it (ADR 0030); a
+// view hidden from a guest does not hide its tab group's name (ADR 0031).
 
 import AxeBuilder from '@axe-core/playwright'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -191,7 +191,7 @@ test('"Also delete its data and sign-ins" takes the secret with the plugin', asy
   expect((await probeOk(owner, harbor, ['setting', 'token'])).set).toBe(false)
 })
 
-test('a view hidden from a guest of all tabs keeps its group\'s name; a guest of some tabs sees no name (D59)', async () => {
+test('a view hidden from a guest of all tabs keeps its group\'s name; a guest of some tabs sees no name (ADR 0031)', async () => {
   const p = await freshProject(daemon, owner, 'reef', 2)
   const [t1, t2] = p.tabs as [TerminalId, TerminalId]
   await linkAndApprove(daemon, copyPlugin(daemon, 'test.hidden'), [p.project])

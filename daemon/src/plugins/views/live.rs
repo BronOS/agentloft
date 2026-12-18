@@ -100,7 +100,7 @@ struct Handle {
 }
 
 /// A close question while its call waits: dropped with the call, it takes the question away.
-/// Its end reaches the windows asked (D100).
+/// Its end reaches the windows asked.
 struct PendingAsk {
     inner: Arc<Mutex<Inner>>,
     fanout: Arc<dyn Fanout>,
@@ -439,7 +439,7 @@ impl Live {
         }
     }
 
-    /// Follows the guests' closure: each view it gains reaches the connected guests as `view.changed` (D90); a
+    /// Follows the guests' closure: each view it gains reaches the connected guests as `view.changed` (ADR 0031); a
     /// shrink ends the guests' instances it hides at once (its backend no longer holds or lists them).
     pub fn follow_moves(&self, mut moves: tokio::sync::broadcast::Receiver<crate::ports::ClosureMove>) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
