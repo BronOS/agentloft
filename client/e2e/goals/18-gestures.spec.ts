@@ -53,6 +53,8 @@ async function clipboard(context: BrowserContext, page: Page): Promise<string> {
 
 test('after a click in the page, a link opens', async ({ context, page }) => {
   const v = await untilReady(page, zone)
+  // A person clicks the field first: a page field focused with no click is the page taking the keys.
+  await v.page.getByLabel('Link').click()
   await v.page.getByLabel('Link').fill(landing)
   const opened = context.waitForEvent('page')
   await v.page.getByRole('button', { name: 'Open link' }).click()

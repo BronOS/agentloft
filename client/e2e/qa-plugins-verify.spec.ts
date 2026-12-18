@@ -23,6 +23,7 @@ import {
   showProject,
   signInTrusted,
   untilReady,
+  viewFrame,
   wholeLayout,
 } from './goals/plugin-helpers.ts'
 
@@ -131,25 +132,43 @@ for (const scheme of ['light', 'dark'] as const) {
   })
 }
 
-test('a page that keeps taking the focus does not get the keys the owner types into a terminal', async ({ context, page }) => {
+// A page that takes the keyboard without the person's click is paused the second time in one load: the frame
+// unloads and the view says so. The probe page, opened with params {"grabFocus":true}, grabs every 100 ms from load.
+test('a page that keeps taking the focus is paused, and the owner\'s keys reach the terminal', async ({ context, page }) => {
   const typed = `${daemon.home}/harbor/typed.txt`
   const argv = ['/bin/sh', '-c', `stty -echo; cat > ${typed}`]
   const terminal = await open(owner, harbor, 'typing', { launch: { kind: 'command', argv } })
   const zone = await openView(owner, harbor, 'zone', 'grabber', ['params={"grabFocus":true}'])
   await signInTrusted(context, page, daemon)
   await showProject(page, daemon, harbor)
-  await untilReady(page, zone)
-  const frame = page.locator(`[data-placement="${zone}"] iframe`).contentFrame()
-  await expect(frame.getByRole('textbox', { name: 'Grabbed keys' })).toBeAttached()
+  const v = viewFrame(page, zone)
+  const paused = async () => {
+    await expect(v.state).toHaveAttribute('data-view-state', 'paused')
+    await expect(v.box).toContainText(/Test runtime.s page was paused/)
+    await expect(v.box.locator('iframe')).toHaveCount(0)
+  }
+  // The keys are the owner's once they click the terminal: the page grabs them back, and the second grab pauses it.
+  const clickTerminal = async () => {
+    await page.getByRole('tab', { name: 'typing' }).click()
+    await page.locator('.xterm').first().click()
+  }
+  const typeInTerminal = async (text: string) => {
+    await page.locator('.xterm').first().click()
+    await page.keyboard.type(text, { delay: 30 })
+    await page.keyboard.press('Enter')
+  }
+  const terminalGot = () => (existsSync(typed) ? readFileSync(typed, 'utf8') : '')
+  await clickTerminal()
+  await paused()
+  await typeInTerminal('typed-while-paused')
+  await expect.poll(terminalGot).toBe('typed-while-paused\n')
 
-  await page.getByRole('tab', { name: 'typing' }).click()
-  await page.locator('.xterm').first().click()
-  await page.waitForTimeout(300) // the page's timer runs every 100 ms: give it a few turns
-  await page.keyboard.type('typed-into-the-terminal', { delay: 30 })
-  await page.keyboard.press('Enter')
-
-  await expect(frame.getByRole('textbox', { name: 'Grabbed keys' })).toHaveValue('')
-  await expect.poll(() => (existsSync(typed) ? readFileSync(typed, 'utf8') : '')).toBe('typed-into-the-terminal\n')
+  // Show it again loads the page anew; it grabs again and is paused again, and the keys still go where the owner types.
+  await v.box.getByRole('button', { name: 'Show it again' }).click()
+  await clickTerminal()
+  await paused()
+  await typeInTerminal('typed-after-showing-again')
+  await expect.poll(terminalGot).toBe('typed-while-paused\ntyped-after-showing-again\n')
   await probeOk(owner, harbor, ['close-view', 'grabber'])
   await owner.call('terminal.close', { terminal })
 })
