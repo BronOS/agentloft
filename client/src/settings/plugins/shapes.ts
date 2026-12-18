@@ -10,17 +10,15 @@ import type {
   PluginInfo,
   PluginListResult,
   ProjectId,
+  SettingField,
   Staged,
   StageSource,
 } from '@agentloft/sdk/protocol.gen.ts'
 
-export type { Field, HostStatus, IndexEntry, Permission, PluginInfo, PluginSource, Staged } from '@agentloft/sdk/protocol.gen.ts'
+export type { Field, HostStatus, IndexEntry, Permission, PluginInfo, PluginSource, SettingField, Staged } from '@agentloft/sdk/protocol.gen.ts'
 
 export type PluginId = string
 
-/** A setting as `plugin.settings.get` answers it: the manifest's field, its saved value here, and for a secret only
- * whether one is set. */
-export type SettingField = Field & { value?: JsonValue; set?: boolean }
 
 /** The field types that widen what a plugin may do: saving one is a grant. */
 export const GRANT_TYPES: ReadonlySet<Field['type']> = new Set(['folder', 'program', 'host', 'argv'])
