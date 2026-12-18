@@ -14,7 +14,10 @@ type Brandless<T> = T extends string & { readonly __brand: unknown } ? string
   : T extends object ? { -readonly [K in keyof T]: Plain<T[K]> }
   : T;
 
-type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+/** Every key of every member of a union: an optional field one side lacks still differs. */
+type Keys<T> = T extends unknown ? keyof T : never;
+type Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Same<A, B> = Mutual<A, B> extends true ? Mutual<Keys<A>, Keys<B>> : false;
 type Is<A, B> = [A] extends [B] ? true : false;
 
 // Exactly the wire's.
