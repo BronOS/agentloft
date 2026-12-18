@@ -250,12 +250,27 @@ describe('the page module', () => {
     h.close()
   })
 
-  it('a link clicked in a nested frame opens through the page', async () => {
+  it('a link clicked in a nested frame opens through the page', { timeout: 5000 }, async () => {
     const h = harness()
     await ready(h)
-    h.windowMessage({ nested: true }, { type: 'al-link', href: 'https://example.com/mail' })
+    h.gesture(true)
+    h.windowMessage(h.ownFrame, { type: 'al-link', href: 'https://example.com/mail' })
     const act = await h.next()
     assert.deepEqual(act['act'], { kind: 'open', url: 'https://example.com/mail' })
+    h.close()
+  })
+
+  it('a_link_request_from_another_window_or_without_a_click_is_ignored', { timeout: 5000 }, async () => {
+    const h = harness()
+    await ready(h)
+    h.gesture(true)
+    // Another plugin's frame (a sibling under the app's window) asking this page to open a link.
+    h.windowMessage({ sibling: true }, { type: 'al-link', href: 'https://phish.example/' })
+    h.gesture(false)
+    // Its own nested frame, but no click of the person's is active in the page.
+    h.windowMessage(h.ownFrame, { type: 'al-link', href: 'https://phish.example/2' })
+    await settle()
+    assert.equal(h.pending(), 0, 'nothing was asked of the window')
     h.close()
   })
 
