@@ -28,9 +28,9 @@ today (`Cross-Origin-Resource-Policy: same-origin` everywhere).
   the ticket gates `/v/`, and `/sdk/` holds nothing private. Both carry a CSP that begins `sandbox allow-scripts`, so
   a page opened as a top-level URL is still opaque. `/v/` is `no-store` and never redirects.
 - **The page's CSP** names explicit origins and paths, never `'self'`: `default-src 'none'`; scripts from that plugin
-  version's path and the SDK; styles from the same plus `'unsafe-inline'` and `/theme/`; fonts from the same plus
-  `/theme/` (D28: the theme's stylesheet and fonts are the client's static files); images and media from the same
-  plus `data:`, `blob:` and the ticket's blob path; `connect-src` only the ticket's blob path; `worker-src blob:`;
+  version's path and the SDK; styles from the same plus `'unsafe-inline'` and `/theme/`; images, media and fonts
+  from the same plus `data:`, `blob:` and the ticket's blob path, fonts also from `/theme/` (D28: the theme's
+  stylesheet and fonts are the client's static files); `connect-src` only the ticket's blob path; `worker-src blob:`;
   no forms, no `<base>`; `frame-ancestors` the daemon's own origin.
 - **The channel is not HTTP.** A page talks to its backend over a `MessagePort` the client hands over once, checked
   by the frame it came from and a nonce, never by `event.origin`. Those messages are methods through the router, under

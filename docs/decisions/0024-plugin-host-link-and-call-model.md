@@ -1,6 +1,6 @@
 # 0024. A plugin host talks over its own pipes, as a principal of the one router
 
-Status: accepted (2026-12-17, Step 3.3 design; decisions D15, D16, D20). Refines ADR 0011: a plugin host has no
+Status: accepted (2026-12-17, Step 3.3 design, sections 2 and 3; decision D20). Refines ADR 0011: a plugin host has no
 token, its children do; "guest-originated" is carried as a cause, and a cause is cooperative.
 
 ## Context
@@ -45,8 +45,9 @@ those are: a plugin's own poll and its answer to a guest's click look the same.
 - **Bytes.** One pipe carries file content, blobs and process streams beside the calls: chunks of at most 256 KiB,
   with credit per stream, interleaved with JSON frames. Any frame counts as a sign of life, so a long read is never
   taken for a hang (10 s pings, 25 s of silence is a crash).
-- **A call that waits does not block its connection.** The router answers such a call later; a host has at most 64
-  in flight.
+- **A call that waits does not block its connection.** A host has at most 64 calls in flight. Tracing the code for
+  Build found that every handler answered inline in its connection's loop, so the interface task gives the router an
+  answer that comes later.
 
 ## Alternatives
 - **The local socket with a token** (not chosen): Deno would need three grants on the socket's path, the token would

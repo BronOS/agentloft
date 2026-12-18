@@ -44,8 +44,9 @@ Two behaviours decided with it: in a **view** overlay the page gets Esc first an
 **The freeze is code.** The public types of `ctx` and of the page module are extracted into a committed file
 (`sdk/plugin-api/api.json`) compared byte for byte, and a second test fails any change that is not an addition unless
 the major changed. Additive, so a minor: a new namespace, call, optional option, result field, event, manifest
-field, capability, place, host or field type; a cap raised. Breaking, so a major: a removal or rename, a new required
-option, a changed meaning, a narrowed type, a new error code, a cap lowered. A manifest field newer than a plugin's
+field, capability, place, host, field type, `reason` value or value of an open enum; a cap raised. Breaking, so a
+major: a removal or rename, a new required option, a changed default or meaning, a narrowed type, a new error code, a
+cap lowered. A manifest field newer than a plugin's
 declared `sdk` is refused when it is linked or installed. **The wire between a host and the daemon is not frozen**:
 both ship with the daemon.
 

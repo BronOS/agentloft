@@ -10,5 +10,5 @@ outcome of ADR 0016), so Step 4's plugins can be written against them. In Step 3
 no agents yet, so no send gate and no confirm popover (D10).
 
 Step 3.4 (agents) builds both: core's popover over the view (core's dialog, armed after a moment, never the
-plugin's), the text through the send gate, and the outcome back to the caller. Until then a call answers
-`unavailable`. The mock-up for the popover is part of 3.4's UX work.
+plugin's), the text through the send gate, and the outcome back to the caller. Until then `sendToAgent` answers
+`unavailable` (the SDK task of the 3.3 build).

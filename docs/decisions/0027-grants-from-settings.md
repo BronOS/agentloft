@@ -5,7 +5,7 @@ Status: accepted (2026-12-17, Step 3.3 design; decisions D11, D21). Changes foun
 ## Context
 Foundations had every capability approved at install. The paper ports found reach that cannot be known then: Team
 writes an export into a folder the person picks; the editor runs the language servers the person configures; a mail
-plugin fetches images through the person's own proxy. Declaring "any folder" or "any program" at install would make
+plugin connects to the IMAP and SMTP servers the person types. Declaring "any folder" or "any program" at install would make
 the approval meaningless, and letting the setting widen the plugin's reach by itself would let anything that can
 change a setting widen it: a prompt-injected agent passing `--export ~/.ssh`.
 
@@ -16,7 +16,7 @@ change a setting widen it: a prompt-injected agent passing `--export ~/.ssh`.
 - The value becomes a grant **only when an owner saves it**, in core's own dialog, which names the folder, program or
   host in plain words. It is an audited widening. A changed value drops the old grant and asks again. From a desktop
   window the save goes through the system's dialog, as every widening does (ADR 0023).
-- An agent or a guest that sets such a setting grants nothing: the value is stored only by the owner's save.
+- An agent or a guest setting it grants nothing.
 - A folder is reached through `ctx.files` like the project's (ADR 0026), so it needs no restart. A program is checked
   when it is started. A host joins the allow list, which Deno fixes at start, so saving a host restarts the plugin's
   host; loopback and private addresses stay denied whatever is typed (D21).
