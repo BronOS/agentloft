@@ -908,6 +908,24 @@ fn the_home_folder_and_what_holds_it_or_the_data_are_not_linked() {
     assert!(super::read_folder("~/plug", Some(&home), &data).is_ok(), "a folder inside home is fine");
 }
 
+/// A folder at or inside the data folder is not linked either (another plugin's data, a package, the store's
+/// folder): the plugin would read what agentloft keeps.
+#[test]
+fn a_folder_inside_the_data_folder_is_not_linked() {
+    let top = tempfile::tempdir().unwrap();
+    let top = top.path().canonicalize().unwrap();
+    let data = top.join("agentloft");
+    let inside = data.join("plugins").join("data").join("dev.i.other");
+    std::fs::create_dir_all(&inside).unwrap();
+    write(&inside, &manifest("dev.i.in", "1.0.0", json!({})));
+    std::os::unix::fs::symlink(&inside, top.join("alias")).unwrap();
+    let words = "agentloft does not link its own data folder or a folder inside it; link the plugin's own folder.";
+    for p in [inside.to_str().unwrap(), top.join("alias").to_str().unwrap()] {
+        let e = super::read_folder(p, None, &data).map(|_| ()).expect_err(p);
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Refused, words), "{p}");
+    }
+}
+
 /// Through the router, the daemon's own home is the one expanded: a missing folder there is not found, not refused.
 /// (Only looked up, never made: the name is one nobody has.)
 #[tokio::test]

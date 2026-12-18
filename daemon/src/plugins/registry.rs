@@ -829,13 +829,19 @@ fn remove_sealed(dir: &Path) -> std::io::Result<()> {
     std::fs::remove_dir_all(dir)
 }
 
-/// A folder never linked, as the person's words: one that is the home folder, holds it, or holds the data folder (a
-/// backend reads its package folder). `real` is a real path; the others are made real here.
+/// A folder never linked, as the person's words: one that is the home folder, holds it, holds the data folder, or is
+/// the data folder or inside it (a backend reads its package folder). `real` is a real path; the others are made real here.
 pub fn too_wide(real: &Path, home: Option<&Path>, data: &Path) -> Result<(), WireError> {
     let holds = |inner: Option<&Path>| inner.and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(real));
     if holds(home) || holds(Some(data)) {
         return Err(refused(
             "agentloft does not link your home folder or a folder that holds it; link the plugin's own folder.",
+        ));
+    }
+    // Nor the data folder or anything in it (another plugin's data, a package, the store's own folder).
+    if data.canonicalize().is_ok_and(|data| real.starts_with(data)) {
+        return Err(refused(
+            "agentloft does not link its own data folder or a folder inside it; link the plugin's own folder.",
         ));
     }
     Ok(())
