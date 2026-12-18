@@ -88,7 +88,7 @@ export function ViewHeader({
         </span>
       ) : null}
       {v?.meta ? <span className="meta">{v.meta}</span> : null}
-      {v && WHY[v.backend] ? <span className="meta">{`· ${WHY[v.backend]}`}</span> : null}
+      {v && WHY[v.backend] ? <span className="meta why">{`· ${WHY[v.backend]}`}</span> : null}
       <span className="sp" />
       {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} />}
       {extra}

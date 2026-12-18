@@ -12,13 +12,13 @@ const shell = tab(1, 'shell')
 const LAYOUT: Layout = { main: [], left: [], right: [{ placement: 7 }, { terminal: 1 }], bottom: [], overlays: [], slots: [] }
 
 /** The right panel holding a view and a shell; what the window was asked to close. */
-function panel() {
+function panel(over: Partial<ViewInfo> = {}) {
   const closed: unknown[] = []
   const win = {
     project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
     layout: LAYOUT,
     tabs: new Map([[1, shell]]),
-    views: new Map([[7, pad]]),
+    views: new Map([[7, { ...pad, ...over }]]),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
     guest: false,
     panels: { left: false, bottom: false, right: true },
@@ -32,7 +32,7 @@ function panel() {
         <Panels />
       </HereContext.Provider>
     </WinContext.Provider>,
-    { tabs: [shell], views: [pad], live: false },
+    { tabs: [shell], views: [{ ...pad, ...over }], live: false },
   )
   return { closed }
 }
@@ -55,5 +55,13 @@ describe('a side panel’s tab strip', () => {
       ['view', 7],
       ['tabs', [1]],
     ])
+  })
+
+  it('a view’s tab says when its backend is restarting or stopped, as a terminal’s says its state', { timeout: 2000 }, () => {
+    panel({ backend: 'restarting' })
+    expect(screen.getByRole('tab', { name: /Notes/ }).querySelector('[aria-label="Its backend is restarting"]')).not.toBeNull()
+    cleanup()
+    panel({ backend: 'stopped' })
+    expect(screen.getByRole('tab', { name: /Notes/ }).querySelector('[aria-label="Its backend stopped"]')).not.toBeNull()
   })
 })

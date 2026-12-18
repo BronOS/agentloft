@@ -20,7 +20,7 @@ import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
-import { dock, DOCK_ICON, DOCKS, ViewItems } from './TabMenu.tsx'
+import { dock, DOCK_ICON, DOCKS, ViewItems, ViewMark } from './TabMenu.tsx'
 import { tabStatus, viewName } from './tabs.ts'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
@@ -219,9 +219,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                           }
                         }}
                       >
-                        <span className="vic">
-                          <Icon name={v?.pluginIcon ?? 'puzzle'} />
-                        </span>
+                        <ViewMark placement={d.view} />
                         {name}
                         {v?.badge ? <span className="al-badge al-quiet">{v.badge}</span> : null}
                       </button>
