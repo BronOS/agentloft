@@ -416,6 +416,42 @@ async fn a_lagging_follower_reads_the_backends_state() {
     assert_eq!(connects, 2, "connected after the lag");
 }
 
+/// Row 24: a lag that swallows a whole crash and restart still shows: the state read after it is `ready` again,
+/// but of another run (its `since` and pid), so the page is told to the new run, which knows none of its pages.
+#[tokio::test]
+async fn a_lag_over_a_whole_restart_tells_the_new_run_its_pages() {
+    use agentloft_protocol::{HostChangedData, HostState, HostStatus};
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let (tx, rx) = tokio::sync::broadcast::channel(1);
+    w.views.follow_hosts(rx);
+    let run = |since: &str, pid| HostStatus { since: since.into(), pid: Some(pid), ..host_status(HostState::Ready, 0) };
+    let yield_all = || async {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tx.send(HostChangedData { plugin: a(), host: run("2026-12-18T10:00:00Z", 10) }).unwrap();
+    yield_all().await;
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    yield_all().await;
+    let connects = |w: &World| {
+        calls(w)
+            .iter()
+            .filter(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == mine.instance))
+            .count()
+    };
+    assert_eq!(connects(&w), 1);
+    // It crashed and came back while the follower lagged: all it reads is "ready", of a new run.
+    w.hosts.new_run(&key());
+    w.hosts.statuses.lock().unwrap().insert(a(), vec![run("2026-12-18T10:05:00Z", 11)]);
+    for _ in 0..3 {
+        tx.send(HostChangedData { plugin: PluginId("other".into()), host: host_status(HostState::Ready, 0) }).unwrap();
+    }
+    yield_all().await;
+    assert_eq!(connects(&w), 2, "the new run is told the page");
+}
+
 /// A placement's handle belongs to the run that took it: sub ids start again at 1 on each run, so a new run's watch
 /// can have the old handle's id. A re-take by key after a restart gets a handle of the new run, and a close signals
 /// only the run that holds the handle; the new run's watch stays open.
@@ -447,6 +483,25 @@ fn a_views_handle_belongs_to_the_run_that_took_it() {
     w.views.close(again.placement, "person").unwrap();
     assert_eq!(signalled(&w), vec![again.sub], "only the re-taken handle");
     assert!(subs.is_open(watch), "the new run's watch stays open");
+}
+
+/// A late "run ended" (one the follower reads after the next run took its handles) drops only the ended run's
+/// handles: the new run's handle on a placement stays, so it is not taken twice.
+#[tokio::test]
+async fn a_late_run_end_keeps_the_next_runs_handles() {
+    use agentloft_protocol::{HostChangedData, HostState};
+    let w = world();
+    let opened = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+    let (tx, rx) = tokio::sync::broadcast::channel(16);
+    w.views.follow_hosts(rx);
+    w.hosts.new_run(&key());
+    let taken = w.views.list(&key(), None, None)[0].sub.expect("a handle of the new run");
+    let _ = opened;
+    tx.send(HostChangedData { plugin: a(), host: host_status(HostState::Absent, 0) }).unwrap();
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(w.views.list(&key(), None, None)[0].sub, Some(taken), "the new run's handle stays");
 }
 
 /// A listed placement carries the handle open gives (row 37): the same sub while it is open, a sub of the new run
@@ -590,6 +645,45 @@ fn post(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     futures_util::FutureExt::now_or_never(w.views.post(ConnectionId(connection), p, deadline))
         .expect("a scripted backend answers at once")
+}
+
+/// Should 6: a page's message never reaches a run before the page does. A page whose backend does not know it yet
+/// (its connect failed, or its run ended) is connected first, then its message follows.
+#[tokio::test]
+async fn a_message_from_a_page_its_run_does_not_know_is_sent_after_its_connect() {
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.hosts.reply("view.connect", Err(agentloft_protocol::WireError::new(ErrorCode::Unavailable, "down")));
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    settle().await;
+    w.hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let before = calls(&w).len();
+    let p = agentloft_protocol::ViewPostParams {
+        placement,
+        instance: mine.instance,
+        data: serde_json::json!({"hi": 1}),
+        gesture: false,
+        req: None,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    w.views.post(ConnectionId(1), p, deadline).await.unwrap();
+    let after: Vec<CallPayload> = calls(&w).into_iter().skip(before).collect();
+    assert!(
+        matches!(after.as_slice(), [CallPayload::ViewConnect { instance, .. }, CallPayload::ViewMessage { .. }] if *instance == mine.instance),
+        "{after:?}"
+    );
+    // Known now: the next message goes alone.
+    let p = agentloft_protocol::ViewPostParams {
+        placement,
+        instance: mine.instance,
+        data: serde_json::json!({"hi": 2}),
+        gesture: false,
+        req: None,
+    };
+    w.views.post(ConnectionId(1), p, deadline).await.unwrap();
+    assert!(matches!(calls(&w).last(), Some(CallPayload::ViewMessage { .. })));
+    assert_eq!(calls(&w).len(), before + 3);
 }
 
 #[tokio::test]
@@ -786,6 +880,37 @@ async fn a_close_questions_end_reaches_the_windows_asked() {
     assert!(e.is_err());
     assert_eq!(ended(&one).len(), 3);
     assert!(ended(&two).is_empty() && ended(&three).is_empty(), "only the windows asked");
+}
+
+/// Row 31: a close question ends when nothing it asked about is left: the asked page saved (went clean), or it was
+/// detached, or its window disconnected. The close goes on, and the window asked hears the question end.
+#[tokio::test(start_paused = true)]
+async fn a_close_question_ends_when_its_unsaved_pages_are_gone() {
+    for how in ["clean", "detach", "disconnect"] {
+        let (w, placement, [one, ..], [first, ..]) = dirty_world();
+        let soon = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let waiting = tokio::spawn(w.views.ask_close(placement, soon));
+        settle().await;
+        let ask = asked(&one)[0];
+        match how {
+            "clean" => {
+                w.views.dirty(ConnectionId(1), &ViewDirtyParams { placement, instance: first, dirty: false }).unwrap();
+            }
+            "detach" => w.views.detach(ConnectionId(1), placement, first).unwrap(),
+            _ => w.views.disconnected(ConnectionId(1)),
+        }
+        settle().await;
+        assert!(waiting.is_finished(), "{how}: the question ended");
+        assert!(waiting.await.unwrap().is_ok(), "{how}: the close goes on");
+        let ended: Vec<u64> = one
+            .queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+            .filter(|e| e["topic"] == "view.askEnded")
+            .map(|e| e["data"]["ask"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ended, vec![ask], "{how}: the window asked hears it end");
+    }
 }
 
 /// A close question whose call ended (cancelled, or its connection gone) is dropped with it: nobody answers it.
