@@ -692,6 +692,7 @@ export interface Processes {
 /** One run of `aloft <name>`. */
 export interface CommandCall {
     readonly argv: readonly string[];
+    /** What `aloft --stdin <name>` read (at most 1 MiB, for a command the manifest marks `stdin`); null without it. */
     readonly stdin: Uint8Array | null;
     readonly cwd: string;
     readonly from: From;
