@@ -275,11 +275,12 @@ impl Supervisor {
 
     /// Starts the backend if it is absent; refused when it failed or cannot start.
     fn start(&self, host: &Arc<Host>) -> Result<(), WireError> {
-        self.start_as(host, "started")
+        self.start_as(host, "started", false)
     }
 
-    /// [`Supervisor::start`], its log line saying `word` (`started`, `restarted`).
-    fn start_as(&self, host: &Arc<Host>, word: &str) -> Result<(), WireError> {
+    /// [`Supervisor::start`], its log line saying `word` (`started`, `restarted`); `after_crash`: a restart after a
+    /// crash, which `restarts` counts (any other start begins the count again).
+    fn start_as(&self, host: &Arc<Host>, word: &str, after_crash: bool) -> Result<(), WireError> {
         let mut inner = host.lock();
         match inner.state() {
             HostState::Starting | HostState::Ready => return Ok(()),
@@ -310,6 +311,9 @@ impl Supervisor {
             None => self.launch.note(key, word),
         }
         inner.run += 1;
+        if !after_crash {
+            inner.restarts = 0;
+        }
         inner.pid = launched.pid;
         inner.process = Some(launched.process.clone());
         inner.subs = Arc::new(Subs::after(&inner.subs));
@@ -379,6 +383,12 @@ impl Supervisor {
         }
         let crashed = format!("crashed: {why} ({})", exit_text(exit));
         self.end_run(&host.key, &mut inner, exit, why);
+        self.crashed(host, &mut inner, crashed);
+    }
+
+    /// A crash (a run that ended unasked, or a restart after one that could not start): counted; past the limit the
+    /// backend is failed, else, while it is held, started again after the backoff.
+    fn crashed(&self, host: &Arc<Host>, inner: &mut Inner, crashed: String) {
         let now = tokio::time::Instant::now();
         inner.crashes.push_back(now);
         while inner.crashes.front().is_some_and(|t| now.duration_since(*t) > CRASH_WINDOW) {
@@ -390,10 +400,10 @@ impl Supervisor {
                 inner.crashes.len()
             );
             self.launch.note(&host.key, &failed);
-            self.set_state(host, &mut inner, HostState::Failed);
+            self.set_state(host, inner, HostState::Failed);
             return;
         }
-        self.set_state(host, &mut inner, HostState::Absent);
+        self.set_state(host, inner, HostState::Absent);
         if inner.holds.is_empty() {
             self.launch.note(&host.key, &format!("{crashed}; it starts again when next needed"));
         } else if inner.restart_scheduled {
@@ -415,7 +425,14 @@ impl Supervisor {
                     }
                     inner.restarts += 1;
                 }
-                let _ = me.start_as(&host, "restarted after a crash");
+                if let Err(e) = me.start_as(&host, "restarted after a crash", true) {
+                    // Not started (Deno gone, a broken linked manifest): a crash too, retried or failed.
+                    let mut inner = host.lock();
+                    inner.restart_scheduled = false;
+                    if inner.state() == HostState::Absent {
+                        me.crashed(&host, &mut inner, format!("did not restart: {}", e.message));
+                    }
+                }
             });
         }
     }
@@ -895,15 +912,14 @@ impl Hosts for Supervisor {
                     let mut inner = host.lock();
                     // A restart asked for by the person clears a failure and its count.
                     if inner.state() == HostState::Failed {
-                        inner.state = Some(HostState::Absent);
+                        me.set_state(&host, &mut inner, HostState::Absent);
                         me.launch.note(&host.key, "restart asked: the failure is cleared");
                     }
                     inner.crashes.clear();
                     !inner.holds.is_empty()
                 };
                 if held {
-                    host.lock().restarts += 1;
-                    let _ = me.start_as(&host, "restarted");
+                    let _ = me.start_as(&host, "restarted", false);
                 }
             }
         });
