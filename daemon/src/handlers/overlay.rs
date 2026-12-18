@@ -90,7 +90,10 @@ pub fn opener(caller: &Caller) -> Opener {
     match &caller.identity {
         Identity::Agent { terminal } => Opener::Agent { terminal: *terminal },
         Identity::LocalShell => Opener::Shell,
-        Identity::Owner { .. } | Identity::Guest { .. } => Opener::Client { connection: caller.connection.0 },
+        // A plugin never reaches the overlay methods (the router's rule).
+        Identity::Owner { .. } | Identity::Guest { .. } | Identity::Plugin { .. } | Identity::PluginChild { .. } => {
+            Opener::Client { connection: caller.connection.0 }
+        }
     }
 }
 
@@ -99,7 +102,9 @@ pub fn frame_by(who: &Identity) -> FrameBy {
     match who {
         Identity::Agent { terminal } => FrameBy::Agent { terminal: *terminal },
         Identity::LocalShell => FrameBy::Shell,
-        Identity::Owner { .. } | Identity::Guest { .. } => FrameBy::Person,
+        Identity::Owner { .. } | Identity::Guest { .. } | Identity::Plugin { .. } | Identity::PluginChild { .. } => {
+            FrameBy::Person
+        }
     }
 }
 

@@ -1,0 +1,453 @@
+//! The manifest, `plugin.json` (API 2): one Rust type with `deny_unknown_fields` everywhere, so a typo or a field newer
+//! than this daemon is refused rather than ignored. Shapes are checked by serde; every rule beyond the shape (names,
+//! lengths, references between fields, the `sdk` lower bound) is [`Manifest::validate`]'s (`validate.rs`).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::PluginId;
+use crate::methods::{CoreIcon, Zone};
+
+/// A plugin's whole declaration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Manifest {
+    /// The manifest dialect: always 2. A cc-cockpit manifest (`1`) is refused with its own words.
+    pub api: u32,
+    pub id: PluginId,
+    /// At most 40 characters, shown as text.
+    pub name: String,
+    /// `MAJOR.MINOR.PATCH`, an optional pre-release, no build metadata.
+    pub version: String,
+    /// The SDK range it was written for: `^M.m` only.
+    pub sdk: String,
+    pub scope: PluginScope,
+    /// The backend's module, relative to the package, `.ts` or `.js`.
+    pub main: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author: Option<String>,
+    /// An `https:` address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub homepage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<CoreIcon>,
+    /// Absent or `aware: false`: hidden from guests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub guests: Option<Guests>,
+    /// The steps that make the plugin work (a sign-in, a program to install), and whether it has an "it works" check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub setup: Option<Setup>,
+    #[serde(default)]
+    pub capabilities: Capabilities,
+    #[serde(default)]
+    pub contributes: Contributes,
+}
+
+/// One backend per machine (`app`, the project passed per call) or one per open project (`project`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginScope {
+    App,
+    Project,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct Guests {
+    /// The plugin was written with guests in mind: what a guest causes is narrowed, and its views may be shown to
+    /// guests the owner lets see them.
+    pub aware: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct Setup {
+    #[serde(default)]
+    pub steps: Vec<SetupStep>,
+    /// The plugin answers "it works" (`plugin.check`).
+    #[serde(default)]
+    pub check: bool,
+}
+
+/// One step of the plugin's setup, drawn by core with the plugin's words; its button runs the plugin's `setup`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SetupStep {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub button: String,
+}
+
+/// What the plugin may reach. Absent: nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct Capabilities {
+    /// Host names with an optional port, `"public"` (any public host, through the daemon's fetch), and
+    /// `"$setting:<key>"` for a `host` setting (a grant when the owner saves it).
+    #[serde(default)]
+    pub net: Vec<String>,
+    /// Folders: `$project`, `$data`, `$setting:<key>` for a `folder` setting.
+    #[serde(default)]
+    pub files: Vec<FilesGrant>,
+    /// Programs: names, absolute paths, or `$setting:<key>` for a `program` or `argv` setting.
+    #[serde(default)]
+    pub run: Vec<String>,
+    /// Core rights.
+    #[serde(default)]
+    pub protocol: Vec<ProtocolRight>,
+    /// The hosts it signs in at (OAuth authorization hosts); each is also in `net`.
+    #[serde(default)]
+    pub oauth: Vec<String>,
+}
+
+/// One folder grant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct FilesGrant {
+    /// `$project`, `$data` or `$setting:<key>`.
+    pub root: String,
+    pub access: Access,
+    /// Paths under the root a write may touch although the deny list protects them (`.git/`), exactly there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub also: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Access {
+    Read,
+    Write,
+}
+
+/// A core right a plugin may ask for. The reserved ones are for later steps and refused by this daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+pub enum ProtocolRight {
+    #[serde(rename = "notify")]
+    Notify,
+    #[serde(rename = "terminals.open")]
+    TerminalsOpen,
+    /// Names, list, watch and bringing one to the front; never what a terminal shows.
+    #[serde(rename = "terminals.read")]
+    TerminalsRead,
+    #[serde(rename = "files.outside")]
+    FilesOutside,
+    #[serde(rename = "links.open")]
+    LinksOpen,
+    #[serde(rename = "transfers.offer")]
+    TransfersOffer,
+    /// Reserved for the agent adapters.
+    #[serde(rename = "agents.read")]
+    AgentsRead,
+    #[serde(rename = "agents.open")]
+    AgentsOpen,
+    #[serde(rename = "agents.send")]
+    AgentsSend,
+    /// Reserved for rooms.
+    #[serde(rename = "rooms")]
+    Rooms,
+}
+
+impl ProtocolRight {
+    /// The rights a later step owns: refused in a manifest today.
+    pub fn reserved(self) -> bool {
+        matches!(
+            self,
+            ProtocolRight::AgentsRead | ProtocolRight::AgentsOpen | ProtocolRight::AgentsSend | ProtocolRight::Rooms
+        )
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ProtocolRight::Notify => "notify",
+            ProtocolRight::TerminalsOpen => "terminals.open",
+            ProtocolRight::TerminalsRead => "terminals.read",
+            ProtocolRight::FilesOutside => "files.outside",
+            ProtocolRight::LinksOpen => "links.open",
+            ProtocolRight::TransfersOffer => "transfers.offer",
+            ProtocolRight::AgentsRead => "agents.read",
+            ProtocolRight::AgentsOpen => "agents.open",
+            ProtocolRight::AgentsSend => "agents.send",
+            ProtocolRight::Rooms => "rooms",
+        }
+    }
+}
+
+/// What the plugin adds to the app.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Contributes {
+    #[serde(default)]
+    pub views: Vec<ViewDecl>,
+    #[serde(default)]
+    pub actions: Vec<ActionDecl>,
+    #[serde(default)]
+    pub commands: Vec<CommandDecl>,
+    #[serde(default)]
+    pub skills: Vec<SkillDecl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub settings: Option<SettingsDecl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub services: Option<ServicesDecl>,
+    #[serde(default)]
+    pub overlay_types: Vec<OverlayTypeDecl>,
+}
+
+/// Where a view may be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ViewHost {
+    /// A tab in the left, right or bottom panel.
+    Zone,
+    /// The top bar.
+    Slot,
+    /// A tab of the main area.
+    Tab,
+    /// Over the window, in the project's stack of overlays.
+    Overlay,
+    /// Under the plugin's settings rows, on its settings page.
+    Settings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ViewDecl {
+    pub id: String,
+    /// The page, relative to the package (`views/editor/index.html`); its folder is what the view's ticket serves.
+    pub page: String,
+    pub hosts: Vec<ViewHost>,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<CoreIcon>,
+    /// The panel a zone view opens in when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub zone: Option<Zone>,
+    /// Chords the page takes while it has focus (`Ctrl+Shift+KeyD`); the app's own keys win.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub keys: Vec<String>,
+    /// The overlay type this view shows, when it opens as a typed overlay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overlay_type: Option<String>,
+}
+
+/// Where an action's button is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ActionPlace {
+    TabMenu,
+    TerminalHover,
+    ViewFrame,
+    OverlayToolbar,
+    Palette,
+    TabSwitch,
+}
+
+/// The kinds of thing an action may act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ActionTargetKind {
+    Terminal,
+    View,
+    Overlay,
+    Project,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ActionDecl {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<CoreIcon>,
+    pub place: ActionPlace,
+    /// For `viewFrame`: which of its own views.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<String>,
+    /// For `overlayToolbar`: overlays of this type, opened by any plugin allowed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overlay_type: Option<String>,
+    /// What it acts on; absent, what its place implies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ActionTargetKind>>")]
+    pub targets: Vec<ActionTargetKind>,
+}
+
+/// Who may run a plugin's command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandCaller {
+    Agent,
+    LocalShell,
+    Plugin,
+    Owner,
+}
+
+/// `aloft <name>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CommandDecl {
+    /// `[a-z][a-z0-9-]{0,31}`, not a core command.
+    pub name: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub usage: Option<String>,
+    /// It reads its standard input.
+    #[serde(default)]
+    pub stdin: bool,
+    /// Who may run it; absent, every caller.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<CommandCaller>>")]
+    pub callers: Vec<CommandCaller>,
+}
+
+/// A folder holding `SKILL.md`, installed for agents by their adapters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SkillDecl {
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsDecl {
+    pub fields: Vec<Field>,
+}
+
+/// The type of a settings field: a closed list (no regex, no references).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FieldType {
+    String,
+    Integer,
+    Number,
+    Boolean,
+    Choice,
+    /// Kept in the secret store; never in `settings.get`; top level only, no default.
+    Secret,
+    /// A folder: a grant when the owner saves it.
+    Folder,
+    /// A program: a grant when the owner saves it.
+    Program,
+    /// A command line whose first item is a program: a grant when the owner saves it.
+    Argv,
+    /// A host name with an optional port: a net grant when the owner saves it.
+    Host,
+    /// A list of records of the fields in `of`.
+    List,
+}
+
+impl FieldType {
+    /// A field whose saved value grants something: set only with `plugin.settings.grant`.
+    pub fn grants(self) -> bool {
+        matches!(self, FieldType::Folder | FieldType::Program | FieldType::Argv | FieldType::Host)
+    }
+}
+
+/// One choice of a `choice` field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ChoiceOption {
+    pub id: String,
+    pub label: String,
+}
+
+/// One settings field. The type-specific keys are allowed only on their type (`validate`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Field {
+    /// `[a-zA-Z][a-zA-Z0-9]{0,40}`.
+    pub key: String,
+    #[serde(rename = "type")]
+    #[ts(rename = "type")]
+    pub kind: FieldType,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default: Option<serde_json::Value>,
+    /// Each project may have its own value (default no).
+    #[serde(default)]
+    pub per_project: bool,
+    /// `string`: at most 4096.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_length: Option<u32>,
+    /// `string`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub multiline: Option<bool>,
+    /// `integer`, `number`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max: Option<f64>,
+    /// `choice`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub options: Option<Vec<ChoiceOption>>,
+    /// `folder`: read or write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub access: Option<Access>,
+    /// `folder`: the folder must exist when saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub must_exist: Option<bool>,
+    /// `argv`, `list`: at most 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_items: Option<u32>,
+    /// `list`: the fields of each item (no `secret`, no `list`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub of: Option<Vec<Field>>,
+}
+
+/// Versioned service contracts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ServicesDecl {
+    /// Name → the version it provides, `M.m`.
+    #[serde(default)]
+    pub provides: BTreeMap<String, String>,
+    /// Name → the range it needs, `^M.m`.
+    #[serde(default)]
+    pub uses: BTreeMap<String, String>,
+    /// Names whose every provider in the project it calls.
+    #[serde(default)]
+    pub collects: Vec<String>,
+}
+
+/// An overlay type this plugin opens overlays with: `<pluginId>/<name>` by its full name, its data declared.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct OverlayTypeDecl {
+    pub name: String,
+    #[serde(default)]
+    pub schema: Vec<Field>,
+}

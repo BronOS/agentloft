@@ -1,0 +1,214 @@
+use serde_json::{Value, json};
+
+use super::*;
+
+fn minimal() -> Value {
+    json!({
+        "api": 2,
+        "id": "dev.example.notes",
+        "name": "Notes",
+        "version": "1.0.0",
+        "sdk": "^1.0",
+        "scope": "project",
+        "main": "main.ts"
+    })
+}
+
+fn full() -> Value {
+    json!({
+        "api": 2,
+        "id": "dev.example.editor",
+        "name": "Editor",
+        "version": "1.2.3-beta.1",
+        "sdk": "^1.0",
+        "scope": "app",
+        "main": "dist/main.js",
+        "description": "Edits files.",
+        "homepage": "https://example.dev/editor",
+        "icon": "pen",
+        "guests": { "aware": true },
+        "setup": { "steps": [{ "id": "sign-in", "title": "Sign in", "text": "Connect your account.", "button": "Connect" }], "check": true },
+        "capabilities": {
+            "net": ["api.example.dev", "accounts.example.dev", "public", "$setting:server"],
+            "files": [{ "root": "$project", "access": "write", "also": [".git/"] }, { "root": "$setting:notes", "access": "read" }],
+            "run": ["git", "/usr/bin/rg", "$setting:lsp"],
+            "protocol": ["notify", "terminals.open", "terminals.read", "links.open"],
+            "oauth": ["accounts.example.dev"]
+        },
+        "contributes": {
+            "views": [{ "id": "editor", "page": "views/editor/index.html", "hosts": ["tab", "zone"], "title": "Editor", "zone": "right", "keys": ["Ctrl+Shift+KeyD"] }],
+            "actions": [
+                { "id": "edit", "label": "Edit", "place": "tabMenu" },
+                { "id": "save", "label": "Save", "place": "viewFrame", "view": "editor" }
+            ],
+            "commands": [{ "name": "edit", "summary": "Open a file in the editor.", "stdin": true }],
+            "skills": [{ "dir": "skills/editing" }],
+            "settings": { "fields": [
+                { "key": "server", "type": "host", "label": "Server" },
+                { "key": "notes", "type": "folder", "label": "Notes folder", "access": "read" },
+                { "key": "lsp", "type": "argv", "label": "Language server", "default": ["gopls"] },
+                { "key": "token", "type": "secret", "label": "Token" },
+                { "key": "theme", "type": "choice", "label": "Theme", "options": [{ "id": "a", "label": "A" }], "default": "a" },
+                { "key": "servers", "type": "list", "label": "Servers", "of": [{ "key": "name", "type": "string", "label": "Name" }] }
+            ] },
+            "services": { "provides": { "editor": "1.0" }, "uses": { "reviewer": "^1.1" }, "collects": ["file-opener"] },
+            "overlayTypes": [{ "name": "diff", "schema": [{ "key": "path", "type": "string", "label": "Path" }] }]
+        }
+    })
+}
+
+fn check(v: Value) -> Result<Manifest, ManifestError> {
+    let m = Manifest::parse(&v.to_string())?;
+    m.validate(&ValidateOptions::default())?;
+    Ok(m)
+}
+
+fn refused(v: Value) -> ManifestError {
+    check(v).expect_err("refused")
+}
+
+/// `v` with the value at `path` (object keys and array indexes) set, made if its parent is an object.
+fn with(mut v: Value, path: &[&str], value: Value) -> Value {
+    let (last, parent) = path.split_last().expect("a path");
+    let pointer: String = parent.iter().map(|p| format!("/{p}")).collect();
+    match v.pointer_mut(&pointer).expect("the parent exists") {
+        Value::Array(items) => items[last.parse::<usize>().expect("an index")] = value,
+        Value::Object(map) => {
+            map.insert((*last).to_string(), value);
+        }
+        _ => panic!("{pointer} holds no fields"),
+    }
+    v
+}
+
+#[test]
+fn a_minimal_and_a_full_manifest_pass() {
+    check(minimal()).unwrap();
+    check(full()).unwrap();
+}
+
+#[test]
+fn an_unknown_field_is_refused() {
+    let e = refused(with(minimal(), &["colour"], json!("red")));
+    assert!(e.message.contains("unknown field"), "{e}");
+    let e = refused(with(full(), &["contributes", "views", "0", "hostsSlots"], json!(true)));
+    assert!(e.message.contains("unknown field"), "{e}");
+}
+
+#[test]
+fn api_1_is_refused_with_its_words() {
+    let mut v = minimal();
+    v["api"] = json!(1);
+    v["cc"] = json!("anything");
+    let e = refused(v);
+    assert_eq!((e.field.as_str(), e.message.as_str()), ("api", API_1_WORDS));
+    assert_eq!(refused(with(minimal(), &["api"], json!(3))).field, "api");
+}
+
+#[test]
+fn agentloft_ids_only_from_the_bundled_root() {
+    let v = with(minimal(), &["id"], json!("agentloft.team"));
+    let m = Manifest::parse(&v.to_string()).unwrap();
+    assert_eq!(m.validate(&ValidateOptions::default()).unwrap_err().field, "id");
+    m.validate(&ValidateOptions { bundled: true }).unwrap();
+    for bad in ["notes", "Dev.example.notes", "dev..notes", "dev.exa mple", &format!("dev.{}", "a".repeat(64))] {
+        assert_eq!(refused(with(minimal(), &["id"], json!(bad))).field, "id", "{bad}");
+    }
+}
+
+#[test]
+fn a_field_newer_than_the_sdk_floor_is_refused() {
+    let mut u = Used { floor: (1, 0), paths: vec!["contributes.actions[].place=viewFrame".into()] };
+    u.check().unwrap();
+    // A field a later minor adds: a 1.0 plugin may not use it.
+    u.floor = (0, 9);
+    let e = u.check().unwrap_err();
+    assert_eq!(e.message, "`viewFrame` needs `sdk: ^1.0`");
+}
+
+#[test]
+fn a_secret_with_a_default_is_refused() {
+    let v = with(
+        minimal(),
+        &["contributes"],
+        json!({ "settings": { "fields": [{ "key": "token", "type": "secret", "label": "Token", "default": "x" }] } }),
+    );
+    assert!(refused(v).message.contains("no default"));
+}
+
+#[test]
+fn a_core_command_name_is_refused() {
+    for name in CORE_COMMANDS {
+        let v = with(minimal(), &["contributes"], json!({ "commands": [{ "name": name, "summary": "x" }] }));
+        assert!(refused(v).message.contains("agentloft itself"), "{name}");
+    }
+}
+
+#[test]
+fn reserved_rights_are_refused() {
+    for right in ["agents.read", "agents.open", "agents.send", "rooms"] {
+        let v = with(minimal(), &["capabilities"], json!({ "protocol": [right] }));
+        assert!(refused(v).message.contains("reserved"), "{right}");
+    }
+}
+
+#[test]
+fn a_setting_grant_must_name_a_setting_of_its_type() {
+    let v = with(full(), &["capabilities", "run", "2"], json!("$setting:server"));
+    assert!(refused(v).message.contains("names no setting"));
+    let v = with(full(), &["capabilities", "net", "3"], json!("$setting:nope"));
+    assert!(refused(v).message.contains("names no setting"));
+}
+
+#[test]
+fn an_oauth_host_must_be_in_net() {
+    let v = with(full(), &["capabilities", "oauth"], json!(["login.example.dev"]));
+    assert!(refused(v).message.contains("capabilities.net"));
+}
+
+#[test]
+fn paths_stay_inside_the_package() {
+    for bad in ["../main.ts", "/main.ts", "a/../../main.ts", "main.py", "a\\b.ts"] {
+        assert_eq!(refused(with(minimal(), &["main"], json!(bad))).field, "main", "{bad}");
+    }
+}
+
+#[test]
+fn hosts_are_dns_names() {
+    for bad in ["127.0.0.1", "localhost", "-a.example", "a.example:0", "a.example:99999", "http://a.example"] {
+        let v = with(minimal(), &["capabilities"], json!({ "net": [bad] }));
+        assert!(check(v).is_err(), "{bad}");
+    }
+    check(with(minimal(), &["capabilities"], json!({ "net": ["a.example:8443"] }))).unwrap();
+}
+
+#[test]
+fn chords_are_in_keymap_order() {
+    assert!(chord("Ctrl+Shift+KeyD") && chord("Meta+Enter") && chord("KeyK"));
+    assert!(!chord("Shift+Ctrl+KeyD") && !chord("Ctrl+Ctrl+KeyD") && !chord("Ctrl+") && !chord("Hyper+KeyD"));
+}
+
+#[test]
+fn versions_are_semver() {
+    for good in ["1.0.0", "0.1.12", "1.0.0-dev", "2.3.4-rc.1"] {
+        assert!(semver(good), "{good}");
+    }
+    for bad in ["1.0", "01.0.0", "1.0.0+build", "1.0.0-", "v1.0.0"] {
+        assert!(!semver(bad), "{bad}");
+    }
+}
+
+#[test]
+fn the_sdk_range_is_caret_major_minor() {
+    for bad in ["1.0", ">=1.0", "^1", "^1.0.0", "*"] {
+        assert_eq!(refused(with(minimal(), &["sdk"], json!(bad))).field, "sdk", "{bad}");
+    }
+    assert_eq!(check(with(minimal(), &["sdk"], json!("^1.2"))).unwrap().sdk_floor(), Some((1, 2)));
+}
+
+#[test]
+fn core_commands_are_reserved() {
+    for name in ["open", "overlay", "service", "plugin", "help", "secrets", "agent", "room", "hook"] {
+        assert!(CORE_COMMANDS.contains(&name), "{name}");
+    }
+}
