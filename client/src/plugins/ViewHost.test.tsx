@@ -187,6 +187,17 @@ describe('a plugin’s settings view', () => {
     expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 9 } })
     expect(document.querySelector('.vframe[data-placement="9"] iframe')?.getAttribute('src')).toMatch(/^\/v\/tk2\/.*#al=n2\./)
   })
+
+  it('keeps the space before the next group: its frame layer is inside its own group', () => {
+    renderInApp(
+      <>
+        <SettingsView placement={9} />
+        <section className="al-set-group" aria-label="Permissions" />
+      </>,
+      { live: true, views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })] },
+    )
+    expect(screen.getByRole('region', { name: 'Rules' }).nextElementSibling).toBe(screen.getByRole('region', { name: 'Permissions' }))
+  })
 })
 
 describe('the keys a view’s page keeps', () => {

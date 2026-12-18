@@ -361,8 +361,9 @@ export function SettingsView({ placement }: { placement: PlacementId }): ReactNo
         <div className="al-set-card sv" data-plugin={v?.plugin}>
           <ViewPlace placement={placement} />
         </div>
+        {/* Inside the group (the layer is fixed), so the next group keeps its space after this one. */}
+        <ViewLayer placements={[placement]} />
       </section>
-      <ViewLayer placements={[placement]} />
     </HostsContext.Provider>
   )
 }
