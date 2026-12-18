@@ -22,6 +22,7 @@ pub mod work;
 
 // Installs and data: the registry, staging, the index, packages, approval words, secrets, storage, settings.
 pub mod git;
+pub mod home;
 pub mod index;
 pub mod install;
 pub mod package;
