@@ -88,8 +88,12 @@ mod listing {
 
     /// A project plugin `dev.t.<id>` on in both projects, reading terminals when `read`.
     fn install(r: &Rig, id: &str, read: bool) -> tempfile::TempDir {
+        install_with(r, id, if read { json!(["terminals.read"]) } else { json!([]) })
+    }
+
+    /// A project plugin `dev.t.<id>` on in both projects, with these protocol rights.
+    fn install_with(r: &Rig, id: &str, protocol: Value) -> tempfile::TempDir {
         let pkg = tempfile::tempdir().unwrap();
-        let protocol = if read { json!(["terminals.read"]) } else { json!([]) };
         let id = format!("dev.t.{id}");
         write_manifest(
             pkg.path(),
@@ -174,5 +178,76 @@ mod listing {
         let last = names(&seen.last().unwrap()["snapshot"]);
         assert_eq!(last.iter().map(|(t, _, _)| *t).collect::<Vec<_>>(), [u64::from(first.0), u64::from(second.0)]);
         assert!(seen.iter().all(|s| names(&s["snapshot"]).len() <= 2), "never another project's: {seen:?}");
+    }
+
+    fn layout_of(r: &Rig, project: &ProjectId) -> agentloft_protocol::Layout {
+        let full = r.state.model.snapshot(r.state.live_status().as_ref(), &mut || 0);
+        full.layouts.into_iter().find(|l| &l.project == project).unwrap().layout
+    }
+
+    async fn wait_for(r: &Rig, sub: SubId, n: usize) -> Vec<Value> {
+        for _ in 0..400 {
+            let seen = r.hosts.signals(sub);
+            if seen.len() >= n {
+                return seen;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        r.hosts.signals(sub)
+    }
+
+    #[tokio::test]
+    async fn a_plugin_opens_a_terminal_where_it_asks() {
+        let r = rig(&[]);
+        let (_a, _b) = (install_with(&r, "opens", json!(["terminals.open"])), install(&r, "blind", true));
+        let host = r.host("opens", &r.p1);
+        let open = |extra: Value| {
+            let mut p = json!({ "launch": { "kind": "shell" }, "title": "Build" });
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            r.call(&host, "host.terminals.open", p)
+        };
+        let t = |v: &Value| TerminalId(u32::try_from(v["terminal"].as_u64().unwrap()).unwrap());
+        let first = t(&open(json!({})).await.unwrap());
+        let record = r.state.model.terminal_records().into_iter().find(|x| x.id == first).unwrap();
+        assert_eq!((record.project, record.opened_by), (r.p1.clone(), host.clone()), "in its project, by it");
+        assert_eq!(layout_of(&r, &r.p1).main.last(), Some(&agentloft_protocol::Top::Pane { terminal: first }));
+        // A key answers the terminal it opened.
+        let keyed = t(&open(json!({ "key": "k" })).await.unwrap());
+        assert_eq!(t(&open(json!({ "key": "k" })).await.unwrap()), keyed);
+        assert_ne!(t(&open(json!({ "key": "other" })).await.unwrap()), keyed);
+        // Over the project: the stack's top, opened by the plugin.
+        let over = t(&open(json!({ "place": { "kind": "overlay" } })).await.unwrap());
+        let top = layout_of(&r, &r.p1).overlays.last().cloned().unwrap();
+        assert_eq!(top.shows, agentloft_protocol::Docked::terminal(over));
+        assert_eq!(top.opener, agentloft_protocol::Opener::Plugin { plugin: PluginId("dev.t.opens".into()) });
+        let beside = t(&open(json!({ "place": { "kind": "beside", "terminal": first } })).await.unwrap());
+        assert!(layout_of(&r, &r.p1).main.iter().all(|top| *top != agentloft_protocol::Top::Pane { terminal: beside }));
+        let cwd = open(json!({ "cwd": { "root": { "kind": "project" }, "path": "" } })).await.unwrap_err();
+        assert_eq!(cwd.reason.as_deref(), Some("notBuilt"));
+        let blind = r.host("blind", &r.p1);
+        let refused = r.call(&blind, "host.terminals.open", json!({ "launch": { "kind": "shell" } })).await;
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Refused, "without terminals.open");
+    }
+
+    #[tokio::test]
+    async fn a_plugin_closes_only_its_untyped_terminal() {
+        let r = rig(&[]);
+        let _a = install_with(&r, "opens", json!(["terminals.open"]));
+        let host = r.host("opens", &r.p1);
+        let person = open(&r, &r.p1, &Identity::LocalShell);
+        let close = |t: TerminalId| r.call(&host, "host.terminals.close", json!({ "terminal": t }));
+        assert_eq!(close(person).await.unwrap_err().code, ErrorCode::Refused, "the person's");
+        let mut agent = NewTerminal::tab(&r.p1, Launch::Shell, None, &host);
+        agent.agent = Some(agentloft_protocol::AgentId("claude".into()));
+        let typed = r.state.records.create_terminal(agent).unwrap().record().unwrap().id;
+        r.state.records.opened(typed);
+        assert_eq!(close(typed).await.unwrap_err().code, ErrorCode::Refused, "an agent's");
+        let opened = r.call(&host, "host.terminals.open", json!({ "launch": { "kind": "shell" } })).await.unwrap();
+        let own = TerminalId(u32::try_from(opened["terminal"].as_u64().unwrap()).unwrap());
+        let sub = SubId(u32::try_from(opened["sub"].as_u64().unwrap()).unwrap());
+        close(own).await.unwrap();
+        let seen = wait_for(&r, sub, 1).await;
+        assert_eq!(seen.last(), Some(&json!({ "closed": { "how": "closed" } })), "its outcome: {seen:?}");
+        assert!(r.state.model.terminal_records().iter().all(|x| x.id != own));
     }
 }
