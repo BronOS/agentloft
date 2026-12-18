@@ -29,6 +29,7 @@ pub mod outbox;
 pub mod plugins {
     pub mod deno;
     pub mod link;
+    pub mod procs;
 }
 pub mod ports;
 pub mod projects;
