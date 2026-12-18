@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Probe panel</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="panel.css" />
+    <script type="module" src="panel.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Probe panel</h1>
+      <dl aria-label="What the page knows">
+        <dt>Host</dt><dd><output aria-label="Host" id="host">…</output></dd>
+        <dt>Size</dt><dd><output aria-label="Size" id="size">…</output></dd>
+        <dt>Access</dt><dd><output aria-label="Access" id="access">…</output></dd>
+        <dt>Client</dt><dd><output aria-label="Client" id="client">…</output></dd>
+        <dt>Params</dt><dd><output aria-label="Params" id="params">…</output></dd>
+        <dt>Backend</dt><dd><output aria-label="Backend" id="backend">…</output></dd>
+        <dt>Greeting</dt><dd><output aria-label="Greeting" id="greeting">…</output></dd>
+        <dt>Reconnects</dt><dd><output aria-label="Reconnects" id="reconnects">0</output></dd>
+        <dt>Key</dt><dd><output aria-label="Key" id="key">none</output></dd>
+        <dt>Theme</dt><dd><output aria-label="Theme" id="theme">…</output></dd>
+      </dl>
+
+      <section aria-label="Counter">
+        <button type="button" id="count">Count</button>
+        <output aria-label="Count" id="counted">0</output>
+      </section>
+
+      <section aria-label="Backend">
+        <button type="button" id="ping">Ping backend</button>
+        <output aria-label="Pong" id="pong">none</output>
+        <output aria-label="Pressed" id="pressed">none</output>
+      </section>
+
+      <section aria-label="Gestures">
+        <label>Link <input id="url" type="url" value="" /></label>
+        <button type="button" id="open">Open link</button>
+        <button type="button" id="copy">Copy text</button>
+        <output aria-label="Effect" id="effect">none</output>
+      </section>
+
+      <section aria-label="Bytes">
+        <button type="button" id="big">Load a 5 MiB blob</button>
+        <output aria-label="Blob" id="blob">none</output>
+        <button type="button" id="up">Upload a blob</button>
+        <output aria-label="Upload" id="upload">none</output>
+      </section>
+
+      <section aria-label="Sandbox">
+        <button type="button" id="sandbox">Probe the sandbox</button>
+        <ul aria-label="Sandbox results" id="sandbox-results"></ul>
+        <button type="button" id="leave">Leave this page</button>
+        <iframe
+          title="Nested original"
+          sandbox=""
+          srcdoc="<!doctype html><img alt='Nested dot' width='4' height='4' src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGNQ6nj3HxkzkC4AAGmHKXE4JewdAAAAAElFTkSuQmCC'>"
+        ></iframe>
+      </section>
+
+      <section aria-label="Editing">
+        <label><input type="checkbox" id="dirty" /> Unsaved changes</label>
+        <button type="button" id="modal-open">Open in-page dialog</button>
+        <div role="dialog" aria-label="In-page dialog" id="modal" hidden>
+          <p>Esc closes this, not the overlay.</p>
+        </div>
+      </section>
+
+      <ul aria-label="Messages" id="log"></ul>
+    </main>
+  </body>
+</html>

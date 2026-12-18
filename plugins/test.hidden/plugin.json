@@ -1,0 +1,139 @@
+{
+  "api": 2,
+  "id": "test.hidden",
+  "name": "Test hidden",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "project",
+  "main": "backend/main.ts",
+  "description": "A copy of the test runtime plugin that is not guest-aware. For agentloft's own tests.",
+  "capabilities": {
+    "net": [
+      "public",
+      "$setting:host"
+    ],
+    "files": [
+      {
+        "root": "$project",
+        "access": "read"
+      },
+      {
+        "root": "$data",
+        "access": "write"
+      },
+      {
+        "root": "$setting:exportDir",
+        "access": "write"
+      }
+    ],
+    "run": [
+      "git",
+      "$setting:tool"
+    ],
+    "protocol": [
+      "notify",
+      "terminals.open",
+      "terminals.read",
+      "links.open"
+    ]
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "panel",
+        "page": "view/index.html",
+        "title": "Hidden panel",
+        "hosts": [
+          "zone",
+          "tab",
+          "overlay",
+          "slot",
+          "settings"
+        ],
+        "zone": "right",
+        "keys": [
+          "Ctrl+Shift+KeyY"
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "id": "ping",
+        "label": "Ping (hidden)",
+        "place": "viewFrame",
+        "view": "panel"
+      },
+      {
+        "id": "hover",
+        "label": "Probe this terminal (hidden)",
+        "place": "terminalHover"
+      },
+      {
+        "id": "file-tool",
+        "label": "Probe this file (hidden)",
+        "place": "overlayToolbar",
+        "overlayType": "file"
+      },
+      {
+        "id": "open-panel",
+        "label": "Open the probe panel (hidden)",
+        "place": "palette"
+      },
+      {
+        "id": "tab-menu",
+        "label": "Probe this tab (hidden)",
+        "place": "tabMenu"
+      },
+      {
+        "id": "switch",
+        "label": "Probe from the switcher (hidden)",
+        "place": "tabSwitch"
+      }
+    ],
+    "commands": [
+      {
+        "name": "probe-hidden",
+        "summary": "Ask the hidden test plugin",
+        "usage": "probe-hidden <verb> [args...]",
+        "stdin": true
+      }
+    ],
+    "settings": {
+      "fields": [
+        {
+          "key": "greeting",
+          "type": "string",
+          "label": "Greeting",
+          "default": "hello",
+          "maxLength": 80,
+          "perProject": true
+        },
+        {
+          "key": "token",
+          "type": "secret",
+          "label": "Token"
+        },
+        {
+          "key": "exportDir",
+          "type": "folder",
+          "label": "Export folder"
+        },
+        {
+          "key": "tool",
+          "type": "program",
+          "label": "Extra tool"
+        },
+        {
+          "key": "host",
+          "type": "host",
+          "label": "Extra host"
+        }
+      ]
+    },
+    "services": {
+      "uses": {
+        "test-echo": "^1.0"
+      }
+    }
+  }
+}

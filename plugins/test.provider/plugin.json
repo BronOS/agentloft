@@ -1,0 +1,17 @@
+{
+  "api": 2,
+  "id": "test.provider",
+  "name": "Test provider",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Provides the test-echo service. For agentloft's own tests.",
+  "guests": { "aware": true },
+  "contributes": {
+    "commands": [
+      { "name": "provider-probe", "summary": "Ask the test provider plugin", "usage": "provider-probe <verb> [args...]", "stdin": false }
+    ],
+    "services": { "provides": { "test-echo": "1.0" } }
+  }
+}
