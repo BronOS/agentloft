@@ -1,6 +1,6 @@
 //! A plugin's log (ADR 0024, "Log"): one file a plugin, `<data>/plugins/logs/<id>.log` at 0600, holding its hosts'
-//! stderr and what they wrote with `ctx.log`. Each line says when, which host (the project's id, or `app`) and which
-//! source (`stderr`, or `log.<level>`); control characters other than tab are stripped and a line is cut at
+//! stderr, what they wrote with `ctx.log`, and when the daemon started, stopped or restarted each host and why. Each line says when, which host (the project's id, or `app`) and which
+//! source (`stderr`, `log.<level>`, or `agentloft` for the daemon's own lines); control characters other than tab are stripped and a line is cut at
 //! [`MAX_LINE`] bytes. Before a write would take the file past [`ROTATE_AT`], it becomes `<id>.log.1` (replacing the
 //! older one) and a new file starts. Nothing a plugin writes reaches the daemon's own stderr or `access.log`.
 
@@ -36,12 +36,15 @@ pub enum Level {
 pub enum Source {
     Stderr,
     Log(Level),
+    /// The daemon's own line about the backend: started, stopped, crashed.
+    Agentloft,
 }
 
 impl Source {
     fn name(self) -> &'static str {
         match self {
             Source::Stderr => "stderr",
+            Source::Agentloft => "agentloft",
             Source::Log(Level::Debug) => "log.debug",
             Source::Log(Level::Info) => "log.info",
             Source::Log(Level::Warn) => "log.warn",

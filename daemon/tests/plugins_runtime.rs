@@ -278,3 +278,45 @@ async fn a_childs_aloft_acts_as_the_child_never_the_owner() {
         "the child's aloft ran as {principal}: {answer}"
     );
 }
+
+/// The plugin's log says when agentloft started, stopped and restarted its backend, and when it crashed: a line of
+/// its own (source `agentloft`) for each, under the project's host.
+#[tokio::test]
+async fn the_log_says_when_the_backend_started_stopped_and_crashed() {
+    let folder = Folder::new("rt-lifelog");
+    let d = plugins::start(&folder.0, json!({}));
+    let project = with_bench_plugin(&d, &folder.0.join("work")).await;
+    assert_eq!(verb(&d, &project, "echo", "a").await["ok"], true);
+    restart(&d, &project).await;
+    assert_eq!(verb(&d, &project, "echo", "b").await["ok"], true);
+    let crashed = plugins::run_command(&d, &project, "bench", &["exit", "3"]).await;
+    assert!(crashed.get("error").is_some(), "{crashed}");
+    let ours = |log: &[String]| -> Vec<String> {
+        log.iter()
+            .filter_map(|line| {
+                let mut parts = line.splitn(4, ' ');
+                let (_at, host, source, text) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+                (source == "agentloft").then(|| format!("{host} {text}"))
+            })
+            .collect()
+    };
+    // The crash's line may land just after the command's answer.
+    let mut lines = Vec::new();
+    for _ in 0..200 {
+        lines = ours(&plugins::plugin_log(&d, PLUGIN).await);
+        if lines.len() >= 4 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let want = [
+        format!("{project} started (pid "),
+        format!("{project} stopped: restart ("),
+        format!("{project} started (pid "),
+        format!("{project} crashed: "),
+    ];
+    assert_eq!(lines.len(), want.len(), "{lines:#?}");
+    for (line, start) in lines.iter().zip(&want) {
+        assert!(line.starts_with(start.as_str()), "{line:?} starts with {start:?}: {lines:#?}");
+    }
+}

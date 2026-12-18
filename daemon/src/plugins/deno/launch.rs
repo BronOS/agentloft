@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
 use super::{Dirs, HEAP_MB, Knobs};
-use crate::plugins::log::{Lines, PluginLog, parse};
+use crate::plugins::log::{Lines, PluginLog, Source, parse};
 use crate::plugins::ports::{HostKey, Registry};
 use crate::plugins::supervisor::{Exit, Launch, Launched, Process};
 use crate::ports::Clock;
@@ -359,6 +359,13 @@ impl DenoLaunch {
 }
 
 impl Launch for DenoLaunch {
+    fn note(&self, key: &HostKey, text: &str) {
+        if let Some(log) = self.log(&key.plugin) {
+            let host = key.project.as_ref().map(|p| p.0.as_str());
+            log.lock().expect("log lock").write(self.clock.now(), host, Source::Agentloft, text);
+        }
+    }
+
     fn launch(&self, key: &HostKey) -> Result<Launched, WireError> {
         let deno = self.pin.find(self.deno_path.as_deref(), PINS)?;
         let runtime = self.runtime()?;

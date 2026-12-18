@@ -374,3 +374,51 @@ async fn daemon_exit_leaves_no_host() {
     assert!(t.elapsed() <= Duration::from_secs(8));
     assert_eq!(state(&r), HostState::Absent);
 }
+
+/// The plugin's log says when the daemon started, stopped, crashed and restarted its backend, and why.
+#[tokio::test(start_paused = true)]
+async fn the_log_says_each_start_stop_crash_and_restart() {
+    let r = crashing();
+    let view = held(&r).await;
+    crash_and_wait(&r).await;
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    until(&r, HostState::Ready).await;
+    drop(view);
+    r.sup.stop(&r.key.plugin, None, StopReason::Disabled).await;
+    let notes = r.launch.notes.lock().unwrap().clone();
+    assert_eq!(
+        notes,
+        [
+            "started",
+            "crashed: exited (exit code 1); it restarts in 1 s",
+            "restarted after a crash",
+            "stopped: restart (signal TERM)",
+            "restarted",
+            "stopped: turned off (signal TERM)",
+        ]
+    );
+}
+
+/// A failure and the restart that clears it are in the log too.
+#[tokio::test(start_paused = true)]
+async fn the_log_says_why_a_backend_failed() {
+    let r = crashing();
+    let _view = held(&r).await;
+    for _ in 0..3 {
+        crash_and_wait(&r).await;
+    }
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Failed).await;
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    until(&r, HostState::Ready).await;
+    let notes = r.launch.notes.lock().unwrap().clone();
+    let tail: Vec<&str> = notes.iter().rev().take(3).rev().map(String::as_str).collect();
+    assert_eq!(
+        tail,
+        [
+            "crashed: exited (exit code 1); failed: 4 crashes within 5 minutes, restart it from its page",
+            "restart asked: the failure is cleared",
+            "restarted",
+        ]
+    );
+}
