@@ -289,6 +289,30 @@ async fn the_stop_hook_runs_inside_its_grace() {
     assert_eq!(std::fs::read_to_string(data_dir.join("stopped-by-idle")).unwrap().trim(), "idle");
 }
 
+/// The SDK's `StopReason` includes `uninstall`: an uninstall that keeps the data runs the stop hook with it, as a
+/// restart and turning it off do (`the_stop_hook_runs_inside_its_grace`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stop_hook_runs_on_uninstall() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let marked = w.probe(&["mark-on-stop", "stopped-by-uninstall"]).await;
+    ok(&marked);
+    let data_dir = PathBuf::from(marked["dataDir"].as_str().expect("the plugin's data folder"));
+
+    let mut ws = plugins::owner(&w.d).await;
+    let gone = ws.call("plugin.uninstall", json!({"plugin": RUNTIME, "deleteData": false})).await;
+    assert!(gone.get("result").is_some(), "{gone}");
+    // The plugin is unknown now (its status is refused): the mark is the one sign of the hook.
+    let mark = data_dir.join("stopped-by-uninstall");
+    let deadline = Instant::now() + STATE;
+    while !mark.exists() {
+        assert!(Instant::now() < deadline, "the stop hook wrote nothing in {}\n{}", data_dir.display(), w.log());
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&mark).unwrap().trim(), "uninstall");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_plugin_calls_an_app_plugin_service() {
     let w = World::new(2).await;
