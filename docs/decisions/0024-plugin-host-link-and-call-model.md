@@ -1,7 +1,7 @@
 # 0024. A plugin host talks over its own pipes, as a principal of the one router
 
-Status: accepted (2026-12-17, Step 3.3 design, sections 2 and 3; decision D20). Refines ADR 0011: a plugin host has no
-token, its children do; "guest-originated" is carried as a cause, and a cause is cooperative.
+Status: accepted (2026-12-17, Step 3.3 design, sections 2 and 3; decisions D20, D32, D33, D43). Refines ADR 0011: a
+plugin host has no token, its children do; "guest-originated" is carried as a cause, and a cause is cooperative.
 
 ## Context
 Foundations said a plugin backend is a Deno child of the daemon that "asks", and that every transport sits under one
@@ -25,25 +25,31 @@ those are: a plugin's own poll and its answer to a guest's click look the same.
   call is refused on the next.
 - **Every `ctx` call is a protocol method through the one router**, with a capability and a target like any other.
   There is no second door. A plugin never reaches access, installs, core settings, another plugin's data or the stop of
-  the daemon: the grant rule has no arm for it there.
+  the daemon, and that holds twice (D32). The router lets a plugin's host call only `host.*` methods and
+  `system.ping`, before any grant is read; and the grant rule has no arm for a plugin on any core capability (a
+  host's terminal methods have capabilities of their own).
 - **The daemon calls a host with `plugin.call { call, kind, from, deadline, payload }`**, a directed event answered
   by `host.reply`. The kinds: a view's connect, message, disconnect, shown and hidden, an action, a command, a service
   call and event, a timer, a setup step, the check, the send text, stop and abort. Build's interface task added one:
-  `signal`, which carries what a `watch` or a handle's outcome delivers and is not answered. The daemon holds every
-  deadline; the first caller is always answered.
+  `signal`, which carries what a `watch` or a handle's outcome delivers. A view's disconnect, shown and hidden, an
+  abort and a signal are not answered; the others are. The daemon holds every deadline; the first caller is always
+  answered.
 - **`From` is the daemon's.** Every handler gets who asked: an owner, a guest (read or write), an agent, the local
   shell or a plugin, with the client and the project. It is never read from a payload.
-- **Causes.** The host library runs each handler in an async context holding its `From`, and every `ctx` call made
-  from it names that call. The daemon then applies the narrower rights of the cause: for a guest's, no spawn, no send
-  to an agent, no link, no clipboard. A cause must name a call still pending to that host; no cause means the plugin's
-  own work. **This is cooperative:** it keeps a correct plugin from acting for a guest beyond the guest's rights. A
-  hostile plugin can drop the tag, and then it acts as itself, which is never wider than its approved grants. The
-  boundary for what a plugin may start is the approval of its `run` list (ADR 0003).
-- **Children.** A process the daemon starts for a plugin gets a child token (ADR 0011), and `aloft` inside it acts
-  for that plugin. The daemon tells it apart from the host: a child's identity names the plugin and the child, and it
-  may run plugin commands, nothing more. No `ctx` method is reachable off the host's own pipes.
-- **Bytes.** One pipe carries file content, blobs and process streams beside the calls: chunks of at most 256 KiB,
-  with credit per stream, interleaved with JSON frames. Any frame counts as a sign of life, so a long read is never
+- **Causes.** The host library runs each handler in an async context holding its `From`, and every `ctx` call made from
+  it names that call. The daemon then applies the narrower rights of the cause. Only a guest's cause narrows in API 1.0:
+  no spawn, no send to an agent, no link, no clipboard, and (D33) no file write, remove or rename, no sign-in, no
+  terminal opened or revealed, no transfer, so a read guest never causes a write. A cause must name a call still pending
+  to that host; no cause means the plugin's own work. **This is cooperative:** it keeps a correct plugin from acting for
+  a guest beyond the guest's rights. A hostile plugin can drop the tag, and then it acts as itself, which is never wider
+  than its approved grants. The boundary for what a plugin may start is the approval of its `run` list (ADR 0003).
+- **Children.** A process the daemon starts for a plugin gets a child token (ADR 0011), and `aloft` inside it acts for
+  that plugin. The daemon tells it apart from the host: a child's identity names the plugin and the child, and the
+  router lets it call only `command.*` and `system.ping` (D32). No `ctx` method is reachable off the host's own pipes.
+- **Bytes.** One pipe carries file content, fetched bodies, blob bytes and process streams beside the calls: chunks
+  of at most 256 KiB, with credit per stream, interleaved with JSON frames, at most 32 open streams a host each way.
+  Bytes above 1 MiB between a host and the daemon travel as such a stream (64 MiB a file); blobs are for pages and
+  services (D43). Any frame counts as a sign of life, so a long read is never
   taken for a hang (10 s pings, 25 s of silence is a crash).
 - **A call that waits does not block its connection.** A host has at most 64 calls in flight. Tracing the code for
   Build found that every handler answered inline in its connection's loop, so the interface task gives the router an

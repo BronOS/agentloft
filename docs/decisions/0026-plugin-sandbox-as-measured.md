@@ -1,7 +1,7 @@
 # 0026. The plugin sandbox, as measured: the package is all that runs, files go through the daemon
 
-Status: accepted (2026-12-17, Step 3.3 design; decisions D12, D15, D16, D19). Refines ADR 0003 (which flags a plugin
-gets, and that project files are not among them) and ADR 0004 (what project scope fences).
+Status: accepted (2026-12-17, Step 3.3 design; decisions D12, D15, D16, D19, D35, D38, D39, D40, D45, D52). Refines ADR
+0003 (which flags a plugin gets, and that project files are not among them) and ADR 0004 (what project scope fences).
 
 ## Context
 ADR 0003 chose Deno and said a plugin's approved hosts and paths become `--allow-net`, `--allow-read` and
@@ -28,15 +28,20 @@ macOS was not measured.
   install and at every start of a linked plugin.
 - **Flags come from the stored approval, never from the manifest on disk.** One pure function builds them. A host
   gets read access to its package, the host library and its own data folder, write access to its own data folder,
-  an environment of its own (a private home and cache inside its data folder, nothing of the person's), a heap cap,
-  and never `--allow-run`, `--allow-ffi`, `--allow-sys`, `--allow-env`,
-  `--allow-import`, `--allow-scripts`, `--allow-all` or an inspector.
+  an environment of its own (a private home inside its data folder, nothing of the person's), a heap cap of 256
+  MiB, and never `--allow-run`, `--allow-ffi`, `--allow-sys`, `--allow-env`,
+  `--allow-import`, `--allow-scripts`, `--allow-all` or an inspector. Deno's cache and the import map live outside
+  every folder the plugin may write, read-only to it: what fences a plugin must not be writable by it (D45).
 - **Files go through the daemon (D15).** A plugin gets no Deno grant for a project's folder or for a folder from its
-  settings. `ctx.files` asks the daemon, which opens beneath the granted folder without following links and refuses
-  everything else: a link out is refused, not followed. Writes under `.git/`, `.claude/`, `.codex/`, `.envrc`,
-  `.vscode/` and `.idea/` are refused unless the manifest declares them (each runs code as the person), judged on the
-  resolved path at any depth. The fence is one function, property-tested, shared with the one read outside the grants
-  and with a child's working folder.
+  settings. `ctx.files` asks the daemon, which opens beneath the granted folder: a link that stays inside the grant
+  is followed, a link that leaves it is refused (D39). There is no check-then-open: on Linux the kernel resolves
+  beneath the folder (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS`), on macOS the daemon walks one
+  component at a time on held descriptors. Writes under `.git/`, `.claude/`, `.codex/`, `.envrc`, `.vscode/`,
+  `.idea/`, `.mcp.json`, `.husky/` and `.githooks/` are refused (each makes something run as the person), judged on
+  the resolved path at any depth, names compared case-folded and normalized on every system (D40). A manifest may
+  declare an exception on a `files` entry, for that exact path from the root, and the approval says so first. The
+  fence is one function, property-tested, shared with the one read outside the grants and with a child's working
+  folder.
 - **Net (D16).** The approved hosts become the allow list, always with a deny list: loopback, the private,
   link-local and carrier-grade IPv4 ranges, `0.0.0.0/8`, their IPv4-mapped IPv6 forms, `localhost`, `[::1]` and the
   daemon's own port. "Any public host" is never an
@@ -45,11 +50,16 @@ macOS was not measured.
 - **Programs** stay ADR 0003's: the daemon starts them, argv only, from the approved `run` list. A name resolves on
   the person's login-shell PATH as read once at start, absolute entries only, never inside the project or a folder the
   plugin may write. The environment is an allow list. A program a plugin runs is outside every fence, and the approval
-  says so first.
+  says so first. Each child runs under a reaper shim (the daemon's own binary in a hidden mode) that ends the child's
+  whole tree on stop and when the daemon dies (Linux; on macOS the group and a scan of its session, the limit
+  terminals have). The daemon is not a subreaper for everything: that would make every
+  terminal's orphans its own (D38).
 - **Lifecycle.** A host starts lazily (a view connecting, an action, a command, a service call, a kept timer; never an
   emitted event) and stops after 60 s without a hold (a connected view, a live child, a pending call, an explicit hold
-  with a reason). Stopping is a `stop` call with 5 s, then the group is ended. A crash restarts it after 1 s, 5 s and
-  30 s while holds exist; three in five minutes is `failed`.
+  with a reason). A plugin is turned on per project, and one that is on in no project does not run (D35). Stopping is
+  a `stop` call with 5 s, then the group is ended. A crash restarts it after 1 s, 5 s and 30 s while holds exist; the
+  fourth crash within five minutes is `failed`; a host that does not say it is ready within 10 s of its start has
+  crashed (D52).
 - **Scope (refining ADR 0004).** The project fence is now the daemon's, per call. Project scope still means one
   process, one data folder and one child cap per project. An app-scoped plugin may declare `files: $project` and
   names the project in each call.
@@ -57,6 +67,8 @@ macOS was not measured.
 ## Alternatives
 - **Deno's own path grants for the project** (ADR 0003's plan; not chosen): the spike showed links are followed out.
 - **Refusing a project whose tree links out of it** (not chosen): surprising, and a link can appear after the check.
+- **Refusing every link inside a project** (not chosen, D39): `CLAUDE.md -> AGENTS.md` and a package manager's
+  `node_modules` are links that stay inside.
 - **An egress proxy in the daemon for every plugin connection** (not chosen): the IPv4 deny list holds after DNS, so
   only the "any host" case needs the daemon.
 - **The system's Deno** (not chosen): the measurements above belong to one version.
