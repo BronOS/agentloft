@@ -337,6 +337,8 @@ pub enum Step<'a> {
         commit: &'a str,
         path: &'a str,
     },
+    /// Many objects in one run: `<commit>:<path>` lines on stdin.
+    ReadBatch,
 }
 
 impl SystemGit {
@@ -430,6 +432,7 @@ impl SystemGit {
                     ".".into(),
                 ]);
             }
+            Step::ReadBatch => a.extend([git_dir, "cat-file".into(), "--batch".into()]),
             Step::Read { commit, path } => a.extend([
                 git_dir,
                 "cat-file".into(),
@@ -451,12 +454,25 @@ impl SystemGit {
         watch: Option<(&Path, u64)>,
         max_out: u64,
     ) -> Result<Vec<u8>, GitError> {
+        self.run_with(stage, step, deadline, watch, max_out, None)
+    }
+
+    /// [`Self::run`], with `input` on git's stdin.
+    fn run_with(
+        &self,
+        stage: &Path,
+        step: &Step,
+        deadline: Instant,
+        watch: Option<(&Path, u64)>,
+        max_out: u64,
+        input: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, GitError> {
         let mut cmd = Command::new(&self.git);
         cmd.args(self.argv(stage, step))
             .env_clear()
             .envs(environment(&self.home))
             .current_dir(stage)
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // Its own group, so a timeout takes git's helpers (git-remote-https) too.
@@ -466,6 +482,12 @@ impl SystemGit {
             _ => GitError::Failed(e.to_string()),
         })?;
         let pid = child.id() as libc::pid_t;
+        if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+            // Written beside the reads, so a large batch never waits on a full pipe; closed when written.
+            std::thread::spawn(move || {
+                let _ = std::io::Write::write_all(&mut stdin, &bytes);
+            });
+        }
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
         let out = std::thread::spawn(move || {
@@ -486,6 +508,8 @@ impl SystemGit {
             unsafe { libc::kill(-pid, libc::SIGKILL) };
             let _ = child.wait();
         };
+        // A short first look, then longer ones up to POLL: a fast run is not held for a whole poll.
+        let mut pause = Duration::from_millis(1);
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
@@ -505,7 +529,8 @@ impl SystemGit {
                 kill(&mut child);
                 return Err(GitError::TooBig);
             }
-            std::thread::sleep(POLL);
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(POLL);
         };
         let out = out.join().unwrap_or_default();
         let said = err.join().unwrap_or_default();
@@ -549,15 +574,34 @@ impl Git for SystemGit {
         }
         let listing = self.run(stage, &Step::List { commit: &commit }, deadline, None, 8 * 1024 * 1024)?;
         let mut entries = parse_ls_tree(&listing)?;
-        // The file cap first: each link below costs a git process.
+        // The file cap first, then every link's target in one run.
         if entries.len() > INSTALL_LIMITS.files {
             return Err(GitError::TooManyFiles);
         }
-        for e in &mut entries {
-            if let EntryKind::Link { target } = &mut e.kind {
-                let path = e.path.clone();
-                let bytes = self.run(stage, &Step::Read { commit: &commit, path: &path }, deadline, None, 4096)?;
-                *target = String::from_utf8(bytes).map_err(|_| GitError::LinkOut(printable(&path)))?;
+        let links: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e.kind, EntryKind::Link { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        if !links.is_empty() {
+            let mut input = Vec::new();
+            for &i in &links {
+                let path = &entries[i].path;
+                if path.contains('\n') {
+                    return Err(GitError::BadPath(printable(path)));
+                }
+                input.extend_from_slice(format!("{commit}:{path}\n").as_bytes());
+            }
+            let max = links.len() as u64 * (LINK_MAX + 128);
+            let out = self.run_with(stage, &Step::ReadBatch, deadline, None, max, Some(input))?;
+            let targets = parse_batch(&out, links.len())?;
+            for (&i, target) in links.iter().zip(targets) {
+                let path = entries[i].path.clone();
+                let target = target.ok_or_else(|| GitError::LinkOut(printable(&path)))?;
+                entries[i].kind = EntryKind::Link {
+                    target: String::from_utf8(target).map_err(|_| GitError::LinkOut(printable(&path)))?,
+                };
             }
         }
         Ok(Fetched { commit, entries })
@@ -581,6 +625,35 @@ impl Git for SystemGit {
 
 /// `git ls-tree -r -l -z`: `<mode> SP <type> SP <object> SP+ <size> TAB <path> NUL`. A link's target is filled in
 /// later (it is a blob read separately).
+/// The longest link target read.
+const LINK_MAX: u64 = 4096;
+
+/// `cat-file --batch` output for `n` requests: each object's bytes (`None` for a missing one, or one longer than a link
+/// may be), in order.
+fn parse_batch(out: &[u8], n: usize) -> Result<Vec<Option<Vec<u8>>>, GitError> {
+    let bad = || GitError::Failed("git answered the batch in a form agentloft does not read".into());
+    let mut rest = out;
+    let mut got = Vec::with_capacity(n);
+    for _ in 0..n {
+        let nl = rest.iter().position(|&b| b == b'\n').ok_or_else(bad)?;
+        let header = std::str::from_utf8(&rest[..nl]).map_err(|_| bad())?;
+        rest = &rest[nl + 1..];
+        let mut fields = header.split(' ');
+        let (_oid, kind, size) = (fields.next(), fields.next(), fields.next());
+        let Some(size) = size.and_then(|s| s.parse::<usize>().ok()) else {
+            got.push(None); // "<name> missing" and the like
+            continue;
+        };
+        if rest.len() < size + 1 {
+            return Err(bad());
+        }
+        let body = &rest[..size];
+        rest = &rest[size + 1..];
+        got.push((kind == Some("blob") && size as u64 <= LINK_MAX).then(|| body.to_vec()));
+    }
+    Ok(got)
+}
+
 pub fn parse_ls_tree(out: &[u8]) -> Result<Vec<Entry>, GitError> {
     let bad = || GitError::Failed("git listed the tree in a form agentloft does not read".into());
     let mut entries = Vec::new();
@@ -905,6 +978,31 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
 
     fn soon() -> Instant {
         Instant::now() + Duration::from_secs(30)
+    }
+
+    /// Every link's target is read by one git run, not one each: a tag with many links costs a handful of runs.
+    #[test]
+    fn link_targets_are_read_in_one_run() {
+        let repo = Repo::new();
+        repo.write("plugin.json", "{}");
+        for i in 0..40 {
+            std::os::unix::fs::symlink("plugin.json", repo.dir.path().join(format!("l{i}"))).unwrap();
+        }
+        repo.commit();
+        repo.git(&["tag", "v1"]);
+        let (git, home) = real();
+        let log = home.path().join("runs");
+        let wrapper = home.path().join("git");
+        let text = format!("#!/bin/sh\necho run >> '{}'\nexec '{}' \"$@\"\n", log.display(), git.git.display());
+        crate::plugins::procs::env::write_executable(&wrapper, &text);
+        let git = SystemGit { git: wrapper, ..git };
+        let stage = tempfile::tempdir().unwrap();
+        let fetched =
+            git.fetch(&repo.url(), &Ref::Tag("v1".into()), stage.path(), soon(), INSTALL_LIMITS.bytes).unwrap();
+        let link = fetched.entries.iter().find(|e| e.path == "l7").unwrap();
+        assert_eq!(link.kind, EntryKind::Link { target: "plugin.json".into() });
+        let runs = std::fs::read_to_string(&log).unwrap().lines().count();
+        assert!(runs <= 5, "{runs} git runs for 40 links");
     }
 
     /// A git host that is not on the public internet (this machine, the person's network, a metadata address) is
