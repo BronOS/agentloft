@@ -386,6 +386,19 @@ impl Supervisor {
     }
 
     /// Waits until the backend is ready, or refuses.
+    /// Waits while the backend is stopping.
+    async fn until_stopped(&self, host: &Arc<Host>, deadline: tokio::time::Instant) -> Result<(), WireError> {
+        let mut changed = host.changed.subscribe();
+        while host.lock().state() == HostState::Stopping {
+            match tokio::time::timeout_at(deadline, changed.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return Err(backend_down("the backend is gone")),
+                Err(_) => return Err(WireError::new(ErrorCode::Timeout, "the backend did not stop in time")),
+            }
+        }
+        Ok(())
+    }
+
     async fn until_ready(&self, host: &Arc<Host>, deadline: tokio::time::Instant) -> Result<(), WireError> {
         let mut changed = host.changed.subscribe();
         loop {
@@ -655,13 +668,22 @@ impl Hosts for Supervisor {
         deadline: Instant,
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
         let host = self.host(&key);
-        if let Err(e) = self.start(&host) {
-            return async move { Err(e) }.boxed();
-        }
         let Some(me) = self.me.upgrade() else {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
         };
-        async move { me.call_ready(host, what, from, deadline).await }.boxed()
+        // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop.
+        if host.lock().state() != HostState::Stopping
+            && let Err(e) = self.start(&host)
+        {
+            return async move { Err(e) }.boxed();
+        }
+        async move {
+            let deadline_at = on_tokio(deadline);
+            me.until_stopped(&host, deadline_at).await?;
+            me.start(&host)?;
+            me.call_ready(host, what, from, deadline).await
+        }
+        .boxed()
     }
 
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {

@@ -54,7 +54,7 @@ impl Hub {
         let links = Arc::new(super::link::Links::default());
         let hosts = super::supervisor::build(deps, registry.clone(), links.clone());
         Hub {
-            work: super::work::Work::build(deps, hosts.clone()),
+            work: super::work::Work::build(deps, registry.clone(), hosts.clone()),
             hosts,
             registry,
             streams: links,
