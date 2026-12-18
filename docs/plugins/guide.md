@@ -126,7 +126,10 @@ const state = await view.request({ q: 'state' })
 - **Backend down**: while it restarts, `view.backend` is `down` and posts reject with `unavailable`; `onReconnect`
   fires when it is back. The page is not reloaded: its state is its own.
 - **Guests**: `view.params` is `undefined` in a guest's window, always. Have the backend tell the page what it needs,
-  checking `instance.from` in `onMessage`.
+  checking `instance.from` in `onMessage`. **A guest's page shows whatever the backend sends it**: before sending a
+  page anything private (a folder path, a setting, a terminal's text), check that instance's `from` (in `onMessage`,
+  or the list `ctx.views.watch` gives) and send a guest only what it may see. The page's own `view.from.access` tells
+  it what to show or ask for, but by then the data has arrived: the check that keeps it private is the backend's.
 - **Theme without a flash**: the URL's fragment carries the theme and scheme, applied before the first paint; the
   `--al-*` CSS variables follow `onTheme`. Link `/sdk/1/al.css` for the app's own look.
 - **Keys**: the page gets the keys it declared in the manifest (`onKey`); the app's own shortcuts are forwarded to the
