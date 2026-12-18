@@ -838,10 +838,22 @@ impl Hosts for Supervisor {
     }
 }
 
-/// The daemon's hosts. Not wired to Deno yet: the port refuses.
+/// The daemon's hosts. Not in the hub yet (it needs the registry the hub builds beside it): the port refuses.
 pub fn build(_: &Deps) -> Arc<dyn Hosts> {
     Arc::new(super::fake::NotBuilt)
 }
+
+/// The daemon's supervisor: hosts in the pinned Deno, their links served by the daemon.
+pub fn real(deps: &Deps, registry: Arc<dyn Registry>, port: u16) -> Arc<Supervisor> {
+    let mut launch =
+        super::deno::launch::DenoLaunch::new(deps.data.clone(), registry.clone(), deps.clock.clone(), port);
+    launch.deno_path = deps.knobs.deno_path.clone();
+    launch.heap_mb = deps.knobs.heap_mb;
+    let wire = wire::DaemonWire { daemon: deps.daemon.clone() };
+    Supervisor::new(registry, Arc::new(launch), Arc::new(wire), deps.clock.clone(), Timings::from_knobs(&deps.knobs))
+}
+
+pub mod wire;
 
 #[cfg(test)]
 mod tests;

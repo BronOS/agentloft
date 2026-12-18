@@ -16,6 +16,8 @@
 //!   maps `::ffff:a.b.c.d` to the IPv4 address before checking; IPv6 ranges cannot be listed, only single hosts.
 //! - The heap is capped; a host past it exits 133, which the supervisor counts as a crash.
 
+pub mod launch;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

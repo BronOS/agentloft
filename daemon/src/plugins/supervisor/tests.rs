@@ -1,50 +1,10 @@
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 
-use agentloft_protocol::{ActionTarget, PluginScope};
+use agentloft_protocol::ActionTarget;
 use serde_json::json;
 
 use super::*;
-use crate::plugins::host_fake::{Act, DirectWire, FakeLaunch, Script};
-use crate::plugins::ports::Reloaded;
-use crate::plugins::record::{PluginRecord, test_record};
-
-/// One plugin, on in p1.
-struct OneRecord(Arc<PluginRecord>, AtomicU32);
-
-impl Registry for OneRecord {
-    fn record(&self, id: &PluginId) -> Option<Arc<PluginRecord>> {
-        (id == &self.0.id).then(|| self.0.clone())
-    }
-    fn on_in(&self, _: &ProjectId) -> Vec<PluginId> {
-        vec![self.0.id.clone()]
-    }
-    fn package_dir(&self, _: &PluginId) -> Option<PathBuf> {
-        Some("/pkg".into())
-    }
-    fn data_dir(&self, _: &PluginId, _: Option<&ProjectId>) -> Option<PathBuf> {
-        Some("/data/app".into())
-    }
-    fn setting_root(&self, _: &PluginId, _: Option<&ProjectId>, _: &str) -> Option<super::super::ports::Granted> {
-        None
-    }
-    fn project_root(&self, _: &PluginId, _: &ProjectId) -> Option<super::super::ports::Granted> {
-        None
-    }
-    fn provider(&self, _: &ProjectId, _: &str) -> Option<PluginId> {
-        None
-    }
-    fn command(&self, _: &str) -> Option<PluginId> {
-        None
-    }
-    fn reload_linked(&self, _: &PluginId) -> Result<Reloaded, WireError> {
-        self.1.fetch_add(1, Ordering::SeqCst);
-        Ok(Reloaded::Current)
-    }
-    fn changes(&self) -> watch::Receiver<u64> {
-        watch::channel(0).1
-    }
-}
+use crate::plugins::host_fake::{Act, DirectWire, FakeLaunch, OneRecord, Script};
 
 struct Rig {
     sup: Arc<Supervisor>,
@@ -54,8 +14,7 @@ struct Rig {
 }
 
 fn rig(script: Script) -> Rig {
-    let record = test_record("dev.example.t", PluginScope::App, &["p1"], Default::default());
-    let registry = Arc::new(OneRecord(Arc::new(record), AtomicU32::new(0)));
+    let registry = Arc::new(OneRecord::app("dev.example.t", "/pkg".into(), "/data/app".into()));
     let launch = Arc::new(FakeLaunch::default());
     *launch.script.lock().unwrap() = script;
     let wire = Arc::new(DirectWire::default());
@@ -102,7 +61,7 @@ async fn lazy_start_on_a_call_and_its_answer() {
     assert_eq!(answer, json!({"did": "go"}));
     assert_eq!(state(&r), HostState::Ready);
     assert_eq!(r.launch.starts.lock().unwrap().len(), 1);
-    assert_eq!(r.registry.1.load(Ordering::SeqCst), 1, "a linked plugin is re-read before each start");
+    assert_eq!(r.registry.reloads.load(Ordering::SeqCst), 1, "a linked plugin is re-read before each start");
     // A second call reuses the running backend.
     r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
     assert_eq!(r.launch.starts.lock().unwrap().len(), 1);

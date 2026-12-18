@@ -244,3 +244,68 @@ impl Wire for DirectWire {
         }
     }
 }
+
+#[cfg(test)]
+pub use testing::OneRecord;
+
+#[cfg(test)]
+mod testing {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use agentloft_protocol::{PluginId, PluginScope, ProjectId, WireError};
+    use tokio::sync::watch;
+
+    use crate::plugins::ports::{Granted, Registry, Reloaded};
+    use crate::plugins::record::{PluginRecord, test_record};
+
+    /// A registry of one plugin, on in project `p1`, with its package and data folders; counts the linked reloads.
+    pub struct OneRecord {
+        pub record: Arc<PluginRecord>,
+        pub package: PathBuf,
+        pub data: PathBuf,
+        pub reloads: AtomicU32,
+    }
+
+    impl OneRecord {
+        pub fn app(id: &str, package: PathBuf, data: PathBuf) -> OneRecord {
+            let record = test_record(id, PluginScope::App, &["p1"], Default::default());
+            OneRecord { record: Arc::new(record), package, data, reloads: AtomicU32::new(0) }
+        }
+    }
+
+    impl Registry for OneRecord {
+        fn record(&self, id: &PluginId) -> Option<Arc<PluginRecord>> {
+            (id == &self.record.id).then(|| self.record.clone())
+        }
+        fn on_in(&self, _: &ProjectId) -> Vec<PluginId> {
+            vec![self.record.id.clone()]
+        }
+        fn package_dir(&self, _: &PluginId) -> Option<PathBuf> {
+            Some(self.package.clone())
+        }
+        fn data_dir(&self, _: &PluginId, project: Option<&ProjectId>) -> Option<PathBuf> {
+            Some(project.map_or_else(|| self.data.join("app"), |p| self.data.join(&p.0)))
+        }
+        fn setting_root(&self, _: &PluginId, _: Option<&ProjectId>, _: &str) -> Option<Granted> {
+            None
+        }
+        fn project_root(&self, _: &PluginId, _: &ProjectId) -> Option<Granted> {
+            None
+        }
+        fn provider(&self, _: &ProjectId, _: &str) -> Option<PluginId> {
+            None
+        }
+        fn command(&self, _: &str) -> Option<PluginId> {
+            None
+        }
+        fn reload_linked(&self, _: &PluginId) -> Result<Reloaded, WireError> {
+            self.reloads.fetch_add(1, Ordering::SeqCst);
+            Ok(Reloaded::Current)
+        }
+        fn changes(&self) -> watch::Receiver<u64> {
+            watch::channel(0).1
+        }
+    }
+}
