@@ -193,11 +193,11 @@ export interface ChildStatus {
     readonly signal: string | null;
 }
 /** One window's copy of a view, as the backend sees it. */
+/** One page of one of the plugin's views. Where it sits (tab, zone, …) is its placement's: `ViewHandle.host`. */
 export interface ViewInstance {
     readonly instance: InstanceId;
     readonly placement: PlacementId;
     readonly view: string;
-    readonly host: ViewHost;
     /** Who is looking: the person, or a guest. A guest's instance never gets the view's params. */
     readonly from: From;
     /** Whether the window shows it now. */

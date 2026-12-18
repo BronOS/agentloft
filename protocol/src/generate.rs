@@ -21,6 +21,20 @@ pub fn is_plugin_method(name: &str) -> bool {
     name.starts_with("host.") || name == "system.ping"
 }
 
+/// What each watch a plugin may start sends in its signals: a type reached only through a signal is no method's
+/// params or result, so the plugin's module would miss it without this list. A new `host.*.watch` must be added
+/// (`every_watch_names_its_signal_item`).
+pub const PLUGIN_SIGNAL_ITEMS: &[(&str, &str)] = &[
+    ("host.actions.watch", "ActionTarget"),
+    ("host.files.watch", "FilesSignal"),
+    ("host.projects.watch", "ProjectSummary"),
+    ("host.services.watch", "ServiceProvider"),
+    ("host.settings.watch", "JsonValue"),
+    ("host.storage.watch", "StorageSignal"),
+    ("host.terminals.watch", "TerminalSummary"),
+    ("host.views.watch", "ViewInstanceInfo"),
+];
+
 /// The methods `aloft` may call inside a program a plugin started.
 pub fn is_plugin_child_method(name: &str) -> bool {
     matches!(name, "command.run" | "command.abort" | "command.list" | "system.ping")
@@ -73,6 +87,7 @@ pub fn plugin_typescript() -> String {
         want.insert(m.params_ts.clone());
         want.insert(m.result_ts.clone());
     }
+    want.extend(PLUGIN_SIGNAL_ITEMS.iter().map(|(_, item)| (*item).to_string()));
     loop {
         let before = want.len();
         for (name, decl) in &decls {
@@ -286,6 +301,22 @@ mod tests {
     fn no_64_bit_integers_on_the_wire() {
         assert!(!typescript().contains("bigint"), "a protocol type uses a 64-bit integer");
         assert!(!plugin_typescript().contains("bigint"), "a plugin type uses a 64-bit integer");
+    }
+
+    /// Every type a plugin receives in a watch's signals is in the plugin's module, and every watch says what it sends.
+    #[test]
+    fn every_watch_names_its_signal_item() {
+        let ts = plugin_typescript();
+        for (watch, item) in PLUGIN_SIGNAL_ITEMS {
+            assert!(ts.contains(&format!("export type {item} ")), "{PLUGIN_TS_PATH} lacks {item}, which {watch} sends");
+        }
+        for m in all_methods().into_iter().filter(|m| is_plugin_method(m.name) && m.name.ends_with(".watch")) {
+            assert!(
+                PLUGIN_SIGNAL_ITEMS.iter().any(|(w, _)| *w == m.name),
+                "{} is a watch: name what its signals carry in PLUGIN_SIGNAL_ITEMS",
+                m.name
+            );
+        }
     }
 
     #[test]

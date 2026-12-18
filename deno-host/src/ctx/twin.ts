@@ -28,6 +28,7 @@ export const stopReason: Same<P.StopReason, W.StopReason> = true;
 export const viewHost: Same<P.ViewHost, W.ViewHost> = true;
 export const actionTarget: Same<Plain<P.ActionTarget>, Plain<W.ActionTarget>> = true;
 export const blobRef: Same<Plain<P.BlobRef>, W.BlobRef> = true;
+export const viewInstance: Same<Plain<Omit<P.ViewInstance, "post">>, W.ViewInstanceInfo> = true;
 export const fileKind: Same<P.FileKind, W.FileKind> = true;
 export const fileEntry: Same<Plain<P.FileEntry>, W.FileEntry> = true;
 export const fileStat: Same<Plain<P.FileStat>, W.FileStat> = true;
