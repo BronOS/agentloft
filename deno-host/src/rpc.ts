@@ -49,6 +49,19 @@ export const UNANSWERED = new Set(["view.disconnect", "view.shown", "view.hidden
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const MAX_TIMEOUT_MS = 60_000;
 
+/** Signals that arrive before their listener are kept this long, for at most this many subs and this many per sub. */
+export const HELD_MS = 10_000;
+export const HELD_SUBS = 256;
+export const HELD_PER_SUB = 64;
+
+function deliver(cb: (data: unknown) => void, data: unknown): void {
+  try {
+    cb(data);
+  } catch (e) {
+    console.error("a signal handler threw:", e);
+  }
+}
+
 type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
 
 type PluginCall = { call: number; kind: string; from: From; deadline: number; payload: unknown };
@@ -72,12 +85,16 @@ export class Rpc {
   #signals = new Map<number, Set<(data: unknown) => void>>();
   /** The handlers running, by call id, so `abort` reaches them. */
   #running = new Map<number, AbortController>();
+  /** Signals for a sub nobody listens to yet (a watch's answer and its first signal race), kept HELD_MS. */
+  #heldSignals = new Map<number, { at: number; data: unknown[] }>();
+  #now: () => number;
   /** Calls that came before `open()`. */
   #held: PluginCall[] | null = [];
   #ended = false;
 
-  constructor(link: Link) {
+  constructor(link: Link, now: () => number = Date.now) {
     this.#link = link;
+    this.#now = now;
   }
 
   /** Feeds a JSON frame from the daemon. */
@@ -184,11 +201,14 @@ export class Rpc {
     });
   }
 
-  /** Called with each `signal { sub, data }` for `sub`. */
+  /** Called with each `signal { sub, data }` for `sub`, first with those that came before it, in order. */
   onSignal(sub: number, cb: (data: unknown) => void): Disposable {
     let set = this.#signals.get(sub);
     if (!set) this.#signals.set(sub, set = new Set());
     set.add(cb);
+    const held = this.#heldSignals.get(sub);
+    this.#heldSignals.delete(sub);
+    if (held && this.#now() - held.at <= HELD_MS) { for (const data of held.data) deliver(cb, data); }
     return disposable(() => {
       set.delete(cb);
       if (!set.size) this.#signals.delete(sub);
@@ -204,13 +224,9 @@ export class Rpc {
     // Signals and aborts are never held: they belong to work already under way.
     if (c.kind === "signal") {
       const { sub, data } = (c.payload ?? {}) as { sub: number; data: unknown };
-      for (const cb of this.#signals.get(sub) ?? []) {
-        try {
-          cb(data);
-        } catch (e) {
-          console.error("a signal handler threw:", e);
-        }
-      }
+      const listeners = this.#signals.get(sub);
+      if (listeners) { for (const cb of listeners) deliver(cb, data); }
+      else this.#hold(sub, data);
       return;
     }
     if (c.kind === "abort") {
@@ -220,6 +236,20 @@ export class Rpc {
     }
     if (this.#held) this.#held.push(c);
     else this.#dispatch(c);
+  }
+
+  #hold(sub: number, data: unknown): void {
+    const now = this.#now();
+    for (const [s, h] of this.#heldSignals) if (now - h.at > HELD_MS) this.#heldSignals.delete(s);
+    let held = this.#heldSignals.get(sub);
+    if (!held) {
+      if (this.#heldSignals.size >= HELD_SUBS) {
+        const oldest = this.#heldSignals.keys().next().value!;
+        this.#heldSignals.delete(oldest);
+      }
+      this.#heldSignals.set(sub, held = { at: now, data: [] });
+    }
+    if (held.data.length < HELD_PER_SUB) held.data.push(data);
   }
 
   #dispatch(c: PluginCall): void {

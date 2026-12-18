@@ -27,7 +27,7 @@ function host(fixture: Fixture) {
     readable: toHost.readable,
     writable: fromHost.writable,
     main: new URL("./fixtures/plugin.ts", import.meta.url).href + "?" + Math.random(),
-    createContext: (rpc, info) => ({ rpc, info }),
+    createContext: (rpc, info) => ({ ctx: { rpc, info }, release: () => void fixture.events.push("release") }),
     exit: (code) => void exits.push(code),
   });
   const send = (msg: unknown) => daemon.write(encode({ kind: "json", text: JSON.stringify(msg) }));
@@ -76,7 +76,7 @@ Deno.test("a host says ready, activates, then lets calls through", async () => {
   assertEquals((await h.next()).params, { call: 6, result: { ok: true, message: "fine" } });
   await h.call(7, "stop", { reason: "idle" });
   assertEquals((await h.next()).params, { call: 7, result: {} });
-  assertEquals(fixture.events.at(-1), "deactivate idle");
+  assertEquals(fixture.events.slice(-2), ["deactivate idle", "release"]);
   // The daemon closes the host's stdin: the host ends, cleanly.
   await h.daemon.close();
   await h.done;

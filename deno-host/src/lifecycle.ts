@@ -76,15 +76,20 @@ export function activate(def: PluginDefinition, ctx: unknown): Promise<unknown> 
   return within(ACTIVATE_MS, "activate", Promise.resolve().then(() => def.activate(ctx)));
 }
 
-/** The handlers core calls on every plugin: stop, check, setup. */
-export function install(rpc: Rpc, def: PluginDefinition): void {
+/** The handlers core calls on every plugin: stop (deactivate, then `release` the ctx's watches), check, setup. */
+export function install(rpc: Rpc, def: PluginDefinition, release: () => void | Promise<void>): void {
   rpc.handle("stop", async (payload) => {
     const { reason } = (payload ?? {}) as { reason?: string };
     const deactivate = def.deactivate;
-    if (!deactivate) return {};
-    const controller = new AbortController();
-    const work = Promise.resolve().then(() => deactivate.call(def, reason ?? "stop", controller.signal));
-    await within(DEACTIVATE_MS, "deactivate", work, controller);
+    try {
+      if (deactivate) {
+        const controller = new AbortController();
+        const work = Promise.resolve().then(() => deactivate.call(def, reason ?? "stop", controller.signal));
+        await within(DEACTIVATE_MS, "deactivate", work, controller);
+      }
+    } finally {
+      await release();
+    }
     return {};
   });
   rpc.handle("check", async (_payload, from) => {

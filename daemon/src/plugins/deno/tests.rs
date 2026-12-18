@@ -124,9 +124,12 @@ fn a_folder_deno_cannot_carry_is_refused() {
 fn deno_starts_with_only_its_own_variables() {
     let names =
         |env: Vec<(OsString, OsString)>| env.into_iter().map(|(k, _)| k.into_string().unwrap()).collect::<Vec<_>>();
-    assert_eq!(names(env(&dirs(), None)), ["HOME", "DENO_DIR", "DENO_NO_UPDATE_CHECK", "NO_COLOR"]);
+    assert_eq!(
+        names(env(&dirs(), None)),
+        ["HOME", "DENO_DIR", "DENO_NO_UPDATE_CHECK", "DENO_NO_PACKAGE_JSON", "NO_COLOR"]
+    );
     assert_eq!(names(env(&dirs(), Some("Europe/Lisbon"))).last().unwrap(), "TZ");
-    assert_eq!(names(env(&dirs(), Some(""))).len(), 4, "an empty TZ is left out");
+    assert_eq!(names(env(&dirs(), Some(""))).len(), 5, "an empty TZ is left out");
     let all = env(&dirs(), None);
     assert_eq!(all[1].1, PathBuf::from("/d/plugins/runtime/hosts/dev.example.notes-7/deno").into_os_string());
 }

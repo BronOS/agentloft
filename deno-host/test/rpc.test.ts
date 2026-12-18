@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from "./assert.ts";
-import { AgentloftError, Rpc } from "../src/rpc.ts";
+import { AgentloftError, HELD_MS, Rpc } from "../src/rpc.ts";
 import type { Link } from "../src/link.ts";
 
 type Sent = {
@@ -139,6 +139,32 @@ Deno.test("abort and the deadline reach the handler's signal", async () => {
   f.event(9, "command", {}, 5);
   await until(() => reasons.length === 2);
   assertEquals(reasons.sort(), ["cancelled", "timeout"]);
+});
+
+Deno.test("signals that come before their listener are held for it, in order, for a while", () => {
+  let now = 1000;
+  const sent: unknown[] = [];
+  const link = { send: (t: string) => sent.push(t), streams: {} } as unknown as Link;
+  const rpc = new Rpc(link, () => now);
+  const signal = (call: number, sub: number, data: unknown) =>
+    rpc.receive(JSON.stringify({
+      type: "event",
+      topic: "plugin.call",
+      seq: call,
+      data: { call, kind: "signal", from: { principal: { kind: "owner" } }, deadline: 0, payload: { sub, data } },
+    }));
+  signal(1, 7, "first");
+  signal(2, 7, "second");
+  signal(3, 8, "stale");
+  const got: unknown[] = [];
+  rpc.onSignal(7, (d) => got.push(d));
+  signal(4, 7, "third");
+  assertEquals(got, ["first", "second", "third"]);
+  now += HELD_MS + 1;
+  const late: unknown[] = [];
+  rpc.onSignal(8, (d) => late.push(d));
+  assertEquals(late, [], "held past HELD_MS: dropped");
+  assertEquals(sent.length, 0);
 });
 
 Deno.test("signals reach their subscribers, even before open", () => {

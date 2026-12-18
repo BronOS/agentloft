@@ -174,6 +174,8 @@ pub fn env(dirs: &Dirs, tz: Option<&str>) -> Vec<(OsString, OsString)> {
         ("HOME".into(), dirs.home.clone().into_os_string()),
         ("DENO_DIR".into(), dirs.deno_dir().into_os_string()),
         ("DENO_NO_UPDATE_CHECK".into(), "1".into()),
+        // A package.json in the plugin's folder (or above it) changes nothing: --no-config does not cover it.
+        ("DENO_NO_PACKAGE_JSON".into(), "1".into()),
         ("NO_COLOR".into(), "1".into()),
     ];
     if let Some(tz) = tz.filter(|tz| !tz.is_empty() && tz.len() <= 64 && !tz.contains('\0')) {

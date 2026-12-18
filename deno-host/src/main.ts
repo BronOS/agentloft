@@ -17,7 +17,10 @@ export const SDK_VERSION = "1.0.0-dev";
 /** What `host.ready` answers. */
 export type HostInfo = { plugin: { id: string; version: string; dataDir: string }; project?: string };
 
-export type CreateContext = (rpc: Rpc, info: HostInfo) => unknown | Promise<unknown>;
+/** The plugin's `ctx`, and what releases its watches and handles once `deactivate` has run. */
+export type Context = { ctx: unknown; release(): void | Promise<void> };
+
+export type CreateContext = (rpc: Rpc, info: HostInfo) => Context | Promise<Context>;
 
 export type StartOptions = {
   readable: ReadableStream<Uint8Array>;
@@ -53,8 +56,8 @@ export async function start(opts: StartOptions): Promise<void> {
     if (!def || typeof def.activate !== "function") {
       throw new Error("the plugin's main has no default export from definePlugin (no activate)");
     }
-    install(rpc, def);
-    const ctx = await opts.createContext(rpc, info);
+    const { ctx, release } = await opts.createContext(rpc, info);
+    install(rpc, def, release);
     await activate(def, ctx);
     rpc.open();
   })();
