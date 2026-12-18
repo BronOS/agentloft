@@ -363,6 +363,14 @@ const handlers: Handlers = {
     if (target) await electron.shell.openExternal(target)
   },
   windows: async (e) => windowList(e.sender.id),
+  // The system's folder picker, for adding a plugin from a folder: only on a click or a key, one at a time per window.
+  chooseFolder: async (e, ...[active]: [boolean]) => {
+    if (!personAsked(e.sender.id, active)) throw new Error('the folder picker opens only on a click or a key')
+    const w = Windows.fromWebContents(e.sender)
+    const opts = { title: 'Add a plugin from a folder', buttonLabel: 'Choose', properties: ['openDirectory' as const] }
+    const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled ? null : (r.filePaths[0] ?? null)
+  },
   quit: async () => void explicitQuit(),
   loginItem: async () => loginItem(),
   setLoginItem: async (e, ...[on]: [boolean]) => {

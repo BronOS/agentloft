@@ -1,0 +1,84 @@
+/* Step 3.3's settings screens: Plugins (Installed, Discover), a plugin's page, the install and grant dialogs. */
+
+.picon { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--al-accent-soft); color: var(--al-accent); }
+.picon svg.al-i { width: 18px; height: 18px; }
+.scope { display: flex; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); margin-top: 3px; }
+.scope button { height: 20px; padding: 0 6px; font-size: var(--al-text-s); }
+.scope .al-chip { height: 18px; }
+
+.pl-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 14px; }
+.pl-row + .pl-row, .pl-note + .pl-row { border-top: 1px solid var(--al-border); }
+.pl-row .t { display: grid; gap: 2px; min-width: 0; }
+.pl-row .t small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.pl-row .t .src { margin-top: 2px; }
+.pl-row .here { display: flex; align-items: center; gap: 8px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.pl-note { padding: 0 14px 12px 60px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.pcard { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); text-align: left; height: auto; font-weight: 400; }
+.pcard:hover { border-color: var(--al-border-strong); background: var(--al-surface-1); box-shadow: 0 2px 8px var(--al-shadow); }
+.pcard .top { display: flex; align-items: center; gap: 10px; }
+.pcard b { font-weight: 600; }
+.pcard p { margin: 0; color: var(--al-fg-muted); font-size: var(--al-text-s); line-height: 1.45; }
+.pcard .meta { font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.plug-tabs { margin-bottom: 18px; }
+.idx { margin: -6px 0 14px; font-size: var(--al-text-s); color: var(--al-fg-subtle); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.idx svg.al-i { width: 14px; height: 14px; }
+.hidden-note { margin-top: 14px; font-size: var(--al-text-s); color: var(--al-fg-subtle); display: flex; gap: 6px; align-items: center; }
+
+.steps { display: grid; gap: 10px; margin-bottom: 18px; }
+.step { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
+.step .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--al-text-s); font-weight: 700; background: var(--al-surface-3); flex: none; }
+.step.done .n { background: var(--al-status-waiting); color: var(--al-bg); }
+.step .b { flex: 1; display: grid; gap: 4px; }
+.step .b span { color: var(--al-fg-muted); }
+
+.detail-head { display: flex; gap: 14px; align-items: flex-start; }
+.detail-head .t { flex: 1; display: grid; gap: 4px; }
+.detail-head p { margin: 0; color: var(--al-fg-muted); }
+
+.perms { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.perms li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 8px; border-radius: var(--al-radius-s); }
+.perms li > svg.al-i { margin-top: 1px; color: var(--al-fg-subtle); flex: none; }
+.perms .pw { display: grid; gap: 1px; min-width: 0; }
+.perms small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.perms code { font: 500 12px var(--al-font-mono); padding: 0 3px; border-radius: 3px; background: var(--al-surface-3); overflow-wrap: anywhere; }
+.perms li[data-tone='run'] { background: color-mix(in srgb, var(--al-status-needs-you) 10%, transparent); }
+.perms li[data-tone='run'] > svg.al-i { color: var(--al-status-needs-you); }
+.perms li[data-tone='run'] .pt { font-weight: 600; }
+.perms li[data-tone='run'] small { color: var(--al-fg-muted); }
+.perms li[data-new] { box-shadow: inset 2px 0 0 var(--al-status-needs-you); }
+.perms li .al-chip { margin-left: auto; }
+.perms.compact li { padding: 4px 6px; }
+
+.src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.src code { font: 11.5px var(--al-font-mono); color: var(--al-fg-muted); }
+
+.logbox { margin: 0; padding: 10px 12px; max-height: 180px; overflow: auto; font: 11.5px/1.55 var(--al-font-mono); color: var(--al-term-fg); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); white-space: pre-wrap; }
+.card-foot { display: flex; gap: 8px; align-items: center; padding: 10px 14px; }
+.card-foot .grow { flex: 1; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+
+.fetched { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; padding: 10px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); font-size: var(--al-text-s); }
+.fetched dt { color: var(--al-fg-subtle); }
+.fetched dd { margin: 0; }
+.fetched code { font: 12px var(--al-font-mono); }
+details.kept summary { color: var(--al-fg-muted); font-size: var(--al-text-s); padding: 4px 0; }
+.pending { display: inline-flex; gap: 6px; align-items: center; }
+.mono { font-family: var(--al-font-mono); }
+
+/* An approving button arms over about a second: it fills as it arms, and only then can be pressed. */
+@property --arm { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+@keyframes al-arm { to { --arm: 100%; } }
+.arming:disabled {
+  opacity: 1;
+  border-color: transparent;
+  background: linear-gradient(90deg, var(--al-accent-hover) var(--arm), color-mix(in srgb, var(--al-accent) 55%, var(--al-bg)) var(--arm));
+  animation: al-arm var(--arm-ms, 1s) linear forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .arming:disabled { animation: none; }
+}
+.git-fields { display: grid; grid-template-columns: 1fr 140px; gap: 10px; align-items: end; }
+label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
+.check .al-help { display: block; }
+.check label { font-weight: 500; }
