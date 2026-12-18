@@ -667,7 +667,8 @@ async fn a_saved_host_is_in_the_sign_in_reach() {
     manifest.capabilities.net = vec!["$setting:server".into()];
     record.manifest = Arc::new(manifest);
     r.folders.records.lock().unwrap().insert("a".into(), Arc::new(record));
-    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+    let owner =
+        CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![], guest: None };
 
     r.hosts.inner.pend(r.key(), CallId(5), owner.clone());
     let before = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await;
