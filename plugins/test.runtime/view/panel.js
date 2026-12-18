@@ -99,8 +99,9 @@ $('up').addEventListener('click', async () => {
   const bytes = new Uint8Array(2 * 1024 * 1024).map((_, i) => i & 0xff)
   try {
     const ref = await view.blobs.put(bytes, { type: 'application/octet-stream' })
-    await view.post({ t: 'blob-in', ref })
     show('upload', 'sent')
+    // The backend's answer may come before the post resolves: it is the last word, never "sent".
+    await view.post({ t: 'blob-in', ref })
   } catch (e) {
     show('upload', `refused ${e?.code ?? e}`)
   }
