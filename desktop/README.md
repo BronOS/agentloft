@@ -31,5 +31,5 @@ connection, which it never stores.
 - `pnpm typecheck`, `pnpm test` (unit, `node --test`).
 - `pnpm e2e`: builds, then runs the app under Playwright's Electron driver against a real daemon on throwaway data
   (build the daemon and `aloft` first: `cargo build -p agentloft-daemon -p aloft`). On Linux the windows are drawn
-  offscreen; `AGENTLOFT_E2E_SHOW=1` shows them. CI runs it under xvfb.
+  offscreen; `AGENTLOFT_E2E_SHOW=1` shows them. CI does not run the desktop tests: run them locally before merging.
 - `--port N` passes a port to a daemon the app starts; `AGENTLOFT_X11=1` runs it under XWayland.
