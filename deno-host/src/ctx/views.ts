@@ -9,85 +9,76 @@ import type {
 import type { From, InstanceId, PlacementId, ProjectId } from "../../../sdk/src/plugin/from.ts";
 import type { CloseHow, RevealOptions, ViewClosed, ViewHandle, ViewInstance } from "../../../sdk/src/plugin/handles.ts";
 import { AgentloftError } from "../../../sdk/src/plugin/errors.ts";
-import { bad, checkMessage, type Host, logError, needFrom, outcome, type Router, toError } from "./host.ts";
+import type { From as WireFrom } from "../../../sdk/src/plugin.gen.ts";
+import { bad, branded, checkMessage, type Host, needFrom, outcome, type Router, toError, watchState } from "./host.ts";
 
 const HOSTS: readonly string[] = ["tab", "zone", "slot", "overlay", "settings"];
 
 type Placed = { placement: PlacementId; view: string; host: ViewHost; project?: ProjectId; key?: string; sub?: number };
 
-type Live = { instance: InstanceId; placement: PlacementId; view: string; host: ViewHost; from: From; shown: boolean };
+type Live = { instance: InstanceId; placement: PlacementId; view: string; from: From; shown: boolean };
+
+/** One page as `host.views.watch` lists it (the wire's ViewInstanceInfo; twin.ts holds ViewInstance to it). */
+type ViewInstanceInfo = { placement: number; instance: number; view: string; from: WireFrom; shown: boolean };
 
 type MessageHandler = (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>;
 
 export function views(host: Host, router: Router): Views {
   const live = new Map<InstanceId, Live>();
   const placementView = new Map<PlacementId, string>();
-  const watchers = new Map<string, Set<(instances: readonly ViewInstance[]) => void>>();
   const onMessage = new Map<string, MessageHandler>();
   const onSendText = new Map<string, (request: SendTextRequest) => string | Promise<string>>();
 
+  const post = (placement: PlacementId, instance: InstanceId) => async (message: Json, options?: CallOptions) => {
+    checkMessage(message);
+    await host.call("host.views.post", { placement, instance, data: message }, options);
+  };
+
+  // The page a message came from, as the backend's connect calls keep it.
   function instanceOf(l: Live): ViewInstance {
     return {
       instance: l.instance,
       placement: l.placement,
       view: l.view,
-      host: l.host,
       from: l.from,
       get shown() {
         return live.get(l.instance)?.shown ?? false;
       },
-      async post(message: Json, options?: CallOptions): Promise<void> {
-        checkMessage(message);
-        await host.call("host.views.post", { placement: l.placement, instance: l.instance, data: message }, options);
-      },
+      post: post(l.placement, l.instance),
     };
   }
 
-  const instancesOf = (view: string) => [...live.values()].filter((l) => l.view === view).map(instanceOf);
+  // One page of the daemon's list (host.views.watch).
+  const listed = (i: ViewInstanceInfo): ViewInstance => ({
+    instance: i.instance as InstanceId,
+    placement: i.placement as PlacementId,
+    view: i.view,
+    from: branded(i.from),
+    shown: i.shown,
+    post: post(i.placement as PlacementId, i.instance as InstanceId),
+  });
 
-  function changed(view: string): void {
-    const set = watchers.get(view);
-    if (set === undefined) return;
-    const list = instancesOf(view);
-    for (const fn of [...set]) {
-      try {
-        fn(list);
-      } catch (e) {
-        logError(e);
-      }
-    }
-  }
-
-  // A page connecting, leaving, shown or hidden: the daemon tells the backend, which keeps the list views.watch gives.
+  // A page connecting, leaving, shown or hidden: the daemon tells the backend, which keeps who each page is for.
   router.all("view.connect", (p, from) => {
     const l: Live = {
       instance: p["instance"] as InstanceId,
       placement: p["placement"] as PlacementId,
       view: String(p["view"]),
-      host: p["host"] as ViewHost,
       from: needFrom(from, "view.connect"),
       shown: p["shown"] !== false,
     };
     live.set(l.instance, l);
     placementView.set(l.placement, l.view);
-    changed(l.view);
     return null;
   });
   router.all("view.disconnect", (p) => {
-    const l = live.get(p["instance"] as InstanceId);
-    if (l !== undefined) {
-      live.delete(l.instance);
-      changed(l.view);
-    }
+    live.delete(p["instance"] as InstanceId);
     return null;
   });
   for (const [kind, shown] of [["view.shown", true], ["view.hidden", false]] as const) {
     router.all(kind, (p) => {
       const l = live.get(p["instance"] as InstanceId);
-      if (l !== undefined && l.shown !== shown) {
-        l.shown = shown;
-        changed(l.view);
-      }
+      if (l !== undefined) l.shown = shown;
       return null;
     });
   }
@@ -213,22 +204,19 @@ export function views(host: Host, router: Router): Views {
       onMessage.set(view, handler);
       return host.register(() => onMessage.delete(view));
     },
-    // deno-lint-ignore require-await -- async so a throw (the plugin stopping) rejects, as every ctx call does
-    async watch(view: string, handler: (instances: readonly ViewInstance[]) => void): Promise<Registration> {
-      let set = watchers.get(view);
-      if (set === undefined) {
-        set = new Set();
-        watchers.set(view, set);
-      }
-      const s = set;
-      s.add(handler);
-      const reg = host.register(() => s.delete(handler));
-      try {
-        handler(instancesOf(view));
-      } catch (e) {
-        logError(e);
-      }
-      return reg;
+    watch(
+      view: string,
+      handler: (instances: readonly ViewInstance[]) => void,
+      options?: CallOptions,
+    ): Promise<Registration> {
+      return watchState(
+        host,
+        "host.views.watch",
+        { view },
+        options,
+        (s) => (Array.isArray(s) ? (s as ViewInstanceInfo[]) : []).map(listed),
+        handler,
+      );
     },
     onSendText(view: string, handler: (request: SendTextRequest) => string | Promise<string>): Registration {
       if (onSendText.has(view)) throw bad(`the view ${view} has a send handler already: dispose it first`);
