@@ -16,7 +16,7 @@ static IN_FLIGHT: LazyLock<Slots> = LazyLock::new(|| Slots::new(FETCH_IN_FLIGHT)
 static PER_MINUTE: OnceLock<PerMinute> = OnceLock::new();
 
 pub fn register(r: &mut Router<State>) {
-    r.add_later::<HostNetFetchPublic>(Limit::fixed(30), |s, call, p| {
+    r.add_later::<HostNetFetchPublic>(Limit::taking(30), |s, call, p| {
         let s = s.clone();
         async move {
             let key = host_of(&call.identity).map_err(HandlerError)?;

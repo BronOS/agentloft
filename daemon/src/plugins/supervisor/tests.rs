@@ -234,6 +234,7 @@ async fn lazy_start_on_each_trigger() {
             view: "v".into(),
             host: agentloft_protocol::ViewHost::Zone,
             params: None,
+            shown: true,
         },
         action(),
         CallPayload::Command { run: 1, name: "c".into(), argv: vec![], stdin: None, cwd: "/".into() },
@@ -359,6 +360,34 @@ async fn hold_cap() {
     r.sup.hold_asked(&r.key, "again".into()).unwrap();
 }
 
+/// The cap on explicit holds is the plugin's, across its backends: a project-scope plugin on many projects does
+/// not get the cap once per project (row 28).
+#[tokio::test(start_paused = true)]
+async fn the_hold_cap_counts_every_backend_of_the_plugin() {
+    let record = crate::plugins::record::test_record(
+        "dev.example.t",
+        agentloft_protocol::PluginScope::Project,
+        &["p1", "p2"],
+        Default::default(),
+    );
+    let registry = Arc::new(OneRecord::of(record, "/pkg".into(), "/data".into()));
+    let launch = Arc::new(FakeLaunch::default());
+    let wire = Arc::new(DirectWire::default());
+    let timings = Timings::from_knobs(&Default::default());
+    let sup = Supervisor::new(registry, launch, wire.clone(), Arc::new(crate::ports::SystemClock), timings);
+    let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    let key = |p: &str| HostKey { plugin: PluginId("dev.example.t".into()), project: Some(ProjectId(p.into())) };
+    for p in ["p1", "p2"] {
+        sup.call(key(p), action(), None, soon()).await.unwrap();
+    }
+    for i in 0..MAX_ASKED_HOLDS {
+        sup.hold_asked(&key("p1"), format!("h{i}")).unwrap();
+    }
+    assert_eq!(sup.hold_asked(&key("p2"), "one more".into()).unwrap_err().code, ErrorCode::Limited);
+    sup.release(&key("p1"), HoldId(1)).unwrap();
+    sup.hold_asked(&key("p2"), "now".into()).unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn daemon_exit_leaves_no_host() {
     let r = rig(Script {
@@ -468,4 +497,84 @@ async fn a_dropped_restart_still_restarts() {
     assert_eq!(state(&r), HostState::Stopping);
     until(&r, HostState::Ready).await;
     assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+}
+
+/// An answer above the cap answers its call `limited` (`tooBig`) at once: the caller never waits for the deadline.
+#[tokio::test(start_paused = true)]
+async fn a_too_big_answer_answers_the_call() {
+    let big = "a".repeat(crate::plugins::ports::MAX_PLUGIN_DATA + 1);
+    let r = rig(Script::on(move |_, c| match &c.what {
+        CallPayload::Action { .. } => Act::Reply(Ok(json!(big))),
+        _ => Act::Reply(Ok(json!({}))),
+    }));
+    let t = tokio::time::Instant::now();
+    let err = r.sup.call(r.key.clone(), action(), None, Instant::now() + Duration::from_secs(30)).await.unwrap_err();
+    assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Limited, Some(reason::TOO_BIG)), "{err:?}");
+    assert!(t.elapsed() < Duration::from_secs(30), "answered before the deadline");
+    assert!(r.sup.status(&r.key.plugin)[0].holds.is_empty(), "nothing left pending");
+}
+
+/// Subscription ids never repeat across a backend's runs, so a late signal or end of an old run's subscription never
+/// lands on one of the new run's.
+#[tokio::test(start_paused = true)]
+async fn subscription_ids_never_repeat_across_runs() {
+    let r = rig(Script::default());
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let old = r.sup.subs(&r.key).unwrap();
+    let first = old.add(|| {}).unwrap();
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let new = r.sup.subs(&r.key).unwrap();
+    let second = new.add(|| {}).unwrap();
+    assert_ne!(first, second, "the new run reuses the old run's id");
+    assert!(!new.remove(first), "the old run's id ends nothing of the new run");
+    assert!(new.is_open(second));
+}
+
+/// A restart from the plugin's page of a failed backend that nothing holds announces its new state.
+#[tokio::test(start_paused = true)]
+async fn a_restart_of_a_failed_backend_announces_it() {
+    let r = crashing();
+    let view = held(&r).await;
+    for _ in 0..3 {
+        crash_and_wait(&r).await;
+    }
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Failed).await;
+    drop(view);
+    let mut changes = r.sup.changes();
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    let changed = tokio::time::timeout(Duration::from_secs(1), changes.recv()).await.expect("a change").unwrap();
+    assert_eq!(changed.host.state, HostState::Absent);
+}
+
+/// `restarts` counts the restarts after crashes in a row: a start by need or a person's Restart is not one, so a
+/// window shows "restarting" only after a crash.
+#[tokio::test(start_paused = true)]
+async fn only_a_crash_makes_a_start_a_restart() {
+    let r = crashing();
+    let view = held(&r).await;
+    crash_and_wait(&r).await;
+    assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 1);
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    until(&r, HostState::Ready).await;
+    assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 0, "a person's restart");
+    crash_and_wait(&r).await;
+    drop(view);
+    r.sup.stop(&r.key.plugin, None, StopReason::Idle).await;
+    r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
+    assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 0, "a start by need");
+}
+
+/// A restart after a crash that cannot start (Deno gone, a broken linked manifest) is a crash too: retried after the
+/// backoff, and failed past the limit, never silent.
+#[tokio::test(start_paused = true)]
+async fn a_restart_that_cannot_start_counts_as_a_crash() {
+    let r = crashing();
+    let _view = held(&r).await;
+    r.launch.fail.store(true, Ordering::SeqCst);
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Failed).await;
+    let notes = r.launch.notes.lock().unwrap().clone();
+    assert!(notes.iter().filter(|n| n.starts_with("did not start")).count() >= 3, "{notes:#?}");
 }

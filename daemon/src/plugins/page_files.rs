@@ -133,11 +133,21 @@ impl PageFiles {
 
     /// `POST /v/<ticket>/blob?type=<kind>`: a page's upload, kept for its plugin. A guest's ticket reads only.
     pub fn put(&self, ticket: &str, kind: &str, bytes: &[u8]) -> Result<BlobRef, PutRefused> {
+        let record = self.putter(ticket)?;
+        self.blobs.put(&record.id, kind, bytes).map_err(PutRefused::Refused)
+    }
+
+    /// Whether `ticket`'s page may put a blob now: what the upload route asks before it reads a byte of the body.
+    pub fn may_put(&self, ticket: &str) -> Result<(), PutRefused> {
+        self.putter(ticket).map(|_| ())
+    }
+
+    fn putter(&self, ticket: &str) -> Result<Arc<PluginRecord>, PutRefused> {
         let (grant, record, _) = self.live(ticket).ok_or(PutRefused::Unknown)?;
         if matches!(grant, Grant::Guest { .. }) {
             return Err(PutRefused::Refused(WireError::new(ErrorCode::Refused, "a guest's page cannot put blobs")));
         }
-        self.blobs.put(&record.id, kind, bytes).map_err(PutRefused::Refused)
+        Ok(record)
     }
 }
 

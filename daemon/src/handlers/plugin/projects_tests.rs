@@ -43,8 +43,8 @@ impl Views for Shown {
     fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
         NotBuilt.set(p)
     }
-    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
-        NotBuilt.list(plugin, view, project)
+    fn list(&self, by: &HostKey, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+        NotBuilt.list(by, view, project)
     }
     fn attach(&self, who: Attacher, p: PlacementId) -> Result<ViewAttachResult, WireError> {
         NotBuilt.attach(who, p)
@@ -150,6 +150,11 @@ impl Rig {
     }
 }
 
+/// A watch's signal is `{snapshot: [...]}`, the shape `ctx.projects.watch` reads (`ListSignal`).
+fn snapshot_ids(signal: &Value) -> Vec<String> {
+    signal["snapshot"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_owned()).collect()
+}
+
 fn ids(list: &Value) -> Vec<String> {
     list["projects"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_owned()).collect()
 }
@@ -186,10 +191,10 @@ async fn the_watch_signals_the_list_then_each_change() {
     r.sup.call(me, what, None, Instant::now() + Duration::from_secs(10)).await.unwrap();
     r.call(crate::state::plugin(APP, None), "host.projects.watch").await.unwrap();
     until(|| r.signals.lock().unwrap().len() == 1).await;
-    assert_eq!(ids(&r.signals.lock().unwrap()[0]), ["p2", "p1"]);
+    assert_eq!(snapshot_ids(&r.signals.lock().unwrap()[0]), ["p2", "p1"]);
     r.registry.add(test_record(APP, PluginScope::App, &["p1", "p2", "p3"], Default::default()));
     until(|| r.signals.lock().unwrap().len() == 2).await;
-    assert_eq!(ids(&r.signals.lock().unwrap()[1]), ["p2", "p3", "p1"], "by name: Beta, Gamma, p1");
+    assert_eq!(snapshot_ids(&r.signals.lock().unwrap()[1]), ["p2", "p3", "p1"], "by name: Beta, Gamma, p1");
 }
 
 #[tokio::test(start_paused = true)]
@@ -204,11 +209,11 @@ async fn the_watch_follows_a_rename_and_a_close() {
     let rename = ProjectChange { name: Some("Alpha".into()), color: None, open: None };
     r.fake.mem.update(&ProjectId("p1".into()), rename).unwrap();
     until(|| r.signals.lock().unwrap().len() == 2).await;
-    assert_eq!(ids(&r.signals.lock().unwrap()[1]), ["p1", "p2"], "Alpha sorts first now");
+    assert_eq!(snapshot_ids(&r.signals.lock().unwrap()[1]), ["p1", "p2"], "Alpha sorts first now");
     let close = ProjectChange { name: None, color: None, open: Some(false) };
     r.fake.mem.update(&ProjectId("p2".into()), close).unwrap();
     until(|| r.signals.lock().unwrap().len() == 3).await;
-    let p2 = r.signals.lock().unwrap()[2]["projects"].as_array().unwrap().iter().find(|p| p["id"] == "p2").cloned();
+    let p2 = r.signals.lock().unwrap()[2]["snapshot"].as_array().unwrap().iter().find(|p| p["id"] == "p2").cloned();
     assert_eq!(p2.unwrap()["open"], false);
 }
 

@@ -97,9 +97,24 @@ pub fn register(r: &mut Router<State>) {
     r.add::<HostTerminalsOpen>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
         let project = project_of(&key, p.project.clone())?;
-        // Inside a grant, through the fence a child's `cwd` passes (D86).
+        // A project's backend reaches only its own project, an app plugin only one it is on in (row 49).
+        let refuse = |why: &str| HandlerError(WireError::new(ErrorCode::Refused, why));
+        if key.project.as_ref().is_some_and(|mine| mine != &project) {
+            return Err(refuse("another project's terminal"));
+        }
+        if !s.plugins.registry.record(&key.plugin).is_some_and(|r| r.on.contains(&project)) {
+            return Err(refuse("the plugin is not on in that project"));
+        }
+        // Inside a grant, through the fence a child's `cwd` passes (D86), and in the terminal's own project.
         let cwd = match p.cwd.as_ref() {
-            Some(asked) => Some(super::processes::cwd_of(s, &key, Some(&project), Some(asked)).map_err(HandlerError)?),
+            Some(asked) => {
+                let (agentloft_protocol::FileRoot::Project { project: named }
+                | agentloft_protocol::FileRoot::Setting { project: named, .. }) = &asked.root;
+                if named.as_ref().is_some_and(|n| n != &project) {
+                    return Err(refuse("a terminal's folder is in its own project"));
+                }
+                Some(super::processes::cwd_of(s, &key, Some(&project), Some(asked)).map_err(HandlerError)?)
+            }
             None => None,
         };
         let keyed = p.key.clone().map(|k| (key.plugin.clone(), project.clone(), k));

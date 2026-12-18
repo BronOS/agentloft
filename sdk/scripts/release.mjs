@@ -1,5 +1,6 @@
 // Builds an SDK release: `node scripts/release.mjs <version>` writes `releases/<version>/` (view.js,
-// frame-links.js, al.css, plugin.d.ts, view.d.ts, api.json, index.json with a sha256 a file) and lists a release in
+// frame-links.js, al.css, plugin.d.ts, view.d.ts, api.json, manifest.schema.json, since.json, index.json with a sha256
+// a file) and lists a release in
 // `releases/versions.json`. A release folder never changes once written; only a `-dev` one (the release being
 // made) is built again, and it is deleted when its major's first release is cut. The daemon embeds the folders and
 // serves `/sdk/<version>/…` and `/sdk/<major>/…` (the newest release of that major).
@@ -110,7 +111,8 @@ export async function build(version) {
   const { plugin, view } = declarations(version)
   text('plugin.d.ts', plugin)
   text('view.d.ts', view)
-  files.set('api.json', readFileSync(join(SDK, 'plugin-api/api.json')))
+  // What the freeze holds the major's later releases to (scripts/freeze.mjs).
+  for (const f of ['api.json', 'manifest.schema.json', 'since.json']) files.set(f, readFileSync(join(SDK, 'plugin-api', f)))
   const index = { version, files: Object.fromEntries([...files].sort(([a], [b]) => (a < b ? -1 : 1)).map(([n, b]) => [n, sha256(b)])) }
   text('index.json', `${JSON.stringify(index, null, 2)}\n`)
   return files
@@ -133,10 +135,22 @@ const byVersion = (a, b) => {
 }
 export const sortVersions = (list) => [...list].sort(byVersion)
 
+/** A cut freezes what it copies: api.json must be what the types say, and an addition to the major's last release. */
+async function frozenEnough(major) {
+  const { API_JSON, current } = await import('./api.mjs')
+  const { frozenBreaks } = await import('./freeze.mjs')
+  if (current() !== readFileSync(API_JSON, 'utf8')) throw new Error('plugin-api/api.json is not current: run node scripts/api.mjs and review the diff')
+  const json = (f) => JSON.parse(readFileSync(join(SDK, 'plugin-api', f), 'utf8'))
+  const now = { api: json('api.json'), schema: json('manifest.schema.json'), since: json('since.json') }
+  const { base, breaks } = frozenBreaks(RELEASES, now, major)
+  if (breaks.length > 0) throw new Error(`not an addition to ${base}:\n  ${breaks.join('\n  ')}\nchange it back, or cut the next major`)
+}
+
 async function main(version) {
   const v = parseVersion(version)
   const dir = join(RELEASES, version)
   if (existsSync(dir) && !v.dev) throw new Error(`releases/${version} exists, and a release never changes: cut the next version`)
+  if (!v.dev) await frozenEnough(v.major)
   const files = await build(version)
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })

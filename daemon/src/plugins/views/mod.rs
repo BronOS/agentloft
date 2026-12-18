@@ -22,6 +22,10 @@ mod tests;
 
 /// Overlays one plugin may open in a minute, in every project together.
 pub const OVERLAYS_PER_MINUTE: usize = 10;
+/// Tabs, zones or slots (each counted alone) one plugin may keep open in one project.
+pub const PLACEMENTS_PER_HOST: usize = 16;
+/// Tabs, zones and slots one plugin may open in a minute, in every project together.
+pub const PLACEMENTS_PER_MINUTE: usize = 30;
 const MINUTE_MS: i64 = 60_000;
 
 /// The views runtime over the domain's placements and these backends.
@@ -43,7 +47,7 @@ pub fn build(
     // A backend's restart reaches the windows (the page's onReconnect).
     live.follow_hosts(changes);
     // A view the guests' closure gains reaches the connected guests (D90).
-    live.follow_gains(deps.model.closure_gains());
+    live.follow_moves(deps.model.closure_moves());
     Arc::new(live)
 }
 
@@ -129,20 +133,21 @@ pub fn move_in(
     Ok(out)
 }
 
-/// The overlays each plugin opened in the last minute.
+/// The placements of one kind (overlays; tabs, zones and slots) each plugin opened in the last minute.
 #[derive(Debug, Default)]
-pub struct OverlayRate {
+pub struct OpenRate {
     opened: HashMap<PluginId, VecDeque<Time>>,
 }
 
-impl OverlayRate {
-    /// Counts an overlay `plugin` opens at `now`, or answers the milliseconds until it may open one.
-    pub fn take(&mut self, plugin: &PluginId, now: Time) -> Result<(), u32> {
+impl OpenRate {
+    /// Counts a placement `plugin` opens at `now`, at most `per_minute`, or answers the milliseconds until it may
+    /// open one.
+    pub fn take(&mut self, plugin: &PluginId, now: Time, per_minute: usize) -> Result<(), u32> {
         let times = self.opened.entry(plugin.clone()).or_default();
         while times.front().is_some_and(|t| now.0 - t.0 >= MINUTE_MS) {
             times.pop_front();
         }
-        if times.len() >= OVERLAYS_PER_MINUTE {
+        if times.len() >= per_minute {
             let oldest = times.front().map_or(now.0, |t| t.0);
             return Err((MINUTE_MS - (now.0 - oldest)).clamp(1, MINUTE_MS) as u32);
         }

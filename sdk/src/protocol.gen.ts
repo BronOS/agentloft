@@ -820,7 +820,11 @@ export type CallPayload = { "kind": "view.connect", "payload": { instance: Insta
 /**
  * Never for a guest's instance.
  */
-params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
+params?: JsonValue, 
+/**
+ * Whether the page is in sight as this is sent; `view.shown` and `view.hidden` follow its changes.
+ */
+shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
 /**
  * Base64.
  */
@@ -842,7 +846,11 @@ deadline?: number, } & ({ "kind": "view.connect", "payload": { instance: Instanc
 /**
  * Never for a guest's instance.
  */
-params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
+params?: JsonValue, 
+/**
+ * Whether the page is in sight as this is sent; `view.shown` and `view.hidden` follow its changes.
+ */
+shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
 /**
  * Base64.
  */
@@ -896,7 +904,12 @@ export type ActionState = { hidden?: boolean, disabled?: boolean, pressed?: bool
  */
 label?: string, badge?: string, };
 
-export type ActionTargetState = { target: ActionTarget, hidden?: boolean, disabled?: boolean, pressed?: boolean, busy?: boolean, 
+export type ActionTargetState = { target: ActionTarget, 
+/**
+ * The project the target is in: a typed overlay's data can be the same in two projects, with its own state in
+ * each.
+ */
+project?: ProjectId, hidden?: boolean, disabled?: boolean, pressed?: boolean, busy?: boolean, 
 /**
  * Replaces the manifest's label (plain text, capped).
  */
@@ -1044,7 +1057,12 @@ badge?: string, meta?: string, };
 
 export type HostViewsListParams = { view?: string, project?: ProjectId, };
 
-export type PlacementInfo = { placement: PlacementId, view: string, project?: ProjectId, host: ViewHost, key?: string, params?: JsonValue, };
+export type PlacementInfo = { placement: PlacementId, view: string, project?: ProjectId, host: ViewHost, key?: string, params?: JsonValue, 
+/**
+ * The backend's handle on the placement, as `host.views.open` answers it: its close is signalled there. Absent
+ * when the backend is not running.
+ */
+sub?: SubId, };
 
 export type HostViewsListResult = { placements: Array<PlacementInfo>, };
 
@@ -2010,6 +2028,8 @@ export type Events = {
   "view.message": ViewMessageData;
   /** Ask this client whether to close a view it marks changed. Requires `view.use`. */
   "view.askClose": ViewAskCloseData;
+  /** A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. Requires `view.use`. */
+  "view.askEnded": ViewAskCloseData;
   /** Do something in this client for a plugin (a link, the clipboard, focus). Requires `connected`. */
   "client.effect": ClientEffectData;
   /** A plugin's notice, in this client. Requires `connected`. */

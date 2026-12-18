@@ -191,6 +191,8 @@ pub struct Front {
     redeeming: Arc<tokio::sync::Semaphore>,
     /// The views' files under their tickets; `None` (every `/v/` request 404) until the hub is wired.
     pub views: Option<Arc<crate::plugins::page_files::PageFiles>>,
+    /// The uploads (`POST /v/<ticket>/blob`) read at once, across every page.
+    uploads: Arc<tokio::sync::Semaphore>,
 }
 
 impl Front {
@@ -203,6 +205,7 @@ impl Front {
             redeem: Mutex::new(Bucket::new(REDEEM_BURST, REDEEM_PER_SECOND)),
             redeeming: Arc::new(tokio::sync::Semaphore::new(MAX_REDEEMS_AT_ONCE)),
             views: None,
+            uploads: Arc::new(tokio::sync::Semaphore::new(plugin::UPLOADS_AT_ONCE)),
         }
     }
 

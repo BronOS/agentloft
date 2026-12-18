@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{
-    ChildId, Empty, ErrorCode, FileRoot, HostProcessesExec, HostProcessesExecParams, HostProcessesExecResult,
-    HostProcessesKill, HostProcessesSpawn, HostProcessesSpawnParams, HostProcessesSpawnResult, HostProcessesWhich,
-    HostProcessesWhichResult, KillSignal, ProjectId, RootPath, SubId, WireError, reason,
+    ChildId, Empty, ErrorCode, FileRoot, HandleOutcome, HostProcessesExec, HostProcessesExecParams,
+    HostProcessesExecResult, HostProcessesKill, HostProcessesSpawn, HostProcessesSpawnParams, HostProcessesSpawnResult,
+    HostProcessesWhich, HostProcessesWhichResult, KillSignal, ProjectId, RootPath, SubId, WireError, reason,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -27,6 +27,9 @@ use crate::plugins::procs::env::{BaseEnv, absolute, child_env, entries, which};
 use crate::plugins::record::PluginRecord;
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::State;
+
+/// After a spawned program exits, how long its output may still drain (a child of its own may hold it open).
+const DRAIN_AFTER_EXIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub fn register(r: &mut Router<State>) {
     r.add_later::<HostProcessesSpawn>(Limit::DEFAULT, |s, call, p| {
@@ -232,13 +235,16 @@ async fn spawn(
     let crate::plugins::procs::children::Started { stdin, mut stdout, mut stderr, mut exit, .. } = started;
     let (sub_tx, sub_rx) = tokio::sync::oneshot::channel::<SubId>();
     let (k2, c2, t2) = (key.clone(), children.clone(), tokens.clone());
+    // The run that opens the exit's subscription: a later run's are never this one's to signal or end.
+    let run_subs = subs.clone();
     tokio::spawn(async move {
-        let feed = async {
+        // The plugin's stdin feed ends when the program exits: a writer it keeps open never holds the exit back.
+        let feed = tokio::spawn(async move {
             if let (Some(mut from), Some(mut to)) = (input, stdin) {
                 let _ = tokio::io::copy(&mut from, &mut to).await;
                 let _ = to.shutdown().await;
             }
-        };
+        });
         let pump_out = async {
             let _ = tokio::io::copy(&mut stdout, &mut out).await;
             let _ = out.shutdown().await;
@@ -247,15 +253,34 @@ async fn spawn(
             let _ = tokio::io::copy(&mut stderr, &mut err).await;
             let _ = err.shutdown().await;
         };
-        tokio::join!(feed, pump_out, pump_err);
-        let ended = exit.wait_for(Option::is_some).await.ok().and_then(|e| *e).unwrap_or_default();
-        t2.forget_for(&child_identity(&k2, child), child.0);
-        if let Ok(sub) = sub_rx.await {
-            let signal = ended.signal.map(crate::plugins::supervisor::signal_name);
-            hosts.signal(&k2, sub, serde_json::json!({ "code": ended.code, "signal": signal }));
-            if let Some(subs) = hosts.subs(&k2) {
-                subs.remove(sub);
+        let drain = async {
+            tokio::join!(pump_out, pump_err);
+        };
+        tokio::pin!(drain);
+        let mut drained = false;
+        let mut exited = std::pin::pin!(async { exit.wait_for(Option::is_some).await.ok().and_then(|e| *e) });
+        let ended = tokio::select! {
+            e = &mut exited => e,
+            () = &mut drain => {
+                drained = true;
+                exited.await
             }
+        };
+        let ended = ended.unwrap_or_default();
+        feed.abort();
+        // What it wrote before it exited goes first; a program that left its output open (a child of its own)
+        // gets a bounded drain.
+        if !drained {
+            let _ = tokio::time::timeout(DRAIN_AFTER_EXIT, &mut drain).await;
+        }
+        t2.forget_for(&child_identity(&k2, child), child.0);
+        if let Ok(sub) = sub_rx.await
+            && hosts.subs(&k2).is_some_and(|now| Arc::ptr_eq(&now, &run_subs))
+        {
+            let signal = ended.signal.map(crate::plugins::supervisor::signal_name);
+            let outcome = HandleOutcome::Exit { code: ended.code, signal };
+            hosts.signal(&k2, sub, serde_json::to_value(outcome).unwrap_or_default());
+            run_subs.remove(sub);
         }
         drop(hold);
         drop(c2);

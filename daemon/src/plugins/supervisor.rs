@@ -40,7 +40,7 @@ pub const MAX_CRASHES: usize = 3;
 /// The `stop` call's grace, then TERM's.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 pub const TERM_GRACE: Duration = Duration::from_secs(2);
-/// Explicit holds a plugin may keep.
+/// Explicit holds a plugin may keep, across all its backends.
 pub const MAX_ASKED_HOLDS: usize = 8;
 
 /// The timings, from the runtime's own values and the test knobs.
@@ -128,6 +128,18 @@ fn refused(why: &str) -> WireError {
 struct Pending {
     from: Option<CallFrom>,
     answer: oneshot::Sender<Result<serde_json::Value, WireError>>,
+    /// The most its answer may be, serialized.
+    max: usize,
+}
+
+/// A command's answer carries its stdout and stderr (1 MiB each) as base64; any other answer is a plugin message.
+const COMMAND_ANSWER_MAX: usize = 2 * (1usize << 20).div_ceil(3) * 4 + 64 * 1024;
+
+fn answer_max(what: &CallPayload) -> usize {
+    match what {
+        CallPayload::Command { .. } => COMMAND_ANSWER_MAX,
+        _ => super::ports::MAX_PLUGIN_DATA,
+    }
 }
 
 #[derive(Default)]
@@ -194,6 +206,8 @@ pub struct Supervisor {
     next_call: std::sync::atomic::AtomicU32,
     /// The plugins' programs: a backend's are killed when it ends.
     children: std::sync::OnceLock<Arc<super::procs::children::Children>>,
+    /// Taken by `host.hold` alone: the count across a plugin's backends and the new hold are one step.
+    hold_gate: Mutex<()>,
 }
 
 impl Supervisor {
@@ -212,6 +226,7 @@ impl Supervisor {
             clock,
             timings,
             hosts: Mutex::default(),
+            hold_gate: Mutex::default(),
             changes: broadcast::channel(64).0,
             next_call: std::sync::atomic::AtomicU32::new(0),
             children: std::sync::OnceLock::new(),
@@ -263,11 +278,12 @@ impl Supervisor {
 
     /// Starts the backend if it is absent; refused when it failed or cannot start.
     fn start(&self, host: &Arc<Host>) -> Result<(), WireError> {
-        self.start_as(host, "started")
+        self.start_as(host, "started", false)
     }
 
-    /// [`Supervisor::start`], its log line saying `word` (`started`, `restarted`).
-    fn start_as(&self, host: &Arc<Host>, word: &str) -> Result<(), WireError> {
+    /// [`Supervisor::start`], its log line saying `word` (`started`, `restarted`); `after_crash`: a restart after a
+    /// crash, which `restarts` counts (any other start begins the count again).
+    fn start_as(&self, host: &Arc<Host>, word: &str, after_crash: bool) -> Result<(), WireError> {
         let mut inner = host.lock();
         match inner.state() {
             HostState::Starting | HostState::Ready => return Ok(()),
@@ -298,9 +314,12 @@ impl Supervisor {
             None => self.launch.note(key, word),
         }
         inner.run += 1;
+        if !after_crash {
+            inner.restarts = 0;
+        }
         inner.pid = launched.pid;
         inner.process = Some(launched.process.clone());
-        inner.subs = Arc::default();
+        inner.subs = Arc::new(Subs::after(&inner.subs));
         inner.restart_scheduled = false;
         let run = inner.run;
         self.set_state(host, &mut inner, HostState::Starting);
@@ -367,6 +386,12 @@ impl Supervisor {
         }
         let crashed = format!("crashed: {why} ({})", exit_text(exit));
         self.end_run(&host.key, &mut inner, exit, why);
+        self.crashed(host, &mut inner, crashed);
+    }
+
+    /// A crash (a run that ended unasked, or a restart after one that could not start): counted; past the limit the
+    /// backend is failed, else, while it is held, started again after the backoff.
+    fn crashed(&self, host: &Arc<Host>, inner: &mut Inner, crashed: String) {
         let now = tokio::time::Instant::now();
         inner.crashes.push_back(now);
         while inner.crashes.front().is_some_and(|t| now.duration_since(*t) > CRASH_WINDOW) {
@@ -378,10 +403,10 @@ impl Supervisor {
                 inner.crashes.len()
             );
             self.launch.note(&host.key, &failed);
-            self.set_state(host, &mut inner, HostState::Failed);
+            self.set_state(host, inner, HostState::Failed);
             return;
         }
-        self.set_state(host, &mut inner, HostState::Absent);
+        self.set_state(host, inner, HostState::Absent);
         if inner.holds.is_empty() {
             self.launch.note(&host.key, &format!("{crashed}; it starts again when next needed"));
         } else if inner.restart_scheduled {
@@ -403,7 +428,14 @@ impl Supervisor {
                     }
                     inner.restarts += 1;
                 }
-                let _ = me.start_as(&host, "restarted after a crash");
+                if let Err(e) = me.start_as(&host, "restarted after a crash", true) {
+                    // Not started (Deno gone, a broken linked manifest): a crash too, retried or failed.
+                    let mut inner = host.lock();
+                    inner.restart_scheduled = false;
+                    if inner.state() == HostState::Absent {
+                        me.crashed(&host, &mut inner, format!("did not restart: {}", e.message));
+                    }
+                }
             });
         }
     }
@@ -510,6 +542,7 @@ impl Supervisor {
         let call = self.mint_call();
         let (tx, rx) = oneshot::channel();
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let max = answer_max(&what);
         let data = PluginCallData {
             plugin: host.key.plugin.clone(),
             call: CallId(call),
@@ -522,7 +555,7 @@ impl Supervisor {
             if inner.state() != HostState::Ready {
                 return Err(backend_down("the backend is not running"));
             }
-            inner.pending.insert(call, Pending { from, answer: tx });
+            inner.pending.insert(call, Pending { from, answer: tx, max });
             inner.idle_epoch += 1;
         }
         // Past its deadline, or given up by its caller (cancelled, its connection closed: this future is dropped), the
@@ -634,7 +667,7 @@ impl Supervisor {
     fn stop_call(&self, host: &Arc<Host>, why: StopReason, deadline: Instant) -> BoxFuture<'static, ()> {
         let call = self.mint_call();
         let (tx, rx) = oneshot::channel();
-        host.lock().pending.insert(call, Pending { from: None, answer: tx });
+        host.lock().pending.insert(call, Pending { from: None, answer: tx, max: super::ports::MAX_PLUGIN_DATA });
         let data = PluginCallData {
             plugin: host.key.plugin.clone(),
             call: CallId(call),
@@ -786,6 +819,22 @@ impl Hosts for Supervisor {
         .boxed()
     }
 
+    fn call_running(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        let (Some(host), Some(me)) = (self.existing(&key), self.me.upgrade()) else {
+            return async { Err(backend_down("the backend is not running")) }.boxed();
+        };
+        if host.lock().state() != HostState::Ready {
+            return async { Err(backend_down("the backend is not running")) }.boxed();
+        }
+        async move { me.call_ready(host, what, from, deadline).await }.boxed()
+    }
+
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {
         let Some(host) = self.existing(key) else { return };
         if host.lock().state() != HostState::Ready {
@@ -866,15 +915,14 @@ impl Hosts for Supervisor {
                     let mut inner = host.lock();
                     // A restart asked for by the person clears a failure and its count.
                     if inner.state() == HostState::Failed {
-                        inner.state = Some(HostState::Absent);
+                        me.set_state(&host, &mut inner, HostState::Absent);
                         me.launch.note(&host.key, "restart asked: the failure is cleared");
                     }
                     inner.crashes.clear();
                     !inner.holds.is_empty()
                 };
                 if held {
-                    host.lock().restarts += 1;
-                    let _ = me.start_as(&host, "restarted");
+                    let _ = me.start_as(&host, "restarted", false);
                 }
             }
         });
@@ -945,19 +993,35 @@ impl Hosts for Supervisor {
             p
         };
         let p = pending.ok_or_else(|| refused("no such call pending"))?;
+        // Too big: the call is answered with the refusal, never left to wait for its deadline.
+        if let Ok(v) = &answer
+            && let Err(e) = super::ports::within_cap(v, p.max)
+        {
+            let _ = p.answer.send(Err(e.clone()));
+            return Err(e);
+        }
         let _ = p.answer.send(answer);
         Ok(())
     }
 
-    /// `host.hold`: an explicit hold until `host.release` or the backend's end.
+    /// `host.hold`: an explicit hold until `host.release` or the backend's end. The cap is the plugin's, across
+    /// every backend it runs (one per project for a project-scope plugin).
     fn hold_asked(&self, key: &HostKey, why: String) -> Result<HoldId, WireError> {
+        let _gate = self.hold_gate.lock().expect("hold gate");
         let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let asked_of = |inner: &Inner| inner.holds.values().filter(|(k, _)| matches!(k, HoldKind::Asked(_))).count();
+        // One host's lock at a time; a hold elsewhere meanwhile only ends (the gate keeps out a new one).
+        let elsewhere: usize = self
+            .keys_of(&key.plugin, None)
+            .iter()
+            .filter(|h| !Arc::ptr_eq(h, &host))
+            .map(|h| asked_of(&h.lock()))
+            .sum();
         let mut inner = host.lock();
         if !inner.running() {
             return Err(backend_down("the backend is not running"));
         }
-        let asked = inner.holds.values().filter(|(k, _)| matches!(k, HoldKind::Asked(_))).count();
-        if asked >= MAX_ASKED_HOLDS {
+        if asked_of(&inner) + elsewhere >= MAX_ASKED_HOLDS {
             let mut e = WireError::new(ErrorCode::Limited, format!("at most {MAX_ASKED_HOLDS} holds"));
             e.retry_ms = None;
             return Err(e);

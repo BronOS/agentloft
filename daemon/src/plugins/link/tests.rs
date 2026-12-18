@@ -556,3 +556,40 @@ async fn the_streams_port_reads_and_writes_both_ways() {
     links.remove(&key, &daemon.streams);
     assert_eq!(links.send(&key).err().unwrap().code, agentloft_protocol::ErrorCode::Unavailable);
 }
+
+/// The other end reads nothing: the sink takes frames only until the control queue holds its cap, then waits, so the
+/// connection's outbox (and its stall rule) holds the rest instead of the daemon's memory.
+#[tokio::test]
+async fn a_side_that_reads_nothing_backs_up_the_sink() {
+    use futures_util::SinkExt;
+    let (_to_daemon, daemon_reads) = tokio::io::duplex(1024);
+    let (daemon_writes, _host_reads) = tokio::io::duplex(1024);
+    let mut daemon = wire(daemon_reads, daemon_writes, Side::Daemon);
+    let text = "x".repeat(64 * 1024);
+    let mut taken = 0;
+    for _ in 0..200 {
+        match tokio::time::timeout(Duration::from_millis(200), daemon.tx.send(Message::text(text.clone()))).await {
+            Ok(sent) => {
+                sent.unwrap();
+                taken += text.len();
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(taken <= CONTROL_MAX + 2 * text.len(), "{taken} bytes taken while nothing was read");
+}
+
+/// A flood of pings from a side that reads nothing queues pongs only up to the cap.
+#[tokio::test]
+async fn a_ping_flood_queues_pongs_only_up_to_the_cap() {
+    let (mut to_daemon, daemon_reads) = tokio::io::duplex(64 * 1024);
+    let (daemon_writes, _host_reads) = tokio::io::duplex(1024);
+    let Wired { mut rx, streams, .. } = wire(daemon_reads, daemon_writes, Side::Daemon);
+    // The connection loop takes what the link hands on.
+    let drain = tokio::spawn(async move { while rx.next().await.is_some() {} });
+    let ping = Frame::Ping.encode();
+    let flood = ping.repeat(2 * CONTROL_MAX / ping.len());
+    tokio::time::timeout(LIMIT, to_daemon.write_all(&flood)).await.expect("the pings are read").unwrap();
+    assert!(streams.out.queued() <= CONTROL_MAX + ping.len(), "{} bytes of pongs queued", streams.out.queued());
+    drain.abort();
+}

@@ -35,6 +35,8 @@ pub enum CallPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         params: Option<serde_json::Value>,
+        /// Whether the page is in sight as this is sent; `view.shown` and `view.hidden` follow its changes.
+        shown: bool,
     },
     /// A page posted. Answered when the handler returns; with `req`, its answer goes back to the page.
     #[serde(rename = "view.message")]

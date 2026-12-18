@@ -159,15 +159,17 @@ async fn a_reply_answers_the_pending_call_with_its_result() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_reply_past_the_message_cap_is_limited_and_the_call_still_waits() {
+async fn a_reply_past_the_message_cap_is_limited_and_answers_the_call() {
     let r = Rig::supervised();
-    let _call = r.pending_call().await;
+    let call = r.pending_call().await;
     let id = r.seen.lock().unwrap()[0];
     let big = "x".repeat(agentloft_protocol::MAX_PLUGIN_MESSAGE + 1);
     let err = r.app("host.reply", json!({"call": id, "result": big})).unwrap_err();
     assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Limited, Some("tooBig")));
-    // The call still waits: a reply that fits answers it.
-    r.app("host.reply", json!({"call": id, "result": {}})).unwrap();
+    // The caller gets the same refusal at once, not a wait until its deadline; the call is no longer pending.
+    let answered = call.await.unwrap().unwrap_err();
+    assert_eq!((answered.code, answered.reason.as_deref()), (ErrorCode::Limited, Some("tooBig")));
+    assert_eq!(r.app("host.reply", json!({"call": id, "result": {}})).unwrap_err().code, ErrorCode::Refused);
 }
 
 #[tokio::test(start_paused = true)]

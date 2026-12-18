@@ -234,6 +234,7 @@ registry! {
         crate::plugin::ViewRemoved,
         crate::plugin::ViewMessage,
         crate::plugin::ViewAskClose,
+        crate::plugin::ViewAskEnded,
         crate::plugin::ClientEffect,
         crate::plugin::NoticeShow,
         crate::plugin::PluginChanged,

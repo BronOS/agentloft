@@ -75,6 +75,65 @@ describe('ctx', () => {
     assert.equal(ctx.origin(), null)
   })
 
+  it('a_guests_call_ends_with_its_handler_and_an_aborted_one_is_cancelled', T, async () => {
+    const { rpc, ctx } = setup()
+    let leftBehind!: Promise<unknown>
+    let laterOrigin: unknown = 'unset'
+    const fired = new Promise<void>((r) =>
+      ctx.actions.on('peek', () => {
+        setTimeout(() => {
+          laterOrigin = ctx.origin()
+          leftBehind = ctx.storage.app.get('after')
+          r()
+        }, 5)
+      }),
+    )
+    await rpc.invoke('action', { action: 'peek', target: { project: 'p1' } }, GUEST).reply
+    await fired
+    await rejectsWith(leftBehind, 'cancelled', 'callEnded')
+    assert.equal(rpc.of('host.storage.get').length, 0, 'refused here: the daemon is never asked')
+    assert.equal(laterOrigin, null)
+
+    // Another plugin's service call made for a guest ends the same way.
+    const forGuest = { principal: { kind: 'plugin', plugin: 'dev.example.other' }, guest: 'read', client: 9 } as never
+    let viaService!: Promise<unknown>
+    const fired2 = new Promise<void>((r) =>
+      ctx.actions.on('peek2', () => {
+        setTimeout(() => {
+          viaService = ctx.storage.app.get('after2')
+          r()
+        }, 5)
+      }),
+    )
+    await rpc.invoke('action', { action: 'peek2', target: { project: 'p1' } }, forGuest).reply
+    await fired2
+    await rejectsWith(viaService, 'cancelled', 'callEnded')
+
+    // Aborted while it runs: its further calls are cancelled here too.
+    let afterAbort!: Promise<unknown>
+    let open!: () => void
+    const gate = new Promise<void>((r) => (open = r))
+    ctx.actions.on('slow', async () => {
+      await gate
+      afterAbort = ctx.storage.app.get('late')
+    })
+    const slow = rpc.invoke('action', { action: 'slow', target: { project: 'p1' } }, OWNER)
+    slow.abort()
+    open()
+    await slow.reply.catch(() => {})
+    await rejectsWith(afterAbort, 'cancelled')
+    assert.equal(rpc.of('host.storage.get').length, 0)
+  })
+
+  it('a_listed_view_hears_its_close', T, async () => {
+    const { rpc, ctx } = setup()
+    const sub = rpc.sub()
+    rpc.answer('host.views.list', { placements: [{ placement: 42, view: 'board', host: 'tab', sub }] })
+    const [v] = await ctx.views.list()
+    rpc.signal(sub, { closed: { how: 'person' } })
+    assert.deepEqual(await v!.closed, { how: 'person' })
+  })
+
   it('a_refused_open_gives_no_handle', T, async () => {
     const { rpc, ctx } = setup()
     rpc.answer('host.views.open', () => {

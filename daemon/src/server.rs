@@ -624,6 +624,11 @@ where
             Step::Read(None) => break,
             Step::Read(Some(msg)) => match msg {
                 Ok(Message::Text(text)) => match serde_json::from_str::<ClientMessage>(text.as_str()) {
+                    // An id still waiting is refused before its method runs: a reuse would take over the first
+                    // call's cancel and pass the cap on calls waiting.
+                    Ok(ClientMessage::Request { id: request, .. }) if caller.is_waiting(request) => {
+                        (error(Some(request), ErrorCode::BadMessage, "that request id is still waiting"), Vec::new())
+                    }
                     Ok(ClientMessage::Request { id: request, method, params, cause, timeout_ms }) => {
                         let ask = Ask { cause, timeout_ms };
                         let handled = daemon.router.handle(&daemon.state, &caller, &method, params, ask);

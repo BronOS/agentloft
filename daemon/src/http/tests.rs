@@ -134,7 +134,9 @@ impl Raw {
 pub(crate) async fn send(addr: SocketAddr, head: &str, body: &[u8]) -> Raw {
     let mut stream = TcpStream::connect(addr).await.unwrap();
     let mut req = format!("{head}\r\nConnection: close\r\n");
-    if !body.is_empty() || head.starts_with("POST") {
+    let framed = head.to_ascii_lowercase().contains("\r\ncontent-length:")
+        || head.to_ascii_lowercase().contains("\r\ntransfer-encoding:");
+    if (!body.is_empty() || head.starts_with("POST")) && !framed {
         req.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     req.push_str("\r\n");

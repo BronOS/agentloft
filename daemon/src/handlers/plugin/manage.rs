@@ -50,7 +50,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     // Off stops first and waits (up to the stop grace): the backend's stop hook still holds the plugin's grants, so
     // what its deactivate saves is kept. Only then is the plugin recorded off.
-    r.add_later::<PluginEnable>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+    r.add_later::<PluginEnable>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
@@ -86,7 +86,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     // The backends stop first and are waited for (up to the stop grace), so the stop hook still has the plugin's
     // grants to save what it keeps; then the removal is recorded and its placements close.
-    r.add_later::<PluginUninstall>(Limit::fixed(STAGE_SECS), |s, call, p| {
+    r.add_later::<PluginUninstall>(Limit::taking(STAGE_SECS), |s, call, p| {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
@@ -163,7 +163,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         }
         .boxed()
     });
-    r.add_later::<PluginStage>(Limit::fixed(STAGE_SECS), |s, call, p| {
+    r.add_later::<PluginStage>(Limit::taking(STAGE_SECS), |s, call, p| {
         let s = s.clone();
         async move { stage_source(&s, &call.identity, p.source).await.map_err(HandlerError) }.boxed()
     });
@@ -186,11 +186,11 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     let l = links.clone();
     // Deferred: an update stops the old version and waits for it before the new one is recorded.
-    r.add_later::<PluginApprove>(Limit::fixed(STAGE_SECS), move |s, call, p| {
+    r.add_later::<PluginApprove>(Limit::taking(STAGE_SECS), move |s, call, p| {
         let (l, s) = (l.clone(), s.clone());
         async move { approve(&l, &s, &call, p).await }.boxed()
     });
-    r.add_later::<PluginIndexList>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+    r.add_later::<PluginIndexList>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
         async move { index_list(&s, p.refresh == Some(true)).await.map_err(HandlerError) }.boxed()
     });
@@ -716,6 +716,33 @@ pub(crate) async fn reread_linked(s: &State, plugin: &PluginId) -> Result<(), Wi
     let reread = blocking(move || mm.reload_linked(&id)).await;
     changed_info(s, &m, plugin);
     reread.map(|_| ())
+}
+
+/// A project is being removed (called by `project.remove` while its layout is still there): its views close, no
+/// plugin is on in it or shown to its guests any more, and the backends that served it stop: a project plugin's
+/// there, an app plugin's when it is on nowhere else now. Nothing when the registry is not built.
+pub(crate) fn project_removed(s: &State, project: &ProjectId) {
+    s.plugins.views.project_removed(project);
+    let Ok(m) = manager(s) else { return };
+    let was_on = match m.project_removed(project) {
+        Ok(was_on) => was_on,
+        Err(e) => {
+            eprintln!("project.remove: taking the plugins off {}: {}", project.0, e.message);
+            return;
+        }
+    };
+    for (plugin, still_on) in was_on {
+        let scope = m
+            .record(&plugin)
+            .map(|r| r.scope())
+            .or_else(|| m.row(&plugin).and_then(|row| row.manifest.map(|(mf, _)| mf.scope)));
+        match scope {
+            Some(PluginScope::Project) => spawn(s.plugins.hosts.stop(&plugin, Some(project), StopReason::Disabled)),
+            _ if !still_on => spawn(s.plugins.hosts.stop(&plugin, None, StopReason::Disabled)),
+            _ => {}
+        }
+        changed_info(s, &m, &plugin);
+    }
 }
 
 /// Tells the owner's clients a plugin changed.

@@ -11,7 +11,11 @@ use futures_util::FutureExt;
 
 use crate::access::{Identity, Resolved};
 use crate::plugins::ports::Attacher;
-use crate::router::{Caller, HandlerError, Router};
+use crate::router::{Caller, HandlerError, Limit, Router};
+
+/// `view.close`: how long a dirty view's question may wait for the person, by default and at most.
+const PERSONS_CLOSE: Limit =
+    Limit { default: std::time::Duration::from_secs(300), max: std::time::Duration::from_secs(300) };
 use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
@@ -33,7 +37,8 @@ pub fn register(r: &mut Router<State>) {
         s.plugins.views.dirty(caller.connection, &p).map(|()| Empty {}).map_err(HandlerError)
     });
     // A placement some owner's client marks changed closes only when the person there says so (S80).
-    r.add_later::<ViewClose>(crate::router::Limit::DEFAULT, |s, call, p| {
+    // The question waits for a person, not a program: minutes, not the 10 s of a plain call.
+    r.add_later::<ViewClose>(PERSONS_CLOSE, |s, call, p| {
         let s = s.clone();
         async move {
             if project_of(&s, p.placement).as_ref() != Some(&p.project) {
