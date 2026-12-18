@@ -41,7 +41,7 @@ pub const FILE_MAX: u64 = 64 << 20;
 /// The fence as the runtime's port: every file another area opens for a plugin (a page's file, a child's working
 /// folder, an outside file) goes through here.
 pub fn build(deps: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Fence> {
-    std::sync::Arc::new(FencePort { data: deps.data.clone(), roots: std::sync::OnceLock::new() })
+    port(deps.data.clone())
 }
 
 /// The root a stored grant names: its folder, opened now, and the paths the deny list lets through.
@@ -61,12 +61,27 @@ fn rel_of(rel: &Path) -> Result<RelPath, Refusal> {
 
 /// The fence port over a data folder (the daemon builds it from `Deps`; tests from a folder).
 pub fn port(data: std::path::PathBuf) -> std::sync::Arc<dyn super::ports::Fence> {
-    std::sync::Arc::new(FencePort { data, roots: std::sync::OnceLock::new() })
+    let held = std::sync::Arc::new(Held::open(&spellings(&data)));
+    std::sync::Arc::new(FencePort { data, held, roots: std::sync::OnceLock::new() })
+}
+
+/// A folder as spelled and as resolved, the one name when they are the same.
+fn spellings(data: &Path) -> Vec<PathBuf> {
+    let mut out = vec![data.to_path_buf()];
+    if let Ok(real) = data.canonicalize()
+        && real != data
+    {
+        out.push(real);
+    }
+    out
 }
 
 /// The fence behind the port.
 pub struct FencePort {
     data: std::path::PathBuf,
+    /// The data folder, opened once when the port is made: every root compares against this very folder, whatever it
+    /// is called later (an ancestor renamed from outside makes the spelled path open nothing, or something else).
+    held: std::sync::Arc<Held>,
     /// The person's home and this daemon's data folder for the outside rule, resolved at the first outside read.
     roots: std::sync::OnceLock<OutsideRoots>,
 }
@@ -125,8 +140,12 @@ impl OutsideRoots {
 
 impl super::ports::Fence for FencePort {
     fn root(&self, g: &super::ports::Granted) -> Result<Root, agentloft_protocol::WireError> {
+        // No data folder held (it did not open when the port was made): nothing to compare against, so no root.
+        if self.held.is_empty() {
+            return Err(Refusal::Failed.wire());
+        }
         let data = self.outside_roots().data_spellings();
-        granted(g).and_then(|root| root.never(data)).map_err(Refusal::wire)
+        granted(g).and_then(|root| root.never_held(data, self.held.clone())).map_err(Refusal::wire)
     }
 
     fn open(
@@ -408,14 +427,48 @@ pub struct Root {
     never: Vec<PathBuf>,
     /// The data folder held open, and its identity: compared on every lookup's way up to the root, so a new name for
     /// an ancestor (a rename) or a bind mount is no way around it.
-    never_dirs: std::sync::Arc<Vec<OwnedFd>>,
-    never_ids: Vec<Id>,
+    never_held: std::sync::Arc<Held>,
     /// The root folder's identity, where a walk up stops.
     root_id: Id,
 }
 
 /// A folder's identity: its device and inode, whatever it is called now.
 type Id = (u64, u64);
+
+/// agentloft's data folder held open (each spelling that opened, once each), and its identity.
+#[derive(Default, Debug)]
+pub struct Held {
+    dirs: Vec<OwnedFd>,
+    ids: Vec<Id>,
+}
+
+impl Held {
+    /// Opens each spelling as it names a folder now (a last name that is a link is not followed: the resolved
+    /// spelling names its folder); one that does not open is left out.
+    pub fn open(paths: &[PathBuf]) -> Held {
+        let mut held = Held::default();
+        for path in paths {
+            let Ok(c) = CString::new(path.as_os_str().as_bytes()) else { continue };
+            // SAFETY: a valid C string; the descriptor is owned below.
+            let fd = unsafe { libc::open(c.as_ptr(), HOLD | libc::O_NOFOLLOW) };
+            if fd < 0 {
+                continue;
+            }
+            // SAFETY: just opened, owned by nobody else.
+            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            let Ok((id, _)) = id_of(fd.as_fd()) else { continue };
+            if !held.ids.contains(&id) {
+                held.ids.push(id);
+                held.dirs.push(fd);
+            }
+        }
+        held
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
 
 /// How a folder is opened only to be named or walked through.
 #[cfg(target_os = "linux")]
@@ -498,44 +551,26 @@ impl Root {
             kernel::probe(dir.as_fd())?;
         }
         let (root_id, _) = id_of(dir.as_fd())?;
-        let root = Root {
-            dir,
-            real,
-            write,
-            also,
-            how,
-            never: Vec::new(),
-            never_dirs: Default::default(),
-            never_ids: Vec::new(),
-            root_id,
-        };
+        let root = Root { dir, real, write, also, how, never: Vec::new(), never_held: Default::default(), root_id };
         root.refuse_never(&RelPath::root())?;
         Ok(root)
     }
 
     /// The same root, refusing `data` (agentloft's data folder, its spellings) beneath it as well; the root itself in it
     /// is refused.
-    pub fn never(mut self, data: Vec<PathBuf>) -> Result<Root, Refusal> {
-        let mut dirs = Vec::new();
-        for path in &data {
-            let Ok(c) = CString::new(path.as_os_str().as_bytes()) else { continue };
-            // SAFETY: a valid C string; the descriptor is owned below.
-            let fd = unsafe { libc::open(c.as_ptr(), HOLD | libc::O_NOFOLLOW) };
-            if fd >= 0 {
-                // SAFETY: just opened, owned by nobody else.
-                let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-                let (id, _) = id_of(fd.as_fd())?;
-                if !self.never_ids.contains(&id) {
-                    self.never_ids.push(id);
-                    dirs.push(fd);
-                }
-            }
-        }
+    pub fn never(self, data: Vec<PathBuf>) -> Result<Root, Refusal> {
+        let held = std::sync::Arc::new(Held::open(&data));
+        self.never_held(data, held)
+    }
+
+    /// As [`Root::never`], against the data folder `held` open since the daemon's start (the fence port's): the
+    /// identity compared is that folder's, never whatever its spelled path names now.
+    pub fn never_held(mut self, data: Vec<PathBuf>, held: std::sync::Arc<Held>) -> Result<Root, Refusal> {
         self.never = data;
-        self.never_dirs = std::sync::Arc::new(dirs);
+        self.never_held = held;
         self.refuse_never(&RelPath::root())?;
         // The root itself in the data folder (by any name, a bind mount too): every folder above it, by identity.
-        walk_up(self.dir.as_fd(), &self.never_ids, None)?;
+        walk_up(self.dir.as_fd(), &self.never_held.ids, None)?;
         Ok(self)
     }
 
@@ -543,17 +578,17 @@ impl Root {
     /// as it is now (a renamed ancestor changes nothing). A file's own folder is opened again by its real names and
     /// must still hold that very file, or the answer is refused (it moved meanwhile: fail closed).
     fn refuse_held(&self, opened: &Opened) -> Result<(), Refusal> {
-        if self.never_ids.is_empty() {
+        if self.never_held.is_empty() {
             return Ok(());
         }
         let (id, dir) = id_of(opened.fd.as_fd())?;
         if dir {
-            return walk_up(opened.fd.as_fd(), &self.never_ids, Some(self.root_id));
+            return walk_up(opened.fd.as_fd(), &self.never_held.ids, Some(self.root_id));
         }
         let (parent, leaf) = opened.real.split_leaf().ok_or(Refusal::Outside)?;
         let folder = self.open_beneath(&parent, HOLD)?;
         match id_at(folder.fd.as_fd(), leaf)? {
-            Some((now, _)) if now == id => walk_up(folder.fd.as_fd(), &self.never_ids, Some(self.root_id)),
+            Some((now, _)) if now == id => walk_up(folder.fd.as_fd(), &self.never_held.ids, Some(self.root_id)),
             _ => Err(Refusal::Outside),
         }
     }
@@ -561,15 +596,15 @@ impl Root {
     /// Refuses a write in the data folder by identity, and one that would move or remove a folder holding it (renaming
     /// an ancestor gives the data folder a name no spelling matches): walks up from the data folder looking for `real`.
     fn refuse_holder(&self, real: &RelPath) -> Result<(), Refusal> {
-        if self.never_dirs.is_empty() {
+        if self.never_held.is_empty() {
             return Ok(());
         }
         let Some((parent, leaf)) = real.split_leaf() else { return Ok(()) };
         let folder = self.open_beneath(&parent, HOLD)?;
         // Nothing is written in the data folder by a name no spelling matches.
-        walk_up(folder.fd.as_fd(), &self.never_ids, Some(self.root_id))?;
+        walk_up(folder.fd.as_fd(), &self.never_held.ids, Some(self.root_id))?;
         let Some((id, true)) = id_at(folder.fd.as_fd(), leaf)? else { return Ok(()) };
-        for data in self.never_dirs.iter() {
+        for data in &self.never_held.dirs {
             walk_up(data.as_fd(), &[id], None)?;
         }
         Ok(())

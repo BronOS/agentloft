@@ -320,6 +320,27 @@ fn the_data_folder_is_refused_by_identity_whatever_it_is_called() {
     }
 }
 
+/// The fence port holds the data folder open from its start: a root taken after someone renamed an ancestor of it
+/// (the spelled path no longer opens) still refuses it by identity.
+#[test]
+fn the_port_holds_the_data_folder_from_its_start() {
+    let w = World::new();
+    let data = w.at("x/sub/data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("local-token"), "TOKEN").unwrap();
+    let fence = port(data.clone());
+    fs::rename(w.at("x/sub"), w.at("x/sub2")).unwrap();
+    let g = crate::plugins::ports::Granted { path: w.root(), write: true, also: vec![] };
+    for p in ["x/sub2/data/local-token", "x/sub2/data"] {
+        let got = fence.open(&g, Path::new(p), crate::plugins::ports::Open::Read);
+        assert!(got.is_err(), "{p} handed out");
+    }
+    assert!(fence.root(&g).unwrap().check_write(&rel("x/sub2/data/new")).is_err());
+    // A data folder that did not open when the port was made: nothing to compare against, so no root at all.
+    let none = port(w.at("missing"));
+    assert!(none.root(&g).is_err(), "fails closed");
+}
+
 /// A home behind a link (`/home` → `/var/home`) and a linked data folder: refused under the resolved names too, since
 /// the real path of what was opened is spelled the resolved way.
 #[test]
