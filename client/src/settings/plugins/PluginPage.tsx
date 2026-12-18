@@ -23,12 +23,13 @@ const fail = (e: unknown) => toast(`Not changed: ${why(e)}`, { error: true })
 
 const systemConfirm: VisibilityConfirm = bridge ? (what) => bridge!.confirmWiden(what).catch(() => null) : null
 
-/** The setup steps: each the plugin's own words and button; then "it works", checked by the plugin. */
+/** The setup steps: each the plugin's own words and button; then "it works", for a plugin that answers the check. */
 function Setup({ p, env }: { p: PluginInfo; env: FlowEnv }): ReactNode {
   const steps = p.setup ?? []
   const [done, setDone] = useState<string[]>([])
   const [check, setCheck] = useState<{ ok: boolean; message: string } | null>(null)
-  if (steps.length === 0) return null
+  const checks = p.setupCheck === true
+  if (steps.length === 0 && !checks) return null
   const project = env.project?.id
   const all = steps.every((s) => done.includes(s.id))
   return (
@@ -59,22 +60,24 @@ function Setup({ p, env }: { p: PluginInfo; env: FlowEnv }): ReactNode {
           </div>
         )
       })}
-      <div className={`step${check?.ok ? ' done' : ''}`}>
-        <span className="n">{check?.ok ? <Icon name="check" /> : steps.length + 1}</span>
-        <div className="b">
-          <b>Check it works</b>
-          <span>{check ? check.message : `${p.name} tries what it is for and says what it found.`}</span>
+      {checks ? (
+        <div className={`step${check?.ok ? ' done' : ''}`}>
+          <span className="n">{check?.ok ? <Icon name="check" /> : steps.length + 1}</span>
+          <div className="b">
+            <b>Check it works</b>
+            <span>{check ? check.message : `${p.name} tries what it is for and says what it found.`}</span>
+          </div>
+          <button
+            type="button"
+            disabled={!all}
+            onClick={() =>
+              env.api.check(p.id, project).then(setCheck, (e: unknown) => setCheck({ ok: false, message: why(e) }))
+            }
+          >
+            Run the check
+          </button>
         </div>
-        <button
-          type="button"
-          disabled={!all}
-          onClick={() =>
-            env.api.check(p.id, project).then(setCheck, (e: unknown) => setCheck({ ok: false, message: why(e) }))
-          }
-        >
-          Run the check
-        </button>
-      </div>
+      ) : null}
     </div>
   )
 }

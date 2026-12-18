@@ -147,7 +147,7 @@ describe('a plugin’s page', () => {
 
   it('a_setup_button_calls_plugin_setup, and no_sign_in_dialog_is_drawn: the plugin signs in itself', async () => {
     const f = fakeApi()
-    render(<PluginPage p={plugin({ setup })} env={envOf(f.api)} />)
+    render(<PluginPage p={plugin({ setup, setupCheck: true })} env={envOf(f.api)} />)
     await settle()
     const check = screen.getByRole('button', { name: 'Run the check' }) as HTMLButtonElement
     expect(check.disabled).toBe(true)
@@ -161,6 +161,25 @@ describe('a plugin’s page', () => {
     await settle()
     expect(f.calls).toContainEqual(['check', 'reviewer', 'p1'])
     expect(screen.getByText('It works.')).toBeTruthy()
+  })
+
+  it('a plugin with no steps that answers the check shows "Check it works", ready to run', async () => {
+    const f = fakeApi()
+    render(<PluginPage p={plugin({ setupCheck: true })} env={envOf(f.api)} />)
+    await settle()
+    expect(screen.getByText('Check it works')).toBeTruthy()
+    const check = screen.getByRole('button', { name: 'Run the check' }) as HTMLButtonElement
+    expect(check.disabled).toBe(false)
+    fireEvent.click(check)
+    await settle()
+    expect(f.calls).toContainEqual(['check', 'reviewer', 'p1'])
+  })
+
+  it('steps without a check: no "Check it works" (the plugin would not answer it)', async () => {
+    render(<PluginPage p={plugin({ setup })} env={envOf(fakeApi().api)} />)
+    await settle()
+    expect(screen.getByRole('button', { name: 'Connect…' })).toBeTruthy()
+    expect(screen.queryByText('Check it works')).toBeNull()
   })
 
   it('draws its settings from its fields; a program is a grant, asked before it is saved', async () => {
