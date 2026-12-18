@@ -198,6 +198,7 @@ pub(crate) fn rig_full(
     actions.follow(plugins.changes());
     let (ports, p2, h2) = (d.clone(), plugins.clone(), hosts.clone());
     let fence = crate::plugins::fence::port(data.path().to_path_buf());
+    let blobs = crate::plugins::blobs::build(&deps);
     let f = crate::state::fake_with(&[], crate::terminal::fake::FakeScript::default(), move |p, _| {
         p.model = ports.clone();
         p.records = ports.clone();
@@ -208,6 +209,7 @@ pub(crate) fn rig_full(
         p.plugins.registry = p2;
         p.plugins.hosts = h2;
         p.plugins.fence = fence;
+        p.plugins.blobs = blobs;
         p.plugins.actions = actions;
         p.plugins.knobs = Arc::new(crate::plugins::knobs::Knobs { index_url, ..Default::default() });
         if let Some(views) = views {

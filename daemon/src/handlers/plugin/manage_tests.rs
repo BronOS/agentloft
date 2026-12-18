@@ -150,6 +150,20 @@ async fn a_window_approval_binds_the_project_and_the_old_data() {
     assert!(r.plugins.row(&PluginId("dev.i.bind".into())).unwrap().on.contains(&r.p1));
 }
 
+/// An uninstalled plugin's blobs go with it, data kept or not: a later install under its id reads none of them.
+#[tokio::test]
+async fn uninstall_removes_the_plugins_blobs() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.blob", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let id = PluginId("dev.i.blob".into());
+    let blobs = r.state.plugins.blobs.clone();
+    let blob = blobs.put_from(&id, "text/plain", 2, &mut &b"hi"[..]).unwrap();
+    assert!(blobs.open(&id, &blob).is_some());
+    r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.i.blob", "deleteData": false })).await.unwrap();
+    assert!(blobs.open(&id, &blob).is_none(), "the blob went with the plugin");
+}
+
 #[tokio::test]
 async fn a_command_clash_refuses_the_install() {
     let r = rig(&[]);
