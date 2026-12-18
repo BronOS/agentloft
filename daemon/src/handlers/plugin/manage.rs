@@ -103,7 +103,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             if m.row(&p.plugin).is_some_and(|r| r.state != RowState::Removed) {
                 s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall).await;
             }
-            m.uninstall(&p.plugin, p.delete_data).map_err(HandlerError)?;
+            // Off the async workers: the package, the data folder and the secrets go under the registry's lock.
+            let (mm, id, delete_data) = (m.clone(), p.plugin.clone(), p.delete_data);
+            blocking(move || mm.uninstall(&id, delete_data)).await.map_err(HandlerError)?;
             // A backend a call started while the stop ran ends too: nothing of the plugin is recorded any more.
             spawn(s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall));
             // Its blobs are not data a person keeps: they go either way, so a later install under the id reads none.
@@ -468,8 +470,9 @@ async fn approve(
     if let Approving::Install(install) = &st.approving
         && let PluginSource::Linked { path } = &install.source
     {
-        let now_hash =
-            read_manifest(std::path::Path::new(path), install.manifest.id.0.starts_with("agentloft.")).map(|(_, h)| h);
+        // Off the async workers: the folder's walk can take a while.
+        let (path, bundled) = (path.clone(), install.manifest.id.0.starts_with("agentloft."));
+        let now_hash = blocking(move || read_manifest(std::path::Path::new(&path), bundled).map(|(_, h)| h)).await;
         if now_hash.as_deref().ok() != Some(install.hash.as_str()) {
             return Err(HandlerError(WireError::new(
                 ErrorCode::Refused,
@@ -499,23 +502,32 @@ async fn approve(
         Approving::Install(mut install) => {
             install.enable_in = p.enable_in.clone();
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
-            m.install_judged(*install, st.judged.as_ref()).map_err(HandlerError)?
+            // Off the async workers, as all the registry's file work under its lock is (the package kept, old data
+            // deleted).
+            let (mm, judged) = (m.clone(), st.judged.clone());
+            blocking(move || mm.install_judged(*install, judged.as_ref())).await.map_err(HandlerError)?
         }
         Approving::Pending { plugin, hash } => {
             // What is approved is the folder as it is now, not the change read at the stage.
-            let now_hash = match m.row(&plugin).map(|r| r.source) {
-                Some(PluginSource::Linked { path }) => {
-                    read_manifest(std::path::Path::new(&path), plugin.0.starts_with("agentloft.")).map(|(_, h)| h).ok()
+            let mm = m.clone();
+            blocking(move || {
+                let now_hash = match mm.row(&plugin).map(|r| r.source) {
+                    Some(PluginSource::Linked { path }) => {
+                        let bundled = plugin.0.starts_with("agentloft.");
+                        read_manifest(std::path::Path::new(&path), bundled).map(|(_, h)| h).ok()
+                    }
+                    _ => None,
+                };
+                if now_hash.as_deref() != Some(hash.as_str()) {
+                    return Err(WireError::new(
+                        ErrorCode::Refused,
+                        "the manifest changed since it was staged: stage it again",
+                    ));
                 }
-                _ => None,
-            };
-            if now_hash.as_deref() != Some(hash.as_str()) {
-                return Err(HandlerError(WireError::new(
-                    ErrorCode::Refused,
-                    "the manifest changed since it was staged: stage it again",
-                )));
-            }
-            m.approve_pending(&plugin, &hash).map_err(HandlerError)?
+                mm.approve_pending(&plugin, &hash)
+            })
+            .await
+            .map_err(HandlerError)?
         }
     };
     if was.is_some() {
