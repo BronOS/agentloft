@@ -286,6 +286,9 @@
 
   /* Segmented control: one of a few (a radio group). */
   .al-seg {
+    /* Its radios are hidden by position: absolute; placed against this, not against a scrolling dialog they would
+       stretch from under its body. */
+    position: relative;
     display: inline-flex;
     padding: 2px;
     gap: 2px;
