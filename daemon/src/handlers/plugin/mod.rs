@@ -2,6 +2,9 @@
 
 use agentloft_protocol::{ErrorCode, Method, WireError, reason};
 
+use std::sync::Arc;
+
+use crate::auth::Links;
 use crate::router::{HandlerError, Router};
 use crate::state::State;
 
@@ -29,7 +32,14 @@ pub mod timers;
 pub mod transfers;
 pub mod view;
 
+/// Every area's methods, for tests: the desktop approvals in a `Links` of their own.
+#[cfg(test)]
 pub fn register(r: &mut Router<State>) {
+    register_with(r, Arc::new(Links::on(crate::DEFAULT_PORT)));
+}
+
+/// Every area's methods; `links` holds the desktop approvals a widening call spends.
+pub fn register_with(r: &mut Router<State>, links: Arc<Links>) {
     host_core::register(r);
     hosts::register(r);
     commands::register(r);
@@ -37,9 +47,9 @@ pub fn register(r: &mut Router<State>) {
     processes::register(r);
     timers::register(r);
     projects::register(r);
-    manage::register(r);
+    manage::register(r, links.clone());
     storage::register(r);
-    settings::register(r);
+    settings::register(r, links);
     secrets::register(r);
     notify::register(r);
     transfers::register(r);

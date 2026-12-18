@@ -23,7 +23,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::{Map, Value};
 use tokio::time::Instant;
 
-use agentloft_protocol::{Approve, Capability, DeviceId, GuestId, InviteId, ProjectId, Target};
+use agentloft_protocol::{Approve, Capability, DeviceId, GuestId, InviteId, PluginId, ProjectId, Target};
 
 use crate::access::Identity;
 use crate::auth::Transport;
@@ -185,6 +185,41 @@ pub fn approval_spent(by: &Identity, method: &str) {
     always("approval-spent", object([("method", method.into()), ("by", name(by).into())]));
 }
 
+/// What happened to a plugin, for its kept line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginEvent {
+    /// A package was fetched or a folder read, and waits for approval.
+    Staged,
+    /// Installed, updated, or a linked plugin's wider manifest approved.
+    Approved,
+    /// A setting that grants a folder, a program or a host was saved.
+    Grant,
+    /// Uninstalled.
+    Removed,
+    /// The index revoked it: it stopped and stays off.
+    Revoked,
+}
+
+impl PluginEvent {
+    fn event(self) -> &'static str {
+        match self {
+            PluginEvent::Staged => "plugin-staged",
+            PluginEvent::Approved => "plugin-approved",
+            PluginEvent::Grant => "plugin-grant",
+            PluginEvent::Removed => "plugin-removed",
+            PluginEvent::Revoked => "plugin-revoked",
+        }
+    }
+}
+
+/// A plugin's install, approval, grant, removal or revocation, by a person or (`by` none) by the daemon itself.
+/// `fields` are names, versions, commits, hashes and keys: never a setting's value, a secret or a token.
+pub fn plugin(by: Option<&Identity>, event: PluginEvent, plugin: &PluginId, fields: Vec<(&str, Value)>) {
+    let mut line = object([("plugin", plugin.0.clone().into()), ("by", by.map_or("daemon".into(), name).into())]);
+    line.extend(fields.into_iter().map(|(k, v)| (k.to_string(), v)));
+    always(event.event(), line);
+}
+
 /// `daemon.stop`: a person stopped agentloft and every session.
 pub fn stopped(by: &Identity) {
     always("stopped", object([("by", name(by).into())]));
@@ -229,7 +264,7 @@ pub enum Source {
 }
 
 /// The events written whatever the rate, and kept in `access.log` when it rotates.
-const KEPT_EVENTS: [&str; 10] = [
+const KEPT_EVENTS: [&str; 15] = [
     "pair-link",
     "paired",
     "invited",
@@ -240,6 +275,11 @@ const KEPT_EVENTS: [&str; 10] = [
     "approved",
     "approval-spent",
     "stopped",
+    "plugin-staged",
+    "plugin-approved",
+    "plugin-grant",
+    "plugin-removed",
+    "plugin-revoked",
 ];
 
 pub struct AccessLog {
