@@ -1,9 +1,10 @@
 //! A backend's view placements: open, close, raise, set its words, list, and a message to one page (`post`).
-//! `reveal` brings one to the front for an owner's act. `watch` is not built yet: it answers `unavailable`.
+//! `reveal` brings one to the front for an owner's act. `watch` follows their instances (which page, who, in sight):
+//! the list first, then again after each change to it (D87).
 
 use agentloft_protocol::{
-    Empty, HostViewsClose, HostViewsList, HostViewsListResult, HostViewsOpen, HostViewsPost, HostViewsRaise,
-    HostViewsReveal, HostViewsSet, HostViewsWatch,
+    Empty, ErrorCode, HostViewsClose, HostViewsList, HostViewsListResult, HostViewsOpen, HostViewsPost, HostViewsRaise,
+    HostViewsReveal, HostViewsSet, HostViewsWatch, ListSignal, SubResult, ViewInstanceInfo, WireError, reason,
 };
 
 use futures_util::FutureExt;
@@ -11,6 +12,10 @@ use futures_util::FutureExt;
 use super::files::host_of;
 use crate::router::{HandlerError, Router};
 use crate::state::State;
+
+#[cfg(test)]
+#[path = "host_views_tests.rs"]
+mod tests;
 
 pub fn register(r: &mut Router<State>) {
     r.add::<HostViewsOpen>(|s, caller, p| {
@@ -45,5 +50,48 @@ pub fn register(r: &mut Router<State>) {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
         s.plugins.views.deliver(&key, p).map(|()| Empty {}).map_err(HandlerError)
     });
-    super::stub::<HostViewsWatch>(r);
+    r.add_later::<HostViewsWatch>(crate::router::Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move {
+            let key = host_of(&call.identity).map_err(HandlerError)?;
+            let subs = s.plugins.hosts.subs(&key).ok_or_else(|| {
+                HandlerError(
+                    WireError::new(ErrorCode::Unavailable, "the backend is not running").because(reason::BACKEND_DOWN),
+                )
+            })?;
+            let (views, k) = (s.plugins.views.clone(), key.clone());
+            // A project's backend sees its project's instances; an app backend, all of its plugin's.
+            let list = move || views.instances(&key.plugin, p.view.as_deref(), key.project.as_ref());
+            let mut rx = s.plugins.views.instance_changes();
+            let first = list();
+            let (start, started) = tokio::sync::oneshot::channel::<agentloft_protocol::SubId>();
+            let hosts = s.plugins.hosts.clone();
+            let task = tokio::spawn(async move {
+                let Ok(sub) = started.await else { return };
+                let signal = |now: &Vec<ViewInstanceInfo>| {
+                    serde_json::to_value(ListSignal::Snapshot(serde_json::to_value(now).unwrap_or_default()))
+                        .unwrap_or_default()
+                };
+                hosts.signal(&k, sub, signal(&first));
+                let mut last = first;
+                while rx.changed().await.is_ok() {
+                    let now = list();
+                    if now != last {
+                        hosts.signal(&k, sub, signal(&now));
+                        last = now;
+                    }
+                }
+            });
+            let abort = task.abort_handle();
+            let Some(sub) = subs.add(move || abort.abort()) else {
+                task.abort();
+                return Err(HandlerError(WireError::new(ErrorCode::Failed, "no more subscriptions for this backend")));
+            };
+            call.after_response(move || {
+                let _ = start.send(sub);
+            });
+            Ok(SubResult { sub })
+        }
+        .boxed()
+    });
 }

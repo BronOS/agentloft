@@ -55,6 +55,8 @@ pub struct Live {
     /// Links and the clipboard for a page (`view.act`), and the gestures its messages carry.
     effects: Arc<dyn Effects>,
     inner: Arc<Mutex<Inner>>,
+    /// Ticks after an instance starts, ends, or is shown or hidden (`host.views.watch`).
+    changes: Arc<tokio::sync::watch::Sender<u64>>,
 }
 
 #[cfg(test)]
@@ -170,7 +172,13 @@ impl Live {
             tickets: Arc::default(),
             effects: Arc::new(crate::plugins::fake::NotBuilt),
             inner: Arc::default(),
+            changes: Arc::new(tokio::sync::watch::channel(0).0),
         }
+    }
+
+    /// An instance started, ended, or was shown or hidden.
+    fn tick(&self) {
+        self.changes.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     /// Links and the clipboard go through `effects` (the hub's limiter).
@@ -234,6 +242,9 @@ impl Live {
 
     /// Tells the backend its instances ended; their holds go when they are dropped here.
     fn ended(&self, ended: Vec<Instance>) {
+        if !ended.is_empty() {
+            self.tick();
+        }
         for i in ended {
             if let Some(key) = self.key_of(i.placement) {
                 self.hosts.notify(&key, CallPayload::ViewDisconnect { instance: i.id }, None);
@@ -253,6 +264,9 @@ impl Live {
             let mut inner = self.inner();
             (inner.instances.closed_placement(r.id), inner.subs.remove(&r.id))
         };
+        if !ended.is_empty() {
+            self.tick();
+        }
         if let Some(record) = self.records.plugin(&r.plugin) {
             let key = host_key(&record, r.project.as_ref());
             for i in &ended {
@@ -459,15 +473,17 @@ impl Views for Live {
             if who.guest {
                 inner.guests.insert(who.connection, who.identity.clone());
             }
-            inner
+            let (instance, old) = inner
                 .instances
                 .attach(who.connection, placement, nonce.clone())
-                .ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no instance ids left"))?
+                .ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no instance ids left"))?;
+            if let Some(i) = inner.instances.by_id(instance) {
+                i.from = Some(who.from.clone());
+            }
+            (instance, old)
         };
-        if let Some(i) = self.inner().instances.by_id(instance) {
-            i.from = Some(who.from.clone());
-        }
         self.ended(old.into_iter().collect());
+        self.tick();
         let holder = who.identity.clone();
         let ticket = self.tickets.mint(&holder, &r.plugin);
         let (theme, scheme) = &who.look;
@@ -518,6 +534,9 @@ impl Views for Live {
     fn shown(&self, connection: ConnectionId, p: &ViewShownParams) -> Result<(), WireError> {
         let changed = self
             .with_mine(connection, p.placement, p.instance, |i| std::mem::replace(&mut i.shown, p.shown) != p.shown)?;
+        if changed {
+            self.tick();
+        }
         if changed && let Some(key) = self.key_of(p.placement) {
             let what = if p.shown {
                 CallPayload::ViewShown { instance: p.instance }
@@ -659,6 +678,39 @@ impl Views for Live {
         for id in dirty {
             self.changed(id);
         }
+    }
+
+    fn instances(
+        &self,
+        plugin: &PluginId,
+        view: Option<&str>,
+        project: Option<&ProjectId>,
+    ) -> Vec<agentloft_protocol::ViewInstanceInfo> {
+        // Read under the lock, matched to their placements outside it (the domain takes its own).
+        let live: Vec<(PlacementId, InstanceId, agentloft_protocol::CallFrom, bool)> = {
+            let inner = self.inner();
+            inner.instances.of_all().filter_map(|i| Some((i.placement, i.id, i.from.clone()?, i.shown))).collect()
+        };
+        let mut placements: HashMap<PlacementId, Option<PlacementRecord>> = HashMap::new();
+        live.into_iter()
+            .filter_map(|(placement, instance, from, shown)| {
+                let r = placements.entry(placement).or_insert_with(|| self.placements.placement(placement)).as_ref()?;
+                let wanted = &r.plugin == plugin
+                    && view.is_none_or(|v| r.view == v)
+                    && project.is_none_or(|p| r.project.as_ref() == Some(p));
+                wanted.then(|| agentloft_protocol::ViewInstanceInfo {
+                    placement,
+                    instance,
+                    view: r.view.clone(),
+                    from,
+                    shown,
+                })
+            })
+            .collect()
+    }
+
+    fn instance_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
     }
 
     fn infos(&self) -> Vec<ViewInfo> {

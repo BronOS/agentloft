@@ -643,3 +643,53 @@ async fn a_shrink_ends_the_instance_before_the_next_post() {
     assert!(post(&w, 2, again.instance, placement, serde_json::json!(3)).is_err(), "not from the page");
     assert_eq!(disconnects(), 2);
 }
+
+/// D87: a backend sees its views' instances (which page, who, in sight), and hears each change.
+#[tokio::test]
+async fn a_backend_watches_its_instances() {
+    let w = world();
+    let mut rx = w.views.instance_changes();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    assert!(w.views.instances(&PluginId("a".into()), None, None).is_empty());
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    assert!(rx.has_changed().unwrap(), "an attach ticks");
+    rx.mark_unchanged();
+    let seen = w.views.instances(&PluginId("a".into()), None, None);
+    assert_eq!(
+        seen,
+        vec![agentloft_protocol::ViewInstanceInfo {
+            placement,
+            instance: mine.instance,
+            view: "v".into(),
+            from: attacher(1, false).from,
+            shown: false,
+        }]
+    );
+    let shown = |on| agentloft_protocol::ViewShownParams { placement, instance: mine.instance, shown: on };
+    w.views.shown(ConnectionId(1), &shown(true)).unwrap();
+    assert!(rx.has_changed().unwrap(), "shown ticks");
+    rx.mark_unchanged();
+    assert!(w.views.instances(&PluginId("a".into()), None, None)[0].shown);
+    w.views.shown(ConnectionId(1), &shown(true)).unwrap();
+    assert!(!rx.has_changed().unwrap(), "no change, no tick");
+    assert!(w.views.instances(&PluginId("a".into()), Some("s"), None).is_empty(), "another view");
+    assert_eq!(w.views.instances(&PluginId("a".into()), Some("v"), Some(&w.p)).len(), 1);
+    let elsewhere = ProjectId("elsewhere".into());
+    assert!(w.views.instances(&PluginId("a".into()), None, Some(&elsewhere)).is_empty(), "another project");
+    assert!(w.views.instances(&PluginId("b".into()), None, None).is_empty(), "another plugin's");
+    w.views.detach(ConnectionId(1), placement, mine.instance).unwrap();
+    assert!(rx.has_changed().unwrap(), "an end ticks");
+    rx.mark_unchanged();
+    assert!(w.views.instances(&PluginId("a".into()), None, None).is_empty());
+    let again = w.views.attach(attacher(2, false), placement).unwrap();
+    rx.mark_unchanged();
+    w.views.disconnected(ConnectionId(2));
+    assert!(rx.has_changed().unwrap(), "a closed connection ticks");
+    rx.mark_unchanged();
+    let _ = again;
+    w.views.attach(attacher(3, false), placement).unwrap();
+    rx.mark_unchanged();
+    w.views.close(placement, "plugin").unwrap();
+    assert!(rx.has_changed().unwrap(), "a closed placement ticks");
+    assert!(w.views.instances(&PluginId("a".into()), None, None).is_empty());
+}
