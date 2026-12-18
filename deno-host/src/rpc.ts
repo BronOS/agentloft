@@ -54,8 +54,9 @@ export const DEFAULT_TIMEOUT_MS = 10_000;
 export const MAX_TIMEOUT_MS = 60_000;
 /** The methods whose longest wait is another (the daemon's own limits match): `oauth.authorize` waits for a person. */
 const MAX_TIMEOUT_OF: Record<string, number> = { "host.oauth.authorize": 5 * 60_000 };
-/** Calls that only give back what the plugin itself holds (a hold, a watch, a program, a view, a terminal): they go
- * out as the plugin's own, never refused for an aborted or ended cause, so clean-up never leaks (D96, D98). */
+/** Calls that only give back what the plugin itself holds (a hold, a watch, a program, a view, a terminal). Under a
+ * live call they carry its cause like any other; once that call was aborted or ended they go out as the plugin's own,
+ * not refused, so clean-up never leaks (D96, D98). */
 const RELEASES = new Set([
   "host.release",
   "host.unwatch",
@@ -63,6 +64,9 @@ const RELEASES = new Set([
   "host.views.close",
   "host.terminals.close",
 ]);
+/** What a guest's ended call may still release as the plugin's own: what the plugin holds, never a page or a
+ * terminal, which a guest's call is refused (D33). */
+const GUEST_RELEASES = new Set(["host.release", "host.unwatch", "host.processes.kill"]);
 
 /** Signals that arrive before their listener are kept this long, for at most this many subs and this many per sub. */
 export const HELD_MS = 10_000;
@@ -196,15 +200,19 @@ export class Rpc {
       return Promise.reject(new AgentloftError("badParams", `timeoutMs must be 1 to ${max}`));
     }
     if (opts.signal?.aborted) return Promise.reject(new AgentloftError("cancelled", "aborted before it was sent"));
-    const cause = RELEASES.has(method) ? null : currentCause();
+    const cause = currentCause();
+    const leftBehind = cause !== null && !this.#running.has(cause.call);
+    // A release after its call was aborted or ended goes out as the plugin's own (a guest's: only what the plugin
+    // holds).
+    const ended = cause !== null && (cause.signal.aborted || leftBehind);
+    const own = ended && RELEASES.has(method) && (!guestCaused(cause.from) || GUEST_RELEASES.has(method));
     // A handler whose call was aborted (by its caller or its deadline) does no more for it, nor does its work left
     // behind (D96).
-    if (cause?.signal.aborted) {
+    if (!own && cause?.signal.aborted) {
       return Promise.reject(new AgentloftError("cancelled", "the call this work was for was aborted"));
     }
     // Work left behind by a call a guest caused does nothing more: the plugin's own grants are never a guest's (D98).
-    const leftBehind = cause !== null && !this.#running.has(cause.call);
-    if (leftBehind && guestCaused(cause.from)) {
+    if (!own && leftBehind && guestCaused(cause.from)) {
       return Promise.reject(new AgentloftError("cancelled", "the guest's call has ended", { reason: "callEnded" }));
     }
     const id = this.#next;
@@ -212,7 +220,7 @@ export class Rpc {
     const request: Record<string, unknown> = { type: "request", id, method, params };
     // Work a handler started may outlive it (a timer, a promise, a listener): once the call is answered it is no
     // longer pending at the daemon, which would refuse a `for` naming it, so that work acts as the plugin itself.
-    if (cause && !leftBehind) request.for = cause.call;
+    if (cause && !leftBehind && !own) request.for = cause.call;
     if (opts.timeoutMs !== undefined) request.timeoutMs = opts.timeoutMs;
     return new Promise<R>((resolve, reject) => {
       const onAbort = () => {

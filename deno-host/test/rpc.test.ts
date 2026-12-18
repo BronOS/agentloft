@@ -372,7 +372,7 @@ Deno.test("work left behind by an owner's call acts as the plugin, with no origi
   }
 });
 
-Deno.test("a release still goes out after its call was aborted or answered, as the plugin's own", async () => {
+Deno.test("a release still goes out after its call ended, as the plugin's own; under a live call it keeps its cause", async () => {
   const releases = [
     ["host.release", { hold: 1 }],
     ["host.unwatch", { sub: 2 }],
@@ -380,16 +380,27 @@ Deno.test("a release still goes out after its call was aborted or answered, as t
     ["host.views.close", { placement: 4 }],
     ["host.terminals.close", { terminal: 5 }],
   ] as const;
-  for (const how of ["aborted", "guest's call answered"] as const) {
+  // What a guest's ended call may still release: what the plugin itself holds, never a page or a terminal (D33).
+  const guestEnded = ["host.release", "host.unwatch", "host.processes.kill"];
+  const all = releases.map(([m]) => m as string);
+  const cases = [
+    { how: "owner's call aborted", guest: false, sent: all, for: undefined },
+    { how: "guest's call aborted", guest: true, sent: guestEnded, for: undefined },
+    { how: "guest's call answered", guest: true, sent: guestEnded, for: undefined },
+    { how: "guest's call live", guest: true, sent: all, for: 42 },
+  ] as const;
+  for (const c of cases) {
     const f = fake();
     let release: (() => void) | undefined;
     const outcomes: Promise<unknown>[] = [];
     f.rpc.handle("action", (_p, _from, signal) => {
       release = () => {
-        for (const [method, params] of releases) outcomes.push(f.rpc.call(method, params).catch(() => "refused"));
-        outcomes.push(f.rpc.call("host.notify", { text: "x" }).catch((e) => (e as AgentloftError).code));
+        for (const [method, params] of releases) {
+          outcomes.push(f.rpc.call(method, params).then(() => "ok", (e) => (e as AgentloftError).code));
+        }
+        outcomes.push(f.rpc.call("host.notify", { text: "x" }).then(() => "ok", (e) => (e as AgentloftError).code));
       };
-      if (how === "aborted") {
+      if (c.how.endsWith("aborted")) {
         // The handler's own clean-up once it is aborted (a `finally`), in its own context.
         return (async () => {
           await new Promise((r) => signal.addEventListener("abort", r));
@@ -397,21 +408,23 @@ Deno.test("a release still goes out after its call was aborted or answered, as t
           throw signal.reason;
         })();
       }
+      if (c.how.endsWith("live")) {
+        release!();
+        return new Promise(() => {});
+      }
       setTimeout(() => release!(), 5);
       return {};
     });
     f.rpc.open();
-    const from = how === "aborted"
-      ? { principal: { kind: "owner" } }
-      : { principal: { kind: "guest", access: "read" } };
+    const from = c.guest ? { principal: { kind: "guest", access: "read" } } : { principal: { kind: "owner" } };
     f.rpc.receive(JSON.stringify({
       type: "event",
       topic: "plugin.call",
       seq: 1,
       data: { call: 42, kind: "action", from, deadline: 10_000, payload: {} },
     }));
-    if (how === "aborted") {
-      await until(() => f.sent.length > 0 || release !== undefined);
+    if (c.how.endsWith("aborted")) {
+      await until(() => release !== undefined);
       f.rpc.receive(JSON.stringify({
         type: "event",
         topic: "plugin.call",
@@ -420,9 +433,21 @@ Deno.test("a release still goes out after its call was aborted or answered, as t
       }));
     }
     await until(() => outcomes.length === releases.length + 1);
-    const sent = f.sent.filter((s) => releases.some(([m]) => m === s.method));
-    assertEquals(sent.map((s) => s.method), releases.map(([m]) => m), how);
-    assertEquals(sent.every((s) => s.for === undefined), true, "as the plugin's own");
-    assertEquals(await outcomes[releases.length], "cancelled", "anything else is still refused");
+    await tick();
+    // The daemon's answers to what went out.
+    for (const s of f.sent.filter((s) => s.type === "request")) f.answer(s.id as number, {});
+    await Promise.all(outcomes);
+    const sent = f.sent.filter((s) => all.includes(s.method));
+    assertEquals(sent.map((s) => s.method), c.sent, c.how);
+    assertEquals(sent.every((s) => s.for === c.for), true, `${c.how}: for ${c.for}`);
+    if (!c.how.endsWith("live")) {
+      const refused = await Promise.all(outcomes.slice(0, releases.length));
+      assertEquals(
+        refused.map((o, i) => [all[i], o !== "cancelled"]),
+        all.map((m) => [m, c.sent.includes(m as never)]),
+        `${c.how}: the rest refused`,
+      );
+      assertEquals(await outcomes[releases.length], "cancelled", "anything else is still refused");
+    }
   }
 });
