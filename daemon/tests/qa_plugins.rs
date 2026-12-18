@@ -156,6 +156,23 @@ impl World {
     }
 }
 
+/// The daemon installs the plugin host's runtime read-only: give its folders their write bit back, or the throwaway
+/// folder's removal stops at them and leaves it in `/tmp`.
+impl Drop for World {
+    fn drop(&mut self) {
+        fn writable(dir: &Path) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    writable(&entry.path());
+                }
+            }
+        }
+        writable(&self.dir.0);
+    }
+}
+
 fn state(host: Option<&Value>) -> &str {
     host.and_then(|h| h["state"].as_str()).unwrap_or("absent")
 }

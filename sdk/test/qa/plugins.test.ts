@@ -11,7 +11,10 @@ import { Client } from '../../src/client.ts'
 import { buildDaemon, root, startDaemon, type Daemon } from './daemon.ts'
 
 const PLUGINS = join(root, 'plugins')
-const KNOBS = { idleMs: 3_000, backoffMs: [200, 400, 800], stopGraceMs: 2_000, readyMs: 10_000 }
+// The daemon under test is a copy in a temporary folder, so the Deno a debug build finds beside it is not there: name the
+// one `scripts/fetch-deno` put in the target folder.
+const DENO = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), 'runtime', 'deno')
+const KNOBS = { idleMs: 3_000, backoffMs: [200, 400, 800], stopGraceMs: 2_000, readyMs: 10_000, denoPath: DENO }
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -50,7 +53,8 @@ describe('views at the wire', () => {
   before(async () => {
     buildDaemon()
     d = await startDaemon({ args: ['--plugin-test', JSON.stringify(KNOBS)] })
-    origin = d.url.replace(/^ws:/, 'http:').replace(/\/ws$/, '')
+    // The daemon answers on `localhost` (another host name is sent there), as the client's windows load it.
+    origin = d.url.replace(/^ws:/, 'http:').replace(/\/ws$/, '').replace('//127.0.0.1:', '//localhost:')
     owner = await Client.connect(d.url, d.tokens.owner)
     const link = async (name: string) => {
       const dir = join(d.dir, 'plugins', name)
@@ -64,7 +68,7 @@ describe('views at the wire', () => {
     runtimeDir = await link('test.runtime')
     // A dotfile in the view folder: never served.
     writeFileSync(join(runtimeDir, 'view', '.env'), 'SECRET=never-served\n')
-    const r = await owner.call('command.run', { run: 1, name: 'probe', argv: ['open-view', 'zone', 'wire'], cwd: '', project: d.projects.p1 })
+    const r = await owner.call('command.run', { run: 1, name: 'probe', argv: ['open-view', 'zone', 'wire'], cwd: '/', project: d.projects.p1 })
     const answer = JSON.parse(Buffer.from(r.stdout, 'base64').toString('utf8'))
     assert.equal(answer.ok, true, JSON.stringify(answer))
     const views = (await owner.call('state.sync', {})).views ?? []
@@ -89,7 +93,7 @@ describe('views at the wire', () => {
   it('the page comes with its own header set: sandbox first, cross-origin readable, never stored', async () => {
     const { url } = await attach(owner)
     const res = await fetch(new URL(url, origin), { redirect: 'manual' })
-    assert.equal(res.status, 200)
+    assert.equal(res.status, 200, `${url}: ${res.status} ${res.headers.get('location') ?? ''}`)
     const csp = res.headers.get('content-security-policy') ?? ''
     assert.match(csp, /^sandbox allow-scripts(;|$)/)
     for (const directive of ["default-src 'none'", "form-action 'none'", "base-uri 'none'", 'worker-src blob:'])
@@ -126,7 +130,7 @@ describe('views at the wire', () => {
 
   it('/sdk/1/ is the newest of major 1, revalidated; an exact version is immutable', async () => {
     const alias = await fetch(new URL('/sdk/1/view.js', origin))
-    assert.equal(alias.status, 200)
+    assert.equal(alias.status, 200, `/sdk/1/view.js: ${alias.status}`)
     assert.match(alias.headers.get('cache-control') ?? '', /no-cache/)
     assert.ok(alias.headers.get('etag'), 'an ETag')
     assert.equal(alias.headers.get('access-control-allow-origin'), '*')

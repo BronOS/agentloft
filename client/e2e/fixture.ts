@@ -4,7 +4,7 @@
 // only this daemon's socket in the temp data folder can answer.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,21 @@ import { Client } from '@agentloft/sdk/client.ts'
 import type { AccessInviteParams, InviteExpiry, ProjectId, ScopeKind, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+/** Removes a throwaway folder. The daemon installs the plugin host's runtime read-only, so the folders get their write
+ * bit back first, or the removal stops at them. */
+function removeTree(dir: string) {
+  const writable = (d: string) => {
+    chmodSync(d, 0o700)
+    for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) writable(join(d, e.name))
+  }
+  try {
+    writable(dir)
+  } catch {
+    // Gone already, or not ours to change: the removal says which.
+  }
+  rmSync(dir, { recursive: true, force: true })
+}
 const BIN = process.env.AGENTLOFT_BIN_DIR ?? join(ROOT, 'target', 'debug')
 /** Every wait here is bounded. */
 const START_MS = 15_000
@@ -244,7 +259,7 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
     async stop() {
       for (const c of clients.splice(0)) c.close()
       await exited(child)
-      if (!opts.dataDir) rmSync(dataDir, { recursive: true, force: true })
+      if (!opts.dataDir) removeTree(dataDir)
     },
   }
 }

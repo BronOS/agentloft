@@ -137,7 +137,7 @@ test('add from a folder: the daemon’s words, run first; then the next step and
   const listed = (await owner.call('plugin.list', {})).plugins.find((p) => p.id === RUNTIME)!
   expect(listed).toBeTruthy()
   expect((await probeOk(owner, harbor, ['who'])).project?.id).toBe(harbor)
-  await expect(owner.call('command.run', { run: 9_001, name: 'probe', argv: ['who'], cwd: '', project: tidepool })).rejects.toMatchObject({
+  await expect(owner.call('command.run', { run: 9_001, name: 'probe', argv: ['who'], cwd: '/', project: tidepool })).rejects.toMatchObject({
     code: 'refused',
   })
 })

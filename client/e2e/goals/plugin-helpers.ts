@@ -123,7 +123,8 @@ export async function probe(
     name: opts.name ?? 'probe',
     argv,
     ...(opts.stdin ? { stdin: Buffer.from(opts.stdin).toString('base64') } : {}),
-    cwd: '',
+    // Where `aloft` ran: an absolute folder. The probe's verbs do not read it.
+    cwd: '/',
     project,
   })
   const out = Buffer.from(r.stdout, 'base64').toString('utf8').trim()
