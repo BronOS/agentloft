@@ -575,6 +575,41 @@ async fn a_stream_the_backend_never_drains_is_aborted_after_the_grace() {
     assert!(out.len() < size, "a body: aborted, never sent whole ({} bytes)", out.len());
 }
 
+/// A blob put takes one of the backend's 16 file-call slots, as a file call does.
+#[tokio::test]
+async fn a_blob_put_takes_a_file_call_slot() {
+    let r = rig_as("blobslot", Default::default(), rights(), |_| {});
+    let held: Vec<_> = (0..FILES_IN_FLIGHT).filter_map(|_| IN_FLIGHT.try_take(&slot_key(&r.key()))).collect();
+    assert_eq!(held.len(), FILES_IN_FLIGHT);
+    r.streams.incoming.lock().unwrap().insert(21, b"png".to_vec());
+    let put = r.call("host.blobs.put", json!({"type": "image/png", "size": 3, "stream": 21})).await;
+    assert_eq!(code(put), (ErrorCode::Limited, Some("busy".into())));
+    drop(held);
+    let put = r.call("host.blobs.put", json!({"type": "image/png", "size": 3, "stream": 21})).await;
+    assert!(put.is_ok(), "{put:?}");
+}
+
+/// Work a backend's stream feeds on a blocking thread (a file write, a blob put) has a cap for the daemon, so the
+/// backends together never hold the whole blocking pool.
+#[tokio::test]
+async fn stream_fed_work_is_capped_for_the_daemon() {
+    let r = rig();
+    let all = crate::plugins::hub::STREAM_FED_MAX as u32;
+    let places = r.state.plugins.stream_fed.clone().try_acquire_many_owned(all).unwrap();
+    r.streams.incoming.lock().unwrap().insert(22, b"text".to_vec());
+    r.streams.incoming.lock().unwrap().insert(23, b"png".to_vec());
+    let write = r.call("host.files.write", json!({"root": project(), "path": "w.txt", "stream": 22})).await;
+    assert_eq!(code(write), (ErrorCode::Limited, Some("busy".into())));
+    let put = r.call("host.blobs.put", json!({"type": "image/png", "size": 3, "stream": 23})).await;
+    assert_eq!(code(put), (ErrorCode::Limited, Some("busy".into())));
+    drop(places);
+    let write = r.call("host.files.write", json!({"root": project(), "path": "w.txt", "stream": 22})).await;
+    assert!(write.is_ok(), "{write:?}");
+    let put = r.call("host.blobs.put", json!({"type": "image/png", "size": 3, "stream": 23})).await;
+    assert!(put.is_ok(), "{put:?}");
+    assert_eq!(r.state.plugins.stream_fed.available_permits(), crate::plugins::hub::STREAM_FED_MAX, "given back");
+}
+
 /// A stream that stalls fails the put at the call's deadline: the blocking thread is not held past it.
 #[tokio::test]
 async fn a_stalled_blob_stream_ends_at_the_deadline() {

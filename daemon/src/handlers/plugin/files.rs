@@ -63,10 +63,14 @@ pub fn register(r: &mut Router<State>) {
 }
 
 /// What a file call does, given the state and the backend it runs for.
-type Work<R> = Box<dyn FnOnce(Arc<State>, HostKey) -> BoxFuture<'static, Result<R, WireError>> + Send>;
+pub(super) type Work<R> = Box<dyn FnOnce(Arc<State>, HostKey) -> BoxFuture<'static, Result<R, WireError>> + Send>;
 
-/// Runs a file call: the backend's key, one of its 16 slots, the work.
-fn later<R: Send + 'static>(s: &Arc<State>, call: Call, work: Work<R>) -> BoxFuture<'static, Result<R, HandlerError>> {
+/// Runs a file call (or a blob put): the backend's key, one of its 16 slots, the work.
+pub(super) fn later<R: Send + 'static>(
+    s: &Arc<State>,
+    call: Call,
+    work: Work<R>,
+) -> BoxFuture<'static, Result<R, HandlerError>> {
     let s = s.clone();
     async move {
         let key = host_of(&call.identity).map_err(HandlerError)?;
@@ -202,16 +206,26 @@ pub(super) async fn answer_vec(
 
 /// A stream the backend writes, read on a blocking thread as a plain reader, until the call's deadline: a stream that
 /// stalls fails the read then, so it never holds the thread longer than the call.
+/// It holds one of the daemon's [`STREAM_FED_MAX`](crate::plugins::hub::STREAM_FED_MAX) places while it lives.
 pub(super) struct Bridge {
     src: crate::plugins::ports::ByteSource,
     rt: tokio::runtime::Handle,
     until: tokio::time::Instant,
+    _place: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl Bridge {
-    /// On the current runtime (call it from the async handler, before going to a blocking thread).
-    pub fn new(src: crate::plugins::ports::ByteSource, until: tokio::time::Instant) -> Bridge {
-        Bridge { src, rt: tokio::runtime::Handle::current(), until }
+    /// The backend's stream `id`, on the current runtime (call it from the async handler, before going to a blocking
+    /// thread); refused `busy` when the daemon already runs as much stream-fed work as it allows.
+    pub fn open(s: &State, key: &HostKey, id: StreamId, until: tokio::time::Instant) -> Result<Bridge, WireError> {
+        let place = s.plugins.stream_fed.clone().try_acquire_owned().map_err(|_| {
+            let mut e = WireError::new(ErrorCode::Limited, "the daemon is reading as many streams as it allows")
+                .because("busy");
+            e.retry_ms = Some(100);
+            e
+        })?;
+        let src = s.plugins.streams.receive(key, id)?;
+        Ok(Bridge { src, rt: tokio::runtime::Handle::current(), until, _place: place })
     }
 }
 
@@ -235,7 +249,7 @@ fn write(p: HostFilesWriteParams, until: tokio::time::Instant) -> Work<RevisionR
             let private = p.private.unwrap_or(false);
             let mut src: Box<dyn Read + Send> = match (p.bytes, p.stream) {
                 (Some(text), None) => Box::new(std::io::Cursor::new(b64::decode(&text)?)),
-                (None, Some(id)) => Box::new(Bridge::new(s.plugins.streams.receive(&key, id)?, until)),
+                (None, Some(id)) => Box::new(Bridge::open(&s, &key, id, until)?),
                 _ => return Err(WireError::new(ErrorCode::BadParams, "bytes or a stream, one of them")),
             };
             let revision = blocking(move || {

@@ -8,7 +8,7 @@ use agentloft_protocol::{BlobRef, ErrorCode, HostBlobsGet, HostBlobsGetResult, H
 use futures_util::FutureExt;
 use tokio::io::AsyncReadExt;
 
-use super::files::{Bridge, STREAM_GRACE, blocking, host_of};
+use super::files::{Bridge, STREAM_GRACE, blocking, host_of, later};
 use crate::plugins::blobs::{BLOB_MAX, BlobRefusal};
 use crate::router::{HandlerError, Limit, Router};
 use crate::state::State;
@@ -17,22 +17,27 @@ use crate::state::State;
 const BLOB_LIMIT: Limit = Limit { default: Duration::from_secs(60), max: Duration::from_secs(60) };
 
 pub fn register(r: &mut Router<State>) {
+    // A put reads the backend's stream on a blocking thread: one of the backend's 16 file-call slots, and one of the
+    // daemon's places for stream-fed work.
     r.add_later::<HostBlobsPut>(BLOB_LIMIT, |s, call, p| {
-        let s = s.clone();
-        async move {
-            let key = host_of(&call.identity).map_err(HandlerError)?;
-            let size = u64::from(p.size);
-            if size > BLOB_MAX {
-                return Err(HandlerError(BlobRefusal::TooBig.wire()));
-            }
-            let src = s.plugins.streams.receive(&key, p.stream).map_err(HandlerError)?;
-            let mut src = Bridge::new(src, call.deadline);
-            let blobs = s.plugins.blobs.clone();
-            let blob: BlobRef =
-                blocking(move || blobs.put_from(&key.plugin, &p.kind, size, &mut src)).await.map_err(HandlerError)?;
-            Ok(blob)
-        }
-        .boxed()
+        let until = call.deadline;
+        later(
+            s,
+            call,
+            Box::new(move |s, key| {
+                async move {
+                    let size = u64::from(p.size);
+                    if size > BLOB_MAX {
+                        return Err(BlobRefusal::TooBig.wire());
+                    }
+                    let mut src = Bridge::open(&s, &key, p.stream, until)?;
+                    let blobs = s.plugins.blobs.clone();
+                    let blob: BlobRef = blocking(move || blobs.put_from(&key.plugin, &p.kind, size, &mut src)).await?;
+                    Ok(blob)
+                }
+                .boxed()
+            }),
+        )
     });
     r.add_later::<HostBlobsGet>(BLOB_LIMIT, |s, call, p| {
         let s = s.clone();

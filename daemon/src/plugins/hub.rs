@@ -53,7 +53,13 @@ pub struct Hub {
     pub work: Arc<super::work::Work>,
     /// The terminal each plugin's `key` opened, per project, while it lives (`host.terminals.open`).
     pub terminal_keys: Arc<TerminalKeys>,
+    /// Work fed by a backend's stream on a blocking thread (a file write, a blob put), for the daemon at once: the
+    /// blocking pool also serves terminals and every file call, so the backends together never hold it all.
+    pub stream_fed: Arc<tokio::sync::Semaphore>,
 }
+
+/// The most stream-fed blocking work the daemon runs at once ([`Hub::stream_fed`]).
+pub const STREAM_FED_MAX: usize = 128;
 
 /// A plugin's open keys: the same key answers the terminal it opened.
 pub type TerminalKeys = std::sync::Mutex<
@@ -82,6 +88,7 @@ impl Hub {
             actions: super::actions::build(deps, &registry, hosts.clone(), effects.clone()),
             work: super::work::Work::build(deps, registry.clone(), hosts.clone(), children),
             terminal_keys: Arc::default(),
+            stream_fed: Arc::new(tokio::sync::Semaphore::new(STREAM_FED_MAX)),
             hosts,
             registry,
             streams: links,
@@ -111,6 +118,7 @@ impl Hub {
             knobs: Arc::default(),
             work: Arc::new(super::work::Work::none()),
             terminal_keys: Arc::default(),
+            stream_fed: Arc::new(tokio::sync::Semaphore::new(STREAM_FED_MAX)),
         }
     }
 }
