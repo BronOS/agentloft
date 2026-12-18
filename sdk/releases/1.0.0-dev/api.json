@@ -5272,6 +5272,12 @@
                   "type": "Json",
                   "optional": false,
                   "rest": false
+                },
+                {
+                  "text": "options?: RequestOptions",
+                  "type": "RequestOptions",
+                  "optional": true,
+                  "rest": false
                 }
               ],
               "returns": "Promise<void>"
