@@ -1,0 +1,65 @@
+// Who asked, and the opaque ids a plugin handles. Written by hand: the wire between a host and the daemon is free to
+// change, the plugin API is not, so nothing here is re-exported from the generated protocol types (a check in
+// deno-host proves the two still match).
+
+/** An id is opaque: compare it, store it, pass it back; never parse or build one. */
+export type ProjectId = string & { readonly __brand: 'ProjectId' }
+/** A plugin's id, as its manifest names it (reverse-DNS). */
+export type PluginId = string & { readonly __brand: 'PluginId' }
+export type TerminalId = number & { readonly __brand: 'TerminalId' }
+/** A view's place in a project: a tab, a zone, a slot, an overlay or the settings page. */
+export type PlacementId = number & { readonly __brand: 'PlacementId' }
+/** One window's copy of a placement: each window that shows a view gets its own instance. */
+export type InstanceId = number & { readonly __brand: 'InstanceId' }
+/** One connection of an app window or a browser tab. */
+export type ClientId = number & { readonly __brand: 'ClientId' }
+export type DeviceId = string & { readonly __brand: 'DeviceId' }
+export type GuestId = string & { readonly __brand: 'GuestId' }
+/** A revision of a stored value or a file: pass it back as `ifRevision` to write only over what you read. */
+export type Revision = string & { readonly __brand: 'Revision' }
+
+/**
+ * Who a handler runs for, set by the daemon (never by a payload).
+ * @open
+ */
+export type Principal = OwnerPrincipal | GuestPrincipal | AgentPrincipal | LocalShellPrincipal | PluginPrincipal
+
+/** The person, from one of their own devices. */
+export interface OwnerPrincipal {
+  readonly kind: 'owner'
+  readonly device: DeviceId
+}
+
+/** A guest the person invited. Agentloft 3.3 has read guests only; a write guest may come later. */
+export interface GuestPrincipal {
+  readonly kind: 'guest'
+  readonly guest: GuestId
+  readonly access: 'read' | 'write'
+}
+
+/** An agent, through `aloft` in its terminal. */
+export interface AgentPrincipal {
+  readonly kind: 'agent'
+  readonly terminal: TerminalId
+}
+
+/** `aloft` in a shell of the person's own, outside any agentloft terminal. */
+export interface LocalShellPrincipal {
+  readonly kind: 'localShell'
+}
+
+/** Another plugin: through a service, or a command its child ran. */
+export interface PluginPrincipal {
+  readonly kind: 'plugin'
+  readonly id: PluginId
+}
+
+/** Every handler gets one: who asked, from which window, in which project. */
+export interface From {
+  readonly principal: Principal
+  /** The window or browser tab the request came from, when there is one. */
+  readonly client?: ClientId
+  readonly project?: ProjectId
+  /** The plugins a service call passed through, oldest first (at most 8). For information only. */
+  readonly chain?: readonly PluginId[]
+}

@@ -22,6 +22,7 @@ const PUBLIC = [
   'bridge.ts',
   'mute-queries.ts',
   'xterm/*',
+  'plugin/*',
 ]
 
 const isPublic = (file: string) =>

@@ -11,7 +11,7 @@
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "types": ["node"],
-    "lib": ["es2024", "dom"]
+    "lib": ["es2024", "esnext.disposable", "dom"]
   },
   "include": ["src", "test"]
 }
