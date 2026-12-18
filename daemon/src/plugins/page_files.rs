@@ -68,22 +68,27 @@ fn hex128(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The file `rest` (`<plugin>@<version>/<path>`) names in `record`'s package at `package`: the plugin and version
-/// in force, a plain path inside a folder some view's page is in, whose real path (links followed) stays inside that
-/// folder and is a file.
-pub fn page_file(record: &PluginRecord, package: &Path, rest: &str) -> Option<(PathBuf, String)> {
+/// The file `rest` (`<plugin>@<version>/<path>`) names in `record`'s package at `package`, opened: the plugin and
+/// version in force, a plain path inside a folder some view's page is in, whose real path (links followed) stays inside
+/// that folder and inside the package (ADR 0028), and is a file. Opened beneath the package through the fence, so a
+/// link swapped in after the check leads nowhere (S22).
+pub fn page_file(record: &PluginRecord, package: &Path, rest: &str) -> Option<(std::fs::File, String)> {
+    use crate::plugins::fence::{RelPath, Root};
     let (at, path) = rest.split_once('/')?;
     if at != format!("{}@{}", record.id.0, record.manifest.version) || !plain(path) {
         return None;
     }
-    let package = package.canonicalize().ok()?;
-    let real = package.join(path).canonicalize().ok()?;
+    let package = Root::open(&package.canonicalize().ok()?, false, Vec::new()).ok()?;
+    let opened = package.open_at(&RelPath::parse(path).ok()?, libc::O_RDONLY).ok()?;
     let declared = record.manifest.contributes.views.iter().any(|v| {
         let folder = v.page.rsplit_once('/').map_or("", |(dir, _)| dir);
         let inside = folder.is_empty() || path.starts_with(&format!("{folder}/"));
-        inside && package.join(folder).canonicalize().is_ok_and(|root| real.starts_with(root))
+        let root =
+            RelPath::parse(folder).ok().and_then(|f| package.open_at(&f, libc::O_RDONLY | libc::O_DIRECTORY).ok());
+        inside && root.is_some_and(|root| opened.real.names().starts_with(root.real.names()))
     });
-    (declared && real.is_file()).then(|| (real, path.to_string()))
+    let file = std::fs::File::from(opened.fd);
+    (declared && file.metadata().is_ok_and(|m| m.is_file())).then(|| (file, path.to_string()))
 }
 
 impl PageFiles {
@@ -122,8 +127,9 @@ impl PageFiles {
             std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
             return Some(Got::Blob { bytes, kind: blob.kind });
         }
-        let (real, path) = page_file(&record, &package, rest)?;
-        let bytes = std::fs::read(real).ok()?;
+        let (mut file, path) = page_file(&record, &package, rest)?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
         let paths = PagePaths {
             package: format!("/v/{ticket}/{}@{}/", record.id.0, record.manifest.version),
             blobs: format!("/v/{ticket}/blob"),
