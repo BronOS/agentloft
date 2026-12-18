@@ -154,6 +154,16 @@ fn a_data_folder_moved_into_a_package_is_still_refused() {
     assert!(page(&w, &b, "b@1.0.0/views/v/index.html").is_some());
 }
 
+/// r3-2: a guest's ticket, and one nobody holds, read from the guests' pool; an owner's does not.
+#[test]
+fn a_guests_ticket_is_told_apart() {
+    let w = world();
+    let (mine, theirs) = (w.tickets.mint(&owner(), &pid("a")), w.tickets.mint(&guest(), &pid("a")));
+    assert!(!w.files.guest(&mine));
+    assert!(w.files.guest(&theirs));
+    assert!(w.files.guest("nobody"));
+}
+
 #[test]
 fn a_ticket_reads_one_plugin() {
     let w = world();

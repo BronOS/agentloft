@@ -162,6 +162,11 @@ impl PageFiles {
     }
 
     /// `GET /v/<ticket>/<rest>`: a page file, or `blob/<id>`.
+    /// Whether `ticket` is a guest's, or nobody's: its reads come from the guests' pool (r3-2).
+    pub fn guest(&self, ticket: &str) -> bool {
+        (self.holder)(ticket).is_none_or(|(who, _)| matches!(who, Identity::Guest { .. }))
+    }
+
     pub fn get(&self, ticket: &str, rest: &str) -> Option<Got> {
         let (_, record, package) = self.live(ticket)?;
         if let Some(id) = rest.strip_prefix("blob/") {
