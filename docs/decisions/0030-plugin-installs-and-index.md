@@ -1,0 +1,50 @@
+# 0030. Installs: staged then approved, pinned to a commit; the index is a JSON file in a git repo
+
+Status: accepted (2026-12-17, Step 3.3 design; decisions D13, D14, D23, D27). Adds to foundations §5.
+
+## Context
+Foundations named three sources (a git tag with its commit checked, a static marketplace index, a linked folder for
+development) and an approval in plain words. v1's rules for them are kept (v1-invariants §7): an index is untrusted
+input, a tag can move, a reserved id loads only from the bundled root. Open were the steps, who may do what, where the
+index lives, and what uninstall removes.
+
+## Decision
+- **Two steps.** Staging a source answers the manifest, the permissions as data, the `sdk` verdict and the diff
+  against the installed version; approving a stage installs it. An approval binds to the manifest's hash and the
+  source (repo, tag, commit): anything changed since means staging again.
+- **The words are the daemon's.** The permissions are generated from the stored capabilities, in one order: what runs
+  as the person first (`run`, and `terminals.open` with it: D23), then write access, then net, then the rest. An
+  update lists only what is new. The client draws them and never rewrites them.
+- **Git tag.** `https://` only; `git` runs argv-only into a staging folder with no hooks, submodules, filters or
+  prompts, under caps (60 s, 50 MiB, 5,000 files), and the tree may hold no link leaving it. The tag's commit must
+  equal the pin; for a URL typed by hand the commit shown becomes the pin. An id stays bound to its first repo; a
+  downgrade needs the person's pick.
+- **Linked folder** (development): read in place, only from the trusted device or the local shell, never by an agent
+  or a guest. An edited manifest that widens runs on the old grants until approved.
+- **Who approves (D27).** Any owner device may approve an install from git or the index; a linked folder only the
+  trusted device or the local shell. From a desktop window an install is a widening and takes the app's approval
+  (ADR 0023).
+- **The index (D14)** is a JSON file in a git repo, fetched the way a plugin is, and untrusted: approval reads the
+  manifest of the fetched commit, never the index's claims. `{ version: 1, plugins: [...], revoked: [...] }`, at
+  most 1 MiB and 2,000 entries. Entries the daemon cannot run are hidden (ADR 0015). It is refreshed when Discover
+  opens and daily while a client is connected. The default index is a public git repo, its address a setting.
+- **Revocation:** a revoked plugin is stopped and the person is told why.
+- **Updates:** a widening (hosts, folders, programs, rights, service links, guest awareness) asks again and the old
+  version runs until it is approved; a narrowing applies at once.
+- **Uninstall (D13)** removes the package, grants, enablement, picks and settings. Storage, the data folder and
+  secrets stay unless the person ticks "Also delete its data and sign-ins". A later install of the same id from
+  another source is told so before it may read them.
+- **On disk:** `<data>/plugins/packages/<id>/<version>-<commit>/` (never changed after install), `data/<id>/`,
+  `logs/`, `staging/`. The flags and grants of a running plugin come from the stored approval, never from the
+  manifest on disk (ADR 0026).
+
+## Alternatives
+- **One step, install then ask** (not chosen): the code would be on disk and parsed as installed before a yes.
+- **A registry service** (not chosen): a server to run and trust; a git repo has history, review and a commit to pin.
+- **A signed index now** (not chosen, D14): approval never trusts the index's claims, so a forged index can hide or
+  offer entries but cannot change what is approved; signing is a backlog item before agentloft goes public.
+- **Uninstall deletes everything** (not chosen, D13): a reinstall after a mistake would lose mail sign-ins and notes.
+
+## Consequences
+An install is reproducible from (repo, commit). The daemon runs `git` for the person, with the limits above. Data
+can outlive its plugin, so a new source of the same id is named to the person before it reads any. Foundations §5.
