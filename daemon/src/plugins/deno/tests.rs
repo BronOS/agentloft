@@ -143,7 +143,7 @@ fn the_import_map_blocks_every_file_but_the_package_and_the_library() {
     let package = "file:///d/plugins/packages/dev.example.notes/1.2.0-abc/";
     assert_eq!(imports[package], package);
     assert_eq!(imports["file:///d/plugins/runtime/0f1e2d/"], "file:///d/plugins/runtime/0f1e2d/");
-    assert_eq!(imports[API_SPECIFIER], "file:///d/plugins/runtime/0f1e2d/deno-host/src/ctx/index.ts");
+    assert_eq!(imports[API_SPECIFIER], "file:///d/plugins/runtime/0f1e2d/sdk/src/plugin/index.ts");
 }
 
 #[test]
@@ -257,6 +257,7 @@ fn the_import_map_fences_imports_in_real_deno() {
         std::fs::create_dir_all(dir).unwrap();
     }
     std::fs::write(d.package.join("lib.ts"), "export const lib = 'LIB';").unwrap();
+    std::fs::create_dir_all(d.api().parent().unwrap()).unwrap();
     std::fs::write(d.api(), "export const api = 'API';").unwrap();
     std::fs::write(base.join("outside/secret.txt"), "OUTSIDE").unwrap();
     std::fs::write(

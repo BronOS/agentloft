@@ -133,6 +133,16 @@ impl Children {
 
     /// Starts `program` for `key`'s host, within the caps.
     pub fn spawn(&self, key: &HostKey, program: &Program) -> Result<Started, WireError> {
+        self.spawn_with(key, program, |_| Ok(program.env.clone()))
+    }
+
+    /// As [`Children::spawn`], the environment made once the program's id is known (its token names it).
+    pub fn spawn_with(
+        &self,
+        key: &HostKey,
+        program: &Program,
+        env_for: impl FnOnce(ChildId) -> Result<Vec<(OsString, OsString)>, WireError>,
+    ) -> Result<Started, WireError> {
         let mut table = self.lock();
         table.live.retain(|_, l| l.exit.borrow().is_none());
         let of_host = table.live.values().filter(|l| &l.key == key).count();
@@ -158,6 +168,7 @@ impl Children {
         table.next = table.next.wrapping_add(1).max(1);
         let child = ChildId(table.next);
         drop(table);
+        let env = env_for(child)?;
 
         let failed = |e: std::io::Error| WireError::new(ErrorCode::Failed, format!("the program did not start: {e}"));
         let lifeline = self.lifeline.0.as_raw_fd();
@@ -168,7 +179,7 @@ impl Children {
             .arg(&program.path)
             .args(&program.args)
             .env_clear()
-            .envs(program.env.iter().cloned())
+            .envs(env)
             .envs(self.shim.env.iter().cloned())
             .current_dir(&program.cwd)
             .stdin(if program.stdin { Stdio::piped() } else { Stdio::null() })
@@ -244,10 +255,24 @@ impl Children {
         input: Vec<u8>,
         max: usize,
     ) -> Result<Output, WireError> {
+        self.exec_with(key, program, input, max, |_| Ok(program.env.clone())).await
+    }
+
+    /// As [`Children::exec`], the environment made once the program's id is known.
+    pub async fn exec_with(
+        &self,
+        key: &HostKey,
+        program: &Program,
+        input: Vec<u8>,
+        max: usize,
+        env_for: impl FnOnce(ChildId) -> Result<Vec<(OsString, OsString)>, WireError>,
+    ) -> Result<Output, WireError> {
         let mut program = program.clone();
         program.stdin = !input.is_empty();
-        let started = self.spawn(key, &program)?;
-        let Started { stdin, stdout, stderr, mut exit, .. } = started;
+        let started = self.spawn_with(key, &program, env_for)?;
+        let Started { child, stdin, stdout, stderr, mut exit, .. } = started;
+        // A caller that gives up (its deadline, its connection) drops this future: the program's tree dies with it.
+        let mut on_drop = KillOnDrop { children: self, key, child, armed: true };
         let feed = async move {
             if let Some(mut stdin) = stdin {
                 let _ = stdin.write_all(&input).await;
@@ -256,7 +281,24 @@ impl Children {
         let max = max.min(EXEC_MAX);
         let ((), (out, cut_out), (err, cut_err)) = tokio::join!(feed, capped(stdout, max), capped(stderr, max));
         let ended = exit.wait_for(Option::is_some).await.ok().and_then(|e| *e).unwrap_or_default();
+        on_drop.armed = false;
         Ok(Output { exit: ended, stdout: out, stderr: err, truncated: cut_out || cut_err })
+    }
+}
+
+/// Kills a program whose `exec` was given up before its end.
+struct KillOnDrop<'a> {
+    children: &'a Children,
+    key: &'a HostKey,
+    child: ChildId,
+    armed: bool,
+}
+
+impl Drop for KillOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.children.kill(self.key, self.child, KillSignal::Kill);
+        }
     }
 }
 

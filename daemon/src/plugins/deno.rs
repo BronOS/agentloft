@@ -87,9 +87,10 @@ impl Dirs {
         self.runtime.join("deno-host/src/main.ts")
     }
 
-    /// The backend API module a plugin imports as [`API_SPECIFIER`].
+    /// The backend API module a plugin imports as [`API_SPECIFIER`]: the SDK's (`definePlugin`, `AgentloftError`),
+    /// the same file the host library's `ctx` imports.
     pub fn api(&self) -> PathBuf {
-        self.runtime.join("deno-host/src/ctx/index.ts")
+        self.runtime.join("sdk/src/plugin/index.ts")
     }
 
     pub fn import_map(&self) -> PathBuf {
