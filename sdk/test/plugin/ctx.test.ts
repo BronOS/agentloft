@@ -125,6 +125,15 @@ describe('ctx', () => {
     assert.equal(rpc.of('host.storage.get').length, 0)
   })
 
+  it('a_listed_view_hears_its_close', T, async () => {
+    const { rpc, ctx } = setup()
+    const sub = rpc.sub()
+    rpc.answer('host.views.list', { placements: [{ placement: 42, view: 'board', host: 'tab', sub }] })
+    const [v] = await ctx.views.list()
+    rpc.signal(sub, { closed: { how: 'person' } })
+    assert.deepEqual(await v!.closed, { how: 'person' })
+  })
+
   it('a_refused_open_gives_no_handle', T, async () => {
     const { rpc, ctx } = setup()
     rpc.answer('host.views.open', () => {
