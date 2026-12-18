@@ -21,8 +21,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::{Notify, mpsc};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 /// The largest JSON frame: a `command.run` answer carries 1 MiB of stdout and 1 MiB of stderr in base64.
@@ -681,6 +681,204 @@ pub fn to_host(msg: Message) -> ToHost {
         Message::Binary(_) | Message::Frame(_) => ToHost::Close(None),
     }
 }
+
+// ---- one backend's link over its stdio -------------------------------------------------------------------------
+
+/// How a link ended (the first cause wins).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// The daemon's connection closed it, with its close code (4403 is a stop).
+    Closed(Option<u16>),
+    /// The other side broke a rule (a bad frame), or a pipe failed.
+    Broken(LinkError),
+    /// The other side's output ended.
+    Eof,
+}
+
+/// What the connection loop writes to: each message becomes a frame, a close ends the link.
+pub type LinkSink = Pin<Box<dyn futures_util::Sink<Message, Error = LinkError> + Send>>;
+/// What the connection loop reads: JSON as text, ping and pong, the stand-in pong for byte frames.
+pub type LinkStream = Pin<Box<dyn futures_util::Stream<Item = Result<Message, LinkError>> + Send>>;
+
+/// One end of a link, wired to its pipes.
+pub struct Wired {
+    pub tx: LinkSink,
+    pub rx: LinkStream,
+    pub streams: Arc<Streams>,
+    /// `Some` once the link has ended, with why.
+    pub ended: watch::Receiver<Option<Ended>>,
+}
+
+/// Wires one end of a link: frames are read from `input` and written to `output` (for the daemon, the host's stdout
+/// and stdin). A task reads (answering pings, routing bytes and credit to the streams), a task writes (control frames
+/// first), and unclaimed bytes are swept every second. A close from the sink stops the writer, which closes
+/// `output`: the host reads the end of its stdin and exits.
+pub fn wire<R, W>(input: R, output: W, side: Side) -> Wired
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let (out, mut queue) = out();
+    let streams = Streams::new(side, out.clone());
+    let (ended_tx, ended) = watch::channel(None);
+    let ended_tx = Arc::new(ended_tx);
+    let end = {
+        let ended_tx = ended_tx.clone();
+        move |why: Ended| {
+            ended_tx.send_if_modified(|e| {
+                let first = e.is_none();
+                if first {
+                    *e = Some(why);
+                }
+                first
+            });
+        }
+    };
+    let stop = Arc::new(Notify::new());
+
+    let (msg_tx, msg_rx) = mpsc::unbounded_channel::<Result<Message, LinkError>>();
+    tokio::spawn({
+        let (streams, out, end) = (streams.clone(), out.clone(), end.clone());
+        let mut input = input;
+        async move {
+            let mut heard = Heard::default();
+            loop {
+                match read_frame(&mut input).await {
+                    Ok(Some(frame)) => {
+                        if frame == Frame::Ping {
+                            out.control(&Frame::Pong);
+                        }
+                        match heard.frame(frame, &streams) {
+                            Ok(Some(msg)) => {
+                                let _ = msg_tx.send(Ok(msg));
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                end(Ended::Broken(e.clone()));
+                                let _ = msg_tx.send(Err(e));
+                                break;
+                            }
+                        }
+                    }
+                    Ok(None) => {
+                        end(Ended::Eof);
+                        break;
+                    }
+                    Err(e) => {
+                        end(Ended::Broken(e.clone()));
+                        let _ = msg_tx.send(Err(e));
+                        break;
+                    }
+                }
+            }
+            streams.close();
+        }
+    });
+
+    tokio::spawn({
+        let (stop, end) = (stop.clone(), end.clone());
+        let mut output = output;
+        async move {
+            loop {
+                let bytes = tokio::select! {
+                    biased;
+                    () = stop.notified() => break,
+                    next = queue.next() => match next {
+                        Some(bytes) => bytes,
+                        None => break,
+                    },
+                };
+                if let Err(e) = output.write_all(&bytes).await {
+                    end(Ended::Broken(LinkError::Io(e.to_string())));
+                    break;
+                }
+                // Each frame goes out as it is queued: a JSON answer never waits behind a buffer.
+                if output.flush().await.is_err() {
+                    break;
+                }
+            }
+            let _ = output.shutdown().await;
+        }
+    });
+
+    tokio::spawn({
+        let (streams, mut ended) = (streams.clone(), ended.clone());
+        async move {
+            let mut tick = tokio::time::interval(ALIVE_EVERY);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => streams.sweep(),
+                    changed = ended.changed() => if changed.is_err() || ended.borrow().is_some() { break },
+                }
+            }
+        }
+    });
+
+    let tx = LinkTx { out, stop, end: Box::new(end), closed: false };
+    let rx = tokio_stream_from(msg_rx);
+    Wired { tx: Box::pin(tx), rx, streams, ended }
+}
+
+fn tokio_stream_from(mut rx: mpsc::UnboundedReceiver<Result<Message, LinkError>>) -> LinkStream {
+    Box::pin(futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx)))
+}
+
+/// The sink half of [`wire`]: frames go to the control queue (never blocks); a close ends the link.
+struct LinkTx {
+    out: Out,
+    stop: Arc<Notify>,
+    end: Box<dyn Fn(Ended) + Send + Sync>,
+    closed: bool,
+}
+
+impl LinkTx {
+    fn close(&mut self, code: Option<u16>) {
+        if !self.closed {
+            self.closed = true;
+            (self.end)(Ended::Closed(code));
+            self.stop.notify_one();
+        }
+    }
+}
+
+impl futures_util::Sink<Message> for LinkTx {
+    type Error = LinkError;
+
+    fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), LinkError>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn start_send(self: Pin<&mut Self>, msg: Message) -> Result<(), LinkError> {
+        let this = self.get_mut();
+        if this.closed {
+            return Ok(());
+        }
+        match to_host(msg) {
+            ToHost::Frame(Frame::Json(text)) if text.len() > MAX_JSON => {
+                // Never sent cut: the link ends instead (the connection's own caps keep answers below this).
+                this.close(None);
+            }
+            ToHost::Frame(frame) => {
+                if !this.out.control(&frame) {
+                    this.close(None);
+                }
+            }
+            ToHost::Close(code) => this.close(code),
+        }
+        Ok(())
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), LinkError>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), LinkError>> {
+        self.get_mut().close(None);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl std::error::Error for LinkError {}
 
 /// The `Streams` port. Not wired to hosts yet: it refuses.
 pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Streams> {

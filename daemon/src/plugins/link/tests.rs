@@ -402,3 +402,96 @@ async fn the_host_library_reads_and_writes_the_same_frames() {
     assert!(child.wait().unwrap().success());
     assert_eq!(decode_all(&back).await.expect("frames the daemon reads"), frames);
 }
+
+// ---- the pump ----
+
+/// A daemon end and a host end wired back to back over in-memory pipes.
+fn wired_pair() -> (Wired, Wired) {
+    let (host_stdin, daemon_writes) = tokio::io::duplex(64 * 1024);
+    let (daemon_reads, host_stdout) = tokio::io::duplex(64 * 1024);
+    let (host_reads, host_writes) = (host_stdin, host_stdout);
+    (wire(daemon_reads, daemon_writes, Side::Daemon), wire(host_reads, host_writes, Side::Host))
+}
+
+async fn next_text(w: &mut Wired) -> String {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), w.rx.next()).await.expect("a message in time") {
+            Some(Ok(Message::Text(t))) => return t.as_str().to_string(),
+            Some(Ok(_)) => continue,
+            other => panic!("the link ended: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn messages_cross_the_pump_both_ways_and_pings_are_answered() {
+    use futures_util::SinkExt;
+    let (mut daemon, mut host) = wired_pair();
+    daemon.tx.send(Message::text("{\"to\":\"host\"}")).await.unwrap();
+    assert_eq!(next_text(&mut host).await, "{\"to\":\"host\"}");
+    host.tx.send(Message::text("{\"to\":\"daemon\"}")).await.unwrap();
+    assert_eq!(next_text(&mut daemon).await, "{\"to\":\"daemon\"}");
+    daemon.tx.send(Message::Ping(Bytes::new())).await.unwrap();
+    let pong = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(Ok(Message::Pong(_))) = daemon.rx.next().await {
+                return;
+            }
+        }
+    });
+    pong.await.expect("the other end answered the ping");
+}
+
+#[tokio::test]
+async fn a_stream_crosses_the_pump_under_credit() {
+    let (daemon, host) = wired_pair();
+    let data: Vec<u8> = (0..700 * 1024).map(|i| (i % 251) as u8).collect();
+    let mut sink = host.streams.open().expect("a stream");
+    let id = sink.id();
+    let sent = data.clone();
+    let writer = tokio::spawn(async move {
+        for chunk in sent.chunks(100 * 1024) {
+            sink.send(Bytes::copy_from_slice(chunk)).await.unwrap();
+        }
+        sink.finish().await.unwrap();
+    });
+    let mut source = daemon.streams.take(id).expect("claimed");
+    let mut got = Vec::new();
+    let read = async {
+        while let Some(chunk) = source.next().await {
+            got.extend_from_slice(&chunk.expect("no abort"));
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), read).await.expect("the stream ends");
+    writer.await.unwrap();
+    assert_eq!(got.len(), data.len());
+    assert!(got == data);
+}
+
+#[tokio::test]
+async fn a_close_ends_the_link_and_the_other_end_reads_its_end() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+    let (mut daemon, mut host) = wired_pair();
+    let close = CloseFrame { code: CloseCode::from(4403), reason: "stop".into() };
+    daemon.tx.send(Message::Close(Some(close))).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(10), daemon.ended.wait_for(Option::is_some)).await;
+    assert_eq!(ended.unwrap().unwrap().clone(), Some(Ended::Closed(Some(4403))));
+    // The host's input ended: its reader ends, and so does what it hands on.
+    let host_end = tokio::time::timeout(Duration::from_secs(10), async { while host.rx.next().await.is_some() {} });
+    host_end.await.expect("the host read its end");
+    assert_eq!(host.ended.borrow().clone(), Some(Ended::Eof));
+}
+
+#[tokio::test]
+async fn a_bad_frame_ends_the_link_as_broken() {
+    let (to_daemon, daemon_reads) = tokio::io::duplex(1024);
+    let (daemon_writes, _host_reads) = tokio::io::duplex(1024);
+    let mut daemon = wire(daemon_reads, daemon_writes, Side::Daemon);
+    let mut to_daemon = to_daemon;
+    to_daemon.write_all(&raw(9, b"")).await.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(10), daemon.rx.next()).await.unwrap();
+    assert_eq!(first, Some(Err(LinkError::UnknownKind(9))));
+    assert_eq!(daemon.rx.next().await, None);
+    assert_eq!(daemon.ended.borrow().clone(), Some(Ended::Broken(LinkError::UnknownKind(9))));
+}
