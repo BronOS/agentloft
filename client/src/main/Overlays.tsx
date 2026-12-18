@@ -6,9 +6,8 @@
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
 import { panes } from '@agentloft/sdk/layout.ts'
-import type { EntryId, Methods, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalOverlay as Overlay } from '@agentloft/sdk/layout.ts'
-import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import type { EntryId, Methods, Overlay, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
@@ -24,7 +23,11 @@ import { Icon, KindMark } from '../ui/kit.tsx'
 import type { Model } from '../session/model.ts'
 import { refusalWords } from './actions.ts'
 import { FrameButtons } from './Frame.tsx'
-import { act, EMPTY, hide, onLayout, pressEntry, pressKey, sizeOf, type Ended, type Stack } from './stack.ts'
+import { ActionGroups } from '../plugins/ActionButtons.tsx'
+import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
+import type { FrameHandle } from '../plugins/ViewFrame.tsx'
+import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
+import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pressKey, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
 import './overlays.css'
 
 type FocusCommand = 'focusLeft' | 'focusRight' | 'focusUp' | 'focusDown'
@@ -87,7 +90,18 @@ function hideStack(shown: number | null): void {
 function showStack(): void {
   const s = act(state.stack)
   set(s)
-  if (s.top !== null) focus.take(s.top)
+  if (s.top !== null) giveKeys(s.top)
+}
+
+/** The keys to the overlay `id`: its terminal, or its view's page (drawn in the overlay's own frame layer, which may
+ * draw it only after the dialog shows). */
+function giveKeys(id: OverlayId): void {
+  const p = placementOf(id)
+  if (p === null) return focus.take(id)
+  focus.off()
+  const page = () => document.querySelector<HTMLIFrameElement>(`dialog.ovl .vframe[data-placement="${p}"] iframe`)
+  if (page()) page()?.focus()
+  else requestAnimationFrame(() => page()?.focus())
 }
 
 /** Opens an entry as an overlay, or brings its running one to the top: with the keys, as the person's act here. */
@@ -104,7 +118,8 @@ async function openOverlay(w: Win, entry: EntryId): Promise<void> {
     state.mine.add(terminal)
     openedHere.add(terminal)
     // Already on top (its stack had nothing to change): shown now, with the keys.
-    if (w.layout.overlays.at(-1)?.terminal === terminal || state.stack.top === terminal) {
+    const last = w.layout.overlays.at(-1)
+    if ((last && overlayId(last)) === terminal || state.stack.top === terminal) {
       set({ shown: true, top: terminal, keys: true })
       focus.take(terminal)
     }
@@ -137,7 +152,7 @@ export function openEntryByKey(w: Win, entry: EntryId, menu: readonly { id: stri
   const e = menu.find((x) => x.id === entry)
   if (!e) return
   if (e.place === 'overlay') {
-    const running = w.layout.overlays.find((o) => o.entry === entry)?.terminal ?? null
+    const running = w.layout.overlays.flatMap((o) => ('terminal' in o && o.entry === entry ? [o.terminal] : []))[0] ?? null
     const what = pressEntry(state.stack, running)
     if (what === 'hide') return hideStack(state.shown)
     if (running !== null) state.mine.add(running)
@@ -192,6 +207,7 @@ export function dockedNow(m: Pick<Model, 'layouts'>): void {
 export function noteExits(m: Pick<Model, 'layouts' | 'tabs'>): void {
   for (const [p, { layout: l }] of Object.entries(m.layouts)) {
     for (const o of l.overlays) {
+      if (!('terminal' in o)) continue
       const t = m.tabs[p]?.find((x) => x.terminal === o.terminal)
       if (t?.state.kind === 'exited') state.exits.set(o.terminal, t.state.closed)
     }
@@ -248,7 +264,7 @@ export function Overlays(): ReactNode {
   const { session, model, look } = useApp()
   const w = useWin()
   const { tab: shownTab } = useHere()
-  const { project, layout, tabs, guest } = w
+  const { project, layout, tabs, views, guest } = w
   const stack = useStack()
   const dialog = useRef<HTMLDialogElement>(null)
   /** The dialog is being closed here (the stack hid, or its top went away), not by the browser. */
@@ -287,20 +303,21 @@ export function Overlays(): ReactNode {
     if (was.project !== id) {
       state.project = id
       state.mine.clear()
-      const top = layout.overlays.at(-1)?.terminal ?? null
-      set(top === null ? EMPTY : { shown: false, top, keys: false })
+      const last = layout.overlays.at(-1)
+      set(last ? { shown: false, top: overlayId(last), keys: false } : EMPTY)
       return
     }
-    const same = was.overlays.length === layout.overlays.length && was.overlays.every((o, i) => o.terminal === layout.overlays[i]?.terminal)
+    const ids = layout.overlays.map(overlayId)
+    const same = was.overlays.length === ids.length && was.overlays.every((o, i) => overlayId(o) === ids[i])
     if (same) return
-    for (const o of was.overlays) if (!layout.overlays.some((n) => n.terminal === o.terminal)) dropTypedBefore(o.terminal)
+    for (const o of was.overlays) if ('terminal' in o && !ids.includes(o.terminal)) dropTypedBefore(o.terminal)
     const s = state.stack
-    const ended = s.top !== null && !layout.overlays.some((o) => o.terminal === s.top) ? endedOf(s.top, was.tabs, tabs) : null
+    const ended = s.top !== null && !ids.includes(s.top) ? endedOf(s.top, was.tabs, tabs) : null
     const next = onLayout(s, was.overlays, layout.overlays, { connection: state.connection(), opened: state.mine }, ended)
-    for (const t of state.mine) if (!layout.overlays.some((o) => o.terminal === t)) state.mine.delete(t)
+    for (const t of state.mine) if (!ids.includes(t)) state.mine.delete(t)
     set(next)
     if (next.top !== null && next.shown) {
-      if (next.keys) focus.take(next.top)
+      if (next.keys) giveKeys(next.top)
       else if (next.top !== s.top || !s.shown) focus.off()
     } else if (s.shown && s.top !== null && next.top === null) {
       // The last one closed: the tab on show gets the keys back if this window held them and its person or the
@@ -315,6 +332,8 @@ export function Overlays(): ReactNode {
     () =>
       focus.onChange(() => {
         const s = state.stack
+        // A view's page takes the keys by a click in it, not through the terminals' focus.
+        if (s.top !== null && placementOf(s.top) !== null) return
         if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
         // The tab behind is out of reach while the stack shows: keys handed to it then are a close's or a dialog's
         // hand-back (a ✕ ends the top one, the ask before it closes), and belong to the overlay now on top.
@@ -328,9 +347,13 @@ export function Overlays(): ReactNode {
   useEffect(() => setWhere({ overlay: !stack.shown || stack.top === null ? 'none' : stack.keys ? 'keys' : 'keyless' }), [stack])
   useEffect(() => () => setWhere({ overlay: 'none' }), [])
 
-  const top = stack.shown && stack.top !== null ? (layout.overlays.find((o) => o.terminal === stack.top) ?? null) : null
-  const topTab = top ? (tabs.get(top.terminal) ?? null) : null
-  const open = !guest && top !== null && topTab !== null
+  const top = stack.shown && stack.top !== null ? (layout.overlays.find((o) => overlayId(o) === stack.top) ?? null) : null
+  const topTab = top && 'terminal' in top ? (tabs.get(top.terminal) ?? null) : null
+  const topView = top && 'placement' in top ? top.placement : null
+  const open = !guest && top !== null && (topTab !== null || topView !== null)
+  /** The pages of the views in the stack, for Esc from core's own chrome. */
+  const pages = useRef(new Map<number, FrameHandle>())
+  const overlayViews = useMemo(() => layout.overlays.flatMap((o) => ('placement' in o ? [o.placement] : [])), [layout.overlays])
 
   // Shown in the top layer: the window behind is inert. showModal focuses the first button (✕), where a space would
   // close the overlay, so the focus moves at once: to the program when the overlay has the keys (its view, or the
@@ -349,15 +372,15 @@ export function Overlays(): ReactNode {
     if (view) view.focus()
     else d.focus()
     // The view's own focus follows `focus`; re-telling it covers a stack shown again with the same terminal.
-    if (stack.keys) focus.take(stack.top)
+    if (stack.keys) giveKeys(stack.top)
   }, [open, stack.keys, stack.top])
 
   if (guest || !project) return null
   const under = layout.overlays.length - 1
   const size = top ? sizeOf(top, model.settings?.overlaySize ?? 90) : 90
   const key = hideKey()
-  const titleId = top ? `ovl-${top.terminal}-t` : undefined
-  const below = layout.overlays.slice(0, -1).flatMap((o) => tabs.get(o.terminal)?.title ?? [])
+  const titleId = top ? `ovl-${overlayId(top)}-t` : undefined
+  const below = layout.overlays.slice(0, -1).flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : (views.get(o.placement)?.title ?? [])))
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a modal dialog: a click on its backdrop hides it, and Esc must not close it
     <dialog
@@ -378,7 +401,16 @@ export function Overlays(): ReactNode {
         // The dialog holds the focus only for a moment: open with the keys, until the program's view is made (it is
         // drawn after the dialog shows); closed, until the terminal it reveals takes the focus (WebKit leaves it on
         // the closed dialog for a frame or more). What is typed meanwhile goes to the terminal with the keys, if any.
-        const to = open ? (stack.keys && top ? top.terminal : null) : focus.terminal
+        // Esc on core's own chrome over a view: the page hears it first, and when it did not use it the stack hides.
+        if (e.key === 'Escape' && topView !== null) {
+          e.preventDefault()
+          const page = pages.current.get(topView)
+          void (page ? page.escape() : Promise.resolve(false)).then((used) => {
+            if (!used) hideStack(state.shown)
+          })
+          return
+        }
+        const to = open ? (stack.keys && topTab ? topTab.terminal : null) : focus.terminal
         const data = to === null ? null : typedEarly(e)
         if (e.key === 'Escape') e.preventDefault()
         if (data === null || to === null) return
@@ -401,6 +433,49 @@ export function Overlays(): ReactNode {
         if (open && !stack.keys && target !== e.currentTarget && !target.closest('button')) showStack()
       }}
     >
+      {open && top && topView !== null ? (
+        <>
+          {Array.from({ length: Math.min(under, 2) }, (_, i) => (
+            <span key={i} className="pile" aria-hidden="true" />
+          ))}
+          <ViewHeader
+            v={views.get(topView)}
+            placement={topView}
+            closable
+            titleId={titleId}
+            onClose={() => stack.top !== null && state.closing.add(stack.top)}
+            extra={
+              <>
+                {under > 0 ? <span className="al-sr">, {under} more under it</span> : null}
+                {stack.keys ? null : (
+                  <span className="nokeys" title="It opened without the keys, so your typing stayed where it was. Click it to type here.">
+                    from {openerWords(top, tabs)} · click to type
+                  </span>
+                )}
+                {views.get(topView)?.overlayType ? <ActionGroups place="overlayToolbar" target={{ overlay: views.get(topView)!.overlayType! }} /> : null}
+                {key ? (
+                  <span className="k" title="Hides every overlay; they keep running">
+                    {key} hides
+                  </span>
+                ) : null}
+              </>
+            }
+          />
+          <div className="ob-body">
+            <ViewPlace placement={topView} />
+          </div>
+        </>
+      ) : null}
+      <ViewLayer
+        placements={overlayViews}
+        under={UNDER_CORE_DIALOGS}
+        className="ovl-layer"
+        onEscape={() => hideStack(state.shown)}
+        handle={(p, h) => {
+          if (h) pages.current.set(p, h)
+          else pages.current.delete(p)
+        }}
+      />
       {open && top && topTab ? (
         <>
           {Array.from({ length: Math.min(under, 2) }, (_, i) => (

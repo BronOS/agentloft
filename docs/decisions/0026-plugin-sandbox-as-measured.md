@@ -60,7 +60,9 @@ macOS was not measured.
   with a reason). A plugin is turned on per project, and one that is on in no project does not run. Stopping is
   a `stop` call with 5 s, then the group is ended. A crash restarts it after 1 s, 5 s and 30 s while holds exist; the
   fourth crash within five minutes is `failed`; a host that does not say it is ready within 10 s of its start has
-  crashed.
+  crashed. Crashes count per backend whatever the holds, so starts that came from need reach `failed` too (a notice,
+  commands refused until Restart); the backoff paces only the restarts nobody asked for, and a start by need right
+  after a crash starts at once.
 - **Scope (refining ADR 0004).** The project fence is now the daemon's, per call. Project scope still means one
   process, one data folder and one child cap per project. An app-scoped plugin may declare `files: $project` and
   names the project in each call.

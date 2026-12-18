@@ -271,6 +271,29 @@ async fn a_plugin_on_the_sdk_starts_with_the_real_ctx() {
     tokio::time::timeout(Duration::from_secs(30), sup.stop(&key.plugin, None, StopReason::Disabled)).await.unwrap();
 }
 
+/// The runtime as the daemon writes it type-checks on its own: every import of the host library and the SDK, type
+/// only or not, is in it (a plain run drops type imports, so a missing one shows only here).
+#[test]
+fn the_written_runtime_type_checks() {
+    let root = tempfile::Builder::new().prefix("al").tempdir_in("/tmp").unwrap();
+    let runtime = root.path().join("rt");
+    write_runtime(&runtime).unwrap();
+    let cache = root.path().join("cache");
+    let entries = ["deno-host/src/main.ts", "deno-host/src/ctx/index.ts", "sdk/src/plugin/index.ts"];
+    let out = std::process::Command::new(pinned_deno())
+        .env_clear()
+        .env("DENO_DIR", &cache)
+        .env("HOME", root.path())
+        .env("NO_COLOR", "1")
+        .current_dir(root.path())
+        .args(["check", "--no-config", "--no-remote", "--no-npm", "--quiet"])
+        .args(entries.map(|e| runtime.join(e)))
+        .output()
+        .unwrap();
+    let _ = make_writable(&runtime);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// A plugin whose main cannot load (a module that is not there): it dies before it is up.
 const BROKEN: &str = "import './missing.ts'
 export default { activate() {} }
