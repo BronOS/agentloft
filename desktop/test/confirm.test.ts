@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ask, buttons, clean, confirmWiden, widenWords } from '../src/main/confirm.ts'
+import { ask, buttons, clean, confirmWiden, readForDialog, widenWords } from '../src/main/confirm.ts'
 
 const q = { message: 'm', detail: 'd', yes: 'Allow', no: 'Don’t Allow' }
 
@@ -137,4 +137,13 @@ test('Visibility: which plugin, which project', () => {
   assert.match(w.detail, /views as tabs, read only/)
   assert.equal(widenWords(what, null, { name: 'Reviewer' }), null, 'an unknown project')
   assert.equal(widenWords(what, null, { project: 'harbor-api' }), null, 'an unknown plugin')
+})
+
+test('what main cannot read for its dialog is a failure the window shows, never a quiet no', async () => {
+  assert.deepEqual(await readForDialog('the plugin', async () => ({ name: 'Reviewer' })), { name: 'Reviewer' })
+  await assert.rejects(readForDialog('what this plugin asks for', async () => Promise.reject(new Error('refused: no such stage'))), {
+    message: 'agentloft could not read what this plugin asks for: refused: no such stage',
+  })
+  await assert.rejects(readForDialog('the plugin', async () => null), { message: 'agentloft could not read the plugin' })
+  await assert.rejects(readForDialog('the project', () => null), { message: 'agentloft could not read the project' })
 })

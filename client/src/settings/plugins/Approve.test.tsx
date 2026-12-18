@@ -83,6 +83,19 @@ describe('approving a staged plugin', () => {
     }
   })
 
+  it('a system confirmation that failed says so in the dialog, and installs nothing', async () => {
+    vi.useFakeTimers()
+    try {
+      const o = open(staged(), async () => Promise.reject(new Error('agentloft could not read what this plugin asks for: no such stage')))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install and turn on' })))
+      expect(screen.getByText(/could not read what this plugin asks for/)).toBeTruthy()
+      expect(o.calls).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a downgrade and old data need their answers first', async () => {
     vi.useFakeTimers()
     try {

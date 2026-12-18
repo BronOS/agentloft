@@ -21,7 +21,7 @@ export type VisibilityConfirm = ((what: { kind: 'visibility'; plugin: string; pr
 
 const fail = (e: unknown) => toast(`Not changed: ${why(e)}`, { error: true })
 
-const systemConfirm: VisibilityConfirm = bridge ? (what) => bridge!.confirmWiden(what).catch(() => null) : null
+const systemConfirm: VisibilityConfirm = bridge ? (what) => bridge!.confirmWiden(what) : null
 
 /** The setup steps: each the plugin's own words and button; then "it works", for a plugin that answers the check. */
 function Setup({ p, env }: { p: PluginInfo; env: FlowEnv }): ReactNode {
