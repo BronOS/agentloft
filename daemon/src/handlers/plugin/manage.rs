@@ -340,6 +340,10 @@ fn approve(
     caller: &crate::router::Caller,
     p: PluginApproveParams,
 ) -> Result<PluginApproveResult, HandlerError> {
+    // A window without an approval never installs, whatever else the call says.
+    if caller.is_by_ticket() && p.approval.is_none() {
+        return Err(HandlerError::refused::<PluginApprove>());
+    }
     let m = manager(s).map_err(HandlerError)?;
     let now = Instant::now();
     // Read first and checked whole, so a call with bad params keeps its stage and its approval.
