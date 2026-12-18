@@ -5,14 +5,14 @@ use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{
     CallPayload, ErrorCode, FromPrincipal, HandleOutcome, HostViewsOpenParams, LayoutRefusal, PlacementId, PluginId,
-    PluginScope, ProjectId, ViewDirtyParams, ViewHost,
+    PluginScope, ProjectId, SubId, ViewDirtyParams, ViewHost,
 };
 
 use super::Live;
 use crate::access::Identity;
 use crate::domain::SqlDomains;
 use crate::plugins::fake::{RecordingHosts, kind_of};
-use crate::plugins::ports::{Attacher, HostKey, PluginRecords, Views};
+use crate::plugins::ports::{Attacher, HostKey, Hosts as _, PluginRecords, Views};
 use crate::plugins::record::test_record;
 use crate::ports::fake::{FixedClock, RecordingFanout};
 use crate::ports::{Layouts, Placements, Projects, Time};
@@ -272,6 +272,39 @@ fn placements_follow_the_plugin() {
     w.d.remove_plugin(&a());
     w.views.removed(&a());
     assert!(w.d.placements_of(&a()).is_empty());
+}
+
+/// A placement's handle belongs to the run that took it: sub ids start again at 1 on each run, so a new run's watch
+/// can have the old handle's id. A re-take by key after a restart gets a handle of the new run, and a close signals
+/// only the run that holds the handle; the new run's watch stays open.
+#[test]
+fn a_views_handle_belongs_to_the_run_that_took_it() {
+    let w = world();
+    let keyed = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+    let other = w.views.open(&key(), open(&w, ViewHost::Zone, None)).unwrap();
+    w.hosts.new_run(&key());
+    let subs = w.hosts.subs(&key()).unwrap();
+    let watch = subs.add(|| {}).unwrap();
+    assert_eq!(watch, keyed.sub, "the ids repeat across runs");
+    let again = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+    assert_eq!(again.placement, keyed.placement, "the same placement, re-taken by key");
+    assert_ne!(again.sub, watch, "a handle of this run");
+    let signalled = |w: &World| -> Vec<SubId> {
+        calls(w)
+            .into_iter()
+            .filter_map(|c| match c {
+                CallPayload::Signal { sub, .. } => Some(sub),
+                _ => None,
+            })
+            .collect()
+    };
+    // The old run's placement closes: the new run hears nothing on its ids.
+    w.views.close(other.placement, "person").unwrap();
+    assert_eq!(signalled(&w), Vec::<SubId>::new());
+    assert!(subs.is_open(watch));
+    w.views.close(again.placement, "person").unwrap();
+    assert_eq!(signalled(&w), vec![again.sub], "only the re-taken handle");
+    assert!(subs.is_open(watch), "the new run's watch stays open");
 }
 
 #[test]

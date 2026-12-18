@@ -25,7 +25,7 @@ use futures_util::future::BoxFuture;
 use super::{OverlayRate, Spot, host_at};
 use crate::access::{Identity, Resolved};
 use crate::plugins::instances::{Instance, Instances};
-use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Views};
+use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Subs, Views};
 use crate::plugins::record::PluginRecord;
 use crate::plugins::tickets::Tickets;
 use crate::ports::{
@@ -68,8 +68,9 @@ mod tests;
 struct Inner {
     instances: Instances,
     rate: OverlayRate,
-    /// Each open placement's handle: the backend that opened it and the `sub` its `closed` outcome goes on.
-    subs: HashMap<PlacementId, (HostKey, SubId)>,
+    /// Each open placement's handle: the backend run that opened or re-took it, and the `sub` its `closed` outcome
+    /// goes on. Dropped when that run ends.
+    subs: HashMap<PlacementId, Handle>,
     /// Connections that attached as a guest, and who.
     guests: HashMap<ConnectionId, Identity>,
     /// The close questions waiting for an answer, by id.
@@ -81,6 +82,13 @@ struct Inner {
     crashed: HashSet<HostKey>,
     /// The instances a backend's run knew when it ended: told to the next run once it is ready.
     stale: HashMap<HostKey, Vec<InstanceId>>,
+}
+
+/// A placement's handle. Sub ids start again on each run, so a handle is good only on the run that took it.
+struct Handle {
+    key: HostKey,
+    sub: SubId,
+    run: std::sync::Weak<Subs>,
 }
 
 /// A close question: the placement, the clients asked, and where the first answer goes.
@@ -233,6 +241,7 @@ impl Live {
             match state {
                 // A run ended or ends: the instances it knew, for the next one.
                 HostState::Absent | HostState::Failed | HostState::Stopping => {
+                    inner.subs.retain(|_, h| h.key != key);
                     let ids: BTreeSet<PlacementId> = placements.iter().map(|r| r.id).collect();
                     let known = inner.instances.of_all().filter(|i| ids.contains(&i.placement)).map(|i| i.id).collect();
                     inner.stale.entry(key.clone()).or_insert(known);
@@ -383,6 +392,13 @@ impl Live {
         Some(host_key(&record, r.project.as_ref()))
     }
 
+    /// The run a handle belongs to, while it is the backend's current one.
+    fn run_of(&self, h: &Handle) -> Option<Arc<Subs>> {
+        let now = self.hosts.subs(&h.key)?;
+        let then = h.run.upgrade()?;
+        Arc::ptr_eq(&now, &then).then_some(now)
+    }
+
     /// A placement closed: its instances end, its backend hears `closed { how }`, clients hear `view.removed`.
     fn gone(&self, r: &PlacementRecord, how: &str) {
         let (ended, sub) = {
@@ -399,12 +415,13 @@ impl Live {
             }
         }
         drop(ended);
-        if let Some((key, sub)) = sub {
+        // Only to the run that holds the handle: another run's same id is another subscription.
+        if let Some(h) = sub
+            && let Some(subs) = self.run_of(&h)
+        {
             let outcome = HandleOutcome::Closed { how: how.to_string() };
-            self.hosts.signal(&key, sub, serde_json::to_value(outcome).expect("an outcome serializes"));
-            if let Some(subs) = self.hosts.subs(&key) {
-                subs.remove(sub);
-            }
+            self.hosts.signal(&h.key, h.sub, serde_json::to_value(outcome).expect("an outcome serializes"));
+            subs.remove(h.sub);
         }
         if let Some(project) = r.project.clone() {
             broadcast::<ViewRemoved>(&*self.fanout, &ViewRemovedData { project, placement: r.id });
@@ -533,8 +550,12 @@ impl Views for Live {
         }
         let id = match opened.map_err(|e| HandlerError::from(e).0)? {
             Opened::Existing(id) => {
-                if let Some((_, sub)) = self.inner().subs.get(&id) {
-                    return Ok(HostViewsOpenResult { placement: id, sub: *sub });
+                let held = self.inner().subs.get(&id).filter(|h| &h.key == by).map(|h| (h.sub, h.run.clone()));
+                if let Some((sub, run)) = held
+                    && let Some(subs) = self.run_of(&Handle { key: by.clone(), sub, run })
+                    && subs.is_open(sub)
+                {
+                    return Ok(HostViewsOpenResult { placement: id, sub });
                 }
                 id
             }
@@ -542,7 +563,7 @@ impl Views for Live {
         };
         let subs = self.hosts.subs(by).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "the backend stopped"))?;
         let sub = subs.add(|| {}).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no subscription ids left"))?;
-        self.inner().subs.insert(id, (by.clone(), sub));
+        self.inner().subs.insert(id, Handle { key: by.clone(), sub, run: Arc::downgrade(&subs) });
         self.changed(id);
         Ok(HostViewsOpenResult { placement: id, sub })
     }

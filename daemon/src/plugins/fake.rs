@@ -229,6 +229,15 @@ impl RecordingHosts {
         self.pending.lock().expect("pending").insert((key, call), from);
     }
 
+    /// The backend's run ends and a new one starts: the old run's subscriptions end, and the new run's ids start
+    /// again at 1.
+    pub fn new_run(&self, key: &HostKey) {
+        let old = self.subs.lock().expect("subs").insert(key.clone(), Arc::default());
+        if let Some(old) = old {
+            old.clear();
+        }
+    }
+
     /// The call was answered.
     pub fn answered(&self, key: &HostKey, call: CallId) {
         self.pending.lock().expect("pending").remove(&(key.clone(), call));
