@@ -85,11 +85,6 @@ impl super::ports::Fence for FencePort {
             super::ports::Open::Dir => {
                 Ok(root.open_at(&rel, libc::O_DIRECTORY | libc::O_RDONLY).map_err(Refusal::wire)?.fd)
             }
-            // A write is a temporary file renamed over the name, with its revision check: `host.files.write`.
-            super::ports::Open::Write { .. } => Err(agentloft_protocol::WireError::new(
-                agentloft_protocol::ErrorCode::Failed,
-                "a write goes through host.files.write",
-            )),
         }
     }
 

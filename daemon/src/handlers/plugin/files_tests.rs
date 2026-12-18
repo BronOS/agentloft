@@ -432,6 +432,17 @@ async fn blobs_are_their_plugins() {
     r.streams.incoming.lock().unwrap().insert(6, b"short".to_vec());
     let short = r.call("host.blobs.put", json!({"type": "text/plain", "size": 9, "stream": 6})).await;
     assert_eq!(code(short).0, ErrorCode::Refused, "not the declared size");
+    let mut forged = blob.clone();
+    forged["type"] = json!("text/html");
+    forged["size"] = json!(1);
+    let got = r.call("host.blobs.get", json!({"ref": forged})).await.unwrap();
+    assert_eq!(
+        (got["type"].as_str(), got["size"].as_u64()),
+        (Some("image/png"), Some(9)),
+        "the store's type and size, never the caller's"
+    );
+    let id = StreamId(got["stream"].as_u64().unwrap() as u32);
+    assert_eq!(r.streams.read_sent(id).await, b"png bytes");
     let unknown = json!({"id": "0".repeat(32), "size": 1, "type": "text/plain"});
     assert_eq!(
         code(r.call("host.blobs.get", json!({"ref": unknown})).await),

@@ -342,7 +342,7 @@ impl Signal {
             Signal::Events(events) => {
                 changes(root, dir, events).into_iter().map(|c| json(FilesSignal::Change(c))).collect()
             }
-            Signal::Overflow => vec![serde_json::json!({ "overflow": true })],
+            Signal::Overflow => vec![json(FilesSignal::Overflow(true))],
             Signal::Gone => vec![json(FilesSignal::Gone(true))],
         }
     }

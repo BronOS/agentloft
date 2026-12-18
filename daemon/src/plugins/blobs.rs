@@ -238,8 +238,13 @@ impl super::ports::Blobs for BlobStore {
         Ok(agentloft_protocol::BlobRef { id: stored.id, size: stored.size, kind: stored.kind })
     }
 
-    fn open(&self, plugin: &agentloft_protocol::PluginId, blob: &agentloft_protocol::BlobRef) -> Option<File> {
-        self.open_for(&plugin.0, &blob.id).map(|(file, _, _)| file)
+    fn open(
+        &self,
+        plugin: &agentloft_protocol::PluginId,
+        blob: &agentloft_protocol::BlobRef,
+    ) -> Option<(File, agentloft_protocol::BlobRef)> {
+        let (file, size, kind) = self.open_for(&plugin.0, &blob.id)?;
+        Some((file, agentloft_protocol::BlobRef { id: blob.id.clone(), size: size as u32, kind }))
     }
 
     fn share(

@@ -323,42 +323,15 @@ async fn watch_folder(s: &Arc<State>, call: &Call, p: HostFilesPathParams) -> Re
 /// Base64 (RFC 4648, with padding), as the wire carries bytes.
 pub(super) mod b64 {
     use agentloft_protocol::{ErrorCode, WireError};
-
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
 
     pub fn encode(bytes: &[u8]) -> String {
-        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-        for chunk in bytes.chunks(3) {
-            let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
-            for i in 0..4 {
-                out.push(if i <= chunk.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-            }
-        }
-        out
+        STANDARD.encode(bytes)
     }
 
     pub fn decode(text: &str) -> Result<Vec<u8>, WireError> {
-        let bad = || WireError::new(ErrorCode::BadParams, "not base64");
-        let t = text.as_bytes();
-        if !t.len().is_multiple_of(4) {
-            return Err(bad());
-        }
-        let value = |c: u8| ABC.iter().position(|&a| a == c).map(|v| v as u32);
-        let mut out = Vec::with_capacity(t.len() / 4 * 3);
-        for (q, chunk) in t.chunks(4).enumerate() {
-            let last = q == t.len() / 4 - 1;
-            let pad = chunk.iter().rev().take_while(|&&c| c == b'=').count();
-            if pad > 2 || (pad > 0 && !last) {
-                return Err(bad());
-            }
-            let mut n = 0u32;
-            for (i, &c) in chunk[..4 - pad].iter().enumerate() {
-                n |= value(c).ok_or_else(bad)? << (18 - 6 * i);
-            }
-            let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-            out.extend_from_slice(&bytes[..3 - pad]);
-        }
-        Ok(out)
+        STANDARD.decode(text).map_err(|_| WireError::new(ErrorCode::BadParams, "not base64"))
     }
 }
 
