@@ -284,21 +284,9 @@ pub fn write(
     let dir = ensure_dir(root, &parent, private)?;
     let (dir, leaf) = real_target(root, dir, leaf, rel)?;
     root.check_write(&dir.real.join(&leaf))?;
-    let _guard = lock(root, &dir.real.join(&leaf));
-    let now = lstat_at(dir.fd.as_fd(), &leaf)?;
-    if let Some(st) = &now
-        && kind_of(st) != Kind::File
-        && kind_of(st) != Kind::Link
-    {
-        return Err(Refusal::NotFile);
-    }
-    match (if_revision, &now) {
-        (IfRevision::Any, _) => {}
-        (IfRevision::Absent, Some(_)) => return Err(Refusal::Exists),
-        (IfRevision::Absent, None) => {}
-        (IfRevision::Is(want), Some(st)) if revision(st) == *want => {}
-        (IfRevision::Is(_), _) => return Err(Refusal::Stale),
-    }
+    // Checked before the bytes are read (a refusal costs no read), then again under the lock, just before the rename:
+    // the bytes go into the temporary file unlocked, so a stream that stalls holds no other write's lock.
+    let now = replaceable(dir.fd.as_fd(), &leaf, if_revision)?;
     let mode = if private {
         0o600
     } else {
@@ -316,15 +304,36 @@ pub fn write(
     )
     .map_err(io_refusal)?;
     let done = fill(fd, src, max, mode).and_then(|()| {
+        let _guard = lock(root, &dir.real.join(&leaf));
+        replaceable(dir.fd.as_fd(), &leaf, if_revision)?;
         let exclusive = matches!(if_revision, IfRevision::Absent);
-        rename_at(dir.fd.as_fd(), &temp, dir.fd.as_fd(), &leaf, exclusive)
+        rename_at(dir.fd.as_fd(), &temp, dir.fd.as_fd(), &leaf, exclusive)?;
+        let st = lstat_at(dir.fd.as_fd(), &leaf)?.ok_or(Refusal::Failed)?;
+        Ok(revision(&st))
     });
-    if let Err(r) = done {
+    if done.is_err() {
         let _ = unlink_at(dir.fd.as_fd(), &temp, false);
-        return Err(r);
     }
-    let st = lstat_at(dir.fd.as_fd(), &leaf)?.ok_or(Refusal::Failed)?;
-    Ok(revision(&st))
+    done
+}
+
+/// What a write would replace at `leaf` (nothing, a file or a link), when `if_revision` allows it.
+fn replaceable(dir: BorrowedFd, leaf: &OsStr, if_revision: &IfRevision) -> Result<Option<libc::stat>, Refusal> {
+    let now = lstat_at(dir, leaf)?;
+    if let Some(st) = &now
+        && kind_of(st) != Kind::File
+        && kind_of(st) != Kind::Link
+    {
+        return Err(Refusal::NotFile);
+    }
+    match (if_revision, &now) {
+        (IfRevision::Any, _) => {}
+        (IfRevision::Absent, Some(_)) => return Err(Refusal::Exists),
+        (IfRevision::Absent, None) => {}
+        (IfRevision::Is(want), Some(st)) if revision(st) == *want => {}
+        (IfRevision::Is(_), _) => return Err(Refusal::Stale),
+    }
+    Ok(now)
 }
 
 /// Copies `src` into the temporary file, at most `max` bytes, then sets its mode and makes it durable.
@@ -362,22 +371,31 @@ fn fill(fd: OwnedFd, src: &mut dyn Read, max: u64, mode: u32) -> Result<(), Refu
 /// A folder beneath the root, made (with every missing folder above it) when it does not exist. Every folder it makes
 /// passes the deny list.
 fn ensure_dir(root: &Root, rel: &RelPath, private: bool) -> Result<Opened, Refusal> {
-    match root.open_at(rel, DIR_FLAGS) {
-        Err(Refusal::NotFound) => {}
-        other => return other,
-    }
-    let (parent, leaf) = rel.split_leaf().ok_or(Refusal::NotFound)?;
-    let above = ensure_dir(root, &parent, private)?;
-    root.check_write(&above.real.join(leaf))?;
-    let c = c_name(leaf)?;
-    // SAFETY: a valid descriptor and C string.
-    if unsafe { libc::mkdirat(above.fd.as_raw_fd(), c.as_ptr(), if private { 0o700 } else { 0o755 }) } != 0 {
-        let e = io::Error::last_os_error();
-        if e.raw_os_error() != Some(libc::EEXIST) {
-            return Err(io_refusal(e));
+    let names = rel.names();
+    // The deepest folder of `rel` that exists, then the missing ones made one by one: a loop, so a deep path never
+    // deepens the stack.
+    let mut have = names.len();
+    let mut dir = loop {
+        let prefix = names[..have].iter().fold(RelPath::root(), |p, n| p.join(n));
+        match root.open_at(&prefix, DIR_FLAGS) {
+            Ok(opened) => break opened,
+            Err(Refusal::NotFound) if have > 0 => have -= 1,
+            Err(other) => return Err(other),
         }
+    };
+    for leaf in &names[have..] {
+        root.check_write(&dir.real.join(leaf))?;
+        let c = c_name(leaf)?;
+        // SAFETY: a valid descriptor and C string.
+        if unsafe { libc::mkdirat(dir.fd.as_raw_fd(), c.as_ptr(), if private { 0o700 } else { 0o755 }) } != 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(libc::EEXIST) {
+                return Err(io_refusal(e));
+            }
+        }
+        dir = root.open_at(&dir.real.join(leaf), DIR_FLAGS)?;
     }
-    root.open_at(rel, DIR_FLAGS)
+    Ok(dir)
 }
 
 /// Where a write to `leaf` in `dir` really lands: the name itself, or, when it is a link, the file it leads to beneath

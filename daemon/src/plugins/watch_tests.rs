@@ -33,6 +33,105 @@ async fn events_until(rx: &mut mpsc::Receiver<Signal>, want: &[(Kind, &str)]) ->
     seen
 }
 
+/// Every files watch is a descriptor on the daemon's one inotify instance: 200 watches (more than a system may allow
+/// instances to one user) add at most that one instance to the process's descriptors.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn watches_share_one_inotify_instance() {
+    let instances = || {
+        fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|e| fs::read_link(e.ok()?.path()).ok())
+            .filter(|l| l.to_string_lossy() == "anon_inode:inotify")
+            .count()
+    };
+    let before = instances();
+    let (t, root) = tree();
+    let mut watches = Vec::new();
+    for i in 0..200 {
+        fs::create_dir(t.path().join(format!("root/w{i}"))).unwrap();
+        watches.push(start(&root, &RelPath::parse(&format!("w{i}")).unwrap()).unwrap());
+    }
+    assert!(instances() <= before + 1, "{} inotify instances, {before} before", instances());
+    // They still work, each for its own folder, and two watches of one folder both hear it.
+    let (_again, mut again) = start(&root, &RelPath::parse("w7").unwrap()).unwrap();
+    assert_eq!(next(&mut again).await, Signal::Ready);
+    let (_, rx7) = &mut watches[7];
+    assert_eq!(next(rx7).await, Signal::Ready);
+    fs::write(t.path().join("root/w7/x"), "").unwrap();
+    events_until(rx7, &[(Kind::Created, "x")]).await;
+    events_until(&mut again, &[(Kind::Created, "x")]).await;
+    drop(watches);
+    fs::write(t.path().join("root/w7/y"), "").unwrap();
+    events_until(&mut again, &[(Kind::Created, "y")]).await;
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fdinfo_lists_the_live_descriptors() {
+    let info = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:3 ino:12 sdev:2a mask:fc6 ignored_mask:0\ninotify wd:1a ino:9 sdev:2a mask:fc6 ignored_mask:0\n";
+    assert_eq!(linux::listed(info), [3, 26].into_iter().collect());
+}
+
+/// A watch whose source ends, for any reason, says so: `Gone`, never silence.
+#[tokio::test]
+async fn a_watch_whose_source_ends_says_gone() {
+    let (raw_tx, raw_rx) = mpsc::channel(4);
+    let (tx, mut rx) = mpsc::channel(16);
+    let batcher = tokio::spawn(batch(raw_rx, Arc::default(), tx));
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    raw_tx.send(Raw::Name(Kind::Created, "a".into())).await.unwrap();
+    drop(raw_tx);
+    assert_eq!(next(&mut rx).await, Signal::Events(vec![Event { kind: Kind::Created, name: "a".into() }]));
+    assert_eq!(next(&mut rx).await, Signal::Gone, "the batch in hand, then the end");
+    batcher.await.unwrap();
+}
+
+/// The signals until the watch ends (or 5 s pass with none); the last one.
+async fn last_signal(rx: &mut mpsc::Receiver<Signal>) -> Option<Signal> {
+    let mut last = None;
+    while let Ok(Some(s)) = timeout(Duration::from_secs(5), rx.recv()).await {
+        last = Some(s);
+    }
+    last
+}
+
+/// A watched folder removed while the queue is full (more than 4,096 changes nobody has read yet): the `Gone` the
+/// full queue could not take still comes, last. (About 9,000 kernel events: under the kernel's own queue.) Linux: there
+/// the source ends with the folder; on macOS the next event says it again.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn gone_survives_a_full_queue() {
+    let (t, root) = tree();
+    let (_watch, mut rx) = start(&root, &RelPath::parse("sub").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    let sub = t.path().join("root/sub");
+    for i in 0..3000 {
+        fs::write(sub.join(format!("f{i}")), "").unwrap();
+    }
+    fs::remove_dir_all(&sub).unwrap();
+    assert_eq!(last_signal(&mut rx).await, Some(Signal::Gone));
+}
+
+/// A flood of changes while the folder is removed (enough to fill the kernel's own queue if its reader falls behind,
+/// losing `IN_DELETE_SELF`): the watch still ends with `Gone`.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn gone_survives_the_kernels_overflow() {
+    let max: usize = fs::read_to_string("/proc/sys/fs/inotify/max_queued_events").unwrap().trim().parse().unwrap();
+    assert!(max <= 65536, "max_queued_events {max}: too many files to make for this test");
+    let (t, root) = tree();
+    let (_watch, mut rx) = start(&root, &RelPath::parse("sub").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    let sub = t.path().join("root/sub");
+    // Two events a file, and the reader does not run until this test awaits (one thread): the queue overflows.
+    for i in 0..max / 2 + 100 {
+        fs::write(sub.join(format!("f{i}")), "").unwrap();
+    }
+    fs::remove_dir_all(&sub).unwrap();
+    assert_eq!(last_signal(&mut rx).await, Some(Signal::Gone));
+}
+
 #[tokio::test]
 async fn a_watch_reports_its_folders_children_only() {
     let (t, root) = tree();

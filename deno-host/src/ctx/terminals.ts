@@ -32,7 +32,13 @@ export function terminals(host: Host): Terminals {
       const ended = outcome<TerminalEnded>(
         host,
         r.sub,
-        (s) => (s.ended === undefined ? undefined : { code: (s.ended as TerminalEnded).code ?? null }),
+        // `ended { code }` when its program ends; `closed` when the tab goes first (its program never reported an end).
+        (s) =>
+          s.ended !== undefined
+            ? { code: (s.ended as TerminalEnded).code ?? null }
+            : s.closed !== undefined
+            ? { code: null }
+            : undefined,
         { code: null },
       );
       return { terminal: r.terminal, ended };

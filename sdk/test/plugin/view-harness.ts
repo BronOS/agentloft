@@ -39,6 +39,8 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
   let onMessage: ((e: { source: unknown; data: unknown; ports: readonly PortLike[] }) => void) | null = null
   let onKey: ((e: KeyLike & KeyEventLike) => void) | null = null
   let onHeight: ((px: number) => void) | null = null
+  const ownFrame = { nested: true }
+  let active = false
   const attrs: Record<string, string> = {}
   const props: Record<string, string> = {}
   const fetched: Fetched[] = []
@@ -54,6 +56,8 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     onWindowMessage: (l) => void (onMessage = l),
     onKeyDown: (l) => void (onKey = l),
     watchContentHeight: (l) => void (onHeight = l),
+    isOwnFrame: (source) => source === ownFrame,
+    hasGesture: () => active,
   }
   const view = createView(env)
   const channel = new MessageChannel()
@@ -82,6 +86,12 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     givePort(nonce = NONCE, source: unknown = parent) {
       onMessage!({ source, data: { type: 'al-port', nonce }, ports: [channel.port2 as unknown as PortLike] })
       unref()
+    },
+    /** The page's own nested frame (a mail's original), as a message's source. */
+    ownFrame,
+    /** Whether a click of the person's is active in the page (or a frame inside it). */
+    gesture(on: boolean) {
+      active = on
     },
     /** Whether the page asked to watch its content's height. */
     watchingHeight: () => onHeight !== null,

@@ -17,6 +17,7 @@ use agentloft_protocol::{
     ProjectId, SecretState, StopReason, StreamId, SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
     WireError, reason,
 };
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
 
@@ -34,9 +35,14 @@ pub const MAX_PLUGIN_DATA: usize = agentloft_protocol::MAX_PLUGIN_MESSAGE;
 /// The one size check every handler that takes plugin data runs: above the cap the call is `limited`, reason
 /// `tooBig` (bigger goes by blob or stream); nothing is ever cut.
 pub fn within_message_cap(data: &serde_json::Value) -> Result<(), WireError> {
-    let mut counter = Counter(0);
+    within_cap(data, MAX_PLUGIN_DATA)
+}
+
+/// [`within_message_cap`] with another cap (a command's answer carries its output, 1 MiB each way, as base64).
+pub fn within_cap(data: &serde_json::Value, max: usize) -> Result<(), WireError> {
+    let mut counter = Counter { n: 0, max };
     // Serializing into a counter: nothing is allocated for the size.
-    let fits = serde_json::to_writer(&mut counter, data).is_ok() && counter.0 <= MAX_PLUGIN_DATA;
+    let fits = serde_json::to_writer(&mut counter, data).is_ok() && counter.n <= max;
     if fits {
         Ok(())
     } else {
@@ -45,12 +51,15 @@ pub fn within_message_cap(data: &serde_json::Value) -> Result<(), WireError> {
 }
 
 /// Counts bytes; refuses past the cap, so a huge value stops early.
-struct Counter(usize);
+struct Counter {
+    n: usize,
+    max: usize,
+}
 
 impl std::io::Write for Counter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 += buf.len();
-        if self.0 > MAX_PLUGIN_DATA {
+        self.n += buf.len();
+        if self.n > self.max {
             return Err(std::io::Error::other("above the cap"));
         }
         Ok(buf.len())
@@ -183,6 +192,13 @@ struct SubsInner {
 }
 
 impl Subs {
+    /// A new run's subscriptions, numbered on from `prev`'s: an id never repeats across a backend's runs, so a late
+    /// signal or end of the old run's never lands on one of the new run's.
+    pub fn after(prev: &Subs) -> Subs {
+        let last = prev.inner.lock().expect("subs lock").last;
+        Subs { inner: Mutex::new(SubsInner { last, open: HashMap::new() }) }
+    }
+
     /// A new subscription; `on_drop` ends it on the daemon's side.
     pub fn add(&self, on_drop: impl FnOnce() + Send + 'static) -> Option<SubId> {
         let mut s = self.inner.lock().expect("subs lock");
@@ -223,6 +239,18 @@ pub trait Hosts: Send + Sync {
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>>;
     /// An unanswered call to a running backend; dropped when it is not running (never starts one).
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>);
+    /// An answered call to a running backend, pending until its answer or `deadline` (so its handler's ctx calls
+    /// name it); refused when it is not running (never starts one).
+    fn call_running(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        let _ = (key, what, from, deadline);
+        async { Err(not_built()) }.boxed()
+    }
     /// A watch's change or a handle's outcome, to a running backend.
     fn signal(&self, key: &HostKey, sub: SubId, data: serde_json::Value);
     /// Who caused a call still pending to this backend: what a `for` names.
@@ -302,6 +330,9 @@ pub enum Open {
 
 /// Every file a plugin reaches, opened under its grant and never outside it.
 pub trait Fence: Send + Sync {
+    /// A grant's folder, opened: every lookup beneath it goes through the fence, and agentloft's data folder (and the
+    /// system trees) beneath it is refused.
+    fn root(&self, root: &Granted) -> Result<super::fence::Root, WireError>;
     fn open(&self, root: &Granted, rel: &Path, how: Open) -> Result<OwnedFd, WireError>;
     /// A folder under the grant, as a path for a child's working folder.
     fn dir(&self, root: &Granted, rel: &Path) -> Result<PathBuf, WireError>;
@@ -311,13 +342,27 @@ pub trait Fence: Send + Sync {
 
 /// Blobs: bytes for pages and services, each its plugin's.
 pub trait Blobs: Send + Sync {
-    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError>;
+    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError> {
+        self.put_from(plugin, kind, bytes.len() as u64, &mut &bytes[..])
+    }
+    /// A blob of `size` bytes read from `src` as they come (it blocks: off the async workers). The type, the size and
+    /// the plugin's room are checked before the first byte is read, and nothing is held in memory.
+    fn put_from(
+        &self,
+        plugin: &PluginId,
+        kind: &str,
+        size: u64,
+        src: &mut dyn std::io::Read,
+    ) -> Result<BlobRef, WireError>;
     /// `None`: unknown, or not this plugin's to read. The ref answered is the store's (its size and type), never the
     /// caller's.
     fn open(&self, plugin: &PluginId, blob: &BlobRef) -> Option<(std::fs::File, BlobRef)>;
     /// A blob passed from one plugin to another (in a service call, result or event): `to` may read it from now on.
     /// False when `from` may not read it itself.
     fn share(&self, blob: &BlobRef, from: &PluginId, to: &PluginId) -> bool;
+    /// Uninstall: every blob of `plugin`'s is deleted (a plugin it shared one with loses it too), and every share with
+    /// it is dropped, so a later install under the same id reads none of them. It deletes files: off the async workers.
+    fn remove_plugin(&self, plugin: &PluginId);
 }
 
 // ---- clients ----------------------------------------------------------------------------------------------------

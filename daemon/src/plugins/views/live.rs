@@ -145,9 +145,8 @@ fn words(raw: &str, max: usize, what: &str) -> Result<String, WireError> {
 fn backend_of(status: Option<&HostStatus>) -> agentloft_protocol::Backend {
     match status {
         Some(s) if s.state == HostState::Failed => agentloft_protocol::Backend::Stopped,
-        Some(s) if matches!(s.state, HostState::Starting | HostState::Stopping) && s.restarts > 0 => {
-            agentloft_protocol::Backend::Restarting
-        }
+        // `restarts` counts restarts after crashes in a row: a start by need or a person's Restart is not one.
+        Some(s) if s.state == HostState::Starting && s.restarts > 0 => agentloft_protocol::Backend::Restarting,
         _ => agentloft_protocol::Backend::Up,
     }
 }

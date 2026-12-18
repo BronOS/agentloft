@@ -59,11 +59,23 @@ pub(super) fn approved<M: Method>(
     what: Approve,
     approval: Option<&str>,
 ) -> Result<(), HandlerError> {
-    if !caller.is_by_ticket() {
+    approved_as::<M>(links, s, &caller.identity, caller.is_by_ticket(), what, approval)
+}
+
+/// [`approved`] for a deferred call: who calls, and whether by a window ticket.
+pub(super) fn approved_as<M: Method>(
+    links: &Links,
+    s: &State,
+    who: &crate::access::Identity,
+    by_ticket: bool,
+    what: Approve,
+    approval: Option<&str>,
+) -> Result<(), HandlerError> {
+    if !by_ticket {
         return Ok(());
     }
     if approval.is_some_and(|a| links.approvals.spend(what, a, s.clock.now().0)) {
-        crate::audit::approval_spent(&caller.identity, M::NAME);
+        crate::audit::approval_spent(who, M::NAME);
         Ok(())
     } else {
         Err(HandlerError::refused::<M>())

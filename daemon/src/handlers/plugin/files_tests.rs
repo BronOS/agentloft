@@ -92,6 +92,8 @@ impl Registry for Folders {
 #[derive(Default)]
 pub(crate) struct MemStreams {
     pub incoming: Mutex<HashMap<u32, Vec<u8>>>,
+    /// Streams the test writes (or never does) as the call runs.
+    pub live: Mutex<HashMap<u32, tokio::io::DuplexStream>>,
     pub sent: Mutex<HashMap<u32, tokio::io::DuplexStream>>,
     last: Mutex<u32>,
 }
@@ -114,6 +116,9 @@ impl Streams for MemStreams {
         Ok((StreamId(*last), Box::pin(near)))
     }
     fn receive(&self, _: &HostKey, id: StreamId) -> Result<ByteSource, WireError> {
+        if let Some(live) = self.live.lock().unwrap().remove(&id.0) {
+            return Ok(Box::pin(live));
+        }
         let bytes = self
             .incoming
             .lock()
@@ -279,6 +284,15 @@ impl Rig {
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, WireError> {
         self.call_for(method, params, None).await
+    }
+
+    /// A call with its own deadline, `ms` from now.
+    pub async fn call_timed(&self, method: &str, params: Value, ms: u32) -> Result<Value, WireError> {
+        let ask = Ask { cause: None, timeout_ms: Some(ms) };
+        match self.router.handle(&self.state, &self.caller(), method, params, ask).answer {
+            Answer::Now(r) => r,
+            Answer::Later { future, .. } => future.await.0,
+        }
     }
 
     pub fn path(&self, p: &str) -> PathBuf {
@@ -481,6 +495,106 @@ async fn blobs_are_their_plugins() {
         code(r.call("host.blobs.get", json!({"ref": unknown})).await),
         (ErrorCode::Refused, Some("notFound".into()))
     );
+}
+
+/// A put is refused before its stream is read, so nothing is buffered first: a stream that never sends a byte still
+/// gets the type's answer, and a full plugin's, at once.
+#[tokio::test]
+async fn a_blob_put_is_refused_before_its_bytes_are_read() {
+    use std::io::Read as _;
+    let r = rig();
+    let at_once = std::time::Duration::from_secs(3);
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(7, stalled);
+    let put = r.call("host.blobs.put", json!({"type": "text/html; charset=x", "size": 9, "stream": 7}));
+    let bad = tokio::time::timeout(at_once, put).await.expect("answered before any byte");
+    assert_eq!(code(bad).0, ErrorCode::BadParams);
+    // The plugin's 256 MiB, held (from a source that costs no memory).
+    let blobs = r.state.plugins.blobs.clone();
+    let max = crate::plugins::blobs::BLOB_MAX;
+    for _ in 0..4 {
+        let plugin = PluginId(r.plugin.into());
+        blobs.put_from(&plugin, "application/octet-stream", max, &mut std::io::repeat(0).take(max)).unwrap();
+    }
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(8, stalled);
+    let put = r.call("host.blobs.put", json!({"type": "image/png", "size": 1, "stream": 8}));
+    let full = tokio::time::timeout(at_once, put).await.expect("answered before any byte");
+    assert_eq!(code(full), (ErrorCode::Limited, Some("full".into())));
+}
+
+/// A stream that stalls fails the put at the call's deadline: the blocking thread is not held past it.
+#[tokio::test]
+async fn a_stalled_blob_stream_ends_at_the_deadline() {
+    let r = rig();
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(9, stalled);
+    let started = std::time::Instant::now();
+    let put = r.call_timed("host.blobs.put", json!({"type": "image/png", "size": 9, "stream": 9}), 300).await;
+    assert_eq!(code(put).0, ErrorCode::Failed);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let plugin = PluginId(r.plugin.into());
+    assert_eq!(r.state.plugins.blobs.put(&plugin, "image/png", b"after").unwrap().size, 5, "nothing held");
+}
+
+/// A file call that is dropped (its call timed out) keeps its slot until its work has ended, so a backend cannot run
+/// more than 16 at once by letting calls time out.
+#[tokio::test]
+async fn a_dropped_file_call_holds_its_slot_until_its_work_ends() {
+    let r = rig_as("held", Default::default(), rights(), |_| {});
+    let key = slot_key(&r.key());
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(12, stalled);
+    let params = json!({"root": project(), "path": "x.txt", "stream": 12});
+    let call = r.call_timed("host.files.write", params, 600);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(100), call).await.is_err(), "dropped while running");
+    let free: Vec<_> = (0..FILES_IN_FLIGHT).filter_map(|_| IN_FLIGHT.try_take(&key)).collect();
+    assert_eq!(free.len(), FILES_IN_FLIGHT - 1, "the dropped call's slot is still held");
+    drop(free);
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let free: Vec<_> = (0..FILES_IN_FLIGHT).filter_map(|_| IN_FLIGHT.try_take(&key)).collect();
+    assert_eq!(free.len(), FILES_IN_FLIGHT, "released once the work ended at the deadline");
+}
+
+/// A file write whose stream stalls ends at the call's deadline, and leaves the file as it was.
+#[tokio::test]
+async fn a_stalled_file_write_ends_at_the_deadline() {
+    let r = rig();
+    std::fs::write(r.path("project/x.txt"), "before").unwrap();
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(11, stalled);
+    let started = std::time::Instant::now();
+    let params = json!({"root": project(), "path": "x.txt", "stream": 11});
+    let put = r.call_timed("host.files.write", params, 300).await;
+    assert_eq!(code(put).0, ErrorCode::Failed, "the read timed out");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(std::fs::read_to_string(r.path("project/x.txt")).unwrap(), "before");
+}
+
+/// A grant that covers agentloft's data folder (a project or a folder setting at `~`, say) never hands it out: no read,
+/// list, watch or write beneath it, while the rest of the grant works.
+#[tokio::test]
+async fn a_grant_holding_the_data_folder_never_reaches_it() {
+    let r = rig();
+    let all = std::fs::canonicalize(r.dir.path()).unwrap();
+    r.folders.settings.lock().unwrap().insert("all".into(), Granted { path: all, write: true, also: vec![] });
+    std::fs::write(r.path("data/local-token"), "TOKEN").unwrap();
+    std::fs::write(r.path("project/ok.md"), "fine").unwrap();
+    let root = json!({"kind": "setting", "key": "all"});
+    let ok = r.call("host.files.read", json!({"root": root, "path": "project/ok.md"})).await;
+    assert!(ok.is_ok(), "the rest of the grant works: {ok:?}");
+    for (method, params) in [
+        ("host.files.read", json!({"root": root, "path": "data/local-token"})),
+        ("host.files.list", json!({"root": root, "path": "data"})),
+        ("host.files.watch", json!({"root": root, "path": "data"})),
+        ("host.files.write", json!({"root": root, "path": "data/planted", "bytes": ""})),
+        ("host.files.remove", json!({"root": root, "path": "data/local-token"})),
+        ("host.files.rename", json!({"root": root, "from": "data", "to": "moved"})),
+    ] {
+        assert_eq!(code(r.call(method, params).await), (ErrorCode::Refused, Some("outside".into())), "{method}");
+    }
+    assert_eq!(std::fs::read_to_string(r.path("data/local-token")).unwrap(), "TOKEN");
+    assert!(!r.path("data/planted").exists());
 }
 
 #[tokio::test]

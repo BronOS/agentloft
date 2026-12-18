@@ -165,7 +165,7 @@ export interface RevealOptions extends CallOptions {
 /** A terminal the plugin opened. */
 export interface TerminalHandle {
     readonly terminal: TerminalId;
-    /** Settles when its program ends. Never rejects. */
+    /** Settles when its program ends, or when its tab is closed first (then `code` is `null`). Never rejects. */
     readonly ended: Promise<TerminalEnded>;
 }
 export interface TerminalEnded {
