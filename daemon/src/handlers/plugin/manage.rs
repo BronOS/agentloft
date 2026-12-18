@@ -95,8 +95,11 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     // grants to save what it keeps; then the removal is recorded and its placements close.
     r.add_later::<PluginUninstall>(Limit::taking(STAGE_SECS), |s, call, p| {
         let s = s.clone();
-        async move {
+        // Its own task, as enable's is: a caller that goes away mid-stop never leaves the plugin stopped but still
+        // installed. Until the removal is recorded, nothing starts its backends again.
+        let change = tokio::spawn(async move {
             let m = manager(&s).map_err(HandlerError)?;
+            let _off = s.plugins.hosts.turning_off(&p.plugin, None);
             if m.row(&p.plugin).is_some_and(|r| r.state != RowState::Removed) {
                 s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall).await;
             }
@@ -120,8 +123,8 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             marked_others(&s, &m, &p.plugin);
             crate::ports::broadcast::<PluginRemoved>(s.fanout.as_ref(), &PluginRemovedData { plugin: p.plugin });
             Ok(Empty {})
-        }
-        .boxed()
+        });
+        async move { change.await.unwrap_or_else(|_| Err(HandlerError::failed("the uninstall stopped"))) }.boxed()
     });
     r.add_later::<PluginCheck>(Limit::DEFAULT, |s, call, p| {
         let s = s.clone();
@@ -204,7 +207,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     // Deferred: an update stops the old version and waits for it before the new one is recorded.
     r.add_later::<PluginApprove>(Limit::taking(STAGE_SECS), move |s, call, p| {
         let (l, s) = (l.clone(), s.clone());
-        async move { approve(&l, &s, &call, p).await }.boxed()
+        // Its own task, as enable's is: a caller that goes away mid-stop never leaves an update stopped but not
+        // recorded.
+        let change = tokio::spawn(async move { approve(&l, &s, &call, p).await });
+        async move { change.await.unwrap_or_else(|_| Err(HandlerError::failed("the approval stopped"))) }.boxed()
     });
     r.add_later::<PluginIndexList>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
@@ -484,6 +490,8 @@ async fn approve(
     let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
     // An update stops the old version first and waits for it (up to the stop grace): its stop hook runs under the
     // grants it was given, and no package is swapped under a running backend.
+    // Until the new version is recorded, nothing starts the old one again.
+    let _off = was.as_ref().map(|_| s.plugins.hosts.turning_off(&staged.plugin.id, None));
     if was.is_some() {
         s.plugins.hosts.stop(&staged.plugin.id, None, StopReason::Update).await;
     }
@@ -599,7 +607,9 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
                 .map_err(|e| index_error(&at, e))
         })
         .await?;
-        revoke_listed(s, m, &idx).await;
+        // Its own task: a caller that goes away mid-stop never leaves a plugin stopped but not recorded revoked.
+        let (rs, rm, ri) = (s.clone(), m.clone(), idx.clone());
+        let _ = tokio::spawn(async move { revoke_listed(&rs, &rm, &ri).await }).await;
         *m.index.lock().expect("index") = Some(IndexCache { index: idx, commit, url, at: now });
     }
     let cache = m.index.lock().expect("index");
@@ -642,6 +652,8 @@ async fn revoke_listed(s: &State, m: &Plugins, idx: &index::Index) {
         }
         let Some(reason) = idx.revokes(&row.id.0, &row.source) else { continue };
         let reason = reason.to_string();
+        // Until it is recorded revoked, nothing starts it again.
+        let _off = s.plugins.hosts.turning_off(&row.id, None);
         s.plugins.hosts.stop(&row.id, None, StopReason::Disabled).await;
         if m.revoke(&row.id, &reason).is_err() {
             continue;

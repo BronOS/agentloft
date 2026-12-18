@@ -609,6 +609,92 @@ async fn guests_are_not_an_ask_and_a_secret_setting_is_not_a_sign_in() {
     assert_eq!((row["data"]["secrets"].clone(), row["data"]["signIns"].clone()), (json!(2), json!(1)), "{row}");
 }
 
+/// Drives `call` until a stop is asked (the gate holds it open), then drops it, as a closed window drops its call;
+/// then lets the stop end and gives the work up to 10,000 short waits to be done.
+async fn dropped_mid_stop(
+    r: &Rig,
+    call: impl std::future::Future<Output = Result<Value, WireError>>,
+    done: impl Fn() -> bool,
+) -> bool {
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    *r.hosts.stop_gate.lock().unwrap() = Some(gate.clone());
+    let asked = r.hosts.stops.lock().unwrap().len();
+    {
+        let mut call = std::pin::pin!(call);
+        let mut turns = 0;
+        while r.hosts.stops.lock().unwrap().len() == asked {
+            assert!(turns < 10_000, "no stop was asked");
+            turns += 1;
+            tokio::select! {
+                biased;
+                got = &mut call => panic!("the call ended before its stop: {got:?}"),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(1)) => {}
+            }
+        }
+    }
+    gate.add_permits(100);
+    *r.hosts.stop_gate.lock().unwrap() = None;
+    for _ in 0..10_000 {
+        if done() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    false
+}
+
+/// Uninstall, an update's approval and a revocation stop the backends and then record the change in a task of their
+/// own, holding a turn-off across both: a caller that goes away mid-stop (its window closed) never leaves the plugin
+/// stopped but still recorded as it was.
+#[tokio::test]
+async fn a_caller_gone_mid_stop_still_gets_the_change_recorded() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.gone", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    let id = PluginId("dev.i.gone".into());
+    // An update.
+    write(dir.path(), &manifest("dev.i.gone", "1.0.1", json!({ "capabilities": { "net": ["api.example.dev"] } })));
+    let staged = link(&r, dir.path()).await.unwrap();
+    let call = approve(&r, &staged, json!({}));
+    let updated = dropped_mid_stop(&r, call, || r.plugins.row(&id).is_some_and(|row| row.version == "1.0.1")).await;
+    assert!(updated, "the update was recorded");
+    // An uninstall.
+    let me = owner();
+    let call = r.call(&me, "plugin.uninstall", json!({ "plugin": "dev.i.gone", "deleteData": false }));
+    let gone = dropped_mid_stop(&r, call, || {
+        r.plugins.row(&id).is_some_and(|row| row.state == crate::domain::plugins::RowState::Removed)
+    })
+    .await;
+    assert!(gone, "the uninstall was recorded");
+    assert!(r.hosts.off_held.lock().unwrap().iter().all(|held| *held), "a turn-off was held at every stop");
+}
+
+#[tokio::test]
+async fn a_caller_gone_mid_revoke_still_gets_it_recorded() {
+    let index = Repo::new();
+    let plugin = Repo::new();
+    let commit = tagged(&plugin, &manifest("dev.i.revgone", "1.0.0", json!({})), "v1");
+    let entry = json!({ "id": "dev.i.revgone", "name": "Rev", "repo": url(&plugin), "tag": "v1", "version": "1.0.0",
+        "sdk": "^1.0" });
+    index.write("index.json", &json!({ "version": 1, "plugins": [entry], "revoked": [] }).to_string());
+    index.commit();
+    let r = rig_with(&[], false, Some(url(&index)));
+    let staged = stage(&r, json!({ "kind": "index", "id": "dev.i.revgone" })).await.unwrap();
+    approve(&r, &staged, json!({})).await.unwrap();
+    let revoked = json!({ "id": "dev.i.revgone", "commit": commit, "reason": "bad" });
+    index.write("index.json", &json!({ "version": 1, "plugins": [], "revoked": [revoked] }).to_string());
+    index.commit();
+    let id = PluginId("dev.i.revgone".into());
+    let me = owner();
+    let call = r.call(&me, "plugin.index.list", json!({ "refresh": true }));
+    let revoked = dropped_mid_stop(&r, call, || {
+        r.plugins.row(&id).is_some_and(|row| row.state == crate::domain::plugins::RowState::Revoked)
+    })
+    .await;
+    assert!(revoked, "the revocation was recorded");
+    assert!(r.hosts.off_held.lock().unwrap().iter().all(|held| *held), "a turn-off was held at every stop");
+}
+
 /// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
 /// see that hold it back; marking those shows it, and its row is sent again although only the other one changed.
 #[tokio::test]

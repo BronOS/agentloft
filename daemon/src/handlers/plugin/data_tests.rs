@@ -28,6 +28,12 @@ pub(crate) struct Running {
     pub stops: Mutex<Vec<(PluginId, StopReason, Option<String>)>>,
     /// The registry the rows are read from, once the rig has it.
     pub registry: std::sync::OnceLock<Arc<Plugins>>,
+    /// When set, each stop waits for a permit: a test holds a stop open.
+    pub stop_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    /// For each stop asked: whether a turn-off of its plugin was held then.
+    pub off_held: Mutex<Vec<bool>>,
+    offs: Arc<Mutex<Vec<(u64, PluginId)>>>,
+    next_off: std::sync::atomic::AtomicU64,
 }
 
 impl Running {
@@ -82,7 +88,21 @@ impl Hosts for Running {
     ) -> futures_util::future::BoxFuture<'static, ()> {
         let row = self.registry.get().and_then(|reg| reg.row(p)).map(|row| format!("{:?} {}", row.state, row.version));
         self.stops.lock().unwrap().push((p.clone(), r, row));
-        self.inner.stop(p, at, r)
+        self.off_held.lock().unwrap().push(self.offs.lock().unwrap().iter().any(|(_, plugin)| plugin == p));
+        let stop = self.inner.stop(p, at, r);
+        match self.stop_gate.lock().unwrap().clone() {
+            Some(gate) => Box::pin(async move {
+                gate.acquire().await.expect("gate").forget();
+                stop.await
+            }),
+            None => stop,
+        }
+    }
+    fn turning_off(&self, p: &PluginId, _: Option<&ProjectId>) -> crate::plugins::ports::HoldGuard {
+        let id = self.next_off.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.offs.lock().unwrap().push((id, p.clone()));
+        let offs = self.offs.clone();
+        crate::plugins::ports::HoldGuard::new(move || offs.lock().unwrap().retain(|(i, _)| *i != id))
     }
     fn restart(&self, p: &PluginId, r: StopReason) -> futures_util::future::BoxFuture<'static, ()> {
         self.restarts.lock().unwrap().push((p.clone(), None));
