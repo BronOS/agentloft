@@ -289,6 +289,22 @@ mod listing {
                 "{outside}: {e:?}"
             );
         }
+        // Row 49: p1's backend reaches only p1, for the terminal and for its folder.
+        std::fs::create_dir_all(r.state.model.project(&r.p2).unwrap().folder.join("web")).unwrap();
+        let theirs = |cwd_project: &ProjectId, terminal_project: Option<&ProjectId>| {
+            let mut p = json!({
+                "launch": { "kind": "shell" },
+                "cwd": { "root": { "kind": "project", "project": cwd_project }, "path": "web" }
+            });
+            if let Some(t) = terminal_project {
+                p["project"] = json!(t);
+            }
+            r.call(&host, "host.terminals.open", p)
+        };
+        let e = theirs(&r.p2, None).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Refused, "another project's folder: {e:?}");
+        let e = theirs(&r.p2, Some(&r.p2)).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Refused, "a terminal in another project: {e:?}");
         let unrooted = r.host("opens", &r.p1);
         let _b = install_with(&r, "opens", json!(["terminals.open"]));
         let p = json!({ "launch": { "kind": "shell" }, "cwd": { "root": { "kind": "project" }, "path": "" } });

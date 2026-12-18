@@ -4,15 +4,23 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { API_JSON, SDK, current, denoPath } from '../../scripts/api.mjs'
-import { breaks } from '../../scripts/freeze.mjs'
+import { baseRelease, breaks, frozenBreaks, schemaBreaks, sinceBreaks } from '../../scripts/freeze.mjs'
 import { RELEASES, parseVersion, releaseFolders, sortVersions } from '../../scripts/release.mjs'
 
 type Api = Record<string, Record<string, unknown>>
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 const committed = () => JSON.parse(readFileSync(API_JSON, 'utf8')) as Api
+const SCHEMA = join(SDK, 'plugin-api/manifest.schema.json')
+const SINCE = join(SDK, 'plugin-api/since.json')
+const now = () => ({
+  api: committed(),
+  schema: JSON.parse(readFileSync(SCHEMA, 'utf8')) as Record<string, any>,
+  since: JSON.parse(readFileSync(SINCE, 'utf8')) as Record<string, Record<string, string>>,
+})
 
 describe('the freeze', () => {
   it('api_json_is_current', () => {
@@ -22,15 +30,68 @@ describe('the freeze', () => {
   })
 
   it('only_additions_within_a_major', () => {
-    const folders = sortVersions(releaseFolders())
-    const newest = folders.at(-1)
+    const newest = sortVersions(releaseFolders()).at(-1)
     assert.ok(newest !== undefined, 'no release folder at all')
-    const major = parseVersion(newest).major
-    const released = folders.filter((v) => !parseVersion(v).dev && parseVersion(v).major === major)
-    const base = released.at(-1)
-    if (base === undefined) return // only a dev release of this major: nothing frozen yet
-    const baseApi = JSON.parse(readFileSync(join(RELEASES, base, 'api.json'), 'utf8')) as Api
-    assert.deepEqual(breaks(baseApi, committed()), [], `not an addition to ${base}: change it back, or cut the next major`)
+    // Before a major's first release there is no base, and nothing is frozen yet (the_guard_arms_at_the_cut).
+    const { base, breaks: found } = frozenBreaks(RELEASES, now(), parseVersion(newest).major)
+    assert.deepEqual(found, [], `not an addition to ${base}: change it back, or cut the next major`)
+  })
+
+  it('the_guard_arms_at_the_cut', { timeout: 10_000 }, () => {
+    assert.equal(baseRelease(['1.0.0-dev'], 1), undefined, 'a dev release freezes nothing')
+    assert.equal(baseRelease(['1.0.0', '1.1.0', '1.2.0-dev', '2.0.0-dev'], 1), '1.1.0', 'the newest release of the major')
+    assert.equal(baseRelease(['1.0.0', '2.0.0-dev'], 2), undefined, 'a new major is not held to the last one')
+    const dir = mkdtempSync(join(tmpdir(), 'al-freeze-'))
+    try {
+      mkdirSync(join(dir, '1.0.0-dev'))
+      assert.deepEqual(frozenBreaks(dir, now(), 1), { base: undefined, breaks: [] })
+      // The cut: releases/1.0.0 holds what was current then.
+      mkdirSync(join(dir, '1.0.0'))
+      cpSync(API_JSON, join(dir, '1.0.0', 'api.json'))
+      cpSync(SCHEMA, join(dir, '1.0.0', 'manifest.schema.json'))
+      cpSync(SINCE, join(dir, '1.0.0', 'since.json'))
+      assert.deepEqual(frozenBreaks(dir, now(), 1), { base: '1.0.0', breaks: [] })
+      const later = now()
+      delete later.api['plugin']!['Timers']
+      later.schema['required'].push('icon')
+      delete later.since['manifest']!['author']
+      const found = frozenBreaks(dir, later, 1).breaks.join('\n')
+      assert.match(found, /plugin\.Timers: removed/)
+      assert.match(found, /manifest: icon: newly required/)
+      assert.match(found, /since: manifest\.author: removed/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('the manifest classifier: a manifest valid under a release stays valid', () => {
+    const base = now().schema
+    const changed = (f: (s: Record<string, any>) => void) => {
+      const next = clone(base)
+      f(next)
+      return schemaBreaks(base, next).join('\n')
+    }
+    assert.equal(changed(() => {}), '', 'no change, no break')
+    assert.match(changed((s) => delete s['properties']['author']), /author: removed/, 'a removed field (no other fields allowed)')
+    assert.match(changed((s) => s['required'].push('icon')), /icon: newly required/)
+    assert.match(changed((s) => (s['$defs']['Access'].enum = ['read'])), /Access.*"write" is no longer allowed/, 'a narrowed enum')
+    assert.match(changed((s) => (s['properties']['name'].type = 'integer')), /name: the type/, 'a changed type')
+    assert.match(changed((s) => (s['properties']['api'].minimum = 2)), /api: minimum/, 'a raised minimum')
+    assert.match(changed((s) => (s['properties']['main'].format = 'uri')), /main: format/, 'a new format')
+    assert.match(changed((s) => (s['properties']['icon'].anyOf = [s['properties']['icon'].anyOf[0]])), /icon: .*no longer allowed/, 'a dropped alternative')
+    assert.equal(
+      changed((s) => {
+        s['properties']['summary'] = { type: 'string' }
+        s['$defs']['Access'].enum.push('admin')
+        s['properties']['author'].type = ['string', 'null', 'object']
+        s['properties']['icon'].anyOf.push({ type: 'string' })
+      }),
+      '',
+      'an optional field, an enum value, a wider type and an alternative are additions',
+    )
+    assert.throws(() => changed((s) => (s['properties']['name'].maxLength = 40)), /maxLength.*teach scripts\/freeze\.mjs/, 'an unknown keyword stops the check')
+    assert.deepEqual(sinceBreaks({ manifest: { a: '1.0' } }, { manifest: { a: '1.0', b: '1.1' } }), [], 'a new entry')
+    assert.match(sinceBreaks({ manifest: { a: '1.0' } }, { manifest: { a: '1.1' } }).join(), /manifest\.a: 1\.0 became 1\.1/)
   })
 
   it('the classifier: each kind of break fails, an addition passes', () => {
@@ -115,7 +176,9 @@ describe('the freeze', () => {
     }
   })
 
-  it('every release folder of a major carries the api.json it froze', () => {
-    for (const v of releaseFolders()) assert.ok(existsSync(join(RELEASES, v, 'api.json')), `releases/${v}/api.json`)
+  it('every release folder carries the api.json, manifest schema and since list it froze', () => {
+    for (const v of releaseFolders()) {
+      for (const f of ['api.json', 'manifest.schema.json', 'since.json']) assert.ok(existsSync(join(RELEASES, v, f)), `releases/${v}/${f}`)
+    }
   })
 })

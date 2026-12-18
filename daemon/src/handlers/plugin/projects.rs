@@ -1,12 +1,12 @@
 //! The projects a plugin is on in, as it sees them: name, folder, open, shown. A project backend sees its own project
 //! only. `watch` signals the whole list first, then again whenever it changes (enablement, presence, a project
-//! renamed, opened or closed).
+//! renamed, opened or closed), each as `ListSignal::Snapshot`.
 
 use std::sync::Arc;
 
 use agentloft_protocol::{
-    Empty, ErrorCode, HostProjectsList, HostProjectsListResult, HostProjectsWatch, ProjectSummary, SubId, SubResult,
-    WireError, reason,
+    Empty, ErrorCode, HostProjectsList, HostProjectsListResult, HostProjectsWatch, ListSignal, ProjectSummary, SubId,
+    SubResult, WireError, reason,
 };
 use futures_util::FutureExt;
 
@@ -63,7 +63,8 @@ fn watch(s: &Arc<State>, call: &crate::router::Call) -> Result<SubResult, WireEr
         loop {
             let now = projects(&state, &key);
             if last.as_ref() != Some(&now) {
-                state.plugins.hosts.signal(&key, sub, serde_json::json!({ "projects": now }));
+                let snapshot = ListSignal::Snapshot(serde_json::to_value(&now).unwrap_or_default());
+                state.plugins.hosts.signal(&key, sub, serde_json::to_value(snapshot).unwrap_or_default());
                 last = Some(now);
             }
             tokio::select! {

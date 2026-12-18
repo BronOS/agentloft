@@ -196,6 +196,134 @@ fn uninstall_keeps_data_unless_asked() {
     assert!(dir.path().join("plugin.json").exists(), "a linked folder is never deleted");
 }
 
+/// Deleting the data fails half way (the secret store cannot be written): the plugin stays installed and listed,
+/// its secrets stay, and the uninstall can be tried again; nothing is left that a later install of the id could read.
+#[test]
+fn an_uninstall_whose_data_cannot_go_leaves_the_plugin_installed() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let key = super::super::secret_store::SecretKey {
+        plugin: "dev.a.b".into(),
+        scope: "app".into(),
+        namespace: super::super::secret_store::Namespace::Secret,
+        name: "token".into(),
+    };
+    w.plugins.secrets.set(&key, "s3cret").unwrap();
+    let sealed = w._data.path().join("plugins");
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let failed = w.plugins.uninstall(&id("dev.a.b"), true);
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(failed.is_err(), "the secrets could not go");
+    assert!(w.plugins.record(&id("dev.a.b")).is_some(), "still installed, as everyone sees it");
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().state, RowState::Ok);
+    assert_eq!(w.plugins.secrets.get(&key).unwrap().as_deref(), Some("s3cret"));
+    w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
+    assert!(w.plugins.row(&id("dev.a.b")).is_none());
+    assert_eq!(w.plugins.secrets.get(&key).unwrap(), None, "its secrets went with it");
+}
+
+/// Keeping another source's data (the person's choice) makes the new source the plugin's origin: its next update
+/// from there is an update, not "installed from <old>: uninstall it first".
+#[test]
+fn keeping_old_data_makes_the_new_source_the_origin() {
+    use super::super::install::{Judged, judge};
+    let w = World::new();
+    let one = folder(&manifest("dev.a.b", json!({})));
+    let two = folder(&manifest("dev.a.b", json!({})));
+    link(&w, one.path(), None);
+    w.plugins.uninstall(&id("dev.a.b"), false).unwrap();
+    link(&w, two.path(), None);
+    let from_two = PluginSource::Linked { path: two.path().to_str().unwrap().into() };
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().first_source, from_two);
+    let next = judge(&w.plugins.before(&id("dev.a.b")), "1.0.1", &from_two);
+    assert_eq!(next, Judged::Ok { downgrade: false, old_data: None }, "an update from the new source");
+}
+
+/// A commit the cached index revokes is refused at stage and at install, so approving it cannot clear the revocation
+/// and run it until the next fetch.
+#[test]
+fn a_revoked_commit_is_refused_at_stage_and_install() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    let (manifest, hash) = read_manifest(dir.path(), false).unwrap();
+    let revoked = super::super::index::Revoked {
+        id: "dev.a.b".into(),
+        commit: Some("c0ffee".into()),
+        reason: "it sends your files away".into(),
+    };
+    let index = super::super::index::Index { revoked: vec![revoked], ..Default::default() };
+    *w.plugins.index.lock().unwrap() =
+        Some(IndexCache { index, commit: "i1".into(), url: "https://example.dev/i".into(), at: 0 });
+    let source = |commit: &str| PluginSource::Git {
+        url: "https://example.dev/p".into(),
+        tag: "v1".into(),
+        commit: commit.into(),
+    };
+    let refused = w.plugins.judge_stage(&manifest, &source("c0ffee")).unwrap_err();
+    assert!(refused.message.contains("it sends your files away"), "{}", refused.message);
+    let install = |commit: &str| Install {
+        manifest: manifest.clone(),
+        hash: hash.clone(),
+        source: source(commit),
+        package: None,
+        enable_in: None,
+        delete_old_data: false,
+    };
+    assert!(w.plugins.install(install("c0ffee")).is_err(), "not at approval either");
+    assert!(w.plugins.row(&id("dev.a.b")).is_none());
+    assert!(w.plugins.judge_stage(&manifest, &source("beef")).is_ok(), "another commit is not revoked");
+}
+
+/// A linked folder edited wider and then put back to what was approved is approved again: nothing waits.
+#[test]
+fn a_linked_folder_put_back_needs_no_approval() {
+    let w = World::new();
+    let approved = manifest("dev.a.b", json!({}));
+    let dir = folder(&approved);
+    link(&w, dir.path(), None);
+    write(dir.path(), &manifest("dev.a.b", json!({ "capabilities": { "run": ["sh"] } })));
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::NeedsApproval);
+    write(dir.path(), &approved);
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::Current);
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().state, RowState::Ok, "nothing waits for approval");
+    assert!(w.plugins.pending(&id("dev.a.b")).is_none());
+    assert!(w.plugins.record(&id("dev.a.b")).is_some(), "it runs again");
+}
+
+/// A folder re-read (a restart) that overlaps an owner's change does not write back the row it read before: the
+/// owner's "guests off" stands (fail-closed).
+#[test]
+fn a_reread_does_not_undo_a_change_made_meanwhile() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let aware = manifest("dev.a.b", json!({ "guests": { "aware": true } }));
+    let dir = folder(&aware);
+    link(&w, dir.path(), Some(p1.clone()));
+    w.plugins.visibility(&id("dev.a.b"), &p1, true).unwrap();
+    // A folder whose walk takes a while, and a new version that asks for nothing more.
+    for i in 0..20_000 {
+        std::fs::write(dir.path().join(format!("f{i}")), b"").unwrap();
+    }
+    let mut next = aware.clone();
+    next["version"] = "1.0.1".into();
+    write(dir.path(), &next);
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let (plugins, b) = (w.plugins.clone(), barrier.clone());
+    let reread = std::thread::spawn(move || {
+        b.wait();
+        plugins.reload_linked(&id("dev.a.b"))
+    });
+    barrier.wait();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    w.plugins.visibility(&id("dev.a.b"), &p1, false).unwrap();
+    assert_eq!(reread.join().unwrap().unwrap(), Reloaded::Current);
+    let row = w.plugins.row(&id("dev.a.b")).unwrap();
+    assert!(row.guests.is_empty(), "the owner's 'guests off' stands: {:?}", row.guests);
+    assert_eq!(row.version, "1.0.1", "and the re-read took the new version");
+}
+
 #[test]
 fn a_revoked_plugin_stops() {
     let w = World::new();

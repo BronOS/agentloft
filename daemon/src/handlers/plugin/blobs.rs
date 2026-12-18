@@ -1,5 +1,6 @@
 //! `host.blobs.*` (ADR 0025): bytes kept as blobs, each its plugin's (`plugins/blobs.rs`). A put reads the stream the
-//! backend opened; a get answers a stream the daemon writes.
+//! backend opened straight into the blob's file, after the type, the size and the plugin's 256 MiB allowed it (nothing
+//! is buffered); a get answers a stream the daemon writes.
 
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use agentloft_protocol::{BlobRef, ErrorCode, HostBlobsGet, HostBlobsGetResult, H
 use futures_util::FutureExt;
 use tokio::io::AsyncReadExt;
 
-use super::files::{blocking, host_of};
+use super::files::{Bridge, blocking, host_of};
 use crate::plugins::blobs::{BLOB_MAX, BlobRefusal};
 use crate::router::{HandlerError, Limit, Router};
 use crate::state::State;
@@ -24,19 +25,11 @@ pub fn register(r: &mut Router<State>) {
             if size > BLOB_MAX {
                 return Err(HandlerError(BlobRefusal::TooBig.wire()));
             }
-            let mut src = s.plugins.streams.receive(&key, p.stream).map_err(HandlerError)?;
-            let mut bytes = Vec::with_capacity(size as usize);
-            (&mut src)
-                .take(size + 1)
-                .read_to_end(&mut bytes)
-                .await
-                .map_err(|_| HandlerError(BlobRefusal::Failed.wire()))?;
-            if bytes.len() as u64 != size {
-                return Err(HandlerError(BlobRefusal::TooBig.wire()));
-            }
+            let src = s.plugins.streams.receive(&key, p.stream).map_err(HandlerError)?;
+            let mut src = Bridge::new(src, call.deadline);
             let blobs = s.plugins.blobs.clone();
             let blob: BlobRef =
-                blocking(move || blobs.put(&key.plugin, &p.kind, &bytes)).await.map_err(HandlerError)?;
+                blocking(move || blobs.put_from(&key.plugin, &p.kind, size, &mut src)).await.map_err(HandlerError)?;
             Ok(blob)
         }
         .boxed()

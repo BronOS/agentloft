@@ -22,7 +22,7 @@ import { PluginNoticeList, PluginNotices, runEffect, type Reveal } from '../plug
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
-import { askDialog, DialogHost } from './DialogHost.tsx'
+import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays, showFromMark } from './Overlays.tsx'
 import { panelCommands, Panels, showDocked } from './Panels.tsx'
 import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
@@ -313,10 +313,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       const b = c.on('client.effect', (d) => void runEffect(d, names(), notices, reveal))
       // A view this window marked not saved is being closed: the person answers here.
       const q = c.on('view.askClose', (d) => askDialog({ kind: 'closeView', placement: d.placement, ask: d.ask }))
+      const e = c.on('view.askEnded', (d) => endCloseQuestion(d.placement, d.ask))
       off = () => {
         a()
         b()
         q()
+        e()
       }
     }
     watch(session.client)

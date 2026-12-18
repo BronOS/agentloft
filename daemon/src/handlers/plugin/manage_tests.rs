@@ -1,7 +1,7 @@
 //! Installs through the router: a linked folder and git tags (the real git, `file://` in a debug build), the stage
 //! and its approval, an update, uninstall, and the index's revocations.
 
-use agentloft_protocol::{ErrorCode, PluginId, SettingChange, WireError};
+use agentloft_protocol::{ErrorCode, PluginId, SettingChange, StopReason, WireError};
 use serde_json::{Value, json};
 
 use super::super::storage::tests::{Rig, rig, rig_full, rig_with};
@@ -40,6 +40,12 @@ fn tagged(repo: &Repo, m: &Value, tag: &str) -> String {
 
 fn url(repo: &Repo) -> String {
     format!("file://{}", repo.dir.path().display())
+}
+
+async fn settle() {
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
 }
 
 fn owner() -> crate::access::Identity {
@@ -102,11 +108,60 @@ async fn a_stage_is_its_makers_and_a_window_needs_its_approval() {
     let what = agentloft_protocol::Approve::Install {
         stage: agentloft_protocol::StageId(staged["stage"].as_str().unwrap().into()),
         manifest_hash: staged["manifestHash"].as_str().unwrap().into(),
+        old_data: None,
+        enable_in: None,
     };
     let now = crate::ports::Clock::now(r.state.clock.as_ref()).0;
     let approval = r.links.approvals.mint(what, now).unwrap().0.text().to_string();
     let with = json!({ "stage": staged["stage"], "approval": approval });
     r.call_by(&window, "plugin.approve", with).await.unwrap();
+}
+
+/// A window's approval names what the system dialog worded: the project it turns on in, the old data's fate. A call
+/// that adds either to an approval minted without it is refused.
+#[tokio::test]
+async fn a_window_approval_binds_the_project_and_the_old_data() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.bind", "1.0.0", json!({})));
+    let window = r.caller(&owner()).by_ticket();
+    let staged = r.call_by(&window, "plugin.link", json!({ "path": dir.path().to_str().unwrap() })).await.unwrap();
+    let mint = |what: agentloft_protocol::Approve| {
+        let now = crate::ports::Clock::now(r.state.clock.as_ref()).0;
+        r.links.approvals.mint(what, now).unwrap().0.text().to_string()
+    };
+    let install = |enable_in: Option<agentloft_protocol::ProjectId>| agentloft_protocol::Approve::Install {
+        stage: agentloft_protocol::StageId(staged["stage"].as_str().unwrap().into()),
+        manifest_hash: staged["manifestHash"].as_str().unwrap().into(),
+        old_data: None,
+        enable_in,
+    };
+    let bare = mint(install(None));
+    let p1 = r.p1.0.clone();
+    let on_p1 = json!({ "stage": staged["stage"], "enableIn": p1, "approval": bare });
+    assert_eq!(
+        err(r.call_by(&window, "plugin.approve", on_p1).await),
+        ErrorCode::Refused,
+        "the dialog named no project"
+    );
+    assert!(r.plugins.row(&PluginId("dev.i.bind".into())).is_none());
+    let named = mint(install(Some(r.p1.clone())));
+    let on_p1 = json!({ "stage": staged["stage"], "enableIn": p1, "approval": named });
+    r.call_by(&window, "plugin.approve", on_p1).await.unwrap();
+    assert!(r.plugins.row(&PluginId("dev.i.bind".into())).unwrap().on.contains(&r.p1));
+}
+
+/// An uninstalled plugin's blobs go with it, data kept or not: a later install under its id reads none of them.
+#[tokio::test]
+async fn uninstall_removes_the_plugins_blobs() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.blob", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let id = PluginId("dev.i.blob".into());
+    let blobs = r.state.plugins.blobs.clone();
+    let blob = blobs.put_from(&id, "text/plain", 2, &mut &b"hi"[..]).unwrap();
+    assert!(blobs.open(&id, &blob).is_some());
+    r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.i.blob", "deleteData": false })).await.unwrap();
+    assert!(blobs.open(&id, &blob).is_none(), "the blob went with the plugin");
 }
 
 #[tokio::test]
@@ -176,7 +231,9 @@ async fn uninstall_stops_the_backends_and_says_so() {
     r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.t.gone", "deleteData": true })).await.unwrap();
     tokio::task::yield_now().await;
     let stops = r.hosts.inner.stops.lock().unwrap().clone();
-    assert_eq!(stops, [(PluginId("dev.t.gone".into()), None, agentloft_protocol::StopReason::Uninstall)]);
+    let gone = (PluginId("dev.t.gone".into()), None, agentloft_protocol::StopReason::Uninstall);
+    // The stop waited for before the removal, and one after it for a backend a call started meanwhile.
+    assert_eq!(stops, [gone.clone(), gone]);
     assert!(r.plugins.row(&PluginId("dev.t.gone".into())).is_none());
     let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
     assert_eq!(list["plugins"], json!([]));
@@ -274,6 +331,11 @@ async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
     r.fanout.add(owner(), crate::outbox::Outbox::new(owner(), r.state.clone(), Default::default()));
     assert!(super::index_tick(&r.state).await);
     assert!(r.plugins.record(&id).is_none(), "the revocation stopped it");
+    let stops = r.hosts.stops.lock().unwrap().clone();
+    assert!(
+        stops.iter().any(|(p, _, row)| p == &id && row.as_deref() == Some("Ok 1.0.0")),
+        "stopped while still installed, before the revocation is recorded: {stops:?}"
+    );
     assert!(!super::index_tick(&r.state).await, "fresh: no second fetch");
 }
 
@@ -283,6 +345,7 @@ async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
 struct SettingsViews {
     records: std::sync::OnceLock<std::sync::Arc<crate::plugins::registry::Plugins>>,
     removed: std::sync::Mutex<Vec<(PluginId, Vec<agentloft_protocol::ProjectId>)>>,
+    projects_removed: std::sync::Mutex<Vec<agentloft_protocol::ProjectId>>,
 }
 
 mod views {
@@ -306,6 +369,9 @@ mod views {
             let on = self.records.get().and_then(|r| r.record(p)).map(|r| r.on.iter().cloned().collect());
             self.removed.lock().unwrap().push((p.clone(), on.unwrap_or_default()));
         }
+        fn project_removed(&self, project: &ProjectId) {
+            self.projects_removed.lock().unwrap().push(project.clone());
+        }
         fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
             Views::open(&NotBuilt, by, p)
         }
@@ -318,8 +384,8 @@ mod views {
         fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
             Views::set(&NotBuilt, p)
         }
-        fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
-            Views::list(&NotBuilt, plugin, view, project)
+        fn list(&self, by: &HostKey, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+            Views::list(&NotBuilt, by, view, project)
         }
         fn attach(&self, who: Attacher, at: PlacementId) -> Result<ViewAttachResult, WireError> {
             Views::attach(&NotBuilt, who, at)
@@ -376,6 +442,59 @@ async fn turning_a_plugin_off_closes_its_views_there() {
     assert_eq!(views.removed.lock().unwrap().len(), 1, "on closes nothing");
     r.call(&owner(), "plugin.enable", json!({ "plugin": one, "project": null, "on": false })).await.unwrap();
     assert_eq!(views.removed.lock().unwrap().last(), Some(&(one, vec![])), "off everywhere");
+}
+
+/// Removing a project takes its plugins off there: it is no longer on in it (nor shown to its guests), the backend
+/// that served it stops, and its views close while its layout is still there. An app plugin on only there stops too.
+#[tokio::test]
+async fn removing_a_project_takes_its_plugins_off_there() {
+    let views = std::sync::Arc::new(SettingsViews::default());
+    let r = rig_full(&["one"], false, None, Some(views.clone()));
+    let dir = folder(&manifest("dev.i.app", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    let (one, app) = (PluginId("dev.t.one".into()), PluginId("dev.i.app".into()));
+    let mut router = crate::router::Router::default();
+    crate::projects::register(&mut router);
+    router.dispatch(&r.state, &r.caller(&owner()), "project.remove", json!({ "project": r.p1 })).unwrap();
+    assert_eq!(r.plugins.record(&one).unwrap().on, [r.p2.clone()].into());
+    assert!(r.plugins.record(&app).is_none_or(|a| a.on.is_empty()), "on nowhere now");
+    settle().await;
+    let mut stops = r.hosts.inner.stops.lock().unwrap().clone();
+    stops.sort_by(|a, b| a.0.cmp(&b.0));
+    use agentloft_protocol::StopReason::Disabled;
+    assert_eq!(stops, vec![(app.clone(), None, Disabled), (one.clone(), Some(r.p1.clone()), Disabled)]);
+    assert_eq!(*views.projects_removed.lock().unwrap(), vec![r.p1.clone()]);
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    let row = list["plugins"].as_array().unwrap().iter().find(|p| p["id"] == "dev.t.one").cloned().unwrap();
+    assert_eq!(row["on"], json!([r.p2.0]), "the list says so");
+}
+
+/// A person's close waits for the person (row 31): a dirty view's question may stand for minutes, not the 10 s of
+/// a plain call, so `view.close` takes a long limit, its most as its default.
+#[tokio::test]
+async fn a_persons_close_may_wait_minutes() {
+    use crate::ports::Placements as _;
+    let r = rig(&["one"]);
+    let new = crate::ports::NewPlacement {
+        project: r.p1.clone(),
+        plugin: PluginId("dev.t.one".into()),
+        view: "v".into(),
+        key: None,
+        params: None,
+        title: None,
+        hosts: vec![agentloft_protocol::ViewHost::Tab],
+        spot: crate::plugins::views::Spot::Tab,
+        overlay: None,
+    };
+    let (crate::ports::Opened::New(id) | crate::ports::Opened::Existing(id)) = r.d.open_placement(new).unwrap();
+    let ask = |ms| crate::router::Ask { cause: None, timeout_ms: Some(ms) };
+    let close = json!({ "project": r.p1, "placement": id });
+    let d = r.router.handle(&r.state, &r.caller(&owner()), "view.close", close.clone(), ask(300_000));
+    if let crate::router::Answer::Now(e) = &d.answer {
+        panic!("five minutes asked: {e:?}");
+    }
+    let d = r.router.handle(&r.state, &r.caller(&owner()), "view.close", close, ask(300_001));
+    assert!(matches!(d.answer, crate::router::Answer::Now(Err(_))), "past the most: refused");
 }
 
 /// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
@@ -500,4 +619,52 @@ async fn plugin_link_expands_tilde_with_the_daemons_home() {
     let r = rig(&[]);
     let e = r.call(&owner(), "plugin.link", json!({ "path": "~/agentloft-no-such-folder-7f3c" })).await.unwrap_err();
     assert_eq!((e.code, e.message.as_str()), (ErrorCode::BadParams, "no such folder"));
+}
+
+/// Uninstall and update stop the backend and wait for it before anything is recorded: its stop hook still runs under
+/// the version it is (D77's order); an update then closes the old version's placements.
+#[tokio::test]
+async fn uninstall_and_update_stop_the_backend_first() {
+    let views = std::sync::Arc::new(SettingsViews::default());
+    let r = rig_full(&[], false, None, Some(views.clone()));
+    let _ = views.records.set(r.plugins.clone());
+    let dir = folder(&manifest("dev.i.order", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let id = PluginId("dev.i.order".into());
+    std::fs::write(dir.path().join("plugin.json"), manifest("dev.i.order", "1.0.1", json!({})).to_string()).unwrap();
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let stops = r.hosts.stops.lock().unwrap().clone();
+    assert_eq!(stops[0], (id.clone(), StopReason::Update, Some("Ok 1.0.0".into())), "the old version stops first");
+    let after = stops.len();
+    assert!(views.removed.lock().unwrap().iter().any(|(p, _)| p == &id), "the old version's placements close");
+    r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.i.order", "deleteData": false })).await.unwrap();
+    let stops = r.hosts.stops.lock().unwrap().clone();
+    assert_eq!(stops[after], (id, StopReason::Uninstall, Some("Ok 1.0.1".into())), "stopped while still installed");
+}
+
+/// A fetch (a stage or the index) stops at the install limit the messages name ("git took longer than 60 s"), well
+/// inside the call's own deadline.
+#[test]
+fn a_fetch_stops_at_the_install_limit() {
+    assert_eq!(super::FETCH_LIMIT, crate::plugins::git::INSTALL_LIMITS.time);
+    assert!(super::FETCH_LIMIT.as_secs() + 10 <= super::STAGE_SECS, "room to answer before the call's deadline");
+}
+
+/// A linked folder's change is approved only where a folder may be linked: the trusted device or the local shell,
+/// and what is approved is the folder as it is at approval.
+#[tokio::test]
+async fn a_linked_folders_change_is_approved_only_by_the_trusted_device_as_it_is_then() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.edit", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let wider = |v: &str| manifest("dev.i.edit", v, json!({ "capabilities": { "run": ["sh"] } })).to_string();
+    std::fs::write(dir.path().join("plugin.json"), wider("1.0.1")).unwrap();
+    let update = json!({ "source": { "kind": "update", "plugin": "dev.i.edit" } });
+    let phone = crate::ports::AccessStore::add_device(&*r.d, "Phone", [7; 32], false).unwrap();
+    let phone = crate::access::Identity::Owner { device: phone.id };
+    assert_eq!(err(r.call(&phone, "plugin.stage", update.clone()).await), ErrorCode::Refused, "another device");
+    let staged = r.call(&owner(), "plugin.stage", update).await.unwrap();
+    std::fs::write(dir.path().join("plugin.json"), wider("1.0.2")).unwrap();
+    assert_eq!(err(approve(&r, &staged, json!({})).await), ErrorCode::Refused, "the folder changed since the stage");
+    assert_eq!(r.plugins.row(&PluginId("dev.i.edit".into())).unwrap().version, "1.0.0");
 }

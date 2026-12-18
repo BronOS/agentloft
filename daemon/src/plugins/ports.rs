@@ -336,6 +336,9 @@ pub enum Open {
 
 /// Every file a plugin reaches, opened under its grant and never outside it.
 pub trait Fence: Send + Sync {
+    /// A grant's folder, opened: every lookup beneath it goes through the fence, and agentloft's data folder (and the
+    /// system trees) beneath it is refused.
+    fn root(&self, root: &Granted) -> Result<super::fence::Root, WireError>;
     fn open(&self, root: &Granted, rel: &Path, how: Open) -> Result<OwnedFd, WireError>;
     /// A folder under the grant, as a path for a child's working folder.
     fn dir(&self, root: &Granted, rel: &Path) -> Result<PathBuf, WireError>;
@@ -345,13 +348,27 @@ pub trait Fence: Send + Sync {
 
 /// Blobs: bytes for pages and services, each its plugin's.
 pub trait Blobs: Send + Sync {
-    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError>;
+    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError> {
+        self.put_from(plugin, kind, bytes.len() as u64, &mut &bytes[..])
+    }
+    /// A blob of `size` bytes read from `src` as they come (it blocks: off the async workers). The type, the size and
+    /// the plugin's room are checked before the first byte is read, and nothing is held in memory.
+    fn put_from(
+        &self,
+        plugin: &PluginId,
+        kind: &str,
+        size: u64,
+        src: &mut dyn std::io::Read,
+    ) -> Result<BlobRef, WireError>;
     /// `None`: unknown, or not this plugin's to read. The ref answered is the store's (its size and type), never the
     /// caller's.
     fn open(&self, plugin: &PluginId, blob: &BlobRef) -> Option<(std::fs::File, BlobRef)>;
     /// A blob passed from one plugin to another (in a service call, result or event): `to` may read it from now on.
     /// False when `from` may not read it itself.
     fn share(&self, blob: &BlobRef, from: &PluginId, to: &PluginId) -> bool;
+    /// Uninstall: every blob of `plugin`'s is deleted (a plugin it shared one with loses it too), and every share with
+    /// it is dropped, so a later install under the same id reads none of them. It deletes files: off the async workers.
+    fn remove_plugin(&self, plugin: &PluginId);
 }
 
 // ---- clients ----------------------------------------------------------------------------------------------------
@@ -425,6 +442,9 @@ pub trait Views: Send + Sync {
     /// A plugin was disabled, removed or updated: its placements close, except in the projects it is still on in
     /// with the same manifest (a disable in one project closes that project's).
     fn removed(&self, plugin: &PluginId);
+    /// A project is being removed: every placement in it closes (`closed { how: "project" }`), while its layout is
+    /// still there.
+    fn project_removed(&self, _project: &ProjectId) {}
     /// `host.views.open` from a backend.
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError>;
     /// Closes a placement; `how` is what its backend's `closed` outcome says (`person`, `plugin`).
@@ -432,7 +452,7 @@ pub trait Views: Send + Sync {
     fn raise(&self, placement: PlacementId) -> Result<(), WireError>;
     fn set(&self, p: HostViewsSetParams) -> Result<(), WireError>;
     /// A backend's placements (of one view, in one project).
-    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo>;
+    fn list(&self, by: &HostKey, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo>;
     fn attach(&self, who: Attacher, placement: PlacementId) -> Result<ViewAttachResult, WireError>;
     /// Ends one of the connection's instances (`view.detach`, or `view.left` when its frame navigated).
     fn detach(&self, connection: ConnectionId, placement: PlacementId, instance: InstanceId) -> Result<(), WireError>;

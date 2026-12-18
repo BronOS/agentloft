@@ -68,8 +68,8 @@ mod views {
         fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
             Views::set(&NotBuilt, p)
         }
-        fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
-            Views::list(&NotBuilt, plugin, view, project)
+        fn list(&self, by: &HostKey, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+            Views::list(&NotBuilt, by, view, project)
         }
         fn attach(&self, who: Attacher, at: PlacementId) -> Result<ViewAttachResult, WireError> {
             Views::attach(&NotBuilt, who, at)

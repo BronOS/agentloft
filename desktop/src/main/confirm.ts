@@ -39,17 +39,28 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' }>, seen: 
     if (!st || st.stage !== what.stage || st.manifestHash !== what.manifestHash) return null
     const name = clean(st.plugin.name, 'this plugin')
     const version = clean(st.plugin.version, '?', 32)
-    const from =
-      st.source.kind === 'linked' ? `the folder ${clean(st.source.path, '?', 160)}` : `${clean(st.source.url, '?', 160)} at ${clean(st.source.tag, '?', 64)}`
+    // What the page chose must be the stage's to choose: a choice about data there is not, or none about data there is,
+    // gets nothing asked (the daemon would refuse it too).
+    if ((st.oldData === undefined) !== (what.oldData === undefined)) return null
+    if (what.enableIn !== undefined && !seen.project) return null
+    const where = (s: Staged['source']) => (s.kind === 'linked' ? `the folder ${clean(s.path, '?', 160)}` : `${clean(s.url, '?', 160)} at ${clean(s.tag, '?', 64)}`)
+    const from = where(st.source)
     const verb = st.downgrade ? `go back to ${name} ${version}` : st.installed ? `update ${name} to ${version}` : `install ${name} ${version}`
     const listed = st.permissions.slice(0, MAX_PERMISSIONS).map((p) => `• ${permissionLine(p)}${p.new ? ' (new)' : ''}`)
     const more = st.permissions.length - listed.length
     const may = st.permissions.length
       ? `It may:\n${listed.join('\n')}\n${more > 0 ? `…and ${more} more, listed in agentloft’s window.\n` : ''}`
       : 'It asks for no permissions.\n'
+    // Data an earlier install from elsewhere left (its sign-ins too): the new code reads it if kept (D13).
+    const old = st.oldData
+      ? what.oldData === 'keep'
+        ? `It keeps the data and sign-ins ${name} left when installed from ${where(st.oldData.source)}: this code can read them.\n`
+        : `It deletes the data ${name} left when installed from ${where(st.oldData.source)}.\n`
+      : ''
+    const on = what.enableIn !== undefined ? `It is turned on in ${clean(seen.project!)}.\n` : ''
     return {
       message: `Allow agentloft to ${verb}?`,
-      detail: `From ${from}.\n${may}Allow it only if you just chose to install it.`,
+      detail: `From ${from}.\n${may}${old}${on}Allow it only if you just chose to install it.`,
     }
   }
   if (!seen.name) return null

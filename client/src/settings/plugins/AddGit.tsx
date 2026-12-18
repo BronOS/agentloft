@@ -104,7 +104,7 @@ export function AddGit({
                 <code>{got.source.tag}</code> is commit <code>{got.source.commit}</code>
               </dd>
             </dl>
-            <p className="al-help">{`agentloft installs this commit. If ${got.source.tag} later points elsewhere, it keeps ${got.source.commit} and tells you.`}</p>
+            <p className="al-help">agentloft installs this commit.</p>
           </>
         ) : null}
         {error ? (

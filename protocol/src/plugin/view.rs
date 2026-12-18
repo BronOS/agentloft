@@ -293,6 +293,16 @@ event!(
     |d| Target::View(d.placement)
 );
 
+event!(
+    ViewAskEnded,
+    "view.askEnded",
+    "A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its \
+     dialog goes away.",
+    ViewUse,
+    ViewAskCloseData,
+    |d| Target::View(d.placement)
+);
+
 /// What core does in a client for a plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -484,6 +494,11 @@ pub struct PlacementInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub params: Option<serde_json::Value>,
+    /// The backend's handle on the placement, as `host.views.open` answers it: its close is signalled there. Absent
+    /// when the backend is not running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sub: Option<SubId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

@@ -234,6 +234,7 @@ async fn lazy_start_on_each_trigger() {
             view: "v".into(),
             host: agentloft_protocol::ViewHost::Zone,
             params: None,
+            shown: true,
         },
         action(),
         CallPayload::Command { run: 1, name: "c".into(), argv: vec![], stdin: None, cwd: "/".into() },
@@ -357,6 +358,34 @@ async fn hold_cap() {
     r.sup.release(&r.key, HoldId(1)).unwrap();
     assert!(r.sup.release(&r.key, HoldId(1)).is_err(), "once");
     r.sup.hold_asked(&r.key, "again".into()).unwrap();
+}
+
+/// The cap on explicit holds is the plugin's, across its backends: a project-scope plugin on many projects does
+/// not get the cap once per project (row 28).
+#[tokio::test(start_paused = true)]
+async fn the_hold_cap_counts_every_backend_of_the_plugin() {
+    let record = crate::plugins::record::test_record(
+        "dev.example.t",
+        agentloft_protocol::PluginScope::Project,
+        &["p1", "p2"],
+        Default::default(),
+    );
+    let registry = Arc::new(OneRecord::of(record, "/pkg".into(), "/data".into()));
+    let launch = Arc::new(FakeLaunch::default());
+    let wire = Arc::new(DirectWire::default());
+    let timings = Timings::from_knobs(&Default::default());
+    let sup = Supervisor::new(registry, launch, wire.clone(), Arc::new(crate::ports::SystemClock), timings);
+    let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    let key = |p: &str| HostKey { plugin: PluginId("dev.example.t".into()), project: Some(ProjectId(p.into())) };
+    for p in ["p1", "p2"] {
+        sup.call(key(p), action(), None, soon()).await.unwrap();
+    }
+    for i in 0..MAX_ASKED_HOLDS {
+        sup.hold_asked(&key("p1"), format!("h{i}")).unwrap();
+    }
+    assert_eq!(sup.hold_asked(&key("p2"), "one more".into()).unwrap_err().code, ErrorCode::Limited);
+    sup.release(&key("p1"), HoldId(1)).unwrap();
+    sup.hold_asked(&key("p2"), "now".into()).unwrap();
 }
 
 #[tokio::test(start_paused = true)]

@@ -24,6 +24,17 @@ pub struct Instance {
     pub hold: Option<HoldGuard>,
     /// Its `From` (the person, the client): what its page's messages carry to the backend.
     pub from: Option<agentloft_protocol::CallFrom>,
+    /// Whether its backend's current run knows it.
+    pub link: Link,
+}
+
+/// An instance's `view.connect`: not told to the current run, on its way (the attempt's number), or answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Link {
+    #[default]
+    None,
+    Connecting(u64),
+    Connected,
 }
 
 /// Every instance, by id.
@@ -46,7 +57,17 @@ impl Instances {
         let old = self.find(connection, placement).and_then(|old| self.live.remove(&old));
         self.live.insert(
             id,
-            Instance { id, placement, connection, nonce, shown: false, dirty: false, hold: None, from: None },
+            Instance {
+                id,
+                placement,
+                connection,
+                nonce,
+                shown: false,
+                dirty: false,
+                hold: None,
+                from: None,
+                link: Link::None,
+            },
         );
         Some((id, old))
     }

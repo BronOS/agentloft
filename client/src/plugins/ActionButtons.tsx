@@ -12,8 +12,8 @@ import './plugins.css'
 /** The actions a place shows for a target in this window; none for a guest. */
 export function usePluginActions(place: ActionPlace, target: ActionTarget | null): Shown[] {
   const { model } = useApp()
-  const { guest } = useWin()
-  return guest || !target ? [] : actionsAt(model.actions, model.plugins, place, target)
+  const { guest, project } = useWin()
+  return guest || !target ? [] : actionsAt(model.actions, model.plugins, place, target, project?.id ?? null)
 }
 
 /** Presses an action in this window's project; a refusal is a notice. */

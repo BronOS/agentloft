@@ -340,7 +340,13 @@ async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden
 async function pluginSeen(what: Extract<Approve, { kind: 'install' | 'settingsGrant' | 'visibility' }>): Promise<PluginSeen | null> {
   if (!main) return null
   const c = main.client
-  if (what.kind === 'install') return { staged: await c.call('plugin.staged', { stage: what.stage }) }
+  if (what.kind === 'install') {
+    const staged = await c.call('plugin.staged', { stage: what.stage })
+    if (what.enableIn === undefined) return { staged }
+    // The project it turns on in, by the name main holds: one it does not know is not asked about.
+    const project = model.projects.find((p) => p.id === what.enableIn)?.name
+    return project === undefined ? null : { staged, project }
+  }
   const info = (await c.call('plugin.list', {})).plugins.find((p) => p.id === what.plugin)
   if (!info) return null
   const project = what.project === undefined ? undefined : model.projects.find((p) => p.id === what.project)?.name

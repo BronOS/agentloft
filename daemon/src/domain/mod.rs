@@ -340,7 +340,7 @@ pub struct SqlDomains {
     /// Ticks with every layout and every tab announced.
     terminal_seq: tokio::sync::watch::Sender<u64>,
     /// Each growth of a project's guest closure (D90).
-    gains: tokio::sync::broadcast::Sender<crate::ports::ClosureGain>,
+    gains: tokio::sync::broadcast::Sender<crate::ports::ClosureMove>,
 }
 
 impl SqlDomains {
@@ -428,15 +428,16 @@ impl SqlDomains {
 
     /// The guests' closure changed in these projects: their connected guests get their layout as it now shows, and
     /// the removal of each view they can no longer see (an owner's window keeps those).
-    /// The views gained reach them through the views runtime, which describes each one (D90).
+    /// The views runtime hears both ways: it describes each view gained (D90) and ends the guests' instances of those
+    /// lost.
     fn tell_guests(&self, moved: Vec<Moved>) {
         for Moved { project, lost, gained } in moved {
-            for placement in lost {
-                let data = agentloft_protocol::ViewRemovedData { project: project.clone(), placement };
+            for placement in &lost {
+                let data = agentloft_protocol::ViewRemovedData { project: project.clone(), placement: *placement };
                 self.send::<crate::access::GuestViewRemoved>(&data);
             }
-            if !gained.is_empty() {
-                let _ = self.gains.send(crate::ports::ClosureGain { project: project.clone(), placements: gained });
+            if !gained.is_empty() || !lost.is_empty() {
+                let _ = self.gains.send(crate::ports::ClosureMove { project: project.clone(), gained, lost });
             }
             self.send_layout(&project);
         }
@@ -846,7 +847,7 @@ impl Model for SqlDomains {
         self.terminal_seq.subscribe()
     }
 
-    fn closure_gains(&self) -> tokio::sync::broadcast::Receiver<crate::ports::ClosureGain> {
+    fn closure_moves(&self) -> tokio::sync::broadcast::Receiver<crate::ports::ClosureMove> {
         self.gains.subscribe()
     }
 }

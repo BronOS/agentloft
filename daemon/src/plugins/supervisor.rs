@@ -40,7 +40,7 @@ pub const MAX_CRASHES: usize = 3;
 /// The `stop` call's grace, then TERM's.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 pub const TERM_GRACE: Duration = Duration::from_secs(2);
-/// Explicit holds a plugin may keep.
+/// Explicit holds a plugin may keep, across all its backends.
 pub const MAX_ASKED_HOLDS: usize = 8;
 
 /// The timings, from the runtime's own values and the test knobs.
@@ -209,6 +209,8 @@ pub struct Supervisor {
     next_call: std::sync::atomic::AtomicU32,
     /// The plugins' programs: a backend's are killed when it ends.
     children: std::sync::OnceLock<Arc<super::procs::children::Children>>,
+    /// Taken by `host.hold` alone: the count across a plugin's backends and the new hold are one step.
+    hold_gate: Mutex<()>,
     /// Turn-offs under way (`Hosts::turning_off`): their backends do not start.
     off: Arc<Mutex<Vec<TurningOff>>>,
     next_off: std::sync::atomic::AtomicU64,
@@ -230,6 +232,7 @@ impl Supervisor {
             clock,
             timings,
             hosts: Mutex::default(),
+            hold_gate: Mutex::default(),
             changes: broadcast::channel(64).0,
             next_call: std::sync::atomic::AtomicU32::new(0),
             children: std::sync::OnceLock::new(),
@@ -1053,15 +1056,24 @@ impl Hosts for Supervisor {
         Ok(())
     }
 
-    /// `host.hold`: an explicit hold until `host.release` or the backend's end.
+    /// `host.hold`: an explicit hold until `host.release` or the backend's end. The cap is the plugin's, across
+    /// every backend it runs (one per project for a project-scope plugin).
     fn hold_asked(&self, key: &HostKey, why: String) -> Result<HoldId, WireError> {
+        let _gate = self.hold_gate.lock().expect("hold gate");
         let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let asked_of = |inner: &Inner| inner.holds.values().filter(|(k, _)| matches!(k, HoldKind::Asked(_))).count();
+        // One host's lock at a time; a hold elsewhere meanwhile only ends (the gate keeps out a new one).
+        let elsewhere: usize = self
+            .keys_of(&key.plugin, None)
+            .iter()
+            .filter(|h| !Arc::ptr_eq(h, &host))
+            .map(|h| asked_of(&h.lock()))
+            .sum();
         let mut inner = host.lock();
         if !inner.running() {
             return Err(backend_down("the backend is not running"));
         }
-        let asked = inner.holds.values().filter(|(k, _)| matches!(k, HoldKind::Asked(_))).count();
-        if asked >= MAX_ASKED_HOLDS {
+        if asked_of(&inner) + elsewhere >= MAX_ASKED_HOLDS {
             let mut e = WireError::new(ErrorCode::Limited, format!("at most {MAX_ASKED_HOLDS} holds"));
             e.retry_ms = None;
             return Err(e);

@@ -2,7 +2,9 @@
 // window, so the dialog asked for is the page's, as the toasts are.
 
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { ProtocolError } from '@agentloft/sdk/client.ts'
+import { refusalWords } from './actions.ts'
 import { useApp, useHere, useWin, type Ask } from '../context.ts'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
@@ -29,6 +31,12 @@ export function askDialog(a: Ask): void {
 
 const done = () => set(null)
 
+/** The daemon says a question about closing a view ended (answered in any window, timed out, or the close stopped):
+ * it goes from here if this window shows that one. */
+export function endCloseQuestion(placement: number, ask: number): void {
+  if (current?.kind === 'closeView' && current.placement === placement && current.ask === ask) done()
+}
+
 const subscribe = (l: () => void) => {
   listeners.add(l)
   return () => void listeners.delete(l)
@@ -37,7 +45,7 @@ const subscribe = (l: () => void) => {
 export function DialogHost() {
   const asked = useSyncExternalStore(subscribe, () => current)
   const { model, session } = useApp()
-  const { project, tabs, guest, actions, layout } = useWin()
+  const { project, tabs, guest, actions, layout, notice } = useWin()
   const here = useHere()
   const [justOpened, setJustOpened] = useState<string[]>([])
   /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
@@ -48,6 +56,12 @@ export function DialogHost() {
   const renaming = asked?.kind === 'rename' && asked.item.kind === 'terminal' ? (tabs.get(asked.item.terminal) ?? null) : null
   const closing = asked?.kind === 'close' ? asked.terminals.flatMap((t) => tabs.get(t) ?? []) : []
   const list = project ? (model.tabs[project.id] ?? []) : []
+  // A question about a view that is gone, or saved meanwhile, has nothing left to ask.
+  const closeAsked = asked?.kind === 'closeView' ? asked : null
+  const unsaved = closeAsked ? model.views[closeAsked.placement]?.dirty === true : false
+  useEffect(() => {
+    if (closeAsked && !unsaved) endCloseQuestion(closeAsked.placement, closeAsked.ask)
+  }, [closeAsked, unsaved])
 
   return (
     <>
@@ -55,11 +69,17 @@ export function DialogHost() {
       <Switcher open={asked?.kind === 'switcher'} onClose={done} />
       <Palette open={asked?.kind === 'palette'} onClose={done} rows={asked?.kind === 'palette' ? asked.rows : []} />
       <CloseUnsaved
-        asked={asked?.kind === 'closeView' ? asked : null}
-        view={asked?.kind === 'closeView' ? model.views[asked.placement] : undefined}
+        asked={closeAsked && unsaved ? closeAsked : null}
+        view={closeAsked ? model.views[closeAsked.placement] : undefined}
         onAnswer={(close) => {
           if (asked?.kind !== 'closeView') return
-          void session.call('view.answerClose', { placement: asked.placement, ask: asked.ask, close }).catch(() => {})
+          const title = model.views[asked.placement]?.title || 'the view'
+          // Refused: the daemon stopped waiting for this answer (its time ran out, or the close ended), so nothing closed.
+          void session.call('view.answerClose', { placement: asked.placement, ask: asked.ask, close }).catch((e: unknown) => {
+            if (!close) return
+            const ended = e instanceof ProtocolError && e.code === 'refused'
+            notice(ended ? `That question had already ended, so ${title} was kept. Close it again to be asked again.` : `${title} was not closed. ${refusalWords(e)}`, { error: true })
+          })
           done()
           // Go back to it: shown (when it is a tab of the row), with the keys in its page.
           if (!close) {
