@@ -323,6 +323,44 @@ params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: Insta
  */
 stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { placement: PlacementId, } } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } });
 
+export type ListSignal = { "snapshot": JsonValue };
+
+export type StorageSignal = { "snapshot": Array<StorageKey> } | { "change": StorageChange };
+
+export type StorageChange = { key: string, 
+/**
+ * Absent: the key was deleted.
+ */
+revision?: string, };
+
+export type FilesSignal = { "ready": boolean } | { "change": FileChange } | { "gone": boolean };
+
+export type FileChange = { name: string, 
+/**
+ * Absent: the name is gone from the folder.
+ */
+entry?: FileEntry, };
+
+export type HandleOutcome = { "closed": { 
+/**
+ * `person`, `plugin`, `project` (its project was removed) or another word.
+ */
+how: string, } } | { "ended": { code?: number, } } | { "exit": { code?: number, signal?: string, } };
+
+export type CommandReply = { 
+/**
+ * Base64.
+ */
+stdout?: string, 
+/**
+ * Base64.
+ */
+stderr?: string, code?: number, };
+
+export type SendTextReply = { text: string, };
+
+export type OAuthReason = "denied" | "invalidGrant" | "timeout" | "cancelled" | "locked" | "badResponse" | "noClient" | "notAllowed" | "busy" | "notFound";
+
 export type OverlayData = { type: string, data: JsonValue, };
 
 export type ActionTarget = { "terminal": TerminalId } | { "view": PlacementId } | { "overlay": OverlayData } | { "project": ProjectId };
@@ -441,7 +479,11 @@ export type HostReadyResult = { plugin: HostPlugin,
 /**
  * A project-scoped backend's project.
  */
-project?: HostProject, };
+project?: HostProject, 
+/**
+ * The manifest's command names: a call for another is refused before it leaves.
+ */
+commands: Array<string>, };
 
 export type HostReplyParams = { call: CallId, result?: JsonValue, error?: AgentloftError, };
 
@@ -505,11 +547,13 @@ export type HostServicesEmitParams = { name: string, event: string, data: JsonVa
  */
 to?: PluginId, project?: ProjectId, };
 
-export type StdinMode = "pipe" | "null";
+export type HostProcessesSpawnParams = { argv: Array<string>, cwd?: RootPath, env?: { [key in string]: string }, 
+/**
+ * A stream the backend opened and writes; absent: no input.
+ */
+stdin?: StreamId, project?: ProjectId, };
 
-export type HostProcessesSpawnParams = { argv: Array<string>, cwd?: RootPath, env?: { [key in string]: string }, stdin: StdinMode, project?: ProjectId, };
-
-export type HostProcessesSpawnResult = { child: ChildId, stdin?: StreamId, stdout: StreamId, stderr: StreamId, 
+export type HostProcessesSpawnResult = { child: ChildId, stdout: StreamId, stderr: StreamId, 
 /**
  * Its exit arrives on this.
  */
