@@ -1,5 +1,5 @@
 import { appKeys, parse } from '@agentloft/sdk/keymap.ts'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { forwardedChord, listen, setWhere, where } from '../keys.ts'
 import { pageKeys } from './frameKeys.ts'
 
@@ -39,6 +39,38 @@ describe('a chord a page forwarded', () => {
     expect(ran).toEqual(['palette'])
     // A chord that is not the app's does nothing.
     expect(forwardedChord(k('Meta+KeyK'))).toBeNull()
+  })
+
+  it('the keys typed into the window for a second after it are dropped: a page cannot move the person’s typing', { timeout: 2000 }, () => {
+    vi.useFakeTimers()
+    try {
+      setWhere({ mac: true, desktop: true, preset: 'cmd', otherPreset: 'ctrl', overlay: 'none' })
+      off = listen(
+        () => ({ focusLeft: () => {} }) as never,
+        () => {},
+      )
+      const term = document.createElement('textarea')
+      document.body.append(term)
+      const got: string[] = []
+      term.addEventListener('keydown', (e) => void got.push(e.key))
+      const type = (key: string) => {
+        const e = new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true })
+        term.dispatchEvent(e)
+        return e.defaultPrevented
+      }
+      // The page asked for "yes" and sent a focus move on the "y": the "es" that follows lands in the window.
+      expect(forwardedChord(k('Alt+Meta+ArrowLeft'))).toEqual({ kind: 'command', id: 'focusLeft' })
+      expect(type('e')).toBe(true)
+      expect(type('s')).toBe(true)
+      // Holding a modifier is not typing: it passes.
+      expect(type('Shift')).toBe(false)
+      vi.advanceTimersByTime(1000)
+      expect(type('x')).toBe(false)
+      expect(got).toEqual(['Shift', 'x'])
+      term.remove()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('runs only a command that moves around or opens core’s own dialog: never one that starts or ends a program', () => {

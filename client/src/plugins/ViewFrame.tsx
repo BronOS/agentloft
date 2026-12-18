@@ -124,6 +124,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   useEffect(() => {
     const el = frame.current
     if (!attached || !el) return
+    // One chord each time the focus enters the frame: it counts again only once the focus went elsewhere in this
+    // window (a forwarded chord mostly moves it there itself).
+    let spent = false
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target !== el) spent = false
+    }
+    document.addEventListener('focusin', onFocusIn, true)
     const ch = openChannel({
       frame: el,
       nonce: attached.nonce,
@@ -164,7 +171,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'key':
             // A chord counts only from the frame that has the focus, right after the person's own key press there (it
             // activates this window too): a page in the background, or one sending on a timer, cannot press keys.
-            if (gesture && document.activeElement === el) q.onChord?.(m.chord)
+            if (!gesture || document.activeElement !== el || spent) return
+            spent = true
+            q.onChord?.(m.chord)
             return
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
@@ -187,6 +196,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     })
     channel.current = ch
     return () => {
+      document.removeEventListener('focusin', onFocusIn, true)
       ch.close()
       channel.current = null
     }
