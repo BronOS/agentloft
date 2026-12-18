@@ -669,7 +669,17 @@ impl Supervisor {
         if ready {
             let deadline = Instant::now() + self.timings.stop_grace;
             let call = self.stop_call(&host, why, deadline);
-            let _ = call.await;
+            // A backend that ends meanwhile (its hook done and it exited, or killed at the daemon's exit) is not
+            // waited for to the end of the grace.
+            match &process {
+                Some(p) => {
+                    tokio::select! {
+                        _ = call => {}
+                        _ = p.exited() => {}
+                    }
+                }
+                None => call.await,
+            }
         }
         self.wire.close(&host.key);
         let exit = match process {
