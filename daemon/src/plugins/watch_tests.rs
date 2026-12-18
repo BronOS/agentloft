@@ -160,15 +160,39 @@ fn own_temp_names_are_exact() {
 
 #[test]
 fn the_signals_on_the_wire() {
-    assert_eq!(Signal::Ready.wire(), serde_json::json!({"ready": true}));
-    assert_eq!(Signal::Gone.wire(), serde_json::json!({"gone": true}));
-    assert_eq!(Signal::Overflow.wire(), serde_json::json!({"overflow": true}));
+    let (t, root) = tree();
+    fs::write(t.path().join("root/sub/a"), "").unwrap();
+    let sub = RelPath::parse("sub").unwrap();
+    assert_eq!(Signal::Ready.wire(&root, &sub), [serde_json::json!({"ready": true})]);
+    assert_eq!(Signal::Gone.wire(&root, &sub), [serde_json::json!({"gone": true})]);
+    assert_eq!(Signal::Overflow.wire(&root, &sub), [serde_json::json!({"overflow": true})]);
     let e = Signal::Events(vec![
         Event { kind: Kind::Created, name: "a".into() },
         Event { kind: Kind::Removed, name: "b".into() },
     ]);
-    assert_eq!(
-        e.wire(),
-        serde_json::json!({"events": [{"kind": "created", "name": "a"}, {"kind": "removed", "name": "b"}]})
-    );
+    let got = e.wire(&root, &sub);
+    assert_eq!(got.len(), 2, "one signal per name");
+    assert_eq!(got[0]["change"]["entry"]["kind"], "file");
+    assert_eq!(got[1], serde_json::json!({"change": {"name": "b"}}));
+}
+
+#[test]
+fn a_change_carries_the_entry_as_it_is_now() {
+    let (t, root) = tree();
+    fs::write(t.path().join("root/sub/here.txt"), "four").unwrap();
+    std::os::unix::fs::symlink("../../outside", t.path().join("root/sub/out")).unwrap();
+    let events = [
+        Event { kind: Kind::Created, name: "here.txt".into() },
+        Event { kind: Kind::Created, name: "gone.txt".into() },
+        Event { kind: Kind::Created, name: "out".into() },
+        Event { kind: Kind::Changed, name: "deeper".into() },
+    ];
+    let got = changes(&root, &RelPath::parse("sub").unwrap(), &events);
+    let entry = |i: usize| got[i].entry.as_ref().map(|e| (e.kind, e.size, e.link));
+    use agentloft_protocol::FileKind;
+    assert_eq!(entry(0), Some((FileKind::File, 4.0, None)));
+    assert_eq!(entry(1), None, "a name that is not there has no entry, whatever the kernel said");
+    assert_eq!(entry(2).map(|e| e.0), Some(FileKind::Link), "a link out is shown as a link, never followed");
+    assert_eq!(entry(3).map(|e| e.0), Some(FileKind::Dir));
+    assert!(got.iter().zip(&events).all(|(c, e)| c.name == e.name));
 }

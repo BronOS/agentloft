@@ -331,16 +331,46 @@ mod macos {
 }
 
 impl Signal {
-    /// The signal's data on the wire: `{ ready: true }`, `{ events: [{ kind, name }] }`, `{ overflow: true }` or
-    /// `{ gone: true }` (the last; the sub ends after it).
-    pub fn wire(&self) -> serde_json::Value {
+    /// The signal as the backend receives it, one `signal` call each: `{ ready: true }`, one `{ change: { name, entry? } }`
+    /// per name (read again through the fence now), `{ overflow: true }` (the watch stays open; list again) or
+    /// `{ gone: true }` (the last; the watch ends). `dir` is the watched folder beneath `root`.
+    pub fn wire(&self, root: &Root, dir: &RelPath) -> Vec<serde_json::Value> {
+        use agentloft_protocol::FilesSignal;
+        let json = |s: FilesSignal| serde_json::to_value(s).unwrap_or_default();
         match self {
-            Signal::Ready => serde_json::json!({ "ready": true }),
-            Signal::Events(events) => serde_json::json!({ "events": events }),
-            Signal::Overflow => serde_json::json!({ "overflow": true }),
-            Signal::Gone => serde_json::json!({ "gone": true }),
+            Signal::Ready => vec![json(FilesSignal::Ready(true))],
+            Signal::Events(events) => {
+                changes(root, dir, events).into_iter().map(|c| json(FilesSignal::Change(c))).collect()
+            }
+            Signal::Overflow => vec![serde_json::json!({ "overflow": true })],
+            Signal::Gone => vec![json(FilesSignal::Gone(true))],
         }
     }
+}
+
+/// One protocol change per name, each read again through the fence now: the entry as it is, or none when the name is
+/// gone (or no longer resolves inside the grant). What the kernel said happened only says which names to look at.
+pub fn changes(root: &Root, dir: &RelPath, events: &[Event]) -> Vec<agentloft_protocol::FileChange> {
+    events
+        .iter()
+        .map(|e| {
+            let entry = RelPath::parse(&e.name)
+                .ok()
+                .filter(|_| !e.name.contains('/'))
+                .and_then(|_| super::files::stat(root, &dir.join(std::ffi::OsStr::new(&e.name))).ok().flatten())
+                .map(|s| {
+                    let link = (s.link && s.kind != super::files::Kind::Link).then_some(true);
+                    agentloft_protocol::FileEntry {
+                        name: e.name.clone(),
+                        kind: s.kind.into(),
+                        size: s.size,
+                        mtime: s.mtime,
+                        link,
+                    }
+                });
+            agentloft_protocol::FileChange { name: e.name.clone(), entry }
+        })
+        .collect()
 }
 
 #[cfg(test)]
