@@ -20,6 +20,7 @@ export function staged(over: Partial<Staged> = {}): Staged {
     manifestHash: 'h1',
     permissions: PERMS,
     downgrade: false,
+    guestAware: false,
     ...over,
   }
 }
