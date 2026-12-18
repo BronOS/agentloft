@@ -97,6 +97,16 @@ describe('ctx', () => {
     assert.deepEqual(await t.ended, { code: 2 })
   })
 
+  it('a_terminal_closed_before_its_program_ended_settles_ended', T, async () => {
+    const { rpc, ctx } = setup()
+    const tsub = rpc.sub()
+    rpc.answer('host.terminals.open', { terminal: 6, sub: tsub })
+    const t = await ctx.terminals.open({ launch: 'shell' })
+    // The daemon's outcome when the tab goes while its program still runs: no `ended` comes first.
+    rpc.signal(tsub, { closed: { how: 'closed' } })
+    assert.deepEqual(await t.ended, { code: null })
+  })
+
   it('watch_first_signal: a snapshot, then changes; files start ready, then the SDK lists', T, async () => {
     const { rpc, ctx } = setup()
     const sub = rpc.sub()
