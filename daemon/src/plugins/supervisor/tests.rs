@@ -622,3 +622,17 @@ async fn the_owners_hear_each_change_and_a_failure_as_a_notice() {
     assert_eq!(notices[0]["data"]["plugin"], "dev.example.t");
     assert_eq!(notices[0]["data"]["level"], "error");
 }
+
+/// Between a turn-off's stop and the plugin recorded off, nothing starts the backend again.
+#[tokio::test(start_paused = true)]
+async fn nothing_starts_a_backend_being_turned_off() {
+    let r = rig(Script::default());
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let off = r.sup.turning_off(&r.key.plugin, None);
+    r.sup.stop(&r.key.plugin, None, StopReason::Disabled).await;
+    let err = r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused, "{err:?}");
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 1);
+    drop(off);
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+}

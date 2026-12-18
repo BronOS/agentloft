@@ -132,6 +132,9 @@ struct Pending {
     max: usize,
 }
 
+/// A turn-off under way: its id, the plugin, and the project (none: all of the plugin's backends).
+type TurningOff = (u64, PluginId, Option<ProjectId>);
+
 /// A command's answer carries its stdout and stderr (1 MiB each) as base64; any other answer is a plugin message.
 const COMMAND_ANSWER_MAX: usize = 2 * (1usize << 20).div_ceil(3) * 4 + 64 * 1024;
 
@@ -206,6 +209,9 @@ pub struct Supervisor {
     next_call: std::sync::atomic::AtomicU32,
     /// The plugins' programs: a backend's are killed when it ends.
     children: std::sync::OnceLock<Arc<super::procs::children::Children>>,
+    /// Turn-offs under way (`Hosts::turning_off`): their backends do not start.
+    off: Arc<Mutex<Vec<TurningOff>>>,
+    next_off: std::sync::atomic::AtomicU64,
 }
 
 impl Supervisor {
@@ -227,6 +233,8 @@ impl Supervisor {
             changes: broadcast::channel(64).0,
             next_call: std::sync::atomic::AtomicU32::new(0),
             children: std::sync::OnceLock::new(),
+            off: Arc::default(),
+            next_off: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -289,6 +297,12 @@ impl Supervisor {
             HostState::Absent => {}
         }
         let key = &host.key;
+        let off = self.off.lock().expect("off lock").iter().any(|(_, plugin, project)| {
+            *plugin == key.plugin && project.as_ref().is_none_or(|p| key.project.as_ref() == Some(p))
+        });
+        if off {
+            return Err(refused("the plugin is being turned off"));
+        }
         let record = self.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))?;
         let on = match &key.project {
             Some(p) => record.on.contains(p),
@@ -908,6 +922,13 @@ impl Hosts for Supervisor {
 
     fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()> {
         self.restart_where(plugin, None, reason)
+    }
+
+    fn turning_off(&self, plugin: &PluginId, project: Option<&ProjectId>) -> HoldGuard {
+        let id = self.next_off.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.off.lock().expect("off lock").push((id, plugin.clone(), project.cloned()));
+        let off = self.off.clone();
+        HoldGuard::new(move || off.lock().expect("off lock").retain(|(i, ..)| *i != id))
     }
 
     fn restart_where(
