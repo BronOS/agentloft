@@ -96,8 +96,6 @@ async fn a_stage_is_its_makers_and_a_window_needs_its_approval() {
     let window = r.caller(&owner()).by_ticket();
     let staged = r.call_by(&window, "plugin.link", json!({ "path": dir.path().to_str().unwrap() })).await.unwrap();
     let stage = json!({ "stage": staged["stage"] });
-    let other = crate::access::Identity::LocalShell;
-    assert_eq!(err(r.call(&other, "plugin.staged", stage.clone()).await), ErrorCode::Refused, "another's stage");
     assert_eq!(err(r.call_by(&window, "plugin.approve", stage.clone()).await), ErrorCode::Refused, "no approval");
     let read = r.call_by(&window, "plugin.staged", stage.clone()).await.unwrap();
     assert_eq!(read["manifestHash"], staged["manifestHash"], "the stage is kept");
@@ -386,4 +384,24 @@ async fn state_sync_lists_the_installed_plugins() {
     assert_eq!(synced["plugins"][0]["id"], "dev.i.sync", "{synced}");
     assert_eq!(synced["plugins"][0]["name"], "N");
     assert_eq!(synced["plugins"], listed["plugins"]);
+}
+
+/// This computer's person (the desktop app's main process, over the local shell) reads and approves a window's stage,
+/// to word the system dialog from the daemon's record; no other device reaches it (`Stages::get_by`).
+#[tokio::test]
+async fn the_local_shell_reaches_a_windows_stage() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.desk", "1.0.0", json!({})));
+    let window = r.caller(&owner()).by_ticket();
+    let staged = r.call_by(&window, "plugin.link", json!({ "path": dir.path().to_str().unwrap() })).await.unwrap();
+    let stage = json!({ "stage": staged["stage"] });
+    let shell = crate::access::Identity::LocalShell;
+    let read = r.call(&shell, "plugin.staged", stage.clone()).await.unwrap();
+    assert_eq!(read["manifestHash"], staged["manifestHash"]);
+    r.call(&shell, "plugin.approve", stage.clone()).await.unwrap();
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    assert_eq!(list["plugins"][0]["id"], "dev.i.desk");
+    let gone = r.call_by(&window, "plugin.staged", stage).await.unwrap_err();
+    assert_eq!((gone.code, gone.reason.as_deref()), (ErrorCode::Refused, Some("notFound")), "approved once");
+    assert_eq!(super::reach(&owner()), Some(&owner()), "an owner device reaches only its own");
 }

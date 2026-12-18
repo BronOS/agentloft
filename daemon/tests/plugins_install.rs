@@ -194,3 +194,28 @@ async fn restart_reads_a_linked_folder_again() {
     let list = ws.call("plugin.list", json!({})).await;
     assert_eq!(list["result"]["plugins"][0]["state"], "needsApproval", "a wider manifest waits: {list}");
 }
+
+/// A stage that is not there is refused as any missing target is, and the access log says not found: it is not the
+/// grant refusing `plugin.read`.
+#[tokio::test]
+async fn a_missing_stage_is_logged_as_not_found() {
+    let folder = Folder::new("pl-nostage");
+    let d = plugins::start(&folder.0, json!({}));
+    let mut ws = plugins::owner(&d).await;
+    let answer = ws.call("plugin.staged", json!({"stage": "0".repeat(32)})).await;
+    assert_eq!(answer["error"]["code"], "refused", "{answer}");
+    assert_eq!(answer["error"]["reason"], "notFound", "{answer}");
+    let staged_lines = |log: &str| -> Vec<String> {
+        log.lines().filter(|l| l.contains("\"method\":\"plugin.staged\"")).map(str::to_string).collect()
+    };
+    let mut lines = Vec::new();
+    for _ in 0..100 {
+        lines = staged_lines(&std::fs::read_to_string(d.data.join("access.log")).unwrap_or_default());
+        if !lines.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("\"event\":\"not-found\""), "{lines:?}");
+}
