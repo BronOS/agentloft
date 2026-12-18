@@ -680,6 +680,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
             PluginScope::Project => project.and_then(|p| s.plugins.views.settings_view(&row.id, Some(p))),
         },
         setup,
+        setup_check: manifest.setup.as_ref().is_some_and(|s| s.check).then_some(true),
         data: Some(data),
     })
 }

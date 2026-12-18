@@ -357,3 +357,18 @@ async fn the_list_names_an_app_plugins_settings_view() {
     let gone = r.call(&owner(), "plugin.list", json!({ "project": "nope" })).await.unwrap_err();
     assert_eq!(gone.code, ErrorCode::Refused, "an unknown project is refused");
 }
+
+/// The Plugins page shows "Check" only when the manifest says the plugin answers it.
+#[tokio::test]
+async fn the_list_says_when_a_plugin_answers_check() {
+    let r = rig(&[]);
+    for (id, setup) in [("dev.i.chk", json!({"setup": {"check": true}})), ("dev.i.nochk", json!({}))] {
+        let dir = folder(&manifest(id, "1.0.0", setup));
+        approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    }
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    let rows = list["plugins"].as_array().unwrap();
+    let check = |id: &str| rows.iter().find(|p| p["id"] == id).unwrap()["setupCheck"].clone();
+    assert_eq!(check("dev.i.chk"), true);
+    assert_eq!(check("dev.i.nochk"), Value::Null, "absent when it does not");
+}

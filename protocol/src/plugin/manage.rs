@@ -214,6 +214,10 @@ pub struct PluginInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub setup: Option<Vec<SetupInfo>>,
+    /// The plugin answers "it works" (`plugin.check`): its manifest's `setup.check`. Absent when it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub setup_check: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub data: Option<DataInfo>,
