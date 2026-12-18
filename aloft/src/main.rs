@@ -128,6 +128,6 @@ fn service(args: &[String]) {
 }
 
 fn fail(message: &str) -> ! {
-    eprintln!("aloft: {message}");
+    eprintln!("aloft: {}", aloft::said(message));
     std::process::exit(if message == USAGE { 2 } else { 1 });
 }

@@ -66,6 +66,22 @@ async fn watches_share_one_inotify_instance() {
     events_until(&mut again, &[(Kind::Created, "y")]).await;
 }
 
+/// A watched folder moved away ends its watch with `Gone`, and the kernel's watch on it is taken off too: the kernel
+/// keeps a moved folder's watch, and the watch's own drop no longer finds it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_moved_watched_folder_leaves_no_kernel_watch() {
+    let (t, root) = tree();
+    let (watch, mut rx) = start(&root, &RelPath::parse("sub").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    let wd = watch._source.wd();
+    assert!(linux::live().contains(&wd), "listed while it watches");
+    fs::rename(t.path().join("root/sub"), t.path().join("moved")).unwrap();
+    assert_eq!(last_signal(&mut rx).await, Some(Signal::Gone));
+    assert!(!linux::live().contains(&wd), "the kernel's watch on the moved folder is taken off");
+    drop(watch);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn fdinfo_lists_the_live_descriptors() {

@@ -155,6 +155,53 @@ fn a_linked_plugin_adding_run_sh_cannot_run_it() {
     assert!(w.plugins.record(&id("dev.a.b")).unwrap().rights.run);
 }
 
+/// A linked plugin's waiting change that adds a command is checked for a clash again when it is approved: another
+/// plugin may have taken the command meanwhile.
+#[test]
+fn a_waiting_change_is_checked_for_a_command_clash_when_approved() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let foo = json!({ "contributes": { "commands": [{ "name": "foo", "summary": "s" }] } });
+    write(dir.path(), &manifest("dev.a.b", foo.clone()));
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::NeedsApproval);
+    let other = folder(&manifest("dev.c.d", foo));
+    link(&w, other.path(), None);
+    let (_, hash) = w.plugins.pending(&id("dev.a.b")).unwrap();
+    let e = w.plugins.approve_pending(&id("dev.a.b"), &hash).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused);
+    assert!(e.message.contains("foo"), "{}", e.message);
+}
+
+/// A manifest's error text quotes what the folder holds (an unknown key, a value): it is cleaned and cut before it
+/// leaves the daemon.
+#[test]
+fn a_manifest_error_quotes_no_control_characters() {
+    let mut m = manifest("dev.a.b", json!({}));
+    m["x \u{1b}]0;PWNED\u{7}\u{1b}[31mRED"] = json!(1);
+    let e = super::manifest_of(serde_json::to_string(&m).unwrap().as_bytes(), false).unwrap_err();
+    assert!(!e.message.chars().any(char::is_control), "{:?}", e.message);
+    let mut long = manifest("dev.a.b", json!({}));
+    long["y".repeat(5000)] = json!(1);
+    let e = super::manifest_of(serde_json::to_string(&long).unwrap().as_bytes(), false).unwrap_err();
+    assert!(e.message.chars().count() <= 300, "{}", e.message.len());
+}
+
+/// Forgetting the settings comes before the row changes: when it fails, the plugin is still installed whole and the
+/// uninstall can be tried again, nothing half removed.
+#[test]
+fn an_uninstall_whose_settings_cannot_go_changes_nothing() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    w.plugins.store.write(|tx| tx.execute("DROP TABLE plugin_setting_grants", [])).unwrap();
+    for delete_data in [false, true] {
+        assert!(w.plugins.uninstall(&id("dev.a.b"), delete_data).is_err());
+        let row = w.plugins.row(&id("dev.a.b")).expect("still there");
+        assert_eq!((row.state, row.on.len()), (RowState::Ok, 1), "unchanged (deleteData {delete_data})");
+    }
+}
+
 #[test]
 fn a_narrowing_needs_no_approval() {
     let w = World::new();
@@ -166,6 +213,20 @@ fn a_narrowing_needs_no_approval() {
     let r = w.plugins.record(&id("dev.a.b")).unwrap();
     assert!(!r.rights.net_public);
     assert_eq!(r.manifest.version, "1.0.1");
+}
+
+/// A folder linked before the link refused it (one holding the data folder, or the home folder) is refused at its
+/// next start too, with the same words.
+#[test]
+fn a_linked_folder_holding_the_data_folder_is_refused_at_start() {
+    let w = World::new();
+    let wide = w.plugins.daemon_data().to_path_buf();
+    write(&wide, &manifest("dev.a.b", json!({})));
+    std::fs::write(wide.join("main.ts"), "export default {}").unwrap();
+    link(&w, &wide, None);
+    let e = w.plugins.reload_linked(&id("dev.a.b")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused);
+    assert!(e.message.starts_with("agentloft does not link your home folder"), "{}", e.message);
 }
 
 #[test]

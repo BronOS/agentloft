@@ -84,7 +84,15 @@ export function handle(
 export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => void, plugin?: PluginKeyRun): () => void {
   active = handlers
   activeEntry = entry
-  const onKey = (e: KeyboardEvent) => void handle(e, resolve(e, current), handlers, entry, plugin)
+  const onKey = (e: KeyboardEvent) => {
+    if (Date.now() < typingHeldUntil && !MODIFIERS.has(e.key)) {
+      // Right after a page's forwarded chord: what the person goes on typing was meant for the page.
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    handle(e, resolve(e, current), handlers, entry, plugin)
+  }
   addEventListener('keydown', onKey, { capture: true })
   const offMenu = bridge?.onCommand((id) => {
     if (!isTerminalCommand(id) && !ownDialogOpen()) handlers()[id]?.()
@@ -98,6 +106,12 @@ export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => 
     offMenu?.()
   }
 }
+
+/** How long after a page's forwarded chord the keys typed into the window are dropped. A page that asked for "yes"
+ * could send a focus move on the "y": the "es⏎" the person goes on typing would land in the pane it moved to. */
+export const FORWARD_HOLD_MS = 1000
+const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
+let typingHeldUntil = 0
 
 /** The handlers of the window listening now. */
 let active: (() => CommandHandlers) | null = null
@@ -140,7 +154,8 @@ const FORWARDED: ReadonlySet<CommandId> = new Set<CommandId>([
 /**
  * An app chord a plugin page forwarded: it acts as the same keys pressed here would, if it is one a page may pass on
  * (`FORWARDED`). Only from the frame that has the focus, right after the person's key press (the caller checks), so it
- * is the person's own key, handed on; it is the client's key table that decides what it does, never the page.
+ * is the person's own key, handed on; it is the client's key table that decides what it does, never the page. The
+ * keys typed into the window for `FORWARD_HOLD_MS` after it are dropped.
  */
 export function forwardedChord(s: Shortcut): Hit | null {
   if (!active || !activeEntry) return null
@@ -148,6 +163,7 @@ export function forwardedChord(s: Shortcut): Hit | null {
   const hit = resolve(key, current)
   if (hit?.kind !== 'command' || !FORWARDED.has(hit.id)) return null
   const press = { isTrusted: true, isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} }
+  typingHeldUntil = Date.now() + FORWARD_HOLD_MS
   return handle(press, hit, active, activeEntry)
 }
 

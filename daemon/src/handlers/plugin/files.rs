@@ -32,12 +32,18 @@ pub const INLINE_MAX: u64 = 1 << 20;
 pub const FILES_IN_FLIGHT: usize = 16;
 /// The most an outside read takes.
 pub const OUTSIDE_MAX: u64 = 16 << 20;
+/// How long past its call's deadline a stream the daemon sends may take to be read: then it is aborted, so a backend
+/// that hands credit back a byte at a time holds no file or body for longer.
+pub const STREAM_GRACE: std::time::Duration = crate::plugins::link::STALL;
 
 static IN_FLIGHT: LazyLock<Slots> = LazyLock::new(|| Slots::new(FILES_IN_FLIGHT));
 static WATCHES: LazyLock<Slots> = LazyLock::new(|| Slots::new(watch::WATCH_MAX));
 
 pub fn register(r: &mut Router<State>) {
-    r.add_later::<HostFilesRead>(Limit::DEFAULT, |s, call, p| later(s, call, read(p)));
+    r.add_later::<HostFilesRead>(Limit::DEFAULT, |s, call, p| {
+        let until = call.deadline;
+        later(s, call, read(p, until))
+    });
     r.add_later::<HostFilesWrite>(Limit::DEFAULT, |s, call, p| {
         let until = call.deadline;
         later(s, call, write(p, until))
@@ -46,7 +52,10 @@ pub fn register(r: &mut Router<State>) {
     r.add_later::<HostFilesStat>(Limit::DEFAULT, |s, call, p| later(s, call, stat(p)));
     r.add_later::<HostFilesRemove>(Limit::DEFAULT, |s, call, p| later(s, call, remove(p)));
     r.add_later::<HostFilesRename>(Limit::DEFAULT, |s, call, p| later(s, call, rename(p)));
-    r.add_later::<HostFilesReadOutside>(Limit::DEFAULT, |s, call, p| later(s, call, read_outside(p)));
+    r.add_later::<HostFilesReadOutside>(Limit::DEFAULT, |s, call, p| {
+        let until = call.deadline;
+        later(s, call, read_outside(p, until))
+    });
     r.add_later::<HostFilesWatch>(Limit::DEFAULT, |s, call, p| {
         let s = s.clone();
         async move { watch_folder(&s, &call, p).await.map_err(HandlerError) }.boxed()
@@ -54,10 +63,14 @@ pub fn register(r: &mut Router<State>) {
 }
 
 /// What a file call does, given the state and the backend it runs for.
-type Work<R> = Box<dyn FnOnce(Arc<State>, HostKey) -> BoxFuture<'static, Result<R, WireError>> + Send>;
+pub(super) type Work<R> = Box<dyn FnOnce(Arc<State>, HostKey) -> BoxFuture<'static, Result<R, WireError>> + Send>;
 
-/// Runs a file call: the backend's key, one of its 16 slots, the work.
-fn later<R: Send + 'static>(s: &Arc<State>, call: Call, work: Work<R>) -> BoxFuture<'static, Result<R, HandlerError>> {
+/// Runs a file call (or a blob put): the backend's key, one of its 16 slots, the work.
+pub(super) fn later<R: Send + 'static>(
+    s: &Arc<State>,
+    call: Call,
+    work: Work<R>,
+) -> BoxFuture<'static, Result<R, HandlerError>> {
     let s = s.clone();
     async move {
         let key = host_of(&call.identity).map_err(HandlerError)?;
@@ -131,26 +144,28 @@ fn rel(path: &str) -> Result<RelPath, WireError> {
     if path.is_empty() || path == "." { Ok(RelPath::root()) } else { RelPath::parse(path).map_err(Refusal::wire) }
 }
 
-fn read(p: HostFilesReadParams) -> Work<HostFilesReadResult> {
+fn read(p: HostFilesReadParams, until: tokio::time::Instant) -> Work<HostFilesReadResult> {
     Box::new(move |s, key| {
         async move {
             let root = root_of(&s, &key, &p.root)?;
             let rel = rel(&p.path)?;
             let max = p.max_bytes.map_or(FILE_MAX, |m| u64::from(m).min(FILE_MAX));
             let (file, st) = blocking(move || files::read(&root, &rel, max).map_err(Refusal::wire)).await?;
-            let (bytes, stream) = answer_bytes(&s, &key, file, st.size as u64).await?;
+            let (bytes, stream) = answer_bytes(&s, &key, file, st.size as u64, until).await?;
             Ok(HostFilesReadResult { revision: st.revision, size: st.size, bytes, stream })
         }
         .boxed()
     })
 }
 
-/// A file's bytes as an answer carries them: inline up to 1 MiB, else a stream the daemon writes on the link.
+/// A file's bytes as an answer carries them: inline up to 1 MiB, else a stream the daemon writes on the link, aborted
+/// when it is not read by `until` (the call's deadline) and [`STREAM_GRACE`].
 pub(super) async fn answer_bytes(
     s: &State,
     key: &HostKey,
     file: std::fs::File,
     size: u64,
+    until: tokio::time::Instant,
 ) -> Result<(Option<String>, Option<StreamId>), WireError> {
     if size <= INLINE_MAX {
         let bytes = blocking(move || {
@@ -163,42 +178,54 @@ pub(super) async fn answer_bytes(
     }
     let (id, mut sink) = s.plugins.streams.send_answer(key)?;
     let mut src = tokio::fs::File::from_std(file).take(size);
-    tokio::spawn(async move {
+    // Dropped unfinished at the end of the time, the sink aborts the stream.
+    tokio::spawn(tokio::time::timeout_at(until + STREAM_GRACE, async move {
         let _ = tokio::io::copy(&mut src, &mut sink).await;
         let _ = sink.shutdown().await;
-    });
+    }));
     Ok((None, Some(id)))
 }
 
-/// Bytes kept in memory (a fetch's body) as an answer carries them.
+/// Bytes kept in memory (a fetch's body) as an answer carries them; a stream as [`answer_bytes`] sends it.
 pub(super) async fn answer_vec(
     s: &State,
     key: &HostKey,
     bytes: Vec<u8>,
+    until: tokio::time::Instant,
 ) -> Result<(Option<String>, Option<StreamId>), WireError> {
     if bytes.len() as u64 <= INLINE_MAX {
         return Ok((Some(b64::encode(&bytes)), None));
     }
     let (id, mut sink) = s.plugins.streams.send_answer(key)?;
-    tokio::spawn(async move {
+    tokio::spawn(tokio::time::timeout_at(until + STREAM_GRACE, async move {
         let _ = sink.write_all(&bytes).await;
         let _ = sink.shutdown().await;
-    });
+    }));
     Ok((None, Some(id)))
 }
 
 /// A stream the backend writes, read on a blocking thread as a plain reader, until the call's deadline: a stream that
 /// stalls fails the read then, so it never holds the thread longer than the call.
+/// It holds one of the daemon's [`STREAM_FED_MAX`](crate::plugins::hub::STREAM_FED_MAX) places while it lives.
 pub(super) struct Bridge {
     src: crate::plugins::ports::ByteSource,
     rt: tokio::runtime::Handle,
     until: tokio::time::Instant,
+    _place: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl Bridge {
-    /// On the current runtime (call it from the async handler, before going to a blocking thread).
-    pub fn new(src: crate::plugins::ports::ByteSource, until: tokio::time::Instant) -> Bridge {
-        Bridge { src, rt: tokio::runtime::Handle::current(), until }
+    /// The backend's stream `id`, on the current runtime (call it from the async handler, before going to a blocking
+    /// thread); refused `busy` when the daemon already runs as much stream-fed work as it allows.
+    pub fn open(s: &State, key: &HostKey, id: StreamId, until: tokio::time::Instant) -> Result<Bridge, WireError> {
+        let place = s.plugins.stream_fed.clone().try_acquire_owned().map_err(|_| {
+            let mut e = WireError::new(ErrorCode::Limited, "the daemon is reading as many streams as it allows")
+                .because("busy");
+            e.retry_ms = Some(100);
+            e
+        })?;
+        let src = s.plugins.streams.receive(key, id)?;
+        Ok(Bridge { src, rt: tokio::runtime::Handle::current(), until, _place: place })
     }
 }
 
@@ -222,7 +249,7 @@ fn write(p: HostFilesWriteParams, until: tokio::time::Instant) -> Work<RevisionR
             let private = p.private.unwrap_or(false);
             let mut src: Box<dyn Read + Send> = match (p.bytes, p.stream) {
                 (Some(text), None) => Box::new(std::io::Cursor::new(b64::decode(&text)?)),
-                (None, Some(id)) => Box::new(Bridge::new(s.plugins.streams.receive(&key, id)?, until)),
+                (None, Some(id)) => Box::new(Bridge::open(&s, &key, id, until)?),
                 _ => return Err(WireError::new(ErrorCode::BadParams, "bytes or a stream, one of them")),
             };
             let revision = blocking(move || {
@@ -285,7 +312,7 @@ fn rename(p: HostFilesRenameParams) -> Work<Empty> {
     })
 }
 
-fn read_outside(p: HostFilesReadOutsideParams) -> Work<HostFilesReadResult> {
+fn read_outside(p: HostFilesReadOutsideParams, until: tokio::time::Instant) -> Work<HostFilesReadResult> {
     Box::new(move |s, key| {
         async move {
             let max = p.max_bytes.map_or(OUTSIDE_MAX, |m| u64::from(m).min(OUTSIDE_MAX));
@@ -299,7 +326,7 @@ fn read_outside(p: HostFilesReadOutsideParams) -> Work<HostFilesReadResult> {
                 Ok((file, st))
             })
             .await?;
-            let (bytes, stream) = answer_bytes(&s, &key, file, st.size as u64).await?;
+            let (bytes, stream) = answer_bytes(&s, &key, file, st.size as u64, until).await?;
             Ok(HostFilesReadResult { revision: st.revision, size: st.size, bytes, stream })
         }
         .boxed()

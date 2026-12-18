@@ -64,11 +64,24 @@ pub fn read_manifest(dir: &Path, bundled: bool) -> Result<(Manifest, String), Wi
     manifest_of(&bytes, bundled)
 }
 
+/// A manifest error as it leaves the daemon: it quotes the folder's own keys and values, so it is cleaned (no control,
+/// bidi or zero-width characters) and cut at 300 characters.
+fn quoted(text: &str) -> String {
+    const MAX: usize = 300;
+    let clean = crate::label::clean(text);
+    if clean.chars().count() <= MAX {
+        return clean;
+    }
+    let mut cut: String = clean.chars().take(MAX - 1).collect();
+    cut.push('…');
+    cut
+}
+
 /// The manifest in `bytes`, checked as [`read_manifest`] does.
 pub fn manifest_of(bytes: &[u8], bundled: bool) -> Result<(Manifest, String), WireError> {
     let text = std::str::from_utf8(bytes).map_err(|_| refused("plugin.json is not UTF-8"))?;
-    let manifest = Manifest::parse(text).map_err(|e| refused(e.to_string()))?;
-    manifest.validate(&ValidateOptions { bundled }).map_err(|e| refused(format!("plugin.json: {e}")))?;
+    let manifest = Manifest::parse(text).map_err(|e| refused(quoted(&e.to_string())))?;
+    manifest.validate(&ValidateOptions { bundled }).map_err(|e| refused(quoted(&format!("plugin.json: {e}"))))?;
     let releases: Vec<_> = SDK_RELEASES.iter().filter_map(|v| super::index::Version::parse(v)).collect();
     match sdk_verdict(&manifest.sdk, &releases) {
         Verdict::Serves(_) => {}
@@ -130,7 +143,8 @@ pub struct Plugins {
     /// Fetches running for a stage: each holds a stage's place until it is staged or fails.
     fetching: Arc<std::sync::atomic::AtomicUsize>,
     /// The git installs and the index run; none when this machine has none.
-    git: Option<Arc<dyn Git>>,
+    /// The machine's git, or why there is none to use.
+    git: Result<Arc<dyn Git>, String>,
 }
 
 /// A fetch's place among the stages ([`Plugins::reserve_stage`]); given back when dropped.
@@ -179,12 +193,14 @@ pub fn describe(s: &PluginSource) -> String {
     }
 }
 
-/// The machine's git, with an empty home of its own under `staging/`; `file://` sources only in a debug build.
-fn system_git(dirs: &PluginDirs) -> Option<Arc<dyn Git>> {
+/// The machine's git, with an empty home of its own under `staging/`; `file://` sources only in a debug build. One
+/// older than [`super::git::MIN_GIT`] is not used: the words say to update it.
+fn system_git(dirs: &PluginDirs) -> Result<Arc<dyn Git>, String> {
     let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    let git = super::git::find_git(&path)?;
+    let git = super::git::find_git(&path).ok_or_else(|| "git is not installed on this machine".to_string())?;
     let home = dirs.staging.join("home");
-    Some(Arc::new(super::git::SystemGit { git, home, allow_file: cfg!(debug_assertions) }))
+    let git = super::git::git_at(git, home, cfg!(debug_assertions))?;
+    Ok(Arc::new(git))
 }
 
 /// The hub's registry: the plugin manager of the daemon's data folder.
@@ -236,7 +252,7 @@ impl Plugins {
 
     /// The git to fetch with, or `unavailable` when this machine has none.
     pub fn git(&self) -> Result<Arc<dyn Git>, WireError> {
-        self.git.clone().ok_or_else(|| WireError::new(ErrorCode::Unavailable, "git is not installed on this machine"))
+        self.git.clone().map_err(|why| WireError::new(ErrorCode::Unavailable, why))
     }
 
     /// Judges a manifest about to be staged from `source`: an id stays bound to its first origin, and no command it
@@ -462,6 +478,14 @@ impl Plugins {
         if h != hash {
             return Err(refused("the manifest changed since it was staged: stage it again"));
         }
+        // Another plugin may have taken one of its commands while the change waited.
+        if let Some(clash) = super::install::command_clash(
+            &id.0,
+            manifest.contributes.commands.iter().map(|c| c.name.as_str()),
+            &self.other_commands(id),
+        ) {
+            return Err(refused(format!("the command {} is taken", clash.command)));
+        }
         let mut row = self.installed_row(id)?;
         row.version = manifest.version.clone();
         row.manifest = Some((manifest, h));
@@ -516,6 +540,7 @@ impl Plugins {
     /// A project is being removed: no plugin is on in it or shown to its guests any more, and its picks go. Answers
     /// the plugins that were on there, each with whether it is still on anywhere.
     pub fn project_removed(&self, project: &ProjectId) -> Result<Vec<(PluginId, bool)>, WireError> {
+        let _edit = self.edits.lock().expect("edits");
         let mut was_on = Vec::new();
         for mut row in self.installed() {
             let on = row.on.remove(project);
@@ -634,7 +659,9 @@ impl Plugins {
             removed.guests.clear();
             self.rows.lock().expect("rows").insert(id.clone(), removed);
         }
-        self.settings.forget(&id.0).map_err(failed)?;
+        // Its settings and grants went in the row's own transaction: only the cache is left, and nothing after the
+        // row is written can fail and skip the rest (the views, the notices, the audit line).
+        self.settings.forget_loaded(&id.0);
         self.picks.lock().expect("picks").retain(|(_, _, p)| p != id);
         self.pending.lock().expect("pending").remove(id);
         if !matches!(row.source, PluginSource::Linked { .. }) {
@@ -710,6 +737,18 @@ fn remove_sealed(dir: &Path) {
         open_up(dir);
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// A folder never linked, as the person's words: one that is the home folder, holds it, or holds the data folder (a
+/// backend reads its package folder). `real` is a real path; the others are made real here.
+pub fn too_wide(real: &Path, home: Option<&Path>, data: &Path) -> Result<(), WireError> {
+    let holds = |inner: Option<&Path>| inner.and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(real));
+    if holds(home) || holds(Some(data)) {
+        return Err(refused(
+            "agentloft does not link your home folder or a folder that holds it; link the plugin's own folder.",
+        ));
+    }
+    Ok(())
 }
 
 fn canonical(path: &Path) -> Option<PathBuf> {
@@ -816,6 +855,9 @@ impl Registry for Plugins {
         // The folder is read first, with no lock (its walk can take a while); the row is read again after, under
         // the edit lock, so a change made meanwhile is the one this builds on.
         let PluginSource::Linked { path } = self.installed_row(id)?.source else { return Ok(Reloaded::Current) };
+        // Linked before the link refused such folders: refused at each start until its own folder is linked.
+        let real = Path::new(&path).canonicalize().unwrap_or_else(|_| PathBuf::from(&path));
+        too_wide(&real, super::home::home().as_deref(), &self.data)?;
         let (manifest, hash) = read_manifest(Path::new(&path), false)?;
         if manifest.id != *id {
             return Err(refused("the folder's plugin.json names another id"));

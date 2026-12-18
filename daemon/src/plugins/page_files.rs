@@ -24,17 +24,10 @@ pub type GrantOf = Arc<dyn Fn(&Identity) -> Option<Grant> + Send + Sync>;
 /// What a `GET /v/<ticket>/…` serves.
 #[derive(Debug)]
 pub enum Got {
-    Page {
-        bytes: Vec<u8>,
-        path: String,
-        paths: PagePaths,
-    },
+    /// A page file, opened beneath its package: streamed to the page, never read whole into memory.
+    Page { file: std::fs::File, path: String, paths: PagePaths },
     /// A blob, opened: streamed to the page, never read whole into memory.
-    Blob {
-        file: std::fs::File,
-        size: u64,
-        kind: String,
-    },
+    Blob { file: std::fs::File, size: u64, kind: String },
 }
 
 /// Why a page's blob upload was not kept.
@@ -134,14 +127,12 @@ impl PageFiles {
             let (file, blob) = self.blobs.open(&record.id, &asked)?;
             return Some(Got::Blob { file, size: u64::from(blob.size), kind: blob.kind });
         }
-        let (mut file, path) = page_file(&record, &package, rest)?;
-        let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+        let (file, path) = page_file(&record, &package, rest)?;
         let paths = PagePaths {
             package: format!("/v/{ticket}/{}@{}/", record.id.0, record.manifest.version),
             blobs: format!("/v/{ticket}/blob"),
         };
-        Some(Got::Page { bytes, path, paths })
+        Some(Got::Page { file, path, paths })
     }
 
     /// `POST /v/<ticket>/blob?type=<kind>`: a page's upload, kept for its plugin. A guest's ticket reads only.

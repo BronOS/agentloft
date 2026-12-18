@@ -406,7 +406,7 @@ pub fn origin(source: &agentloft_protocol::PluginSource) -> Origin {
 }
 
 /// A repository's address compared without case in the host, a trailing `/` or `.git`.
-fn repo_key(url: &str) -> String {
+pub(crate) fn repo_key(url: &str) -> String {
     let url = url.trim_end_matches('/');
     let url = url.strip_suffix(".git").unwrap_or(url);
     match url.split_once("://") {

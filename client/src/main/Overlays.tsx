@@ -28,6 +28,7 @@ import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
 import type { FrameHandle } from '../plugins/ViewFrame.tsx'
 import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
 import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pressKey, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
+import { giveFrameFocus } from '../plugins/frameFocus.ts'
 import './overlays.css'
 
 type FocusCommand = 'focusLeft' | 'focusRight' | 'focusUp' | 'focusDown'
@@ -100,8 +101,12 @@ function giveKeys(id: OverlayId): void {
   if (p === null) return focus.take(id)
   focus.off()
   const page = () => document.querySelector<HTMLIFrameElement>(`dialog.ovl .vframe[data-placement="${p}"] iframe`)
-  if (page()) page()?.focus()
-  else requestAnimationFrame(() => page()?.focus())
+  const give = () => {
+    const f = page()
+    if (f) giveFrameFocus(f)
+  }
+  if (page()) give()
+  else requestAnimationFrame(give)
 }
 
 /** Opens an entry as an overlay, or brings its running one to the top: with the keys, as the person's act here. */

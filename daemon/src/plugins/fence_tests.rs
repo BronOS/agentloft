@@ -293,6 +293,33 @@ fn the_data_folder_and_system_trees_are_never_beneath_a_grant() {
     }
 }
 
+/// A grant above the data folder may not rename (or remove) a folder holding it, and a lookup that reaches it by a
+/// name no spelling matches (an ancestor renamed by someone else, a bind mount) is refused by identity.
+#[test]
+fn the_data_folder_is_refused_by_identity_whatever_it_is_called() {
+    let w = World::new();
+    let data = w.root().join("x/sub/data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("local-token"), "TOKEN").unwrap();
+    fs::create_dir_all(w.root().join("x/other")).unwrap();
+    for how in hows() {
+        let root = w.open(how, true).never(vec![data.clone()]).unwrap();
+        assert_eq!(root.open_at(&rel("x/sub/data/local-token"), READ).err(), Some(Refusal::Outside), "{how:?}");
+        // The plugin's own write: renaming or removing an ancestor of the data folder is refused.
+        for holder in ["x", "x/sub"] {
+            assert_eq!(root.check_write(&rel(holder)), Err(Refusal::Outside), "{how:?} {holder}");
+        }
+        assert!(root.check_write(&rel("x/other")).is_ok());
+        // Someone else renames the ancestor: the path no longer matches, the identity still does.
+        fs::rename(w.root().join("x/sub"), w.root().join("x/sub2")).unwrap();
+        for p in ["x/sub2/data/local-token", "x/sub2/data"] {
+            assert_eq!(root.open_at(&rel(p), READ).err(), Some(Refusal::Outside), "{how:?} {p}");
+        }
+        assert_eq!(root.check_write(&rel("x/sub2/data/new")), Err(Refusal::Outside), "{how:?}");
+        fs::rename(w.root().join("x/sub2"), w.root().join("x/sub")).unwrap();
+    }
+}
+
 /// A home behind a link (`/home` → `/var/home`) and a linked data folder: refused under the resolved names too, since
 /// the real path of what was opened is spelled the resolved way.
 #[test]

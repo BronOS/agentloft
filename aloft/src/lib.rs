@@ -147,9 +147,15 @@ pub async fn next(ws: &mut Ws, wait: Option<Duration>) -> Result<Value, String> 
 fn describe(answer: &Value) -> String {
     match (answer["error"]["code"].as_str(), answer["error"]["message"].as_str()) {
         (Some("unauthenticated"), _) => "the daemon does not know this caller (AGENTLOFT_TOKEN?)".into(),
-        (Some(code), Some(message)) => format!("{code}: {message}"),
-        _ => format!("unexpected answer: {answer}"),
+        (Some(code), Some(message)) => said(&format!("{code}: {message}")),
+        _ => said(&format!("unexpected answer: {answer}")),
     }
+}
+
+/// Text from outside (the daemon, a plugin's manifest) as it may reach the terminal: no escape sequences, so it sets
+/// no title, no colour and no clipboard.
+pub fn said(message: &str) -> String {
+    command::inert(message.as_bytes())
 }
 
 /// One request; its result, or the daemon's error in words.
@@ -193,6 +199,17 @@ pub async fn open(
 
 #[cfg(test)]
 mod tests {
+    /// What the daemon says reaches the terminal inert: a manifest key holding escape sequences sets no title and no
+    /// clipboard.
+    #[test]
+    fn the_daemons_words_are_printed_inert() {
+        let hostile = "plugin.json: unknown field `x \u{1b}]0;PWNED\u{7}\u{1b}[31mRED`";
+        let said = super::describe(&serde_json::json!({ "error": { "code": "refused", "message": hostile } }));
+        assert!(!said.contains('\u{1b}') && !said.contains('\u{7}'), "{said:?}");
+        assert!(said.starts_with("refused: plugin.json: unknown field"), "{said:?}");
+        assert!(!super::said(hostile).contains('\u{1b}'));
+    }
+
     /// The link is a secret, and every user of the machine can read every process's arguments (`ps`): `aloft`
     /// starts no process at all, so the link can be in none's.
     #[test]

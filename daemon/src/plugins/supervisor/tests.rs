@@ -650,6 +650,21 @@ async fn a_stop_that_panics_still_ends() {
     assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
 }
 
+/// Row 9: a page attached while its backend has failed holds it anyway, so the person's "Start again" starts the
+/// backend the page waits for. Only a page's hold is taken on a failed backend; any other still needs it running.
+#[tokio::test(start_paused = true)]
+async fn a_page_holds_a_failed_backend_so_start_again_starts_it() {
+    let r = crashing();
+    failed(&r).await;
+    assert!(r.sup.hold(&r.key, HoldKind::Timer("t".into())).is_err(), "only a page's hold");
+    let page = r.sup.hold(&r.key, HoldKind::View(agentloft_protocol::InstanceId(9))).expect("a page holds it anyway");
+    let starts = r.launch.starts.lock().unwrap().len();
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    until(&r, HostState::Ready).await;
+    assert_eq!(r.launch.starts.lock().unwrap().len(), starts + 1, "started for the page");
+    drop(page);
+}
+
 /// An update, a turn-off or an uninstall ends a failure: the new code (or the next install) starts afresh.
 #[tokio::test(start_paused = true)]
 async fn an_update_or_an_uninstall_clears_a_failure() {

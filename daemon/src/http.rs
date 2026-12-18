@@ -195,6 +195,8 @@ pub struct Front {
     uploads: Arc<tokio::sync::Semaphore>,
     /// How long an upload's body has to arrive once it is admitted.
     body_deadline: std::time::Duration,
+    /// The `/v/` reads sent at once, across every page.
+    reads: Arc<tokio::sync::Semaphore>,
 }
 
 impl Front {
@@ -209,6 +211,7 @@ impl Front {
             views: None,
             uploads: Arc::new(tokio::sync::Semaphore::new(plugin::UPLOADS_AT_ONCE)),
             body_deadline: plugin::BODY_DEADLINE,
+            reads: Arc::new(tokio::sync::Semaphore::new(plugin::READS_AT_ONCE)),
         }
     }
 

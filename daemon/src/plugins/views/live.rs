@@ -78,12 +78,37 @@ struct Inner {
     /// The close questions waiting for an answer, by id.
     asks: HashMap<u32, Ask>,
     last_ask: u32,
-    /// Each backend's state as last told, to tell a crash (running, then absent) from a stop on purpose.
-    hosts: HashMap<HostKey, HostState>,
+    /// Each backend's state as last told, with its run's marks, to tell a crash (running, then absent) from a stop on
+    /// purpose, and a new run from the one seen.
+    hosts: HashMap<HostKey, Seen>,
     /// Backends that crashed and wait out their backoff: their views read `restarting`.
     crashed: HashSet<HostKey>,
     /// The number of the last `view.connect` attempt.
     last_link: u64,
+}
+
+/// A backend as last told: its state, when it got there, and its process.
+struct Seen {
+    state: HostState,
+    since: String,
+    pid: Option<u32>,
+}
+
+impl Seen {
+    fn running(&self) -> bool {
+        matches!(self.state, HostState::Starting | HostState::Ready)
+    }
+
+    /// Whether `now`, running, is another run than this one, also running: its end and start were missed (a follower
+    /// that lagged over a whole restart, row 24). A run's pid holds while it lives, and its `since` holds within a
+    /// state; a ready run never starts again.
+    fn ended_unseen(&self, now: &Seen) -> bool {
+        self.running()
+            && now.running()
+            && ((self.pid.is_some() && now.pid.is_some() && self.pid != now.pid)
+                || (self.state == now.state && self.since != now.since)
+                || (self.state == HostState::Ready && now.state == HostState::Starting))
+    }
 }
 
 /// A placement's handle. Sub ids start again on each run, so a handle is good only on the run that took it.
@@ -282,10 +307,14 @@ impl Live {
             .filter(|r| host_key(&record, r.project.as_ref()) == key)
             .collect();
         let state = change.host.state;
+        // The run now current, if any: a late "ended" leaves its handles alone.
+        let current = self.hosts.subs(&key);
         let replay = {
             let mut inner = self.inner();
-            let before = inner.hosts.insert(key.clone(), state);
-            let was_running = matches!(before, Some(HostState::Starting | HostState::Ready));
+            let now = Seen { state, since: change.host.since.clone(), pid: change.host.pid };
+            let missed = inner.hosts.get(&key).is_some_and(|before| before.ended_unseen(&now));
+            let before = inner.hosts.insert(key.clone(), now);
+            let was_running = before.as_ref().is_some_and(Seen::running);
             if state == HostState::Absent && was_running {
                 inner.crashed.insert(key.clone());
             } else if state != HostState::Absent {
@@ -294,23 +323,25 @@ impl Live {
             let ids: BTreeSet<PlacementId> = placements.iter().map(|r| r.id).collect();
             let mine: Vec<InstanceId> =
                 inner.instances.of_all().filter(|i| ids.contains(&i.placement)).map(|i| i.id).collect();
-            match state {
-                // A run ended or ends: the next one knows none of its pages, nor its handles.
-                HostState::Absent | HostState::Failed | HostState::Stopping => {
-                    inner.subs.retain(|_, h| h.key != key);
-                    for id in &mine {
-                        if let Some(i) = inner.instances.by_id(*id) {
-                            i.link = Link::None;
-                        }
+            // A run ended or ends, seen or not: the next one knows none of its pages, nor its handles.
+            if missed || matches!(state, HostState::Absent | HostState::Failed | HostState::Stopping) {
+                let of_current = |h: &Handle| {
+                    current.as_ref().is_some_and(|now| h.run.upgrade().is_some_and(|then| Arc::ptr_eq(now, &then)))
+                };
+                inner.subs.retain(|_, h| h.key != key || of_current(h));
+                for id in &mine {
+                    if let Some(i) = inner.instances.by_id(*id) {
+                        i.link = Link::None;
                     }
-                    Vec::new()
                 }
+            }
+            match state {
                 // A run is ready: every page it does not know yet, however it got here (§3: instances stay mounted).
                 HostState::Ready => mine
                     .into_iter()
                     .filter(|id| inner.instances.by_id(*id).is_some_and(|i| i.link == Link::None))
                     .collect(),
-                HostState::Starting => Vec::new(),
+                HostState::Absent | HostState::Failed | HostState::Stopping | HostState::Starting => Vec::new(),
             }
         };
         for r in &placements {
@@ -328,6 +359,14 @@ impl Live {
     /// drops notifications, so once the connect is answered what changed meanwhile follows: a page gone is
     /// disconnected, one shown or hidden is told so. A failed connect is tried again by the next run that is ready.
     fn connect(&self, key: &HostKey, instance: InstanceId) {
+        if let Some(linking) = self.linking(key, instance) {
+            tokio::spawn(linking);
+        }
+    }
+
+    /// [`connect`](Self::connect)'s work, as a future the caller runs: `None` when a connect is already on its way or
+    /// failed at once.
+    fn linking(&self, key: &HostKey, instance: InstanceId) -> Option<BoxFuture<'static, ()>> {
         let found = {
             let mut inner = self.inner();
             inner.last_link += 1;
@@ -342,17 +381,17 @@ impl Live {
                 _ => None,
             }
         };
-        let Some((placement, from, shown, guest, attempt)) = found else { return };
+        let (placement, from, shown, guest, attempt) = found?;
         let r = self.placements.placement(placement);
         let host = r.as_ref().and_then(|r| self.host_of(r));
         let (Some(r), Some(host), Some(from)) = (r, host, from) else {
             self.link_failed(instance, attempt);
-            return;
+            return None;
         };
         let params = if guest { None } else { r.params.clone() };
         let what = CallPayload::ViewConnect { instance, placement, view: r.view.clone(), host, params, shown };
         let (me, key) = (self.clone(), key.clone());
-        tokio::spawn(async move {
+        Some(Box::pin(async move {
             let answered =
                 me.hosts.call(key.clone(), what, Some(from), Instant::now() + CONNECT_DEADLINE).await.is_ok();
             let unheld = me.inner().instances.by_id(instance).is_some_and(|i| i.hold.is_none());
@@ -385,7 +424,7 @@ impl Live {
                 Some(Some(false)) if shown => me.hosts.notify(&key, CallPayload::ViewHidden { instance }, None),
                 _ => {}
             }
-        });
+        }))
     }
 
     fn link_failed(&self, instance: InstanceId, attempt: u64) {
@@ -499,12 +538,54 @@ impl Live {
     fn ended(&self, ended: Vec<Instance>) {
         if !ended.is_empty() {
             self.tick();
+            self.settle_asks(&ended.iter().map(|i| i.placement).collect());
         }
         for i in ended {
             if let Some(key) = self.key_of(i.placement) {
                 self.hosts.notify(&key, CallPayload::ViewDisconnect { instance: i.id }, None);
             }
         }
+    }
+
+    /// The close questions on `placements` follow what is left to ask about (row 31): a window whose unsaved page
+    /// went clean, was detached or disconnected is asked no more, and hears the question end. A question with nobody
+    /// left to ask is answered "close": nothing unsaved stands in the way.
+    fn settle_asks(&self, placements: &BTreeSet<PlacementId>) {
+        let mut told = Vec::new();
+        {
+            let mut inner = self.inner();
+            let Inner { asks, instances, .. } = &mut *inner;
+            for (&id, ask) in asks.iter_mut().filter(|(_, a)| placements.contains(&a.placement)) {
+                let still: HashSet<ConnectionId> = instances.dirty(ask.placement).into_iter().collect();
+                told.extend(ask.asked.iter().filter(|c| !still.contains(c)).map(|&c| (c, ask.placement, id)));
+                ask.asked.retain(|c| still.contains(c));
+                if ask.asked.is_empty()
+                    && let Some(answer) = ask.answer.take()
+                {
+                    let _ = answer.send(true);
+                }
+            }
+        }
+        for (connection, placement, ask) in told {
+            self.fanout.to(connection, &mut |_, outbox| {
+                outbox.send_event::<agentloft_protocol::ViewAskEnded>(&ViewAskCloseData { placement, ask });
+            });
+        }
+    }
+
+    /// Closes `plugin`'s placements outside `keep` (its settings pages too with `settings`); its backend hears
+    /// `closed { how: "plugin" }`, and the guests who saw one hear it go.
+    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>, settings: bool) {
+        let saw: BTreeSet<PlacementId> =
+            self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
+        let mut closed = self.placements.close_plugin(plugin, keep);
+        if settings {
+            closed.extend(self.placements.forget_settings(plugin));
+        }
+        for r in closed {
+            self.gone(&r, "plugin", saw.contains(&r.id));
+        }
+        self.prune_tickets();
     }
 
     fn key_of(&self, id: PlacementId) -> Option<HostKey> {
@@ -534,7 +615,25 @@ impl Live {
         }
         let subs = self.hosts.subs(by).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "the backend stopped"))?;
         let sub = subs.add(|| {}).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no subscription ids left"))?;
-        self.inner().subs.insert(id, Handle { key: by.clone(), sub, run: Arc::downgrade(&subs) });
+        // Checked again under the lock: a caller that took this run's handle meanwhile wins, and the sub added here
+        // goes, so no sub is left open that nothing would ever signal.
+        let theirs = {
+            let mut inner = self.inner();
+            let current = inner.subs.get(&id).filter(|h| {
+                &h.key == by && h.run.upgrade().is_some_and(|run| Arc::ptr_eq(&run, &subs)) && subs.is_open(h.sub)
+            });
+            match current {
+                Some(h) => Some(h.sub),
+                None => {
+                    inner.subs.insert(id, Handle { key: by.clone(), sub, run: Arc::downgrade(&subs) });
+                    None
+                }
+            }
+        };
+        if let Some(theirs) = theirs {
+            subs.remove(sub);
+            return Ok((theirs, false));
+        }
         Ok((sub, true))
     }
 
@@ -658,16 +757,11 @@ impl Views for Live {
     fn removed(&self, plugin: &PluginId) {
         let record = self.records.plugin(plugin);
         let keep = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
-        let saw: BTreeSet<PlacementId> =
-            self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
-        let mut closed = self.placements.close_plugin(plugin, &keep);
-        if record.is_none() {
-            closed.extend(self.placements.forget_settings(plugin));
-        }
-        for r in closed {
-            self.gone(&r, "plugin", saw.contains(&r.id));
-        }
-        self.prune_tickets();
+        self.close_plugin(plugin, &keep, record.is_none());
+    }
+
+    fn updated(&self, plugin: &PluginId) {
+        self.close_plugin(plugin, &BTreeSet::new(), true);
     }
 
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
@@ -895,10 +989,10 @@ impl Views for Live {
             message_rules(&p.data)?;
             let r = self.placements.placement(p.placement).ok_or_else(|| refused("no such placement"))?;
             let record = self.records.plugin(&r.plugin).ok_or_else(|| refused("no such placement"))?;
-            let from = self.with_mine(connection, p.placement, p.instance, |i| i.from.clone())?;
-            Ok((host_key(&record, r.project.as_ref()), from))
+            let (from, known) = self.with_mine(connection, p.placement, p.instance, |i| (i.from.clone(), i.link))?;
+            Ok((host_key(&record, r.project.as_ref()), from, known))
         })();
-        let (key, from) = match checked {
+        let (key, from, known) = match checked {
             Ok(v) => v,
             Err(e) => return std::future::ready(Err(e)).boxed(),
         };
@@ -908,8 +1002,17 @@ impl Views for Live {
         // A plain message waits at most 10 s for the handler; a request, the page's own deadline (S26).
         let deadline = if p.req.is_some() { deadline } else { deadline.min(Instant::now() + MESSAGE_DEADLINE) };
         let what = CallPayload::ViewMessage { instance: p.instance, data: p.data, gesture: p.gesture, req: p.req };
-        let call = self.hosts.call(key, what, from, deadline);
-        async move { call.await.map(|_| ()) }.boxed()
+        // A run that does not know the page yet is told it first (should 6): the message would start a cold
+        // backend, and reach it before the connect its ready sends.
+        let linking = if known == Link::None { self.linking(&key, p.instance) } else { None };
+        let hosts = self.hosts.clone();
+        async move {
+            if let Some(linking) = linking {
+                linking.await;
+            }
+            hosts.call(key, what, from, deadline).await.map(|_| ())
+        }
+        .boxed()
     }
 
     fn deliver(&self, by: &HostKey, p: HostViewsPostParams) -> Result<(), WireError> {
@@ -935,6 +1038,9 @@ impl Views for Live {
             .with_mine(connection, p.placement, p.instance, |i| std::mem::replace(&mut i.dirty, p.dirty) != p.dirty)?;
         if changed {
             self.changed(p.placement);
+            if !p.dirty {
+                self.settle_asks(&BTreeSet::from([p.placement]));
+            }
         }
         Ok(())
     }

@@ -406,6 +406,71 @@ pub struct Root {
     /// agentloft's data folder (as spelled and as resolved): never handed out beneath any grant, nor are the system
     /// trees (`outside::never_granted`), whatever the grant covers.
     never: Vec<PathBuf>,
+    /// The data folder held open, and its identity: compared on every lookup's way up to the root, so a new name for
+    /// an ancestor (a rename) or a bind mount is no way around it.
+    never_dirs: std::sync::Arc<Vec<OwnedFd>>,
+    never_ids: Vec<Id>,
+    /// The root folder's identity, where a walk up stops.
+    root_id: Id,
+}
+
+/// A folder's identity: its device and inode, whatever it is called now.
+type Id = (u64, u64);
+
+/// How a folder is opened only to be named or walked through.
+#[cfg(target_os = "linux")]
+const HOLD: c_int = libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC;
+#[cfg(not(target_os = "linux"))]
+const HOLD: c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+
+/// The identity of an open descriptor, and whether it is a folder.
+fn id_of(fd: BorrowedFd) -> Result<(Id, bool), Refusal> {
+    // SAFETY: `st` is written by fstat on success; the descriptor is open.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err(Refusal::from_io(&io::Error::last_os_error()));
+    }
+    // The widths differ between systems.
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+    let id = (st.st_dev as u64, st.st_ino as u64);
+    Ok((id, st.st_mode & libc::S_IFMT == libc::S_IFDIR))
+}
+
+/// The identity of `name` in `dir` (not following a link), and whether it is a folder; `None` when there is none.
+fn id_at(dir: BorrowedFd, name: &OsStr) -> Result<Option<(Id, bool)>, Refusal> {
+    let c = CString::new(name.as_bytes()).map_err(|_| Refusal::BadPath)?;
+    // SAFETY: as in `id_of`; a valid descriptor and C string.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatat(dir.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+        let e = io::Error::last_os_error();
+        return if e.kind() == io::ErrorKind::NotFound { Ok(None) } else { Err(Refusal::from_io(&e)) };
+    }
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+    let id = (st.st_dev as u64, st.st_ino as u64);
+    Ok(Some((id, st.st_mode & libc::S_IFMT == libc::S_IFDIR)))
+}
+
+/// Walks up from the folder `from` by `..`, the tree as it is now: `Err(Outside)` when a folder met is one of
+/// `never`; it stops at `stop` (a root's identity, `Ok`) or at the top of the tree (`Ok` with no `stop`, else
+/// `Err(Outside)`: the folder is no longer beneath the root).
+fn walk_up(from: BorrowedFd, never: &[Id], stop: Option<Id>) -> Result<(), Refusal> {
+    let mut cur = openat(from, OsStr::new("."), HOLD, 0).map_err(|e| Refusal::from_io(&e))?;
+    let (mut id, _) = id_of(cur.as_fd())?;
+    for _ in 0..4096 {
+        if never.contains(&id) {
+            return Err(Refusal::Outside);
+        }
+        if Some(id) == stop {
+            return Ok(());
+        }
+        let up = openat(cur.as_fd(), OsStr::new(".."), HOLD, 0).map_err(|e| Refusal::from_io(&e))?;
+        let (up_id, _) = id_of(up.as_fd())?;
+        if up_id == id {
+            return if stop.is_some() { Err(Refusal::Outside) } else { Ok(()) };
+        }
+        (cur, id) = (up, up_id);
+    }
+    Err(Refusal::Outside)
 }
 
 impl Root {
@@ -432,7 +497,18 @@ impl Root {
         if how == How::Kernel {
             kernel::probe(dir.as_fd())?;
         }
-        let root = Root { dir, real, write, also, how, never: Vec::new() };
+        let (root_id, _) = id_of(dir.as_fd())?;
+        let root = Root {
+            dir,
+            real,
+            write,
+            also,
+            how,
+            never: Vec::new(),
+            never_dirs: Default::default(),
+            never_ids: Vec::new(),
+            root_id,
+        };
         root.refuse_never(&RelPath::root())?;
         Ok(root)
     }
@@ -440,9 +516,63 @@ impl Root {
     /// The same root, refusing `data` (agentloft's data folder, its spellings) beneath it as well; the root itself in it
     /// is refused.
     pub fn never(mut self, data: Vec<PathBuf>) -> Result<Root, Refusal> {
+        let mut dirs = Vec::new();
+        for path in &data {
+            let Ok(c) = CString::new(path.as_os_str().as_bytes()) else { continue };
+            // SAFETY: a valid C string; the descriptor is owned below.
+            let fd = unsafe { libc::open(c.as_ptr(), HOLD | libc::O_NOFOLLOW) };
+            if fd >= 0 {
+                // SAFETY: just opened, owned by nobody else.
+                let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+                let (id, _) = id_of(fd.as_fd())?;
+                if !self.never_ids.contains(&id) {
+                    self.never_ids.push(id);
+                    dirs.push(fd);
+                }
+            }
+        }
         self.never = data;
+        self.never_dirs = std::sync::Arc::new(dirs);
         self.refuse_never(&RelPath::root())?;
+        // The root itself in the data folder (by any name, a bind mount too): every folder above it, by identity.
+        walk_up(self.dir.as_fd(), &self.never_ids, None)?;
         Ok(self)
+    }
+
+    /// Refuses what `opened` holds when the data folder is on its way up to the root, compared by identity on the tree
+    /// as it is now (a renamed ancestor changes nothing). A file's own folder is opened again by its real names and
+    /// must still hold that very file, or the answer is refused (it moved meanwhile: fail closed).
+    fn refuse_held(&self, opened: &Opened) -> Result<(), Refusal> {
+        if self.never_ids.is_empty() {
+            return Ok(());
+        }
+        let (id, dir) = id_of(opened.fd.as_fd())?;
+        if dir {
+            return walk_up(opened.fd.as_fd(), &self.never_ids, Some(self.root_id));
+        }
+        let (parent, leaf) = opened.real.split_leaf().ok_or(Refusal::Outside)?;
+        let folder = self.open_beneath(&parent, HOLD)?;
+        match id_at(folder.fd.as_fd(), leaf)? {
+            Some((now, _)) if now == id => walk_up(folder.fd.as_fd(), &self.never_ids, Some(self.root_id)),
+            _ => Err(Refusal::Outside),
+        }
+    }
+
+    /// Refuses a write in the data folder by identity, and one that would move or remove a folder holding it (renaming
+    /// an ancestor gives the data folder a name no spelling matches): walks up from the data folder looking for `real`.
+    fn refuse_holder(&self, real: &RelPath) -> Result<(), Refusal> {
+        if self.never_dirs.is_empty() {
+            return Ok(());
+        }
+        let Some((parent, leaf)) = real.split_leaf() else { return Ok(()) };
+        let folder = self.open_beneath(&parent, HOLD)?;
+        // Nothing is written in the data folder by a name no spelling matches.
+        walk_up(folder.fd.as_fd(), &self.never_ids, Some(self.root_id))?;
+        let Some((id, true)) = id_at(folder.fd.as_fd(), leaf)? else { return Ok(()) };
+        for data in self.never_dirs.iter() {
+            walk_up(data.as_fd(), &[id], None)?;
+        }
+        Ok(())
     }
 
     /// Refuses `real` (a real path beneath the root) when it is the data folder or a system tree, or beneath one.
@@ -470,6 +600,7 @@ impl Root {
     pub fn open_at(&self, rel: &RelPath, flags: c_int) -> Result<Opened, Refusal> {
         let opened = self.open_beneath(rel, flags)?;
         self.refuse_never(&opened.real)?;
+        self.refuse_held(&opened)?;
         Ok(opened)
     }
 
@@ -525,7 +656,8 @@ impl Root {
         if !may_write(real, &self.also) {
             return Err(Refusal::Denied);
         }
-        self.refuse_never(real)
+        self.refuse_never(real)?;
+        self.refuse_holder(real)
     }
 
     /// The root's own descriptor, for the `*at` calls of an operation.
