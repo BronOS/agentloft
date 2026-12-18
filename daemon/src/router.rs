@@ -725,7 +725,7 @@ mod tests {
             })
             .map(|m| m.name)
             // A plugin's grant and guests' sight widen with an approval of their own.
-            .chain(["plugin.settings.grant", "plugin.visibility"])
+            .chain(["plugin.approve", "plugin.settings.grant", "plugin.visibility"])
             .collect();
         assert!(widening.contains(&"access.pairLink") && widening.contains(&"access.invite"), "{widening:?}");
         for method in widening {

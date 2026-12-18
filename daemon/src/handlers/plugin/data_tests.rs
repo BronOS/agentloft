@@ -147,6 +147,7 @@ pub(crate) fn rig_with(names: &[&str], locked: bool, index_url: Option<String>) 
         store: d.plugin_store(),
         model: d.clone(),
         daemon: Default::default(),
+        port: 0,
     };
     let plugins = Plugins::open(&deps).unwrap();
     let hosts = Arc::new(Running::default());
