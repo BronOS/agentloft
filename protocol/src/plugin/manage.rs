@@ -518,39 +518,33 @@ method!(PluginLog, "plugin.log", "The tail of a plugin's log.", PluginRead, Plug
     Target::Plugin(p.plugin.clone())
 });
 
-/// A settings field as `plugin.settings.get` shows it: the manifest's field with its saved value. `folder`,
-/// `program` and `host` are saved through `plugin.settings.grant`, the rest through `plugin.settings.set`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+/// A settings field as `plugin.settings.get` shows it: the manifest's declaration as it is, with its saved value.
+/// `folder`, `program`, `host` and `argv` are saved through `plugin.settings.grant` (each names something to
+/// reach), the rest through `plugin.settings.set`.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct SettingField {
-    pub key: String,
-    pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub help: Option<String>,
-    #[serde(rename = "type")]
-    #[ts(rename = "type")]
-    pub kind: super::FieldType,
-    /// `choice` only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub choices: Option<Vec<String>>,
-    /// `folder` only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub access: Option<super::Access>,
-    pub per_project: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub default: Option<serde_json::Value>,
+    #[serde(flatten)]
+    pub field: super::Field,
     /// The saved value (the project's own where it has one, else the all-projects value); never a secret's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value: Option<serde_json::Value>,
     /// `secret` only: whether a value is saved.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub set: Option<bool>,
+}
+
+/// By hand: the declaration refuses unknown fields, so `value` and `set` are taken out before it reads the rest.
+impl<'de> Deserialize<'de> for SettingField {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let mut map = serde_json::Map::deserialize(d)?;
+        let value = map.remove("value");
+        let set = map.remove("set").map(serde_json::from_value).transpose().map_err(D::Error::custom)?;
+        let field = serde_json::from_value(serde_json::Value::Object(map)).map_err(D::Error::custom)?;
+        Ok(SettingField { field, value, set })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
