@@ -31,8 +31,9 @@ function removeTree(dir: string) {
 const STALE_MS = 3 * 60 * 60 * 1000
 let swept = false
 
-/** Removes the data folders a run stopped before its cleanup (a timeout, a kill) left behind: only this fixture's (a
- * `home` and a store inside; the desktop fixture's have `h`), and only hours old, so no live run loses its folder. */
+/** Removes the folders a run stopped before its cleanup (a timeout, a kill) left behind: only this fixture's (`home`
+ * beside a data folder `d` with a store in it; the desktop fixture's have `h`), and only hours old, so no live run loses
+ * its folder. */
 function sweepStale() {
   if (swept) return
   swept = true
@@ -41,7 +42,7 @@ function sweepStale() {
     const dir = join('/tmp', name)
     try {
       if (Date.now() - statSync(dir).mtimeMs < STALE_MS) continue
-      if (!existsSync(join(dir, 'home')) || !existsSync(join(dir, 'agentloft.db'))) continue
+      if (!existsSync(join(dir, 'home')) || !existsSync(join(dir, 'd', 'agentloft.db'))) continue
       removeTree(dir)
     } catch {
       // Another run's, or gone meanwhile.
@@ -67,7 +68,7 @@ export type Seeded = { project: ProjectId; other: ProjectId; tabs: TerminalId[] 
 export type Daemon = {
   /** The canonical origin, `http://localhost:<port>`; the same across restarts, so stored credentials still apply. */
   url: string
-  /** The data folder; HOME is its `home` subfolder. */
+  /** The data folder; HOME is `home` beside it, never inside: the daemon grants nothing beneath its data folder. */
   dataDir: string
   /** HOME for the daemon's shells: a place for test projects. */
   home: string
@@ -171,8 +172,11 @@ export type PluginKnobs = {
 export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs } = {}): Promise<Daemon> {
   // Under /tmp, not the macOS temp folder: the socket path must stay short.
   if (!opts.dataDir) sweepStale()
-  const dataDir = opts.dataDir ?? mkdtempSync('/tmp/al-e2e-')
-  const home = join(dataDir, 'home')
+  // The run's folder holds the data folder `d` and HOME side by side; a given data folder gets its HOME beside it.
+  const root = opts.dataDir ? dirname(opts.dataDir) : mkdtempSync('/tmp/al-e2e-')
+  const dataDir = opts.dataDir ?? join(root, 'd')
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+  const home = join(root, 'home')
   mkdirSync(home, { recursive: true })
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -285,9 +289,9 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
       for (const c of clients.splice(0)) c.close()
       await exited(child)
       if (opts.dataDir) return
-      removeTree(dataDir)
+      removeTree(root)
       // Killed past its wait, the daemon may still be on its way out: whatever it writes then goes when it exits.
-      if (child.exitCode === null && child.signalCode === null) child.once('exit', () => removeTree(dataDir))
+      if (child.exitCode === null && child.signalCode === null) child.once('exit', () => removeTree(root))
     },
   }
 }
