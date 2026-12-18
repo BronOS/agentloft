@@ -23,10 +23,12 @@ index lives, and what uninstall removes.
 - **Linked folder** (development): read in place, only from the trusted device or the local shell, never by an agent
   or a guest. The folder is read again at each start and Restart; if its approval words gain any line, the old
   manifest and the old grants stay in force until the person approves.
-- **Who approves.** Any owner device may approve an install from git or the index; a linked folder only the
-  trusted device or the local shell. From a desktop window, approving an install also needs the system's own
-  dialog, worded by the app's main process from its own read of the staged plugin, never from the page (as
-  ADR 0023 does for pairing and invites). Linking only stages: nothing runs and nothing is granted until the approval.
+- **Who approves.** Any owner device may approve an install from git or the index; a linked folder only the trusted
+  device or the local shell. From a desktop window, approving an install also needs the system's own dialog, worded by
+  the app's main process from its own read of the staged plugin, never from the page (as ADR 0023 does for pairing and
+  invites). Linking only stages: nothing runs and nothing is granted until the approval. A stage belongs to the owner
+  device that made it and other owner devices do not see it; the local shell may read and act on any device's stage,
+  which is how the main process reads one for that dialog.
 - **On per project.** A plugin is turned on project by project. "On in every project" covers the projects that
   exist; a new project starts with no plugin on, so its files are not handed to plugins without a person's action. A
   plugin on in no project does not run.

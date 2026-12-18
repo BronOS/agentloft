@@ -30,9 +30,11 @@ Beyond foundations' first list, 1.0 holds:
   dialog in 3.3).
 - **UI:** a view handle (close, raise, reveal, title, badge, frame buttons, the outcome of its close); view instances
   with `From`; the `settings` host; the `viewFrame` action place; actions on another plugin's typed overlay
-  (`overlayType`, `overlayTypes`); action state per target; setup steps (a step's button runs the plugin's
-  `setup(step, from)`) and an "it works" check; `terminals.reveal`. The `terminals.read` right is names, list,
-  watch and reveal, never a terminal's content, and its approval words say so.
+  (`overlayType`, `overlayTypes`); a plugin opens as typed overlays only its own views, the type being core's `file`,
+  its own, or one of a service it provides, uses or collects (another plugin's view is reached through a service);
+  action state per target; setup steps (a step's button runs the plugin's `setup(step, from)`) and an "it works"
+  check; `terminals.reveal`. The `terminals.read` right is names, list, watch and reveal, never a terminal's content,
+  and its approval words say so.
 - **In a page:** `setDirty`, `onKey`, `onEscape`, `openUrl`, `copy`, `blobUrl`, `request`, the theme, reconnect
   without a reload.
 - **Conventions:** plural namespaces; `watch` is state (a snapshot, then changes) and `on` is happenings; ids are
