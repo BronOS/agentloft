@@ -4,7 +4,8 @@
 // own. A guest gets the rows only. `!` on ▾ marks a member out of sight that needs the person.
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { Item, TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalItem as Item, TerminalTop as Top } from '@agentloft/sdk/layout.ts'
 import { useState } from 'react'
 import { useHere, useWin } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'

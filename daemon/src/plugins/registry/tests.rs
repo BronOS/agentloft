@@ -1,0 +1,279 @@
+use std::sync::Arc;
+
+use agentloft_protocol::{PluginId, PluginSource, ProjectId};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::domain::SqlDomains;
+use crate::plugins::knobs::Knobs;
+use crate::ports::{Projects, SystemClock};
+
+struct World {
+    plugins: Arc<Plugins>,
+    domains: Arc<SqlDomains>,
+    _data: tempfile::TempDir,
+    folders: tempfile::TempDir,
+}
+
+impl World {
+    fn new() -> World {
+        let data = tempfile::tempdir().unwrap();
+        let folders = tempfile::tempdir().unwrap();
+        let domains = Arc::new(SqlDomains::memory(Arc::new(SystemClock)).unwrap());
+        for p in ["p1", "p2"] {
+            std::fs::create_dir(folders.path().join(p)).unwrap();
+        }
+        let w = World { plugins: Plugins::open(&deps(&domains, data.path())).unwrap(), domains, _data: data, folders };
+        w.add_project("p1");
+        w.add_project("p2");
+        w
+    }
+
+    /// Adds the project whose folder is `name`, answering its id.
+    fn add_project(&self, name: &str) -> ProjectId {
+        let dir = self.folders.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        Projects::add(&*self.domains, dir).unwrap().id
+    }
+
+    fn project(&self, name: &str) -> ProjectId {
+        let dir = self.folders.path().join(name);
+        Projects::add(&*self.domains, dir).unwrap().id
+    }
+
+    fn reopen(&self) -> Arc<Plugins> {
+        Plugins::open(&deps(&self.domains, self._data.path())).unwrap()
+    }
+}
+
+fn deps(domains: &Arc<SqlDomains>, data: &Path) -> Deps {
+    Deps {
+        data: data.to_path_buf(),
+        clock: Arc::new(SystemClock),
+        knobs: Arc::new(Knobs::default()),
+        records: domains.clone(),
+        store: domains.plugin_store(),
+        model: domains.clone(),
+        daemon: Default::default(),
+        port: 0,
+    }
+}
+
+fn manifest(id: &str, extra: Value) -> Value {
+    let mut m = json!({
+        "api": 2, "id": id, "name": "N", "version": "1.0.0", "sdk": "^1.0", "scope": "app", "main": "main.ts",
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    m
+}
+
+/// A linked folder holding `m`.
+fn folder(m: &Value) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), m);
+    std::fs::write(dir.path().join("main.ts"), "export default {}").unwrap();
+    dir
+}
+
+fn write(dir: &Path, m: &Value) {
+    std::fs::write(dir.join("plugin.json"), serde_json::to_vec_pretty(m).unwrap()).unwrap();
+}
+
+fn link(w: &World, dir: &Path, enable_in: Option<ProjectId>) -> PluginRow {
+    let (manifest, hash) = read_manifest(dir, false).unwrap();
+    w.plugins
+        .install(Install {
+            manifest,
+            hash,
+            source: PluginSource::Linked { path: dir.to_str().unwrap().into() },
+            package: None,
+            enable_in,
+            delete_old_data: false,
+        })
+        .unwrap()
+}
+
+fn id(s: &str) -> PluginId {
+    PluginId(s.into())
+}
+
+#[test]
+fn an_install_becomes_a_record_and_survives_a_restart() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let dir =
+        folder(&manifest("dev.a.b", json!({ "contributes": { "commands": [{ "name": "bee", "summary": "s" }] } })));
+    link(&w, dir.path(), Some(p1.clone()));
+    let r = w.plugins.record(&id("dev.a.b")).expect("a record");
+    assert!(r.linked && r.on.contains(&p1));
+    assert_eq!(w.plugins.on_in(&p1), [id("dev.a.b")]);
+    assert_eq!(w.plugins.command("bee"), Some(id("dev.a.b")));
+    assert_eq!(w.plugins.package_dir(&id("dev.a.b")).unwrap(), dir.path());
+    assert!(w.plugins.data_dir(&id("dev.a.b"), Some(&p1)).unwrap().ends_with(format!("dev.a.b/projects/{}", p1.0)));
+    assert_eq!(w.plugins.data_dir(&id("x.y"), None), None, "an unknown plugin has none");
+    let again = w.reopen();
+    assert_eq!(again.row(&id("dev.a.b")).unwrap().on, [p1].into());
+    assert_eq!(again.command("bee"), Some(id("dev.a.b")));
+}
+
+#[test]
+fn a_new_project_starts_with_no_plugin_on() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), None);
+    let changed = w.plugins.enable(&id("dev.a.b"), None, true).unwrap();
+    assert_eq!(changed.len(), 2, "every current project");
+    let p3 = w.add_project("p3");
+    assert!(!w.plugins.record(&id("dev.a.b")).unwrap().on.contains(&p3));
+    assert!(w.plugins.enable(&id("dev.a.b"), Some(&ProjectId("nope".into())), true).is_err());
+    w.plugins.enable(&id("dev.a.b"), None, false).unwrap();
+    assert!(w.plugins.record(&id("dev.a.b")).unwrap().on.is_empty());
+}
+
+#[test]
+fn a_linked_plugin_adding_run_sh_cannot_run_it() {
+    let w = World::new();
+    let base = manifest("dev.a.b", json!({ "capabilities": { "net": ["api.example.com"] } }));
+    let dir = folder(&base);
+    link(&w, dir.path(), Some(w.project("p1")));
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::Current, "unchanged");
+    let wider = manifest("dev.a.b", json!({ "capabilities": { "net": ["api.example.com"], "run": ["sh"] } }));
+    write(dir.path(), &wider);
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::NeedsApproval);
+    let r = w.plugins.record(&id("dev.a.b")).unwrap();
+    assert!(!r.rights.run, "the old grants stay in force");
+    assert!(r.manifest.capabilities.run.is_empty());
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().state, RowState::NeedsApproval);
+    let (_, hash) = w.plugins.pending(&id("dev.a.b")).unwrap();
+    assert!(w.plugins.approve_pending(&id("dev.a.b"), "another").is_err(), "bound to the manifest's hash");
+    w.plugins.approve_pending(&id("dev.a.b"), &hash).unwrap();
+    assert!(w.plugins.record(&id("dev.a.b")).unwrap().rights.run);
+}
+
+#[test]
+fn a_narrowing_needs_no_approval() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({ "capabilities": { "net": ["public"] } })));
+    link(&w, dir.path(), Some(w.project("p1")));
+    assert!(w.plugins.record(&id("dev.a.b")).unwrap().rights.net_public);
+    write(dir.path(), &manifest("dev.a.b", json!({ "version": "1.0.1" })));
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::Current);
+    let r = w.plugins.record(&id("dev.a.b")).unwrap();
+    assert!(!r.rights.net_public);
+    assert_eq!(r.manifest.version, "1.0.1");
+}
+
+#[test]
+fn a_linked_folder_that_gains_a_link_out_is_refused() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    std::os::unix::fs::symlink("/etc/passwd", dir.path().join("x")).unwrap();
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap_err().code, ErrorCode::Refused);
+}
+
+#[test]
+fn uninstall_keeps_data_unless_asked() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let app = crate::plugins::storage::Scope::App;
+    w.plugins.storage.set("dev.a.b", &app, "k", "1", &crate::plugins::storage::Expect::Any).unwrap();
+    w.plugins.uninstall(&id("dev.a.b"), false).unwrap();
+    assert!(w.plugins.record(&id("dev.a.b")).is_none(), "nobody from now on");
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().state, RowState::Removed);
+    assert_eq!(w.plugins.storage.get("dev.a.b", &app, "k").unwrap().map(|(v, _)| v).as_deref(), Some("1"));
+    assert!(matches!(w.plugins.before(&id("dev.a.b")), super::super::install::Before::Removed { .. }));
+    link(&w, dir.path(), None);
+    w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
+    assert!(w.plugins.row(&id("dev.a.b")).is_none());
+    assert!(!matches!(w.plugins.storage.get("dev.a.b", &app, "k"), Ok(Some(_))), "its storage went with it");
+    assert!(dir.path().join("plugin.json").exists(), "a linked folder is never deleted");
+}
+
+#[test]
+fn a_revoked_plugin_stops() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(p1.clone()));
+    w.plugins.revoke(&id("dev.a.b"), "it sends your files away").unwrap();
+    assert!(w.plugins.record(&id("dev.a.b")).is_none());
+    assert_eq!(w.plugins.row(&id("dev.a.b")).unwrap().revoked_reason.as_deref(), Some("it sends your files away"));
+    assert!(w.plugins.enable(&id("dev.a.b"), Some(&p1), true).is_err());
+    assert!(w.reopen().record(&id("dev.a.b")).is_none(), "and after a restart");
+}
+
+#[test]
+fn an_aware_plugin_is_hidden_until_marked() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let plain = folder(&manifest("dev.a.b", json!({})));
+    link(&w, plain.path(), Some(p1.clone()));
+    assert!(w.plugins.visibility(&id("dev.a.b"), &p1, true).is_err(), "not written for guests");
+    let aware = folder(&manifest("dev.a.c", json!({ "guests": { "aware": true } })));
+    link(&w, aware.path(), Some(p1.clone()));
+    assert!(!w.plugins.record(&id("dev.a.c")).unwrap().seen_by_guests_of(&p1), "hidden until marked");
+    w.plugins.visibility(&id("dev.a.c"), &p1, true).unwrap();
+    assert!(w.plugins.record(&id("dev.a.c")).unwrap().seen_by_guests_of(&p1));
+    w.plugins.enable(&id("dev.a.c"), Some(&p1), false).unwrap();
+    assert!(w.plugins.record(&id("dev.a.c")).unwrap().guests.is_empty(), "off drops the mark");
+}
+
+#[test]
+fn roots_come_from_the_approved_grants() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let m = manifest(
+        "dev.a.b",
+        json!({
+            "capabilities": { "files": [
+                { "root": "$project", "access": "write", "also": [".git/"] },
+                { "root": "$setting:out", "access": "read" }
+            ] },
+            "contributes": { "settings": { "fields": [
+                { "key": "out", "type": "folder", "label": "Out", "access": "read" }
+            ] } }
+        }),
+    );
+    let dir = folder(&m);
+    link(&w, dir.path(), Some(p1.clone()));
+    let root = w.plugins.project_root(&id("dev.a.b"), &p1).unwrap();
+    assert_eq!(root.path, w.folders.path().join("p1").canonicalize().unwrap());
+    assert!(root.write && root.also == [".git/"]);
+    assert!(w.plugins.project_root(&id("dev.a.b"), &w.project("p2")).is_none(), "off there");
+    assert!(w.plugins.setting_root(&id("dev.a.b"), None, "out").is_none(), "nothing saved yet");
+    let fields = w.plugins.record(&id("dev.a.b")).unwrap().manifest.contributes.settings.clone().unwrap().fields;
+    let out = tempfile::tempdir().unwrap();
+    w.plugins.settings.grant("dev.a.b", &fields, None, "out", Some(&json!(out.path()))).unwrap();
+    let g = w.plugins.setting_root(&id("dev.a.b"), Some(&p1), "out").unwrap();
+    assert_eq!(g.path, out.path().canonicalize().unwrap());
+    assert!(!g.write);
+}
+
+#[test]
+fn a_service_goes_to_the_pick_or_the_first() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let prov = |pid: &str| manifest(pid, json!({ "contributes": { "services": { "provides": { "editor": "1.0" } } } }));
+    let (a, b) = (folder(&prov("dev.a.a")), folder(&prov("dev.a.b")));
+    link(&w, a.path(), Some(p1.clone()));
+    link(&w, b.path(), Some(p1.clone()));
+    assert_eq!(w.plugins.provider(&p1, "editor"), Some(id("dev.a.a")));
+    w.plugins.pick(&p1, "editor", Some(&id("dev.a.b"))).unwrap();
+    assert_eq!(w.plugins.provider(&p1, "editor"), Some(id("dev.a.b")));
+    assert!(w.plugins.pick(&p1, "mail", Some(&id("dev.a.b"))).is_err());
+    assert_eq!(w.reopen().provider(&p1, "editor"), Some(id("dev.a.b")), "kept");
+    w.plugins.pick(&p1, "editor", None).unwrap();
+    assert_eq!(w.plugins.provider(&p1, "editor"), Some(id("dev.a.a")));
+}
+
+/// The handlers reach the manager through the hub's registry port: the same one, not a copy.
+#[test]
+fn the_registry_hands_out_its_manager() {
+    let w = World::new();
+    let reg: Arc<dyn Registry> = w.plugins.clone();
+    assert!(Arc::ptr_eq(&reg.manager().expect("a manager"), &w.plugins));
+}

@@ -1,4 +1,5 @@
-import type { Opener, Overlay, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Opener, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalOverlay as Overlay } from '@agentloft/sdk/layout.ts'
 import { describe, expect, it } from 'vitest'
 import { EMPTY, act, hide, onLayout, outOfSight, pressEntry, pressKey, sizeOf, type Stack } from './stack.ts'
 

@@ -2,7 +2,8 @@
 // keys. Pure: it says what to do, Overlays.tsx does it. The stack's order is the daemon's (the last one is on top);
 // whether it is shown here, and who has the keys, is this window's own.
 
-import type { Overlay, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalOverlay as Overlay } from '@agentloft/sdk/layout.ts'
 
 export type Stack = { shown: boolean; top: number | null; keys: boolean }
 

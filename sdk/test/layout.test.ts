@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { Client, ProtocolError } from '@agentloft/sdk/client.ts'
-import type { Layout, ProjectId, StateSnapshot, TabInfo, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import type { ProjectId, StateSnapshot, TabInfo, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import { terminalsOnly, type TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 
 import { METHODS, NOOPS, TO, terminalsOf, type Case, type World } from './layout-cases.ts'
 import { startDaemon, type Daemon } from './qa/daemon.ts'
@@ -30,7 +31,7 @@ function copyOf(layouts: Iterable<[ProjectId, { rev: number; layout: Layout }]>,
 
 const fromSync = (s: StateSnapshot): Copy =>
   copyOf(
-    s.layouts.map((l) => [l.project, { rev: l.rev, layout: l.layout }]),
+    s.layouts.map((l) => [l.project, { rev: l.rev, layout: terminalsOnly(l.layout) }]),
     s.tabs,
   )
 
@@ -44,13 +45,13 @@ class Follower {
   readonly #wake = new Set<() => void>()
 
   constructor(b: Client, snapshot: StateSnapshot) {
-    for (const l of snapshot.layouts) this.layouts.set(l.project, { rev: l.rev, layout: l.layout })
+    for (const l of snapshot.layouts) this.layouts.set(l.project, { rev: l.rev, layout: terminalsOnly(l.layout) })
     for (const t of snapshot.tabs) this.tabs.set(t.terminal, t)
     b.on('layout.changed', (e) => {
-      this.layouts.set(e.project, { rev: e.rev, layout: e.layout })
+      this.layouts.set(e.project, { rev: e.rev, layout: terminalsOnly(e.layout) })
       for (const [id, t] of this.tabs) if (t.project === e.project) this.tabs.delete(id)
       for (const t of e.tabs) this.tabs.set(t.terminal, t)
-      this.events.push({ project: e.project, rev: e.rev, layout: e.layout })
+      this.events.push({ project: e.project, rev: e.rev, layout: terminalsOnly(e.layout) })
       this.#poke()
     })
     b.on('terminal.changed', (t) => {
@@ -129,7 +130,7 @@ function world(): World {
   const layout = async () => {
     const found = (await a.call('state.sync', {})).layouts.find((l) => l.project === project)
     if (!found) throw new Error(`no layout for ${project}`)
-    return { rev: found.rev, layout: found.layout }
+    return { rev: found.rev, layout: terminalsOnly(found.layout) }
   }
   return {
     project,

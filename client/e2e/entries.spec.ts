@@ -6,6 +6,7 @@ import type { MenuEntry, ProjectId, Shortcut } from '@agentloft/sdk/protocol.gen
 import { startDaemon, type Daemon } from './fixture.ts'
 import { keyLog } from './keylog.ts'
 import { signIn } from './pages.ts'
+import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 keyLog(test)
 
@@ -38,7 +39,7 @@ async function menu(...extra: MenuEntry[]) {
 
 async function layout() {
   const owner = await daemon.owner()
-  return (await owner.call('state.sync', {})).layouts.find((l) => l.project === project)!.layout
+  return terminalsOnly((await owner.call('state.sync', {})).layouts.find((l) => l.project === project)!.layout)
 }
 
 async function open(page: Page) {

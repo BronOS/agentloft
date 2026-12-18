@@ -5,7 +5,8 @@
 
 import type { CommandHandlers, PanelCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf as keyLabel } from '@agentloft/sdk/keymap.ts'
-import type { Layout, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { where } from '../keys.ts'

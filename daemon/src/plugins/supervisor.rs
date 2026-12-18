@@ -1,11 +1,854 @@
-//! Starting, stopping and restarting backends. Not built yet.
+//! The backends (ADR 0024, "Lifecycle"): each is `absent → starting → ready → stopping`, or `failed`. A call starts
+//! one lazily; holds keep it up (a pending call, a view, a watch, a live child, a kept timer, the backend's own
+//! `host.hold`), and with none for the idle time it is stopped. A backend that exits, breaks a frame, goes silent or
+//! does not call `host.ready` in time has crashed: its calls are answered `unavailable` (`backendDown`), and while
+//! holds remain it starts again after 1 s, 5 s, 30 s; the fourth crash within five minutes is `failed`.
+//!
+//! A stop: the `stop` call with its grace, then the link is closed, TERM to the group, a short grace, KILL.
+//!
+//! How a backend's process starts is a [`Launch`] (Deno, or an in-process fake), and how its link reaches the daemon
+//! a [`Wire`] (the daemon's connection loop, or a test's). No lock is held across an await.
 
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use agentloft_protocol::{
+    CallFrom, CallId, CallPayload, ErrorCode, HoldId, HoldInfo, HostPlugin, HostReadyResult, HostState, HostStatus,
+    LastExit, PluginCallData, PluginId, ProjectId, StopReason, SubId, WireError, reason,
+};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{broadcast, oneshot, watch};
 
 use super::hub::Deps;
-use super::ports::Hosts;
+use super::link::{Ended, Wired};
+use super::ports::{HoldGuard, HoldKind, HostKey, Hosts, Registry, Subs};
+use crate::ports::Clock;
 
-/// Not built yet: the port refuses.
-pub fn build(_: &Deps) -> Arc<dyn Hosts> {
-    Arc::new(super::fake::NotBuilt)
+/// How long a started backend has to call `host.ready`.
+pub const READY: Duration = Duration::from_secs(10);
+/// A backend with no hold for this long is stopped.
+pub const IDLE: Duration = Duration::from_secs(60);
+/// The waits before the first, second and third restart after a crash.
+pub const BACKOFF: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(30)];
+/// Crashes counted within this window; one past [`MAX_CRASHES`] is `failed`.
+pub const CRASH_WINDOW: Duration = Duration::from_secs(300);
+pub const MAX_CRASHES: usize = 3;
+/// The `stop` call's grace, then TERM's.
+pub const STOP_GRACE: Duration = Duration::from_secs(5);
+pub const TERM_GRACE: Duration = Duration::from_secs(2);
+/// Explicit holds a plugin may keep.
+pub const MAX_ASKED_HOLDS: usize = 8;
+
+/// The timings, from the runtime's own values and the test knobs.
+#[derive(Debug, Clone, Copy)]
+pub struct Timings {
+    pub ready: Duration,
+    pub idle: Duration,
+    pub backoff: [Duration; 3],
+    pub stop_grace: Duration,
+    pub term_grace: Duration,
 }
+
+impl Timings {
+    pub fn from_knobs(k: &super::knobs::Knobs) -> Timings {
+        let ms = |v: Option<u32>, d: Duration| v.map_or(d, |v| Duration::from_millis(v.into()));
+        Timings {
+            ready: ms(k.ready_ms, READY),
+            idle: ms(k.idle_ms, IDLE),
+            backoff: k.backoff_ms.map_or(BACKOFF, |b| b.map(|v| Duration::from_millis(v.into()))),
+            stop_grace: ms(k.stop_grace_ms, STOP_GRACE),
+            term_grace: TERM_GRACE,
+        }
+    }
+}
+
+// ---- how a backend runs -------------------------------------------------------------------------------------------
+
+/// How a backend's process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Exit {
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+}
+
+/// A started backend's process: its group is signalled, its end awaited.
+pub trait Process: Send + Sync {
+    /// TERM (`false`) or KILL (`true`) to the process group.
+    fn signal(&self, kill: bool);
+    /// Resolves with how it ended (every call, also after it ended).
+    fn exited(&self) -> BoxFuture<'static, Exit>;
+}
+
+/// A started backend: its stdout and stdin, and its process.
+pub struct Launched {
+    pub input: Pin<Box<dyn AsyncRead + Send>>,
+    pub output: Pin<Box<dyn AsyncWrite + Send>>,
+    pub pid: Option<u32>,
+    pub process: Arc<dyn Process>,
+}
+
+/// Starts a backend's process.
+pub trait Launch: Send + Sync {
+    fn launch(&self, key: &HostKey) -> Result<Launched, WireError>;
+}
+
+/// How a backend's link reaches the daemon.
+pub trait Wire: Send + Sync {
+    /// Serves the link until it ends; refused when there is no daemon to serve it.
+    fn serve(&self, key: &HostKey, link: Wired) -> Result<(), WireError>;
+    /// Sends a `plugin.call` on the backend's link; false when it has none open.
+    fn send(&self, key: &HostKey, call: &PluginCallData) -> bool;
+    /// Closes the backend's link as a stop (4403).
+    fn close(&self, key: &HostKey);
+}
+
+/// A deadline as the tokio clock counts: the time left from now (so a paused test clock counts it too).
+fn on_tokio(deadline: Instant) -> tokio::time::Instant {
+    tokio::time::Instant::now() + deadline.saturating_duration_since(Instant::now())
+}
+
+fn backend_down(why: &str) -> WireError {
+    WireError::new(ErrorCode::Unavailable, why.to_string()).because(reason::BACKEND_DOWN)
+}
+
+fn refused(why: &str) -> WireError {
+    WireError::new(ErrorCode::Refused, why.to_string())
+}
+
+// ---- the supervisor -----------------------------------------------------------------------------------------------
+
+struct Pending {
+    from: Option<CallFrom>,
+    answer: oneshot::Sender<Result<serde_json::Value, WireError>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    state: Option<HostState>,
+    since: i64,
+    pid: Option<u32>,
+    restarts: u32,
+    /// When the recent crashes were, on the tokio clock.
+    crashes: VecDeque<tokio::time::Instant>,
+    last_exit: Option<LastExit>,
+    /// The current run; a task of an older run changes nothing.
+    run: u64,
+    process: Option<Arc<dyn Process>>,
+    holds: HashMap<u64, (HoldKind, Option<String>)>,
+    next_hold: u64,
+    pending: HashMap<u32, Pending>,
+    subs: Arc<Subs>,
+    /// Bumped whenever the holds change, so an idle timer knows it is stale.
+    idle_epoch: u64,
+    restart_scheduled: bool,
+}
+
+impl Inner {
+    fn state(&self) -> HostState {
+        self.state.unwrap_or(HostState::Absent)
+    }
+
+    fn running(&self) -> bool {
+        matches!(self.state(), HostState::Starting | HostState::Ready)
+    }
+
+    fn idle(&self) -> bool {
+        self.holds.is_empty() && self.pending.is_empty()
+    }
+}
+
+struct Host {
+    key: HostKey,
+    inner: Mutex<Inner>,
+    /// Ticks on every state change of this backend.
+    changed: watch::Sender<u64>,
+}
+
+impl Host {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().expect("host lock")
+    }
+}
+
+/// The [`Hosts`] port.
+pub struct Supervisor {
+    me: Weak<Supervisor>,
+    registry: Arc<dyn Registry>,
+    launch: Arc<dyn Launch>,
+    wire: Arc<dyn Wire>,
+    clock: Arc<dyn Clock>,
+    timings: Timings,
+    hosts: Mutex<HashMap<HostKey, Arc<Host>>>,
+    changes: broadcast::Sender<HostStatus>,
+    next_call: std::sync::atomic::AtomicU32,
+}
+
+impl Supervisor {
+    pub fn new(
+        registry: Arc<dyn Registry>,
+        launch: Arc<dyn Launch>,
+        wire: Arc<dyn Wire>,
+        clock: Arc<dyn Clock>,
+        timings: Timings,
+    ) -> Arc<Supervisor> {
+        Arc::new_cyclic(|me| Supervisor {
+            me: me.clone(),
+            registry,
+            launch,
+            wire,
+            clock,
+            timings,
+            hosts: Mutex::default(),
+            changes: broadcast::channel(64).0,
+            next_call: std::sync::atomic::AtomicU32::new(0),
+        })
+    }
+
+    fn host(&self, key: &HostKey) -> Arc<Host> {
+        let mut hosts = self.hosts.lock().expect("hosts lock");
+        hosts
+            .entry(key.clone())
+            .or_insert_with(|| {
+                Arc::new(Host { key: key.clone(), inner: Mutex::default(), changed: watch::channel(0).0 })
+            })
+            .clone()
+    }
+
+    fn existing(&self, key: &HostKey) -> Option<Arc<Host>> {
+        self.hosts.lock().expect("hosts lock").get(key).cloned()
+    }
+
+    fn mint_call(&self) -> u32 {
+        // Wraps past u32::MAX, skipping 0; a pending call that old does not exist (calls end by their deadline).
+        loop {
+            let n = self.next_call.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1);
+            if n != 0 {
+                return n;
+            }
+        }
+    }
+
+    /// Records a state change: `since`, the watchers, the broadcast.
+    fn set_state(&self, host: &Host, inner: &mut Inner, state: HostState) {
+        if inner.state() != state || inner.state.is_none() {
+            inner.state = Some(state);
+            inner.since = self.clock.now().0;
+        }
+        let status = status_of(&host.key, inner);
+        host.changed.send_modify(|n| *n += 1);
+        let _ = self.changes.send(status);
+    }
+
+    // ---- starting --------------------------------------------------------------------------------------------
+
+    /// Starts the backend if it is absent; refused when it failed or cannot start.
+    fn start(&self, host: &Arc<Host>) -> Result<(), WireError> {
+        let mut inner = host.lock();
+        match inner.state() {
+            HostState::Starting | HostState::Ready => return Ok(()),
+            HostState::Stopping => return Err(backend_down("the backend is stopping")),
+            HostState::Failed => return Err(backend_down("the backend failed: restart it from its page")),
+            HostState::Absent => {}
+        }
+        let key = &host.key;
+        let record = self.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))?;
+        let on = match &key.project {
+            Some(p) => record.on.contains(p),
+            None => !record.on.is_empty(),
+        };
+        if !on {
+            return Err(refused("the plugin is not on there"));
+        }
+        self.registry.reload_linked(&key.plugin)?;
+        let launched = self.launch.launch(key)?;
+        let link = super::link::wire(launched.input, launched.output, super::link::Side::Daemon);
+        let ended = link.ended.clone();
+        if let Err(e) = self.wire.serve(key, link) {
+            launched.process.signal(true);
+            return Err(e);
+        }
+        inner.run += 1;
+        inner.pid = launched.pid;
+        inner.process = Some(launched.process.clone());
+        inner.subs = Arc::default();
+        inner.restart_scheduled = false;
+        let run = inner.run;
+        self.set_state(host, &mut inner, HostState::Starting);
+        drop(inner);
+        self.watch_run(host.clone(), run, launched.process, ended);
+        Ok(())
+    }
+
+    /// Watches one run: its process's end, its link's end, and the ready deadline.
+    fn watch_run(
+        &self,
+        host: Arc<Host>,
+        run: u64,
+        process: Arc<dyn Process>,
+        mut ended: watch::Receiver<Option<Ended>>,
+    ) {
+        let me = self.me.clone();
+        let ready = self.timings.ready;
+        tokio::spawn(async move {
+            let exited = process.exited();
+            tokio::pin!(exited);
+            let deadline = tokio::time::sleep(ready);
+            tokio::pin!(deadline);
+            let mut readied = false;
+            let why = loop {
+                tokio::select! {
+                    exit = &mut exited => break Why::Exited(exit),
+                    changed = ended.changed() => {
+                        let gone = changed.is_err();
+                        let end = ended.borrow().clone();
+                        match end {
+                            Some(Ended::Closed(Some(4403))) => {}
+                            Some(end) => break Why::Link(end),
+                            None if gone => break Why::Link(Ended::Eof),
+                            None => {}
+                        }
+                    }
+                    () = &mut deadline, if !readied => {
+                        if host.lock().state() == HostState::Starting {
+                            break Why::NoReady;
+                        }
+                        readied = true;
+                    }
+                }
+            };
+            let Some(me) = me.upgrade() else { return };
+            // A crash, unless this run is being stopped (the stop path owns its end) or is over.
+            let exit = match why {
+                Why::Exited(exit) => exit,
+                _ => {
+                    process.signal(true);
+                    process.exited().await
+                }
+            };
+            me.ended(&host, run, why_text(&why), exit);
+        });
+    }
+
+    /// A run ended. Unless it was stopped, that is a crash.
+    fn ended(&self, host: &Arc<Host>, run: u64, why: String, exit: Exit) {
+        let mut inner = host.lock();
+        if inner.run != run || inner.state() == HostState::Stopping || !inner.running() {
+            return;
+        }
+        self.end_run(&mut inner, exit, why);
+        let now = tokio::time::Instant::now();
+        inner.crashes.push_back(now);
+        while inner.crashes.front().is_some_and(|t| now.duration_since(*t) > CRASH_WINDOW) {
+            inner.crashes.pop_front();
+        }
+        if inner.crashes.len() > MAX_CRASHES {
+            self.set_state(host, &mut inner, HostState::Failed);
+            return;
+        }
+        self.set_state(host, &mut inner, HostState::Absent);
+        if !inner.holds.is_empty() && !inner.restart_scheduled {
+            inner.restart_scheduled = true;
+            let wait = self.timings.backoff[(inner.crashes.len() - 1).min(2)];
+            let (me, host) = (self.me.clone(), host.clone());
+            let run = inner.run;
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                let Some(me) = me.upgrade() else { return };
+                {
+                    let mut inner = host.lock();
+                    if inner.run != run || inner.state() != HostState::Absent || inner.holds.is_empty() {
+                        inner.restart_scheduled = false;
+                        return;
+                    }
+                    inner.restarts += 1;
+                }
+                let _ = me.start(&host);
+            });
+        }
+    }
+
+    /// What every end of a run does: pending calls answered, subscriptions and the backend's own holds ended, the
+    /// process forgotten (answering a oneshot never blocks, so this runs under the host's lock).
+    fn end_run(&self, inner: &mut Inner, exit: Exit, why: String) {
+        for (_, p) in inner.pending.drain() {
+            let _ = p.answer.send(Err(backend_down("the backend ended")));
+        }
+        inner.subs.clear();
+        inner.holds.retain(|_, (kind, _)| !matches!(kind, HoldKind::Asked(_) | HoldKind::Watch(_)));
+        inner.idle_epoch += 1;
+        inner.process = None;
+        inner.pid = None;
+        inner.last_exit = Some(LastExit { code: exit.code, signal: exit.signal.map(signal_name), why });
+    }
+
+    /// Waits until the backend is ready, or refuses.
+    async fn until_ready(&self, host: &Arc<Host>, deadline: tokio::time::Instant) -> Result<(), WireError> {
+        let mut changed = host.changed.subscribe();
+        loop {
+            match host.lock().state() {
+                HostState::Ready => return Ok(()),
+                HostState::Starting => {}
+                _ => return Err(backend_down("the backend is not running")),
+            }
+            match tokio::time::timeout_at(deadline, changed.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return Err(backend_down("the backend is gone")),
+                Err(_) => return Err(WireError::new(ErrorCode::Timeout, "the backend did not start in time")),
+            }
+        }
+    }
+
+    // ---- holds and idleness ------------------------------------------------------------------------------------
+
+    fn add_hold(&self, host: &Arc<Host>, kind: HoldKind, why: Option<String>) -> Result<HoldGuard, WireError> {
+        let mut inner = host.lock();
+        if !inner.running() {
+            return Err(backend_down("the backend is not running"));
+        }
+        inner.next_hold += 1;
+        let id = inner.next_hold;
+        inner.holds.insert(id, (kind, why));
+        inner.idle_epoch += 1;
+        let (me, host) = (self.me.clone(), host.clone());
+        Ok(HoldGuard::new(move || {
+            if let Some(me) = me.upgrade() {
+                let mut inner = host.lock();
+                if inner.holds.remove(&id).is_some() {
+                    inner.idle_epoch += 1;
+                    me.maybe_idle(&host, &mut inner);
+                }
+            }
+        }))
+    }
+
+    /// With nothing held, the idle stop is armed; any hold or call meanwhile disarms it.
+    fn maybe_idle(&self, host: &Arc<Host>, inner: &mut Inner) {
+        if !inner.running() || !inner.idle() {
+            return;
+        }
+        let (epoch, run) = (inner.idle_epoch, inner.run);
+        let (me, host) = (self.me.clone(), host.clone());
+        let idle = self.timings.idle;
+        tokio::spawn(async move {
+            tokio::time::sleep(idle).await;
+            let Some(me) = me.upgrade() else { return };
+            {
+                let inner = host.lock();
+                if inner.idle_epoch != epoch || inner.run != run || !inner.idle() || !inner.running() {
+                    return;
+                }
+            }
+            me.stop_one(host, StopReason::Idle).await;
+        });
+    }
+
+    // ---- calls -------------------------------------------------------------------------------------------------
+
+    async fn call_ready(
+        &self,
+        host: Arc<Host>,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        deadline: Instant,
+    ) -> Result<serde_json::Value, WireError> {
+        let deadline = on_tokio(deadline);
+        self.until_ready(&host, deadline).await?;
+        let call = self.mint_call();
+        let (tx, rx) = oneshot::channel();
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let data = PluginCallData {
+            plugin: host.key.plugin.clone(),
+            call: CallId(call),
+            from: from.clone(),
+            deadline: Some(u32::try_from(left.as_millis()).unwrap_or(u32::MAX)),
+            what,
+        };
+        {
+            let mut inner = host.lock();
+            if inner.state() != HostState::Ready {
+                return Err(backend_down("the backend is not running"));
+            }
+            inner.pending.insert(call, Pending { from, answer: tx });
+            inner.idle_epoch += 1;
+        }
+        if !self.wire.send(&host.key, &data) {
+            self.forget(&host, call);
+            return Err(backend_down("the backend's link is closed"));
+        }
+        match tokio::time::timeout_at(deadline, rx).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(_)) => Err(backend_down("the backend ended")),
+            Err(_) => {
+                if self.forget(&host, call) {
+                    self.notify(&host.key, CallPayload::Abort { call: CallId(call) }, None);
+                }
+                Err(WireError::new(ErrorCode::Timeout, "no answer in time"))
+            }
+        }
+    }
+
+    /// Drops a pending call; true when it was still pending.
+    fn forget(&self, host: &Arc<Host>, call: u32) -> bool {
+        let mut inner = host.lock();
+        let was = inner.pending.remove(&call).is_some();
+        if was {
+            inner.idle_epoch += 1;
+            self.maybe_idle(host, &mut inner);
+        }
+        was
+    }
+
+    // ---- stopping ----------------------------------------------------------------------------------------------
+
+    /// Stops one backend: its `stop` call within the grace, then the link closed, TERM, the short grace, KILL.
+    async fn stop_one(&self, host: Arc<Host>, why: StopReason) {
+        let (process, run, ready) = {
+            let mut inner = host.lock();
+            if !inner.running() {
+                return;
+            }
+            let ready = inner.state() == HostState::Ready;
+            self.set_state(&host, &mut inner, HostState::Stopping);
+            (inner.process.clone(), inner.run, ready)
+        };
+        if ready {
+            let deadline = Instant::now() + self.timings.stop_grace;
+            let call = self.stop_call(&host, why, deadline);
+            let _ = call.await;
+        }
+        self.wire.close(&host.key);
+        let exit = match process {
+            Some(process) => {
+                process.signal(false);
+                match tokio::time::timeout(self.timings.term_grace, process.exited()).await {
+                    Ok(exit) => exit,
+                    Err(_) => {
+                        process.signal(true);
+                        process.exited().await
+                    }
+                }
+            }
+            None => Exit::default(),
+        };
+        let mut inner = host.lock();
+        if inner.run == run {
+            self.end_run(&mut inner, exit, format!("stopped: {}", stop_word(why)));
+            self.set_state(&host, &mut inner, HostState::Absent);
+        }
+    }
+
+    /// The `stop` call, which runs while the backend is already `stopping`.
+    fn stop_call(&self, host: &Arc<Host>, why: StopReason, deadline: Instant) -> BoxFuture<'static, ()> {
+        let call = self.mint_call();
+        let (tx, rx) = oneshot::channel();
+        host.lock().pending.insert(call, Pending { from: None, answer: tx });
+        let data = PluginCallData {
+            plugin: host.key.plugin.clone(),
+            call: CallId(call),
+            from: None,
+            deadline: Some(u32::try_from(self.timings.stop_grace.as_millis()).unwrap_or(u32::MAX)),
+            what: CallPayload::Stop { reason: why },
+        };
+        let sent = self.wire.send(&host.key, &data);
+        let host = host.clone();
+        async move {
+            if sent {
+                let _ = tokio::time::timeout_at(on_tokio(deadline), rx).await;
+            }
+            host.lock().pending.remove(&call);
+        }
+        .boxed()
+    }
+
+    fn keys_of(&self, plugin: &PluginId, project: Option<&ProjectId>) -> Vec<Arc<Host>> {
+        let hosts = self.hosts.lock().expect("hosts lock");
+        hosts
+            .values()
+            .filter(|h| &h.key.plugin == plugin && project.is_none_or(|p| h.key.project.as_ref() == Some(p)))
+            .cloned()
+            .collect()
+    }
+}
+
+enum Why {
+    Exited(Exit),
+    Link(Ended),
+    NoReady,
+}
+
+fn why_text(why: &Why) -> String {
+    match why {
+        Why::Exited(_) => "exited".into(),
+        Why::Link(Ended::Broken(e)) => format!("a bad frame: {e}"),
+        Why::Link(Ended::Closed(_)) => "its link was closed".into(),
+        Why::Link(Ended::Eof) => "its output ended".into(),
+        Why::NoReady => "no host.ready in time".into(),
+    }
+}
+
+fn stop_word(why: StopReason) -> &'static str {
+    match why {
+        StopReason::Idle => "idle",
+        StopReason::Disabled => "disabled",
+        StopReason::Update => "update",
+        StopReason::Uninstall => "uninstall",
+        StopReason::Restart => "restart",
+        StopReason::DaemonStop => "daemonStop",
+    }
+}
+
+fn signal_name(sig: i32) -> String {
+    match sig {
+        libc::SIGTERM => "TERM".into(),
+        libc::SIGKILL => "KILL".into(),
+        libc::SIGINT => "INT".into(),
+        libc::SIGHUP => "HUP".into(),
+        libc::SIGSEGV => "SEGV".into(),
+        libc::SIGABRT => "ABRT".into(),
+        libc::SIGTRAP => "TRAP".into(),
+        n => n.to_string(),
+    }
+}
+
+fn status_of(key: &HostKey, inner: &Inner) -> HostStatus {
+    HostStatus {
+        project: key.project.clone(),
+        state: inner.state(),
+        pid: inner.pid,
+        since: crate::ports::Time(inner.since).rfc3339(),
+        restarts: inner.restarts,
+        holds: inner
+            .holds
+            .values()
+            .map(|(kind, why)| HoldInfo { kind: hold_word(kind).into(), reason: why.clone() })
+            .chain(inner.pending.values().next().map(|_| HoldInfo { kind: "call".into(), reason: None }))
+            .collect(),
+        last_exit: inner.last_exit.clone(),
+    }
+}
+
+fn hold_word(kind: &HoldKind) -> &'static str {
+    match kind {
+        HoldKind::View(_) => "view",
+        HoldKind::Watch(_) => "watch",
+        HoldKind::Timer(_) => "timer",
+        HoldKind::Process(_) => "process",
+        HoldKind::Asked(_) => "asked",
+    }
+}
+
+impl Hosts for Supervisor {
+    fn call(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        let host = self.host(&key);
+        if let Err(e) = self.start(&host) {
+            return async move { Err(e) }.boxed();
+        }
+        let Some(me) = self.me.upgrade() else {
+            return async { Err(backend_down("the daemon is exiting")) }.boxed();
+        };
+        async move { me.call_ready(host, what, from, deadline).await }.boxed()
+    }
+
+    fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {
+        let Some(host) = self.existing(key) else { return };
+        if host.lock().state() != HostState::Ready {
+            return;
+        }
+        let data =
+            PluginCallData { plugin: key.plugin.clone(), call: CallId(self.mint_call()), from, deadline: None, what };
+        self.wire.send(key, &data);
+    }
+
+    fn signal(&self, key: &HostKey, sub: SubId, data: serde_json::Value) {
+        self.notify(key, CallPayload::Signal { sub, data }, None);
+    }
+
+    fn pending(&self, key: &HostKey, call: CallId) -> Option<CallFrom> {
+        let host = self.existing(key)?;
+        let inner = host.lock();
+        inner.pending.get(&call.0).and_then(|p| p.from.clone())
+    }
+
+    fn hold(&self, key: &HostKey, kind: HoldKind) -> Result<HoldGuard, WireError> {
+        let host = self.existing(key).ok_or_else(|| backend_down("the backend is not running"))?;
+        self.add_hold(&host, kind, None)
+    }
+
+    fn status(&self, plugin: &PluginId) -> Vec<HostStatus> {
+        let mut all: Vec<HostStatus> =
+            self.keys_of(plugin, None).iter().map(|h| status_of(&h.key, &h.lock())).collect();
+        all.sort_by(|a, b| a.project.cmp(&b.project));
+        all
+    }
+
+    fn changes(&self) -> broadcast::Receiver<HostStatus> {
+        self.changes.subscribe()
+    }
+
+    fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()> {
+        let hosts = self.keys_of(plugin, project);
+        let me = self.me.clone();
+        async move {
+            let Some(me) = me.upgrade() else { return };
+            futures_util::future::join_all(hosts.into_iter().map(|h| me.stop_one(h, reason))).await;
+        }
+        .boxed()
+    }
+
+    fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()> {
+        let hosts = self.keys_of(plugin, None);
+        let me = self.me.clone();
+        async move {
+            let Some(me) = me.upgrade() else { return };
+            futures_util::future::join_all(hosts.iter().cloned().map(|h| me.stop_one(h, reason))).await;
+            for host in hosts {
+                let held = {
+                    let mut inner = host.lock();
+                    // A restart asked for by the person clears a failure and its count.
+                    if inner.state() == HostState::Failed {
+                        inner.state = Some(HostState::Absent);
+                    }
+                    inner.crashes.clear();
+                    !inner.holds.is_empty()
+                };
+                if held {
+                    host.lock().restarts += 1;
+                    let _ = me.start(&host);
+                }
+            }
+        }
+        .boxed()
+    }
+
+    fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()> {
+        let hosts: Vec<Arc<Host>> = self.hosts.lock().expect("hosts lock").values().cloned().collect();
+        let me = self.me.clone();
+        async move {
+            let Some(me) = me.upgrade() else { return };
+            let all =
+                futures_util::future::join_all(hosts.iter().cloned().map(|h| me.stop_one(h, StopReason::DaemonStop)));
+            if tokio::time::timeout_at(on_tokio(by), all).await.is_err() {
+                for host in &hosts {
+                    if let Some(p) = host.lock().process.clone() {
+                        p.signal(true);
+                    }
+                }
+            }
+        }
+        .boxed()
+    }
+
+    /// `host.ready`: the backend is up; its answer says who it is (the handler adds a project host's project).
+    fn ready(&self, key: &HostKey) -> Result<HostReadyResult, WireError> {
+        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let record = self.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))?;
+        let data_dir =
+            self.registry.data_dir(&key.plugin, key.project.as_ref()).ok_or_else(|| refused("no data folder"))?;
+        {
+            let mut inner = host.lock();
+            if inner.state() != HostState::Starting {
+                return Err(refused("host.ready comes once, first"));
+            }
+            self.set_state(&host, &mut inner, HostState::Ready);
+            self.maybe_idle(&host, &mut inner);
+        }
+        Ok(HostReadyResult {
+            plugin: HostPlugin {
+                id: key.plugin.clone(),
+                version: record.manifest.version.clone(),
+                data_dir: data_dir.to_string_lossy().into_owned(),
+            },
+            project: None,
+            commands: record.manifest.contributes.commands.iter().map(|c| c.name.clone()).collect(),
+        })
+    }
+
+    /// `host.reply`: the answer to a pending call.
+    fn reply(
+        &self,
+        key: &HostKey,
+        call: CallId,
+        answer: Result<serde_json::Value, WireError>,
+    ) -> Result<(), WireError> {
+        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let pending = {
+            let mut inner = host.lock();
+            let p = inner.pending.remove(&call.0);
+            if p.is_some() {
+                inner.idle_epoch += 1;
+                self.maybe_idle(&host, &mut inner);
+            }
+            p
+        };
+        let p = pending.ok_or_else(|| refused("no such call pending"))?;
+        let _ = p.answer.send(answer);
+        Ok(())
+    }
+
+    /// `host.hold`: an explicit hold until `host.release` or the backend's end.
+    fn hold_asked(&self, key: &HostKey, why: String) -> Result<HoldId, WireError> {
+        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let mut inner = host.lock();
+        if !inner.running() {
+            return Err(backend_down("the backend is not running"));
+        }
+        let asked = inner.holds.values().filter(|(k, _)| matches!(k, HoldKind::Asked(_))).count();
+        if asked >= MAX_ASKED_HOLDS {
+            let mut e = WireError::new(ErrorCode::Limited, format!("at most {MAX_ASKED_HOLDS} holds"));
+            e.retry_ms = None;
+            return Err(e);
+        }
+        inner.next_hold += 1;
+        let id = inner.next_hold;
+        let hold = HoldId(u32::try_from(id).unwrap_or(u32::MAX));
+        inner.holds.insert(id, (HoldKind::Asked(hold), Some(why)));
+        inner.idle_epoch += 1;
+        Ok(hold)
+    }
+
+    /// `host.release`.
+    fn release(&self, key: &HostKey, hold: HoldId) -> Result<(), WireError> {
+        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let mut inner = host.lock();
+        let before = inner.holds.len();
+        inner.holds.retain(|_, (k, _)| *k != HoldKind::Asked(hold));
+        if inner.holds.len() == before {
+            return Err(refused("no such hold"));
+        }
+        inner.idle_epoch += 1;
+        self.maybe_idle(&host, &mut inner);
+        Ok(())
+    }
+
+    fn subs(&self, key: &HostKey) -> Option<Arc<Subs>> {
+        let host = self.existing(key)?;
+        let inner = host.lock();
+        inner.running().then(|| inner.subs.clone())
+    }
+}
+
+/// The daemon's hosts: backends in the pinned Deno, their links served by the daemon, their streams in `links`.
+pub fn build(deps: &Deps, registry: Arc<dyn Registry>, links: Arc<super::link::Links>) -> Arc<dyn Hosts> {
+    let port = deps.port;
+    let mut launch =
+        super::deno::launch::DenoLaunch::new(deps.data.clone(), registry.clone(), deps.clock.clone(), port);
+    launch.deno_path = deps.knobs.deno_path.clone();
+    launch.heap_mb = deps.knobs.heap_mb;
+    let wire = wire::DaemonWire { daemon: deps.daemon.clone(), links };
+    Supervisor::new(registry, Arc::new(launch), Arc::new(wire), deps.clock.clone(), Timings::from_knobs(&deps.knobs))
+}
+
+pub mod wire;
+
+#[cfg(test)]
+mod tests;

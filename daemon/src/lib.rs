@@ -149,12 +149,12 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::client::register(&mut r);
     handlers::settings::register(&mut r);
     handlers::daemon::register(&mut r, links.clone());
-    handlers::access::register(&mut r, links);
+    handlers::access::register(&mut r, links.clone());
     handlers::layout::register(&mut r);
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
     handlers::agents::register(&mut r);
-    handlers::plugin::register(&mut r);
+    handlers::plugin::register_with(&mut r, links);
     r
 }
 
@@ -279,6 +279,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     let open = Arc::new(server::Open::default());
     let revoker = Arc::new(auth::end::Revoker::new(domains.clone(), open.clone()));
     let agents = Arc::new(auth::AgentTokens::default());
+    // The daemon is built after the hub; the supervisor finds it here.
+    let late: Arc<std::sync::OnceLock<_>> = Arc::default();
     let ports = Ports {
         model: domains.clone(),
         records: domains.clone(),
@@ -296,6 +298,10 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
             clock: clock.clone(),
             knobs: Arc::new(config.plugin_test.clone()),
             records: domains.clone(),
+            store: domains.plugin_store(),
+            model: domains.clone(),
+            daemon: late.clone(),
+            port: loopback.port,
         }),
     };
     let state = Arc::new(State::new(spawner, ports));
@@ -317,6 +323,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         server::Daemon::with(router, state.clone(), credentials, config.limits, open, domains.clone(), clock.clone())
             .telling_port(loopback.port),
     );
+    let _ = late.set(Arc::downgrade(&daemon));
     let files = config.client_dir.clone().map_or(http::Files::Embedded, http::Files::Dir);
     let front = Arc::new(http::Front::new(links, domains, clock, files));
     let app = http::app(daemon.clone(), front);

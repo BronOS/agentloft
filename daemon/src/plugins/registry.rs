@@ -1,11 +1,583 @@
-//! The installed plugins. Not built yet.
+//! The installed plugins: the [`Registry`] port over the domain's records, and the plugin manager the handlers use
+//! to install, turn on, show to guests, pick, uninstall and revoke. The store's rows (`domain::plugins`) are the
+//! truth; at start they become records in the domain's memory, and every change is written to the store first, then
+//! to memory.
+//!
+//! A record holds the approved manifest only. A linked plugin's edited manifest that asks for more waits in
+//! [`Plugins::pending`] and the old one stays in force; one that asks for the same or less replaces it at once.
 
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+
+use agentloft_protocol::paths::{PluginDirs, plugin_dirs};
+use agentloft_protocol::{Access, ErrorCode, Manifest, PluginId, PluginSource, ProjectId, ValidateOptions, WireError};
+use tokio::sync::watch;
 
 use super::hub::Deps;
-use super::ports::Registry;
+use super::index::{SDK_RELEASES, Verdict, sdk_verdict};
+use super::ports::{Granted, PluginRecords, Registry, Reloaded};
+use super::record::PluginRecord;
+use super::secret_store::KeyFile;
+use super::settings::{GrantKind, Settings};
+use super::storage::Storage;
+use crate::access::Rights;
+use crate::domain::plugins::{self as rows, Pick, PluginRow, RowState};
+use crate::ports::{Clock, Model};
+use crate::store::Store;
 
-/// Not built yet: the port refuses.
-pub fn build(_: &Deps) -> Arc<dyn Registry> {
-    Arc::new(super::fake::NotBuilt)
+fn refused(message: impl Into<String>) -> WireError {
+    WireError::new(ErrorCode::Refused, message)
 }
+
+fn failed(message: impl std::fmt::Display) -> WireError {
+    WireError::new(ErrorCode::Failed, message.to_string())
+}
+
+/// What the approved manifest allows beyond the plugin's own things.
+pub fn rights(m: &Manifest) -> Rights {
+    let c = &m.capabilities;
+    Rights {
+        protocol: c.protocol.iter().copied().collect(),
+        run: !c.run.is_empty(),
+        files_read: !c.files.is_empty(),
+        files_write: c.files.iter().any(|f| f.access == Access::Write),
+        net_public: c.net.iter().any(|n| n == "public"),
+        oauth: !c.oauth.is_empty(),
+    }
+}
+
+/// A package's manifest, read and checked: no link out of the folder, at most 256 KiB, every rule of the manifest,
+/// and an `sdk` range this daemon serves. Answers the manifest and the sha256 of its bytes.
+pub fn read_manifest(dir: &Path, bundled: bool) -> Result<(Manifest, String), WireError> {
+    super::package::no_link_out(dir).map_err(|e| refused(format!("the package has a link out of it: {e:?}")))?;
+    let path = dir.join(super::install::MANIFEST);
+    let meta = std::fs::symlink_metadata(&path).map_err(|_| refused("the package has no plugin.json"))?;
+    if !meta.is_file() || meta.len() > super::install::MAX_MANIFEST {
+        return Err(refused("plugin.json is not a file of at most 256 KiB"));
+    }
+    let bytes = std::fs::read(&path).map_err(failed)?;
+    manifest_of(&bytes, bundled)
+}
+
+/// The manifest in `bytes`, checked as [`read_manifest`] does.
+pub fn manifest_of(bytes: &[u8], bundled: bool) -> Result<(Manifest, String), WireError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| refused("plugin.json is not UTF-8"))?;
+    let manifest = Manifest::parse(text).map_err(|e| refused(format!("plugin.json: {e}")))?;
+    manifest.validate(&ValidateOptions { bundled }).map_err(|e| refused(format!("plugin.json: {e}")))?;
+    let releases: Vec<_> = SDK_RELEASES.iter().filter_map(|v| super::index::Version::parse(v)).collect();
+    match sdk_verdict(&manifest.sdk, &releases) {
+        Verdict::Serves(_) => {}
+        Verdict::Needs(v) => {
+            return Err(refused(format!("this plugin needs agentloft with SDK {}.{} or newer", v.major, v.minor)));
+        }
+        Verdict::Bad => return Err(refused("plugin.json: sdk is not a range like ^1.0")),
+    }
+    Ok((manifest, super::install::hash(bytes)))
+}
+
+/// An approved install, ready to be written.
+pub struct Install {
+    pub manifest: Manifest,
+    pub hash: String,
+    pub source: PluginSource,
+    /// The fetched package to keep; `None` for a linked folder.
+    pub package: Option<super::install::FetchedPackage>,
+    pub enable_in: Option<ProjectId>,
+    /// Data kept from an earlier install from another source: delete it first.
+    pub delete_old_data: bool,
+}
+
+pub struct Plugins {
+    /// Itself, for [`Registry::manager`].
+    me: Weak<Plugins>,
+    store: Arc<Store>,
+    records: Arc<dyn PluginRecords>,
+    model: Arc<dyn Model>,
+    clock: Arc<dyn Clock>,
+    data: PathBuf,
+    dirs: PluginDirs,
+    pub settings: Settings,
+    pub storage: Storage,
+    pub secrets: Arc<KeyFile>,
+    rows: Mutex<BTreeMap<PluginId, PluginRow>>,
+    /// A linked plugin's edited manifest that widens, waiting for approval.
+    pending: Mutex<HashMap<PluginId, (Arc<Manifest>, String)>>,
+    picks: Mutex<Vec<Pick>>,
+    commands: Mutex<BTreeMap<String, PluginId>>,
+    ticks: watch::Sender<u64>,
+}
+
+impl std::fmt::Debug for Plugins {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Plugins").field("data", &self.data).finish_non_exhaustive()
+    }
+}
+
+/// The hub's registry: the plugin manager of the daemon's data folder.
+pub fn build(deps: &Deps) -> Arc<dyn Registry> {
+    match Plugins::open(deps) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("agentloft-daemon: plugins: {e}; no plugin runs");
+            Arc::new(super::fake::NotBuilt)
+        }
+    }
+}
+
+impl Plugins {
+    pub fn open(deps: &Deps) -> Result<Arc<Plugins>, String> {
+        let (loaded, picks) = deps
+            .store
+            .read(|c| Ok((rows::load(c)?, rows::load_picks(c)?)))
+            .map_err(|e| format!("the plugin rows: {e}"))?;
+        let dirs = plugin_dirs(&deps.data);
+        let p = Arc::new_cyclic(|me| Plugins {
+            me: me.clone(),
+            store: deps.store.clone(),
+            records: deps.records.clone(),
+            model: deps.model.clone(),
+            clock: deps.clock.clone(),
+            data: deps.data.clone(),
+            settings: Settings::new(deps.store.clone()),
+            storage: Storage::new(deps.store.clone()),
+            secrets: super::secret_store::shared(&deps.data),
+            rows: Mutex::new(loaded.into_iter().map(|r| (r.id.clone(), r)).collect()),
+            pending: Mutex::new(HashMap::new()),
+            picks: Mutex::new(picks),
+            commands: Mutex::new(BTreeMap::new()),
+            ticks: watch::channel(0).0,
+            dirs,
+        });
+        let ids: Vec<PluginId> = p.rows.lock().expect("rows").keys().cloned().collect();
+        for id in ids {
+            p.publish(&id);
+        }
+        Ok(p)
+    }
+
+    pub fn dirs(&self) -> &PluginDirs {
+        &self.dirs
+    }
+
+    /// The row of an installed or removed plugin.
+    pub fn row(&self, id: &PluginId) -> Option<PluginRow> {
+        self.rows.lock().expect("rows").get(id).cloned()
+    }
+
+    /// Every installed plugin (not removed), by id.
+    pub fn installed(&self) -> Vec<PluginRow> {
+        self.rows.lock().expect("rows").values().filter(|r| r.state != RowState::Removed).cloned().collect()
+    }
+
+    /// A linked plugin's manifest waiting for approval.
+    pub fn pending(&self, id: &PluginId) -> Option<(Arc<Manifest>, String)> {
+        self.pending.lock().expect("pending").get(id).cloned()
+    }
+
+    /// The row as the grant check reads it: none for a removed or revoked plugin (nobody).
+    fn record_of(row: &PluginRow) -> Option<PluginRecord> {
+        let (manifest, _) = row.manifest.as_ref()?;
+        if matches!(row.state, RowState::Removed | RowState::Revoked) {
+            return None;
+        }
+        Some(PluginRecord {
+            id: row.id.clone(),
+            manifest: manifest.clone(),
+            linked: matches!(row.source, PluginSource::Linked { .. }),
+            on: row.on.clone(),
+            guests: row.guests.clone(),
+            rights: rights(manifest),
+        })
+    }
+
+    /// Makes memory follow the row: the record, the commands, a tick.
+    fn publish(&self, id: &PluginId) {
+        let row = self.row(id);
+        match row.as_ref().and_then(Self::record_of) {
+            Some(record) => self.records.set_plugin(Arc::new(record)),
+            None => self.records.remove_plugin(id),
+        }
+        let mut commands = self.commands.lock().expect("commands");
+        commands.retain(|_, owner| owner != id);
+        if let Some(record) = row.as_ref().and_then(Self::record_of) {
+            for c in &record.manifest.contributes.commands {
+                commands.entry(c.name.clone()).or_insert_with(|| id.clone());
+            }
+        }
+        drop(commands);
+        self.ticks.send_modify(|t| *t = t.wrapping_add(1));
+    }
+
+    /// Writes `row` to the store, then memory.
+    fn put(&self, row: PluginRow) -> Result<(), WireError> {
+        self.store.write(|tx| rows::save(tx, &row)).map_err(failed)?;
+        let id = row.id.clone();
+        self.rows.lock().expect("rows").insert(id.clone(), row);
+        self.publish(&id);
+        Ok(())
+    }
+
+    fn installed_row(&self, id: &PluginId) -> Result<PluginRow, WireError> {
+        self.row(id).filter(|r| r.state != RowState::Removed).ok_or_else(|| refused("no such plugin"))
+    }
+
+    /// What the store holds before a stage of `id` (for [`super::install::judge`]).
+    pub fn before(&self, id: &PluginId) -> super::install::Before {
+        use super::install::Before;
+        match self.row(id) {
+            None => Before::Nothing,
+            Some(r) if r.state == RowState::Removed => Before::Removed { first: r.first_source },
+            Some(r) => Before::Installed { version: r.version, first: r.first_source },
+        }
+    }
+
+    /// Every other installed plugin's commands, for the clash check.
+    pub fn other_commands(&self, id: &PluginId) -> Vec<(String, Vec<String>)> {
+        self.installed()
+            .into_iter()
+            .filter(|r| &r.id != id)
+            .filter_map(|r| {
+                let (m, _) = r.manifest?;
+                Some((r.id.0, m.contributes.commands.iter().map(|c| c.name.clone()).collect()))
+            })
+            .collect()
+    }
+
+    /// Installs or updates. The caller has checked the approval, the stage, the downgrade and old-data choices.
+    pub fn install(&self, i: Install) -> Result<PluginRow, WireError> {
+        let id = i.manifest.id.clone();
+        let before = self.row(&id);
+        if i.delete_old_data && before.as_ref().is_some_and(|r| r.state == RowState::Removed) {
+            self.delete_data(&id)?;
+        }
+        let before = self.row(&id);
+        let commit = match &i.source {
+            PluginSource::Linked { .. } => None,
+            PluginSource::Git { commit, .. } | PluginSource::Index { commit, .. } => Some(commit.clone()),
+        };
+        if let Some(fetched) = i.package {
+            let commit = commit.as_deref().unwrap_or_default();
+            let target = self.dirs.packages.join(&id.0).join(format!("{}-{commit}", i.manifest.version));
+            super::install::keep_package(fetched, &target).map_err(failed)?;
+        }
+        let mut on = before.as_ref().filter(|r| r.state != RowState::Removed).map(|r| r.on.clone()).unwrap_or_default();
+        let guests =
+            before.as_ref().filter(|r| r.state != RowState::Removed).map(|r| r.guests.clone()).unwrap_or_default();
+        if let Some(p) = &i.enable_in {
+            if self.model.project(p).is_none() {
+                return Err(refused("no such project"));
+            }
+            on.insert(p.clone());
+        }
+        let row = PluginRow {
+            id: id.clone(),
+            version: i.manifest.version.clone(),
+            commit,
+            first_source: before.as_ref().map_or_else(|| i.source.clone(), |r| r.first_source.clone()),
+            source: i.source,
+            manifest: Some((Arc::new(i.manifest), i.hash)),
+            state: RowState::Ok,
+            revoked_reason: None,
+            tag_moved: None,
+            approved_at: Some(self.clock.now().0),
+            on,
+            guests,
+        };
+        self.pending.lock().expect("pending").remove(&id);
+        self.put(row.clone())?;
+        Ok(row)
+    }
+
+    /// Accepts a linked plugin's waiting manifest (the person approved it).
+    pub fn approve_pending(&self, id: &PluginId, hash: &str) -> Result<PluginRow, WireError> {
+        let (manifest, h) = self.pending(id).ok_or_else(|| refused("nothing waits for approval"))?;
+        if h != hash {
+            return Err(refused("the manifest changed since it was staged: stage it again"));
+        }
+        let mut row = self.installed_row(id)?;
+        row.version = manifest.version.clone();
+        row.manifest = Some((manifest, h));
+        row.state = RowState::Ok;
+        row.approved_at = Some(self.clock.now().0);
+        self.pending.lock().expect("pending").remove(id);
+        self.put(row.clone())?;
+        Ok(row)
+    }
+
+    /// Turns a plugin on or off in a project, or in every live project (`None`). Answers the projects it changed.
+    pub fn enable(&self, id: &PluginId, project: Option<&ProjectId>, on: bool) -> Result<Vec<ProjectId>, WireError> {
+        let mut row = self.installed_row(id)?;
+        if row.state == RowState::Revoked && on {
+            return Err(refused(format!("its index revoked it: {}", row.revoked_reason.clone().unwrap_or_default())));
+        }
+        let targets: Vec<ProjectId> = match project {
+            Some(p) => {
+                if self.model.project(p).is_none() {
+                    return Err(refused("no such project"));
+                }
+                vec![p.clone()]
+            }
+            None => self.live_projects()?,
+        };
+        let mut changed = Vec::new();
+        for p in targets {
+            let did = if on { row.on.insert(p.clone()) } else { row.on.remove(&p) };
+            if !on {
+                row.guests.remove(&p);
+            }
+            if did {
+                changed.push(p);
+            }
+        }
+        if !changed.is_empty() {
+            self.put(row)?;
+        }
+        Ok(changed)
+    }
+
+    fn live_projects(&self) -> Result<Vec<ProjectId>, WireError> {
+        let ids: Vec<String> = self
+            .store
+            .read(|c| c.prepare("SELECT id FROM projects")?.query_map([], |r| r.get(0))?.collect())
+            .map_err(failed)?;
+        Ok(ids.into_iter().map(ProjectId).filter(|p| self.model.project(p).is_some()).collect())
+    }
+
+    /// Lets a project's guests see a guest-aware plugin that is on there, or stops them.
+    pub fn visibility(&self, id: &PluginId, project: &ProjectId, guests: bool) -> Result<(), WireError> {
+        let mut row = self.installed_row(id)?;
+        if guests {
+            let aware = row.manifest.as_ref().is_some_and(|(m, _)| m.guests.as_ref().is_some_and(|g| g.aware));
+            if !aware {
+                return Err(refused("this plugin was not written for guests"));
+            }
+            if !row.on.contains(project) {
+                return Err(refused("the plugin is off in this project"));
+            }
+        }
+        let changed = if guests { row.guests.insert(project.clone()) } else { row.guests.remove(project) };
+        if changed {
+            self.put(row)?;
+        }
+        Ok(())
+    }
+
+    /// Picks the provider of a service in a project (`None`: the default rule).
+    pub fn pick(&self, project: &ProjectId, service: &str, provider: Option<&PluginId>) -> Result<(), WireError> {
+        if self.model.project(project).is_none() {
+            return Err(refused("no such project"));
+        }
+        if let Some(p) = provider {
+            let provides =
+                self.records.plugin(p).is_some_and(|r| r.on.contains(project) && provides(&r.manifest, service));
+            if !provides {
+                return Err(refused("that plugin does not provide this service in the project"));
+            }
+        }
+        self.store.write(|tx| rows::set_pick(tx, project, service, provider)).map_err(failed)?;
+        let mut picks = self.picks.lock().expect("picks");
+        picks.retain(|(p, s, _)| !(p == project && s == service));
+        if let Some(prov) = provider {
+            picks.push((project.clone(), service.to_string(), prov.clone()));
+        }
+        drop(picks);
+        self.ticks.send_modify(|t| *t = t.wrapping_add(1));
+        Ok(())
+    }
+
+    /// Uninstalls: the package (not a linked folder), where it is on, guests, picks, settings and their grants go;
+    /// its storage, data folder and secrets stay unless `delete_data`.
+    pub fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), WireError> {
+        let row = self.installed_row(id)?;
+        if delete_data {
+            self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
+            self.rows.lock().expect("rows").remove(id);
+            self.drop_data_files(id)?;
+        } else {
+            self.store.write(|tx| rows::remove_keeping_data(tx, id)).map_err(failed)?;
+            let mut removed = row.clone();
+            removed.manifest = None;
+            removed.state = RowState::Removed;
+            removed.revoked_reason = None;
+            removed.tag_moved = None;
+            removed.on.clear();
+            removed.guests.clear();
+            self.rows.lock().expect("rows").insert(id.clone(), removed);
+        }
+        self.settings.forget(&id.0).map_err(failed)?;
+        self.picks.lock().expect("picks").retain(|(_, _, p)| p != id);
+        self.pending.lock().expect("pending").remove(id);
+        if !matches!(row.source, PluginSource::Linked { .. }) {
+            let _ = std::fs::remove_dir_all(self.dirs.packages.join(&id.0));
+        }
+        self.publish(id);
+        Ok(())
+    }
+
+    /// Deletes what a removed plugin kept (before another source installs the id, when the person said so).
+    fn delete_data(&self, id: &PluginId) -> Result<(), WireError> {
+        self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
+        self.rows.lock().expect("rows").remove(id);
+        self.drop_data_files(id)
+    }
+
+    fn drop_data_files(&self, id: &PluginId) -> Result<(), WireError> {
+        self.storage.forget(&id.0);
+        self.secrets.delete_plugin(&id.0).map_err(super::secret_store::wire)?;
+        let _ = std::fs::remove_dir_all(self.dirs.data.join(&id.0));
+        Ok(())
+    }
+
+    /// Its index revoked it: nothing of it runs from now on, and the reason is kept.
+    pub fn revoke(&self, id: &PluginId, reason: &str) -> Result<(), WireError> {
+        let mut row = self.installed_row(id)?;
+        row.state = RowState::Revoked;
+        row.revoked_reason = Some(crate::label::clean(reason).chars().take(300).collect());
+        self.put(row)
+    }
+
+    /// A refetch of the pinned tag found another commit.
+    pub fn tag_moved(&self, id: &PluginId, commit: &str) -> Result<(), WireError> {
+        let mut row = self.installed_row(id)?;
+        row.tag_moved = Some(commit.to_string());
+        self.put(row)
+    }
+}
+
+fn provides(m: &Manifest, service: &str) -> bool {
+    m.contributes.services.as_ref().is_some_and(|s| s.provides.contains_key(service))
+}
+
+fn canonical(path: &Path) -> Option<PathBuf> {
+    path.canonicalize().ok()
+}
+
+impl Registry for Plugins {
+    fn record(&self, id: &PluginId) -> Option<Arc<PluginRecord>> {
+        self.records.plugin(id)
+    }
+
+    fn on_in(&self, project: &ProjectId) -> Vec<PluginId> {
+        self.records.plugins().iter().filter(|r| r.on.contains(project)).map(|r| r.id.clone()).collect()
+    }
+
+    fn package_dir(&self, id: &PluginId) -> Option<PathBuf> {
+        let row = self.row(id).filter(|r| r.state != RowState::Removed)?;
+        match &row.source {
+            PluginSource::Linked { path } => Some(PathBuf::from(path)),
+            _ => Some(self.dirs.packages.join(&id.0).join(format!("{}-{}", row.version, row.commit?))),
+        }
+    }
+
+    fn data_dir(&self, id: &PluginId, project: Option<&ProjectId>) -> Option<PathBuf> {
+        self.row(id).filter(|r| r.state != RowState::Removed)?;
+        let root = self.dirs.data.join(&id.0);
+        Some(match project {
+            None => root,
+            Some(p) => root.join("projects").join(&p.0),
+        })
+    }
+
+    fn setting_root(&self, id: &PluginId, project: Option<&ProjectId>, key: &str) -> Option<Granted> {
+        let record = self.records.plugin(id)?;
+        let root = format!("$setting:{key}");
+        let declared = record.manifest.capabilities.files.iter().find(|f| f.root == root)?;
+        let granted = self.settings.granted(&id.0, project.map(|p| p.0.as_str())).ok()?;
+        let (_, grant) = granted
+            .into_iter()
+            .find(|(k, g)| k == key && matches!(g.kind, GrantKind::FolderRead | GrantKind::FolderWrite))?;
+        Some(Granted {
+            path: canonical(Path::new(&grant.value))?,
+            write: grant.kind == GrantKind::FolderWrite && declared.access == Access::Write,
+            also: declared.also.clone(),
+        })
+    }
+
+    fn project_root(&self, id: &PluginId, project: &ProjectId) -> Option<Granted> {
+        let record = self.records.plugin(id)?;
+        if !record.on.contains(project) {
+            return None;
+        }
+        let declared = record.manifest.capabilities.files.iter().find(|f| f.root == "$project")?;
+        let folder = self.model.project(project)?.folder;
+        Some(Granted {
+            path: canonical(&folder)?,
+            write: declared.access == Access::Write,
+            also: declared.also.clone(),
+        })
+    }
+
+    fn provider(&self, project: &ProjectId, service: &str) -> Option<PluginId> {
+        let offering: BTreeSet<PluginId> = self
+            .records
+            .plugins()
+            .iter()
+            .filter(|r| r.on.contains(project) && provides(&r.manifest, service))
+            .map(|r| r.id.clone())
+            .collect();
+        let picked = self
+            .picks
+            .lock()
+            .expect("picks")
+            .iter()
+            .find(|(p, s, _)| p == project && s == service)
+            .map(|(_, _, prov)| prov.clone());
+        match picked {
+            Some(p) if offering.contains(&p) => Some(p),
+            _ => offering.into_iter().next(),
+        }
+    }
+
+    fn command(&self, name: &str) -> Option<PluginId> {
+        self.commands.lock().expect("commands").get(name).cloned()
+    }
+
+    fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError> {
+        let row = self.installed_row(id)?;
+        let PluginSource::Linked { path } = &row.source else { return Ok(Reloaded::Current) };
+        let (current, current_hash) = row.manifest.clone().ok_or_else(|| refused("no such plugin"))?;
+        let (manifest, hash) = read_manifest(Path::new(path), false)?;
+        if manifest.id != *id {
+            return Err(refused("the folder's plugin.json names another id"));
+        }
+        if hash == current_hash {
+            self.pending.lock().expect("pending").remove(id);
+            return Ok(Reloaded::Current);
+        }
+        if let Some(clash) = super::install::command_clash(
+            &id.0,
+            manifest.contributes.commands.iter().map(|c| c.name.as_str()),
+            &self.other_commands(id),
+        ) {
+            return Err(refused(format!("the command {} is taken", clash.command)));
+        }
+        if super::words::widening(&current, &manifest).is_empty() {
+            let mut row = row;
+            row.version = manifest.version.clone();
+            row.manifest = Some((Arc::new(manifest), hash));
+            row.state = RowState::Ok;
+            self.pending.lock().expect("pending").remove(id);
+            self.put(row)?;
+            return Ok(Reloaded::Current);
+        }
+        self.pending.lock().expect("pending").insert(id.clone(), (Arc::new(manifest), hash));
+        if row.state != RowState::NeedsApproval {
+            let mut row = row;
+            row.state = RowState::NeedsApproval;
+            self.put(row)?;
+        }
+        Ok(Reloaded::NeedsApproval)
+    }
+
+    fn changes(&self) -> watch::Receiver<u64> {
+        self.ticks.subscribe()
+    }
+
+    fn manager(&self) -> Option<Arc<Plugins>> {
+        self.me.upgrade()
+    }
+}
+
+#[cfg(test)]
+mod tests;
