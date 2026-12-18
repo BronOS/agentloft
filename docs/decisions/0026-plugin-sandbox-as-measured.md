@@ -33,15 +33,19 @@ macOS was not measured.
   `--allow-import`, `--allow-scripts`, `--allow-all` or an inspector. Deno's cache and the import map live outside
   every folder the plugin may write, read-only to it: what fences a plugin must not be writable by it.
 - **Files go through the daemon.** A plugin gets no Deno grant for a project's folder or for a folder from its
-  settings. `ctx.files` asks the daemon, which opens beneath the granted folder: a link that stays inside the grant
-  is followed, a link that leaves it is refused. There is no check-then-open: on Linux the kernel resolves
-  beneath the folder (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS`), on macOS the daemon walks one
-  component at a time on held descriptors. Writes under `.git/`, `.claude/`, `.codex/`, `.envrc`, `.vscode/`,
-  `.idea/`, `.mcp.json`, `.husky/` and `.githooks/` are refused (each makes something run as the person), judged on
-  the resolved path at any depth, names compared case-folded and normalized on every system. A manifest may
-  declare an exception on a `files` entry, for that exact path from the root, and the approval says so first. The
-  fence is one function, property-tested, shared with the one read outside the grants and with a child's working
-  folder.
+  settings. `ctx.files` asks the daemon, which opens beneath the granted folder: a link that stays inside the grant is
+  followed, a link that leaves it is refused. There is no check-then-open: on Linux the kernel resolves beneath the
+  folder (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS`), on macOS the daemon walks one component at a time
+  on held descriptors. Writes under `.git/`, `.claude/`, `.codex/`, `.envrc`, `.vscode/`, `.idea/`, `.mcp.json`,
+  `.husky/` and `.githooks/` are refused (each makes something run as the person), judged on the resolved path at any
+  depth, names compared case-folded and normalized on every system. A manifest may declare an exception on a `files`
+  entry, for that exact path from the root, and the approval says so first. The fence is one function, property-
+  tested, shared with the one read outside the grants and with a child's working folder. Beneath any grant the fence
+  also refuses the daemon's data folder, known by its identity whatever it is called, and the system's own trees
+  (`/proc`, `/sys`, `/dev`, `/run` except `/run/media`, where Linux mounts removable drives): a project or a folder
+  setting that holds one of them is refused at use. The fence does not try to judge what a plugin writes: a write
+  grant to a folder is trust to put code there, since a plugin that may write a project can already edit its build
+  scripts.
 - **Net.** The approved hosts become the allow list, and an entry is a host name: an address literal is refused in a
   manifest's `net` and `oauth` entries, since the allow list goes by name. Always with a deny list: loopback, the
   private, link-local and carrier-grade IPv4 ranges, `0.0.0.0/8`, their IPv4-mapped IPv6 forms, `localhost`, `[::1]`

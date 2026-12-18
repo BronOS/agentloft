@@ -127,8 +127,9 @@ one-time link). No caller is anonymous.
   lets a plugin's host call only its own `host.*` methods, and a plugin child's `aloft` only plugin commands, before
   any grant is read. A call a plugin makes while answering someone carries that cause, and the daemon applies the
   cause's narrower rights (a guest's: no spawn, no send to an agent, no link, no clipboard, no file write, no
-  sign-in, no terminal, no transfer). The cause is cooperative: a hostile plugin can drop it and then
-  acts as itself, within its approved grants (ADR 0024).
+  sign-in, no terminal, no transfer). A cause lasts while its handler runs; work a handler leaves behind after a
+  guest's call is answered is refused, so a guest's act never reaches the plugin's own grants through a timer. The
+  cause is cooperative: a hostile plugin can drop it and then acts as itself, within its approved grants (ADR 0024).
 - **Agent:** its own terminal and project; never `access.*` or `plugin.install` (a prompt-injected agent must not
   reconfigure access or install code).
 
@@ -174,7 +175,9 @@ between the hosts its manifest lists without a reload.
 **Sandbox:** an iframe with an opaque origin (no `allow-same-origin`), the daemon's CSP, and a ticket in the path
 per device or guest and plugin (ADR 0028). The desktop app uses the same iframe; only the Browser's proxied pages use
 native child web views. Known limit: a page can send what it shows anywhere by navigating itself; the desktop app
-blocks that, a browser cannot, and the install words say so.
+blocks that, a browser cannot, and the install words say so. A page never takes the keyboard by itself: focus enters
+its frame only by the person's press, Tab or the window's own move; any other entry is taken back, and the second in
+one load pauses the page until the person shows it again (ADR 0032).
 
 **SDK and theme:** the daemon serves versioned, immutable SDK bundles (`/sdk/<version>/…`), the component stylesheet
 and theme variables. A plugin's page gets the newest release of the major its `sdk` range names, from `/sdk/<major>/…`;

@@ -36,15 +36,20 @@ those are: a plugin's own poll and its answer to a guest's click look the same.
   answered.
 - **`From` is the daemon's.** Every handler gets who asked: an owner, a guest (read or write), an agent, the local
   shell or a plugin, with the client and the project. It is never read from a payload.
-- **Causes.** The host library runs each handler in an async context holding its `From`, and every `ctx` call made from
-  it names that call. The daemon then applies the narrower rights of the cause. Only a guest's cause narrows in API 1.0:
-  no spawn, no send to an agent, no link, no clipboard, and no file write, remove or rename, no sign-in, no
+- **Causes.** The host library runs each handler in an async context holding its `From`, and every `ctx` call made
+  from it names that call. The daemon then applies the narrower rights of the cause. Only a guest's cause narrows in
+  API 1.0: no spawn, no send to an agent, no link, no clipboard, and no file write, remove or rename, no sign-in, no
   terminal opened or revealed, no transfer, so a read guest never causes a write. A service call carries its cause:
   when a guest's act started the chain, the provider's `From` keeps the guest's cause while the caller it names is
-  still the consuming plugin, so the limits hold down the chain. A cause must name a call still pending
-  to that host; no cause means the plugin's own work. **This is cooperative:** it keeps a correct plugin from acting for
-  a guest beyond the guest's rights. A hostile plugin can drop the tag, and then it acts as itself, which is never wider
-  than its approved grants. The boundary for what a plugin may start is the approval of its `run` list (ADR 0003).
+  still the consuming plugin, so the limits hold down the chain. A cause must name a call still pending to that host;
+  no cause means the plugin's own work. A cause lasts while its handler runs. Work a handler leaves behind (a timer, a
+  promise, a listener) acts as the plugin itself when an owner, an agent or a plugin caused the call; after a call a
+  guest caused has been answered, such work has its `ctx` calls rejected in the host library, so a guest's act never
+  reaches the plugin's own grants through a timer. Releasing what the plugin holds (closing its terminal or view,
+  ending its program) still carries the cause while the call runs. Once a call is aborted, its handler's further `ctx`
+  calls are rejected as `cancelled`. **This is cooperative:** it keeps a correct plugin from acting for a guest beyond
+  the guest's rights. A hostile plugin can drop the tag, and then it acts as itself, which is never wider than its
+  approved grants. The boundary for what a plugin may start is the approval of its `run` list (ADR 0003).
 - **Children.** A process the daemon starts for a plugin gets a child token (ADR 0011), and `aloft` inside it acts for
   that plugin. The daemon tells it apart from the host: a child's identity names the plugin and the child, and the
   router lets it call only `command.*` and `system.ping`. No `ctx` method is reachable off the host's own pipes.

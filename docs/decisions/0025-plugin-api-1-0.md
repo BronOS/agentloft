@@ -1,7 +1,7 @@
 # 0025. Plugin API 1.0: what it holds, and the freeze as code
 
 Status: accepted (2026-12-17, Step 3.3 design). Adds to foundations
-§3 and §5.
+§3 and §5. Added to by ADR 0032 (a page never takes the keyboard by itself).
 
 ## Context
 Foundations listed the plugin API in a few lines. Before the design, the four largest v1 plugins (Team, Inbox with
@@ -31,12 +31,13 @@ Beyond foundations' first list, 1.0 holds:
 - **UI:** a view handle (close, raise, reveal, title, badge, frame buttons, the outcome of its close); view instances
   with `From`; the `settings` host; the `viewFrame` action place; actions on another plugin's typed overlay
   (`overlayType`, `overlayTypes`); a plugin opens as typed overlays only its own views, the type being core's `file`,
-  its own, or one of a service it provides, uses or collects (another plugin's view is reached through a service);
-  action state per target; setup steps (a step's button runs the plugin's `setup(step, from)`) and an "it works"
-  check; `terminals.reveal`. The `terminals.read` right is names, list, watch and reveal, never a terminal's content,
-  and its approval words say so.
+  its own, or one of a service it provides, uses or collects (another plugin's view is reached through a service); a
+  plugin keeps at most 16 tabs, zones or slots open per project and place and opens at most 30 a minute, and 10
+  overlays a minute; action state per target; setup steps (a step's button runs the plugin's `setup(step, from)`) and
+  an "it works" check; `terminals.reveal`. The `terminals.read` right is names, list, watch and reveal, never a
+  terminal's content, and its approval words say so.
 - **In a page:** `setDirty`, `onKey`, `onEscape`, `openUrl`, `copy`, `blobUrl`, `request`, the theme, reconnect
-  without a reload.
+  without a reload. What a page may not do with the keyboard is ADR 0032.
 - **Conventions:** plural namespaces; `watch` is state (a snapshot, then changes) and `on` is happenings; ids are
   opaque; every call has a deadline (10 s by default, 60 s at most; a sign-in up to 5 min) and takes an abort signal; a
   call that creates something returns a handle; caps refuse, never cut. Errors carry one of seven codes, closed per
