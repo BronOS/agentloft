@@ -183,7 +183,7 @@ pub struct Supervisor {
     clock: Arc<dyn Clock>,
     timings: Timings,
     hosts: Mutex<HashMap<HostKey, Arc<Host>>>,
-    changes: broadcast::Sender<HostStatus>,
+    changes: broadcast::Sender<agentloft_protocol::HostChangedData>,
     next_call: std::sync::atomic::AtomicU32,
     /// The plugins' programs: a backend's are killed when it ends.
     children: std::sync::OnceLock<Arc<super::procs::children::Children>>,
@@ -248,7 +248,8 @@ impl Supervisor {
         }
         let status = status_of(&host.key, inner);
         host.changed.send_modify(|n| *n += 1);
-        let _ = self.changes.send(status);
+        let _ =
+            self.changes.send(agentloft_protocol::HostChangedData { plugin: host.key.plugin.clone(), host: status });
     }
 
     // ---- starting --------------------------------------------------------------------------------------------
@@ -739,7 +740,7 @@ impl Hosts for Supervisor {
         all
     }
 
-    fn changes(&self) -> broadcast::Receiver<HostStatus> {
+    fn changes(&self) -> broadcast::Receiver<agentloft_protocol::HostChangedData> {
         self.changes.subscribe()
     }
 

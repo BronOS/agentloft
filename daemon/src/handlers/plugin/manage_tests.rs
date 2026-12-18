@@ -372,3 +372,18 @@ async fn the_list_says_when_a_plugin_answers_check() {
     assert_eq!(check("dev.i.chk"), true);
     assert_eq!(check("dev.i.nochk"), Value::Null, "absent when it does not");
 }
+
+/// A window loaded after an install shows it: state.sync carries the same plugin list plugin.list gives.
+#[tokio::test]
+async fn state_sync_lists_the_installed_plugins() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.sync", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let mut router = crate::router::Router::default();
+    crate::handlers::state::register(&mut router);
+    let synced = router.dispatch(&r.state, &r.caller(&owner()), "state.sync", json!({})).unwrap();
+    let listed = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    assert_eq!(synced["plugins"][0]["id"], "dev.i.sync", "{synced}");
+    assert_eq!(synced["plugins"][0]["name"], "N");
+    assert_eq!(synced["plugins"], listed["plugins"]);
+}

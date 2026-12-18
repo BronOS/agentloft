@@ -6,6 +6,8 @@ use agentloft_protocol::{
     HostViewsReveal, HostViewsSet, HostViewsWatch,
 };
 
+use futures_util::FutureExt;
+
 use super::files::host_of;
 use crate::router::{HandlerError, Router};
 use crate::state::State;
@@ -16,8 +18,18 @@ pub fn register(r: &mut Router<State>) {
         s.plugins.views.open(&key, p).map_err(HandlerError)
     });
     // The router lets a backend name only its own placements.
-    r.add::<HostViewsClose>(|s, _, p| {
-        s.plugins.views.close(p.placement, "plugin").map(|()| Empty {}).map_err(HandlerError)
+    // The plugin cannot skip the question where a page has unsaved changes (S80).
+    r.add_later::<HostViewsClose>(crate::router::Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move {
+            s.plugins
+                .views
+                .ask_close(p.placement, super::view::std_deadline(call.deadline))
+                .await
+                .map_err(HandlerError)?;
+            s.plugins.views.close(p.placement, "plugin").map(|()| Empty {}).map_err(HandlerError)
+        }
+        .boxed()
     });
     r.add::<HostViewsRaise>(|s, _, p| s.plugins.views.raise(p.placement).map(|()| Empty {}).map_err(HandlerError));
     r.add::<HostViewsSet>(|s, _, p| s.plugins.views.set(p).map(|()| Empty {}).map_err(HandlerError));
