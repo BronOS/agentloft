@@ -1,0 +1,198 @@
+//! The watcher's tests: a real folder, real changes, the signals that come out.
+
+use std::fs;
+use std::time::Duration;
+
+use tokio::time::timeout;
+
+use super::*;
+use crate::plugins::fence::{RelPath, Root};
+
+fn tree() -> (tempfile::TempDir, Root) {
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir_all(t.path().join("root/sub/deeper")).unwrap();
+    fs::create_dir_all(t.path().join("outside")).unwrap();
+    let root = Root::open(&t.path().join("root"), true, vec![]).unwrap();
+    (t, root)
+}
+
+/// The next signal, or a failure after 5 s.
+async fn next(rx: &mut mpsc::Receiver<Signal>) -> Signal {
+    timeout(Duration::from_secs(5), rx.recv()).await.expect("a signal within 5 s").expect("the watch is running")
+}
+
+/// Signals until one of `want` has been seen for every name in it; returns the events seen.
+async fn events_until(rx: &mut mpsc::Receiver<Signal>, want: &[(Kind, &str)]) -> Vec<Event> {
+    let mut seen = Vec::new();
+    while !want.iter().all(|(k, n)| seen.iter().any(|e: &Event| e.kind == *k && e.name == *n)) {
+        match next(rx).await {
+            Signal::Events(e) => seen.extend(e),
+            other => panic!("expected events, got {other:?}"),
+        }
+    }
+    seen
+}
+
+#[tokio::test]
+async fn a_watch_reports_its_folders_children_only() {
+    let (t, root) = tree();
+    let (_watch, mut rx) = start(&root, &RelPath::parse("sub").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    let sub = t.path().join("root/sub");
+    fs::write(sub.join("deeper/inner.txt"), "not reported").unwrap();
+    fs::write(sub.join("a.txt"), "1").unwrap();
+    let seen = events_until(&mut rx, &[(Kind::Created, "a.txt")]).await;
+    assert!(seen.iter().all(|e| e.name != "inner.txt"), "not recursive: {seen:?}");
+    fs::write(sub.join("a.txt"), "2").unwrap();
+    events_until(&mut rx, &[(Kind::Changed, "a.txt")]).await;
+    fs::rename(sub.join("a.txt"), sub.join("b.txt")).unwrap();
+    events_until(&mut rx, &[(Kind::Removed, "a.txt"), (Kind::Created, "b.txt")]).await;
+    fs::remove_file(sub.join("b.txt")).unwrap();
+    events_until(&mut rx, &[(Kind::Removed, "b.txt")]).await;
+}
+
+#[tokio::test]
+async fn a_daemon_write_shows_as_its_file_only() {
+    let (_t, root) = tree();
+    let (_watch, mut rx) = start(&root, &RelPath::root()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    let rel = RelPath::parse("note.md").unwrap();
+    crate::plugins::files::write(
+        &root,
+        &rel,
+        &mut &b"hello"[..],
+        1 << 20,
+        &crate::plugins::files::IfRevision::Any,
+        false,
+    )
+    .unwrap();
+    let seen = events_until(&mut rx, &[(Kind::Created, "note.md")]).await;
+    assert!(seen.iter().all(|e| !e.name.starts_with(".al-")), "the temporary file is not reported: {seen:?}");
+}
+
+#[tokio::test]
+async fn a_watch_through_a_link_watches_the_folder_inside() {
+    let (t, root) = tree();
+    std::os::unix::fs::symlink("sub", t.path().join("root/alias")).unwrap();
+    std::os::unix::fs::symlink("../outside", t.path().join("root/out")).unwrap();
+    assert_eq!(start(&root, &RelPath::parse("out").unwrap()).err(), Some(Refusal::Outside));
+    assert!(RelPath::parse("../outside").is_err(), "a path that climbs never reaches the fence");
+    fs::write(t.path().join("root/file"), "").unwrap();
+    assert!(matches!(start(&root, &RelPath::parse("file").unwrap()).err(), Some(Refusal::NotDir)));
+    assert_eq!(start(&root, &RelPath::parse("missing").unwrap()).err(), Some(Refusal::NotFound));
+    let (_watch, mut rx) = start(&root, &RelPath::parse("alias").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    fs::write(t.path().join("root/sub/x"), "").unwrap();
+    events_until(&mut rx, &[(Kind::Created, "x")]).await;
+}
+
+#[tokio::test]
+async fn a_watched_folder_removed_or_moved_away_ends_the_watch() {
+    let (t, root) = tree();
+    let (_watch, mut rx) = start(&root, &RelPath::parse("sub/deeper").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    fs::rename(t.path().join("root/sub/deeper"), t.path().join("outside/deeper")).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Gone);
+    fs::write(t.path().join("outside/deeper/after"), "").unwrap();
+    assert_eq!(timeout(Duration::from_secs(5), rx.recv()).await.unwrap(), None, "nothing from outside, then the end");
+
+    let (_watch, mut rx) = start(&root, &RelPath::parse("sub").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    fs::remove_dir(t.path().join("root/sub")).unwrap();
+    loop {
+        match next(&mut rx).await {
+            Signal::Gone => break,
+            Signal::Events(_) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_watch_overflow_asks_for_a_list() {
+    let (t, root) = tree();
+    let (_watch, mut rx) = start(&root, &RelPath::parse("sub").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    // Nobody reads `rx` while these are made: the signals wait, the raw queue fills behind them, and changes are lost.
+    for i in 0..(RAW_QUEUE + BATCH_NAMES + 100) {
+        fs::write(t.path().join(format!("root/sub/f{i}")), "").unwrap();
+    }
+    let mut overflowed = false;
+    while let Ok(Some(s)) = timeout(Duration::from_secs(2), rx.recv()).await {
+        match s {
+            Signal::Overflow => overflowed = true,
+            Signal::Events(e) => assert!(e.len() <= BATCH_NAMES),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(overflowed, "too many changes become a list-again signal");
+}
+
+#[tokio::test]
+async fn a_dropped_watch_holds_nothing() {
+    let (t, root) = tree();
+    let (watch, mut rx) = start(&root, &RelPath::parse("sub").unwrap()).unwrap();
+    assert_eq!(next(&mut rx).await, Signal::Ready);
+    let held = watch.holds();
+    assert!(held.upgrade().is_some());
+    drop(watch);
+    assert_eq!(timeout(Duration::from_secs(5), rx.recv()).await.unwrap(), None, "the signals end");
+    fs::write(t.path().join("root/sub/after"), "").unwrap();
+    timeout(Duration::from_secs(5), async {
+        while held.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the reader and what it holds open are dropped");
+}
+
+#[test]
+fn own_temp_names_are_exact() {
+    use crate::plugins::files::own_temp;
+    assert!(own_temp(".al-0123456789abcdef.tmp"));
+    for name in
+        [".al-.tmp", ".al-0123456789abcdeg.tmp", "al-0123456789abcdef.tmp", ".al-0123456789abcdef.tmpx", "x.tmp"]
+    {
+        assert!(!own_temp(name), "{name}");
+    }
+}
+
+#[test]
+fn the_signals_on_the_wire() {
+    let (t, root) = tree();
+    fs::write(t.path().join("root/sub/a"), "").unwrap();
+    let sub = RelPath::parse("sub").unwrap();
+    assert_eq!(Signal::Ready.wire(&root, &sub), [serde_json::json!({"ready": true})]);
+    assert_eq!(Signal::Gone.wire(&root, &sub), [serde_json::json!({"gone": true})]);
+    assert_eq!(Signal::Overflow.wire(&root, &sub), [serde_json::json!({"overflow": true})]);
+    let e = Signal::Events(vec![
+        Event { kind: Kind::Created, name: "a".into() },
+        Event { kind: Kind::Removed, name: "b".into() },
+    ]);
+    let got = e.wire(&root, &sub);
+    assert_eq!(got.len(), 2, "one signal per name");
+    assert_eq!(got[0]["change"]["entry"]["kind"], "file");
+    assert_eq!(got[1], serde_json::json!({"change": {"name": "b"}}));
+}
+
+#[test]
+fn a_change_carries_the_entry_as_it_is_now() {
+    let (t, root) = tree();
+    fs::write(t.path().join("root/sub/here.txt"), "four").unwrap();
+    std::os::unix::fs::symlink("../../outside", t.path().join("root/sub/out")).unwrap();
+    let events = [
+        Event { kind: Kind::Created, name: "here.txt".into() },
+        Event { kind: Kind::Created, name: "gone.txt".into() },
+        Event { kind: Kind::Created, name: "out".into() },
+        Event { kind: Kind::Changed, name: "deeper".into() },
+    ];
+    let got = changes(&root, &RelPath::parse("sub").unwrap(), &events);
+    let entry = |i: usize| got[i].entry.as_ref().map(|e| (e.kind, e.size, e.link));
+    use agentloft_protocol::FileKind;
+    assert_eq!(entry(0), Some((FileKind::File, 4.0, None)));
+    assert_eq!(entry(1), None, "a name that is not there has no entry, whatever the kernel said");
+    assert_eq!(entry(2).map(|e| e.0), Some(FileKind::Link), "a link out is shown as a link, never followed");
+    assert_eq!(entry(3).map(|e| e.0), Some(FileKind::Dir));
+    assert!(got.iter().zip(&events).all(|(c, e)| c.name == e.name));
+}

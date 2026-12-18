@@ -77,3 +77,20 @@ Same Deno 2.9.9, same `env -i` wrapper. `F` = `--no-remote --no-npm --no-config 
 
 Not tried: a `data:` or `blob:` URL module (code the plugin already has, so no read leak), `import.meta.resolve`, and
 whether the plugin can widen the map (it cannot load its own `deno.json` under `--no-config`; not otherwise tested).
+
+## Build checks (Step 3.3 build, Deno 2.9.9 pinned by sha256, Linux x86_64 only; nothing ran on macOS)
+
+Flags as the runtime passes them: `env -i` with `HOME`, `DENO_DIR`, `DENO_NO_UPDATE_CHECK=1`, `NO_COLOR=1`, and
+`--no-prompt --no-remote --no-npm --no-config --cached-only`.
+
+| Check | Result |
+|---|---|
+| `AsyncLocalStorage` from `node:async_hooks` under `--no-npm` | Loads; the store survives `await`, `setTimeout`, `setInterval`, `queueMicrotask` and a timer that fires after `run` returned. The cause of a call can follow a plugin's timers. |
+| IPv4-mapped IPv6 literals: `[::ffff:127.0.0.1]`, `[::ffff:7f00:1]` | Checked as `127.0.0.1`: a `127.0.0.0/8` deny refuses both |
+| Redirects | Rechecked on every hop against the allow list and the deny list: a 302 to a denied port is refused |
+| `foo.localhost` | Resolves offline to `::1` (nss-myhostname). Allowed by name it reaches a local server; with the deny list it is refused after DNS (`[::1]`) |
+| Port forms in `--deny-net` | `127.0.0.1:<port>`, `[::1]:<port>` and `[::ffff:127.0.0.1]` are accepted |
+| `agentloft:plugin` as an import-map key | Works; mapped to the host library's API module |
+| The import-map fence of F3b with the package in a folder named `odd name 100% é#` | The package's own imports and `agentloft:plugin` load; a literal import of a file outside is blocked. A daemon test runs this on every `cargo test` (`the_import_map_fences_imports_in_real_deno`) |
+
+Not tested: an AAAA record that answers with a mapped address (it needs a public record), and anything on macOS.

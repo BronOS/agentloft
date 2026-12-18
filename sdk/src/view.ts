@@ -8,8 +8,15 @@
 // member follows the same rule within it. A split's shown member is the one its pane was last chosen in, so going back
 // to the tab chooses that pane again.
 
-import type { Item, Layout, NodeId, Top } from './protocol.gen.ts'
-import { keyOf, panes, topOf } from './layout.ts'
+import type { NodeId } from './protocol.gen.ts'
+import {
+  keyOf,
+  panes,
+  topOf,
+  type TerminalItem as Item,
+  type TerminalLayout as Layout,
+  type TerminalTop as Top,
+} from './layout.ts'
 
 export interface ClientView {
   /** The key of the selected tab (see `keyOf`); null when the tab row is empty. */

@@ -5,8 +5,17 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import type { Item, Layout, Top } from '../src/protocol.gen.ts'
-import { keyOf, members, neighbour, panes, topOf } from '../src/layout.ts'
+import {
+  keyOf,
+  members,
+  neighbour,
+  panes,
+  terminalsOnly,
+  topOf,
+  type TerminalItem as Item,
+  type TerminalLayout as Layout,
+  type TerminalTop as Top,
+} from '@agentloft/sdk/layout.ts'
 import { createView, type ClientView } from '../src/view.ts'
 
 const p = (terminal: number) => ({ kind: 'pane', terminal }) as const
@@ -227,5 +236,41 @@ describe('layout', () => {
     assert.equal(neighbour(s, 1, 'right'), 3)
     assert.equal(neighbour(s, 2, 'right'), 5)
     assert.equal(neighbour(s, 4, 'left'), 1, 'a tie goes to the first')
+  })
+})
+
+describe('terminalsOnly', () => {
+  const p = (terminal: number) => ({ kind: 'pane' as const, terminal })
+  const v = (placement: number) => ({ kind: 'view' as const, placement })
+
+  it('skips every view, normalizes what is left as the daemon does, and keeps the rest', () => {
+    const column = { kind: 'split' as const, id: 'c', axis: 'column' as const, children: [p(3), v(3)] }
+    const wire = {
+      main: [
+        v(1),
+        { kind: 'group' as const, id: 'g', name: 'Work', members: [p(1), v(2)] },
+        { kind: 'split' as const, id: 's', axis: 'row' as const, children: [p(2), column] },
+        { kind: 'group' as const, id: 'h', members: [p(4), p(5)] },
+      ],
+      left: [{ placement: 4 }, { terminal: 6, entry: 'files' }],
+      right: [],
+      bottom: [{ terminal: 7 }],
+      overlays: [
+        { placement: 5, opener: { kind: 'plugin' as const, plugin: 'acme.notes' } },
+        { terminal: 8, size: 80, opener: { kind: 'shell' as const } },
+      ],
+      slots: [6],
+    }
+    assert.deepEqual(terminalsOnly(wire), {
+      main: [
+        p(1),
+        { kind: 'split', id: 's', axis: 'row', children: [p(2), p(3)] },
+        { kind: 'group', id: 'h', members: [p(4), p(5)] },
+      ],
+      left: [{ terminal: 6, entry: 'files' }],
+      right: [],
+      bottom: [{ terminal: 7 }],
+      overlays: [{ terminal: 8, size: 80, opener: { kind: 'shell' } }],
+    })
   })
 })

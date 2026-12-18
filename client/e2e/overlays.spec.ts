@@ -11,6 +11,7 @@ import type { MenuEntry, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BIN } from './goals/helpers.ts'
 import { signIn } from './pages.ts'
+import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 let daemon: Daemon
 let project: ProjectId
@@ -44,7 +45,7 @@ test.use({ launchOptions: { args: ['--disable-webgl', '--disable-webgl2'] } })
 test.beforeEach(async () => {
   const owner = await daemon.owner()
   const state = await owner.call('state.sync', {})
-  const layout = state.layouts.find((l) => l.project === project)!.layout
+  const layout = terminalsOnly(state.layouts.find((l) => l.project === project)!.layout)
   for (const o of layout.overlays) await owner.call('overlay.close', { terminal: o.terminal })
   await owner.call('settings.set', { key: 'overlaySize', value: 90 })
 })

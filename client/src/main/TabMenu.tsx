@@ -4,7 +4,8 @@
 // the daemon's layout comes back and the row draws it.
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { Layout, LayoutItem, NodeId, TabInfo, Top, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { LayoutItem, NodeId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout, TerminalTop as Top } from '@agentloft/sdk/layout.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'

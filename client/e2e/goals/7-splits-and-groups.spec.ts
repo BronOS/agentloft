@@ -3,7 +3,8 @@
 // Close all closes every member after one question. The daemon owns all of it: after a restart the same layout is back.
 
 import type { Client } from '@agentloft/sdk/client.ts'
-import type { Layout, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import { startDaemon, type Daemon } from '../fixture.ts'
 import { signIn } from '../pages.ts'
 import { expect, test } from './helpers.ts'

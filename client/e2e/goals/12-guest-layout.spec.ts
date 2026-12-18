@@ -24,6 +24,7 @@ import {
   topTab,
   untilLayout,
 } from './layout-helpers.ts'
+import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 let daemon: Daemon
 let owner: Client
@@ -104,7 +105,7 @@ test('over the wire a guest gets one project, rev 0, nothing docked, and no layo
   expect(mine.layout.right).toEqual([])
   expect(mine.layout.left).toEqual([])
   expect(mine.layout.overlays).toEqual([])
-  expect(mine.layout.main.map(terminalsOf)).toEqual([
+  expect(terminalsOnly(mine.layout).main.map(terminalsOf)).toEqual([
     [t[0], t[1]],
     [t[2], t[3]],
   ])

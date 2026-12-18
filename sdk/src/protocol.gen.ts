@@ -396,19 +396,19 @@ export type Group = { id: NodeId,
  */
 name?: string, members: Array<Item>, };
 
-export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "split" } & Split;
+export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "split" } & Split;
 
-export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
+export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
 
-export type Docked = { terminal: TerminalId, entry?: EntryId, };
+export type Docked = { terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, };
 
-export type Opener = { "kind": "client", connection: number, } | { "kind": "shell" } | { "kind": "agent", terminal: TerminalId, };
+export type Opener = { "kind": "client", connection: number, } | { "kind": "shell" } | { "kind": "agent", terminal: TerminalId, } | { "kind": "plugin", plugin: PluginId, };
 
-export type Overlay = { terminal: TerminalId, entry?: EntryId, 
+export type Overlay = { 
 /**
  * Percent of the window's width and height, 40 to 100; without it the `overlaySize` setting applies.
  */
-size?: number, opener: Opener, };
+size?: number, opener: Opener, } & ({ terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, });
 
 export type Layout = { 
 /**
@@ -422,7 +422,11 @@ left: Array<Docked>, right: Array<Docked>, bottom: Array<Docked>,
 /**
  * In the order they opened: the last one is on top, and the only one shown.
  */
-overlays: Array<Overlay>, };
+overlays: Array<Overlay>, 
+/**
+ * Plugin views in the window's small slots, in order.
+ */
+slots: Array<PlacementId>, };
 
 export type ProjectLayout = { project: ProjectId, 
 /**
@@ -435,13 +439,13 @@ rev: number, layout: Layout,
  */
 repaired: Array<TerminalId>, };
 
-export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "node", node: NodeId, };
+export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "node", node: NodeId, };
 
 export type Side = "left" | "right" | "up" | "down";
 
 export type Zone = "left" | "right" | "bottom";
 
-export type MoveTo = { "kind": "tab", before?: LayoutItem, } | { "kind": "beside", pane: TerminalId, side: Side, } | { "kind": "into", target: LayoutItem, before?: LayoutItem, } | { "kind": "dock", where: Zone, before?: TerminalId, };
+export type MoveTo = { "kind": "tab", before?: LayoutItem, } | { "kind": "beside", pane: Leaf, side: Side, } | { "kind": "into", target: LayoutItem, before?: LayoutItem, } | { "kind": "dock", where: Zone, before?: Leaf, };
 
 export type LayoutRefusal = { "kind": "gone" } | { "kind": "full", cap: number, } | { "kind": "nested" } | { "kind": "noHost" };
 
