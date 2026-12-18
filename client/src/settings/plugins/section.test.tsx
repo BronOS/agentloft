@@ -6,6 +6,8 @@ import { Settings } from '../Settings.tsx'
 import { plugin } from './fixtures.ts'
 
 const settle = () => act(async () => {})
+/** A plugin's settings view's place, on its page. */
+const drawn = () => document.querySelector('.al-set-card.sv .vplace')
 /** The daemon's answers a plugin's page reads on its own. */
 const answer = (m: string) =>
   m === 'plugin.settings.get' ? { fields: [] } : m === 'plugin.log' ? { lines: [] } : m === 'plugin.status' ? { hosts: [] } : undefined
@@ -54,5 +56,45 @@ describe('Settings › Plugins', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Reviewer on in harbor' }))
     await settle()
     expect(calls).toContainEqual({ method: 'plugin.enable', params: { plugin: 'reviewer', project: 'p1', on: true } })
+  })
+
+  describe('its settings view', () => {
+    const rules = { placement: 9, plugin: 'reviewer', pluginName: 'Reviewer', view: 'rules', place: 'settings', title: 'Rules', backend: 'up', dirty: false, hosts: ['settings'] } as const
+    const attach = { instance: 1, url: '/v/tk/reviewer@1.0.0/views/rules/index.html', nonce: 'n', from: { kind: 'person' } }
+
+    it('a project plugin’s is the picked project’s, asked for with plugin.list', async () => {
+      const { calls } = renderInApp(<Settings section="plugin" sub="reviewer" />, {
+        plugins: [plugin({ scope: 'project' })],
+        views: [{ ...rules, hosts: [...rules.hosts] }],
+        answer: (m, params) =>
+          m === 'plugin.list'
+            ? { plugins: [plugin({ scope: 'project', ...((params as { project?: string }).project === 'p1' ? { settingsView: 9 } : {}) })], secrets: { backend: 'file', state: 'ready' } }
+            : m === 'view.attach'
+              ? attach
+              : answer(m),
+      })
+      await settle()
+      expect(calls).toContainEqual({ method: 'plugin.list', params: { project: 'p1' } })
+      expect(screen.getByRole('region', { name: 'Rules' })).toBeTruthy()
+      expect(drawn()).not.toBeNull()
+    })
+
+    it('an app plugin’s comes with it, and nothing is asked', async () => {
+      const { calls } = renderInApp(<Settings section="plugin" sub="reviewer" />, {
+        plugins: [plugin({ scope: 'app', settingsView: 9 })],
+        views: [{ ...rules, hosts: [...rules.hosts] }],
+        answer: (m) => (m === 'view.attach' ? attach : answer(m)),
+      })
+      await settle()
+      expect(calls.map((c) => c.method)).not.toContain('plugin.list')
+      expect(drawn()).not.toBeNull()
+    })
+
+    it('a project plugin with no project picked has none', async () => {
+      const { calls } = renderInApp(<Settings section="plugin" sub="reviewer" />, { plugins: [plugin({ scope: 'project' })], projects: [], answer })
+      await settle()
+      expect(calls.map((c) => c.method)).not.toContain('plugin.list')
+      expect(drawn()).toBeNull()
+    })
   })
 })

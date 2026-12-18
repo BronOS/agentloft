@@ -1,7 +1,7 @@
 // The plugin pages of Settings: Plugins (installed, Discover) and each plugin's own page, over the session; and the
 // nav's "Plugin settings" list. The screens themselves take a `PluginApi` and plain data (see shapes.ts).
 
-import type { HostStatus, PluginInfo, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { HostStatus, PlacementId, PluginInfo, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useApp } from '../../context.ts'
 import { navigate } from '../../router.ts'
@@ -72,6 +72,7 @@ export function PluginSettings({ id, from }: { id: string; from: ProjectInfo | n
   const hosts = useHosts(model.plugins)
   const { env } = useEnv(from)
   const p = model.plugins?.find((x) => x.id === id)
+  const view = useSettingsView(p, from?.id ?? null)
   if (!p) return <DiscoverDetail id={id} env={env} />
   return (
     <PluginPage
@@ -79,9 +80,33 @@ export function PluginSettings({ id, from }: { id: string; from: ProjectInfo | n
       p={p}
       env={env}
       stopped={failed(hosts.get(p.id))}
-      {...(p.settingsView === undefined ? {} : { settingsView: <SettingsView placement={p.settingsView} /> })}
+      {...(view === undefined ? {} : { settingsView: <SettingsView key={view} placement={view} /> })}
     />
   )
+}
+
+/** A plugin's settings view on its page. An app plugin has one, in the model. A project plugin's is the picked
+ * project's, which only `plugin.list` asked with that project carries; with no project picked it has none. */
+export function useSettingsView(p: PluginInfo | undefined, project: string | null): PlacementId | undefined {
+  const { session } = useApp()
+  const [read, setRead] = useState<{ key: string; view: PlacementId | null } | null>(null)
+  const id = p?.id ?? null
+  // Asked again when the plugin, its version or the project changes.
+  const key = p?.scope === 'project' && project !== null ? `${p.id}\n${p.version}\n${project}` : null
+  useEffect(() => {
+    if (key === null || id === null || project === null) return
+    let live = true
+    session
+      .call('plugin.list', { project })
+      .then((r) => live && setRead({ key, view: r.plugins.find((x) => x.id === id)?.settingsView ?? null }))
+      .catch(() => live && setRead({ key, view: null }))
+    return () => {
+      live = false
+    }
+  }, [session, key, id, project])
+  if (!p) return undefined
+  if (p.scope === 'app') return p.settingsView
+  return read && read.key === key ? (read.view ?? undefined) : undefined
 }
 
 /** The nav's "Plugin settings": each installed plugin, marked when it stopped or is off in this project. */
