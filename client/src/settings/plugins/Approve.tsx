@@ -3,7 +3,7 @@
 // system's own dialog asks after this one, and nothing is approved without both.
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
-import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { useState, type ReactNode } from 'react'
 import { why } from '../../context.ts'
 import type { IconName } from '../../ui/icons.ts'
@@ -45,7 +45,7 @@ export function SourceLine({ source }: { source: PluginSource }): ReactNode {
 }
 
 /** What the system's dialog is asked to allow, in the desktop app; null: no system dialog here. */
-export type Confirm = ((what: { kind: 'install'; stage: string; manifestHash: string }) => Promise<string | null>) | null
+export type Confirm = ((what: Extract<Approve, { kind: 'install' }>) => Promise<string | null>) | null
 
 const systemConfirm: Confirm = bridge ? (what) => bridge!.confirmWiden(what) : null
 
@@ -87,13 +87,17 @@ export function ApproveDialog({
     setBusy(true)
     setError(null)
     try {
-      const approval = confirm ? await confirm({ kind: 'install', stage: staged.stage, manifestHash: staged.manifestHash }) : undefined
+      // What the person chose, once: the system's dialog words it and binds it, and the install sends the same.
+      const chose = {
+        ...(staged.oldData && oldData ? { oldData } : {}),
+        ...(!update && project ? { enableIn: project.id } : {}),
+      }
+      const approval = confirm ? await confirm({ kind: 'install', stage: staged.stage, manifestHash: staged.manifestHash, ...chose }) : undefined
       if (approval === null) return
       const r = await api.approve({
         stage: staged.stage,
-        ...(!update && project ? { enableIn: project.id } : {}),
+        ...chose,
         ...(staged.downgrade ? { downgrade: true as const } : {}),
-        ...(staged.oldData && oldData ? { oldData } : {}),
         ...(approval ? { approval } : {}),
       })
       let done = r.plugin
