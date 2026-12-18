@@ -132,6 +132,17 @@ impl Fanout for Open {
             f(&outbox);
         }
     }
+
+    fn to(&self, connection: ConnectionId, f: &mut dyn FnMut(&Identity, &Outbox)) -> bool {
+        let one = self.0.lock().expect("connections lock").get(&connection).cloned();
+        match one {
+            Some((who, outbox)) => {
+                f(&who, &outbox);
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 /// Connections per identity, so the access store hears when an identity's first connection opens and its last

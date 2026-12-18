@@ -635,6 +635,10 @@ pub trait Terminals: Send + Sync {
 pub trait Fanout: Send + Sync {
     fn each(&self, f: &mut dyn FnMut(&Outbox));
     fn of(&self, who: &Identity, f: &mut dyn FnMut(&Outbox));
+    /// One connection, with who it is; false when it is not open.
+    fn to(&self, _connection: crate::router::ConnectionId, _f: &mut dyn FnMut(&Identity, &Outbox)) -> bool {
+        false
+    }
 }
 
 /// Offers an event to every connection; each outbox checks its own grant and projects the data for it.

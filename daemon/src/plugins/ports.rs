@@ -314,6 +314,18 @@ pub trait Blobs: Send + Sync {
 /// What core does in a client for a plugin: the one limiter of links and the clipboard.
 pub trait Effects: Send + Sync {
     fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError>;
+    /// [`Effects::send`] for a page: its one-click notice shows in `placement`'s frame.
+    fn send_in(
+        &self,
+        connection: ConnectionId,
+        effect: Effect,
+        by: &PluginId,
+        _placement: Option<PlacementId>,
+    ) -> Result<(), WireError> {
+        self.send(connection, effect, by)
+    }
+    /// A person's gesture in this connection, now (an action press, a page message stamped with one).
+    fn gesture(&self, _connection: ConnectionId) {}
 }
 
 /// The client connection attaching to a placement, as `view.attach` sees it.
@@ -350,6 +362,10 @@ pub trait Views: Send + Sync {
     fn detach(&self, connection: ConnectionId, placement: PlacementId, instance: InstanceId) -> Result<(), WireError>;
     fn shown(&self, connection: ConnectionId, p: &ViewShownParams) -> Result<(), WireError>;
     fn dirty(&self, connection: ConnectionId, p: &ViewDirtyParams) -> Result<(), WireError>;
+    /// A page asks for a link or the clipboard (`view.act`), in its own client.
+    fn act(&self, _connection: ConnectionId, _p: &agentloft_protocol::ViewActParams) -> Result<(), WireError> {
+        Err(not_built())
+    }
     /// The connection closed: its instances end.
     fn disconnected(&self, connection: ConnectionId);
     /// Every placement as clients draw it (the owner's snapshot; each connection projects it).
