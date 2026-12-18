@@ -272,6 +272,37 @@ describe('a plugin’s page', () => {
     expect(f.calls).toContainEqual(['settingsSet', 'reviewer', 'base', null, 'p1'])
   })
 
+  it('what is typed right after "Set for harbor only" is saved for harbor, before the reload says so', async () => {
+    // The project's own value lands only when its save answers; until then the page has the all-projects values.
+    const landing: (() => void)[] = []
+    let here: string | undefined
+    const f = fakeApi({
+      settingsGet: async (_p, where) => ({
+        fields: [{ key: 'greeting', label: 'Greeting', type: 'string', perProject: true, value: where ? (here ?? 'hello') : 'hello' }],
+      }),
+      settingsSet: (_p, _k, v, where) =>
+        new Promise<void>((ok) => {
+          landing.push(() => {
+            if (where) here = v as string
+            ok()
+          })
+        }),
+    })
+    render(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Set for harbor only' }))
+    expect(screen.getByText('harbor only')).toBeTruthy()
+    const greeting = screen.getByLabelText('Greeting') as HTMLInputElement
+    fireEvent.change(greeting, { target: { value: 'ahoy' } })
+    fireEvent.blur(greeting)
+    expect(f.calls.filter((c) => c[0] === 'settingsSet')).toEqual([
+      ['settingsSet', 'reviewer', 'greeting', 'hello', 'p1'],
+      ['settingsSet', 'reviewer', 'greeting', 'ahoy', 'p1'],
+    ])
+    for (const land of landing) land()
+    await settle()
+  })
+
   it('showing an aware plugin to guests asks the system too, in the desktop app', async () => {
     const f = fakeApi()
     const asked: unknown[] = []
