@@ -17,6 +17,7 @@ use agentloft_protocol::{
     ProjectId, SecretState, StopReason, StreamId, SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
     WireError, reason,
 };
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
 
@@ -223,6 +224,18 @@ pub trait Hosts: Send + Sync {
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>>;
     /// An unanswered call to a running backend; dropped when it is not running (never starts one).
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>);
+    /// An answered call to a running backend, pending until its answer or `deadline` (so its handler's ctx calls
+    /// name it); refused when it is not running (never starts one).
+    fn call_running(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        let _ = (key, what, from, deadline);
+        async { Err(not_built()) }.boxed()
+    }
     /// A watch's change or a handle's outcome, to a running backend.
     fn signal(&self, key: &HostKey, sub: SubId, data: serde_json::Value);
     /// Who caused a call still pending to this backend: what a `for` names.

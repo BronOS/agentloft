@@ -786,6 +786,22 @@ impl Hosts for Supervisor {
         .boxed()
     }
 
+    fn call_running(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        let (Some(host), Some(me)) = (self.existing(&key), self.me.upgrade()) else {
+            return async { Err(backend_down("the backend is not running")) }.boxed();
+        };
+        if host.lock().state() != HostState::Ready {
+            return async { Err(backend_down("the backend is not running")) }.boxed();
+        }
+        async move { me.call_ready(host, what, from, deadline).await }.boxed()
+    }
+
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {
         let Some(host) = self.existing(key) else { return };
         if host.lock().state() != HostState::Ready {

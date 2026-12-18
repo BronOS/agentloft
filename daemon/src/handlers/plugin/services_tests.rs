@@ -25,6 +25,8 @@ const PLAIN: &str = "dev.example.plain";
 struct Seen {
     calls: Vec<(HostKey, Option<CallFrom>)>,
     events: Vec<(HostKey, String)>,
+    /// Each event's call id.
+    event_calls: Vec<u32>,
     signals: Vec<Value>,
 }
 
@@ -72,7 +74,12 @@ fn rig() -> Rig {
             Act::Ignore
         }
         CallPayload::ServiceEvent { event, .. } => {
-            s2.lock().unwrap().events.push((key.clone(), event.clone()));
+            let mut seen = s2.lock().unwrap();
+            seen.events.push((key.clone(), event.clone()));
+            seen.event_calls.push(c.call.0);
+            if event == "hold" {
+                return Act::Ignore;
+            }
             Act::Reply(Ok(json!({})))
         }
         CallPayload::Action { action, .. } if action == "wait" => Act::Ignore,
@@ -342,4 +349,21 @@ async fn a_guest_cause_holds_down_a_service_chain() {
     let own = r.seen.lock().unwrap().calls[1].1.clone().unwrap();
     assert_eq!((own.guest, own.client), (None, None));
     assert_eq!(crate::access::Cause::of(&own), crate::access::Cause::Plugin);
+}
+
+/// An event's handler may use ctx: the event is a pending call to the user, so a request `for` it passes, as the
+/// emitter's act.
+#[tokio::test(start_paused = true)]
+async fn a_ctx_call_inside_an_event_handler_is_the_emitters_act() {
+    let r = rig();
+    let me = key(INBOX, Some("p1"));
+    r.run(me.clone()).await;
+    let emit = json!({"name": "calendar", "event": "hold", "data": {}, "project": "p1"});
+    r.call(crate::state::plugin(CAL, None), "host.services.emit", emit).await.unwrap();
+    until(|| !r.seen.lock().unwrap().event_calls.is_empty()).await;
+    let call = r.seen.lock().unwrap().event_calls[0];
+    let from = r.sup.pending(&me, agentloft_protocol::CallId(call)).expect("the event is pending while it runs");
+    assert_eq!(from.principal, FromPrincipal::Plugin { plugin: PluginId(CAL.into()) });
+    let asked = r.start(inbox(), "host.services.available", json!({"name": "calendar"}), Some(call)).await.unwrap();
+    assert!(asked.is_ok(), "a ctx call for the event: {asked:?}");
 }
