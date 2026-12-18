@@ -196,8 +196,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
 }
 
-/// How long fetching a package or the index may take.
+/// How long a call that fetches or stops (a stage, an approval, the index, an uninstall) may take in all.
 const STAGE_SECS: u64 = 90;
+/// How long one fetch (a stage's checkout, the index) may run: the install limit the messages name.
+const FETCH_LIMIT: Duration = crate::plugins::git::INSTALL_LIMITS.time;
 /// How often the index is fetched again on its own.
 const INDEX_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -289,7 +291,7 @@ fn stage(
 /// `plugin.stage`: a git tag, an index entry, or an installed plugin's update.
 async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> Result<Staged, WireError> {
     let m = manager(s)?;
-    let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+    let deadline = Instant::now() + FETCH_LIMIT;
     let (url, tag, index_id) = match source {
         StageSource::Git { url, tag } => (url, tag, None),
         StageSource::Index { id } => {
@@ -514,7 +516,7 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
             .map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
         let git = m.git()?;
         let staging = m.dirs().staging.clone();
-        let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+        let deadline = Instant::now() + FETCH_LIMIT;
         let at = url.clone();
         let (idx, commit) = blocking(move || {
             std::fs::create_dir_all(&staging).map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;

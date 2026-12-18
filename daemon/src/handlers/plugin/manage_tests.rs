@@ -529,3 +529,11 @@ async fn uninstall_and_update_stop_the_backend_first() {
     let stops = r.hosts.stops.lock().unwrap().clone();
     assert_eq!(stops[after], (id, StopReason::Uninstall, Some("Ok 1.0.1".into())), "stopped while still installed");
 }
+
+/// A fetch (a stage or the index) stops at the install limit the messages name ("git took longer than 60 s"), well
+/// inside the call's own deadline.
+#[test]
+fn a_fetch_stops_at_the_install_limit() {
+    assert_eq!(super::FETCH_LIMIT, crate::plugins::git::INSTALL_LIMITS.time);
+    assert!(super::FETCH_LIMIT.as_secs() + 10 <= super::STAGE_SECS, "room to answer before the call's deadline");
+}
