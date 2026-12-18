@@ -22,6 +22,8 @@ pub struct Instance {
     pub dirty: bool,
     /// Keeps the backend from its idle stop while the instance lives; released when the instance is dropped.
     pub hold: Option<HoldGuard>,
+    /// Its `From` (the person, the client): what its page's messages carry to the backend.
+    pub from: Option<agentloft_protocol::CallFrom>,
 }
 
 /// Every instance, by id.
@@ -42,7 +44,10 @@ impl Instances {
         let id = InstanceId(self.last.checked_add(1)?);
         self.last = id.0;
         let old = self.find(connection, placement).and_then(|old| self.live.remove(&old));
-        self.live.insert(id, Instance { id, placement, connection, nonce, shown: false, dirty: false, hold: None });
+        self.live.insert(
+            id,
+            Instance { id, placement, connection, nonce, shown: false, dirty: false, hold: None, from: None },
+        );
         Some((id, old))
     }
 

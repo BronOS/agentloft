@@ -407,6 +407,20 @@ pub trait Views: Send + Sync {
     fn act(&self, _connection: ConnectionId, _p: &agentloft_protocol::ViewActParams) -> Result<(), WireError> {
         Err(not_built())
     }
+    /// `view.post`: a page's message to its backend, from this client's own instance; answered when the backend's
+    /// handler returns (a request's answer comes back as `view.message` with `re`, through [`Views::deliver`]).
+    fn post(
+        &self,
+        _connection: ConnectionId,
+        _p: agentloft_protocol::ViewPostParams,
+        _deadline: Instant,
+    ) -> BoxFuture<'static, Result<(), WireError>> {
+        Box::pin(std::future::ready(Err(not_built())))
+    }
+    /// `host.views.post`: the backend's message to one live instance of its placement, to that client only.
+    fn deliver(&self, _by: &HostKey, _p: agentloft_protocol::HostViewsPostParams) -> Result<(), WireError> {
+        Err(not_built())
+    }
     /// The connection closed: its instances end.
     fn disconnected(&self, connection: ConnectionId);
     /// Every placement as clients draw it (the owner's snapshot; each connection projects it).

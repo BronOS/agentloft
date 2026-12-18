@@ -11,12 +11,15 @@ use std::time::{Duration, Instant};
 
 use crate::handlers::overlay::SIZES;
 
+use agentloft_protocol::HostViewsPostParams;
 use agentloft_protocol::{
     CallPayload, Effect, ErrorCode, HandleOutcome, HostState, HostViewsOpenParams, HostViewsOpenResult,
     HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId, SubId, Target,
-    ViewAct, ViewAttachResult, ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewRemoved,
-    ViewRemovedData, ViewShownParams, WireError, Zone, reason,
+    ViewAct, ViewAttachResult, ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewMessage,
+    ViewMessageData, ViewPostParams, ViewRemoved, ViewRemovedData, ViewShownParams, WireError, Zone, reason,
 };
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 
 use super::{OverlayRate, Spot, host_at};
 use crate::access::Resolved;
@@ -65,6 +68,18 @@ struct Inner {
     subs: HashMap<PlacementId, (HostKey, SubId)>,
     /// Connections that attached as a guest.
     guests: HashSet<ConnectionId>,
+}
+
+/// How long a page's plain message (no `req`) waits for its backend's handler.
+const MESSAGE_DEADLINE: Duration = Duration::from_secs(10);
+
+/// What every message between a page and its backend obeys: no top-level `$` key in an object (S79: core's own
+/// words), and the message cap.
+fn message_rules(data: &serde_json::Value) -> Result<(), WireError> {
+    if data.as_object().is_some_and(|o| o.keys().any(|k| k.starts_with('$'))) {
+        return Err(bad("a message's top-level keys never start with $"));
+    }
+    crate::plugins::ports::within_message_cap(data)
 }
 
 fn refused(why: &str) -> WireError {
@@ -406,6 +421,9 @@ impl Views for Live {
                 .attach(who.connection, placement, nonce.clone())
                 .ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no instance ids left"))?
         };
+        if let Some(i) = self.inner().instances.by_id(instance) {
+            i.from = Some(who.from.clone());
+        }
         self.ended(old.into_iter().collect());
         let holder = who.identity.clone();
         let ticket = self.tickets.mint(&holder, &r.plugin);
@@ -483,6 +501,50 @@ impl Views for Live {
             ViewAct::Copy { text } => Effect::Copy { text: text.clone() },
         };
         self.effects.send_in(connection, effect, &plugin, Some(p.placement))
+    }
+
+    fn post(
+        &self,
+        connection: ConnectionId,
+        p: ViewPostParams,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<(), WireError>> {
+        let checked = (|| {
+            message_rules(&p.data)?;
+            let r = self.placements.placement(p.placement).ok_or_else(|| refused("no such placement"))?;
+            let record = self.records.plugin(&r.plugin).ok_or_else(|| refused("no such placement"))?;
+            let from = self.with_mine(connection, p.placement, p.instance, |i| i.from.clone())?;
+            Ok((host_key(&record, r.project.as_ref()), from))
+        })();
+        let (key, from) = match checked {
+            Ok(v) => v,
+            Err(e) => return std::future::ready(Err(e)).boxed(),
+        };
+        if p.gesture {
+            self.effects.gesture(connection);
+        }
+        // A plain message waits at most 10 s for the handler; a request, the page's own deadline (S26).
+        let deadline = if p.req.is_some() { deadline } else { deadline.min(Instant::now() + MESSAGE_DEADLINE) };
+        let what = CallPayload::ViewMessage { instance: p.instance, data: p.data, gesture: p.gesture, req: p.req };
+        let call = self.hosts.call(key, what, from, deadline);
+        async move { call.await.map(|_| ()) }.boxed()
+    }
+
+    fn deliver(&self, by: &HostKey, p: HostViewsPostParams) -> Result<(), WireError> {
+        message_rules(&p.data)?;
+        let r = self.placements.placement(p.placement).filter(|r| r.plugin == by.plugin);
+        r.ok_or_else(|| refused("no such placement"))?;
+        let connection = {
+            let inner = self.inner();
+            let i = inner.instances.get(p.instance).filter(|i| i.placement == p.placement);
+            i.map(|i| i.connection).ok_or_else(|| refused("that page is gone"))?
+        };
+        let data =
+            ViewMessageData { placement: p.placement, instance: p.instance, data: p.data, re: p.re, error: p.error };
+        let sent = self.fanout.to(connection, &mut |_, outbox| {
+            outbox.send_event::<ViewMessage>(&data);
+        });
+        if sent { Ok(()) } else { Err(refused("that page is gone")) }
     }
 
     fn dirty(&self, connection: ConnectionId, p: &ViewDirtyParams) -> Result<(), WireError> {
