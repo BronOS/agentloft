@@ -98,7 +98,18 @@ impl World {
         }
         let answer = ws.call("command.run", params).await;
         if let Some(error) = answer.get("error") {
-            return json!({"ok": false, "daemon": error});
+            // What the host was doing when the daemon said no: its status, the plugin's log and the daemon's own.
+            let status = ws.call("plugin.status", json!({"plugin": RUNTIME})).await;
+            let log = plugins::plugin_log(&self.d, RUNTIME).await;
+            let stderr = self.log();
+            let stderr: String = stderr.chars().skip(stderr.chars().count().saturating_sub(3000)).collect();
+            return json!({
+                "ok": false,
+                "daemon": error,
+                "hosts": status["result"]["hosts"],
+                "pluginLog": log.iter().rev().take(30).rev().collect::<Vec<_>>(),
+                "stderr": stderr,
+            });
         }
         let stdout = b64_decode(answer["result"]["stdout"].as_str().expect("stdout"));
         let line = String::from_utf8(stdout).expect("the probe prints UTF-8");
