@@ -287,6 +287,11 @@ impl Plugins {
         Ok(StageSlot(self.fetching.clone()))
     }
 
+    /// The daemon's data folder.
+    pub fn daemon_data(&self) -> &Path {
+        &self.data
+    }
+
     pub fn dirs(&self) -> &PluginDirs {
         &self.dirs
     }
@@ -707,6 +712,18 @@ fn remove_sealed(dir: &Path) {
     }
 }
 
+/// A folder never linked, as the person's words: one that is the home folder, holds it, or holds the data folder (a
+/// backend reads its package folder). `real` is a real path; the others are made real here.
+pub fn too_wide(real: &Path, home: Option<&Path>, data: &Path) -> Result<(), WireError> {
+    let holds = |inner: Option<&Path>| inner.and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(real));
+    if holds(home) || holds(Some(data)) {
+        return Err(refused(
+            "agentloft does not link your home folder or a folder that holds it; link the plugin's own folder.",
+        ));
+    }
+    Ok(())
+}
+
 fn canonical(path: &Path) -> Option<PathBuf> {
     path.canonicalize().ok()
 }
@@ -811,6 +828,9 @@ impl Registry for Plugins {
         // The folder is read first, with no lock (its walk can take a while); the row is read again after, under
         // the edit lock, so a change made meanwhile is the one this builds on.
         let PluginSource::Linked { path } = self.installed_row(id)?.source else { return Ok(Reloaded::Current) };
+        // Linked before the link refused such folders: refused at each start until its own folder is linked.
+        let real = Path::new(&path).canonicalize().unwrap_or_else(|_| PathBuf::from(&path));
+        too_wide(&real, super::home::home().as_deref(), &self.data)?;
         let (manifest, hash) = read_manifest(Path::new(&path), false)?;
         if manifest.id != *id {
             return Err(refused("the folder's plugin.json names another id"));

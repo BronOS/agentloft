@@ -281,3 +281,27 @@ fn net_and_oauth_are_capped_and_listed_once() {
     let v = with(full(), &["capabilities", "net"], json!(net.clone()));
     assert!(check(with(v, &["capabilities", "oauth"], json!(net[..MAX_OAUTH].to_vec()))).is_ok(), "at the caps");
 }
+
+/// S21: an error quotes what the manifest says only after its control and invisible characters are gone and it is
+/// cut to a few hundred characters: serde's `unknown field`, and validate's own messages alike.
+#[test]
+fn an_errors_quote_of_the_manifest_is_inert_and_short() {
+    let evil = "x\u{1b}]0;PWNED\u{7}\u{1b}[31mRED\u{202E}";
+    let inert = |e: &ManifestError| {
+        let text = e.to_string();
+        assert!(!text.chars().any(|c| c.is_control() || is_invisible(c)), "{text:?}");
+        assert!(text.chars().count() <= 400, "capped: {} chars", text.chars().count());
+        text
+    };
+    let mut unknown = minimal();
+    unknown[evil] = json!(1);
+    let e = Manifest::parse(&unknown.to_string()).unwrap_err();
+    assert!(inert(&e).contains("PWNED"), "still says which key: {e}");
+    let mut long = minimal();
+    long["k".repeat(10_000)] = json!(1);
+    inert(&Manifest::parse(&long.to_string()).unwrap_err());
+    let uses = with(full(), &["contributes", "services"], json!({ "uses": { evil: "^1.0" } }));
+    let manifest: Manifest = serde_json::from_value(uses).unwrap();
+    let e = manifest.validate(&ValidateOptions { bundled: false }).unwrap_err();
+    assert!(inert(&e).contains("PWNED"), "validate's own message: {e}");
+}

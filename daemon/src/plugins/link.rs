@@ -81,6 +81,8 @@ pub enum LinkError {
     AfterEnd(u32),
     /// More credit than was ever used.
     Credit(u32),
+    /// The other side read nothing while its frames made [`CONTROL_MAX`] of answers wait.
+    NotReading,
     Io(String),
 }
 
@@ -95,6 +97,7 @@ impl std::fmt::Display for LinkError {
             LinkError::Parity(s) => write!(f, "stream {s}: an id of the other side"),
             LinkError::AfterEnd(s) => write!(f, "stream {s}: bytes after its end"),
             LinkError::Credit(s) => write!(f, "stream {s}: credit never used"),
+            LinkError::NotReading => write!(f, "the other side reads nothing"),
             LinkError::Io(e) => write!(f, "the link failed: {e}"),
         }
     }
@@ -225,15 +228,19 @@ pub struct Out {
     queued: Arc<Queued>,
 }
 
-/// The control queue's bytes not yet written, and who waits for room.
+/// The control queue's bytes not yet written, who waits for room, and whether a frame came past the cap.
 #[derive(Default)]
 struct Queued {
     bytes: std::sync::atomic::AtomicUsize,
     room: futures_util::task::AtomicWaker,
+    /// Told once a frame was refused for want of room: the link ends as not reading.
+    over: Notify,
 }
 
 /// Past this many control bytes waiting (the other end reads nothing), the link's sink takes no more frames: the
-/// connection's outbox holds them, and its stall rule ends the link. Pongs are not queued meanwhile.
+/// connection's outbox holds them, and its stall rule ends the link. Any other control frame past it (an abort, a
+/// credit, a pong: answers the other side's own frames make) ends the link as not reading: the queue never grows
+/// past it by more than one frame.
 pub const CONTROL_MAX: usize = MAX_JSON;
 
 /// Messages read from the pipe that the connection loop has not taken yet: past this the reader waits, so the
@@ -258,9 +265,14 @@ pub fn out() -> (Out, OutQueue) {
 }
 
 impl Out {
-    /// Queues a control frame; `false` when the link is gone.
+    /// Queues a control frame; `false` when the link is gone, or when the queue is past [`CONTROL_MAX`]: then the
+    /// frame is dropped and the link ends as not reading.
     pub fn control(&self, frame: &Frame) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
+        if self.full() {
+            self.queued.over.notify_one();
+            return false;
+        }
         let bytes = frame.encode();
         let n = bytes.len();
         self.queued.bytes.fetch_add(n, SeqCst);
@@ -856,12 +868,19 @@ where
 
     let (msg_tx, msg_rx) = mpsc::channel::<Result<Message, LinkError>>(MESSAGES_QUEUED);
     tokio::spawn({
-        let (streams, out, end) = (streams.clone(), out.clone(), end.clone());
+        let (streams, out, end, mut ended) = (streams.clone(), out.clone(), end.clone(), ended.clone());
         let mut input = input;
         async move {
             let mut heard = Heard::default();
+            let not_reading = |e: &Option<Ended>| matches!(e, Some(Ended::Broken(LinkError::NotReading)));
             loop {
-                match read_frame(&mut input).await {
+                // A side that read nothing is not read either: its link has ended, and its process is ended.
+                let read = tokio::select! {
+                    biased;
+                    _ = ended.wait_for(not_reading) => break,
+                    read = read_frame(&mut input) => read,
+                };
+                match read {
                     Ok(Some(frame)) => {
                         // A side that reads nothing gets no more pongs once its queue is full.
                         if frame == Frame::Ping && !out.full() {
@@ -923,12 +942,21 @@ where
     });
 
     tokio::spawn({
-        let (streams, mut ended) = (streams.clone(), ended.clone());
+        let (streams, mut ended, queued, stop, end) =
+            (streams.clone(), ended.clone(), out.queued.clone(), stop.clone(), end.clone());
         async move {
             let mut tick = tokio::time::interval(ALIVE_EVERY);
             loop {
                 tokio::select! {
                     _ = tick.tick() => streams.sweep(),
+                    // The other side's frames made more answers wait than it reads: the link ends, and the writer
+                    // stops (the host reads the end of its stdin).
+                    () = queued.over.notified() => {
+                        end(Ended::Broken(LinkError::NotReading));
+                        stop.notify_one();
+                        streams.close();
+                        break;
+                    }
                     changed = ended.changed() => if changed.is_err() || ended.borrow().is_some() { break },
                 }
             }
