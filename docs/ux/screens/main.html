@@ -1130,7 +1130,7 @@ function viewOverlayEl(o) {
     h('button', { class: 'ob al-small al-ghost', title: 'Hide every overlay; they stay open. ⌃` shows them again.', onclick: () => hideStack() }, 'Hide', h('kbd', {}, OVS.quick.key)),
     o.buttons.length ? grp(o.plugin, o.buttons) : null,
     ...others.map(([pl, bs]) => grp(pl, bs)))
-  const d = h('dialog', { class: 'ovl vov', id: `ovl-${o.id}`, 'aria-labelledby': `ovl-${o.id}-t`, closedby: 'none', 'data-pct': pct, style: { '--pct': pct } }, pile,
+  const d = h('dialog', { class: 'ovl vov', id: `ovl-${o.id}`, 'aria-labelledby': `ovl-${o.id}-t`, closedby: 'closerequest', 'data-pct': pct, style: { '--pct': pct } }, pile,
     h('div', { class: 'fh vh' }, h('span', { class: 'by', title: `A view from the plugin ${p.name}` }, icon(p.icon), p.name), h('span', { class: 't', id: `ovl-${o.id}-t` }, o.title), o.badge ? h('span', { class: 'al-badge al-quiet' }, o.badge) : null, o.meta ? h('span', { class: 'meta' }, o.meta) : null, below, h('span', { class: 'sp' }), tb,
       h('button', { class: 'fx', 'aria-label': `Close ${o.title}`, title: 'Close the view (Esc, when the page does not use it)', onclick: () => endOverlay(o.id, '✕') }, icon('close'))),
     viewBody(o))

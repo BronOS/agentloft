@@ -19,6 +19,9 @@
     calendar: { version: '1.4.2', views: ['slot', 'overlay'], capabilities: { net: ['www.googleapis.com'], oauth: ['accounts.google.com'], protocol: ['notify'] } },
     issues: { version: '2.2.0', views: ['zone', 'tab'], capabilities: { run: ['gh'], files: [['$project', 'read']], net: ['api.issues.example.com'], protocol: ['notify', 'links.open'], commands: ['issues'] } },
     'reviewer@0.9.0': { version: '0.9.0', views: ['tab', 'overlay'], guests: true, capabilities: { run: ['git', 'gh'], files: [['$project', 'write']], net: ['api.github.com'], protocol: ['terminals.read', 'links.open', 'notify'] } },
+    // Not in the index: what "Add from a folder" and "Add from a git URL" find in the mock.
+    todo: { version: '0.0.1', views: ['zone'], capabilities: { files: [['$project', 'read']], commands: ['todo'] } },
+    deploys: { version: '1.2.0', views: ['tab', 'slot'], capabilities: { run: ['kubectl'], net: ['api.example-ci.dev'], protocol: ['notify'], commands: ['deploys'] } },
     annotate: { version: '0.5.1', views: ['overlay'], capabilities: { protocol: ['notify'] } },
     fjord: { version: '1.0.0', views: [], capabilities: {} },
     lmstudio: { version: '0.3.0', views: [], capabilities: { run: ['lms'] } },
@@ -89,6 +92,9 @@
         w.isNew ? h('span', { class: 'al-chip', 'data-tone': 'warn', style: { marginLeft: 'auto' } }, 'New') : null)))
   }
 
+  M.plugins.push(
+    { id: 'todo', name: 'To-do', by: 'you', version: '0.0.1', scope: 'project', icon: 'list', local: true, blurb: 'A to-do list per project, in a panel.', caps: [] },
+    { id: 'deploys', name: 'Deploys', by: 'example-ops', version: '1.2.0', scope: 'project', icon: 'server', local: true, blurb: 'Your deploys in a tab and a strip in the bar.', caps: [] })
   for (const p of M.plugins) if (MANIFESTS[p.id]) p.manifest = MANIFESTS[p.id]
   window.ALPerm = { MANIFESTS, words, diff, wordList }
 })()
