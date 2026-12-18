@@ -234,3 +234,32 @@ fn a_view_opens_only_in_a_live_project_and_a_listed_host() {
     let gone = ProjectId("p_gone".into());
     assert!(matches!(d.open_placement(new(&gone, None, Spot::Tab)), Err(LayoutError::Domain(DomainError::NotFound))));
 }
+
+/// qa (goal 13): a view split beside a terminal, then moved back to the tab row, is a tab again.
+#[test]
+fn a_view_split_and_back_stays_in_the_main_area() {
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    install(&d, &[&p], &["tab"]);
+    let created = crate::ports::Records::create_terminal(
+        &d,
+        crate::ports::NewTerminal::tab(
+            &p,
+            agentloft_protocol::Launch::Shell,
+            None,
+            &crate::access::Identity::LocalShell,
+        ),
+    )
+    .unwrap();
+    let t1 = created.record().unwrap().id;
+    crate::ports::Records::opened(&d, t1);
+    let id = opened(d.open_placement(new(&p, None, Spot::Tab)));
+    let item = LayoutItem::View { placement: id };
+    let beside = MoveTo::Beside { pane: t1.into(), side: agentloft_protocol::Side::Right };
+    d.change(&p, LayoutChange::Move { item: item.clone(), to: beside }).unwrap();
+    assert_eq!(d.layout(&p).unwrap().1.main.len(), 1);
+    d.change(&p, LayoutChange::Move { item, to: MoveTo::Tab { before: None } }).unwrap();
+    let main = d.layout(&p).unwrap().1.main;
+    assert_eq!(main, vec![Top::Pane { terminal: t1 }, Top::View { placement: id }]);
+}

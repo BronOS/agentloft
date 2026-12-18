@@ -15,8 +15,9 @@ use agentloft_protocol::HostViewsPostParams;
 use agentloft_protocol::{
     CallPayload, Effect, ErrorCode, HandleOutcome, HostState, HostViewsOpenParams, HostViewsOpenResult,
     HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId, SubId, Target,
-    ViewAct, ViewAttachResult, ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewMessage,
-    ViewMessageData, ViewPostParams, ViewRemoved, ViewRemovedData, ViewShownParams, WireError, Zone, reason,
+    ViewAct, ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult, ViewChanged, ViewChangedData,
+    ViewDirtyParams, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewPostParams, ViewRemoved, ViewRemovedData,
+    ViewShownParams, WireError, Zone, reason,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -68,6 +69,16 @@ struct Inner {
     subs: HashMap<PlacementId, (HostKey, SubId)>,
     /// Connections that attached as a guest.
     guests: HashSet<ConnectionId>,
+    /// The close questions waiting for an answer, by id.
+    asks: HashMap<u32, Ask>,
+    last_ask: u32,
+}
+
+/// A close question: the placement, the clients asked, and where the first answer goes.
+struct Ask {
+    placement: PlacementId,
+    asked: HashSet<ConnectionId>,
+    answer: Option<tokio::sync::oneshot::Sender<bool>>,
 }
 
 /// How long a page's plain message (no `req`) waits for its backend's handler.
@@ -553,6 +564,53 @@ impl Views for Live {
         if changed {
             self.changed(p.placement);
         }
+        Ok(())
+    }
+
+    fn ask_close(&self, placement: PlacementId, deadline: Instant) -> BoxFuture<'static, Result<(), WireError>> {
+        if self.placements.placement(placement).is_none() {
+            return std::future::ready(Err(refused("no such placement"))).boxed();
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (ask, asked) = {
+            let mut inner = self.inner();
+            // A guest's page never holds an owner's close.
+            let asked: HashSet<ConnectionId> =
+                inner.instances.dirty(placement).into_iter().filter(|c| !inner.guests.contains(c)).collect();
+            if asked.is_empty() {
+                return std::future::ready(Ok(())).boxed();
+            }
+            let Some(ask) = inner.last_ask.checked_add(1) else {
+                return std::future::ready(Err(WireError::new(ErrorCode::Unavailable, "no question ids left"))).boxed();
+            };
+            inner.last_ask = ask;
+            inner.asks.insert(ask, Ask { placement, asked: asked.clone(), answer: Some(tx) });
+            (ask, asked)
+        };
+        let data = ViewAskCloseData { placement, ask };
+        for connection in asked {
+            self.fanout.to(connection, &mut |_, outbox| {
+                outbox.send_event::<ViewAskClose>(&data);
+            });
+        }
+        let inner = self.inner.clone();
+        async move {
+            let answer = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), rx).await;
+            inner.lock().expect("views lock").asks.remove(&ask);
+            let kept = || WireError::new(ErrorCode::Refused, "it has unsaved changes").because(reason::DIRTY);
+            match answer {
+                Ok(Ok(true)) => Ok(()),
+                _ => Err(kept()),
+            }
+        }
+        .boxed()
+    }
+
+    fn answer_close(&self, connection: ConnectionId, p: &ViewAnswerCloseParams) -> Result<(), WireError> {
+        let mut inner = self.inner();
+        let ask = inner.asks.get_mut(&p.ask).filter(|a| a.placement == p.placement && a.asked.contains(&connection));
+        let tx = ask.and_then(|a| a.answer.take()).ok_or_else(|| refused("no such question"))?;
+        let _ = tx.send(p.close);
         Ok(())
     }
 

@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use agentloft_protocol::{
     ActionChanged, ActionDecl, ActionInfo, ActionPlace, ActionPressParams, ActionState, ActionTarget, ActionTargetKind,
-    ActionTargetState, CallFrom, CallPayload, ErrorCode, HostActionsUpdateParams, PluginId, PluginScope, ProjectId,
-    WireError,
+    ActionTargetState, CallFrom, CallPayload, ErrorCode, HostActionsUpdateParams, HostChangedData, HostState, PluginId,
+    PluginScope, ProjectId, WireError, reason,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -102,11 +102,12 @@ pub fn targets_in(record: &PluginRecord, decl: &ActionDecl, project: &ProjectId,
     out
 }
 
-/// A backend's settings for one action: on every target (per project, or none: everywhere), and per target.
+/// A backend's settings for one action: on every target (per project, or none: everywhere), and per target with the
+/// project of the backend that set it (none: the app's backend).
 #[derive(Debug, Clone, Default)]
 struct Set {
     all: BTreeMap<Option<ProjectId>, ActionState>,
-    per: Vec<(ActionTarget, ActionState)>,
+    per: Vec<(ActionTarget, Option<ProjectId>, ActionState)>,
 }
 
 /// `over`'s fields where it sets one, else `under`'s.
@@ -122,13 +123,30 @@ fn merged(under: &ActionState, over: &ActionState) -> ActionState {
 }
 
 impl Set {
+    /// Drops what one backend set: the app's backend set all of it; a project's backend, its project's. True when
+    /// anything went.
+    fn forget(&mut self, backend: Option<&ProjectId>) -> bool {
+        let before = (self.all.len(), self.per.len());
+        match backend {
+            None => {
+                self.all.clear();
+                self.per.clear();
+            }
+            Some(project) => {
+                self.all.remove(&Some(project.clone()));
+                self.per.retain(|(_, by, _)| by.as_ref() != Some(project));
+            }
+        }
+        before != (self.all.len(), self.per.len())
+    }
+
     /// The state on one target: everywhere, then the project's, then the target's own; an empty label or badge is
     /// none (the manifest's label).
     fn on(&self, project: &ProjectId, target: &ActionTarget) -> ActionState {
         let empty = ActionState::default();
         let mut s =
             merged(self.all.get(&None).unwrap_or(&empty), self.all.get(&Some(project.clone())).unwrap_or(&empty));
-        if let Some((_, own)) = self.per.iter().find(|(t, _)| t == target) {
+        if let Some((_, _, own)) = self.per.iter().find(|(t, _, _)| t == target) {
             s = merged(&s, own);
         }
         s.label = s.label.filter(|l| !l.is_empty());
@@ -231,6 +249,41 @@ impl Live {
         });
     }
 
+    /// Clears the state a backend set (D83).
+    pub fn ended(&self, key: &HostKey) {
+        let cleared = {
+            let mut inner = self.inner.lock().expect("actions lock");
+            let mut cleared = false;
+            for (_, set) in inner.sets.iter_mut().filter(|((p, _), _)| p == &key.plugin) {
+                cleared |= set.forget(key.project.as_ref());
+            }
+            cleared
+        };
+        if cleared {
+            self.refresh();
+        }
+    }
+
+    /// Clears a backend's state when it stops, crashes or is gone (D83), while the runtime lives.
+    pub fn follow_hosts(self: &Arc<Self>, mut changes: tokio::sync::broadcast::Receiver<HostChangedData>) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let me: Weak<Live> = Arc::downgrade(self);
+        rt.spawn(async move {
+            loop {
+                let change = match changes.recv().await {
+                    Ok(change) => change,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                };
+                if matches!(change.host.state, HostState::Starting | HostState::Ready) {
+                    continue;
+                }
+                let Some(me) = me.upgrade() else { return };
+                me.ended(&HostKey { plugin: change.plugin, project: change.host.project });
+            }
+        });
+    }
+
     /// Every terminal and every plugin's placements, now.
     fn now(&self) -> (Vec<TerminalRecord>, Vec<PlacementRecord>) {
         let placements = self.records.plugins().iter().flat_map(|r| self.placements.placements_of(&r.id)).collect();
@@ -276,7 +329,7 @@ impl Live {
             let now = self.world_infos(&inner.sets);
             for (key, set) in inner.sets.iter_mut() {
                 let live = now.get(key).map(|(i, _)| &i.targets);
-                set.per.retain(|(t, _)| live.is_some_and(|ts| ts.iter().any(|x| &x.target == t)));
+                set.per.retain(|(t, _, _)| live.is_some_and(|ts| ts.iter().any(|x| &x.target == t)));
             }
             inner.sets.retain(|key, _| now.contains_key(key));
             let gone: Vec<Key> = inner.sent.keys().filter(|k| !now.contains_key(*k)).cloned().collect();
@@ -359,8 +412,11 @@ impl Actions for Live {
             let decl = record.manifest.contributes.actions.iter().find(|a| a.id == p.action).ok_or_else(hidden)?;
             let shown = self.shown_in(&record, decl, &p.project);
             let here = shown.iter().find(|t| t.target == p.target).ok_or_else(hidden)?;
-            if !pressable(&here.state) {
+            if here.state.hidden.unwrap_or(false) {
                 return Err(hidden());
+            }
+            if !pressable(&here.state) {
+                return Err(refused("that button is disabled now").because(reason::DISABLED));
             }
             Ok(host_key(&record, &p.project))
         })();
@@ -390,9 +446,10 @@ impl Actions for Live {
                     }
                     let mut inner = self.inner.lock().expect("actions lock");
                     let set = inner.sets.entry(key).or_default();
-                    match set.per.iter_mut().find(|(t, _)| *t == target) {
-                        Some((_, s)) => *s = merged(s, &state),
-                        None => set.per.push((target, state)),
+                    match set.per.iter_mut().find(|(t, _, _)| *t == target) {
+                        // A target is one project's: the one backend that serves it set it before.
+                        Some((_, _, s)) => *s = merged(s, &state),
+                        None => set.per.push((target, by.project.clone(), state)),
                     }
                 }
                 None => {
@@ -428,6 +485,7 @@ pub fn build(
     hosts: Arc<dyn Hosts>,
     effects: Arc<dyn Effects>,
 ) -> Arc<dyn Actions> {
+    let changes = hosts.changes();
     let live = Arc::new(Live::new(
         deps.records.clone(),
         deps.model.clone(),
@@ -437,5 +495,6 @@ pub fn build(
         effects,
     ));
     live.follow(registry.changes());
+    live.follow_hosts(changes);
     live
 }
