@@ -126,6 +126,13 @@ describe('ctx', () => {
     assert.equal(events[0]!.kind, 'snapshot', 'the first event is the snapshot, even when a change came first')
     assert.deepEqual(events[0], { kind: 'snapshot', entries: [{ name: 'a.md', kind: 'file', size: 1, mtime: 't' }, { name: 'b.md', kind: 'file', size: 2, mtime: 't' }] })
     assert.equal(events[1]!.kind, 'change')
+    const unwatched = rpc.of('host.unwatch').length
+    rpc.signal(fsub, { gone: true })
+    rpc.signal(fsub, { change: { name: 'late.md' } })
+    assert.equal(events.at(-1)!.kind, 'gone', 'a removed folder ends the watch with gone')
+    assert.equal(events.length, 3, 'nothing after gone')
+    await tick()
+    assert.equal(rpc.of('host.unwatch').length, unwatched, 'the daemon ended it: no unwatch is sent')
 
     const psub = rpc.sub()
     rpc.answer('host.projects.watch', { sub: psub })

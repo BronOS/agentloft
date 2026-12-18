@@ -1049,12 +1049,27 @@
     "FileEvent": {
       "kind": "type",
       "typeParams": "",
-      "type": "FileSnapshot | FileChange",
+      "type": "FileSnapshot | FileChange | FileGone",
       "union": [
         "FileSnapshot",
-        "FileChange"
+        "FileChange",
+        "FileGone"
       ],
-      "open": false
+      "open": true
+    },
+    "FileGone": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"gone\""
+        }
+      }
     },
     "FileKind": {
       "kind": "type",
@@ -1948,6 +1963,24 @@
           ]
         }
       }
+    },
+    "OAuthFailure": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"denied\" | \"invalidGrant\" | \"timeout\" | \"cancelled\" | \"locked\" | \"badResponse\" | \"noClient\" | \"notAllowed\" | \"busy\" | \"notFound\"",
+      "union": [
+        "\"denied\"",
+        "\"invalidGrant\"",
+        "\"timeout\"",
+        "\"cancelled\"",
+        "\"locked\"",
+        "\"badResponse\"",
+        "\"noClient\"",
+        "\"notAllowed\"",
+        "\"busy\"",
+        "\"notFound\""
+      ],
+      "open": true
     },
     "OAuthGrant": {
       "kind": "type",

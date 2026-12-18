@@ -97,6 +97,7 @@ export function files(host: Host): Files {
       // `{ ready }` first: the watch is in place, so a listing made now misses nothing. Changes that come while it
       // runs are held and given after the snapshot (one may repeat what the snapshot shows; a change is idempotent).
       let held: FileChange[] | null = []
+      let pendingEnd: (() => void) | undefined
       const deliver = (event: FileEvent) => {
         try {
           handler(event)
@@ -104,16 +105,32 @@ export function files(host: Host): Files {
           logError(e)
         }
       }
-      return host.subscribe(sub, (data) => {
+      // The folder removed or moved away: `{ gone }`, after anything held, and the watch has ended.
+      let gone = false
+      const reg = host.subscribe(sub, (data) => {
         const s = signal(data)
-        if (s.ready !== undefined) {
+        if (gone) return
+        if (s.gone !== undefined) {
+          gone = true
+          const end = () => {
+            deliver({ kind: 'gone' })
+            reg.ended()
+          }
+          if (held === null) end()
+          else pendingEnd = end
+        } else if (s.ready !== undefined) {
           listAll(root, at).then(
             (entries) => {
               deliver({ kind: 'snapshot', entries })
               for (const c of held ?? []) deliver(c)
               held = null
+              pendingEnd?.()
             },
-            (e) => logError(e),
+            (e) => {
+              logError(e)
+              held = null
+              pendingEnd?.()
+            },
           )
         } else if (s.change !== undefined) {
           const c = s.change as { name: string; entry?: FileEntry }
@@ -122,6 +139,7 @@ export function files(host: Host): Files {
           else deliver(event)
         }
       })
+      return reg
     },
     async remove(p: string, options?: FileOptions): Promise<void> {
       await host.call('host.files.remove', { root: wireRoot(host, options?.root, options?.project), path: path(p) }, options)

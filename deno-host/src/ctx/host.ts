@@ -105,12 +105,22 @@ export class Host {
     return { dispose: once, [Symbol.dispose]: once }
   }
 
-  /** A daemon-side subscription: listen first, then the signals of `sub`; disposing it tells the daemon. */
-  subscribe(sub: number, listener: (data: unknown) => void): Registration {
+  /**
+   * A daemon-side subscription: listen first, then the signals of `sub`; disposing it tells the daemon. `ended()`
+   * stops listening without telling it, for a watch the daemon itself ended.
+   */
+  subscribe(sub: number, listener: (data: unknown) => void): Registration & { ended(): void } {
     const on = this.rpc.onSignal(sub, listener)
-    return this.register(() => {
+    let told = false
+    const reg = this.register(() => {
       on[Symbol.dispose]()
-      if (!this.#stopped) this.rpc.call('host.unwatch', { sub }).catch(() => {})
+      if (!told && !this.#stopped) this.rpc.call('host.unwatch', { sub }).catch(() => {})
+    })
+    return Object.assign(reg, {
+      ended: () => {
+        told = true
+        reg.dispose()
+      },
     })
   }
 
@@ -254,6 +264,7 @@ export interface Signal {
   readonly closed?: unknown
   readonly ended?: unknown
   readonly exit?: unknown
+  readonly gone?: unknown
 }
 
 export const signal = (data: unknown): Signal => (data !== null && typeof data === 'object' ? (data as Signal) : {})

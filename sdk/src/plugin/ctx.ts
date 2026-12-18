@@ -261,9 +261,24 @@ export interface AuthorizeOptions extends ProjectOptions {
 }
 
 /**
+ * Why a sign-in failed: the `reason` of the `AgentloftError` an OAuth call rejects with.
+ * @open
+ */
+export type OAuthFailure =
+  | 'denied'
+  | 'invalidGrant'
+  | 'timeout'
+  | 'cancelled'
+  | 'locked'
+  | 'badResponse'
+  | 'noClient'
+  | 'notAllowed'
+  | 'busy'
+  | 'notFound'
+
+/**
  * Sign-in runs in the daemon (PKCE, a one-shot loopback listener) and opens the provider's page in the person's
- * browser, on a click. Up to 5 min; the signal aborts it. Reasons: `denied`, `invalidGrant`, `timeout`,
- * `cancelled`, `locked`, `badResponse`, `noClient`.
+ * browser, on a click. Up to 5 min; the signal aborts it. A failure's `reason` is an `OAuthFailure`.
  */
 export interface OAuth {
   authorize(provider: OAuthProvider, options?: AuthorizeOptions): Promise<OAuthToken>
@@ -631,12 +646,20 @@ export interface FileList {
   readonly next?: string
 }
 
-/** First the folder's entries, then one event a change. */
-export type FileEvent = FileSnapshot | FileChange
+/**
+ * First the folder's entries, then one event a change; `gone` when the folder was removed or moved away, after which
+ * the watch has ended.
+ * @open
+ */
+export type FileEvent = FileSnapshot | FileChange | FileGone
 
 export interface FileSnapshot {
   readonly kind: 'snapshot'
   readonly entries: readonly FileEntry[]
+}
+
+export interface FileGone {
+  readonly kind: 'gone'
 }
 
 export interface FileChange {
