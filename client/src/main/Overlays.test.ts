@@ -1,5 +1,5 @@
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Win } from '../context.ts'
 import { dockedNow, endedOf, noteExits, openEntryByKey, testState } from './Overlays.tsx'

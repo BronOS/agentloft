@@ -33,6 +33,8 @@ export interface Bridge {
   loginItem(): Promise<'on' | 'off' | 'foreign'>
   /** Turning it on asks with a system dialog first; `denied`: the person said no. */
   setLoginItem(on: boolean): Promise<'on' | 'off' | 'foreign' | 'denied'>
+  /** The system's folder picker; the folder chosen, or null. For adding a plugin from a folder on this computer. */
+  chooseFolder(): Promise<string | null>
 }
 
 export const bridge: Bridge | null = (globalThis as { agentloft?: Bridge }).agentloft ?? null

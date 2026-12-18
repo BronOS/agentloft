@@ -50,4 +50,5 @@ contextBridge.exposeInMainWorld('agentloft', {
   onCommand: listen('agentloft:command'),
   loginItem: () => call('loginItem'),
   setLoginItem: (on: unknown) => call('setLoginItem', on),
+  chooseFolder: () => call('chooseFolder', navigator.userActivation.isActive),
 })

@@ -8,8 +8,8 @@ import { readFile } from 'node:fs/promises'
 import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
-import { CLOSE_DAEMON_STOPPED, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { ask, confirmWiden, type ProjectSeen } from './confirm.ts'
+import { CLOSE_DAEMON_STOPPED, type Approve, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { ask, confirmWiden, type PluginSeen, type ProjectSeen } from './confirm.ts'
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
@@ -327,9 +327,35 @@ async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden
     const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
     seen = { name: p.name, tabs }
   }
+  let plugin: PluginSeen | null = null
+  if (what.kind === 'install' || what.kind === 'settingsGrant' || what.kind === 'visibility') {
+    plugin = await pluginSeen(what).catch(() => null)
+    if (!plugin) return null
+  }
   const w = Windows.fromWebContents(e.sender)
-  if (!(await confirmWiden(dialog, w, what, seen, mac)) || !main) return null
+  if (!(await confirmWiden(dialog, w, what, seen, mac, plugin)) || !main) return null
   return (await main.client.call('access.approve', { what })).approval
+}
+
+/** What the daemon says about a plugin approval: the stage, the plugin's name, what a setting allows. */
+async function pluginSeen(what: Extract<Approve, { kind: 'install' | 'settingsGrant' | 'visibility' }>): Promise<PluginSeen | null> {
+  if (!main) return null
+  const c = main.client
+  if (what.kind === 'install') return { staged: await c.call('plugin.staged', { stage: what.stage }) }
+  const info = (await c.call('plugin.list', {})).plugins.find((p) => p.id === what.plugin)
+  if (!info) return null
+  const project = what.project === undefined ? undefined : model.projects.find((p) => p.id === what.project)?.name
+  if (what.project !== undefined && project === undefined) return null
+  const seen: PluginSeen = { name: info.name, ...(project !== undefined ? { project } : {}) }
+  if (what.kind === 'visibility') return seen
+  const { permission } = await c.call('plugin.settings.grant', {
+    plugin: what.plugin,
+    ...(what.project !== undefined ? { project: what.project } : {}),
+    key: what.key,
+    value: what.value,
+    preview: true,
+  })
+  return { ...seen, permission }
 }
 
 /** Windows with a confirmation open: one at a time each, so a page cannot stack them. */
@@ -363,6 +389,14 @@ const handlers: Handlers = {
     if (target) await electron.shell.openExternal(target)
   },
   windows: async (e) => windowList(e.sender.id),
+  // The system's folder picker, for adding a plugin from a folder: only on a click or a key, one at a time per window.
+  chooseFolder: async (e, ...[active]: [boolean]) => {
+    if (!personAsked(e.sender.id, active)) throw new Error('the folder picker opens only on a click or a key')
+    const w = Windows.fromWebContents(e.sender)
+    const opts = { title: 'Add a plugin from a folder', buttonLabel: 'Choose', properties: ['openDirectory' as const] }
+    const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled ? null : (r.filePaths[0] ?? null)
+  },
   quit: async () => void explicitQuit(),
   loginItem: async () => loginItem(),
   setLoginItem: async (e, ...[on]: [boolean]) => {

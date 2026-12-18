@@ -12,16 +12,16 @@ use std::time::{Duration, Instant};
 use crate::handlers::overlay::SIZES;
 
 use agentloft_protocol::{
-    CallPayload, ErrorCode, HandleOutcome, HostState, HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams,
-    InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId, SubId, Target, ViewAttachResult,
-    ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewRemoved, ViewRemovedData, ViewShownParams,
-    WireError, Zone,
+    CallPayload, Effect, ErrorCode, HandleOutcome, HostState, HostViewsOpenParams, HostViewsOpenResult,
+    HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId, SubId, Target,
+    ViewAct, ViewAttachResult, ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewRemoved,
+    ViewRemovedData, ViewShownParams, WireError, Zone, reason,
 };
 
 use super::{OverlayRate, Spot, host_at};
 use crate::access::Resolved;
 use crate::plugins::instances::{Instance, Instances};
-use crate::plugins::ports::{Attacher, HoldKind, HostKey, Hosts, PluginRecords, Views};
+use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Views};
 use crate::plugins::record::PluginRecord;
 use crate::plugins::tickets::Tickets;
 use crate::ports::{
@@ -48,6 +48,8 @@ pub struct Live {
     pub fanout: Arc<dyn Fanout>,
     pub clock: Arc<dyn Clock>,
     pub tickets: Arc<Tickets>,
+    /// Links and the clipboard for a page (`view.act`), and the gestures its messages carry.
+    effects: Arc<dyn Effects>,
     inner: Arc<Mutex<Inner>>,
 }
 
@@ -100,7 +102,23 @@ impl Live {
         fanout: Arc<dyn Fanout>,
         clock: Arc<dyn Clock>,
     ) -> Live {
-        Live { placements, records, hosts, model, fanout, clock, tickets: Arc::default(), inner: Arc::default() }
+        Live {
+            placements,
+            records,
+            hosts,
+            model,
+            fanout,
+            clock,
+            tickets: Arc::default(),
+            effects: Arc::new(crate::plugins::fake::NotBuilt),
+            inner: Arc::default(),
+        }
+    }
+
+    /// Links and the clipboard go through `effects` (the hub's limiter).
+    pub fn with_effects(mut self, effects: Arc<dyn Effects>) -> Live {
+        self.effects = effects;
+        self
     }
 
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -444,6 +462,23 @@ impl Views for Live {
             self.hosts.notify(&key, what, None);
         }
         Ok(())
+    }
+
+    fn act(&self, connection: ConnectionId, p: &agentloft_protocol::ViewActParams) -> Result<(), WireError> {
+        let plugin =
+            self.placements.placement(p.placement).map(|r| r.plugin).ok_or_else(|| refused("no such placement"))?;
+        if self.inner().guests.contains(&connection) {
+            return Err(refused("a guest's page opens no link and writes no clipboard").because(reason::NO_CLIENT));
+        }
+        self.with_mine(connection, p.placement, p.instance, |_| ())?;
+        if p.gesture {
+            self.effects.gesture(connection);
+        }
+        let effect = match &p.act {
+            ViewAct::Open { url } => Effect::Open { url: url.clone() },
+            ViewAct::Copy { text } => Effect::Copy { text: text.clone() },
+        };
+        self.effects.send_in(connection, effect, &plugin, Some(p.placement))
     }
 
     fn dirty(&self, connection: ConnectionId, p: &ViewDirtyParams) -> Result<(), WireError> {

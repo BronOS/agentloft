@@ -89,6 +89,8 @@ const MOCKUP: Record<Exclude<CommandId, 'overlays'>, Row> = {
   rightPanel: { k: ['A+M+B', 'C+A+B', 'C+A+S+B'] },
   settings: { k: ['M+,', 'C+,', 'C+S+,'] },
   openProject: { k: ['M+O', 'C+O', 'C+S+O'] },
+  palette: { k: ['S+M+P', 'C+S+P', 'C+A+S+P'], b: ['A+S+M+P', 'C+A+S+P', 'C+A+S+P'] },
+  pluginButtons: { k: ['M+.', 'C+.', 'C+S+.'] },
   copy: { k: ['M+C', 'C+S+C', 'C+S+C'] },
   paste: { k: ['M+V', 'C+S+V', 'C+S+V'] },
   clear: { k: ['M+K', 'C+S+K', 'C+S+K'] },
@@ -99,6 +101,7 @@ const MOCKUP: Record<Exclude<CommandId, 'overlays'>, Row> = {
 
 const MOCK_CODES: Record<string, string> = {
   ',': 'Comma',
+  '.': 'Period',
   '=': 'Equal',
   '-': 'Minus',
   '[': 'BracketLeft',
@@ -401,5 +404,26 @@ describe('words', () => {
     assert.equal(accelerator('settings', where({ preset: 'ctrl' })), 'Ctrl+,')
     assert.equal(accelerator('focusLeft', where({ preset: 'ctrl', desktop: false })), 'Ctrl+Alt+Left')
     assert.equal(accelerator('overlays', where()), 'Ctrl+`')
+  })
+})
+
+describe('plugins’ keys', () => {
+  const note = { plugin: 'dev.x.notes', action: 'new', shortcut: sc('Ctrl+Alt+KeyN') }
+  it('a key the person gave a plugin’s command is that command, after core’s keys and the entries', () => {
+    const w = where({ plugins: [note] })
+    assert.deepEqual(resolve(press('Ctrl+Alt+KeyN'), w), { kind: 'plugin', plugin: 'dev.x.notes', action: 'new' })
+    // A core key and an entry's key win it.
+    const core = where({ plugins: [{ ...note, shortcut: sc('Ctrl+KeyT') }] })
+    assert.deepEqual(resolve(press('Ctrl+KeyT'), core), cmd('newTab'))
+    const entry = where({ entries: [{ entry: 'logs', shortcut: sc('Ctrl+Alt+KeyN') }], plugins: [note] })
+    assert.deepEqual(resolve(press('Ctrl+Alt+KeyN'), entry), { kind: 'entry', entry: 'logs' })
+    // Never the program's, in a terminal: the app has it.
+    assert.equal(terminalKey(press('Ctrl+Alt+KeyN'), w), 'app')
+  })
+
+  it('over an overlay the program keeps it; with no key given, nothing', () => {
+    assert.equal(resolve(press('Ctrl+Alt+KeyN'), where({ plugins: [note], overlay: 'keys' })), null)
+    assert.equal(resolve(press('Ctrl+Alt+KeyN'), where({ plugins: [note], overlay: 'keyless' })), null)
+    assert.equal(resolve(press('Ctrl+Alt+KeyN'), where()), null)
   })
 })

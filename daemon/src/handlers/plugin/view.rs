@@ -36,7 +36,9 @@ pub fn register(r: &mut Router<State>) {
         s.plugins.views.close(p.placement, "person").map(|()| Empty {}).map_err(HandlerError)
     });
     super::stub::<ViewPost>(r);
-    super::stub::<ViewActCall>(r);
+    r.add::<ViewActCall>(|s, caller, p| {
+        s.plugins.views.act(caller.connection, &p).map(|()| Empty {}).map_err(HandlerError)
+    });
     super::stub::<ViewAnswerClose>(r);
 }
 

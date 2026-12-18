@@ -94,7 +94,6 @@ async fn until_stored(d: &Daemon, project: &str, key: &str) -> Value {
 
 /// A kept timer's handler, started by the daemon with no one behind it, reads and writes the plugin's store.
 #[tokio::test]
-#[ignore = "ctx.timers.every refuses under 60 s in the host, before the daemon's timerMinSeconds knob applies"]
 async fn a_timer_handler_reads_storage() {
     let folder = Folder::new("work-timer");
     let d = plugins::start(&folder.0, json!({"timerMinSeconds": 1}));
