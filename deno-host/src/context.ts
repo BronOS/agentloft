@@ -20,7 +20,7 @@ export type From = {
 };
 
 /** The call a handler runs for. */
-export type Cause = { call: number; from: From; signal: AbortSignal };
+export type Cause = { call: number; from?: From; signal: AbortSignal };
 
 const storage = new AsyncLocalStorage<Cause>();
 

@@ -7,8 +7,8 @@ import { AgentloftError, type Disposable, type From, type Rpc } from "./rpc.ts";
 export type PluginDefinition = {
   activate(ctx: unknown): unknown;
   deactivate?(reason: string, signal: AbortSignal): unknown;
-  check?(from: From): { ok: boolean; message?: string } | Promise<{ ok: boolean; message?: string }>;
-  setup?(step: string, from: From): unknown;
+  check?(from: From | undefined): { ok: boolean; message?: string } | Promise<{ ok: boolean; message?: string }>;
+  setup?(step: string, from: From | undefined): unknown;
 };
 
 /** How long `activate` and `check` may take, and `deactivate` within the stop call's grace. */

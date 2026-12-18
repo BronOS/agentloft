@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from "./assert.ts";
-import { AgentloftError, HELD_MS, Rpc } from "../src/rpc.ts";
+import { AgentloftError, HELD_MS, replyError, Rpc } from "../src/rpc.ts";
 import type { Link } from "../src/link.ts";
 
 type Sent = {
@@ -104,6 +104,25 @@ Deno.test("only answered kinds get a reply; a missing handler is unavailable", a
   assertEquals(seen.sort(), ["service", "view.disconnect", "view.hidden", "view.message", "view.shown"]);
   assertEquals(replies.map((r) => r.call).sort(), [4, 5, 6]);
   assertEquals((replies.find((r) => r.call === 6)!.error as { code: string }).code, "unavailable");
+});
+
+Deno.test("an unanswered kind's handler acts as the plugin itself: no call is pending to name", async () => {
+  const f = fake();
+  f.rpc.handle("view.shown", () => void f.rpc.call("host.views.post", {}));
+  f.rpc.open();
+  f.event(9, "view.shown");
+  await until(() => f.sent.length === 1);
+  assertEquals(f.sent[0].for, undefined);
+});
+
+Deno.test("a reply's error carries only the protocol's codes", () => {
+  assertEquals(replyError(new AgentloftError("weird", "x")), { code: "failed", message: "x", reason: "weird" });
+  assertEquals(replyError(new AgentloftError("limited", "slow", { retryMs: 50 })), {
+    code: "limited",
+    message: "slow",
+    retryMs: 50,
+  });
+  assertEquals(replyError("text"), { code: "failed", message: "text" });
 });
 
 Deno.test("a thrown error becomes the reply's error", async () => {

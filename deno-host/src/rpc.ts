@@ -11,7 +11,7 @@
 // Every other kind is answered with `host.reply` when its handler returns or throws; `abort { call }` aborts that
 // handler's signal. Calls arrive only after `activate` has resolved: until then they wait here.
 
-import { type Cause, currentCause, type From, runFor } from "./context.ts";
+import { type Cause, currentCause, type From, runFor, runOwn } from "./context.ts";
 import type { Link } from "./link.ts";
 
 export type { From } from "./context.ts";
@@ -37,7 +37,7 @@ export class AgentloftError extends Error {
 export type CallOptions = { signal?: AbortSignal; timeoutMs?: number };
 
 /** A handler of one `plugin.call` kind: gets the payload, who asked, and a signal aborted on `abort` or the deadline. */
-export type Handler = (payload: unknown, from: From, signal: AbortSignal) => unknown;
+export type Handler = (payload: unknown, from: From | undefined, signal: AbortSignal) => unknown;
 
 /** Released by `dispose()` (and `using`). */
 export type Disposable = { dispose(): void; [Symbol.dispose](): void };
@@ -64,7 +64,27 @@ function deliver(cb: (data: unknown) => void, data: unknown): void {
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
 
-type PluginCall = { call: number; kind: string; from: From; deadline: number; payload: unknown };
+/** `plugin.call`'s data. `from` is absent for the daemon's own calls (a timer, a stop); `deadline` (milliseconds left) for the
+ * kinds nobody waits on. */
+type PluginCall = { plugin: string; call: number; kind: string; from?: From; deadline?: number; payload: unknown };
+
+/** The codes a reply's error may carry (closed per major); any other becomes `failed` with the code as its reason. */
+const REPLY_CODES = new Set(["refused", "badParams", "limited", "failed", "timeout", "cancelled", "unavailable"]);
+
+/** A thrown value as a reply's error. */
+export function replyError(error: unknown): { code: string; message: string; reason?: string; retryMs?: number } {
+  if (!(error instanceof AgentloftError)) {
+    return { code: "failed", message: error instanceof Error ? error.message : String(error) };
+  }
+  const known = REPLY_CODES.has(error.code);
+  const reason = known ? error.reason : error.code;
+  return {
+    code: known ? error.code : "failed",
+    message: error.message,
+    ...(reason ? { reason } : {}),
+    ...(error.retryMs !== undefined && error.code === "limited" ? { retryMs: error.retryMs } : {}),
+  };
+}
 
 function disposable(fn: () => void): Disposable {
   let done = false;
@@ -260,12 +280,15 @@ export class Rpc {
       return;
     }
     const controller = new AbortController();
-    const timer = c.deadline > 0
-      ? setTimeout(() => controller.abort(new AgentloftError("timeout", "the call's deadline passed")), c.deadline)
+    const deadline = c.deadline ?? 0;
+    const timer = deadline > 0
+      ? setTimeout(() => controller.abort(new AgentloftError("timeout", "the call's deadline passed")), deadline)
       : undefined;
     this.#running.set(c.call, controller);
+    // Only a call the daemon waits on is pending there, so only its handler's calls may name it as their cause.
     const cause: Cause = { call: c.call, from: c.from, signal: controller.signal };
-    runFor(cause, async () => {
+    const run = (fn: () => Promise<void>) => answered ? runFor(cause, fn) : runOwn(fn);
+    run(async () => {
       try {
         const result = await handler(c.payload, c.from, controller.signal);
         if (answered) this.#reply(c.call, result ?? {}, undefined);
@@ -283,9 +306,7 @@ export class Rpc {
     const params: Record<string, unknown> = { call };
     if (error === undefined) params.result = result;
     else {
-      params.error = error instanceof AgentloftError
-        ? { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) }
-        : { code: "failed", message: error instanceof Error ? error.message : String(error) };
+      params.error = replyError(error);
     }
     // The reply is the plugin's own work, never for the call it answers.
     this.#link.send(JSON.stringify({ type: "request", id: this.#nextId(), method: "host.reply", params }));

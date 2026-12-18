@@ -17,7 +17,8 @@ export const SDK_VERSION = "1.0.0-dev";
 /** What `host.ready` answers. */
 export type HostInfo = {
   plugin: { id: string; version: string; dataDir: string };
-  project?: string;
+  /** A project-scoped host's project. */
+  project?: { id: string; name: string; folder: string };
   /** The manifest's command names. */
   commands?: string[];
 };
