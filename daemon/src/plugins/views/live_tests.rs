@@ -824,6 +824,37 @@ async fn a_close_questions_end_reaches_the_windows_asked() {
     assert!(ended(&two).is_empty() && ended(&three).is_empty(), "only the windows asked");
 }
 
+/// Row 31: a close question ends when nothing it asked about is left: the asked page saved (went clean), or it was
+/// detached, or its window disconnected. The close goes on, and the window asked hears the question end.
+#[tokio::test(start_paused = true)]
+async fn a_close_question_ends_when_its_unsaved_pages_are_gone() {
+    for how in ["clean", "detach", "disconnect"] {
+        let (w, placement, [one, ..], [first, ..]) = dirty_world();
+        let soon = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let waiting = tokio::spawn(w.views.ask_close(placement, soon));
+        settle().await;
+        let ask = asked(&one)[0];
+        match how {
+            "clean" => {
+                w.views.dirty(ConnectionId(1), &ViewDirtyParams { placement, instance: first, dirty: false }).unwrap();
+            }
+            "detach" => w.views.detach(ConnectionId(1), placement, first).unwrap(),
+            _ => w.views.disconnected(ConnectionId(1)),
+        }
+        settle().await;
+        assert!(waiting.is_finished(), "{how}: the question ended");
+        assert!(waiting.await.unwrap().is_ok(), "{how}: the close goes on");
+        let ended: Vec<u64> = one
+            .queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+            .filter(|e| e["topic"] == "view.askEnded")
+            .map(|e| e["data"]["ask"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ended, vec![ask], "{how}: the window asked hears it end");
+    }
+}
+
 /// A close question whose call ended (cancelled, or its connection gone) is dropped with it: nobody answers it.
 #[tokio::test(start_paused = true)]
 async fn a_cancelled_close_drops_its_question() {

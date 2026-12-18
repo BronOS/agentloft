@@ -525,11 +525,38 @@ impl Live {
     fn ended(&self, ended: Vec<Instance>) {
         if !ended.is_empty() {
             self.tick();
+            self.settle_asks(&ended.iter().map(|i| i.placement).collect());
         }
         for i in ended {
             if let Some(key) = self.key_of(i.placement) {
                 self.hosts.notify(&key, CallPayload::ViewDisconnect { instance: i.id }, None);
             }
+        }
+    }
+
+    /// The close questions on `placements` follow what is left to ask about (row 31): a window whose unsaved page
+    /// went clean, was detached or disconnected is asked no more, and hears the question end. A question with nobody
+    /// left to ask is answered "close": nothing unsaved stands in the way.
+    fn settle_asks(&self, placements: &BTreeSet<PlacementId>) {
+        let mut told = Vec::new();
+        {
+            let mut inner = self.inner();
+            let Inner { asks, instances, .. } = &mut *inner;
+            for (&id, ask) in asks.iter_mut().filter(|(_, a)| placements.contains(&a.placement)) {
+                let still: HashSet<ConnectionId> = instances.dirty(ask.placement).into_iter().collect();
+                told.extend(ask.asked.iter().filter(|c| !still.contains(c)).map(|&c| (c, ask.placement, id)));
+                ask.asked.retain(|c| still.contains(c));
+                if ask.asked.is_empty()
+                    && let Some(answer) = ask.answer.take()
+                {
+                    let _ = answer.send(true);
+                }
+            }
+        }
+        for (connection, placement, ask) in told {
+            self.fanout.to(connection, &mut |_, outbox| {
+                outbox.send_event::<agentloft_protocol::ViewAskEnded>(&ViewAskCloseData { placement, ask });
+            });
         }
     }
 
@@ -961,6 +988,9 @@ impl Views for Live {
             .with_mine(connection, p.placement, p.instance, |i| std::mem::replace(&mut i.dirty, p.dirty) != p.dirty)?;
         if changed {
             self.changed(p.placement);
+            if !p.dirty {
+                self.settle_asks(&BTreeSet::from([p.placement]));
+            }
         }
         Ok(())
     }
