@@ -1,1 +1,246 @@
-//! A scripted backend for tests. Not built yet.
+//! A backend for tests, with no Deno: an in-process host over in-memory pipes that speaks the real link, its
+//! answers scripted per call kind ([`FakeLaunch`]); and [`DirectWire`], a daemon side for the supervisor's own tests
+//! that answers `host.ready` and `host.reply` straight from the supervisor (the daemon's tests go through the real
+//! connection loop and router instead).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+use agentloft_protocol::{CallId, ClientMessage, ErrorCode, PluginCallData, ServerMessage, WireError};
+use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, SinkExt, StreamExt};
+use serde_json::json;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+
+use super::link::{Side, Wired, wire};
+use super::ports::HostKey;
+use super::supervisor::{Exit, Launch, Launched, Process, Supervisor, Wire};
+
+/// What a scripted backend does with one call.
+#[derive(Debug, Clone)]
+pub enum Act {
+    Reply(Result<serde_json::Value, WireError>),
+    /// Never answers.
+    Ignore,
+    /// The process exits with this code.
+    Exit(i32),
+    /// Writes a frame the link refuses.
+    BadFrame,
+}
+
+/// A scripted backend's answer to each call.
+pub type OnCall = Arc<dyn Fn(&HostKey, &PluginCallData) -> Act + Send + Sync>;
+
+/// How a scripted backend behaves.
+#[derive(Clone)]
+pub struct Script {
+    pub ready: bool,
+    /// A busy host: TERM and the end of its input do not end it, only KILL.
+    pub ignore_term: bool,
+    pub on: OnCall,
+}
+
+impl Default for Script {
+    fn default() -> Script {
+        Script { ready: true, ignore_term: false, on: Arc::new(|_, _| Act::Reply(Ok(json!({})))) }
+    }
+}
+
+impl Script {
+    pub fn on(f: impl Fn(&HostKey, &PluginCallData) -> Act + Send + Sync + 'static) -> Script {
+        Script { on: Arc::new(f), ..Script::default() }
+    }
+}
+
+/// Starts scripted backends; counts the starts.
+#[derive(Default)]
+pub struct FakeLaunch {
+    pub script: Mutex<Script>,
+    pub starts: Mutex<Vec<HostKey>>,
+}
+
+struct FakeProcess {
+    exit: watch::Sender<Option<Exit>>,
+    ignore_term: bool,
+}
+
+impl Process for FakeProcess {
+    fn signal(&self, kill: bool) {
+        if kill || !self.ignore_term {
+            let signal = if kill { libc::SIGKILL } else { libc::SIGTERM };
+            self.exit
+                .send_if_modified(|e| e.is_none() && e.replace(Exit { code: None, signal: Some(signal) }).is_none());
+        }
+    }
+
+    fn exited(&self) -> BoxFuture<'static, Exit> {
+        let mut rx = self.exit.subscribe();
+        async move {
+            let got = rx.wait_for(Option::is_some).await.map(|e| e.unwrap_or_default());
+            got.unwrap_or_default()
+        }
+        .boxed()
+    }
+}
+
+impl Launch for FakeLaunch {
+    fn launch(&self, key: &HostKey) -> Result<Launched, WireError> {
+        self.starts.lock().expect("starts").push(key.clone());
+        let script = self.script.lock().expect("script").clone();
+        let (host_stdin, daemon_writes) = tokio::io::duplex(1 << 20);
+        let (daemon_reads, host_stdout) = tokio::io::duplex(1 << 20);
+        let exit = watch::channel(None).0;
+        let process = Arc::new(FakeProcess { exit: exit.clone(), ignore_term: script.ignore_term });
+        let key = key.clone();
+        let mut ended = exit.subscribe();
+        tokio::spawn(async move {
+            // The host's own end of its pipes, raw, for a bad frame.
+            let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+            let (host_reads, host_writes) = (host_stdin, host_stdout);
+            let (writes_a, writes_b) = tokio::io::duplex(1 << 20);
+            let mut host = wire(host_reads, writes_b, Side::Host);
+            // Frames from the link and raw bytes both reach the real stdout, in order of arrival.
+            let mut stdout = host_writes;
+            let (mut from_link, _) = tokio::io::split(writes_a);
+            let pump = tokio::spawn(async move {
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    tokio::select! {
+                        n = tokio::io::AsyncReadExt::read(&mut from_link, &mut buf) => match n {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => if stdout.write_all(&buf[..n]).await.is_err() { break },
+                        },
+                        Some(raw) = raw_rx.recv() => if stdout.write_all(&raw).await.is_err() { break },
+                    }
+                }
+            });
+            if script.ready {
+                let ready = json!({"type": "request", "id": 1, "method": "host.ready", "params": {"sdk": "1.0.0"}});
+                let _ = host.tx.send(Message::text(ready.to_string())).await;
+            }
+            let mut id = 1u32;
+            let code = loop {
+                let msg = tokio::select! {
+                    msg = host.rx.next() => msg,
+                    _ = ended.wait_for(Option::is_some) => break None,
+                };
+                let Some(Ok(Message::Text(text))) = msg else {
+                    match msg {
+                        Some(Ok(_)) => continue,
+                        // A busy host never reads the end of its input: only a signal ends it.
+                        _ if script.ignore_term => {
+                            let _ = ended.wait_for(Option::is_some).await;
+                            break None;
+                        }
+                        _ => break Some(0),
+                    }
+                };
+                let Ok(ServerMessage::Event { topic, data, .. }) = serde_json::from_str(text.as_str()) else {
+                    continue;
+                };
+                if topic != "plugin.call" {
+                    continue;
+                }
+                let Ok(call) = serde_json::from_value::<PluginCallData>(data) else { continue };
+                match (script.on)(&key, &call) {
+                    Act::Reply(answer) => {
+                        if !call.what.answered() {
+                            continue;
+                        }
+                        id += 1;
+                        let params = match answer {
+                            Ok(result) => json!({"call": call.call, "result": result}),
+                            Err(e) => json!({"call": call.call, "error": {"code": e.code, "message": e.message}}),
+                        };
+                        let req = json!({"type": "request", "id": id, "method": "host.reply", "params": params});
+                        let _ = host.tx.send(Message::text(req.to_string())).await;
+                    }
+                    Act::Ignore => {}
+                    Act::Exit(code) => break Some(code),
+                    Act::BadFrame => {
+                        let _ = raw_tx.send(vec![0, 0, 0, 1, 9]);
+                    }
+                }
+            };
+            if let Some(code) = code {
+                exit.send_if_modified(|e| e.is_none() && e.replace(Exit { code: Some(code), signal: None }).is_none());
+            }
+            pump.abort();
+        });
+        Ok(Launched { input: Box::pin(daemon_reads), output: Box::pin(daemon_writes), pid: None, process })
+    }
+}
+
+/// The daemon's side for the supervisor's tests: `host.ready` and `host.reply` go straight to the supervisor, calls go
+/// out as `plugin.call` events, a close is a 4403.
+#[derive(Default)]
+pub struct DirectWire {
+    pub supervisor: OnceLock<Weak<Supervisor>>,
+    links: Mutex<HashMap<HostKey, mpsc::UnboundedSender<Message>>>,
+}
+
+impl Wire for DirectWire {
+    fn serve(&self, key: &HostKey, link: Wired) -> Result<(), WireError> {
+        let Wired { mut tx, mut rx, .. } = link;
+        let (out, mut queue) = mpsc::unbounded_channel::<Message>();
+        self.links.lock().expect("links").insert(key.clone(), out.clone());
+        tokio::spawn(async move {
+            while let Some(msg) = queue.recv().await {
+                let close = matches!(msg, Message::Close(_));
+                if tx.send(msg).await.is_err() || close {
+                    break;
+                }
+            }
+        });
+        let sup = self.supervisor.get().cloned().ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no daemon"))?;
+        let key = key.clone();
+        tokio::spawn(async move {
+            while let Some(Ok(msg)) = rx.next().await {
+                let Message::Text(text) = msg else { continue };
+                let Ok(ClientMessage::Request { id, method, params, .. }) = serde_json::from_str(text.as_str()) else {
+                    continue;
+                };
+                let Some(sup) = sup.upgrade() else { return };
+                let answer: Result<serde_json::Value, WireError> = match method.as_str() {
+                    "host.ready" => sup.ready(&key).map(|r| serde_json::to_value(r).expect("serializes")),
+                    "host.reply" => {
+                        let call = CallId(params["call"].as_u64().unwrap_or(0) as u32);
+                        let answer = match params.get("error") {
+                            Some(e) => Err(serde_json::from_value(e.clone())
+                                .unwrap_or_else(|_| WireError::new(ErrorCode::Failed, "bad error"))),
+                            None => Ok(params.get("result").cloned().unwrap_or_default()),
+                        };
+                        sup.reply(&key, call, answer).map(|()| json!({}))
+                    }
+                    _ => Err(WireError::new(ErrorCode::UnknownMethod, method)),
+                };
+                let reply = match answer {
+                    Ok(result) => ServerMessage::Response { id, result },
+                    Err(error) => ServerMessage::Error { id: Some(id), error },
+                };
+                let _ = out.send(Message::text(serde_json::to_string(&reply).expect("serializes")));
+            }
+        });
+        Ok(())
+    }
+
+    fn send(&self, key: &HostKey, call: &PluginCallData) -> bool {
+        let links = self.links.lock().expect("links");
+        let Some(out) = links.get(key) else { return false };
+        let event = ServerMessage::Event {
+            topic: "plugin.call".into(),
+            seq: 0,
+            data: serde_json::to_value(call).expect("serializes"),
+        };
+        out.send(Message::text(serde_json::to_string(&event).expect("serializes"))).is_ok()
+    }
+
+    fn close(&self, key: &HostKey) {
+        if let Some(out) = self.links.lock().expect("links").remove(key) {
+            let _ = out.send(Message::Close(Some(CloseFrame { code: CloseCode::from(4403), reason: "stop".into() })));
+        }
+    }
+}
