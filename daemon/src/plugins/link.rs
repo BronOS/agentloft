@@ -249,6 +249,8 @@ pub const CONTROL_MAX: usize = MAX_JSON;
 /// Messages read from the pipe that the connection loop has not taken yet: past this the reader waits, so the
 /// other end's writes wait too.
 const MESSAGES_QUEUED: usize = 64;
+/// The bytes of those messages: past this the reader waits as well (one message bigger than it still goes alone).
+pub const QUEUED_BYTES: usize = 2 * MAX_JSON;
 
 /// The receiving half of [`Out`], for the one task that writes to the pipe.
 pub struct OutQueue {
@@ -869,9 +871,11 @@ where
     };
     let stop = Arc::new(Notify::new());
 
-    let (msg_tx, msg_rx) = mpsc::channel::<Result<Message, LinkError>>(MESSAGES_QUEUED);
+    let (msg_tx, msg_rx) = mpsc::channel::<Unread>(MESSAGES_QUEUED);
+    let budget = Arc::new(tokio::sync::Semaphore::new(QUEUED_BYTES));
     tokio::spawn({
-        let (streams, out, end, mut ended) = (streams.clone(), out.clone(), end.clone(), ended.clone());
+        let (streams, out, end, mut ended, budget) =
+            (streams.clone(), out.clone(), end.clone(), ended.clone(), budget.clone());
         let mut input = input;
         async move {
             let mut heard = Heard::default();
@@ -891,14 +895,18 @@ where
                         }
                         match heard.frame(frame, &streams) {
                             Ok(Some(msg)) => {
-                                if msg_tx.send(Ok(msg)).await.is_err() {
+                                // Its bytes from the budget, given back when the connection takes it; one bigger
+                                // than the whole budget waits for all of it.
+                                let n = msg.len().clamp(1, QUEUED_BYTES) as u32;
+                                let Ok(permit) = budget.clone().acquire_many_owned(n).await else { break };
+                                if msg_tx.send((Ok(msg), Some(permit))).await.is_err() {
                                     break;
                                 }
                             }
                             Ok(None) => {}
                             Err(e) => {
                                 end(Ended::Broken(e.clone()));
-                                let _ = msg_tx.send(Err(e)).await;
+                                let _ = msg_tx.send((Err(e), None)).await;
                                 break;
                             }
                         }
@@ -909,7 +917,7 @@ where
                     }
                     Err(e) => {
                         end(Ended::Broken(e.clone()));
-                        let _ = msg_tx.send(Err(e)).await;
+                        let _ = msg_tx.send((Err(e), None)).await;
                         break;
                     }
                 }
@@ -971,8 +979,12 @@ where
     Wired { tx: Box::pin(tx), rx, streams, ended }
 }
 
-fn tokio_stream_from(mut rx: mpsc::Receiver<Result<Message, LinkError>>) -> LinkStream {
-    Box::pin(futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx)))
+/// A message read and not taken yet, with its share of [`QUEUED_BYTES`].
+type Unread = (Result<Message, LinkError>, Option<tokio::sync::OwnedSemaphorePermit>);
+
+/// The connection's side: taking a message gives its bytes back to the reader.
+fn tokio_stream_from(mut rx: mpsc::Receiver<Unread>) -> LinkStream {
+    Box::pin(futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx).map(|item| item.map(|(msg, _permit)| msg))))
 }
 
 /// The sink half of [`wire`]: frames go to the control queue, which takes no more while it holds over
