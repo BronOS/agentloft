@@ -12,9 +12,8 @@ export function timers(host: Host, router: Router): Timers {
       options?: ProjectOptions,
     ): Promise<void> {
       if (typeof name !== "string" || name === "") throw bad("a timer needs a name");
-      if (!Number.isInteger(seconds) || seconds < 60) {
-        throw bad("a timer runs every 60 seconds or more, in whole seconds");
-      }
+      // The shortest period is the daemon's rule (it refuses one under it); here only the shape.
+      if (!Number.isInteger(seconds) || seconds < 1) throw bad("a timer runs every whole number of seconds");
       if (typeof handler !== "function") throw bad("a timer needs a handler");
       // The same name replaces the last: the handler here, the schedule in the daemon.
       routes.get(name)?.dispose();
