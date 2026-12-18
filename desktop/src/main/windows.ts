@@ -10,6 +10,7 @@ import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
+import { watchPresses } from './presses.ts'
 
 export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; bounds?: Rectangle } | { kind: 'firstRun' }
 
@@ -241,6 +242,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = []):
     webPreferences: preferences(preload, args),
   })
   guard(w.webContents, o)
+  watchPresses(w.webContents, () => w.getContentBounds())
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
   if (bounds) w.setBounds(bounds)
   else w.setSize(size.width, size.height)

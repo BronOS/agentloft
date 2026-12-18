@@ -16,6 +16,7 @@ import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog
 import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
+import { lastPress } from './presses.ts'
 import { makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
@@ -404,6 +405,7 @@ const handlers: Handlers = {
     return r.canceled ? null : (r.filePaths[0] ?? null)
   },
   quit: async () => void explicitQuit(),
+  lastPress: async (e) => lastPress(e.sender),
   loginItem: async () => loginItem(),
   setLoginItem: async (e, ...[on]: [boolean]) => {
     if (scratch) throw new Error('no login item for a throwaway data folder')

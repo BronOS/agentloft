@@ -101,7 +101,25 @@ describe('focus entering a plugin’s frame', () => {
     expect(document.activeElement).toBe(frame)
   })
 
-  it('stays when the window itself moved it there (a view opened with the keys), and only that once', { timeout: 2000 }, () => {
+  it('where the window sees no pointer (the desktop app), a press the app saw inside that frame is the person’s', { timeout: 2000 }, async () => {
+    off?.()
+    let inside = true
+    const asked: HTMLIFrameElement[] = []
+    off = guardFrameFocus(document, { pressedIn: async (f) => (asked.push(f), inside) })
+    term.focus()
+    pageTakesFocus()
+    await vi.runAllTimersAsync()
+    expect(document.activeElement).toBe(frame)
+    // Asked about that frame (once per sign of the move: the element losing the focus, the window blurring).
+    expect(new Set(asked)).toEqual(new Set([frame]))
+    term.focus()
+    inside = false
+    pageTakesFocus()
+    await vi.runAllTimersAsync()
+    expect(document.activeElement).toBe(term)
+  })
+
+    it('stays when the window itself moved it there (a view opened with the keys), and only that once', { timeout: 2000 }, () => {
     term.focus()
     giveFrameFocus(frame)
     window.dispatchEvent(new FocusEvent('blur'))
