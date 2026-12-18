@@ -61,6 +61,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             // Off in a project: its views there close (design §Placement); those where it is still on stay.
             if !p.on && !changed.is_empty() {
                 s.plugins.views.removed(&p.plugin);
+                if let Some(left) = app_left_projects(&s, &m, &p.plugin) {
+                    left.await;
+                }
             }
             changed_info(&s, &m, &p.plugin);
             Ok(Empty {})
@@ -698,6 +701,20 @@ fn host_key(s: &State, plugin: &PluginId, project: Option<&ProjectId>) -> Result
 
 /// Stops, and waits for, the backends that turning `plugin` off in `project` (or everywhere) ends: a project
 /// plugin's in each project it leaves, an app plugin's one backend when it is left on nowhere.
+/// The one path for "this app plugin no longer reaches a project it still served, while it is on in others" (turned
+/// off there, or the project removed): its one backend restarts, so whatever it held for that project (watches,
+/// children, a cwd there) ends, and it starts again with grants that no longer name it. `None` when the plugin is not
+/// an app plugin on somewhere (a project plugin's backend there, or the last one, is stopped instead).
+fn app_left_projects(
+    s: &State,
+    m: &Plugins,
+    plugin: &PluginId,
+) -> Option<futures_util::future::BoxFuture<'static, ()>> {
+    let row = m.row(plugin)?;
+    let app = row.manifest.as_ref().is_some_and(|(mf, _)| mf.scope == PluginScope::App);
+    (app && !row.on.is_empty()).then(|| s.plugins.hosts.restart_where(plugin, None, StopReason::Restart))
+}
+
 async fn stop_going(s: &State, m: &Plugins, plugin: &PluginId, project: Option<&ProjectId>) {
     let Some(row) = m.row(plugin) else { return };
     let going: Vec<ProjectId> = match project {
@@ -762,7 +779,11 @@ pub(crate) fn project_removed(s: &State, project: &ProjectId) {
         match scope {
             Some(PluginScope::Project) => spawn(s.plugins.hosts.stop(&plugin, Some(project), StopReason::Disabled)),
             _ if !still_on => spawn(s.plugins.hosts.stop(&plugin, None, StopReason::Disabled)),
-            _ => {}
+            _ => {
+                if let Some(left) = app_left_projects(s, &m, &plugin) {
+                    spawn(left);
+                }
+            }
         }
         changed_info(s, &m, &plugin);
     }

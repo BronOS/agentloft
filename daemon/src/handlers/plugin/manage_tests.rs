@@ -191,6 +191,28 @@ async fn a_stage_is_judged_again_when_approved() {
     assert!(r.plugins.row(&PluginId("dev.i.cb".into())).is_none());
 }
 
+/// An app plugin taken off one project while still on in another (turned off there, or the project removed): its one
+/// backend restarts, so nothing it held for that project (watches, children, a cwd there) outlives the change.
+#[tokio::test]
+async fn an_app_plugin_leaving_one_project_restarts_its_backend() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.both", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let id = PluginId("dev.i.both".into());
+    let on = |project: &agentloft_protocol::ProjectId, on: bool| json!({ "plugin": "dev.i.both", "project": project.0, "on": on });
+    for p in [&r.p1, &r.p2] {
+        r.call(&owner(), "plugin.enable", on(p, true)).await.unwrap();
+    }
+    let restarts = || r.hosts.restarts.lock().unwrap().iter().filter(|(p, _)| *p == id).count();
+    assert_eq!(restarts(), 0);
+    r.call(&owner(), "plugin.enable", on(&r.p2, false)).await.unwrap();
+    assert_eq!(restarts(), 1, "off in p2, still on in p1");
+    r.call(&owner(), "plugin.enable", on(&r.p2, true)).await.unwrap();
+    super::project_removed(&r.state, &r.p2);
+    tokio::task::yield_now().await;
+    assert_eq!(restarts(), 2, "p2 removed, still on in p1");
+}
+
 #[tokio::test]
 async fn a_command_clash_refuses_the_install() {
     let r = rig(&[]);
