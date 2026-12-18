@@ -212,3 +212,16 @@ fn core_commands_are_reserved() {
         assert!(CORE_COMMANDS.contains(&name), "{name}");
     }
 }
+
+/// S19: a service name never looks like a plugin id or holds a '/': type names `<owner>/<name>` keep the two apart.
+#[test]
+fn a_service_name_is_not_a_plugin_id() {
+    for name in ["dev.b", "a/b", "x.y.z"] {
+        for (field, value) in
+            [("provides", json!({ name: "1.0" })), ("uses", json!({ name: "^1.0" })), ("collects", json!([name]))]
+        {
+            let v = with(full(), &["contributes", "services", field], value);
+            assert!(check(v).is_err(), "{field}: {name}");
+        }
+    }
+}

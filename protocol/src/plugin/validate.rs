@@ -281,17 +281,17 @@ impl Manifest {
         if let Some(services) = &c.services {
             used.note("contributes.services");
             for (name, v) in &services.provides {
-                if !name_like(name, 60) || !minor_version(v) {
+                if !service_name(name) || !minor_version(v) {
                     return err("contributes.services.provides", format!("{name}: a name and M.m"));
                 }
             }
             for (name, v) in &services.uses {
-                if !name_like(name, 60) || !v.strip_prefix('^').is_some_and(minor_version) {
+                if !service_name(name) || !v.strip_prefix('^').is_some_and(minor_version) {
                     return err("contributes.services.uses", format!("{name}: a name and ^M.m"));
                 }
             }
             for name in &services.collects {
-                if !name_like(name, 60) {
+                if !service_name(name) {
                     return err("contributes.services.collects", format!("{name}: a service name"));
                 }
             }
@@ -449,6 +449,11 @@ fn name_like(s: &str, max: usize) -> bool {
         && s.len() <= max
         && s.starts_with(|c: char| c.is_ascii_alphanumeric())
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_' || b == b'/')
+}
+
+/// A service's name: no '.' and no '/', so it never reads as a plugin id or as a type `<owner>/<name>` (S19).
+fn service_name(s: &str) -> bool {
+    name_like(s, 60) && !s.contains(['.', '/'])
 }
 
 fn command_name(s: &str) -> bool {
