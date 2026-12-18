@@ -88,8 +88,12 @@ async fn setup() -> Setup {
     let http = Arc::new(HttpClient::new(Arc::new(NoNames), [at].into_iter().collect()));
     let clock = Arc::new(FixedClock(StdMutex::new(Time(0))));
     let host = at.to_string();
-    let reach =
-        Reach { oauth_hosts: vec![host.clone()], net_hosts: vec![host], also_https: [at].into_iter().collect() };
+    let reach = Reach {
+        oauth_hosts: vec![host.clone()],
+        net_hosts: vec![host],
+        also_https: [at].into_iter().collect(),
+        ..Reach::default()
+    };
     let provider = Provider {
         auth_url: format!("http://{at}/auth?access_type=offline"),
         token_url: format!("http://{at}/token"),
@@ -334,7 +338,7 @@ fn an_endpoint_outside_the_net_grant_is_refused() {
     let reach = Reach {
         oauth_hosts: vec!["accounts.google.com".into()],
         net_hosts: vec!["accounts.google.com".into(), "oauth2.googleapis.com".into()],
-        also_https: Default::default(),
+        ..Reach::default()
     };
     let good = Provider {
         auth_url: "https://accounts.google.com/o/oauth2/auth".into(),
@@ -371,8 +375,7 @@ fn an_unlisted_authorization_host_is_refused() {
         scopes: vec![],
         params: vec![],
     };
-    let only_net =
-        Reach { oauth_hosts: vec![], net_hosts: vec!["login.example".into()], also_https: Default::default() };
+    let only_net = Reach { oauth_hosts: vec![], net_hosts: vec!["login.example".into()], ..Reach::default() };
     assert_eq!(check(&p, &only_net), Err(OAuthRefusal::NotAllowed));
     let both = Reach { oauth_hosts: vec!["login.example".into()], ..only_net };
     assert_eq!(check(&p, &both), Ok(()));
@@ -402,4 +405,28 @@ fn the_wire_provider_and_token() {
     assert_eq!(json, serde_json::json!({"grant": "g", "accessToken": "AT", "expiresAt": "t", "grantedScopes": ["s"]}));
     assert_eq!(OAuthRefusal::NoClient.wire().reason.as_deref(), Some(agentloft_protocol::reason::NO_CLIENT));
     assert_eq!(OAuthRefusal::Locked.wire().reason.as_deref(), Some(agentloft_protocol::reason::LOCKED));
+}
+
+/// A test daemon's `netNames`: `http` to a named local server counts as `https` only when its address is also in
+/// `netAllow`; the name alone, or the address alone, does not.
+#[test]
+fn a_test_name_is_https_only_with_its_address_allowed() {
+    let at: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    let provider = Provider {
+        auth_url: "http://provider.test/auth".into(),
+        token_url: "http://provider.test/token".into(),
+        client_id: "id".into(),
+        client_secret: None,
+        scopes: vec![],
+        params: vec![],
+    };
+    let hosts = || vec!["provider.test".to_string()];
+    let names = || [(("provider.test".to_string(), 80), at)].into_iter().collect();
+    let both =
+        Reach { oauth_hosts: hosts(), net_hosts: hosts(), also_https: [at].into_iter().collect(), names: names() };
+    assert_eq!(check(&provider, &both), Ok(()));
+    let name_only = Reach { also_https: Default::default(), ..both.clone() };
+    assert_eq!(check(&provider, &name_only), Err(OAuthRefusal::NotAllowed));
+    let address_only = Reach { names: Default::default(), ..both };
+    assert_eq!(check(&provider, &address_only), Err(OAuthRefusal::NotAllowed));
 }
