@@ -168,6 +168,20 @@ fn a_narrowing_needs_no_approval() {
     assert_eq!(r.manifest.version, "1.0.1");
 }
 
+/// A folder linked before the link refused it (one holding the data folder, or the home folder) is refused at its
+/// next start too, with the same words.
+#[test]
+fn a_linked_folder_holding_the_data_folder_is_refused_at_start() {
+    let w = World::new();
+    let wide = w.plugins.daemon_data().to_path_buf();
+    write(&wide, &manifest("dev.a.b", json!({})));
+    std::fs::write(wide.join("main.ts"), "export default {}").unwrap();
+    link(&w, &wide, None);
+    let e = w.plugins.reload_linked(&id("dev.a.b")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused);
+    assert!(e.message.starts_with("agentloft does not link your home folder"), "{}", e.message);
+}
+
 #[test]
 fn a_linked_folder_that_gains_a_link_out_is_refused() {
     let w = World::new();
