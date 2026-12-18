@@ -87,12 +87,24 @@ fn guest_cause(cause: Option<&CallFrom>) -> (Option<u32>, Option<agentloft_proto
     }
 }
 
+/// A call a guest's act caused stays in that guest's project: never another project the plugin is on in, whose
+/// providers the guest's closure never counted.
+fn within_guest_project(cause: Option<&CallFrom>, project: &ProjectId) -> Result<(), WireError> {
+    match cause {
+        Some(from) if from.is_guest() && from.project.as_ref().is_some_and(|p| p != project) => {
+            Err(refused("a guest's act stays in the guest's project").because("otherProject"))
+        }
+        _ => Ok(()),
+    }
+}
+
 async fn call_service(
     s: &Arc<State>,
     call: &Call,
     p: HostServicesCallParams,
 ) -> Result<HostServicesCallResult, WireError> {
     let (_, me, project) = consumer(s, &call.identity, p.project.as_ref())?;
+    within_guest_project(call.cause.as_ref(), &project)?;
     if !rules::uses(&me, &p.name) {
         return Err(undeclared("use"));
     }
@@ -129,6 +141,7 @@ async fn call_service(
 
 fn available(s: &State, c: &Caller, p: &HostServiceParams) -> Result<HostServicesAvailableResult, WireError> {
     let (_, me, project) = consumer(s, &c.identity, p.project.as_ref())?;
+    within_guest_project(c.cause().as_ref(), &project)?;
     if !rules::uses(&me, &p.name) && !rules::collects(&me, &p.name) {
         return Err(undeclared("use"));
     }
@@ -137,6 +150,7 @@ fn available(s: &State, c: &Caller, p: &HostServiceParams) -> Result<HostService
 
 fn collect(s: &State, c: &Caller, p: &HostServiceParams) -> Result<HostServicesCollectResult, WireError> {
     let (_, me, project) = consumer(s, &c.identity, p.project.as_ref())?;
+    within_guest_project(c.cause().as_ref(), &project)?;
     if !rules::collects(&me, &p.name) {
         return Err(undeclared("collect"));
     }
@@ -158,8 +172,9 @@ fn emit(s: &State, c: &Caller, p: HostServicesEmitParams) -> Result<Empty, WireE
         return Err(undeclared("provide"));
     }
     within_message_cap(&p.data)?;
-    rules::may_emit(scope_of(s), &me.id)?;
     let cause = c.cause();
+    within_guest_project(cause.as_ref(), &project)?;
+    rules::may_emit(scope_of(s), &me.id)?;
     let chain = rules::chain(cause.as_ref(), &me.id)?;
     let (client, guest) = guest_cause(cause.as_ref());
     let registry = &s.plugins.registry;
@@ -197,6 +212,7 @@ fn emit(s: &State, c: &Caller, p: HostServicesEmitParams) -> Result<Empty, WireE
 /// The provider in a watch's signal: `{ provider }`, `null` when none.
 fn watch(s: &Arc<State>, call: &Call, p: HostServiceParams) -> Result<SubResult, WireError> {
     let (key, me, project) = consumer(s, &call.identity, p.project.as_ref())?;
+    within_guest_project(call.cause.as_ref(), &project)?;
     if !rules::uses(&me, &p.name) && !rules::collects(&me, &p.name) {
         return Err(undeclared("use"));
     }
