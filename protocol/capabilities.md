@@ -80,7 +80,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.views.set` | `plugin.self` | Set a placement's title, badge or meta line. |
 | `host.views.list` | `plugin.self` | The plugin's placements. |
 | `host.views.post` | `plugin.self` | A message to one instance of one of the plugin's views. |
-| `host.views.watch` | `plugin.self` | Watch the instances of the plugin's views (who, shown); the first signal is the snapshot. |
+| `host.views.watch` | `plugin.self` | Watch the instances of the plugin's views (who, shown): a snapshot of every ViewInstanceInfo first, then again after each change. |
 | `host.terminals.open` | `host.terminals.open` | Open a terminal in a project for the plugin (it runs as the person). |
 | `host.terminals.close` | `host.terminals.open` | Close a terminal the plugin opened (never a typed one). |
 | `host.terminals.list` | `host.terminals.read` | The project's terminals: names and states, never content. |

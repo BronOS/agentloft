@@ -425,6 +425,19 @@ pub trait Views: Send + Sync {
     /// Before a placement closes: when an owner's client marks it changed, ask each such client
     /// (`view.askClose`) and wait for the first answer; `Ok` when it may close (nothing unsaved, or the person said
     /// close), `refused` reason `dirty` when the person kept it or nobody answered by `deadline` (S80).
+    /// The live instances of the plugin's views, in `project` when it names one, of `view` when it names one.
+    fn instances(
+        &self,
+        _plugin: &PluginId,
+        _view: Option<&str>,
+        _project: Option<&ProjectId>,
+    ) -> Vec<agentloft_protocol::ViewInstanceInfo> {
+        Vec::new()
+    }
+    /// Ticks after an instance starts, ends, or is shown or hidden. None here: never ticks.
+    fn instance_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        tokio::sync::watch::channel(0).1
+    }
     fn ask_close(&self, _placement: PlacementId, _deadline: Instant) -> BoxFuture<'static, Result<(), WireError>> {
         Box::pin(std::future::ready(Ok(())))
     }

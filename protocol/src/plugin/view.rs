@@ -520,10 +520,22 @@ pub struct HostViewsWatchParams {
     pub view: Option<String>,
 }
 
+/// One instance of one of the plugin's views, as `host.views.watch` sends it: which page, who acts in it, whether it
+/// is in sight.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ViewInstanceInfo {
+    pub placement: PlacementId,
+    pub instance: InstanceId,
+    pub view: String,
+    /// Who acts in it, as each message from it says.
+    pub from: CallFrom,
+    pub shown: bool,
+}
+
 method!(
     HostViewsWatch,
     "host.views.watch",
-    "Watch the instances of the plugin's views (who, shown); the first signal is the snapshot.",
+    "Watch the instances of the plugin's views (who, shown): a snapshot of every ViewInstanceInfo first, then again after each change.",
     PluginSelf,
     HostViewsWatchParams => SubResult,
     |_p| Target::None

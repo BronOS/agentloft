@@ -444,6 +444,7 @@ registry! {
         crate::plugin::HostViewsListResult,
         crate::plugin::HostViewsPostParams,
         crate::plugin::HostViewsWatchParams,
+        crate::plugin::ViewInstanceInfo,
         crate::plugin::TerminalPlace,
         crate::plugin::RootPath,
         crate::plugin::HostTerminalsOpenParams,
