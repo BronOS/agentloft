@@ -6,10 +6,13 @@ use agentloft_protocol::{
     PluginSetup, PluginStage, PluginStaged, PluginUninstall, PluginVisibility,
 };
 
+use std::sync::Arc;
+
+use crate::auth::Links;
 use crate::router::Router;
 use crate::state::State;
 
-pub fn register(r: &mut Router<State>) {
+pub fn register(r: &mut Router<State>, _links: Arc<Links>) {
     super::stub::<PluginList>(r);
     super::stub::<PluginLink>(r);
     super::stub::<PluginStage>(r);

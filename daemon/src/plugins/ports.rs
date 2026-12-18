@@ -114,6 +114,10 @@ pub trait Registry: Send + Sync {
     fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError>;
     /// Ticks on every change to the records.
     fn changes(&self) -> watch::Receiver<u64>;
+    /// The plugin manager the `plugin.*` handlers act through; none when the registry is not built.
+    fn manager(&self) -> Option<Arc<crate::plugins::registry::Plugins>> {
+        None
+    }
 }
 
 // ---- the hosts --------------------------------------------------------------------------------------------------

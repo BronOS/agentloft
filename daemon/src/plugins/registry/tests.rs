@@ -269,3 +269,11 @@ fn a_service_goes_to_the_pick_or_the_first() {
     w.plugins.pick(&p1, "editor", None).unwrap();
     assert_eq!(w.plugins.provider(&p1, "editor"), Some(id("dev.a.a")));
 }
+
+/// The handlers reach the manager through the hub's registry port: the same one, not a copy.
+#[test]
+fn the_registry_hands_out_its_manager() {
+    let w = World::new();
+    let reg: Arc<dyn Registry> = w.plugins.clone();
+    assert!(Arc::ptr_eq(&reg.manager().expect("a manager"), &w.plugins));
+}
