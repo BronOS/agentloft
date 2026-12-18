@@ -2,10 +2,12 @@
 // this window's own move (a view opened with the keys). A page that focuses itself from its own script would otherwise
 // take the keys the person is typing into a terminal; then the focus goes back where it was.
 //
-// This window cannot see a press inside a frame, only that the pointer is over it: so the pointer resting on a page
-// while the person types elsewhere still lets that page take the focus.
+// This window cannot see a press inside a frame, only that the pointer came over it. A pointer that came over a frame
+// and was followed by typing here is only resting there: a grab then is the page's. One left there before the person
+// next types still lets that page take the focus once.
 
 const FRAME = '.vframe iframe'
+const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
 
 /** Who hears of a frame whose page took the focus on its own: its view pauses it. */
 const grabbed = new Set<(frame: HTMLIFrameElement) => void>()
@@ -29,15 +31,24 @@ export function giveFrameFocus(frame: HTMLIFrameElement): void {
 export function guardFrameFocus(doc: Document = document): () => void {
   const win = doc.defaultView!
   let over: EventTarget | null = null
+  // The person typed here since the pointer came over `over`: it is resting there, not pressing.
+  let typed = false
+  // A Tab pressed here, for the one move it makes: its keyup goes to the frame it moved into, if it did.
   let tab = false
+  // The frame the person (or this window) moved the focus into, for as long as it stays there.
+  let entered: HTMLIFrameElement | null = null
   let was: HTMLElement | null = null
 
-  const onOver = (e: PointerEvent) => void (over = e.target)
+  const onOver = (e: PointerEvent) => {
+    if (e.target !== over) typed = false
+    over = e.target
+  }
   const onOut = (e: PointerEvent) => {
     if (e.relatedTarget === null) over = null
   }
   const onDown = (e: KeyboardEvent) => {
     if (e.key === 'Tab') tab = true
+    else if (!MODIFIERS.has(e.key)) typed = true
   }
   const onUp = (e: KeyboardEvent) => {
     if (e.key === 'Tab') tab = false
@@ -46,13 +57,21 @@ export function guardFrameFocus(doc: Document = document): () => void {
     const t = e.target
     if (!(t instanceof win.HTMLElement) || t.matches(FRAME)) return
     was = t
-    // The focus is out of the frame the window moved it into: that move is over.
+    // The focus is back in this window: any move into a frame is over, and a Tab has made its move.
+    entered = null
     given = null
+    tab = false
   }
   const check = () => {
     const a = doc.activeElement
-    if (!(a instanceof win.HTMLIFrameElement) || !a.matches(FRAME)) return
-    if (given === a || tab || over === a) return
+    if (!(a instanceof win.HTMLIFrameElement) || !a.matches(FRAME) || a === entered) return
+    const moved = given === a || tab || (over === a && !typed)
+    given = null
+    tab = false
+    if (moved) {
+      entered = a
+      return
+    }
     // The frame holds the keys until this window takes them back: its element alone is not enough.
     a.blur()
     win.focus()
