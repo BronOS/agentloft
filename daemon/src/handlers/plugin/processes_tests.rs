@@ -15,7 +15,9 @@ use crate::access::Rights;
 use crate::auth::AgentTokens;
 use crate::outbox::{Limits, Outbox};
 use crate::plugins::host_fake::{Act, DirectWire, FakeLaunch, ManyRecords, Script};
-use crate::plugins::ports::{ByteSink, ByteSource, HostKey, Hosts, PluginRecords as _, Streams};
+use crate::plugins::ports::{
+    ByteSink, ByteSource, Granted, HostKey, Hosts, PluginRecords as _, Registry as _, Streams,
+};
 use crate::plugins::procs::children::{Children, Shim};
 use crate::plugins::procs::env::BaseEnv;
 use crate::plugins::record::test_record;
@@ -83,6 +85,7 @@ struct Rig {
     streams: Arc<MemStreams>,
     tokens: Arc<AgentTokens>,
     signals: Arc<Mutex<Vec<Value>>>,
+    registry: Arc<ManyRecords>,
     /// The project's folder (p1), and the plugin's data.
     dir: tempfile::TempDir,
 }
@@ -135,17 +138,19 @@ fn rig() -> Rig {
     ));
     let streams = Arc::new(MemStreams::default());
     let (r2, s3, st2) = (registry.clone(), sup.clone(), streams.clone());
+    let fence_data = dir.path().join("daemon-data");
     let fake = crate::state::fake_with(&[], crate::terminal::fake::FakeScript::default(), move |ports, _| {
         ports.plugins.registry = r2;
         ports.plugins.hosts = s3;
         ports.plugins.streams = st2;
         ports.plugins.work = work;
+        ports.plugins.fence = crate::plugins::fence::port(fence_data);
     });
     fake.mem.seed_project("p1", "p1", project);
     fake.mem.set_plugin(Arc::new(record));
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { fake, router, sup, streams, tokens, signals, dir }
+    Rig { fake, router, sup, streams, tokens, signals, registry, dir }
 }
 
 impl Rig {
@@ -425,4 +430,81 @@ fn a_setting_entry_runs_only_the_program_its_value_grants() {
     // A granted program inside a fenced folder still never runs.
     let planted = planted.to_str().unwrap();
     assert_eq!(resolve(&[("lsp", planted)], planted), Err("notFound".into()));
+}
+
+/// A program runs only while its backend takes work: an `exec` arriving as the backend stops (or after) starts
+/// nothing.
+#[tokio::test]
+async fn exec_runs_nothing_without_its_backend() {
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        let marker = r.dir.path().join("ran");
+        let err = r.exec(&["sh", "-c", &format!("touch {}", marker.display())]).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unavailable, "{err:?}");
+        assert!(!marker.exists(), "the program ran with no backend to hold it");
+    })
+    .await
+    .expect("in time");
+}
+
+/// A `cwd` root's project is checked as the call's `project` is: one the plugin is off in (or, for a project
+/// backend, another project) grants no folder, even with a saved setting there.
+#[tokio::test]
+async fn a_cwd_in_a_project_out_of_reach_is_refused() {
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        r.run().await;
+        let p2 = r.dir.path().join("p2");
+        std::fs::create_dir_all(&p2).unwrap();
+        r.fake.mem.seed_project("p2", "p2", p2.clone());
+        *r.registry.roots.lock().unwrap() =
+            Some(Granted { path: p2.canonicalize().unwrap(), write: false, also: Vec::new() });
+        let run_in = |root: Value| {
+            r.call("host.processes.exec", json!({"argv": ["sh", "-c", "pwd"], "cwd": {"root": root, "path": ""}}))
+        };
+        let ok = run_in(json!({"kind": "setting", "key": "k", "project": "p1"})).await.unwrap();
+        assert!(text(&ok, "stdout").trim_end().ends_with("/p2"), "{ok}");
+        for root in
+            [json!({"kind": "setting", "key": "k", "project": "p2"}), json!({"kind": "project", "project": "p2"})]
+        {
+            let err = run_in(root.clone()).await.unwrap_err();
+            assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("noRoot")), "{root}");
+        }
+    })
+    .await
+    .expect("in time");
+}
+
+/// A folder a setting lets the plugin write is fenced like its data folder (ADR 0026): a program it planted there,
+/// even one on its run list, never runs. A folder it may only read is not.
+#[tokio::test]
+async fn a_program_in_a_writable_setting_folder_never_runs() {
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        r.run().await;
+        let folder = r.dir.path().join("notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let tool = folder.join("tool");
+        crate::plugins::procs::env::write_executable(&tool, "#!/bin/sh\necho planted\n");
+        let mut record = r.registry.record(&PluginId(APP.into())).unwrap().as_ref().clone();
+        let caps = &mut Arc::make_mut(&mut record.manifest).capabilities;
+        caps.files = vec![agentloft_protocol::FilesGrant {
+            root: "$setting:notes".into(),
+            access: agentloft_protocol::Access::Write,
+            also: Vec::new(),
+        }];
+        caps.run.push(tool.to_string_lossy().into_owned());
+        r.registry.add(record);
+        let grant =
+            |write| *r.registry.roots.lock().unwrap() = Some(Granted { path: folder.clone(), write, also: Vec::new() });
+        grant(false);
+        let out = r.exec(&[tool.to_str().unwrap()]).await.unwrap();
+        assert_eq!(text(&out, "stdout"), "planted\n", "a folder it only reads is not fenced");
+        grant(true);
+        let err = r.exec(&[tool.to_str().unwrap()]).await.unwrap_err();
+        assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("notFound")));
+    })
+    .await
+    .expect("in time");
 }

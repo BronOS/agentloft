@@ -132,6 +132,9 @@ struct Pending {
     max: usize,
 }
 
+/// A turn-off under way: its id, the plugin, and the project (none: all of the plugin's backends).
+type TurningOff = (u64, PluginId, Option<ProjectId>);
+
 /// A command's answer carries its stdout and stderr (1 MiB each) as base64; any other answer is a plugin message.
 const COMMAND_ANSWER_MAX: usize = 2 * (1usize << 20).div_ceil(3) * 4 + 64 * 1024;
 
@@ -208,6 +211,9 @@ pub struct Supervisor {
     children: std::sync::OnceLock<Arc<super::procs::children::Children>>,
     /// Taken by `host.hold` alone: the count across a plugin's backends and the new hold are one step.
     hold_gate: Mutex<()>,
+    /// Turn-offs under way (`Hosts::turning_off`): their backends do not start.
+    off: Arc<Mutex<Vec<TurningOff>>>,
+    next_off: std::sync::atomic::AtomicU64,
 }
 
 impl Supervisor {
@@ -230,6 +236,8 @@ impl Supervisor {
             changes: broadcast::channel(64).0,
             next_call: std::sync::atomic::AtomicU32::new(0),
             children: std::sync::OnceLock::new(),
+            off: Arc::default(),
+            next_off: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -246,6 +254,12 @@ impl Supervisor {
                 Arc::new(Host { key: key.clone(), inner: Mutex::default(), changed: watch::channel(0).0 })
             })
             .clone()
+    }
+
+    /// Whether `key`'s host lock is held right now (for tests).
+    #[cfg(test)]
+    pub(crate) fn host_locked(&self, key: &HostKey) -> bool {
+        self.existing(key).is_some_and(|h| h.inner.try_lock().is_err())
     }
 
     fn existing(&self, key: &HostKey) -> Option<Arc<Host>> {
@@ -276,9 +290,20 @@ impl Supervisor {
 
     // ---- starting --------------------------------------------------------------------------------------------
 
-    /// Starts the backend if it is absent; refused when it failed or cannot start.
-    fn start(&self, host: &Arc<Host>) -> Result<(), WireError> {
-        self.start_as(host, "started", false)
+    /// A linked plugin's folder read again (outside any lock, off the async workers: a big folder takes a while),
+    /// then [`Supervisor::start_as`].
+    async fn start_fresh(&self, host: &Arc<Host>, word: &str, after_crash: bool) -> Result<(), WireError> {
+        if host.lock().state() == HostState::Absent {
+            let (registry, plugin) = (self.registry.clone(), host.key.plugin.clone());
+            let reloaded = tokio::task::spawn_blocking(move || registry.reload_linked(&plugin))
+                .await
+                .unwrap_or_else(|_| Err(backend_down("the plugin's folder could not be read")));
+            if let Err(e) = reloaded {
+                self.launch.note(&host.key, &format!("did not start: {}", e.message));
+                return Err(e);
+            }
+        }
+        self.start_as(host, word, after_crash)
     }
 
     /// [`Supervisor::start`], its log line saying `word` (`started`, `restarted`); `after_crash`: a restart after a
@@ -292,6 +317,12 @@ impl Supervisor {
             HostState::Absent => {}
         }
         let key = &host.key;
+        let off = self.off.lock().expect("off lock").iter().any(|(_, plugin, project)| {
+            *plugin == key.plugin && project.as_ref().is_none_or(|p| key.project.as_ref() == Some(p))
+        });
+        if off {
+            return Err(refused("the plugin is being turned off"));
+        }
         let record = self.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))?;
         let on = match &key.project {
             Some(p) => record.on.contains(p),
@@ -300,7 +331,7 @@ impl Supervisor {
         if !on {
             return Err(refused("the plugin is not on there"));
         }
-        let launched = self.registry.reload_linked(&key.plugin).and_then(|_| self.launch.launch(key));
+        let launched = self.launch.launch(key);
         let launched = launched.inspect_err(|e| self.launch.note(key, &format!("did not start: {}", e.message)))?;
         let link = super::link::wire(launched.input, launched.output, super::link::Side::Daemon);
         let ended = link.ended.clone();
@@ -428,7 +459,7 @@ impl Supervisor {
                     }
                     inner.restarts += 1;
                 }
-                if let Err(e) = me.start_as(&host, "restarted after a crash", true) {
+                if let Err(e) = me.start_fresh(&host, "restarted after a crash", true).await {
                     // Not started (Deno gone, a broken linked manifest): a crash too, retried or failed.
                     let mut inner = host.lock();
                     inner.restart_scheduled = false;
@@ -805,15 +836,10 @@ impl Hosts for Supervisor {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
         };
         // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop.
-        if host.lock().state() != HostState::Stopping
-            && let Err(e) = self.start(&host)
-        {
-            return async move { Err(e) }.boxed();
-        }
         async move {
             let deadline_at = on_tokio(deadline);
             me.until_stopped(&host, deadline_at).await?;
-            me.start(&host)?;
+            me.start_fresh(&host, "started", false).await?;
             me.call_ready(host, what, from, deadline).await
         }
         .boxed()
@@ -885,13 +911,39 @@ impl Hosts for Supervisor {
         let me = self.me.clone();
         async move {
             let Some(me) = me.upgrade() else { return };
-            futures_util::future::join_all(hosts.into_iter().map(|h| me.stop_one(h, reason))).await;
+            futures_util::future::join_all(hosts.iter().cloned().map(|h| me.stop_one(h, reason))).await;
+            // New code, a turn-off or an uninstall starts afresh: a failure and its crash count do not carry over,
+            // and an uninstalled plugin's backends are forgotten.
+            if matches!(reason, StopReason::Update | StopReason::Disabled | StopReason::Uninstall) {
+                for host in &hosts {
+                    let mut inner = host.lock();
+                    if inner.running() {
+                        continue;
+                    }
+                    inner.crashes.clear();
+                    inner.restarts = 0;
+                    if inner.state() == HostState::Failed {
+                        me.set_state(host, &mut inner, HostState::Absent);
+                    }
+                    if reason == StopReason::Uninstall {
+                        drop(inner);
+                        me.hosts.lock().expect("hosts lock").remove(&host.key);
+                    }
+                }
+            }
         }
         .boxed()
     }
 
     fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()> {
         self.restart_where(plugin, None, reason)
+    }
+
+    fn turning_off(&self, plugin: &PluginId, project: Option<&ProjectId>) -> HoldGuard {
+        let id = self.next_off.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.off.lock().expect("off lock").push((id, plugin.clone(), project.cloned()));
+        let off = self.off.clone();
+        HoldGuard::new(move || off.lock().expect("off lock").retain(|(i, ..)| *i != id))
     }
 
     fn restart_where(
@@ -922,7 +974,7 @@ impl Hosts for Supervisor {
                     !inner.holds.is_empty()
                 };
                 if held {
-                    let _ = me.start_as(&host, "restarted", false);
+                    let _ = me.start_fresh(&host, "restarted", false).await;
                 }
             }
         });
@@ -1072,6 +1124,36 @@ impl Drop for GiveUp<'_> {
 }
 
 /// The daemon's hosts: backends in the pinned Deno, their links served by the daemon, their streams in `links`.
+/// Each backend's change to the owners' clients (`plugin.host`), and one notice when a backend fails (design §4:
+/// "a notice, Restart").
+pub fn announce(
+    changes: broadcast::Receiver<agentloft_protocol::HostChangedData>,
+    fanout: Arc<dyn crate::ports::Fanout>,
+) {
+    use agentloft_protocol::{HostChanged, NoticeLevel, NoticeShow, NoticeShowData};
+    let mut changes = changes;
+    tokio::spawn(async move {
+        loop {
+            let change = match changes.recv().await {
+                Ok(c) => c,
+                // Missed changes: the next one is the state now.
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            crate::ports::broadcast::<HostChanged>(fanout.as_ref(), &change);
+            if change.host.state == HostState::Failed {
+                let text = format!(
+                    "Its backend stopped after {} crashes within 5 minutes. Restart it from its page.",
+                    MAX_CRASHES + 1
+                );
+                let notice =
+                    NoticeShowData { plugin: change.plugin.clone(), text, level: NoticeLevel::Error, placement: None };
+                crate::ports::broadcast::<NoticeShow>(fanout.as_ref(), &notice);
+            }
+        }
+    });
+}
+
 pub fn build(
     deps: &Deps,
     registry: Arc<dyn Registry>,
@@ -1094,6 +1176,7 @@ pub fn build(
     if let Some(children) = children {
         sup.kill_children_with(children);
     }
+    announce(sup.changes(), deps.fanout.clone());
     sup
 }
 

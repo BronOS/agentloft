@@ -23,7 +23,12 @@ pub enum LinkOut {
     Special { path: PathBuf },
     /// The folder could not be read.
     Unreadable { path: PathBuf, error: String },
+    /// More entries than [`MAX_ENTRIES`] (a dependency folder, say): not walked to the end.
+    TooBig { entries: usize },
 }
+
+/// The most files, folders and links a package may hold: the walk (at every start of a linked plugin) stays short.
+pub const MAX_ENTRIES: usize = 100_000;
 
 impl fmt::Display for LinkOut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -32,6 +37,7 @@ impl fmt::Display for LinkOut {
             LinkOut::Dangling { path } => write!(f, "{} is a link to nothing", path.display()),
             LinkOut::Special { path } => write!(f, "{} is not a file, a folder or a link", path.display()),
             LinkOut::Unreadable { path, error } => write!(f, "cannot read {}: {error}", path.display()),
+            LinkOut::TooBig { entries } => write!(f, "the package holds more than {entries} files and folders"),
         }
     }
 }
@@ -41,6 +47,12 @@ impl std::error::Error for LinkOut {}
 /// `Ok` when no link under `dir` points out of it. Folder links are not walked into (their target is inside, and
 /// walked where it is), so a loop of links ends.
 pub fn no_link_out(dir: &Path) -> Result<(), LinkOut> {
+    no_link_out_within(dir, MAX_ENTRIES)
+}
+
+/// [`no_link_out`], refusing past `max` entries.
+fn no_link_out_within(dir: &Path, max: usize) -> Result<(), LinkOut> {
+    let mut seen = 0usize;
     let unreadable = |path: &Path, e: io::Error| LinkOut::Unreadable { path: path.to_path_buf(), error: e.to_string() };
     let root = fs::canonicalize(dir).map_err(|e| unreadable(Path::new("."), e))?;
     let mut pending = vec![root.clone()];
@@ -48,6 +60,10 @@ pub fn no_link_out(dir: &Path) -> Result<(), LinkOut> {
         let rel = |p: &Path| p.strip_prefix(&root).unwrap_or(p).to_path_buf();
         let entries = fs::read_dir(&folder).map_err(|e| unreadable(&rel(&folder), e))?;
         for entry in entries {
+            seen += 1;
+            if seen > max {
+                return Err(LinkOut::TooBig { entries: max });
+            }
             let entry = entry.map_err(|e| unreadable(&rel(&folder), e))?;
             let path = entry.path();
             let kind = entry.file_type().map_err(|e| unreadable(&rel(&path), e))?;
@@ -80,6 +96,23 @@ mod tests {
         fs::write(pkg.join("lib/deep/a.js"), "").unwrap();
         fs::write(outer.path().join("secret"), "s").unwrap();
         (outer, pkg)
+    }
+
+    #[test]
+    fn a_package_past_its_entries_is_refused() {
+        let (_outer, pkg) = package();
+        let count = |p: &Path| walk_count(p);
+        let n = count(&pkg);
+        assert_eq!(no_link_out_within(&pkg, n), Ok(()));
+        assert_eq!(no_link_out_within(&pkg, n - 1), Err(LinkOut::TooBig { entries: n - 1 }));
+    }
+
+    fn walk_count(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| 1 + if e.path().is_dir() { walk_count(&e.path()) } else { 0 })
+            .sum()
     }
 
     #[test]

@@ -54,9 +54,8 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
-            if !p.on {
-                stop_going(&s, &m, &p.plugin, p.project.as_ref()).await;
-            }
+            // Until the plugin is recorded off, nothing starts the backends it stops.
+            let _off = if p.on { Vec::new() } else { stop_going(&s, &m, &p.plugin, p.project.as_ref()).await };
             let changed = m.enable(&p.plugin, p.project.as_ref(), p.on).map_err(HandlerError)?;
             // Off in a project: its views there close (design §Placement); those where it is still on stay.
             if !p.on && !changed.is_empty() {
@@ -675,24 +674,31 @@ fn host_key(s: &State, plugin: &PluginId, project: Option<&ProjectId>) -> Result
 
 /// Stops, and waits for, the backends that turning `plugin` off in `project` (or everywhere) ends: a project
 /// plugin's in each project it leaves, an app plugin's one backend when it is left on nowhere.
-async fn stop_going(s: &State, m: &Plugins, plugin: &PluginId, project: Option<&ProjectId>) {
-    let Some(row) = m.row(plugin) else { return };
+/// What it answers keeps those backends from starting again until it is dropped (after the plugin is recorded off).
+async fn stop_going(
+    s: &State,
+    m: &Plugins,
+    plugin: &PluginId,
+    project: Option<&ProjectId>,
+) -> Vec<crate::plugins::ports::HoldGuard> {
+    let Some(row) = m.row(plugin) else { return Vec::new() };
     let going: Vec<ProjectId> = match project {
         Some(p) => row.on.iter().filter(|on| *on == p).cloned().collect(),
         None => row.on.iter().cloned().collect(),
     };
     if going.is_empty() {
-        return;
+        return Vec::new();
     }
     let scope = row.manifest.as_ref().map(|(mf, _)| mf.scope);
-    let stops: Vec<_> = match scope {
-        Some(PluginScope::Project) => {
-            going.iter().map(|p| s.plugins.hosts.stop(plugin, Some(p), StopReason::Disabled)).collect()
-        }
-        _ if going.len() == row.on.len() => vec![s.plugins.hosts.stop(plugin, None, StopReason::Disabled)],
+    let ending: Vec<Option<ProjectId>> = match scope {
+        Some(PluginScope::Project) => going.into_iter().map(Some).collect(),
+        _ if going.len() == row.on.len() => vec![None],
         _ => Vec::new(),
     };
+    let off = ending.iter().map(|p| s.plugins.hosts.turning_off(plugin, p.as_ref())).collect();
+    let stops = ending.iter().map(|p| s.plugins.hosts.stop(plugin, p.as_ref(), StopReason::Disabled));
     futures_util::future::join_all(stops).await;
+    off
 }
 
 /// Every installed plugin as plugin.list gives it with no project: what `state.sync` carries for the owner. Empty
