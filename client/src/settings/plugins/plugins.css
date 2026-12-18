@@ -7,12 +7,11 @@
 .scope .al-chip { height: 18px; }
 
 .pl-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 14px; }
-.pl-row + .pl-row, .pl-note + .pl-row { border-top: 1px solid var(--al-border); }
+.pl-row + .pl-row { border-top: 1px solid var(--al-border); }
 .pl-row .t { display: grid; gap: 2px; min-width: 0; }
 .pl-row .t small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .pl-row .t .src { margin-top: 2px; }
 .pl-row .here { display: flex; align-items: center; gap: 8px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
-.pl-note { padding: 0 14px 12px 60px; }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .pcard { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); text-align: left; height: auto; font-weight: 400; }
@@ -82,3 +81,19 @@ details.kept summary { color: var(--al-fg-muted); font-size: var(--al-text-s); p
 label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .check .al-help { display: block; }
 .check label { font-weight: 500; }
+.plug-tabs a { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; color: var(--al-fg-muted); font-weight: 500; text-decoration: none; }
+.plug-tabs a:hover { color: var(--al-fg); }
+.plug-tabs a[aria-current='page'] { color: var(--al-fg); }
+.plug-tabs a[aria-current='page']::after { content: ''; position: absolute; inset: auto 8px -1px; border-bottom: 2px solid var(--al-accent); }
+.pl-update { margin-bottom: 10px; }
+.pl-item + .pl-item { border-top: 1px solid var(--al-border); }
+.pl-item > .al-notice { margin: 0 14px 12px 60px; }
+.disc-search { width: 100%; margin-bottom: 16px; }
+.back-link { margin-bottom: 16px; }
+.detail-head h1 { margin: 0; font-size: var(--al-text-xl); }
+.page-src { margin: -10px 0 16px; }
+.page-notes { display: grid; gap: 10px; margin-bottom: 18px; }
+.page-notes:empty { display: none; }
+.perm-card { padding: 8px; }
+.perm-card .al-help { margin: 6px 8px 2px; }
+.log-card { overflow: hidden; }

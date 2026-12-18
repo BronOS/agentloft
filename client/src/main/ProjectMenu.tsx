@@ -8,8 +8,7 @@ import { bridge as appBridge, type Bridge, type OpenWindow } from '@agentloft/sd
 import type { ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useState } from 'react'
 import { useApp, useWin, why } from '../context.ts'
-import { keyOf } from '@agentloft/sdk/keymap.ts'
-import { runCommand, where } from '../keys.ts'
+import { runCommand } from '../keys.ts'
 import { navigate } from '../router.ts'
 import { Icon, Status } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
@@ -131,10 +130,9 @@ export function ProjectMenu({ bridge = appBridge, needs = needsYou }: { bridge?:
         <span className="al-lbl">Search all tabs…</span>
       </MenuItem>
       {guest ? null : (
-        <MenuItem onSelect={() => runCommand('palette')}>
+        <MenuItem onSelect={() => runCommand('palette')} command="palette">
           <Icon name="list" />
           <span className="al-lbl">Command palette…</span>
-          <span className="al-key">{keyOf('palette', where())}</span>
         </MenuItem>
       )}
       <MenuItem onSelect={() => navigate({ page: 'settings' })}>

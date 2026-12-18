@@ -1,0 +1,188 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { currentRoute, resetRouter } from '../../router.ts'
+import { Discover, DiscoverDetail } from './Discover.tsx'
+import { fakeApi, plugin } from './fixtures.ts'
+import { Installed } from './Installed.tsx'
+import { PluginPage } from './PluginPage.tsx'
+import type { PluginApi } from './shapes.ts'
+
+afterEach(() => {
+  cleanup()
+  resetRouter()
+})
+/** A popover opening or closing, as a browser says it (happy-dom has no popovers). */
+function setOpen(el: HTMLElement, open: boolean) {
+  if (el.hasAttribute('data-open') === open) return
+  el.toggleAttribute('data-open', open)
+  el.dispatchEvent(Object.assign(new Event('toggle'), { newState: open ? 'open' : 'closed' }))
+}
+beforeAll(() => {
+  // happy-dom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+  HTMLElement.prototype.togglePopover ??= function (this: HTMLElement) {
+    setOpen(this, !this.hasAttribute('data-open'))
+    return this.hasAttribute('data-open')
+  }
+  HTMLElement.prototype.hidePopover ??= function (this: HTMLElement) {
+    setOpen(this, false)
+  }
+})
+
+const project = { id: 'p1', name: 'harbor' }
+const projects = [{ id: 'p1' }, { id: 'p2' }]
+const envOf = (api: PluginApi) => ({ api, project, projects })
+const settle = () => act(async () => {})
+
+describe('Installed', () => {
+  it('a plugin’s switch turns it on or off in this project', async () => {
+    const f = fakeApi()
+    render(<Installed plugins={[plugin({ on: [] })]} env={envOf(f.api)} trusted />)
+    fireEvent.click(screen.getByRole('switch', { name: 'Reviewer on in harbor' }))
+    await settle()
+    expect(f.calls).toEqual([['enable', 'reviewer', 'p1', true]])
+  })
+
+  it('add_folder_is_disabled_off_the_trusted_device', () => {
+    const f = fakeApi()
+    render(<Installed plugins={[]} env={envOf(f.api)} trusted={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    const item = screen.getByRole('menuitem', { name: /From a folder on this computer/, hidden: true }) as HTMLButtonElement
+    expect(item.disabled).toBe(true)
+    expect(item.textContent).toContain('Only on this Mac, by its owner')
+    cleanup()
+    render(<Installed plugins={[]} env={envOf(f.api)} trusted />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect((screen.getByRole('menuitem', { name: /From a folder on this computer/, hidden: true }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('an update that asks for more is reviewed in core’s approval', async () => {
+    const f = fakeApi()
+    render(<Installed plugins={[plugin({ update: { version: '0.9.0', widens: true } })]} env={envOf(f.api)} trusted />)
+    expect(screen.getByText('Update ready: Reviewer 0.9.0 asks for more')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Review the update…' }))
+    await settle()
+    expect(f.calls).toEqual([['stage', { kind: 'update', plugin: 'reviewer' }]])
+    expect(screen.getByRole('heading', { name: 'Install Reviewer?' })).toBeTruthy()
+  })
+
+  it('a moved tag says the old commit keeps running', () => {
+    render(<Installed plugins={[plugin({ tagMoved: { commit: '9f00aa1' } })]} env={envOf(fakeApi().api)} trusted />)
+    expect(screen.getByText('The tag v0.8.0 moved')).toBeTruthy()
+    expect(screen.getByText(/You installed it at 4e1d9b2, and that is what keeps running/)).toBeTruthy()
+  })
+})
+
+describe('Discover', () => {
+  it('lists what is not installed, and says what is hidden and why', async () => {
+    const f = fakeApi()
+    render(<Discover plugins={[plugin({ id: 'mail', name: 'Mail' })]} env={envOf(f.api)} />)
+    await settle()
+    expect(screen.getByRole('button', { name: /Field notes/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Mail/ })).toBeNull()
+    expect(screen.getByText(/1 plugin is hidden because it needs a newer agentloft \(Legacy sync needs 0.4.3\)/)).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search plugins' }), { target: { value: 'zzz' } })
+    expect(screen.getByText('No plugin matches')).toBeTruthy()
+  })
+
+  it('Install stages the plugin from the index, then core’s approval reads its own manifest', async () => {
+    const f = fakeApi()
+    render(<DiscoverDetail id="notes" env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+    await settle()
+    expect(f.calls).toEqual([['indexList', undefined], ['stage', { kind: 'index', id: 'notes' }]].map((c) => c.filter((x) => x !== undefined)))
+    expect(screen.getByRole('heading', { name: 'Install Reviewer?' })).toBeTruthy()
+  })
+})
+
+describe('a plugin’s page', () => {
+  const setup = [
+    { title: 'Connect an account', text: 'It signs in through your browser.', button: 'Connect…' },
+    { title: 'Pick a calendar', text: 'Which one it shows.', button: 'Pick…' },
+  ]
+
+  it('a_setup_button_calls_plugin_setup, and no_sign_in_dialog_is_drawn: the plugin signs in itself', async () => {
+    const f = fakeApi()
+    render(<PluginPage p={plugin({ setup })} env={envOf(f.api)} />)
+    await settle()
+    const check = screen.getByRole('button', { name: 'Run the check' }) as HTMLButtonElement
+    expect(check.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Connect…' }))
+    await settle()
+    expect(f.calls).toContainEqual(['setup', 'reviewer', 0, 'p1'])
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Pick…' }))
+    await settle()
+    fireEvent.click(check)
+    await settle()
+    expect(f.calls).toContainEqual(['check', 'reviewer', 'p1'])
+    expect(screen.getByText('It works.')).toBeTruthy()
+  })
+
+  it('draws its settings from its fields; a program is a grant, asked before it is saved', async () => {
+    const f = fakeApi()
+    render(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('switch', { name: 'Show unread only' }))
+    await settle()
+    expect(f.calls).toContainEqual(['settingsSet', 'reviewer', 'unread', false, undefined])
+    const ls = screen.getByLabelText('Language server') as HTMLInputElement
+    expect(ls.value).toBe('gopls')
+    fireEvent.change(ls, { target: { value: 'rust-analyzer' } })
+    expect(f.calls.some((c) => c[0] === 'settingsSet' && c[2] === 'ls')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Save…' }))
+    await settle()
+    expect(f.calls).toContainEqual(['grantPreview', 'reviewer', 'ls', 'rust-analyzer', undefined])
+    expect(screen.getByRole('heading', { name: 'Let Reviewer use rust-analyzer?' })).toBeTruthy()
+  })
+
+  it('a per-project value can go back to the all-projects one', async () => {
+    const f = fakeApi({
+      settingsGet: async (_p, where) => ({
+        fields: [{ key: 'base', label: 'Base branch', kind: 'choice', choices: ['main', 'develop'], perProject: true }],
+        values: { base: where ? 'develop' : 'main' },
+        secretsSet: [],
+      }),
+    })
+    render(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    await settle()
+    expect(screen.getByText('harbor only')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Use the all-projects value (main)' }))
+    await settle()
+    expect(f.calls).toContainEqual(['settingsSet', 'reviewer', 'base', null, 'p1'])
+  })
+
+  it('showing an aware plugin to guests asks the system too, in the desktop app', async () => {
+    const f = fakeApi()
+    const asked: unknown[] = []
+    render(<PluginPage p={plugin({ guestAware: true })} env={envOf(f.api)} confirm={async (w) => (asked.push(w), 'ap-3')} />)
+    await settle()
+    fireEvent.click(screen.getByRole('switch', { name: 'Guests see it in harbor' }))
+    await settle()
+    expect(asked).toEqual([{ kind: 'visibility', plugin: 'reviewer', project: 'p1' }])
+    expect(f.calls).toContainEqual(['visibility', 'reviewer', 'p1', true, 'ap-3'])
+  })
+
+  it('its permissions are the daemon’s words, and its log is its own', async () => {
+    const f = fakeApi()
+    render(<PluginPage p={plugin({ grants: [{ key: 'ls', value: 'gopls' }] })} env={envOf(f.api)} />)
+    await settle()
+    const perms = document.getElementById('permissions')!
+    expect(perms.querySelectorAll('li')).toHaveLength(4)
+    expect(perms.textContent).toContain('Also, from its settings: gopls.')
+    expect(screen.getByRole('region', { name: 'Log' }).textContent).toContain('ready in 21 ms')
+  })
+
+  it('Uninstall… asks, then goes back to the list', async () => {
+    const f = fakeApi()
+    render(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Uninstall…' }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Uninstall' })))
+    expect(f.calls).toContainEqual(['uninstall', 'reviewer', false])
+    expect(currentRoute()).toEqual({ page: 'settings', section: 'plugins' })
+  })
+})

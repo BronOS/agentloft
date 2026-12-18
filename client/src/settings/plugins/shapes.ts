@@ -118,5 +118,7 @@ export interface PluginApi {
   grant(plugin: PluginId, key: string, value: string, project: ProjectId | undefined, approval?: string): Promise<void>
   setup(plugin: PluginId, step: number, project?: ProjectId): Promise<void>
   check(plugin: PluginId, project?: ProjectId): Promise<{ ok: boolean; message: string }>
+  /** Whether guests see an aware plugin's views in a project; turning it on widens what guests see. */
+  visibility(plugin: PluginId, project: ProjectId, guests: boolean, approval?: string): Promise<void>
   indexList(refresh?: boolean): Promise<{ entries: IndexEntry[]; hidden: { id: PluginId; name: string; needs: string }[]; fetched: string; source: string }>
 }
