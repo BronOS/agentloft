@@ -12,7 +12,7 @@ import type { BrowserContext, Page } from '@playwright/test'
 import type { Daemon } from '../fixture.ts'
 import { expect, test } from './helpers.ts'
 import { freshProject } from './layout-helpers.ts'
-import { installTestPlugins, openView, pluginDaemon, probeOk, shown, showProject, signInTrusted, untilReady, viewFrame } from './plugin-helpers.ts'
+import { installTestPlugins, openView, pluginDaemon, probeOk, shown, showProject, signInTrusted, untilReady } from './plugin-helpers.ts'
 
 let daemon: Daemon
 let owner: Client
