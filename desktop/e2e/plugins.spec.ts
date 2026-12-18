@@ -121,8 +121,7 @@ test('a view shows in a window; its frame cannot navigate away; links go through
     await expect.poll(() => opened(r.app)).toContain(landing)
     expect(r.app.windows().some((w) => w.url().startsWith(landing))).toBe(false)
 
-    // The page tries to leave: the app holds the frame where it is, so it never left its page.
-    await v.page.getByRole('button', { name: 'Leave this page' }).click()
+    // The page tries to go to another address: the app holds the frame where it is, so it never left its page.
     await v.page.locator('body').evaluate((_b, to) => void (location.href = to), landing)
     await v.page.getByRole('button', { name: 'Ping backend' }).click()
     await expect(out(v.page, 'Pong')).toHaveText(/^pong 1 for owner$/)
@@ -147,7 +146,7 @@ test('adding from a folder in a window asks the system first, with the folder fr
     await r.page.getByRole('menuitem', { name: /From a folder/ }).click()
     const pick = r.page.getByRole('dialog', { name: 'Add a plugin from a folder' })
     await pick.getByRole('button', { name: 'Choose…' }).click()
-    await expect(pick.getByLabel('Folder on this Mac')).toHaveValue(dir)
+    await expect(pick.getByLabel('Folder on this computer')).toHaveValue(dir)
     await pick.getByRole('button', { name: 'Read the folder' }).click()
     const approve = r.page.getByRole('dialog', { name: 'Add Test hidden from a folder?' })
     await approve.getByRole('button', { name: 'Add and turn on' }).click()
