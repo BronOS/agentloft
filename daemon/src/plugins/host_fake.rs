@@ -246,7 +246,7 @@ impl Wire for DirectWire {
 }
 
 #[cfg(test)]
-pub use testing::OneRecord;
+pub use testing::{ManyRecords, OneRecord};
 
 #[cfg(test)]
 mod testing {
@@ -311,6 +311,78 @@ mod testing {
         }
         fn changes(&self) -> watch::Receiver<u64> {
             watch::channel(0).1
+        }
+    }
+
+    /// A registry of several plugins, their data under `data`; a pick per project and service, and a tick on each
+    /// change.
+    pub struct ManyRecords {
+        pub records: std::sync::Mutex<std::collections::BTreeMap<PluginId, Arc<PluginRecord>>>,
+        picks: std::sync::Mutex<std::collections::HashMap<(ProjectId, String), PluginId>>,
+        data: PathBuf,
+        tick: watch::Sender<u64>,
+    }
+
+    impl ManyRecords {
+        pub fn new(data: PathBuf) -> ManyRecords {
+            ManyRecords { records: Default::default(), picks: Default::default(), data, tick: watch::channel(0).0 }
+        }
+
+        pub fn add(&self, record: PluginRecord) {
+            self.records.lock().unwrap().insert(record.id.clone(), Arc::new(record));
+            self.tick.send_modify(|n| *n += 1);
+        }
+
+        pub fn pick(&self, project: &str, service: &str, plugin: &str) {
+            self.picks.lock().unwrap().insert((ProjectId(project.into()), service.into()), PluginId(plugin.into()));
+            self.tick.send_modify(|n| *n += 1);
+        }
+    }
+
+    impl Registry for ManyRecords {
+        fn record(&self, id: &PluginId) -> Option<Arc<PluginRecord>> {
+            self.records.lock().unwrap().get(id).cloned()
+        }
+        fn on_in(&self, project: &ProjectId) -> Vec<PluginId> {
+            self.records.lock().unwrap().values().filter(|r| r.on.contains(project)).map(|r| r.id.clone()).collect()
+        }
+        fn package_dir(&self, id: &PluginId) -> Option<PathBuf> {
+            self.record(id).map(|_| self.data.join("packages").join(&id.0))
+        }
+        fn data_dir(&self, id: &PluginId, project: Option<&ProjectId>) -> Option<PathBuf> {
+            let base = self.data.join("data").join(&self.record(id)?.id.0);
+            Some(project.map_or_else(|| base.join("app"), |p| base.join(&p.0)))
+        }
+        fn setting_root(&self, _: &PluginId, _: Option<&ProjectId>, _: &str) -> Option<Granted> {
+            None
+        }
+        fn project_root(&self, _: &PluginId, _: &ProjectId) -> Option<Granted> {
+            None
+        }
+        fn provider(&self, project: &ProjectId, service: &str) -> Option<PluginId> {
+            let records = self.records.lock().unwrap();
+            let offers = |r: &PluginRecord| {
+                r.on.contains(project)
+                    && r.manifest.contributes.services.as_ref().is_some_and(|s| s.provides.contains_key(service))
+            };
+            let picked = self.picks.lock().unwrap().get(&(project.clone(), service.into())).cloned();
+            match picked {
+                Some(p) if records.get(&p).is_some_and(|r| offers(r)) => Some(p),
+                _ => records.values().find(|r| offers(r)).map(|r| r.id.clone()),
+            }
+        }
+        fn command(&self, name: &str) -> Option<PluginId> {
+            let records = self.records.lock().unwrap();
+            records
+                .values()
+                .find(|r| r.manifest.contributes.commands.iter().any(|c| c.name == name))
+                .map(|r| r.id.clone())
+        }
+        fn reload_linked(&self, _: &PluginId) -> Result<Reloaded, WireError> {
+            Ok(Reloaded::Current)
+        }
+        fn changes(&self) -> watch::Receiver<u64> {
+            self.tick.subscribe()
         }
     }
 }
