@@ -187,7 +187,9 @@ impl Index {
             S::Linked { .. } => return None,
             S::Index { commit, .. } => commit,
             S::Git { url, commit, .. } => {
-                if !self.entries.iter().any(|e| e.id == id && e.repo == *url) {
+                // The same repository however it is written, as install compares origins.
+                let repo = super::install::repo_key(url);
+                if !self.entries.iter().any(|e| e.id == id && super::install::repo_key(&e.repo) == repo) {
                     return None;
                 }
                 commit
@@ -361,6 +363,21 @@ mod tests {
         let file = json!({"version": 1, "plugins": [bad, entry("dev.a.ok", "^1.0")], "revoked": []});
         let index = parse(file.to_string().as_bytes(), &one_dev(), false).unwrap();
         assert_eq!(index.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["dev.a.ok"]);
+    }
+
+    /// A git source is revoked by an entry for the same repository however its address is written (the host's case,
+    /// a trailing `/` or `.git`), as install compares origins.
+    #[test]
+    fn a_revocation_matches_the_repository_not_its_spelling() {
+        let file = json!({"version": 1, "plugins": [entry("dev.a.b", "^1.0")],
+                          "revoked": [{"id": "dev.a.b", "reason": "bad"}]});
+        let index = parse(file.to_string().as_bytes(), &one_dev(), false).unwrap();
+        let git =
+            |url: &str| agentloft_protocol::PluginSource::Git { url: url.into(), tag: "v1".into(), commit: "c".into() };
+        for url in ["https://github.com/x/y", "https://GitHub.com/x/y.git", "https://github.com/x/y/"] {
+            assert_eq!(index.revokes("dev.a.b", &git(url)), Some("bad"), "{url}");
+        }
+        assert_eq!(index.revokes("dev.a.b", &git("https://github.com/x/fork")), None, "another repository");
     }
 
     #[test]

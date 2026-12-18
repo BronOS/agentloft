@@ -95,12 +95,17 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     // grants to save what it keeps; then the removal is recorded and its placements close.
     r.add_later::<PluginUninstall>(Limit::taking(STAGE_SECS), |s, call, p| {
         let s = s.clone();
-        async move {
+        // Its own task, as enable's is: a caller that goes away mid-stop never leaves the plugin stopped but still
+        // installed. Until the removal is recorded, nothing starts its backends again.
+        let change = tokio::spawn(async move {
             let m = manager(&s).map_err(HandlerError)?;
+            let _off = s.plugins.hosts.turning_off(&p.plugin, None);
             if m.row(&p.plugin).is_some_and(|r| r.state != RowState::Removed) {
                 s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall).await;
             }
-            m.uninstall(&p.plugin, p.delete_data).map_err(HandlerError)?;
+            // Off the async workers: the package, the data folder and the secrets go under the registry's lock.
+            let (mm, id, delete_data) = (m.clone(), p.plugin.clone(), p.delete_data);
+            blocking(move || mm.uninstall(&id, delete_data)).await.map_err(HandlerError)?;
             // A backend a call started while the stop ran ends too: nothing of the plugin is recorded any more.
             spawn(s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall));
             // Its blobs are not data a person keeps: they go either way, so a later install under the id reads none.
@@ -120,8 +125,8 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             marked_others(&s, &m, &p.plugin);
             crate::ports::broadcast::<PluginRemoved>(s.fanout.as_ref(), &PluginRemovedData { plugin: p.plugin });
             Ok(Empty {})
-        }
-        .boxed()
+        });
+        async move { change.await.unwrap_or_else(|_| Err(HandlerError::failed("the uninstall stopped"))) }.boxed()
     });
     r.add_later::<PluginCheck>(Limit::DEFAULT, |s, call, p| {
         let s = s.clone();
@@ -204,7 +209,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     // Deferred: an update stops the old version and waits for it before the new one is recorded.
     r.add_later::<PluginApprove>(Limit::taking(STAGE_SECS), move |s, call, p| {
         let (l, s) = (l.clone(), s.clone());
-        async move { approve(&l, &s, &call, p).await }.boxed()
+        // Its own task, as enable's is: a caller that goes away mid-stop never leaves an update stopped but not
+        // recorded.
+        let change = tokio::spawn(async move { approve(&l, &s, &call, p).await });
+        async move { change.await.unwrap_or_else(|_| Err(HandlerError::failed("the approval stopped"))) }.boxed()
     });
     r.add_later::<PluginIndexList>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
@@ -462,8 +470,9 @@ async fn approve(
     if let Approving::Install(install) = &st.approving
         && let PluginSource::Linked { path } = &install.source
     {
-        let now_hash =
-            read_manifest(std::path::Path::new(path), install.manifest.id.0.starts_with("agentloft.")).map(|(_, h)| h);
+        // Off the async workers: the folder's walk can take a while.
+        let (path, bundled) = (path.clone(), install.manifest.id.0.starts_with("agentloft."));
+        let now_hash = blocking(move || read_manifest(std::path::Path::new(&path), bundled).map(|(_, h)| h)).await;
         if now_hash.as_deref().ok() != Some(install.hash.as_str()) {
             return Err(HandlerError(WireError::new(
                 ErrorCode::Refused,
@@ -484,6 +493,8 @@ async fn approve(
     let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
     // An update stops the old version first and waits for it (up to the stop grace): its stop hook runs under the
     // grants it was given, and no package is swapped under a running backend.
+    // Until the new version is recorded, nothing starts the old one again.
+    let _off = was.as_ref().map(|_| s.plugins.hosts.turning_off(&staged.plugin.id, None));
     if was.is_some() {
         s.plugins.hosts.stop(&staged.plugin.id, None, StopReason::Update).await;
     }
@@ -491,23 +502,32 @@ async fn approve(
         Approving::Install(mut install) => {
             install.enable_in = p.enable_in.clone();
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
-            m.install_judged(*install, st.judged.as_ref()).map_err(HandlerError)?
+            // Off the async workers, as all the registry's file work under its lock is (the package kept, old data
+            // deleted).
+            let (mm, judged) = (m.clone(), st.judged.clone());
+            blocking(move || mm.install_judged(*install, judged.as_ref())).await.map_err(HandlerError)?
         }
         Approving::Pending { plugin, hash } => {
             // What is approved is the folder as it is now, not the change read at the stage.
-            let now_hash = match m.row(&plugin).map(|r| r.source) {
-                Some(PluginSource::Linked { path }) => {
-                    read_manifest(std::path::Path::new(&path), plugin.0.starts_with("agentloft.")).map(|(_, h)| h).ok()
+            let mm = m.clone();
+            blocking(move || {
+                let now_hash = match mm.row(&plugin).map(|r| r.source) {
+                    Some(PluginSource::Linked { path }) => {
+                        let bundled = plugin.0.starts_with("agentloft.");
+                        read_manifest(std::path::Path::new(&path), bundled).map(|(_, h)| h).ok()
+                    }
+                    _ => None,
+                };
+                if now_hash.as_deref() != Some(hash.as_str()) {
+                    return Err(WireError::new(
+                        ErrorCode::Refused,
+                        "the manifest changed since it was staged: stage it again",
+                    ));
                 }
-                _ => None,
-            };
-            if now_hash.as_deref() != Some(hash.as_str()) {
-                return Err(HandlerError(WireError::new(
-                    ErrorCode::Refused,
-                    "the manifest changed since it was staged: stage it again",
-                )));
-            }
-            m.approve_pending(&plugin, &hash).map_err(HandlerError)?
+                mm.approve_pending(&plugin, &hash)
+            })
+            .await
+            .map_err(HandlerError)?
         }
     };
     if was.is_some() {
@@ -599,7 +619,9 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
                 .map_err(|e| index_error(&at, e))
         })
         .await?;
-        revoke_listed(s, m, &idx).await;
+        // Its own task: a caller that goes away mid-stop never leaves a plugin stopped but not recorded revoked.
+        let (rs, rm, ri) = (s.clone(), m.clone(), idx.clone());
+        let _ = tokio::spawn(async move { revoke_listed(&rs, &rm, &ri).await }).await;
         *m.index.lock().expect("index") = Some(IndexCache { index: idx, commit, url, at: now });
     }
     let cache = m.index.lock().expect("index");
@@ -642,6 +664,8 @@ async fn revoke_listed(s: &State, m: &Plugins, idx: &index::Index) {
         }
         let Some(reason) = idx.revokes(&row.id.0, &row.source) else { continue };
         let reason = reason.to_string();
+        // Until it is recorded revoked, nothing starts it again.
+        let _off = s.plugins.hosts.turning_off(&row.id, None);
         s.plugins.hosts.stop(&row.id, None, StopReason::Disabled).await;
         if m.revoke(&row.id, &reason).is_err() {
             continue;
