@@ -272,6 +272,14 @@ fn failed(what: &str, path: &Path, e: std::io::Error) -> SecretError {
 
 /// A new key, in a file created here (never over one that exists).
 fn make_key(dir: &Path) -> Result<[u8; KEY_LEN], SecretError> {
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| failed("cannot create", dir, e))?;
+    }
     let key: [u8; KEY_LEN] = rand::random();
     let path = dir.join(KEY_FILE);
     let mut file = OpenOptions::new()
@@ -317,9 +325,79 @@ fn sync_dir(dir: &Path) -> Result<(), SecretError> {
     File::open(dir).and_then(|f| f.sync_all()).map_err(|e| failed("cannot sync", dir, e))
 }
 
-/// The secret store port for the hub. Until the port's adapter is built, it refuses.
-pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::SecretStore> {
-    std::sync::Arc::new(super::fake::NotBuilt)
+/// One store per data folder in this process: the hub's port and the plugin manager (which deletes a plugin's
+/// secrets on uninstall and counts them) share it, so there is one in-memory copy of the sealed file.
+pub fn shared(data: &Path) -> std::sync::Arc<KeyFile> {
+    use std::sync::{Arc, OnceLock, Weak};
+    static OPEN: OnceLock<Mutex<BTreeMap<PathBuf, Weak<KeyFile>>>> = OnceLock::new();
+    let dir = data.join("plugins");
+    let mut open = OPEN.get_or_init(Default::default).lock().expect("secret stores");
+    open.retain(|_, w| w.strong_count() > 0);
+    if let Some(store) = open.get(&dir).and_then(Weak::upgrade) {
+        return store;
+    }
+    let store = Arc::new(KeyFile::open(&dir));
+    open.insert(dir, Arc::downgrade(&store));
+    store
+}
+
+/// The secret store port for the hub: the key-file backend of the daemon's data folder.
+pub fn build(deps: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::SecretStore> {
+    shared(&deps.data)
+}
+
+/// The port's key: the name carries its namespace (`secret:`, `setting:`, `oauth:`); a name without one is refused.
+fn port_key(key: &super::ports::SecretKey) -> Result<SecretKey, agentloft_protocol::WireError> {
+    let (namespace, name) = match key.name.split_once(':') {
+        Some(("secret", n)) => (Namespace::Secret, n),
+        Some(("setting", n)) => (Namespace::Setting, n),
+        Some(("oauth", n)) => (Namespace::Oauth, n),
+        _ => {
+            return Err(agentloft_protocol::WireError::new(
+                agentloft_protocol::ErrorCode::BadParams,
+                "a secret's name starts with its namespace",
+            ));
+        }
+    };
+    Ok(SecretKey {
+        plugin: key.plugin.0.clone(),
+        scope: key.project.as_ref().map_or_else(|| "app".to_string(), |p| p.0.clone()),
+        namespace,
+        name: name.to_string(),
+    })
+}
+
+/// A store error on the wire: locked is `unavailable` with the reason `locked`; a cap is `limited`.
+pub fn wire(e: SecretError) -> agentloft_protocol::WireError {
+    use agentloft_protocol::{ErrorCode, WireError};
+    match e {
+        SecretError::Locked => WireError::new(ErrorCode::Unavailable, "the secret store is locked")
+            .because(agentloft_protocol::reason::LOCKED),
+        SecretError::Limited(what) => WireError::new(ErrorCode::Limited, format!("secret store limit: {what}")),
+        // The message names a path under the data folder and an OS error: never a value.
+        SecretError::Failed(why) => WireError::new(ErrorCode::Failed, why),
+    }
+}
+
+impl super::ports::SecretStore for KeyFile {
+    fn get(&self, key: &super::ports::SecretKey) -> Result<Option<String>, agentloft_protocol::WireError> {
+        KeyFile::get(self, &port_key(key)?).map_err(wire)
+    }
+
+    fn set(&self, key: &super::ports::SecretKey, value: &str) -> Result<(), agentloft_protocol::WireError> {
+        KeyFile::set(self, &port_key(key)?, value).map_err(wire)
+    }
+
+    fn delete(&self, key: &super::ports::SecretKey) -> Result<(), agentloft_protocol::WireError> {
+        KeyFile::delete(self, &port_key(key)?).map(|_| ()).map_err(wire)
+    }
+
+    fn state(&self) -> agentloft_protocol::SecretState {
+        match KeyFile::state(self) {
+            State::Ready => agentloft_protocol::SecretState::Ready,
+            State::Locked => agentloft_protocol::SecretState::Locked,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -420,5 +498,32 @@ mod tests {
         assert!(matches!(store.set(&key("dev.a.b", Namespace::Secret, "k"), &big), Err(SecretError::Limited(_))));
         assert!(matches!(store.set(&key("dev.a.b", Namespace::Secret, ""), "v"), Err(SecretError::Limited(_))));
         assert!(!dir.path().join(KEY_FILE).exists(), "a refused write makes no key");
+    }
+
+    #[test]
+    fn the_port_keeps_namespaces_and_says_locked() {
+        use crate::plugins::ports::{SecretKey as PortKey, SecretStore};
+        use agentloft_protocol::{ErrorCode, PluginId, ProjectId};
+        let data = folder();
+        let store = shared(data.path());
+        assert!(std::sync::Arc::ptr_eq(&store, &shared(data.path())), "one store per data folder");
+        let k = |project: Option<&str>, name: &str| PortKey {
+            plugin: PluginId("dev.a.b".into()),
+            project: project.map(|p| ProjectId(p.into())),
+            name: name.into(),
+        };
+        SecretStore::set(&*store, &k(None, "secret:t"), "app value").unwrap();
+        SecretStore::set(&*store, &k(Some("p1"), "secret:t"), "p1 value").unwrap();
+        assert_eq!(SecretStore::get(&*store, &k(None, "secret:t")).unwrap().as_deref(), Some("app value"));
+        assert_eq!(SecretStore::get(&*store, &k(Some("p1"), "secret:t")).unwrap().as_deref(), Some("p1 value"));
+        assert_eq!(SecretStore::get(&*store, &k(None, "oauth:t")).unwrap(), None, "another namespace");
+        assert_eq!(SecretStore::get(&*store, &k(None, "t")).unwrap_err().code, ErrorCode::BadParams);
+        assert_eq!(SecretStore::state(&*store), agentloft_protocol::SecretState::Ready);
+        drop(store);
+        fs::remove_file(data.path().join("plugins").join(KEY_FILE)).unwrap();
+        let locked = shared(data.path());
+        let err = SecretStore::get(&*locked, &k(None, "secret:t")).unwrap_err();
+        assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Unavailable, Some("locked")));
+        assert_eq!(SecretStore::state(&*locked), agentloft_protocol::SecretState::Locked);
     }
 }
