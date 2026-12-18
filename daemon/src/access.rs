@@ -663,6 +663,29 @@ impl Visible for ViewRemoved {
     }
 }
 
+/// `view.removed` for a guest only: a view its guests can no longer see (their closure shrank) still exists for an
+/// owner, whose window keeps it.
+pub struct GuestViewRemoved;
+
+impl agentloft_protocol::Event for GuestViewRemoved {
+    const TOPIC: &'static str = <ViewRemoved as agentloft_protocol::Event>::TOPIC;
+    const DOC: &'static str = <ViewRemoved as agentloft_protocol::Event>::DOC;
+    const CAPABILITY: agentloft_protocol::Capability = <ViewRemoved as agentloft_protocol::Event>::CAPABILITY;
+    type Data = <ViewRemoved as agentloft_protocol::Event>::Data;
+    fn target(data: &Self::Data) -> Target {
+        <ViewRemoved as agentloft_protocol::Event>::target(data)
+    }
+}
+
+impl Visible for GuestViewRemoved {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Guest { project, .. } => (project == &data.project).then(|| data.clone()),
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
 /// A view's messages and close question go to the one connection that attached it, owner or guest.
 impl Visible for ViewMessage {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {

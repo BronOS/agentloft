@@ -37,17 +37,20 @@ export interface Init extends Omit<HostSize, 'kind'> {
   blob: string
 }
 
+/** A refusal as the page hears it: the daemon's code, its word for programs, and its words. */
+export type PageError = { code: string; reason?: string; message?: string }
+
 /** What the client sends a page on the port. */
 export type ToPage =
   | ({ t: 'init' } & Init)
   /** From the backend: `re` answers the page's request of that number, with `error` when it failed. */
-  | { t: 'msg'; data: unknown; re?: number; error?: { code: string; message?: string } }
+  | { t: 'msg'; data: unknown; re?: number; error?: PageError }
   | ({ t: 'theme' } & PageTheme)
   | ({ t: 'host' } & HostSize)
   | { t: 'keys'; app: Shortcut[]; declared: Shortcut[] }
   | { t: 'state'; backend: 'up' | 'down' }
   | { t: 'esc' }
-  | { t: 'done'; id: number; error?: { code: string; reason?: string } }
+  | { t: 'done'; id: number; error?: PageError }
 
 /** An effect a page asks the client for. It runs at once only right after the person's own click. */
 export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string }
@@ -55,7 +58,8 @@ export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string }
 /** What a page may send on the port, once checked. */
 export type FromPage =
   /** `req`: the page waits for the backend's answer to this one. */
-  | { t: 'msg'; data: unknown; req?: number }
+  /** `req`: a request, answered with its data; `post`: a post, answered `done`. Never both. */
+  | { t: 'msg'; data: unknown; req?: number; post?: number }
   | { t: 'esc'; handled: boolean }
   | { t: 'key'; chord: Shortcut }
   | { t: 'dirty'; dirty: boolean }
@@ -82,8 +86,10 @@ export function readPage(x: unknown): FromPage | null {
   switch (x.t) {
     case 'msg': {
       if (!('data' in x)) return null
-      if (x.req === undefined) return { t: 'msg', data: x.data }
-      return wireId(x.req) ? { t: 'msg', data: x.data, req: x.req } : null
+      if (x.req !== undefined && x.post !== undefined) return null
+      if (x.req !== undefined) return wireId(x.req) ? { t: 'msg', data: x.data, req: x.req } : null
+      if (x.post !== undefined) return wireId(x.post) ? { t: 'msg', data: x.data, post: x.post } : null
+      return { t: 'msg', data: x.data }
     }
     case 'esc':
       return typeof x.handled === 'boolean' ? { t: 'esc', handled: x.handled } : null

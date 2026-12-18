@@ -15,7 +15,8 @@ export interface Attached {
   params?: unknown
   /** The page's message for its backend, with the client's own gesture reading; `req`: the page waits for the answer,
    * which comes back as a `msg` with `re`. */
-  post(data: unknown, gesture: boolean, req?: number): void
+  /** `req` for a request, `post` for a post that wants its done; neither for one that does not. */
+  post(data: unknown, gesture: boolean, id?: { req: number } | { post: number }): void
   dirty(dirty: boolean): void
   /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
    * the client's own reading of the person's click. */
@@ -143,7 +144,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
         const q = props.current
         switch (m.t) {
           case 'msg':
-            attached.post(m.data, gesture, m.req)
+            attached.post(m.data, gesture, m.req !== undefined ? { req: m.req } : m.post !== undefined ? { post: m.post } : undefined)
             return
           case 'dirty':
             attached.dirty(m.dirty)

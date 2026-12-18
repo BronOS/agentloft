@@ -217,6 +217,31 @@ impl Mem {
             .collect();
     }
 
+    /// The projects whose guests' closure changed since `before`, each with its placements of the plugins it lost.
+    fn closure_moved(
+        &self,
+        before: &HashMap<ProjectId, BTreeSet<agentloft_protocol::PluginId>>,
+    ) -> Vec<(ProjectId, Vec<agentloft_protocol::PlacementId>)> {
+        let none = BTreeSet::new();
+        let projects: BTreeSet<&ProjectId> = before.keys().chain(self.guest_plugins.keys()).collect();
+        projects
+            .into_iter()
+            .filter_map(|p| {
+                let (was, now) = (before.get(p).unwrap_or(&none), self.guest_plugins.get(p).unwrap_or(&none));
+                if was == now {
+                    return None;
+                }
+                let lost = self
+                    .views
+                    .values()
+                    .filter(|r| r.project.as_ref() == Some(p) && was.contains(&r.plugin) && !now.contains(&r.plugin))
+                    .map(|r| r.id)
+                    .collect();
+                Some((p.clone(), lost))
+            })
+            .collect()
+    }
+
     /// A live project: not retired.
     fn project(&self, id: &ProjectId) -> Option<&ProjectRecord> {
         self.projects.iter().find(|p| &p.id == id && !self.retired.contains(id))
@@ -393,6 +418,18 @@ impl SqlDomains {
     fn send<E: Visible>(&self, data: &E::Data) {
         if let Some(w) = self.wired.get() {
             broadcast::<E>(w.fanout.as_ref(), data);
+        }
+    }
+
+    /// The guests' closure changed in these projects: their connected guests get their layout as it now shows, and
+    /// the removal of each view they can no longer see (an owner's window keeps those).
+    fn tell_guests(&self, moved: Vec<(ProjectId, Vec<agentloft_protocol::PlacementId>)>) {
+        for (project, lost) in moved {
+            for placement in lost {
+                let data = agentloft_protocol::ViewRemovedData { project: project.clone(), placement };
+                self.send::<crate::access::GuestViewRemoved>(&data);
+            }
+            self.send_layout(&project);
         }
     }
 
@@ -642,15 +679,27 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
 
 impl crate::plugins::ports::PluginRecords for SqlDomains {
     fn set_plugin(&self, record: Arc<crate::plugins::record::PluginRecord>) {
-        let mut m = self.write();
-        m.plugins.insert(record.id.clone(), record);
-        m.plugins_changed();
+        let _emit = self.emitting();
+        let moved = {
+            let mut m = self.write();
+            let before = m.guest_plugins.clone();
+            m.plugins.insert(record.id.clone(), record);
+            m.plugins_changed();
+            m.closure_moved(&before)
+        };
+        self.tell_guests(moved);
     }
 
     fn remove_plugin(&self, id: &agentloft_protocol::PluginId) {
-        let mut m = self.write();
-        m.plugins.remove(id);
-        m.plugins_changed();
+        let _emit = self.emitting();
+        let moved = {
+            let mut m = self.write();
+            let before = m.guest_plugins.clone();
+            m.plugins.remove(id);
+            m.plugins_changed();
+            m.closure_moved(&before)
+        };
+        self.tell_guests(moved);
     }
 
     fn plugin(&self, id: &agentloft_protocol::PluginId) -> Option<Arc<crate::plugins::record::PluginRecord>> {

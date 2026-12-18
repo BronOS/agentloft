@@ -202,6 +202,24 @@ describe('the keys a view’s page keeps', () => {
   })
 })
 
+/** Gives the frame a page window and says ready from it: the port the page gets. */
+async function pagePort(f: HTMLIFrameElement, nonce: string): Promise<MessagePort> {
+  const ports: MessagePort[] = []
+  const win = { postMessage: (_m: unknown, _o: string, t?: Transferable[]) => void ports.push(t![0] as MessagePort) }
+  Object.defineProperty(f, 'contentWindow', { value: win })
+  await act(async () => void dispatchEvent(new MessageEvent('message', { data: { type: 'al-ready', nonce }, source: win as never })))
+  const port = ports[0]!
+  port.start()
+  return port
+}
+
+/** Everything the page is sent from now on. */
+function heard(port: MessagePort): Record<string, unknown>[] {
+  const got: Record<string, unknown>[] = []
+  port.addEventListener('message', (e) => void got.push(e.data as Record<string, unknown>))
+  return got
+}
+
 /** How many times a view was attached. */
 const attaches = (calls: { method: string }[]) => calls.filter((c) => c.method === 'view.attach').length
 
@@ -227,6 +245,31 @@ describe('a page and the window’s connection', () => {
     expect(document.querySelector('.vframe[data-placement="5"] iframe')).toBeNull()
     await act(async () => setClient('new'))
     expect(attaches(calls)).toBe(2)
+  })
+
+  it('a post with its id is answered done, or with the daemon’s code and reason when refused; a request, with its re', async () => {
+    const gone = Object.assign(new Error('unavailable: that page is gone'), { code: 'unavailable', reason: 'pageGone' })
+    const { calls } = inWindow(both, {
+      views: [view(5)],
+      answer: (m, p) => {
+        if (m === 'view.attach') return ATTACH
+        if (m === 'view.post' && (p as { data: { n: number } }).data.n === 2) throw gone
+        return {}
+      },
+    })
+    await act(async () => {})
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    for (const m of [{ t: 'msg', data: { n: 1 }, post: 11 }, { t: 'msg', data: { n: 2 }, post: 12 }, { t: 'msg', data: { n: 2 }, req: 13 }]) port.postMessage(m)
+    await act(async () => {
+      for (let i = 0; i < 10 && got.filter((x) => x.t === 'done' || x.re !== undefined).length < 3; i++) await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(calls.filter((c) => c.method === 'view.post')).toHaveLength(3)
+    expect(got).toContainEqual({ t: 'done', id: 11 })
+    expect(got).toContainEqual({ t: 'done', id: 12, error: { code: 'unavailable', reason: 'pageGone', message: 'unavailable: that page is gone' } })
+    expect(got).toContainEqual({ t: 'msg', data: null, re: 13, error: { code: 'unavailable', reason: 'pageGone', message: 'unavailable: that page is gone' } })
+    port.close()
   })
 
   it('an attach the daemon refuses says why, and Try again attaches again', async () => {

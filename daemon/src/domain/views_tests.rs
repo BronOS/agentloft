@@ -314,3 +314,72 @@ fn a_guests_layout_shows_the_views_its_grant_allows() {
     let Grant::Guest { views, .. } = d.grant(&ann).unwrap() else { unreachable!() };
     assert!(views.is_empty());
 }
+
+/// When the closure shrinks, a connected guest is told at once: its layout without the view, and the view's removal.
+/// An owner's window keeps the view (it still exists).
+#[test]
+fn a_shrink_reaches_a_connected_guest() {
+    use crate::access::{Identity, Scope};
+    use crate::domain::tests::{events, outbox, wired};
+    use crate::ports::{AccessStore, NewInvite, Time};
+    let root = tempfile::tempdir().unwrap();
+    let d = Arc::new(SqlDomains::memory(clock()).unwrap());
+    let (fanout, owner) = wired(&d);
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    install(&d, &[&p], &["tab"]);
+    let mark = |on: bool| {
+        let mut r = (*d.plugin(&PluginId("a".into())).unwrap()).clone();
+        let mut m = serde_json::to_value(&*r.manifest).unwrap();
+        m["guests"] = serde_json::json!({ "aware": true });
+        r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+        if on {
+            r.guests.insert(p.clone());
+        } else {
+            r.guests.clear();
+        }
+        d.set_plugin(Arc::new(r));
+    };
+    mark(true);
+    let tab = opened(d.open_placement(new(&p, None, Spot::Tab)));
+    let invite = NewInvite {
+        project: p.clone(),
+        name: "Ann".into(),
+        scope: Scope::All,
+        hash: [1; 32],
+        expires: Time(i64::MAX),
+        by: Identity::LocalShell,
+    };
+    d.create_invite(invite).unwrap();
+    let ann = Identity::Guest { id: d.redeem_invite(&[1; 32], Time(1_000_000), [2; 32]).unwrap().id };
+    let guest = outbox(&d, ann.clone());
+    fanout.add(ann, guest.clone());
+    d.send_layout(&p);
+    let views_in = |e: &(u64, String, serde_json::Value)| e.2["layout"]["main"].to_string().contains("placement");
+    let before = events(&guest);
+    assert!(before.iter().any(|e| e.1 == "layout.changed" && views_in(e)), "it sees the view: {before:?}");
+    // A change that moves no closure tells nobody anything.
+    let (told, owner_told) = (events(&guest).len(), events(&owner).len());
+    mark(true);
+    assert_eq!((events(&guest).len(), events(&owner).len()), (told, owner_told));
+    // A plugin joining the closure takes nothing away from it.
+    let mut b = (*d.plugin(&PluginId("a".into())).unwrap()).clone();
+    b.id = PluginId("b".into());
+    d.set_plugin(Arc::new(b));
+    let grown: Vec<_> = events(&guest).into_iter().skip(told).collect();
+    assert!(grown.iter().all(|e| e.1 != "view.removed"), "{grown:?}");
+    let before = events(&guest);
+    let owner_before = events(&owner).len();
+    mark(false);
+    let after: Vec<_> = events(&guest).into_iter().skip(before.len()).collect();
+    let layout = after.iter().find(|e| e.1 == "layout.changed").expect("its new layout");
+    assert!(!views_in(layout), "without the view: {layout:?}");
+    let removed: Vec<_> = after.iter().filter(|e| e.1 == "view.removed").collect();
+    assert_eq!(removed.len(), 1, "{after:?}");
+    assert_eq!(removed[0].2["placement"], tab.0);
+    let owners: Vec<_> = events(&owner).into_iter().skip(owner_before).collect();
+    assert!(owners.iter().all(|e| e.1 != "view.removed"), "the owner keeps it: {owners:?}");
+    // Nothing more when nothing a guest sees changed.
+    let told = events(&guest).len();
+    mark(false);
+    assert_eq!(events(&guest).len(), told);
+}
