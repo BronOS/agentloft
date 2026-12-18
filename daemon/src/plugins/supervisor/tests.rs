@@ -683,3 +683,26 @@ async fn a_linked_folder_is_read_outside_the_hosts_lock() {
         .unwrap();
     assert_eq!(*locked.lock().unwrap(), [false], "the host's lock was held while its folder was read");
 }
+
+/// At the daemon's exit a backend whose stop is already under way (its stop hook and TERM ignored) is killed by the
+/// exit's deadline too, not left to its own graces.
+#[tokio::test(start_paused = true)]
+async fn the_daemon_exit_kills_a_backend_already_stopping() {
+    let r = rig(Script {
+        ignore_term: true,
+        ..Script::on(|_, c| match c.what {
+            CallPayload::Stop { .. } => Act::Ignore,
+            _ => Act::Reply(Ok(json!({}))),
+        })
+    });
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let stopping = r.sup.stop(&r.key.plugin, None, StopReason::Disabled);
+    let stopping = tokio::spawn(stopping);
+    until(&r, HostState::Stopping).await;
+    let t = tokio::time::Instant::now();
+    r.sup.stop_all(Instant::now() + Duration::from_secs(1)).await;
+    stopping.await.unwrap();
+    assert!(t.elapsed() < STOP_GRACE, "killed at the exit's deadline, not after the graces");
+    assert_eq!(state(&r), HostState::Absent);
+    assert_eq!(r.sup.status(&r.key.plugin)[0].last_exit.as_ref().unwrap().signal.as_deref(), Some("KILL"));
+}

@@ -52,7 +52,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     // what its deactivate saves is kept. Only then is the plugin recorded off.
     r.add_later::<PluginEnable>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
-        async move {
+        // The change runs on its own: a caller that goes away mid-stop (its window closed) never leaves the plugin
+        // stopped but still recorded on.
+        let change = tokio::spawn(async move {
             let m = manager(&s).map_err(HandlerError)?;
             // Until the plugin is recorded off, nothing starts the backends it stops.
             let _off = if p.on { Vec::new() } else { stop_going(&s, &m, &p.plugin, p.project.as_ref()).await };
@@ -63,6 +65,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             }
             changed_info(&s, &m, &p.plugin);
             Ok(Empty {})
+        });
+        async move {
+            change.await.unwrap_or_else(|_| Err(HandlerError(WireError::new(ErrorCode::Failed, "the change stopped"))))
         }
         .boxed()
     });
