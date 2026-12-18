@@ -33,3 +33,17 @@ The Chromium project uses Playwright's `Desktop Chrome`, which sends a Windows u
 `navigator.platform` stays the real one (`MacIntel` on a Mac). A spec that needs to know the platform must not read one
 signal and expect the app to have read the other: on CI's Mac runner they disagree.
 
+
+## Test hooks for plugins
+
+Stable attributes a spec may select by; each is set by core, never by a plugin's page.
+
+- A view's frame: `data-placement` (its placement id) on the element around it, and `data-view-state` (`loading`,
+  `ready`, `restarting`, `stopped`, `left`) on its body. `data-plugin` comes with the view hosts.
+- A plugin's button, wherever core draws it (a terminal's hover corner, a tab's menu, the switcher's row, a frame's
+  header, an overlay's toolbar): `data-action="<plugin>/<action>"`. A group of them is named "From <plugin>".
+- The palette's rows (role `option`): a plugin's reads "<Plugin> › <label>".
+- Settings: `/settings/plugins`, `/settings/plugins/discover`, `/settings/plugin/<id>` (an installed plugin's page, or
+  the index's entry); Settings › Keyboard › From plugins is `#kb-plugins`.
+- The dialogs (install, update, grant, uninstall, the index) by their roles and the names the mock-ups give them; a
+  plugin's notice is a toast reading "<Plugin>: <text>".
