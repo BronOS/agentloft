@@ -1,13 +1,14 @@
 //! A plugin's own command: `aloft <name> args...` when `<name>` is no core command. The daemon runs it in the plugin
 //! (`command.run`) for this caller: inside a tab, that tab's agent and project; at a plain shell, the local shell and
-//! the open project whose folder holds the current folder. stdin is sent only when it is not a terminal (a pipe or a
-//! file), at most 1 MiB; Ctrl+C asks the daemon to abort the run; the exit code is the plugin's.
+//! the open project whose folder holds the current folder. stdin is sent only with `aloft --stdin <name>`, read to its
+//! end (at most 1 MiB) before anything connects: a pipe that never closes, as a tool's shell gives, never holds a
+//! command. Ctrl+C asks the daemon to abort the run; the exit code is the plugin's.
 //!
 //! What the plugin prints is made inert before it reaches the terminal: ESC, the C1 controls and every C0 control but
 //! tab and newline are dropped, so a plugin cannot set the clipboard (`ESC]52;`), plant a link (`ESC]8;`) or move the
 //! cursor over what the person reads.
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -39,17 +40,14 @@ pub fn inert(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).chars().filter(|&c| c == '\t' || c == '\n' || !(c.is_control())).collect()
 }
 
-/// stdin when it is not a terminal: `Ok(None)` for a terminal; refused past [`MAX_STDIN`] before anything is sent.
-pub fn read_stdin(stdin: &mut dyn Read, is_terminal: bool) -> Result<Option<Vec<u8>>, String> {
-    if is_terminal {
-        return Ok(None);
-    }
+/// stdin to its end, for `--stdin`: refused past [`MAX_STDIN`] before anything is sent.
+pub fn read_stdin(stdin: &mut dyn Read) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
     stdin.take(MAX_STDIN as u64 + 1).read_to_end(&mut buf).map_err(|e| format!("reading stdin: {e}"))?;
     if buf.len() > MAX_STDIN {
         return Err(format!("stdin is over {} MiB; pass a smaller input", MAX_STDIN >> 20));
     }
-    Ok(Some(buf))
+    Ok(buf)
 }
 
 /// The plugin commands the daemon knows for this caller (`command.list`), by name.
@@ -124,13 +122,16 @@ async fn send(ws: &mut Ws, msg: Value) -> Result<(), String> {
     ws.send(Message::text(msg.to_string())).await.map_err(|e| format!("talking to the daemon: {e}"))
 }
 
-/// `aloft <name> args...`: `Ok(None)` when the daemon knows no command by that name (the caller prints usage), else
-/// the exit code after the output was written, inert, to `out` and `err`.
+/// `aloft [--stdin] <name> args...`: `Ok(None)` when the daemon knows no command by that name (the caller prints
+/// usage), else the exit code after the output was written, inert, to `out` and `err`. `stdin` is what
+/// `--stdin` read, before anything connected; without it the command gets none, so a pipe that never closes (a tool's
+/// shell) cannot hold it.
 pub async fn fall_through(
     socket: &Path,
     token: &str,
     name: &str,
     argv: &[String],
+    stdin: Option<Vec<u8>>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<Option<i32>, String> {
@@ -142,7 +143,6 @@ pub async fn fall_through(
         let _ = ws.close(None).await;
         return Ok(None);
     }
-    let stdin = read_stdin(&mut std::io::stdin(), std::io::stdin().is_terminal())?;
     let cwd = std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?;
     let interrupt = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -170,13 +170,12 @@ mod tests {
     }
 
     #[test]
-    fn stdin_is_read_only_from_a_pipe_and_capped() {
-        assert_eq!(read_stdin(&mut &b"in"[..], true), Ok(None), "a terminal is never read");
-        assert_eq!(read_stdin(&mut &b"in"[..], false), Ok(Some(b"in".to_vec())));
+    fn stdin_is_capped() {
+        assert_eq!(read_stdin(&mut &b"in"[..]), Ok(b"in".to_vec()));
         let exact = vec![b'x'; MAX_STDIN];
-        assert_eq!(read_stdin(&mut &exact[..], false).unwrap().unwrap().len(), MAX_STDIN);
+        assert_eq!(read_stdin(&mut &exact[..]).unwrap().len(), MAX_STDIN);
         let over = vec![b'x'; MAX_STDIN + 1];
-        assert!(read_stdin(&mut &over[..], false).is_err());
+        assert!(read_stdin(&mut &over[..]).is_err());
     }
 
     #[test]

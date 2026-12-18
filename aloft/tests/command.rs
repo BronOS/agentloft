@@ -120,7 +120,7 @@ async fn a_plugin_cannot_shadow_a_core_command() {
 async fn a_name_no_plugin_has_falls_to_usage() {
     let w = World::new().await;
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let ran = aloft::command::fall_through(&w.socket, "", "nosuch", &[], &mut out, &mut err).await;
+    let ran = aloft::command::fall_through(&w.socket, "", "nosuch", &[], None, &mut out, &mut err).await;
     assert_eq!(ran, Ok(None));
     assert!(out.is_empty() && err.is_empty());
 }
@@ -171,4 +171,72 @@ fn an_error_is_one_line_without_usage() {
     assert_eq!(err.lines().count(), 1, "{err}");
     let usage = std::process::Command::new(env!("CARGO_BIN_EXE_aloft")).arg("Bad_Name").output().unwrap();
     assert!(String::from_utf8_lossy(&usage.stderr).contains("usage:"), "a usage mistake still gets usage");
+}
+
+/// `aloft <name>` as a person runs it, in `dir` against the daemon on `data`, its stdin a pipe this keeps open unless `input` is given (then
+/// written and closed); at most 30 s. The exit code and what it printed.
+fn run_aloft(data: &Path, dir: &Path, args: &[&str], input: Option<&[u8]>) -> (Option<i32>, String, String) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aloft"))
+        .args(args)
+        .current_dir(dir)
+        .env("AGENTLOFT_DATA_DIR", data)
+        .env_remove("AGENTLOFT_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take();
+    if let Some(bytes) = input {
+        let mut pipe = stdin.take().unwrap();
+        pipe.write_all(bytes).unwrap();
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("aloft {args:?} still runs after 30 s, its stdin open");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+    (out.status.code(), text(out.stdout), text(out.stderr))
+}
+
+/// A tool's shell gives a pipe that never closes: a plugin command does not wait on it. stdin is sent only when the
+/// person asks with --stdin.
+#[tokio::test(flavor = "multi_thread")]
+async fn stdin_is_sent_only_when_asked() {
+    let w = World::new().await;
+    let m = manifest("dev.al.cat", "1.0.0", json!({"contributes": {"commands": [{"name": "cat", "summary": "s"}]}}));
+    let dir = w.plugin("cat", &m);
+    std::fs::write(
+        dir.join("main.ts"),
+        r#"import { definePlugin } from 'agentloft:plugin'
+export default definePlugin({
+  activate(ctx) {
+    ctx.commands.register('cat', async ({ stdin }) =>
+      ({ stdout: 'in=' + (stdin ? new TextDecoder().decode(stdin) : 'none') + '\n' }))
+  },
+})
+"#,
+    )
+    .unwrap();
+    let state = w.call("state.sync", json!({})).await.unwrap();
+    let project = state["projects"][0]["id"].clone();
+    let staged = w.call("plugin.link", json!({"path": dir})).await.unwrap();
+    w.call("plugin.approve", json!({"stage": staged["stage"], "enableIn": project})).await.unwrap();
+    let here = w.folder.0.join("p");
+    let data = w.folder.0.join("data");
+    // Blocking waits, beside the daemon this process runs.
+    let (d, h) = (data.clone(), here.clone());
+    let (code, out, err) = tokio::task::spawn_blocking(move || run_aloft(&d, &h, &["cat"], None)).await.unwrap();
+    assert_eq!((code, out.as_str()), (Some(0), "in=none\n"), "{err}");
+    let ran = tokio::task::spawn_blocking(move || run_aloft(&data, &here, &["--stdin", "cat"], Some(b"hi")));
+    let (code, out, err) = ran.await.unwrap();
+    assert_eq!((code, out.as_str()), (Some(0), "in=hi\n"), "{err}");
 }
