@@ -4,7 +4,6 @@ import type {
   EmitOptions,
   ServiceAvailability,
   ServiceClient,
-  ServiceImpl,
   ServiceOptions,
   ServiceProvider,
   Services,
@@ -22,7 +21,7 @@ export function services(host: Host, router: Router): Services {
   type Listener = (event: string, data: Json, from: From) => void | Promise<void>
   const listeners = new Map<string, { set: Set<Listener>; route: Registration }>()
   return {
-    provide<S = UntypedService>(n: string, impl: ServiceImpl<S>): Registration {
+    provide(n: string, impl: object): Registration {
       const table = impl as unknown as Record<string, unknown>
       return router.on('service', 'name', name(n), (p, from) => {
         const method = String(p['method'])
