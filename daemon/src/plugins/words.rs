@@ -323,14 +323,15 @@ pub fn permission(l: Line) -> Permission {
             Tone::Other => agentloft_protocol::Tone::Other,
         },
         icon: icon(l.icon),
-        text: l
-            .text
-            .into_iter()
-            .map(|p| match p {
-                Part::Text(s) => WordPart::Text(s),
-                Part::Code(code) => WordPart::Code { code },
-            })
-            .collect(),
+        // Text parts next to each other are one part on the wire.
+        text: l.text.into_iter().fold(Vec::new(), |mut out, p| {
+            match (p, out.last_mut()) {
+                (Part::Text(s), Some(WordPart::Text(last))) => last.push_str(&s),
+                (Part::Text(s), _) => out.push(WordPart::Text(s)),
+                (Part::Code(code), _) => out.push(WordPart::Code { code }),
+            }
+            out
+        }),
         more: l.more.map(str::to_string),
         new: l.new.then_some(true),
     }
@@ -349,6 +350,61 @@ pub fn widening(old: &Manifest, new: &Manifest) -> Vec<Permission> {
 /// On an update: what was already allowed and stays.
 pub fn kept(old: &Manifest, new: &Manifest) -> Vec<Permission> {
     kept_lines(&caps(old), &caps(new)).into_iter().map(permission).collect()
+}
+
+/// The words for what saving a setting grants (`plugin.settings.grant`, its preview first): one line, its tone the
+/// strongest of the grants. Nothing granted (a value cleared) says so.
+pub fn for_grants(key: &str, grants: &[super::settings::Grant]) -> Permission {
+    use super::settings::GrantKind;
+    let of =
+        |kind: GrantKind| -> Vec<&str> { grants.iter().filter(|g| g.kind == kind).map(|g| g.value.as_str()).collect() };
+    let mut text = Vec::new();
+    let mut tone = Tone::Other;
+    let mut more = None;
+    let mut add = |words: &[Part]| {
+        if !text.is_empty() {
+            text.push(t("; "));
+        }
+        text.extend(words.iter().cloned());
+    };
+    let (run, write, net, read) =
+        (of(GrantKind::Program), of(GrantKind::FolderWrite), of(GrantKind::Host), of(GrantKind::FolderRead));
+    if !run.is_empty() {
+        let mut w = vec![t("Run ")];
+        w.extend(list(&run));
+        w.push(t(" as you, outside the sandbox"));
+        add(&w);
+        tone = Tone::Run;
+        more = Some("A program it runs can do anything you can.");
+    }
+    if !write.is_empty() {
+        let mut w = vec![t("Read and change ")];
+        w.extend(list(&write));
+        add(&w);
+        if tone == Tone::Other {
+            tone = Tone::Write;
+        }
+    }
+    if !net.is_empty() {
+        let mut w = vec![t("Connect to ")];
+        w.extend(list(&net));
+        add(&w);
+        if tone == Tone::Other {
+            tone = Tone::Net;
+        }
+    }
+    if !read.is_empty() {
+        let mut w = vec![t("Read ")];
+        w.extend(list(&read));
+        add(&w);
+        if tone == Tone::Other {
+            tone = Tone::Read;
+        }
+    }
+    if text.is_empty() {
+        text.push(t("Nothing: the setting is cleared"));
+    }
+    permission(Line { key: format!("grant:{key}"), tone, icon: "", text, more, new: true })
 }
 
 fn added(new: &[String], old: &[String]) -> Vec<String> {
@@ -631,5 +687,23 @@ mod tests {
             render(&widening_lines(&old, &new)),
             ["Run new May change `.git/` in your project: what it holds may run as you"]
         );
+    }
+
+    #[test]
+    fn a_grant_has_its_words() {
+        use crate::plugins::settings::{Grant, GrantKind};
+        let g = |kind, v: &str| Grant { kind, value: v.into() };
+        let words = serde_json::to_value(for_grants(
+            "lsp",
+            &[g(GrantKind::Program, "rust-analyzer"), g(GrantKind::FolderRead, "/src")],
+        ))
+        .unwrap();
+        assert_eq!(words["tone"], "run");
+        assert_eq!(
+            words["text"],
+            serde_json::json!(["Run ", { "code": "rust-analyzer" }, " as you, outside the sandbox; Read ", { "code": "/src" }])
+        );
+        assert_eq!(for_grants("x", &[g(GrantKind::Host, "h.org")]).tone, agentloft_protocol::Tone::Net);
+        assert_eq!(for_grants("x", &[]).tone, agentloft_protocol::Tone::Other);
     }
 }
