@@ -2,8 +2,8 @@
 //! test plugins in `plugins/` linked and approved by the owner. Every check goes through the plugin's own command
 //! (`probe <verb>`), the owner's methods and the files on disk; nothing here reads the daemon's insides.
 //!
-//! Lazy start and idle stop, crash and restart with backoff, the stop hook inside its grace, a command's stdin and
-//! caller, a service call from a project plugin to an app plugin, a view that outlives its backend's restart, the run
+//! Lazy start and idle stop, crash counting to failed and Restart, the stop hook inside its grace, a command's stdin and
+//! caller, a service call from a project plugin to an app plugin, a view that outlives its backend's crash, the run
 //! list and the fences, a setting per project and a secret that is never written in the clear, `aloft plugin link`
 //! off a terminal, and a plugin child's `aloft`, which may run commands and nothing else.
 
@@ -216,38 +216,40 @@ async fn a_command_gets_its_stdin_and_its_caller() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_crash_restarts_with_backoff_and_a_fourth_in_five_minutes_is_failed() {
+async fn a_fourth_crash_in_five_minutes_is_failed_until_restart() {
+    // Nothing holds the host here (no window shows a view), so it is not restarted by itself: each crash leaves it
+    // down, and the next command starts it at once. Every crash counts, whatever the holds; the fourth within five
+    // minutes is `failed`. The backoff of a held host is the client e2e goals' (a view holds it there).
     let w = World::new(1).await;
     w.link(PROVIDER).await;
     w.link(RUNTIME).await;
-    ok(&w.probe(&["who"]).await);
-    let mut pid = w.host(RUNTIME, Some(0)).await.unwrap()["pid"].clone();
 
-    for n in 1..=3u64 {
-        ok(&w.probe(&["crash"]).await);
-        // A crashed backend comes back by itself after its backoff, a new process, the crash counted.
-        w.until_host(RUNTIME, Some(0), &format!("restart {n}"), |h| {
-            state(h) == "ready" && h.is_some_and(|h| h["restarts"] == n && h["pid"] != pid)
-        })
-        .await;
-        let host = w.host(RUNTIME, Some(0)).await.unwrap();
-        assert!(host["lastExit"]["code"] == 70 || host["lastExit"]["why"].is_string(), "{host}");
-        pid = host["pid"].clone();
+    for n in 1..=4 {
         ok(&w.probe(&["who"]).await);
+        let pid = w.host(RUNTIME, Some(0)).await.unwrap()["pid"].clone();
+        assert!(pid.is_number(), "crash {n}: a running host has a pid: {pid}");
+        ok(&w.probe(&["crash"]).await);
+        w.until_host(RUNTIME, Some(0), &format!("crash {n}"), |h| state(h) != "ready" && state(h) != "starting").await;
+        let host = w.host(RUNTIME, Some(0)).await.unwrap();
+        assert_eq!(host["lastExit"]["code"], 70, "crash {n}: {host}");
+        let want = if n < 4 { "absent" } else { "failed" };
+        assert_eq!(state(Some(&host)), want, "crash {n}: {host}");
     }
 
-    ok(&w.probe(&["crash"]).await);
-    w.until_host(RUNTIME, Some(0), "failed after the fourth crash", |h| state(h) == "failed").await;
     // Failed stays failed: a command does not start it again behind the person's back.
     refused(&w.probe(&["who"]).await, "a command to a failed backend");
     assert_eq!(state(w.host(RUNTIME, Some(0)).await.as_ref()), "failed");
 
-    // Restart is the way out, and it counts afresh.
+    // Restart is the way out, and the count starts afresh: a crash after it leaves the host down, not failed.
     let mut ws = plugins::owner(&w.d).await;
     let restart = ws.call("plugin.restart", json!({"plugin": RUNTIME, "project": w.project(0)})).await;
     assert!(restart.get("result").is_some(), "{restart}");
     ok(&w.probe(&["who"]).await);
     assert_eq!(state(w.host(RUNTIME, Some(0)).await.as_ref()), "ready");
+    ok(&w.probe(&["crash"]).await);
+    w.until_host(RUNTIME, Some(0), "a crash after the restart", |h| state(h) != "ready" && state(h) != "starting")
+        .await;
+    assert_eq!(state(w.host(RUNTIME, Some(0)).await.as_ref()), "absent");
 }
 
 #[tokio::test(flavor = "multi_thread")]
