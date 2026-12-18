@@ -307,6 +307,7 @@ pub fn write(
         now.as_ref().filter(|st| kind_of(st) == Kind::File).map_or(0o644, |st| st.st_mode as u32 & 0o777)
     };
     let temp = OsString::from(format!(".al-{:016x}.tmp", rand::random::<u64>()));
+    debug_assert!(own_temp(temp.to_str().unwrap_or_default()));
     let fd = openat(
         dir.fd.as_fd(),
         &temp,
@@ -327,6 +328,14 @@ pub fn write(
 }
 
 /// Copies `src` into the temporary file, at most `max` bytes, then sets its mode and makes it durable.
+/// Whether a name is one of the daemon's own temporary files, a write in progress (a watch does not report them).
+pub fn own_temp(name: &str) -> bool {
+    name.len() == 24
+        && name.starts_with(".al-")
+        && name.ends_with(".tmp")
+        && name[4..20].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn fill(fd: OwnedFd, src: &mut dyn Read, max: u64, mode: u32) -> Result<(), Refusal> {
     let mut file = File::from(fd);
     let copied = io::copy(&mut src.take(max + 1), &mut file).map_err(io_refusal)?;
