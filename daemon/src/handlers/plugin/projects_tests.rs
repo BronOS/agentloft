@@ -72,6 +72,8 @@ struct Rig {
     sup: Arc<Supervisor>,
     registry: Arc<ManyRecords>,
     signals: Arc<Mutex<Vec<Value>>>,
+    /// The ids of the timer calls the backend got.
+    timers: Arc<Mutex<Vec<u32>>>,
 }
 
 /// Projects p1, p2 (at /srv/p2, a view shown there) and p3; the app plugin is on in p1 and p2, the project plugin in
@@ -88,9 +90,16 @@ fn rig() -> Rig {
     let signals = Arc::new(Mutex::new(Vec::new()));
     let s2 = signals.clone();
     let launch = Arc::new(FakeLaunch::default());
+    let timers = Arc::new(Mutex::new(Vec::new()));
+    let t2 = timers.clone();
     *launch.script.lock().unwrap() = Script::on(move |_, c| match &c.what {
         CallPayload::Signal { data, .. } => {
             s2.lock().unwrap().push(data.clone());
+            Act::Ignore
+        }
+        // A timer's handler is still running.
+        CallPayload::Timer { .. } => {
+            t2.lock().unwrap().push(c.call.0);
             Act::Ignore
         }
         _ => Act::Reply(Ok(json!({}))),
@@ -117,14 +126,18 @@ fn rig() -> Rig {
     }
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { fake, router, sup, registry, signals }
+    Rig { fake, router, sup, registry, signals, timers }
 }
 
 impl Rig {
     async fn call(&self, who: Identity, method: &str) -> Result<Value, WireError> {
+        self.call_for(who, method, None).await
+    }
+
+    /// A request made `for` a pending call.
+    async fn call_for(&self, who: Identity, method: &str, cause: Option<u32>) -> Result<Value, WireError> {
         let c = Caller::new(who.clone(), ConnectionId(9), Outbox::new(who, self.fake.state.clone(), Limits::default()));
-        match self.router.handle(&self.fake.state, &c, method, json!({}), Ask { cause: None, timeout_ms: None }).answer
-        {
+        match self.router.handle(&self.fake.state, &c, method, json!({}), Ask { cause, timeout_ms: None }).answer {
             Answer::Now(r) => r,
             Answer::Later { future, .. } => {
                 let (result, after) = future.await;
@@ -197,4 +210,23 @@ async fn the_watch_follows_a_rename_and_a_close() {
     until(|| r.signals.lock().unwrap().len() == 3).await;
     let p2 = r.signals.lock().unwrap()[2]["projects"].as_array().unwrap().iter().find(|p| p["id"] == "p2").cloned();
     assert_eq!(p2.unwrap()["open"], false);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_the_daemon_started_can_be_named_for() {
+    let r = rig();
+    let me = HostKey { plugin: PluginId(APP.into()), project: None };
+    // A timer fires: the daemon's own call, no one's act behind it, its handler still running.
+    let (sup, key) = (r.sup.clone(), me.clone());
+    let what = CallPayload::Timer { name: "tick".into() };
+    tokio::spawn(async move { sup.call(key, what, None, Instant::now() + Duration::from_secs(60)).await });
+    until(|| !r.timers.lock().unwrap().is_empty()).await;
+    let id = r.timers.lock().unwrap()[0];
+    // Its handler's requests name it: they act as the plugin itself, with no client.
+    r.call_for(crate::state::plugin(APP, None), "host.projects.list", Some(id)).await.unwrap();
+    let from = r.sup.pending(&me, agentloft_protocol::CallId(id)).unwrap();
+    assert_eq!(
+        (from.principal, from.client),
+        (agentloft_protocol::FromPrincipal::Plugin { plugin: PluginId(APP.into()) }, None)
+    );
 }

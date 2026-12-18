@@ -40,7 +40,6 @@ fn view_plugin(dir: &std::path::Path) {
 }
 
 #[tokio::test]
-#[ignore = "the backend is driven by its command, and command.run is not built yet"]
 async fn a_view_page_loads_through_its_ticket() {
     let folder = Folder::new("view-routes");
     let d = plugins::start(&folder.0, json!({}));
@@ -75,10 +74,9 @@ async fn a_view_page_loads_through_its_ticket() {
     assert_eq!(get(&d, &path.replace("@1.0.0", "@0.9.0")).await.0, 404, "another version");
 
     // Turned off in its one project: the ticket is dead.
-    let off = owner.call("plugin.disable", json!({"plugin": "dev.test.reach", "project": project})).await;
-    if off["result"].is_object() {
-        assert_eq!(get(&d, path).await.0, 404, "disabled: {off}");
-    }
+    let off = owner.call("plugin.enable", json!({"plugin": "dev.test.reach", "project": project, "on": false})).await;
+    assert!(off["result"].is_object(), "{off}");
+    assert_eq!(get(&d, path).await.0, 404, "disabled");
 
     let log = std::fs::read_to_string(d.data.join("access.log")).unwrap_or_default();
     assert!(!log.contains(&ticket) && !log.contains("/v/"), "access.log: {log}");

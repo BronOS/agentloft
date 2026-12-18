@@ -2,9 +2,9 @@
   "version": "1.0.0-dev",
   "files": {
     "al.css": "4f82d5269e87080bd968c2b8a8a7761cc8445c674ad3bba4ac8f9215379711dd",
-    "api.json": "c4174aaf811bedbc88053c9cf1ef3148a9a05a16aa7a27bcc11d0d25506e1b26",
+    "api.json": "53608a7774b8046a00ad10cfca0b16a3ca39fe85d5c469a964e3c2deff3b970d",
     "frame-links.js": "0ed51ec23eec6ed23205856a1148cb6956732de46eadc67a7bdeef5e0b2fef33",
-    "plugin.d.ts": "a44985bc2280d7e251d34ad0cd3a0a2e06f56eb58cbd466427bf68ab9f27a388",
+    "plugin.d.ts": "a7fd8c882ab9260b506b79b57d3bde087a3b3a1c9a73f24725ec59db0786cb82",
     "view.d.ts": "250a93cdbaeb849ff17943803cc12cb0d167b3912d962d1cbdd452d5fd4e2137",
     "view.js": "b692a96bb393d6446e9635eaf399ca29ac160219252edf1b6de7f747a7a61b9e"
   }
