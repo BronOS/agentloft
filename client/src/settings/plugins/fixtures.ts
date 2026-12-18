@@ -1,6 +1,7 @@
 // Test data in the protocol's shapes, and a `PluginApi` that records its calls and answers from it.
 
 import type { Field, IndexEntry, Permission, PluginApi, PluginInfo, Staged } from './shapes.ts'
+import type { JsonValue } from '@agentloft/sdk/protocol.gen.ts'
 
 export const PERMS: Permission[] = [
   { key: 'run:gh', tone: 'run', text: ['Run ', { code: 'gh' }, ' as you, outside the sandbox'], more: 'A program it runs can do anything you can.' },
@@ -58,6 +59,9 @@ export const FIELDS: Field[] = [
   { key: 'args', label: 'Extra arguments', type: 'argv', perProject: false },
 ]
 
+/** What the fake daemon has saved. */
+const SAVED: Record<string, JsonValue> = { base: 'main', unread: true, ls: 'gopls' }
+
 export type Call = [string, ...unknown[]]
 
 /** A `PluginApi` that records each call; `over` replaces any answer. At most 200 calls, so a loop fails fast. */
@@ -81,7 +85,7 @@ export function fakeApi(over: Partial<PluginApi> = {}): { api: PluginApi; calls:
     restart: async () => {},
     status: async () => [],
     log: async () => ['12:00:01 start (pid 4711)', '12:00:01 ready in 21 ms'],
-    settingsGet: async () => ({ fields: FIELDS, values: { base: 'main', unread: true, ls: 'gopls' }, secretsSet: [] }),
+    settingsGet: async () => ({ fields: FIELDS.map((f) => (f.key in SAVED ? { ...f, value: SAVED[f.key]! } : f)) }),
     settingsSet: async () => {},
     grantPreview: async (_p, _k, v) => ({ key: 'run', tone: 'run', text: ['Run ', { code: String(v) }, ' as you, outside the sandbox'] }),
     grant: async () => {},

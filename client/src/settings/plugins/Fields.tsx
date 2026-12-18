@@ -10,12 +10,14 @@ import { Icon, Notice } from '../../ui/kit.tsx'
 import { toast } from '../../ui/toast.tsx'
 import { Group, Row, Switch } from '../parts.tsx'
 import { GrantDialog } from './Grant.tsx'
-import { GRANT_TYPES, type Field, type PluginApi } from './shapes.ts'
+import { GRANT_TYPES, type Field, type PluginApi, type SettingField } from './shapes.ts'
 
 type Values = Record<string, JsonValue>
-type Loaded = { fields: Field[]; all: Values; here: Values | null; secretsSet: string[] }
+type Loaded = { fields: SettingField[]; all: Values; here: Values | null }
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : Array.isArray(v) ? v.join('\n') : typeof v === 'object' ? JSON.stringify(v) : String(v))
+/** Each field's saved value, by key. */
+const valuesOf = (fields: readonly SettingField[]): Values => Object.fromEntries(fields.flatMap((f) => (f.value === undefined ? [] : [[f.key, f.value]])))
 const obj = (v: JsonValue): Values => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Values) : {})
 const same = (a: JsonValue | undefined, b: JsonValue | undefined) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -36,7 +38,7 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
   const load = useCallback(
     () =>
       Promise.all([api.settingsGet(plugin), project ? api.settingsGet(plugin, project.id) : null]).then(
-        ([all, here]) => setS({ fields: all.fields, all: obj(all.values), here: here ? obj(here.values) : null, secretsSet: all.secretsSet }),
+        ([all, here]) => setS({ fields: all.fields, all: valuesOf(all.fields), here: here ? valuesOf(here.fields) : null }),
         (e: unknown) => setError(why(e)),
       ),
     [api, plugin, project],
@@ -106,9 +108,9 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
               id={id}
               field={f}
               value={value}
-              secretSet={s.secretsSet.includes(f.key)}
+              secretSet={f.set === true}
               onSave={(v) => {
-                if (GRANT_TYPES.has(f.type)) setGrant({ key: f.key, value: v, shown: text(v), ...(where ? { project: where } : {}) })
+                if (GRANT_TYPES.has(f.type)) setGrant({ key: f.key, value: v, shown: Array.isArray(v) ? v.join(' ') : text(v), ...(where ? { project: where } : {}) })
                 else void save(f.key, v, where)
               }}
             />

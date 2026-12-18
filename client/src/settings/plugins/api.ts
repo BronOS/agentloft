@@ -1,8 +1,18 @@
 // The settings screens' `PluginApi` over the session: one daemon call each, in the protocol's own shapes.
 
-import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import type { ChoiceOption, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Session } from '../../session/session.ts'
-import type { PluginApi } from './shapes.ts'
+import type { PluginApi, SettingField } from './shapes.ts'
+
+/** A setting as the screens read it: the manifest's own names. A daemon that still answers `help` and plain `choices`
+ * is read the same way (each choice its own label). */
+export function settingField(f: Record<string, unknown>): SettingField {
+  const { help, choices, ...rest } = f
+  const out = { ...rest } as SettingField
+  if (out.description === undefined && typeof help === 'string') out.description = help
+  if (out.options === undefined && Array.isArray(choices)) out.options = choices.map((c): ChoiceOption => ({ id: String(c), label: String(c) }))
+  return out
+}
 
 const inProject = (project: ProjectId | undefined) => (project === undefined ? {} : { project })
 
@@ -19,7 +29,9 @@ export function sessionApi(session: Pick<Session, 'call'>): PluginApi {
     restart: async (plugin, project) => void (await c('plugin.restart', { plugin, ...inProject(project) })),
     status: async (plugin) => (await c('plugin.status', { plugin })).hosts,
     log: async (plugin, lines) => (await c('plugin.log', { plugin, ...(lines === undefined ? {} : { lines }) })).lines,
-    settingsGet: (plugin, project) => c('plugin.settings.get', { plugin, ...inProject(project) }),
+    settingsGet: async (plugin, project) => ({
+      fields: (await c('plugin.settings.get', { plugin, ...inProject(project) })).fields.map((f) => settingField(f as Record<string, unknown>)),
+    }),
     settingsSet: async (plugin, key, value, project) => void (await c('plugin.settings.set', { plugin, key, value, ...inProject(project) })),
     grantPreview: async (plugin, key, value, project) =>
       (await c('plugin.settings.grant', { plugin, key, value, ...inProject(project), preview: true })).permission,

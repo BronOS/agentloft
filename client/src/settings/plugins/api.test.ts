@@ -3,7 +3,7 @@ import { sessionApi } from './api.ts'
 
 const recorder = () => {
   const calls: [string, unknown][] = []
-  const answers: Record<string, unknown> = { 'plugin.status': { hosts: [] }, 'plugin.log': { lines: ['a'] }, 'plugin.settings.grant': { permission: { key: 'k' } } }
+  const answers: Record<string, unknown> = { 'plugin.settings.get': { fields: [] }, 'plugin.status': { hosts: [] }, 'plugin.log': { lines: ['a'] }, 'plugin.settings.grant': { permission: { key: 'k' } } }
   const api = sessionApi({ call: (m: string, p: unknown) => (calls.push([m, p]), Promise.resolve(answers[m] ?? {})) } as never)
   return { api, calls }
 }
@@ -44,5 +44,22 @@ describe('sessionApi', () => {
       ['plugin.log', { plugin: 'dev.x.a', lines: 50 }],
       ['plugin.status', { plugin: 'dev.x.a' }],
     ])
+  })
+})
+
+describe('a setting as the screens read it', () => {
+  it('keeps the manifest’s names, and reads a daemon that still says help and choices', async () => {
+    const answers = {
+      fields: [
+        { key: 'base', label: 'Base', type: 'choice', perProject: true, help: 'Which branch', choices: ['main', 'dev'], value: 'main' },
+        { key: 'ls', label: 'LS', type: 'program', perProject: false, description: 'On PATH', value: 'gopls' },
+        { key: 't', label: 'Token', type: 'secret', perProject: false, set: true },
+      ],
+    }
+    const api = sessionApi({ call: () => Promise.resolve(answers) } as never)
+    const { fields } = await api.settingsGet('dev.x.a')
+    expect(fields[0]).toEqual({ key: 'base', label: 'Base', type: 'choice', perProject: true, description: 'Which branch', options: [{ id: 'main', label: 'main' }, { id: 'dev', label: 'dev' }], value: 'main' })
+    expect(fields[1]).toEqual(answers.fields[1])
+    expect(fields[2]?.set).toBe(true)
   })
 })

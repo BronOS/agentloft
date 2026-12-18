@@ -18,8 +18,12 @@ export type { Field, HostStatus, IndexEntry, Permission, PluginInfo, PluginSourc
 
 export type PluginId = string
 
+/** A setting as `plugin.settings.get` answers it: the manifest's field, its saved value here, and for a secret only
+ * whether one is set. */
+export type SettingField = Field & { value?: JsonValue; set?: boolean }
+
 /** The field types that widen what a plugin may do: saving one is a grant. */
-export const GRANT_TYPES: ReadonlySet<Field['type']> = new Set(['folder', 'program', 'host'])
+export const GRANT_TYPES: ReadonlySet<Field['type']> = new Set(['folder', 'program', 'host', 'argv'])
 
 /** What the screens ask the daemon. `approval`: the system dialog's answer in the desktop app. */
 export interface PluginApi {
@@ -34,7 +38,7 @@ export interface PluginApi {
   restart(plugin: PluginId, project?: ProjectId): Promise<void>
   status(plugin: PluginId): Promise<HostStatus[]>
   log(plugin: PluginId, lines?: number): Promise<string[]>
-  settingsGet(plugin: PluginId, project?: ProjectId): Promise<{ fields: Field[]; values: JsonValue; secretsSet: string[] }>
+  settingsGet(plugin: PluginId, project?: ProjectId): Promise<{ fields: SettingField[] }>
   /** `value` null clears a project's own value. */
   settingsSet(plugin: PluginId, key: string, value: JsonValue, project?: ProjectId): Promise<void>
   grantPreview(plugin: PluginId, key: string, value: JsonValue, project?: ProjectId): Promise<Permission>

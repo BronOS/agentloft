@@ -69,7 +69,8 @@ test('arguments must have the exact shape', () => {
   const install = { kind: 'install', stage: 'st_1', manifestHash: 'f'.repeat(64) }
   const grant = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: '/usr/bin/gopls' }
   const vis = { kind: 'visibility', plugin: 'dev.example.reviewer', project: 'p1' }
-  for (const ok of [install, grant, { ...grant, project: 'p1' }, vis]) assert.deepEqual(approveOf(ok), ok, JSON.stringify(ok))
+  const argv = { ...grant, key: 'args', value: ['--stdio', '--log=info'] }
+  for (const ok of [install, grant, { ...grant, project: 'p1' }, vis, argv]) assert.deepEqual(approveOf(ok), ok, JSON.stringify(ok))
   for (const [why, bad] of [
     ['a short hash', { ...install, manifestHash: 'f'.repeat(63) }],
     ['an upper-case hash', { ...install, manifestHash: 'F'.repeat(64) }],
@@ -80,7 +81,10 @@ test('arguments must have the exact shape', () => {
     ['visibility without a project', { kind: 'visibility', plugin: 'dev.example.reviewer' }],
     ['a bad project', { ...grant, project: 'p 1' }],
     ['a bad key', { ...grant, key: '1lsp' }],
-    ['a value that is not a string', { ...grant, value: ['gopls'] }],
+    ['a value that is neither a string nor a list of them', { ...grant, value: { path: 'gopls' } }],
+    ['a list with a number', { ...argv, value: ['--a', 1] }],
+    ['an empty list', { ...argv, value: [] }],
+    ['a list too long', { ...argv, value: Array.from({ length: 101 }, () => 'x') }],
     ['an empty value', { ...grant, value: '' }],
     ['a long value', { ...grant, value: 'x'.repeat(4097) }],
     ['an extra key', { ...grant, guests: true }],

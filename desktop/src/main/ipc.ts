@@ -85,10 +85,12 @@ export function approveOf(v: unknown): Approve | null {
     const inProject = 'project' in v
     if (!exactKeys(v, inProject ? ['kind', 'plugin', 'project', 'key', 'value'] : ['kind', 'plugin', 'key', 'value'])) return null
     if (inProject && !projectId(v.project)) return null
-    // A granting setting is a folder, a program or a server: one string.
+    // A granting setting is a folder, a program or a server (one string), or a program's arguments (a list of them).
     const { key, value } = v
-    if (typeof key !== 'string' || !FIELD_KEY.test(key) || typeof value !== 'string' || value.length === 0 || value.length > 4096) return null
-    return { kind: 'settingsGrant', plugin, ...(inProject ? { project: v.project as ProjectId } : {}), key, value }
+    const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 4096
+    const ok = text(value) || (Array.isArray(value) && value.length > 0 && value.length <= 100 && value.every(text))
+    if (typeof key !== 'string' || !FIELD_KEY.test(key) || !ok) return null
+    return { kind: 'settingsGrant', plugin, ...(inProject ? { project: v.project as ProjectId } : {}), key, value: Array.isArray(value) ? [...(value as string[])] : value }
   }
   return null
 }

@@ -8,7 +8,7 @@ import { plugin } from './fixtures.ts'
 const settle = () => act(async () => {})
 /** The daemon's answers a plugin's page reads on its own. */
 const answer = (m: string) =>
-  m === 'plugin.settings.get' ? { fields: [], values: {}, secretsSet: [] } : m === 'plugin.log' ? { lines: [] } : m === 'plugin.status' ? { hosts: [] } : undefined
+  m === 'plugin.settings.get' ? { fields: [] } : m === 'plugin.log' ? { lines: [] } : m === 'plugin.status' ? { hosts: [] } : undefined
 
 afterEach(() => {
   cleanup()

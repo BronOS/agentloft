@@ -139,7 +139,7 @@ describe('a plugin’s page', () => {
     expect(screen.getByRole('heading', { name: 'Let Reviewer use rust-analyzer?' })).toBeTruthy()
   })
 
-  it('a list is one item a line, saved when the field is left', async () => {
+  it('an argv is one item a line, and saving it is a grant, asked first', async () => {
     const f = fakeApi()
     render(<PluginPage p={plugin()} env={envOf(f.api)} />)
     await settle()
@@ -147,19 +147,30 @@ describe('a plugin’s page', () => {
     fireEvent.change(args, { target: { value: '--fast\n\n --quiet ' } })
     fireEvent.blur(args)
     await settle()
-    expect(f.calls).toContainEqual(['settingsSet', 'reviewer', 'args', ['--fast', '--quiet'], undefined])
+    expect(f.calls.some((c) => c[0] === 'settingsSet' || c[0] === 'grant')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Save…' }))
+    await settle()
+    expect(f.calls).toContainEqual(['grantPreview', 'reviewer', 'args', ['--fast', '--quiet'], undefined])
   })
 
   it('a secret shows only that it is set; a list is rows of its own fields', async () => {
     const f = fakeApi({
       settingsGet: async () => ({
         fields: [
-          { key: 'port', label: 'Port', type: 'integer', perProject: false },
-          { key: 'token', label: 'API token', type: 'secret', perProject: false },
-          { key: 'repos', label: 'Repositories', type: 'list', perProject: false, of: [{ key: 'name', label: 'Name', type: 'string', perProject: false }, { key: 'watch', label: 'Watch', type: 'boolean', perProject: false }] },
+          { key: 'port', label: 'Port', type: 'integer', perProject: false, value: 8080 },
+          { key: 'token', label: 'API token', type: 'secret', perProject: false, set: true },
+          {
+            key: 'repos',
+            label: 'Repositories',
+            type: 'list',
+            perProject: false,
+            of: [
+              { key: 'name', label: 'Name', type: 'string', perProject: false },
+              { key: 'watch', label: 'Watch', type: 'boolean', perProject: false },
+            ],
+            value: [{ name: 'api', watch: true }],
+          },
         ],
-        values: { port: 8080, repos: [{ name: 'api', watch: true }] },
-        secretsSet: ['token'],
       }),
     })
     render(<PluginPage p={plugin()} env={envOf(f.api)} />)
@@ -177,9 +188,9 @@ describe('a plugin’s page', () => {
   it('a per-project value can go back to the all-projects one', async () => {
     const f = fakeApi({
       settingsGet: async (_p, where) => ({
-        fields: [{ key: 'base', label: 'Base branch', type: 'choice', options: [{ id: 'main', label: 'main' }, { id: 'develop', label: 'develop' }], perProject: true }],
-        values: { base: where ? 'develop' : 'main' },
-        secretsSet: [],
+        fields: [
+          { key: 'base', label: 'Base branch', type: 'choice', options: [{ id: 'main', label: 'main' }, { id: 'develop', label: 'develop' }], perProject: true, value: where ? 'develop' : 'main' },
+        ],
       }),
     })
     render(<PluginPage p={plugin()} env={envOf(f.api)} />)
