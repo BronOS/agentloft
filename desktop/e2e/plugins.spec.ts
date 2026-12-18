@@ -1,5 +1,5 @@
 // The desktop smoke for plugin views: the test plugin's panel shows in a project window; a plugin frame that tries to
-// navigate is held where it is (`will-frame-navigate`), so it never "leaves its page" here; a link from the page goes
+// go to another address never reaches it, and the view says its page left; a link from the page goes
 // to the system's browser through the bridge; inside a view there is no bridge at all. Adding a plugin from a folder
 // in a window asks the system's own dialog first (ADR 0023), and the folder comes from the system's picker.
 
@@ -86,8 +86,13 @@ const out = (f: FrameLocator, label: string) => f.getByLabel(label, { exact: tru
 
 let server: Server
 let landing: string
+/** Requests that reached the landing page: a page that left for it would be one. */
+let landed = 0
 test.beforeAll(async () => {
-  server = createServer((_q, res) => res.end('landed'))
+  server = createServer((_q, res) => {
+    landed += 1
+    res.end('landed')
+  })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   landing = `http://127.0.0.1:${(server.address() as AddressInfo).port}/landing`
 })
@@ -121,12 +126,13 @@ test('a view shows in a window; its frame cannot navigate away; links go through
     await expect.poll(() => opened(r.app)).toContain(landing)
     expect(r.app.windows().some((w) => w.url().startsWith(landing))).toBe(false)
 
-    // The page tries to go to another address: the app holds the frame where it is, so it never left its page.
+    // The page tries to go to another address: it never gets there (nothing reaches the landing page, in the frame or
+    // in a window), and the view says its page is gone.
+    const before = landed
     await v.page.locator('body').evaluate((_b, to) => void (location.href = to), landing)
-    await v.page.getByRole('button', { name: 'Ping backend' }).click()
-    await expect(out(v.page, 'Pong')).toHaveText(/^pong 1 for owner$/)
-    await expect(v.state).toHaveAttribute('data-view-state', 'ready')
-    expect(await iframe.evaluate((f: HTMLIFrameElement) => f.src)).toBe(new URL(src!, `http://localhost:${r.port}`).href)
+    await expect(v.state).toHaveAttribute('data-view-state', 'left')
+    expect(landed).toBe(before)
+    expect(r.app.windows().some((w) => w.url().startsWith(landing))).toBe(false)
   } finally {
     await r.done()
   }
