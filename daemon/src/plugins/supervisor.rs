@@ -715,7 +715,16 @@ impl Hosts for Supervisor {
     fn pending(&self, key: &HostKey, call: CallId) -> Option<CallFrom> {
         let host = self.existing(key)?;
         let inner = host.lock();
-        inner.pending.get(&call.0).and_then(|p| p.from.clone())
+        let pending = inner.pending.get(&call.0)?;
+        // A call the daemon started (a timer, a stop hook, a view's lifecycle) has no one's act behind it: what its
+        // handler asks for, the plugin asks for itself.
+        Some(pending.from.clone().unwrap_or_else(|| CallFrom {
+            principal: agentloft_protocol::FromPrincipal::Plugin { plugin: key.plugin.clone() },
+            client: None,
+            project: key.project.clone(),
+            chain: Vec::new(),
+            guest: None,
+        }))
     }
 
     fn hold(&self, key: &HostKey, kind: HoldKind) -> Result<HoldGuard, WireError> {
