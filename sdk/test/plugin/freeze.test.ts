@@ -86,6 +86,21 @@ describe('the freeze', () => {
     )
   })
 
+  it('the ctx library is deno fmt and deno lint clean under deno-host/deno.json', { timeout: 60_000 }, () => {
+    const host = join(SDK, '../deno-host')
+    for (const args of [['fmt', '--check'], ['lint']]) {
+      try {
+        execFileSync(denoPath(), [...args, '--config', join(host, 'deno.json'), join(host, 'src/ctx')], {
+          stdio: 'pipe',
+          cwd: host,
+          env: { ...process.env, DENO_NO_PACKAGE_JSON: '1', DENO_NO_UPDATE_CHECK: '1', NO_COLOR: '1' },
+        })
+      } catch (e) {
+        assert.fail(`deno ${args[0]}: ${String((e as { stdout?: Buffer }).stdout ?? '')}${String((e as { stderr?: Buffer }).stderr ?? e)}`)
+      }
+    }
+  })
+
   it('the ctx library, its wire twin check, its fit to the host core and its tests type-check under the pinned Deno', { timeout: 60_000 }, () => {
     // deno-host runs under Deno, so the Deno that runs it checks it.
     const ctxDir = join(SDK, '../deno-host/src/ctx')

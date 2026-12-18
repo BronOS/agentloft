@@ -225,6 +225,17 @@ pub trait Hosts: Send + Sync {
     fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()>;
     /// Stops a plugin's backends, then starts again those still held.
     fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()>;
+    /// As [`Hosts::restart`], narrowed to the backend that serves `project` (a project plugin's backend there, an app
+    /// plugin's one backend); none: all of them.
+    fn restart_where(
+        &self,
+        plugin: &PluginId,
+        project: Option<&ProjectId>,
+        reason: StopReason,
+    ) -> BoxFuture<'static, ()> {
+        let _ = project;
+        self.restart(plugin, reason)
+    }
     /// The daemon is exiting: stop every backend by `by`.
     fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()>;
     /// A running backend's subscriptions.
@@ -343,15 +354,14 @@ pub trait Views: Send + Sync {
     fn disconnected(&self, connection: ConnectionId);
     /// Every placement as clients draw it (the owner's snapshot; each connection projects it).
     fn infos(&self) -> Vec<ViewInfo>;
-    /// Who holds a view ticket, for which plugin; `None` for an unknown one. Whether it may still be used is the
-    /// caller's check, at each request.
-    fn holder(&self, _ticket: &str) -> Option<(crate::access::Identity, PluginId)> {
-        None
-    }
-
     /// The plugin's standing settings view, when its manifest has one hosted in settings: an app plugin's with no
     /// project, a project plugin's in `project`.
     fn settings_view(&self, _plugin: &PluginId, _project: Option<&ProjectId>) -> Option<PlacementId> {
+        None
+    }
+    /// Who holds a view ticket, for which plugin; `None` for an unknown one. Whether it may still be used is the
+    /// caller's check, at each request.
+    fn holder(&self, _ticket: &str) -> Option<(crate::access::Identity, PluginId)> {
         None
     }
 }

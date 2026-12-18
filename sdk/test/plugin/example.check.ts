@@ -50,6 +50,8 @@ export default definePlugin({
     ctx.log.info(answer.said)
 
     ctx.services.provide<Echo>('test-echo', { say: ({ text }, from) => ({ said: `${text} to ${from.principal.kind}` }) })
+    // Untyped: any method, JSON in and out.
+    ctx.services.provide('loose', { ping: (args, from) => ({ args, by: from.principal.kind, chain: from.chain ?? null }) })
 
     const opener = ctx.services.use<FileOpener>('file-opener')
     if ((await ctx.services.available('file-opener')) !== null) await opener.open({ path: 'README.md', line: 1 })

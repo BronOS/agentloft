@@ -178,3 +178,23 @@ async fn the_watch_signals_the_list_then_each_change() {
     until(|| r.signals.lock().unwrap().len() == 2).await;
     assert_eq!(ids(&r.signals.lock().unwrap()[1]), ["p2", "p3", "p1"], "by name: Beta, Gamma, p1");
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_watch_follows_a_rename_and_a_close() {
+    use crate::ports::{ProjectChange, Projects as _};
+    let r = rig();
+    let me = HostKey { plugin: PluginId(APP.into()), project: None };
+    let what = CallPayload::Action { action: "go".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
+    r.sup.call(me, what, None, Instant::now() + Duration::from_secs(10)).await.unwrap();
+    r.call(crate::state::plugin(APP, None), "host.projects.watch").await.unwrap();
+    until(|| r.signals.lock().unwrap().len() == 1).await;
+    let rename = ProjectChange { name: Some("Alpha".into()), color: None, open: None };
+    r.fake.mem.update(&ProjectId("p1".into()), rename).unwrap();
+    until(|| r.signals.lock().unwrap().len() == 2).await;
+    assert_eq!(ids(&r.signals.lock().unwrap()[1]), ["p1", "p2"], "Alpha sorts first now");
+    let close = ProjectChange { name: None, color: None, open: Some(false) };
+    r.fake.mem.update(&ProjectId("p2".into()), close).unwrap();
+    until(|| r.signals.lock().unwrap().len() == 3).await;
+    let p2 = r.signals.lock().unwrap()[2]["projects"].as_array().unwrap().iter().find(|p| p["id"] == "p2").cloned();
+    assert_eq!(p2.unwrap()["open"], false);
+}

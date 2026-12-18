@@ -295,6 +295,7 @@ async fn a_guest_cause_cannot_spawn() {
             client: None,
             project: Some(ProjectId("p1".into())),
             chain: Vec::new(),
+            guest: None,
         };
         let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
         let sup = r.sup.clone();
@@ -396,4 +397,30 @@ async fn a_backend_that_ends_takes_its_programs_with_it() {
     })
     .await
     .expect("in time");
+}
+
+#[test]
+fn a_setting_entry_runs_only_the_program_its_value_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    let planted = dir.path().join("tool");
+    std::fs::write(&planted, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&planted, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut record = test_record(APP, PluginScope::App, &["p1"], Rights { run: true, ..Rights::default() });
+    Arc::make_mut(&mut record.manifest).capabilities.run = vec!["$setting:lsp".into()];
+    let base = BaseEnv::new(Vec::new(), "/usr/bin:/bin".into());
+    let fenced = [dir.path().to_path_buf()];
+    let resolve = |granted: &[(&str, &str)], name: &str| {
+        let granted: Vec<(String, String)> = granted.iter().map(|(k, p)| (k.to_string(), p.to_string())).collect();
+        super::resolve(&record, &granted, name, &base, &fenced).map_err(|e| e.reason.unwrap_or_default())
+    };
+    // Unset: refused as not listed.
+    assert_eq!(resolve(&[], "sh"), Err("notListed".into()));
+    // The saved value, by name or by absolute path; nothing else, and not another key's.
+    assert!(resolve(&[("lsp", "sh")], "sh").is_ok());
+    assert!(resolve(&[("lsp", "/bin/sh")], "/bin/sh").is_ok());
+    assert_eq!(resolve(&[("lsp", "sh")], "ls"), Err("notListed".into()));
+    assert_eq!(resolve(&[("other", "sh")], "sh"), Err("notListed".into()));
+    // A granted program inside a fenced folder still never runs.
+    let planted = planted.to_str().unwrap();
+    assert_eq!(resolve(&[("lsp", planted)], planted), Err("notFound".into()));
 }

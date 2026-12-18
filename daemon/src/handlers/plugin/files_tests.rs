@@ -318,6 +318,7 @@ async fn a_guest_cause_cannot_write_or_sign_in() {
         client: Some(3),
         project: None,
         chain: vec![],
+        guest: None,
     };
     r.hosts.inner.pend(r.key(), CallId(41), guest);
     let read = r.call_for("host.files.read", json!({"root": project(), "path": "a.md"}), Some(41)).await;
@@ -610,7 +611,8 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     let alone = r.call("host.oauth.authorize", json!({"provider": provider})).await;
     assert_eq!(code(alone), (ErrorCode::Unavailable, Some("noClient".into())), "no owner's act behind it");
 
-    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+    let owner =
+        CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![], guest: None };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
     assert_eq!(token["accessToken"], "ACCESS-TOKEN-1");
@@ -638,7 +640,8 @@ async fn a_sign_in_leaves_no_token_in_the_clear_on_disk() {
     let data = tempfile::tempdir().unwrap();
     let store = crate::plugins::secret_store::shared(data.path());
     let (r, provider, _browser, _turn) = signing_rig(store.clone()).await;
-    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+    let owner =
+        CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![], guest: None };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
     let fresh = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await.unwrap();
