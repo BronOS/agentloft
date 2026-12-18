@@ -12,12 +12,12 @@ import { outOfSight } from './stack.ts'
 import { needsYou as needs } from './tabs.ts'
 
 export function OverlayMark({ needsYou = needs }: { needsYou?: (t: TabInfo) => boolean }): ReactNode {
-  const { layout, tabs, guest, project } = useWin()
+  const { layout, tabs, views, guest, project } = useWin()
   const stack = useStack()
   if (guest || !project) return null
   const { count, needs: one } = outOfSight(stack, layout.overlays, tabs, needsYou)
   if (count === 0) return null
-  const names = layout.overlays.flatMap((o) => tabs.get(o.terminal)?.title ?? []).join(', ')
+  const names = layout.overlays.flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : (views.get(o.placement)?.title ?? []))).join(', ')
   const key = keyOf('overlays', where())
   return (
     <button

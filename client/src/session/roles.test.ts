@@ -40,6 +40,14 @@ describe('routes and roles', () => {
     expect(parseRoute('/p/x/t/0')).toEqual({ page: 'main', project: 'x' })
   })
 
+  it('a plugin view’s tab has an address, as a terminal’s does', () => {
+    for (const p of ['/p/x/v/4', '/guest/v/7']) expect(routePath(parseRoute(p))).toBe(p)
+    expect(parseRoute('/p/x/v/4')).toEqual({ page: 'main', project: 'x', view: 4 })
+    expect(parseRoute('/guest/v/7')).toEqual({ page: 'guest', view: 7 })
+    expect(parseRoute('/p/x/v/0')).toEqual({ page: 'main', project: 'x' })
+    expect(parseRoute('/guest/w/7')).toEqual({ page: 'guest' })
+  })
+
   it('a settings route keeps one page inside its section: Discover, or a plugin’s page', () => {
     for (const p of ['/settings/plugins', '/settings/plugins/discover', '/settings/plugin/reviewer', '/settings/plugin/a%2Fb'])
       expect(routePath(parseRoute(p))).toBe(p)

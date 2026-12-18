@@ -74,7 +74,7 @@ describe('which actions a place shows', () => {
   })
 })
 
-const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] }
+const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
 function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean; tabs?: TabInfo[]; layout?: Layout; answer?: () => unknown }) {
   const notices: string[] = []
@@ -83,7 +83,8 @@ function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean;
     project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
     layout: opts.layout ?? EMPTY,
     tabs: new Map(tabs.map((t) => [t.terminal, t])),
-    view: { selected: null, shown: {}, focused: 3, onChange: () => () => {}, show: () => {} },
+    views: new Map(),
+    view: { selected: null, shown: {}, focused: 3, onChange: () => () => {}, show: () => {}, showView: () => {} },
     guest: opts.guest ?? false,
     panels: { left: false, bottom: false, right: false },
     actions: {} as Actions,

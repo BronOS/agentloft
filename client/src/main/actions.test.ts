@@ -1,6 +1,6 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { ErrorCode, GuestInfo, LayoutRefusal, Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
 import type { Ask } from '../context.ts'
 import type { Model } from '../session/model.ts'
@@ -33,6 +33,7 @@ const layout: Layout = {
   right: [],
   bottom: [],
   overlays: [],
+  slots: [],
 }
 
 function model(guests: GuestInfo[]): Model {

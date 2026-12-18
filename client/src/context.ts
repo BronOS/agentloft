@@ -1,8 +1,7 @@
 // What every screen reads: the session (to call the daemon), the model, and the look. The main window adds its own:
 // its project, layout and view, the calls it makes, and the dialogs it asks for.
 
-import type { LayoutItem, ProjectInfo, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
+import type { Layout, LayoutItem, Leaf, ProjectInfo, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
@@ -46,6 +45,8 @@ export interface Win {
   layout: Layout
   /** The project's terminals, by id. */
   tabs: ReadonlyMap<number, TabInfo>
+  /** The project's plugin views, by placement. */
+  views: ReadonlyMap<number, ViewInfo>
   /** This window's own selection in the layout; nothing in it is sent. */
   view: ClientView
   guest: boolean
@@ -71,7 +72,8 @@ export function useWin(): Win {
 export interface Here {
   tab: TabInfo | null
   fresh: number | null
-  pick(project: string, terminal: number): void
+  /** A terminal's tab, or a plugin view's (`{ view }`). */
+  pick(project: string, leaf: Leaf): void
 }
 
 export const HereContext = createContext<Here | null>(null)

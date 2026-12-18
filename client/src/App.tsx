@@ -82,7 +82,15 @@ export function App({ session }: { session: Session }) {
       {route.page === 'settings' && !guest ? (
         <Settings section={route.section} sub={route.sub} />
       ) : (
-        <Main route={route.page === 'main' ? route : route.page === 'guest' && route.terminal !== undefined ? { terminal: route.terminal } : {}} />
+        <Main
+          route={
+            route.page === 'main'
+              ? route
+              : route.page === 'guest'
+                ? { ...(route.terminal !== undefined && { terminal: route.terminal }), ...(route.view !== undefined && { view: route.view }) }
+                : {}
+          }
+        />
       )}
     </AppCtx.Provider>
   )

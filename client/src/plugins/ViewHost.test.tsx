@@ -1,0 +1,122 @@
+import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { renderInApp } from '../../test/app.tsx'
+import { HereContext, WinContext, type Win } from '../context.ts'
+import type { Actions } from '../main/actions.ts'
+import { Hosts } from './frames.ts'
+import { blobBase, HostsContext, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+
+afterEach(cleanup)
+
+const view = (placement: number, over: Partial<ViewInfo> = {}): ViewInfo => ({
+  placement,
+  project: 'p1',
+  plugin: 'dev.x.review',
+  pluginName: 'Reviewer',
+  view: 'review',
+  place: 'tab',
+  title: 'Review: webhook retries',
+  backend: 'up',
+  dirty: false,
+  hosts: ['tab', 'zone'],
+  ...over,
+})
+
+const LAYOUT: Layout = {
+  main: [{ kind: 'pane', terminal: 1 }, { kind: 'view', placement: 5 }],
+  left: [{ placement: 6 }],
+  right: [],
+  bottom: [{ terminal: 2 }],
+  overlays: [{ placement: 7, opener: { kind: 'shell' } }],
+  slots: [8],
+}
+
+function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; answer?: (m: string, p: unknown) => unknown }) {
+  const closed: number[] = []
+  const win: Win = {
+    project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+    layout: LAYOUT,
+    tabs: new Map(),
+    views: new Map(opts.views.map((v) => [v.placement, v])),
+    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+    guest: opts.guest ?? false,
+    panels: { left: false, bottom: false, right: false },
+    actions: { closeView: (p: number) => void closed.push(p) } as unknown as Actions,
+    ask: () => {},
+    notice: () => {},
+  }
+  const hosts = new Hosts()
+  const r = renderInApp(
+    <WinContext.Provider value={win}>
+      <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+        <HostsContext.Provider value={hosts}>{ui}</HostsContext.Provider>
+      </HereContext.Provider>
+    </WinContext.Provider>,
+    { guest: opts.guest ?? false, views: opts.views, ...(opts.answer ? { answer: opts.answer as never } : {}) },
+  )
+  return { ...r, closed, hosts }
+}
+
+describe('a view in its host', () => {
+  it('core’s header names the plugin first, then the view’s title, badge and meta; ✕ closes the view', () => {
+    const { closed } = inWindow(<ViewHost placement={5} />, { views: [view(5, { badge: '2', meta: '3 files', dirty: true })] })
+    const header = screen.getByRole('group', { name: 'Review: webhook retries' })
+    expect(header.querySelector('.by')?.textContent).toBe('Reviewer')
+    expect(header.querySelector('.by')?.getAttribute('title')).toBe('A view from the plugin Reviewer')
+    expect(within(header).getByText('2').title).toBe('2 new')
+    expect(within(header).getByText('3 files')).toBeTruthy()
+    expect(within(header).getByRole('img', { name: 'not saved' })).toBeTruthy()
+    fireEvent.click(within(header).getByRole('button', { name: 'Close Review: webhook retries' }))
+    expect(closed).toEqual([5])
+    expect(document.querySelector('.pane.view')?.getAttribute('data-plugin')).toBe('dev.x.review')
+  })
+
+  it('a title with markup is text', () => {
+    inWindow(<ViewHost placement={5} />, { views: [view(5, { title: '<img src=x onerror=alert(1)>' })] })
+    expect(document.querySelector('.vh img')).toBeNull()
+    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy()
+  })
+
+  it('a guest gets no ✕ and no plugin buttons', () => {
+    inWindow(<ViewHost placement={5} />, { views: [view(5)], guest: true })
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('the host keeps a place, and the layer attaches the view and draws its page there, sandboxed', async () => {
+    const { calls, hosts } = inWindow(
+      <>
+        <ViewHost placement={5} />
+        <ViewLayer placements={[5]} />
+      </>,
+      {
+        views: [view(5)],
+        answer: (m) => (m === 'view.attach' ? { instance: 3, url: '/v/tk1/dev.x.review@1.0.0/views/review/index.html', nonce: 'n1', from: { kind: 'person' } } : {}),
+      },
+    )
+    await act(async () => {})
+    expect(hosts.get(5)).toBe(document.querySelector('.pane.view .vplace'))
+    expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 5 } })
+    const frame = document.querySelector<HTMLIFrameElement>('.frame-layer .vframe[data-placement="5"] iframe')!
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('src')).toMatch(/^\/v\/tk1\/dev\.x\.review@1\.0\.0\/views\/review\/index\.html#al=n1\.hearth\.light$/)
+    expect(frame.title).toBe('Review: webhook retries, a view from Reviewer')
+    // Shown in this window: the daemon is told, for its instance.
+    await act(async () => {})
+    expect(calls).toContainEqual({ method: 'view.shown', params: { placement: 5, instance: 3, shown: true } })
+  })
+})
+
+describe('which views a layer draws', () => {
+  it('the_guest_view_draws_only_main_tab_views', () => {
+    expect(windowPlacements(LAYOUT, true)).toEqual([5])
+    // The owner's window layer: the tab row's and the panels'; overlays are their dialog's, slots the bar's.
+    expect(windowPlacements(LAYOUT, false)).toEqual([5, 6])
+  })
+
+  it('a page’s blobs are beside its ticket', () => {
+    expect(blobBase('/v/tk1/dev.x.review@1.0.0/views/review/index.html')).toBe('/v/tk1/blob')
+    expect(blobBase('/elsewhere')).toBe('')
+  })
+})

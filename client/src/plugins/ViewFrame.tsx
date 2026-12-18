@@ -18,8 +18,9 @@ export interface Attached {
    * which comes back as a `msg` with `re`. */
   post(data: unknown, gesture: boolean, req?: number): void
   dirty(dirty: boolean): void
-  /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. */
-  act(act: Act): Promise<void>
+  /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
+   * the client's own reading of the person's click. */
+  act(act: Act, gesture: boolean): Promise<void>
   shown(shown: boolean): void
   /** The page went to another address. */
   left(): void
@@ -146,7 +147,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
             if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
-            attached.act(m.act).then(
+            attached.act(m.act, gesture).then(
               () =>
                 runAct(m.act, gesture, (act) => new Promise((res) => setAsk({ act, answer: res })), q.effects ?? systemEffects).then(answer, () =>
                   answer({ code: 'refused', reason: 'notAllowed' }),

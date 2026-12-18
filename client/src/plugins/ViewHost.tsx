@@ -1,0 +1,271 @@
+// Where plugin views are drawn. A host (a tab, a split's pane, a group's member, a panel, an overlay, a slot) draws
+// core's header and keeps a place under it; the frame layer draws the view's page over that place (`FrameLayer.tsx`),
+// so moving the view moves only the place. Core's header names the plugin on every view: a page cannot pass for core.
+
+import { appKeys, chord } from '@agentloft/sdk/keymap.ts'
+import { placements as viewsOf } from '@agentloft/sdk/layout.ts'
+import type { Layout, PlacementId, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useApp, useWin } from '../context.ts'
+import { forwardedChord, where } from '../keys.ts'
+import { resolvedScheme } from '../look.ts'
+import { refusalWords } from '../main/actions.ts'
+import { navigate } from '../router.ts'
+import { Icon } from '../ui/kit.tsx'
+import { ActionGroups } from './ActionButtons.tsx'
+import type { HostSize, PageTheme } from './channel.ts'
+import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
+import { pageKeys } from './frameKeys.ts'
+import { Hosts } from './frames.ts'
+import { ViewFrame, type Attached, type FrameHandle } from './ViewFrame.tsx'
+
+/** The window's places for frames: one per page, shared by every host and layer in it. */
+export const HostsContext = createContext<Hosts>(new Hosts())
+
+/** The place a host keeps for a view's page: the frame layer draws the page over it. */
+export function ViewPlace({ placement }: { placement: PlacementId }): ReactNode {
+  const hosts = useContext(HostsContext)
+  const off = useRef<(() => void) | null>(null)
+  const ref = useCallback(
+    (el: HTMLDivElement | null) => {
+      off.current?.()
+      off.current = el ? hosts.set(placement, el) : null
+    },
+    [hosts, placement],
+  )
+  return <div className="vplace" ref={ref} />
+}
+
+/** What a view's state adds to its header when it is not up. */
+const WHY: Record<string, string> = { restarting: 'its backend is restarting', stopped: 'its backend stopped' }
+
+/** The header core draws on every view: who drew it, the view's title, not saved, badge and meta, the plugin's
+ * buttons, ✕ last. */
+export function ViewHeader({
+  v,
+  placement,
+  closable,
+  extra,
+  titleId,
+  onClose,
+}: {
+  v: ViewInfo | undefined
+  placement: PlacementId
+  closable: boolean
+  /** What the host adds before ✕ (an overlay's key hint and toolbar). */
+  extra?: ReactNode
+  titleId?: string | undefined
+  /** Told before the close goes out. */
+  onClose?: () => void
+}): ReactNode {
+  const { guest, actions } = useWin()
+  const name = v?.pluginName ?? 'A plugin'
+  const title = v?.title || name
+  const close = () => {
+    onClose?.()
+    actions.closeView(placement)
+  }
+  return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset
+    <div className="fh vh" role="group" aria-label={titleId ? undefined : title} aria-labelledby={titleId}>
+      <span className="by" title={`A view from the plugin ${name}`}>
+        {v?.pluginIcon ? <Icon name={v.pluginIcon} /> : null}
+        {name}
+      </span>
+      <span className="t" id={titleId}>
+        {title}
+      </span>
+      {v?.dirty ? (
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a drawn dot with a name, not a picture to load
+        <span className="dirty" role="img" aria-label="not saved" title={`Not saved: ${name} says so`} />
+      ) : null}
+      {v?.badge ? (
+        <span className="al-badge al-quiet" title={`${v.badge} new`}>
+          {v.badge}
+        </span>
+      ) : null}
+      {v?.meta ? <span className="meta">{v.meta}</span> : null}
+      {v && WHY[v.backend] ? <span className="meta">{`· ${WHY[v.backend]}`}</span> : null}
+      <span className="sp" />
+      {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} />}
+      {extra}
+      {closable && !guest ? (
+        <button
+          type="button"
+          className="fx"
+          aria-label={`Close ${title}`}
+          title={v?.dirty ? 'Close: not saved, so it asks first' : 'Close the view'}
+          onClick={(e) => {
+            e.stopPropagation()
+            close()
+          }}
+        >
+          <Icon name="close" />
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+/** A view where a host puts it: core's header (none where the host has its own, as a lone tab's row does), then the
+ * place its page is drawn over. */
+export function ViewHost({ placement, header = true, closable = true, focused = false }: { placement: PlacementId; header?: boolean; closable?: boolean; focused?: boolean }): ReactNode {
+  const { views } = useWin()
+  const v = views.get(placement)
+  return (
+    <div className={`pane view${focused ? ' focus' : ''}`} data-plugin={v?.plugin} data-view={placement}>
+      {header ? <ViewHeader v={v} placement={placement} closable={closable} /> : null}
+      <ViewPlace placement={placement} />
+    </div>
+  )
+}
+
+/** The design system's colour tokens as the page is given them, and the terminal's font. */
+function pageTheme(look: { theme: string; scheme: 'system' | 'light' | 'dark' }, mono: { family: string; size: number }): PageTheme {
+  const cs = getComputedStyle(document.documentElement)
+  const colors: Record<string, string> = {}
+  for (let i = 0; i < cs.length; i++) {
+    const n = cs.item(i)
+    if (n.startsWith('--al-')) colors[n] = cs.getPropertyValue(n).trim()
+  }
+  return { name: look.theme, scheme: resolvedScheme(look.scheme), colors, mono }
+}
+
+/** The views the window's own layer draws: the tab row's, and for the owner the panels'. A guest sees plugin views
+ * only as tabs in the main area; overlays have their own layer, in their dialog. */
+export function windowPlacements(layout: Layout, guest: boolean): PlacementId[] {
+  return [...layout.main.flatMap(viewsOf), ...(guest ? [] : [...layout.left, ...layout.right, ...layout.bottom].flatMap(viewsOf))]
+}
+
+/** Where a view's page reads and posts its blobs: beside its ticket's path (`/v/<ticket>/blob`). */
+export function blobBase(url: string): string {
+  const m = /^(.*?\/v\/[^/]+)\//.exec(url)
+  return m ? `${m[1]}/blob` : ''
+}
+
+/** Which host and panel a view is in now, as its page hears it. */
+function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layout): Pick<HostSize, 'kind' | 'side'> {
+  for (const side of ['left', 'right', 'bottom'] as const) if (layout[side].some((d) => 'placement' in d && d.placement === placement)) return { kind: 'zone', side }
+  return { kind: v?.place ?? 'tab' }
+}
+
+/** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
+function LiveView({ placement, size, shown, onEscape, handle }: { placement: PlacementId; size: { width: number; height: number }; shown: boolean; onEscape?: () => void; handle?: (h: FrameHandle | null) => void }): ReactNode {
+  const { session, model, look, guest } = useApp()
+  const { layout, notice } = useWin()
+  const v = model.views[placement]
+  const termFont = model.settings?.termFont ?? 'Menlo'
+  const termSize = model.settings?.termSize ?? 13
+  const theme = useMemo(() => pageTheme(look, { family: termFont, size: termSize }), [look, termFont, termSize])
+  const w = where()
+  const keys = pageKeys(appKeys(w), (w.plugins ?? []).map((k) => chord(k.shortcut, w.preset) ?? k.shortcut), [])
+  const [attached, setAttached] = useState<(Attached & { instance: number }) | null>(null)
+  const page = useRef<FrameHandle | null>(null)
+
+  const attach = useCallback(async (): Promise<Attached> => {
+    const a = await session.call('view.attach', { placement })
+    const at = { placement, instance: a.instance }
+    const fire = (p: Promise<unknown>) => void p.catch(() => {})
+    const mine: Attached & { instance: number } = {
+      instance: a.instance,
+      url: a.url,
+      nonce: a.nonce,
+      from: a.from,
+      ...(a.params === undefined ? {} : { params: a.params }),
+      post: (data, gesture, req) => fire(session.call('view.post', { ...at, data: data as never, gesture, ...(req === undefined ? {} : { req }) })),
+      dirty: (dirty) => fire(session.call('view.dirty', { ...at, dirty })),
+      act: async (act, gesture) => void (await session.call('view.act', { ...at, act, gesture })),
+      shown: (s) => fire(session.call('view.shown', { ...at, shown: s })),
+      left: () => fire(session.call('view.left', at)),
+      detach: () => {
+        setAttached((x) => (x?.instance === a.instance ? null : x))
+        fire(session.call('view.detach', at))
+      },
+    }
+    setAttached(mine)
+    return mine
+  }, [session, placement])
+
+  // The backend's messages for this instance go to its page.
+  const instance = attached?.instance ?? null
+  useEffect(() => {
+    if (instance === null) return
+    let off = () => {}
+    const watch = (c: typeof session.client) => {
+      off()
+      off = c
+        ? c.on('view.message', (d) => {
+            if (d.placement !== placement || d.instance !== instance) return
+            page.current?.send({ t: 'msg', data: d.data, ...(d.re === undefined ? {} : { re: d.re }), ...(d.error ? { error: d.error } : {}) })
+          })
+        : () => {}
+    }
+    watch(session.client)
+    const stop = session.onClient(watch)
+    return () => {
+      off()
+      stop()
+    }
+  }, [session, placement, instance])
+
+  // Shown or hidden in this window: the daemon tells the backend.
+  useEffect(() => {
+    if (attached) attached.shown(shown)
+  }, [attached, shown])
+
+  const restart = () => {
+    if (v) session.call('plugin.restart', { plugin: v.plugin, ...(v.project ? { project: v.project } : {}) }).catch((e: unknown) => notice(refusalWords(e), { error: true }))
+  }
+  return (
+    <ViewFrame
+      pluginName={v?.pluginName ?? 'A plugin'}
+      title={v?.title || (v?.pluginName ?? '')}
+      backend={v?.backend ?? 'up'}
+      host={{ ...hostKind(v, placement, layout), ...size }}
+      theme={theme}
+      keys={keys}
+      blob={attached ? blobBase(attached.url) : ''}
+      attach={attach}
+      {...(onEscape ? { onEscape } : {})}
+      onChord={(c) => void forwardedChord(c)}
+      {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
+      handle={(h) => {
+        page.current = h
+        handle?.(h)
+      }}
+    />
+  )
+}
+
+/** A layer of view frames: the window's (main area, panels, slots), or the overlay dialog's own. */
+export function ViewLayer({ placements, under = UNDER_ANY_DIALOG, className, onEscape, handle }: { placements: readonly PlacementId[]; under?: string; className?: string; onEscape?: (p: PlacementId) => void; handle?: (p: PlacementId, h: FrameHandle | null) => void }): ReactNode {
+  const hosts = useContext(HostsContext)
+  const [sizes, setSizes] = useState<Readonly<Record<number, { width: number; height: number }>>>({})
+  const [shown, setShown] = useState<ReadonlySet<number>>(new Set())
+  return (
+    <FrameLayer
+      hosts={hosts}
+      placements={placements}
+      under={under}
+      {...(className ? { className } : {})}
+      onSize={(p, width, height) => setSizes((s) => ({ ...s, [p]: { width, height } }))}
+      onShown={(p, on) =>
+        setShown((s) => {
+          const n = new Set(s)
+          if (on) n.add(p)
+          else n.delete(p)
+          return n
+        })
+      }
+      frame={(p) => (
+        <LiveView
+          placement={p}
+          size={sizes[p] ?? { width: 0, height: 0 }}
+          shown={shown.has(p)}
+          {...(onEscape ? { onEscape: () => onEscape(p) } : {})}
+          {...(handle ? { handle: (h: FrameHandle | null) => handle(p, h) } : {})}
+        />
+      )}
+    />
+  )
+}

@@ -3,13 +3,14 @@
 // has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
 // Also the keys that act on panes: split right or down, and focus the pane beside.
 
-import { neighbour, panes, topOf, type Side } from '@agentloft/sdk/layout.ts'
+import { keyOf, neighbour, panes, topOf, type Side } from '@agentloft/sdk/layout.ts'
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
-import type { TerminalItem as Item, TerminalSplit as Split } from '@agentloft/sdk/layout.ts'
+import type { Item, Split } from '@agentloft/sdk/protocol.gen.ts'
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { navigate } from '../router.ts'
 import { HoverButtons } from '../plugins/ActionButtons.tsx'
+import { ViewHost } from '../plugins/ViewHost.tsx'
 import { focusTerminal, TerminalView } from '../terminal/TerminalView.tsx'
 import { ContextMenu, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { Notice, SecondsUntil } from '../ui/kit.tsx'
@@ -18,7 +19,7 @@ import { sizesFor, type Sizes } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
 import { OwnItems, onEqualize } from './TabMenu.tsx'
 import { tabId, useViewState } from './TabRow.tsx'
-import { drawnPane, label } from './tabs.ts'
+import { label, viewName } from './tabs.ts'
 
 type SplitNode = { kind: 'split' } & Split
 
@@ -42,7 +43,7 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
   const move = (side: Side) => () => {
     const t = focused()
     const top = t === null ? null : topOf(w.layout, t)
-    if (t === null || !top || top.kind === 'pane') return
+    if (t === null || !top || top.kind === 'pane' || top.kind === 'view') return
     // A group draws its shown member: the panes beside are in it.
     const drawn = top.kind === 'group' ? top.members.find((m) => panes(m).includes(t)) : top
     const next = drawn ? neighbour(drawn, t, side) : null
@@ -68,15 +69,15 @@ function useSplitSizes(project: string | null): { sizes: Sizes | null; version: 
 
 export function Centre() {
   const { session } = useApp()
-  const { project, guest, actions, ask, layout, tabs, view } = useWin()
+  const { project, guest, actions, ask, layout, tabs, views, view } = useWin()
   const sel = useViewState(view)
   const status = useSyncExternalStore(session.subscribe, session.getView).status
-  const top = layout.main.find((t) => (t.kind === 'pane' ? `t${t.terminal}` : t.id) === sel.selected) ?? null
-  // A group draws its shown member alone, as a plain tab or a split.
+  const top = layout.main.find((t) => keyOf(t) === sel.selected) ?? null
+  // A group draws its shown member alone, as a plain tab, a view or a split.
   const drawn: Item | null = !top
     ? null
     : top.kind === 'group'
-      ? (top.members.find((m) => panes(m).includes(drawnPane(top, sel.shown))) ?? top.members[0] ?? null)
+      ? (top.members.find((m) => keyOf(m) === sel.shown[top.id]) ?? top.members[0] ?? null)
       : top
   const focusedTab = sel.focused !== null ? tabs.get(sel.focused) : undefined
   const { sizes, bump } = useSplitSizes(project?.id ?? null)
@@ -98,8 +99,13 @@ export function Centre() {
   )
   const [menu, setMenu] = useState<{ terminal: number; at: MenuAt } | null>(null)
 
-  // The card is named for the terminal on show: the chosen pane of the tab.
-  const mainLabel = focusedTab && top && panes(top).includes(focusedTab.terminal) ? label(focusedTab) : 'Terminal'
+  // The card is named for the terminal on show (the chosen pane of the tab), or the view that is the tab.
+  const mainLabel =
+    drawn?.kind === 'view'
+      ? viewName(views.get(drawn.placement), drawn.placement)
+      : focusedTab && top && panes(top).includes(focusedTab.terminal)
+        ? label(focusedTab)
+        : 'Terminal'
 
   return (
     <main className="card centre" aria-label={mainLabel}>
@@ -139,6 +145,8 @@ export function Centre() {
         <div className="view" role="tabpanel" id="centre-panel" aria-labelledby={tabId(sel.selected)}>
           {drawn.kind === 'pane' ? (
             <Pane terminal={drawn.terminal} lone />
+          ) : drawn.kind === 'view' ? (
+            <ViewHost placement={drawn.placement} />
           ) : (
             <SplitView
               split={drawn}
@@ -160,7 +168,7 @@ export function Centre() {
   )
 }
 
-const key = (i: Item) => (i.kind === 'pane' ? `t${i.terminal}` : i.id)
+const key = keyOf
 
 /** A split's panes and the lines between them; a split inside it lays out across. */
 function SplitView(p: {
@@ -190,7 +198,9 @@ function SplitView(p: {
     bump()
   }
   const { tabs } = useWin()
-  const name = (i: Item) => (i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : 'the split')
+  const { views } = useWin()
+  const name = (i: Item) =>
+    i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : i.kind === 'view' ? viewName(views.get(i.placement), i.placement) : 'the split'
   return (
     <div className="split" data-axis={split.axis}>
       {split.children.map((c, i) => (
@@ -207,6 +217,8 @@ function SplitView(p: {
           <div className="cell" style={{ flexGrow: parts[i], flexBasis: 0 }}>
             {c.kind === 'split' ? (
               <SplitView split={c} sizes={sizes} bump={bump} focused={focused} onMenu={onMenu} />
+            ) : c.kind === 'view' ? (
+              <ViewHost placement={c.placement} />
             ) : (
               <Pane terminal={c.terminal} focused={c.terminal === focused} onMenu={onMenu} />
             )}

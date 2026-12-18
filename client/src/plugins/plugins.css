@@ -47,3 +47,27 @@
 .pask .b { display: grid; gap: 2px; min-width: 0; }
 .pask .host { font-weight: 650; }
 .pask .url { color: var(--al-fg-subtle); font: var(--al-text-s)/1.4 var(--al-font-mono); overflow-wrap: anywhere; }
+
+/* A view in its host: core's header, then the place its page is drawn over (the page itself is in the frame layer).
+   Core's header names the plugin on every view; the plugin's buttons follow core's, ✕ last. */
+.pane.view { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--al-bg); container-type: inline-size; }
+.vplace { flex: 1; min-height: 0; min-width: 0; }
+dialog.ovl .ob-body > .vplace { flex: 1; }
+.fh.vh { background: var(--al-bg-bar); color: var(--al-fg-muted); gap: 6px; }
+.split .pane.view.focus .fh.vh { color: var(--al-fg); }
+/* Who drew this: the plugin's icon and name, core's text, always first. */
+.vh .by { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--al-fg-subtle); font-weight: 500; }
+.vh .by svg.al-i { width: 13px; height: 13px; }
+.vh .by::after { content: ''; width: 1px; height: 12px; margin-left: 3px; background: var(--al-border-strong); }
+.vh .t { color: var(--al-fg); }
+.vh .al-badge, .tab .al-badge, .ch-tab .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
+.vh .dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--al-fg-muted); }
+/* A narrow frame (a view in a panel): the meta goes, the plugin's buttons keep their icon. */
+@container (width < 460px) {
+  .vh .meta { display: none; }
+}
+/* A view's mark where a terminal has its status: the plugin's icon. */
+.vic { display: inline-flex; flex: none; color: var(--al-fg-subtle); }
+.vic svg.al-i { width: 13px; height: 13px; }
+/* The overlay's own frame layer, inside its dialog: over the overlay, under nothing but core's dialogs. */
+dialog.ovl > .frame-layer { z-index: 2; }

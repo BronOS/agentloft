@@ -4,11 +4,11 @@
 // A tab's key is what a view remembers it by: a node's id, or `t<terminal>` for a lone pane, which has no node. Node
 // ids are never reused, so an old key either names the same tab or nothing.
 
-import type { Group, Item, Layout, Opener, Split, TerminalId, Top } from './protocol.gen.ts'
+import type { Docked, Group, Item, Layout, Opener, Overlay, PlacementId, Split, TerminalId, Top } from './protocol.gen.ts'
 
 export type Side = 'left' | 'right' | 'up' | 'down'
 
-// ── A layout of terminals only ──────────────────────────────────────────────────────────────────────────────────────
+// ── A layout of terminals only (for readers that draw no views) ──────────────────────────────────────────────────────────────────────────────────────
 //
 // A layout's leaves are terminals' panes and plugin views' placements. This client draws terminals only, so it reads
 // every layout through `terminalsOnly`: a view is skipped wherever it sits, never drawn as a terminal. The types below
@@ -78,36 +78,67 @@ export function terminalsOnly(l: Layout): TerminalLayout {
   }
 }
 
+// ── Reading a layout ──
+//
+// These read the protocol's layout, views and all, and a layout of terminals only alike. A leaf is a terminal's pane
+// or a plugin view's placement: `panes` lists the terminals, `placements` the views.
+
 /** The tab of the tab row that holds `terminal`; null when it is in a panel, the stack or nowhere. */
-export function topOf(l: TerminalLayout, terminal: number): TerminalTop | null {
+export function topOf<T extends Top>(l: { readonly main: readonly T[] }, terminal: number): T | null {
   return l.main.find((t) => panes(t).includes(terminal)) ?? null
 }
 
-/** The terminals of a tab, a split, a panel's pane or an overlay, in order (depth first). */
-export function panes(i: TerminalTop | TerminalDocked | TerminalOverlay): number[] {
-  if (!('kind' in i)) return [i.terminal]
+/** The tab of the tab row that holds the view `placement`; null when it is elsewhere or nowhere. */
+export function topOfView<T extends Top>(l: { readonly main: readonly T[] }, placement: PlacementId): T | null {
+  return l.main.find((t) => placements(t).includes(placement)) ?? null
+}
+
+/** The terminals of a tab, a split, a panel's pane or an overlay, in order (depth first); a view has none. */
+export function panes(i: Top | Item | Docked | Overlay): number[] {
+  if (!('kind' in i)) return 'terminal' in i ? [i.terminal] : []
   if (i.kind === 'pane') return [i.terminal]
+  if (i.kind === 'view') return []
   return (i.kind === 'split' ? i.children : i.members).flatMap(panes)
 }
 
-/** `t12` for a lone pane, else the node's id. */
-export function keyOf(t: TerminalTop): string {
-  return t.kind === 'pane' ? `t${t.terminal}` : t.id
+/** The plugin views of a tab, a split, a panel's pane or an overlay, in order (depth first). */
+export function placements(i: Top | Item | Docked | Overlay): PlacementId[] {
+  if (!('kind' in i)) return 'placement' in i ? [i.placement] : []
+  if (i.kind === 'view') return [i.placement]
+  if (i.kind === 'pane') return []
+  return (i.kind === 'split' ? i.children : i.members).flatMap(placements)
+}
+
+/** `t12` for a lone pane, `v3` for a lone view, else the node's id. */
+export function keyOf(t: Top | Item): string {
+  return t.kind === 'pane' ? `t${t.terminal}` : t.kind === 'view' ? `v${t.placement}` : t.id
 }
 
 /** Every terminal of the tab row, in order. */
-export function members(l: TerminalLayout): number[] {
+export function members(l: { readonly main: readonly Top[] }): number[] {
   return l.main.flatMap(panes)
+}
+
+/** Every view of a layout, wherever it is: the tab row, a panel, the stack or a slot. */
+export function allPlacements(l: Layout): PlacementId[] {
+  return [
+    ...l.main.flatMap(placements),
+    ...[...l.left, ...l.right, ...l.bottom].flatMap(placements),
+    ...l.overlays.flatMap(placements),
+    ...l.slots,
+  ]
 }
 
 type Rect = { x0: number; y0: number; x1: number; y1: number }
 
 /** Where each pane of `i` sits in a unit square, its splits cut evenly (sizes are each window's own, not known here). */
-function rects(i: TerminalItem, r: Rect, out: Map<number, Rect>): void {
+function rects(i: Item, r: Rect, out: Map<number, Rect>): void {
   if (i.kind === 'pane') {
     out.set(i.terminal, r)
     return
   }
+  // A view takes its share of the space; the keys do not move into it from a terminal.
+  if (i.kind === 'view') return
   const n = i.children.length
   i.children.forEach((c, k) => {
     const cut =
@@ -124,7 +155,7 @@ const EPS = 1e-9
  * The pane of `i` across the edge of `from` on `side`: of those touching that edge, the one sharing the most of it,
  * and on a tie the first (topmost or leftmost). Null at the outer edge, or when `from` is not in `i`.
  */
-export function neighbour(i: TerminalItem, from: number, side: Side): number | null {
+export function neighbour(i: Item, from: number, side: Side): number | null {
   const all = new Map<number, Rect>()
   rects(i, { x0: 0, y0: 0, x1: 1, y1: 1 }, all)
   const f = all.get(from)

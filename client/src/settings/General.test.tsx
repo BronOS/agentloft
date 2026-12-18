@@ -1,5 +1,5 @@
 import type { Settings } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import type { Bridge } from '@agentloft/sdk/bridge.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -52,6 +52,7 @@ describe('Stop agentloft and all sessions', () => {
       right: [],
       bottom: [{ terminal: 3 }],
       overlays: [{ terminal: 2, opener: { kind: 'shell' } }],
+      slots: [],
     }
     const groups = running(projects, { p1: tabs.slice(0, 4), p2: [tabs[4]!] }, { p1: { layout } })
     expect(groups.map((g) => [g.project.name, g.tabs.map((t) => [t.tab.title, t.where])])).toEqual([

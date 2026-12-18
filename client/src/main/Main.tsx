@@ -3,8 +3,8 @@
 // The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
-import type { ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
+import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
 import { panes, topOf } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -20,6 +20,8 @@ import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
 import { PluginNoticeList, PluginNotices, runEffect } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
+import { Hosts } from '../plugins/frames.ts'
+import { HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
 import { panelCommands, Panels } from './Panels.tsx'
@@ -27,7 +29,7 @@ import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
 import { guestSelection, selection, successorOf } from './tabs.ts'
 
-const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] }
+const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
 const notice = (text: string, opts?: { error?: boolean }) => toast(text, opts ?? {})
 
@@ -55,11 +57,11 @@ function viewOf(first: Layout, start: number | null, restore?: Restore): { view:
   }
 }
 
-export function Main({ route }: { route: { project?: string; terminal?: number } }) {
+export function Main({ route }: { route: { project?: string; terminal?: number; view?: number } }) {
   const app = useApp()
   const { session, model, guest } = app
   // A guest sees the one project shared with it, whether or not the host has it open.
-  const { project, tab } = guest ? guestSelection(model, route.terminal) : selection(model, route)
+  const { project, tab } = guest ? guestSelection(model, route.terminal, route.view) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
   // A panel shows once the person opened it, or when it holds programs and this device did not hide it last time.
@@ -78,16 +80,20 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   const go = (p: string | undefined, terminal?: number) => {
     navigate(guest ? { page: 'guest', ...(terminal === undefined ? {} : { terminal }) } : { page: 'main', ...(p ? { project: p } : {}), ...(terminal === undefined ? {} : { terminal }) })
   }
+  /** Shows a plugin view's tab: the address names it, as it names a terminal's. */
+  const goView = (p: string, view: number) => navigate(guest ? { page: 'guest', view } : { page: 'main', project: p, view })
 
   /** A tab this page just opened and switched to, and the tab the person was on: if the new tab closes by itself
    * before the person goes anywhere else (a command that exits at once), the view goes back there. */
   const cameFrom = useRef<{ opened: number; from: number } | null>(null)
 
   /** A tab picked by a person (the tab list, the finder): shown, with the keys going to it. */
-  const pick = (projectId: string, terminal: number) => {
+  const pick = (projectId: string, leaf: Leaf) => {
     cameFrom.current = null
-    go(projectId, terminal)
-    focusTerminal(terminal)
+    if (typeof leaf === 'number') {
+      go(projectId, leaf)
+      focusTerminal(leaf)
+    } else goView(projectId, leaf.view)
   }
 
   /** The layout now and the one before, so a terminal just gone from it still has a place to give way from. */
@@ -99,7 +105,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   }, [layout])
   /** What takes a terminal's place in the tab row: its group's or split's next member, else the previous, else the
    * next tab, else the previous (the view's own rule, so the address follows what the view shows). */
-  const placeOf = (terminal: number): number | null => {
+  const placeOf = (terminal: number): Leaf | null => {
     const { now: l, was } = seen.current
     return successorOf(topOf(l, terminal) ? l : was, terminal, shownNow.current)
   }
@@ -205,9 +211,11 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     shownNow.current = viewed.view.shown
     return viewed.view.onChange(() => (shownNow.current = viewed.view.shown))
   }, [viewed])
+  const routeView = tab ? undefined : route.view
   useEffect(() => {
     if (tab) viewed.view.show(tab.terminal)
-  }, [viewed, tab])
+    else if (routeView !== undefined) viewed.view.showView(routeView)
+  }, [viewed, tab, routeView])
 
 
   const handlers = useRef<CommandHandlers>(NONE)
@@ -242,10 +250,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   }, [project, tab, guest])
 
   const byId = useMemo(() => new Map(tabs.map((t) => [t.terminal, t])), [tabs])
+  const views = useMemo(
+    () => new Map(Object.values(model.views).flatMap((v) => (v.project === projectId ? [[v.placement, v] as const] : []))),
+    [model.views, projectId],
+  )
   const win: Win = {
     project,
     layout,
     tabs: byId,
+    views,
     view: viewed.view,
     guest,
     panels,
@@ -321,21 +334,28 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     }
   })
   const here: Here = { tab, fresh, pick }
+  // One set of places for frames per page; a guest's frames are its tab row's views only.
+  const [hosts] = useState(() => new Hosts())
+  const windowViews = useMemo(() => windowPlacements(layout, guest), [layout, guest])
 
   return (
     <WinContext.Provider value={win}>
       <HereContext.Provider value={here}>
-        <div className="window" data-guest={guest ? '' : undefined}>
-          <Bar />
-          <Centre />
-          <Panels />
-          <Overlays />
-          <DialogHost />
-          <div className="toast-stack">
-            <PluginNoticeList notices={notices} />
-            <Toasts />
+        <HostsContext.Provider value={hosts}>
+          <div className="window" data-guest={guest ? '' : undefined}>
+            <Bar />
+            <Centre />
+            <Panels />
+            {/* The window's plugin frames, over their hosts' places: the tab row's views, and for the owner the panels'. */}
+            <ViewLayer placements={windowViews} />
+            <Overlays />
+            <DialogHost />
+            <div className="toast-stack">
+              <PluginNoticeList notices={notices} />
+              <Toasts />
+            </div>
           </div>
-        </div>
+        </HostsContext.Provider>
       </HereContext.Provider>
     </WinContext.Provider>
   )

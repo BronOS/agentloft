@@ -5,6 +5,7 @@ import type {
   AccessInfo,
   ActionInfo,
   Events,
+  Layout,
   PluginInfo,
   PrincipalKind,
   ProjectId,
@@ -14,7 +15,6 @@ import type {
   TabInfo,
   ViewInfo,
 } from '@agentloft/sdk/protocol.gen.ts'
-import { terminalsOnly, type TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 
 export interface Model {
   readonly me: PrincipalKind
@@ -47,7 +47,7 @@ export function fromSnapshot(s: StateSnapshot): Model {
   const layouts: Record<ProjectId, { rev: number; layout: Layout }> = {}
   const repaired: Record<ProjectId, number[]> = {}
   for (const l of s.layouts) {
-    layouts[l.project] = { rev: l.rev, layout: terminalsOnly(l.layout) }
+    layouts[l.project] = { rev: l.rev, layout: l.layout }
     if (l.repaired.length > 0) repaired[l.project] = l.repaired
   }
   return {
@@ -82,7 +82,7 @@ export function apply(m: Model, c: Change): Model {
     }
     case 'layout.changed': {
       const { project, rev, layout, tabs } = c.data
-      const layouts = { ...m.layouts, [project]: { rev, layout: terminalsOnly(layout) } }
+      const layouts = { ...m.layouts, [project]: { rev, layout } }
       return { ...m, tabs: { ...m.tabs, [project]: tabs }, layouts }
     }
     case 'terminal.changed': {

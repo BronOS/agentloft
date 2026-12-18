@@ -274,3 +274,52 @@ describe('terminalsOnly', () => {
     })
   })
 })
+
+describe('plugin views in a layout', () => {
+  type Full = import('../src/protocol.gen.ts').Layout
+  type FullItem = import('../src/protocol.gen.ts').Item
+  const v = (placement: number) => ({ kind: 'view', placement }) as const
+  const full = (main: Full['main'], o: Partial<Full> = {}): Full => ({ main, left: [], right: [], bottom: [], overlays: [], slots: [], ...o })
+  const fullGroup = (id: string, ...m: FullItem[]): Full['main'][number] => ({ kind: 'group', id, members: m })
+
+  it('a view is a leaf of its own: no terminal, its own key, found by its placement', async () => {
+    const { allPlacements, placements, topOfView } = await import('@agentloft/sdk/layout.ts')
+    const split: FullItem = { kind: 'split', id: 's', axis: 'row', children: [p(1), v(5)] }
+    const l = full([split, v(6), fullGroup('g', p(2), v(7))], { left: [{ placement: 8 }], overlays: [{ placement: 9, opener: { kind: 'shell' } }], slots: [10] })
+    assert.deepEqual(panes(split), [1])
+    assert.deepEqual(placements(split), [5])
+    assert.equal(keyOf(v(6)), 'v6')
+    assert.equal(topOfView(l, 7)?.kind, 'group')
+    assert.equal(topOf(l, 2)?.kind, 'group')
+    assert.deepEqual(members(l), [1, 2])
+    assert.deepEqual(allPlacements(l), [5, 6, 7, 8, 9, 10])
+    // A view takes its share of a split; the keys do not move into it from a terminal.
+    assert.equal(neighbour(split, 1, 'right'), null)
+  })
+
+  it('a view’s tab is picked by its placement: selected, its group showing it, and no terminal chosen', () => {
+    const l = full([p(1), v(6), fullGroup('g', p(2), v(7))])
+    const view = createView({ layout: () => l, onLayout: () => () => {}, start: 1, moved: () => {} })
+    assert.deepEqual(state(view), { selected: 't1', shown: {}, focused: 1 })
+    view.showView(6)
+    assert.deepEqual(state(view), { selected: 'v6', shown: {}, focused: null })
+    view.showView(7)
+    assert.deepEqual(state(view), { selected: 'g', shown: { g: 'v7' }, focused: null })
+    // Back to a terminal: chosen again.
+    view.show(2)
+    assert.deepEqual(state(view), { selected: 'g', shown: { g: 't2' }, focused: 2 })
+    // A view nowhere in the tab row changes nothing.
+    view.showView(99)
+    assert.deepEqual(state(view), { selected: 'g', shown: { g: 't2' }, focused: 2 })
+  })
+
+  it('a view’s tab that goes gives way to the next tab, as a terminal’s does', () => {
+    const src = { layout: full([p(1), v(6), p(3)]) }
+    const listeners = new Set<() => void>()
+    const view = createView({ layout: () => src.layout, onLayout: (cb) => (listeners.add(cb), () => listeners.delete(cb)), start: 1, moved: () => {} })
+    view.showView(6)
+    src.layout = full([p(1), p(3)])
+    for (const cb of listeners) cb()
+    assert.deepEqual(state(view), { selected: 't3', shown: {}, focused: 3 })
+  })
+})
