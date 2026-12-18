@@ -139,6 +139,8 @@ fn rig() -> Rig {
     let streams = Arc::new(MemStreams::default());
     let (r2, s3, st2) = (registry.clone(), sup.clone(), streams.clone());
     let fence_data = dir.path().join("daemon-data");
+    // The fence holds the data folder from its start: it must be there.
+    std::fs::create_dir_all(&fence_data).unwrap();
     let fake = crate::state::fake_with(&[], crate::terminal::fake::FakeScript::default(), move |ports, _| {
         ports.plugins.registry = r2;
         ports.plugins.hosts = s3;
