@@ -5,6 +5,8 @@
 // not guest-aware and cannot be marked), not even in a count. A guest invited to some tabs sees no plugin view. When
 // the closure shrinks, the guest's view ends.
 
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { PluginId, ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Page } from '@playwright/test'
@@ -152,6 +154,30 @@ test('a guest invited to some tabs sees no plugin view', async ({ context, page 
   const guest = await guestPage(context, 'only')
   await expect(tabRow(guest).getByRole('tab')).toHaveCount(1)
   await expect(guest.locator('[data-plugin]')).toHaveCount(0)
+})
+
+test('a plugin hidden from guests that uses the same provider hides the whole group', async () => {
+  // Every plugin on in the project that is linked to the provider, either way, counts: a guest-hidden one that uses
+  // test-echo too could reach the runtime's page through it, so the runtime is hidden while it is on.
+  await visible(RUNTIME, true)
+  await visible(PROVIDER, true)
+  const dir = copyPlugin(daemon, 'test.hidden', 'test.sharer')
+  const manifest = JSON.parse(readFileSync(join(dir, 'plugin.json'), 'utf8'))
+  manifest.id = 'test.sharer'
+  manifest.name = 'Test sharer'
+  manifest.contributes.commands = [{ name: 'probe-sharer', summary: 'Ask the sharing test plugin', usage: 'probe-sharer <verb>' }]
+  manifest.contributes.services = { uses: { 'test-echo': '^1.0' } }
+  writeFileSync(join(dir, 'plugin.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  const wire = await guestClient(daemon, await daemon.invite({ project, name: 'Wire' }))
+  const views = async () => ((await wire.call('state.sync', {})).views ?? []).map((x) => x.placement)
+  await expect.poll(views, { message: 'both marked, the tab is seen' }).toEqual([tab])
+
+  await linkAndApprove(daemon, dir, [project])
+  await expect.poll(views, { message: 'the group is hidden while the sharer is on' }).toEqual([])
+
+  // Off in the project, it no longer counts: the runtime's tab is back.
+  await owner.call('plugin.enable', { plugin: 'test.sharer' as PluginId, project, on: false })
+  await expect.poll(views, { message: 'the tab is back once the sharer is off' }).toEqual([tab])
 })
 
 test("a shrink of the closure ends the guest's view", async ({ context, page }) => {

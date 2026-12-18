@@ -134,11 +134,6 @@
           "label": "Extra host"
         }
       ]
-    },
-    "services": {
-      "uses": {
-        "test-echo": "^1.0"
-      }
     }
   }
 }
