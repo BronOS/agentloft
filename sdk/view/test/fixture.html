@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- A view page for the window's channel tests: it loads the SDK's page module from the daemon and reports what it
+     sees in data attributes and a log, so a test can drive it with messages and read the result. No inline script:
+     a view's CSP allows scripts only from the plugin's path and the SDK's. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>view fixture</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <script type="module" src="./fixture.js"></script>
+  </head>
+  <body data-ready="no">
+    <pre id="log"></pre>
+    <input id="field" aria-label="field" />
+    <a id="link" href="https://example.com/">a link</a>
+  </body>
+</html>
