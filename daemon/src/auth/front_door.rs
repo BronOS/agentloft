@@ -156,7 +156,8 @@ pub struct PagePaths {
 /// The CSP of a `/v/` or `/sdk/` response. It begins `sandbox allow-scripts`, so a file opened as a top-level page
 /// is still an opaque origin that cannot read the client's credential. A view page's (`page`) names exact origins
 /// and paths, never `'self'`: scripts from its own folder and the SDK, styles the same plus inline ones, images,
-/// media and fonts the same plus `data:`, `blob:` and its blobs, `connect-src` its blobs only. Anything else
+/// media and fonts the same plus `data:`, `blob:` and its blobs (fonts also the theme's, which the SDK's stylesheet
+/// loads: D48), `connect-src` its blobs only. Anything else
 /// (an SDK file, a theme file, a miss) loads nothing.
 pub fn view_csp(origin: &str, page: Option<&PagePaths>) -> String {
     let tail = format!("form-action 'none'; base-uri 'none'; frame-ancestors {origin}");
@@ -167,7 +168,7 @@ pub fn view_csp(origin: &str, page: Option<&PagePaths>) -> String {
     let media = format!("{code} data: blob: {origin}{}/", p.blobs);
     format!(
         "sandbox allow-scripts; default-src 'none'; script-src {code}; style-src {code} 'unsafe-inline'; \
-         img-src {media}; media-src {media}; font-src {media}; connect-src {origin}{b} {origin}{b}/; \
+         img-src {media}; media-src {media}; font-src {media} {origin}/theme/fonts/; connect-src {origin}{b} {origin}{b}/; \
          worker-src blob:; {tail}",
         b = p.blobs
     )
@@ -432,7 +433,8 @@ mod tests {
              style-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ 'unsafe-inline'; \
              img-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ data: blob: http://localhost:7433/v/T/blob/; \
              media-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ data: blob: http://localhost:7433/v/T/blob/; \
-             font-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ data: blob: http://localhost:7433/v/T/blob/; \
+             font-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ data: blob: http://localhost:7433/v/T/blob/ \
+             http://localhost:7433/theme/fonts/; \
              connect-src http://localhost:7433/v/T/blob http://localhost:7433/v/T/blob/; worker-src blob:; \
              form-action 'none'; base-uri 'none'; frame-ancestors http://localhost:7433"
         );
