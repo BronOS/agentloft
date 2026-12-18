@@ -341,12 +341,20 @@ pub struct Change {
 pub struct Settings {
     store: Arc<Store>,
     loaded: Mutex<HashMap<String, Arc<Loaded>>>,
+    /// Held from a plugin's copy read to its write and swap (a save, a load from the store, a forget), so no save
+    /// swaps in a copy taken before another wrote.
+    saves: Mutex<()>,
     changes: broadcast::Sender<Change>,
 }
 
 impl Settings {
     pub fn new(store: Arc<Store>) -> Settings {
-        Settings { store, loaded: Mutex::new(HashMap::new()), changes: broadcast::channel(256).0 }
+        Settings {
+            store,
+            loaded: Mutex::new(HashMap::new()),
+            saves: Mutex::new(()),
+            changes: broadcast::channel(256).0,
+        }
     }
 
     pub fn changes(&self) -> broadcast::Receiver<Change> {
@@ -354,6 +362,15 @@ impl Settings {
     }
 
     fn load(&self, plugin: &str) -> Result<Arc<Loaded>, SettingError> {
+        if let Some(l) = self.loaded.lock().expect("settings lock").get(plugin) {
+            return Ok(l.clone());
+        }
+        let _save = self.saves.lock().expect("settings saves");
+        self.load_held(plugin)
+    }
+
+    /// [`Self::load`] with the save lock held.
+    fn load_held(&self, plugin: &str) -> Result<Arc<Loaded>, SettingError> {
         if let Some(l) = self.loaded.lock().expect("settings lock").get(plugin) {
             return Ok(l.clone());
         }
@@ -492,7 +509,8 @@ impl Settings {
         value: Option<Value>,
         grants: Option<Vec<Grant>>,
     ) -> Result<(), SettingError> {
-        let loaded = self.load(plugin)?;
+        let _save = self.saves.lock().expect("settings saves");
+        let loaded = self.load_held(plugin)?;
         let json = value.as_ref().map(Value::to_string);
         self.store.write(|tx| {
             match &json {
@@ -580,6 +598,7 @@ impl Settings {
 
     /// Forgets a plugin's settings and grants (uninstall).
     pub fn forget(&self, plugin: &str) -> Result<(), SettingError> {
+        let _save = self.saves.lock().expect("settings saves");
         self.store.write(|tx| {
             tx.execute("DELETE FROM plugin_settings WHERE plugin = ?1", [plugin])?;
             tx.execute("DELETE FROM plugin_setting_grants WHERE plugin = ?1", [plugin])
@@ -722,6 +741,30 @@ mod tests {
 
     fn s_set_err(f: &[Field], key: &str) -> SettingError {
         Settings::new(store()).set("a.b", f, None, key, Some(&json!("/tmp"))).unwrap_err()
+    }
+
+    /// Two saves of one plugin at once: neither swaps in a copy taken before the other wrote, so a cleared grant
+    /// stays cleared in memory, as in the store.
+    #[test]
+    fn concurrent_saves_never_restore_a_cleared_grant() {
+        let st = store();
+        let s = Arc::new(Settings::new(st.clone()));
+        let f = Arc::new(fields());
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..200 {
+            s.grant("a.b", &f, Some("p1"), "exports", Some(&json!(dir.path()))).unwrap();
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let (s2, f2, b2) = (s.clone(), f.clone(), barrier.clone());
+            let other = std::thread::spawn(move || {
+                b2.wait();
+                s2.set("a.b", &f2, None, "count", Some(&json!(i % 10 + 1))).unwrap();
+            });
+            barrier.wait();
+            s.grant("a.b", &f, Some("p1"), "exports", None).unwrap();
+            other.join().unwrap();
+            assert!(s.granted("a.b", Some("p1")).unwrap().is_empty(), "round {i}: the cleared grant came back");
+        }
+        assert!(Settings::new(st).granted("a.b", Some("p1")).unwrap().is_empty());
     }
 
     #[test]
