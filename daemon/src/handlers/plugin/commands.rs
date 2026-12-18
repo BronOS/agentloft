@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use agentloft_protocol::{
-    CallFrom, CallPayload, CommandAbort, CommandCaller, CommandList, CommandRun, CommandRunParams, CommandRunResult,
-    Empty, ErrorCode, FromPrincipal, PluginScope, ProjectId, WireError,
+    CallFrom, CallPayload, CommandAbort, CommandCaller, CommandInfo, CommandList, CommandListResult, CommandRun,
+    CommandRunParams, CommandRunResult, Empty, ErrorCode, FromPrincipal, PluginScope, ProjectId, WireError,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -51,7 +51,23 @@ pub fn register(r: &mut Router<State>) {
         }
         Ok(Empty {})
     });
-    super::stub::<CommandList>(r);
+    r.add::<CommandList>(|s, _, _| {
+        let mut commands: Vec<CommandInfo> = s
+            .plugins
+            .work
+            .records()
+            .iter()
+            .flat_map(|r| {
+                r.manifest.contributes.commands.iter().map(|c| CommandInfo {
+                    name: c.name.clone(),
+                    plugin: r.id.clone(),
+                    description: Some(c.summary.clone()),
+                })
+            })
+            .collect();
+        commands.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(CommandListResult { commands })
+    });
 }
 
 fn state_key(s: &State) -> usize {

@@ -42,6 +42,8 @@ pub struct Hub {
     pub secrets: Arc<dyn SecretStore>,
     pub clock: Arc<dyn Clock>,
     pub knobs: Arc<Knobs>,
+    /// The runtime's own work: logs, children, kept timers.
+    pub work: Arc<super::work::Work>,
 }
 
 impl Hub {
@@ -50,8 +52,10 @@ impl Hub {
         // The supervisor reads the registry; its links are the streams port's.
         let registry = super::registry::build(deps);
         let links = Arc::new(super::link::Links::default());
+        let hosts = super::supervisor::build(deps, registry.clone(), links.clone());
         Hub {
-            hosts: super::supervisor::build(deps, registry.clone(), links.clone()),
+            work: super::work::Work::build(deps, hosts.clone()),
+            hosts,
             registry,
             streams: links,
             fence: super::fence::build(deps),
@@ -78,6 +82,7 @@ impl Hub {
             secrets: no,
             clock: Arc::new(crate::ports::SystemClock),
             knobs: Arc::default(),
+            work: Arc::new(super::work::Work::none()),
         }
     }
 }

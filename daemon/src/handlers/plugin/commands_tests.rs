@@ -75,7 +75,10 @@ fn rig() -> Rig {
         Timings::from_knobs(&Default::default()),
     );
     let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    let records = Arc::new(crate::ports::fake::MemModel::default());
+    records.set_plugin(Arc::new(record.clone()));
     let fake = crate::state::fake_with(&["p1"], crate::terminal::fake::FakeScript::default(), move |ports, _| {
+        ports.plugins.work = Arc::new(crate::plugins::work::Work::at("/nowhere".into(), records));
         ports.plugins.registry = registry;
         ports.plugins.hosts = sup;
     });
@@ -160,11 +163,7 @@ async fn a_command_finds_its_project_and_sees_who_called() {
     // `--project` wins over cwd.
     r.run(Identity::LocalShell, params("greet", "/srv/p2/sub", Some("p1"))).await.unwrap();
     // A plugin's program (an app plugin's: no project of its own), attested as its plugin.
-    let child = Identity::PluginChild {
-        id: PluginId(APP.into()),
-        project: None,
-        child: ChildId(4),
-    };
+    let child = Identity::PluginChild { id: PluginId(APP.into()), project: None, child: ChildId(4) };
     r.run(child, params("greet", "/srv/p2", Some("p1"))).await.unwrap();
     let from = last_from(&r);
     assert_eq!(from.principal, FromPrincipal::Plugin { plugin: PluginId(APP.into()) });
@@ -235,4 +234,17 @@ async fn abort_reaches_the_handler() {
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
     assert_eq!(r.seen.lock().unwrap().aborted, vec![call]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_list_names_each_command_with_its_plugin() {
+    let r = rig();
+    let list = r.start(&r.caller(Identity::LocalShell, 3), "command.list", json!({})).await.unwrap().unwrap();
+    let names: Vec<_> =
+        list["commands"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names, ["agents-only", "greet", "loud", "slow"]);
+    assert_eq!(list["commands"][1]["plugin"], APP);
+    assert_eq!(list["commands"][1]["description"], "s");
+    let guest = r.start(&r.caller(crate::state::guest(1), 3), "command.list", json!({})).await.unwrap();
+    assert_eq!(guest.unwrap_err().code, ErrorCode::Refused);
 }
