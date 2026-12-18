@@ -98,6 +98,7 @@ pub(crate) struct Rig {
     pub p1: ProjectId,
     pub p2: ProjectId,
     pub links: Arc<crate::auth::Links>,
+    pub fanout: Arc<crate::ports::fake::RecordingFanout>,
     _dirs: Vec<tempfile::TempDir>,
 }
 
@@ -186,7 +187,7 @@ pub(crate) fn rig_with(names: &[&str], locked: bool, index_url: Option<String>) 
     let links = Arc::new(crate::auth::Links::on(crate::DEFAULT_PORT));
     super::super::register_with(&mut router, links.clone());
     let (p1, p2) = (projects[0].clone(), projects[1].clone());
-    Rig { state: f.state, router, plugins, hosts, p1, p2, links, _dirs: dirs }
+    Rig { state: f.state, router, plugins, hosts, p1, p2, links, fanout: f.fanout, _dirs: dirs }
 }
 
 fn write_manifest(dir: &Path, m: &Value) {

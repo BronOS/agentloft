@@ -1,7 +1,7 @@
 //! Installs through the router: a linked folder and git tags (the real git, `file://` in a debug build), the stage
 //! and its approval, an update, uninstall, and the index's revocations.
 
-use agentloft_protocol::{ErrorCode, PluginId, WireError};
+use agentloft_protocol::{ErrorCode, PluginId, SettingChange, WireError};
 use serde_json::{Value, json};
 
 use super::super::storage::tests::{Rig, rig, rig_with};
@@ -231,4 +231,50 @@ async fn a_revoked_plugin_stops_when_the_index_says_so() {
     assert_eq!(list["plugins"][0]["revokedReason"], "it sends your files away");
     let stops = r.hosts.inner.stops.lock().unwrap().clone();
     assert!(stops.iter().any(|(p, _, _)| *p == id), "{stops:?}");
+}
+
+#[tokio::test]
+async fn the_index_address_is_the_setting_unless_a_test_names_one() {
+    let r = rig(&[]);
+    assert_eq!(
+        super::index_url(&r.state).unwrap(),
+        crate::domain::settings::PLUGIN_INDEX,
+        "the public index by default"
+    );
+    let mine = "https://example.dev/my-index";
+    crate::ports::SettingsStore::set(r.state.settings_store.as_ref(), SettingChange::PluginIndex(mine.into())).unwrap();
+    assert_eq!(super::index_url(&r.state).unwrap(), mine);
+    let r = rig_with(&[], false, Some("file:///knob".into()));
+    assert_eq!(super::index_url(&r.state).unwrap(), "file:///knob", "a test daemon's knob wins");
+}
+
+/// The daily look fetches only while an owner client is connected and only when the index is a day old; a
+/// revocation it reads stops the plugin without anyone opening Discover.
+#[tokio::test]
+async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
+    let index = Repo::new();
+    let plugin = Repo::new();
+    let commit = tagged(&plugin, &manifest("dev.i.day", "1.0.0", json!({})), "v1");
+    let entry = json!({ "id": "dev.i.day", "name": "Day", "repo": url(&plugin), "tag": "v1", "version": "1.0.0",
+        "sdk": "^1.0" });
+    index.write("index.json", &json!({ "version": 1, "plugins": [entry], "revoked": [] }).to_string());
+    index.commit();
+    let r = rig_with(&[], false, Some(url(&index)));
+    let staged = stage(&r, json!({ "kind": "index", "id": "dev.i.day" })).await.unwrap();
+    approve(&r, &staged, json!({})).await.unwrap();
+    let revoked = json!({ "id": "dev.i.day", "commit": commit, "reason": "bad" });
+    index.write("index.json", &json!({ "version": 1, "plugins": [], "revoked": [revoked] }).to_string());
+    index.commit();
+    let id = PluginId("dev.i.day".into());
+    let age = |r: &Rig| r.plugins.index.lock().unwrap().as_mut().unwrap().at -= super::INDEX_EVERY_MS;
+
+    age(&r);
+    assert!(!super::index_tick(&r.state).await, "no owner client: no fetch");
+    let shell = crate::access::Identity::LocalShell;
+    r.fanout.add(shell.clone(), crate::outbox::Outbox::new(shell, r.state.clone(), Default::default()));
+    assert!(!super::index_tick(&r.state).await, "aloft is not a client");
+    r.fanout.add(owner(), crate::outbox::Outbox::new(owner(), r.state.clone(), Default::default()));
+    assert!(super::index_tick(&r.state).await);
+    assert!(r.plugins.record(&id).is_none(), "the revocation stopped it");
+    assert!(!super::index_tick(&r.state).await, "fresh: no second fetch");
 }
