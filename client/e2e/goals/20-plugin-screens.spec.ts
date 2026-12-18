@@ -98,8 +98,9 @@ test('another owner device sees "From a folder…" disabled, with the reason', a
   await signIn(page, daemon)
   await plugins(page)
   const m = await addMenu(page)
-  await expect(m.getByRole('menuitem', { name: /From a folder/ })).toBeDisabled()
-  await expect(page.getByText('Only on this Mac, by its owner')).toBeVisible()
+  const item = m.getByRole('menuitem', { name: /From a folder/ })
+  await expect(item).toBeDisabled()
+  await expect(item).toContainText('In the desktop app, or aloft plugin link')
 })
 
 test('add from a folder: the daemon’s words, run first; then the next step and the check', async ({ context, page }) => {
