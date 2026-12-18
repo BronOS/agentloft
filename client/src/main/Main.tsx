@@ -17,6 +17,7 @@ import { createActions, projectWindow, type ActionDeps, type Actions } from './a
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { pressParams, type Shown } from '../plugins/actions.ts'
+import { PluginNoticeList, PluginNotices, runEffect } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
@@ -242,6 +243,39 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     ask: (d: Ask) => askDialog(d),
     notice,
   }
+  // A plugin's notices and effects in this window (none for a guest). The handlers read the window as it is now.
+  const notices = useMemo(() => new PluginNotices(), [])
+  const pluginWin = useRef({ model, project, pick, byId })
+  useEffect(() => {
+    pluginWin.current = { model, project, pick, byId }
+  })
+  useEffect(() => {
+    if (guest) return
+    const names = () => new Map((pluginWin.current.model.plugins ?? []).map((p) => [p.id, p.name]))
+    const reveal = (terminal: number) => {
+      const { project: p, byId: ts, pick: choose } = pluginWin.current
+      if (p && ts.has(terminal)) choose(p.id, terminal)
+    }
+    let off = () => {}
+    const watch = (c: typeof session.client) => {
+      off()
+      off = () => {}
+      if (!c) return
+      const a = c.on('notice.show', (d) => notices.show(names().get(d.plugin) ?? d.plugin, d.text, d.level))
+      const b = c.on('client.effect', (d) => void runEffect(d, names(), notices, reveal))
+      off = () => {
+        a()
+        b()
+      }
+    }
+    watch(session.client)
+    const stop = session.onClient(watch)
+    return () => {
+      off()
+      stop()
+    }
+  }, [session, guest, notices])
+
   // A plugin's palette row: a press in this project; a refusal is a notice.
   const pressAction = (s: Shown) => {
     if (project) session.call('action.press', pressParams(project.id, s)).catch((e: unknown) => notice(`${s.pluginName}: ${why(e)}`, { error: true }))
@@ -272,7 +306,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
           <Panels />
           <Overlays />
           <DialogHost />
-          <Toasts />
+          <div className="toast-stack">
+            <PluginNoticeList notices={notices} />
+            <Toasts />
+          </div>
         </div>
       </HereContext.Provider>
     </WinContext.Provider>

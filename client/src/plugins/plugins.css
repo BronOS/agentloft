@@ -38,3 +38,12 @@
 .swl li:has(> .pgrp) { display: flex; align-items: center; gap: 6px; }
 .swl li:has(> .pgrp) > button[role='option'] { flex: 1; min-width: 0; }
 .swl .pgrp { flex: none; padding-right: 4px; }
+
+/* A window's toasts: the plugins' notices above core's own, one stack. */
+.toast-stack { position: fixed; left: 50%; bottom: 24px; translate: -50% 0; z-index: 50; display: grid; gap: 8px; justify-items: center; }
+.toast-stack > .toasts { position: static; translate: none; }
+.al-toast[data-tone='warn'] svg { color: var(--al-warn); }
+.pask { align-items: flex-start; max-width: min(560px, calc(100vw - 32px)); }
+.pask .b { display: grid; gap: 2px; min-width: 0; }
+.pask .host { font-weight: 650; }
+.pask .url { color: var(--al-fg-subtle); font: var(--al-text-s)/1.4 var(--al-font-mono); overflow-wrap: anywhere; }
