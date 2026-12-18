@@ -1,6 +1,6 @@
 # 0031. Guests see plugin views only as main-area tabs, of guest-aware plugins the owner made visible
 
-Status: accepted (2026-12-17, Step 3.3 design; decisions D8, D9, D33, D34, D47). Refines ADR 0015 (the closure stays).
+Status: accepted (2026-12-17, Step 3.3 design). Refines ADR 0015 (the closure stays).
 Changes two rows of `docs/v1-invariants.md`: a plugin that is not guest-aware is hidden, with no one-way channel.
 
 ## Context
@@ -16,20 +16,20 @@ Step 3.2 shows a guest the main area only: zones, slots and overlays are refused
 
 ## Decision
 - **Guest-aware is declared.** A plugin without `guests: { aware: true }` in its manifest is hidden from guests: no
-  view, no page file, no count, no one-way channel (D9). Becoming aware in an update is a widening and asks again
+  view, no page file, no count, no one-way channel. Becoming aware in an update is a widening and asks again
   (ADR 0030).
-- **Visible is the owner's (D47).** A guest-aware plugin stays hidden from guests in a project until the owner marks
+- **Visible is the owner's.** A guest-aware plugin stays hidden from guests in a project until the owner marks
   it visible there; a plugin that is not aware cannot be marked. From a desktop window the mark needs the system's
-  own dialog, since it widens what guests see (D34). In Step 3.3 only guests invited to all of a project's tabs see
+  own dialog, since it widens what guests see. In Step 3.3 only guests invited to all of a project's tabs see
   plugin views.
-- **Where (D8).** A guest sees plugin views only as tabs in the main area, as terminals today; never in a zone, a
+- **Where.** A guest sees plugin views only as tabs in the main area, as terminals today; never in a zone, a
   slot or an overlay.
 - **The closure (ADR 0015)** is one pure function over the plugins on in the project, the provider picks and the
   visibility marks, recomputed on every change and property-tested: adding a hidden linked plugin never widens what a
   guest sees. When it shrinks, the guest's views are closed and their ticket dies before the next message (ADR 0028).
 - **Always, for a guest:** a projection never carries a view's `params` (the backend tells the page what it needs on
   connect); no actions; no links and no clipboard; a guest's cause cannot spawn, send to an agent, write a file,
-  sign in, open a terminal or offer a transfer (ADR 0024, D33). The
+  sign in, open a terminal or offer a transfer (ADR 0024). The
   backend sees every instance with a daemon-attested `From` saying guest, read or write.
 
 ## Alternatives

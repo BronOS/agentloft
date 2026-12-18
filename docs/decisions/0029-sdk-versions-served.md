@@ -1,6 +1,6 @@
 # 0029. A plugin's page gets the newest SDK of the major it declares
 
-Status: accepted (2026-12-17, Step 3.3 design; decisions D17, D36, D37). Changes foundations §3 "a plugin pins the SDK
+Status: accepted (2026-12-17, Step 3.3 design). Changes foundations §3 "a plugin pins the SDK
 version it was built for"; refines ADR 0015 (the `sdk` range check stays).
 
 ## Context
@@ -17,12 +17,12 @@ plugin built for 1.2 runs on 1.5.
   file changes or a version disappears. Each file is one self-contained bundle: nothing imports across versions.
 - **A plugin's page is served the newest release of the major its `sdk` range names** (`sdk: ^1.2` on a daemon with
   1.5 gets 1.5). A page imports `/sdk/<major>/…` (`/sdk/1/view.js`), which serves the newest kept release of that
-  major and is revalidated on each load (`no-cache`, an ETag from the file's sha256) (D36). The backend's host
+  major and is revalidated on each load (`no-cache`, an ETag from the file's sha256). The backend's host
   library is the daemon's own, always.
 - **A bad minor is pulled back** by serving the one before it: the folders stay, and the major's path then answers
   with the older one. A plugin whose lower bound is the bad minor cannot be served an older one, so the `sdk` check
   at enable and start stops it with a notice until a patch ships.
-- Until 1.0.0 is cut, the release in the tree is `1.0.0-dev`, counted as 1.0.0 and deleted at the cut (D37).
+- Until 1.0.0 is cut, the release in the tree is `1.0.0-dev`, counted as 1.0.0 and deleted at the cut.
 - The daemon serves the current and the previous major for at least 12 months.
 - ADR 0015's check is unchanged: a range the daemon cannot satisfy is refused at install, update and enable with
   "needs agentloft >= X", and the index hides such entries.
