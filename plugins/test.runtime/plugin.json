@@ -8,6 +8,7 @@
   "main": "backend/main.ts",
   "description": "Exercises the plugin runtime end to end. For agentloft's own tests.",
   "guests": { "aware": true },
+  "setup": { "steps": [], "check": true },
   "capabilities": {
     "net": ["public", "$setting:host"],
     "files": [
@@ -44,7 +45,7 @@
       "fields": [
         { "key": "greeting", "type": "string", "label": "Greeting", "default": "hello", "maxLength": 80, "perProject": true },
         { "key": "token", "type": "secret", "label": "Token" },
-        { "key": "exportDir", "type": "folder", "label": "Export folder" },
+        { "key": "exportDir", "type": "folder", "label": "Export folder", "access": "write" },
         { "key": "tool", "type": "program", "label": "Extra tool" },
         { "key": "host", "type": "host", "label": "Extra host" }
       ]

@@ -7,6 +7,10 @@
   "scope": "project",
   "main": "backend/main.ts",
   "description": "A copy of the test runtime plugin that is not guest-aware. For agentloft's own tests.",
+  "setup": {
+    "steps": [],
+    "check": true
+  },
   "capabilities": {
     "net": [
       "public",
@@ -116,7 +120,8 @@
         {
           "key": "exportDir",
           "type": "folder",
-          "label": "Export folder"
+          "label": "Export folder",
+          "access": "write"
         },
         {
           "key": "tool",

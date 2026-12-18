@@ -42,7 +42,8 @@ export function copyPlugin(daemon: Daemon, name: string, as = name): string {
 export async function linkAndApprove(daemon: Daemon, dir: string, projects: ProjectId[] = []): Promise<PluginInfo> {
   const trusted = await daemon.trusted()
   const staged: Staged = await trusted.call('plugin.link', { path: dir })
-  const { plugin } = await trusted.call('plugin.approve', { stage: staged.stage, enableIn: projects[0] })
+  const first = projects[0]
+  const { plugin } = await trusted.call('plugin.approve', { stage: staged.stage, ...(first ? { enableIn: first } : {}) })
   for (const project of projects.slice(1)) await trusted.call('plugin.enable', { plugin: plugin.id, project, on: true })
   return plugin
 }
@@ -121,7 +122,7 @@ export async function probe(
     run: ++runs,
     name: opts.name ?? 'probe',
     argv,
-    stdin: opts.stdin ? Buffer.from(opts.stdin).toString('base64') : undefined,
+    ...(opts.stdin ? { stdin: Buffer.from(opts.stdin).toString('base64') } : {}),
     cwd: '',
     project,
   })
