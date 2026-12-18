@@ -30,6 +30,11 @@ mod kernel;
 #[path = "fence_macos.rs"]
 mod walk;
 
+/// The longest path a plugin names beneath a grant, in bytes (the system's own limit).
+pub const PATH_BYTES: usize = 4096;
+/// The most names in a path a plugin gives.
+pub const PATH_NAMES: usize = 256;
+
 /// The largest file a plugin reads or writes (above 1 MiB it goes as a stream).
 pub const FILE_MAX: u64 = 64 << 20;
 
@@ -264,10 +269,12 @@ impl RelPath {
         RelPath(Vec::new())
     }
 
-    /// A path as a plugin names it. Absolute paths, `..` and NUL are refused before anything is opened; `.` and empty
-    /// names (`a//b`, a trailing `/`) are dropped.
+    /// A path as a plugin names it. Absolute paths, `..`, NUL, more than [`PATH_BYTES`] bytes and more than
+    /// [`PATH_NAMES`] names are refused before anything is opened (the macOS walk and the folders a write makes go one
+    /// name at a time, so a path's depth is work the daemon does); `.` and empty names (`a//b`, a trailing `/`) are
+    /// dropped.
     pub fn parse(text: &str) -> Result<RelPath, Refusal> {
-        if text.starts_with('/') || text.contains('\0') {
+        if text.starts_with('/') || text.contains('\0') || text.len() > PATH_BYTES {
             return Err(Refusal::BadPath);
         }
         let mut names = Vec::new();
@@ -276,6 +283,9 @@ impl RelPath {
                 "" | "." => {}
                 ".." => return Err(Refusal::BadPath),
                 _ => names.push(OsString::from(name)),
+            }
+            if names.len() > PATH_NAMES {
+                return Err(Refusal::BadPath);
             }
         }
         Ok(RelPath(names))

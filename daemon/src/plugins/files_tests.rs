@@ -146,6 +146,22 @@ fn a_stalled_write_holds_no_lock() {
     assert_eq!(fs::read_dir(w.at("")).unwrap().count(), 1, "the temporary file is gone");
 }
 
+/// A path is at most 4,096 bytes and 256 names, refused before anything is opened; up to that, a write makes every
+/// missing folder (one at a time, not by recursion).
+#[test]
+fn a_path_is_capped_and_its_folders_are_made_to_the_cap() {
+    use crate::plugins::fence::{PATH_BYTES, PATH_NAMES};
+    let w = World::new();
+    let root = w.root(true);
+    let deep = "a/".repeat(PATH_NAMES - 1) + "f";
+    put(&root, &deep, "deep", &IfRevision::Any).unwrap();
+    assert_eq!(text(&root, &deep), "deep");
+    assert_eq!(RelPath::parse(&("a/".repeat(PATH_NAMES) + "f")).err(), Some(Refusal::BadPath), "257 names");
+    assert_eq!(RelPath::parse(&"a/".repeat(20_000)).err(), Some(Refusal::BadPath));
+    assert_eq!(RelPath::parse(&"x".repeat(PATH_BYTES + 1)).err(), Some(Refusal::BadPath), "4,097 bytes");
+    assert!(RelPath::parse(&"x".repeat(200)).is_ok());
+}
+
 #[test]
 fn a_write_above_its_cap_is_refused_and_changes_nothing() {
     let w = World::new();

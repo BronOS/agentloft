@@ -371,22 +371,31 @@ fn fill(fd: OwnedFd, src: &mut dyn Read, max: u64, mode: u32) -> Result<(), Refu
 /// A folder beneath the root, made (with every missing folder above it) when it does not exist. Every folder it makes
 /// passes the deny list.
 fn ensure_dir(root: &Root, rel: &RelPath, private: bool) -> Result<Opened, Refusal> {
-    match root.open_at(rel, DIR_FLAGS) {
-        Err(Refusal::NotFound) => {}
-        other => return other,
-    }
-    let (parent, leaf) = rel.split_leaf().ok_or(Refusal::NotFound)?;
-    let above = ensure_dir(root, &parent, private)?;
-    root.check_write(&above.real.join(leaf))?;
-    let c = c_name(leaf)?;
-    // SAFETY: a valid descriptor and C string.
-    if unsafe { libc::mkdirat(above.fd.as_raw_fd(), c.as_ptr(), if private { 0o700 } else { 0o755 }) } != 0 {
-        let e = io::Error::last_os_error();
-        if e.raw_os_error() != Some(libc::EEXIST) {
-            return Err(io_refusal(e));
+    let names = rel.names();
+    // The deepest folder of `rel` that exists, then the missing ones made one by one: a loop, so a deep path never
+    // deepens the stack.
+    let mut have = names.len();
+    let mut dir = loop {
+        let prefix = names[..have].iter().fold(RelPath::root(), |p, n| p.join(n));
+        match root.open_at(&prefix, DIR_FLAGS) {
+            Ok(opened) => break opened,
+            Err(Refusal::NotFound) if have > 0 => have -= 1,
+            Err(other) => return Err(other),
         }
+    };
+    for leaf in &names[have..] {
+        root.check_write(&dir.real.join(leaf))?;
+        let c = c_name(leaf)?;
+        // SAFETY: a valid descriptor and C string.
+        if unsafe { libc::mkdirat(dir.fd.as_raw_fd(), c.as_ptr(), if private { 0o700 } else { 0o755 }) } != 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(libc::EEXIST) {
+                return Err(io_refusal(e));
+            }
+        }
+        dir = root.open_at(&dir.real.join(leaf), DIR_FLAGS)?;
     }
-    root.open_at(rel, DIR_FLAGS)
+    Ok(dir)
 }
 
 /// Where a write to `leaf` in `dir` really lands: the name itself, or, when it is a link, the file it leads to beneath
