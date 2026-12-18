@@ -7,7 +7,8 @@ export type Route =
   | { page: 'open' }
   | { page: 'join' }
   | { page: 'main'; project?: string; terminal?: number }
-  | { page: 'settings'; section?: string }
+  /** `sub`: a page inside a section: `plugins/discover`, or the plugin a `plugin/<id>` page shows. */
+  | { page: 'settings'; section?: string; sub?: string }
   | { page: 'guest'; terminal?: number }
 
 const TERMINAL = /^[1-9][0-9]{0,9}$/
@@ -29,7 +30,8 @@ export function parseRoute(pathname: string): Route {
     case 'join':
       return { page: 'join' }
     case 'settings':
-      return rest[0] ? { page: 'settings', section: rest[0] } : { page: 'settings' }
+      if (!rest[0]) return { page: 'settings' }
+      return rest[1] ? { page: 'settings', section: rest[0], sub: rest[1] } : { page: 'settings', section: rest[0] }
     case 'guest': {
       const terminal = rest[0] === 't' ? terminalId(rest[1]) : undefined
       return terminal === undefined ? { page: 'guest' } : { page: 'guest', terminal }
@@ -52,7 +54,10 @@ export function routePath(route: Route): string {
     case 'join':
       return '/join'
     case 'settings':
-      return route.section ? `/settings/${encodeURIComponent(route.section)}` : '/settings'
+      if (!route.section) return '/settings'
+      return route.sub
+        ? `/settings/${encodeURIComponent(route.section)}/${encodeURIComponent(route.sub)}`
+        : `/settings/${encodeURIComponent(route.section)}`
     case 'guest':
       return route.terminal === undefined ? '/guest' : `/guest/t/${route.terminal}`
     case 'main':

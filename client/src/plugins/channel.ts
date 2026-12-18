@@ -1,0 +1,183 @@
+// The channel between the client and one plugin page in its sandboxed frame. The page says it is ready with the nonce
+// its URL carried; the client hands it a `MessagePort` once, and from then on they talk only on that port. Who sent the
+// ready is told by `event.source` (the frame's own window), never by `event.origin`: every sandboxed page's origin is
+// the same "null". A frame that loads a second time navigated itself away from its page: the channel ends there.
+//
+// Everything a page sends is checked here, and anything else is dropped: a page is a stranger's code.
+
+import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import { gesture, type Activation } from './gesture.ts'
+
+/** Where a view is shown, as the page hears it. */
+export interface HostSize {
+  kind: 'tab' | 'zone' | 'overlay' | 'slot' | 'settings'
+  side?: 'left' | 'right' | 'bottom'
+  width: number
+  height: number
+}
+
+/** The theme as the page gets it: the design system's tokens with their values, the terminal font. */
+export interface PageTheme {
+  name: string
+  scheme: 'light' | 'dark'
+  vars: Record<string, string>
+  mono: { family: string; size: number }
+}
+
+/** The page's first state, the first message on the port: nothing comes before it. */
+export interface Init extends HostSize {
+  from: unknown
+  params?: unknown
+  theme: PageTheme
+  keys: { app: Shortcut[]; declared: Shortcut[] }
+  backend: 'up' | 'down'
+  /** The path a page reads and posts its blobs under. */
+  blob: string
+}
+
+/** What the client sends a page on the port. */
+export type ToPage =
+  | ({ t: 'init' } & Init)
+  | { t: 'msg'; data: unknown }
+  | ({ t: 'theme' } & PageTheme)
+  | ({ t: 'host' } & HostSize)
+  | { t: 'keys'; app: Shortcut[]; declared: Shortcut[] }
+  | { t: 'state'; backend: 'up' | 'down' }
+  | { t: 'esc' }
+  | { t: 'done'; id: number; error?: { code: string; reason?: string } }
+
+/** An effect a page asks the client for. It runs at once only right after the person's own click. */
+export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string }
+
+/** What a page may send on the port, once checked. */
+export type FromPage =
+  | { t: 'msg'; data: unknown }
+  | { t: 'esc'; handled: boolean }
+  | { t: 'key'; chord: Shortcut }
+  | { t: 'dirty'; dirty: boolean }
+  | { t: 'act'; id: number; act: Act }
+
+/** The most text a page may ask to copy (the message cap). */
+export const MAX_COPY = 1024 * 1024
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
+const MODS = ['ctrl', 'alt', 'shift', 'meta'] as const
+
+function shortcut(x: unknown): Shortcut | null {
+  if (!isObj(x) || typeof x.code !== 'string' || !/^[A-Za-z0-9]{1,24}$/.test(x.code)) return null
+  if (!MODS.every((m) => typeof x[m] === 'boolean')) return null
+  return { code: x.code, ctrl: x.ctrl as boolean, alt: x.alt as boolean, shift: x.shift as boolean, meta: x.meta as boolean }
+}
+
+/** A page's message as the client accepts it, or null. A copy carries its text; nothing else is taken on its word. */
+export function readPage(x: unknown): FromPage | null {
+  if (!isObj(x)) return null
+  switch (x.t) {
+    case 'msg':
+      return 'data' in x ? { t: 'msg', data: x.data } : null
+    case 'esc':
+      return typeof x.handled === 'boolean' ? { t: 'esc', handled: x.handled } : null
+    case 'key': {
+      const chord = shortcut(x.chord)
+      return chord ? { t: 'key', chord } : null
+    }
+    case 'dirty':
+      return typeof x.dirty === 'boolean' ? { t: 'dirty', dirty: x.dirty } : null
+    case 'act': {
+      if (!Number.isInteger(x.id) || (x.id as number) < 0 || (x.id as number) > 0x7fff_ffff || !isObj(x.act)) return null
+      const a = x.act
+      if (a.kind === 'open' && typeof a.url === 'string') return { t: 'act', id: x.id as number, act: { kind: 'open', url: a.url } }
+      if (a.kind === 'copy' && typeof a.text === 'string' && a.text.length <= MAX_COPY)
+        return { t: 'act', id: x.id as number, act: { kind: 'copy', text: a.text } }
+      return null
+    }
+    default:
+      return null
+  }
+}
+
+/** The frame as the channel needs it: its window, and its loads. */
+export interface FrameLike {
+  readonly contentWindow: { postMessage(message: unknown, targetOrigin: string, transfer?: Transferable[]): void } | null
+  addEventListener(type: 'load', listener: () => void): void
+  removeEventListener(type: 'load', listener: () => void): void
+}
+
+/** Where a page's ready arrives: the client's own window. */
+export interface Inbox {
+  addEventListener(type: 'message', listener: (e: MessageEvent) => void): void
+  removeEventListener(type: 'message', listener: (e: MessageEvent) => void): void
+}
+
+export interface ChannelOptions {
+  frame: FrameLike
+  nonce: string
+  /** The page's first state, read when the port is handed over (the size and theme of that moment). */
+  init: () => Init
+  /** A checked message from the page, stamped with the client's own reading of the person's activation. */
+  onMessage: (m: FromPage, gesture: boolean) => void
+  /** The frame loaded a second time: the page went to another address. */
+  onLeft: () => void
+  inbox?: Inbox
+  activation?: Activation
+}
+
+export interface Channel {
+  /** Sends on the port; before the page is ready, nothing is sent (the host keeps its state for `init`). */
+  send(m: ToPage): void
+  readonly ready: boolean
+  /** Ends the channel: the listeners go, the port closes. */
+  close(): void
+}
+
+export function openChannel(o: ChannelOptions): Channel {
+  const inbox: Inbox = o.inbox ?? (globalThis as unknown as Inbox)
+  let port: MessagePort | null = null
+  let handed = false
+  let loads = 0
+  let closed = false
+
+  const onReady = (e: MessageEvent) => {
+    if (handed || closed) return
+    const win = o.frame.contentWindow
+    // The frame's own window, and its nonce: anything else gets nothing.
+    if (win === null || e.source !== win) return
+    const d: unknown = e.data
+    if (!isObj(d) || d.type !== 'al-ready' || d.nonce !== o.nonce) return
+    handed = true
+    const ch = new MessageChannel()
+    port = ch.port1
+    port.addEventListener('message', (m) => {
+      const msg = readPage(m.data)
+      if (msg !== null) o.onMessage(msg, gesture(o.activation))
+    })
+    port.start()
+    // The init goes first, queued on the port before the page holds it.
+    port.postMessage({ t: 'init', ...o.init() } satisfies ToPage)
+    win.postMessage({ type: 'al-port' }, '*', [ch.port2])
+  }
+  const onLoad = () => {
+    loads += 1
+    if (loads > 1 && !closed) {
+      close()
+      o.onLeft()
+    }
+  }
+  const close = () => {
+    if (closed) return
+    closed = true
+    inbox.removeEventListener('message', onReady)
+    o.frame.removeEventListener('load', onLoad)
+    port?.close()
+    port = null
+  }
+  inbox.addEventListener('message', onReady)
+  o.frame.addEventListener('load', onLoad)
+  return {
+    send: (m) => port?.postMessage(m),
+    get ready() {
+      return port !== null
+    },
+    close,
+  }
+}

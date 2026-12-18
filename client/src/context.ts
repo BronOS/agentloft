@@ -6,6 +6,7 @@ import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
 import type { Actions } from './main/actions.ts'
+import type { PaletteRow } from './plugins/Palette.tsx'
 import type { Model } from './session/model.ts'
 import type { Session } from './session/session.ts'
 
@@ -35,6 +36,7 @@ export type Ask =
   | { kind: 'find' | 'switcher' | 'openProject' | 'command' | 'share' }
   | { kind: 'rename'; item: LayoutItem }
   | { kind: 'close'; terminals: number[] }
+  | { kind: 'palette'; rows: readonly PaletteRow[] }
 
 /** One main window: what its parts read, and what they do through it. */
 export interface Win {

@@ -1,0 +1,11 @@
+/* Step 3.3: what plugins bring into the window: the command palette's plugin rows, view frames, their notices. */
+
+/* The command palette (⇧⌘P): the tab finder's list, with a section per source and a key per row. */
+.palette .cap { padding: 8px 10px 4px; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-subtle); }
+.palette .row { display: flex; align-items: center; gap: 4px; }
+.palette .row > button[role='option'] { flex: 1; min-width: 0; }
+.palette .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.palette .pn { color: var(--al-fg-subtle); }
+.palette .setk { flex: none; }
+.palette .foot { display: flex; align-items: center; gap: 4px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--al-border); font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.palette .foot span { margin-left: auto; }

@@ -7,6 +7,7 @@ import { useApp, useHere, useWin, type Ask } from '../context.ts'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Dialog } from '../ui/dialog.tsx'
+import { Palette } from '../plugins/Palette.tsx'
 import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
 import { programName } from './tabs.ts'
@@ -49,6 +50,7 @@ export function DialogHost() {
     <>
       <Finder open={asked?.kind === 'find'} onClose={done} onPick={(h: Hit) => here.pick(h.project.id, h.tab.terminal)} />
       <Switcher open={asked?.kind === 'switcher'} onClose={done} />
+      <Palette open={asked?.kind === 'palette'} onClose={done} rows={asked?.kind === 'palette' ? asked.rows : []} />
       {guest ? null : (
         <>
           <OpenProject

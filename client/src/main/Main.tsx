@@ -16,6 +16,7 @@ import { toast, Toasts } from '../ui/toast.tsx'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
+import { coreRows } from '../plugins/Palette.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
 import { panelCommands, Panels } from './Panels.tsx'
@@ -249,6 +250,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       // Last: over an overlay without the keys, the move-focus keys give it the keys.
       ...overlayCommands(win),
     }
+    // The palette lists what the window can do now; a guest has no palette.
+    if (!guest) handlers.current.palette = () => askDialog({ kind: 'palette', rows: coreRows(handlers.current) })
     byKey.current = (entry) => openEntryByKey(win, entry, model.settings?.newTabMenu ?? [])
   })
   const here: Here = { tab, fresh, pick }
@@ -298,4 +301,5 @@ const NONE: CommandHandlers = {
   overlays: null,
   settings: null,
   openProject: null,
+  palette: null,
 }

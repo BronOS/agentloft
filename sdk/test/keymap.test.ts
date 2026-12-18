@@ -89,6 +89,7 @@ const MOCKUP: Record<Exclude<CommandId, 'overlays'>, Row> = {
   rightPanel: { k: ['A+M+B', 'C+A+B', 'C+A+S+B'] },
   settings: { k: ['M+,', 'C+,', 'C+S+,'] },
   openProject: { k: ['M+O', 'C+O', 'C+S+O'] },
+  palette: { k: ['S+M+P', 'C+S+P', 'C+A+S+P'], b: ['A+S+M+P', 'C+A+S+P', 'C+A+S+P'] },
   copy: { k: ['M+C', 'C+S+C', 'C+S+C'] },
   paste: { k: ['M+V', 'C+S+V', 'C+S+V'] },
   clear: { k: ['M+K', 'C+S+K', 'C+S+K'] },

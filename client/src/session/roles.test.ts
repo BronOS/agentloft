@@ -38,6 +38,13 @@ describe('routes and roles', () => {
     for (const p of ['/', '/p/a%20b', '/p/x/t/12', '/settings/devices', '/guest', '/guest/t/9'])
       expect(routePath(parseRoute(p))).toBe(p)
     expect(parseRoute('/p/x/t/0')).toEqual({ page: 'main', project: 'x' })
+  })
+
+  it('a settings route keeps one page inside its section: Discover, or a plugin’s page', () => {
+    for (const p of ['/settings/plugins', '/settings/plugins/discover', '/settings/plugin/reviewer', '/settings/plugin/a%2Fb'])
+      expect(routePath(parseRoute(p))).toBe(p)
+    expect(parseRoute('/settings/plugin/reviewer')).toEqual({ page: 'settings', section: 'plugin', sub: 'reviewer' })
+    expect(parseRoute('/settings/plugins/discover/more')).toEqual({ page: 'settings', section: 'plugins', sub: 'discover' })
     expect(parseRoute('/p/x/t/99999999999')).toEqual({ page: 'main', project: 'x' })
   })
 

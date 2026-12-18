@@ -23,7 +23,7 @@ export type TabCommand =
   | 'focusDown'
 export type PanelCommand = 'leftPanel' | 'bottomPanel' | 'rightPanel'
 export type OverlayCommand = 'overlays'
-export type AppCommand = 'settings' | 'openProject'
+export type AppCommand = 'settings' | 'openProject' | 'palette'
 /** Acted on by the focused terminal itself, never by the window. */
 export type TerminalCommand = 'copy' | 'paste' | 'clear' | 'bigger' | 'smaller' | 'normal'
 export type CommandId = TabCommand | PanelCommand | OverlayCommand | AppCommand | TerminalCommand
@@ -144,6 +144,14 @@ export const COMMANDS: Record<CommandId, Command> = {
   },
   settings: { area: 'App', label: 'Settings', keys: three('Meta+Comma', 'Ctrl+Comma', 'Ctrl+Shift+Comma') },
   openProject: { area: 'App', label: 'Open a project', keys: three('Meta+KeyO', 'Ctrl+KeyO', 'Ctrl+Shift+KeyO') },
+  // The command palette: ⇧⌘P, as editors have it. A browser keeps ⇧⌘P and Ctrl+Shift+P for a private window, so there
+  // it is ⌥⇧⌘P (Ctrl+Alt+Shift+P).
+  palette: {
+    area: 'App',
+    label: 'Command palette',
+    keys: three('Shift+Meta+KeyP', 'Ctrl+Shift+KeyP', 'Ctrl+Alt+Shift+KeyP'),
+    browser: { cmd: 'Alt+Shift+Meta+KeyP', ctrl: 'Ctrl+Alt+Shift+KeyP' },
+  },
   copy: { area: 'In a terminal', label: 'Copy', keys: three('Meta+KeyC', 'Ctrl+Shift+KeyC', 'Ctrl+Shift+KeyC') },
   paste: { area: 'In a terminal', label: 'Paste', keys: three('Meta+KeyV', 'Ctrl+Shift+KeyV', 'Ctrl+Shift+KeyV') },
   clear: { area: 'In a terminal', label: 'Clear the screen', keys: three('Meta+KeyK', 'Ctrl+Shift+KeyK', 'Ctrl+Shift+KeyK') },

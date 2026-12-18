@@ -3,7 +3,7 @@
 // terminal's own key handler reads the same one, so the two never disagree about a key.
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
-import { isTerminalCommand, type CommandHandlers, type EntryId } from '@agentloft/sdk/commands.ts'
+import { isTerminalCommand, type CommandHandlers, type CommandId, type EntryId, type TerminalCommand } from '@agentloft/sdk/commands.ts'
 import { resolve, type Hit, type Where } from '@agentloft/sdk/keymap.ts'
 
 function onMac(): boolean {
@@ -74,13 +74,23 @@ export function handle(e: Press, hit: Hit | null, handlers: () => CommandHandler
 /** One capture listener on the window for the app's keys, and in the desktop app its menu's commands, which run the
  * same handlers (the menu shows a key but never takes it, so each reaches the page once); returns their removal. */
 export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => void): () => void {
+  active = handlers
   const onKey = (e: KeyboardEvent) => void handle(e, resolve(e, current), handlers, entry)
   addEventListener('keydown', onKey, { capture: true })
   const offMenu = bridge?.onCommand((id) => {
     if (!isTerminalCommand(id) && !ownDialogOpen()) handlers()[id]?.()
   })
   return () => {
+    if (active === handlers) active = null
     removeEventListener('keydown', onKey, { capture: true })
     offMenu?.()
   }
+}
+
+/** The handlers of the window listening now. */
+let active: (() => CommandHandlers) | null = null
+
+/** Runs one of the window's commands as its key would: for a menu item that offers the same command. */
+export function runCommand(id: Exclude<CommandId, TerminalCommand>): void {
+  active?.()[id]?.()
 }

@@ -29,8 +29,28 @@ test('a project window stays on the daemon, and never shows a link page', () => 
   assert.ok(frameMayShow('about:blank', P))
   // A frame with content of its own would be same-origin with the page and reach parent.agentloft: none load.
   assert.ok(!frameMayShow('about:srcdoc', P))
+  assert.ok(!frameMayShow('about:srcdoc', P, 'http://localhost:7433/p/p1'))
   assert.ok(!frameMayShow('http://localhost:7433/', P))
   assert.ok(!frameMayShow('http://evil.example/', P))
+})
+
+test('a frame shows a plugin page of the daemon, and a srcdoc only inside one', () => {
+  const view = 'http://localhost:7433/v/tK3x/reviewer@0.8.0/index.html'
+  assert.ok(frameMayShow(view, P))
+  assert.ok(frameMayShow('http://localhost:7433/v/tK3x/reviewer@0.8.0/pages/diff.html?x=1', P))
+  assert.ok(frameMayShow('about:srcdoc', P, view))
+  for (const bad of [
+    'http://localhost:7434/v/tK3x/reviewer@0.8.0/index.html',
+    'http://127.0.0.1:7433/v/tK3x/reviewer@0.8.0/index.html',
+    'http://localhost:7433/v/tK3x/blob/12',
+    'http://localhost:7433/v/tK3x/reviewer@0.8.0/',
+    'http://localhost:7433/v/../settings/x@1/a',
+    'http://localhost:7433/sdk/1/view.js',
+    'https://example.com/?leak=1',
+    'data:text/html,hi',
+  ])
+    assert.ok(!frameMayShow(bad, P), bad)
+  assert.ok(!frameMayShow(view, { kind: 'firstRun' }))
 })
 
 test('the first-run window stays on its own scheme', () => {
@@ -73,6 +93,11 @@ test('the guard refuses a redirect, a navigation and a frame elsewhere, and ever
   assert.equal(fire('will-redirect', 'http://localhost:7433/p/p1'), false, 'a redirect home')
   assert.equal(fire('will-navigate', 'file:///etc/passwd'), true)
   assert.equal(fire('will-frame-navigate', { url: 'about:srcdoc', isMainFrame: false }), true)
+  // A plugin page in a frame may load; it may not navigate itself away.
+  const view = 'http://localhost:7433/v/tK3x/reviewer@0.8.0/index.html'
+  assert.equal(fire('will-frame-navigate', { url: view, isMainFrame: false, frame: { parent: { url: 'http://localhost:7433/p/p1' } } }), false)
+  assert.equal(fire('will-frame-navigate', { url: 'https://example.com/?leak=1', isMainFrame: false, frame: { parent: { url: 'http://localhost:7433/p/p1' } } }), true)
+  assert.equal(fire('will-frame-navigate', { url: 'about:srcdoc', isMainFrame: false, frame: { parent: { url: view } } }), false)
   assert.equal(fire('will-frame-navigate', { url: 'http://localhost:7433/', isMainFrame: true }), false)
   assert.equal(fire('will-attach-webview'), true)
   for (const url of ['https://example.com/', 'mailto:a@b.c', 'http://localhost:7433/']) assert.deepEqual(wc.opener!({ url }), { action: 'deny' })
