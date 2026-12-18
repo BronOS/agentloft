@@ -11,6 +11,9 @@ use std::path::Path;
 
 use super::git::{SourceUrl, tag_ok};
 
+/// The SDK releases this daemon serves (the dev release counts as 1.0.0).
+pub const SDK_RELEASES: &[&str] = &["1.0.0-dev"];
+
 /// The index file's caps (design §16).
 pub const MAX_BYTES: usize = 1024 * 1024;
 pub const MAX_ENTRIES: usize = 2_000;
