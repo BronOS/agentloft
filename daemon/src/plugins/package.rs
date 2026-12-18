@@ -23,7 +23,16 @@ pub enum LinkOut {
     Special { path: PathBuf },
     /// The folder could not be read.
     Unreadable { path: PathBuf, error: String },
+    /// Folders nested deeper than [`MAX_DEPTH`].
+    TooDeep { path: PathBuf },
+    /// The walk did not end by its deadline.
+    Slow,
 }
+
+/// The deepest a package's folders may nest.
+pub const MAX_DEPTH: usize = 64;
+/// How long a walk may take when its caller names no deadline.
+pub const WALK_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl fmt::Display for LinkOut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -32,22 +41,36 @@ impl fmt::Display for LinkOut {
             LinkOut::Dangling { path } => write!(f, "{} is a link to nothing", path.display()),
             LinkOut::Special { path } => write!(f, "{} is not a file, a folder or a link", path.display()),
             LinkOut::Unreadable { path, error } => write!(f, "cannot read {}: {error}", path.display()),
+            LinkOut::TooDeep { path } => write!(f, "{} is more than {MAX_DEPTH} folders deep", path.display()),
+            LinkOut::Slow => write!(f, "its folders took too long to check"),
         }
     }
 }
 
 impl std::error::Error for LinkOut {}
 
-/// `Ok` when no link under `dir` points out of it. Folder links are not walked into (their target is inside, and
-/// walked where it is), so a loop of links ends.
+/// `Ok` when no link under `dir` points out of it, within [`WALK_LIMIT`]. Folder links are not walked into (their
+/// target is inside, and walked where it is), so a loop of links ends.
 pub fn no_link_out(dir: &Path) -> Result<(), LinkOut> {
+    no_link_out_by(dir, std::time::Instant::now() + WALK_LIMIT)
+}
+
+/// [`no_link_out`] by `deadline`: folders at most [`MAX_DEPTH`] deep (each link is resolved through at most that many
+/// folders), and the walk refused (`Slow`) once the deadline passes.
+pub fn no_link_out_by(dir: &Path, deadline: std::time::Instant) -> Result<(), LinkOut> {
     let unreadable = |path: &Path, e: io::Error| LinkOut::Unreadable { path: path.to_path_buf(), error: e.to_string() };
     let root = fs::canonicalize(dir).map_err(|e| unreadable(Path::new("."), e))?;
-    let mut pending = vec![root.clone()];
-    while let Some(folder) = pending.pop() {
+    let mut pending = vec![(root.clone(), 0usize)];
+    while let Some((folder, depth)) = pending.pop() {
         let rel = |p: &Path| p.strip_prefix(&root).unwrap_or(p).to_path_buf();
+        if depth > MAX_DEPTH {
+            return Err(LinkOut::TooDeep { path: rel(&folder) });
+        }
         let entries = fs::read_dir(&folder).map_err(|e| unreadable(&rel(&folder), e))?;
         for entry in entries {
+            if std::time::Instant::now() >= deadline {
+                return Err(LinkOut::Slow);
+            }
             let entry = entry.map_err(|e| unreadable(&rel(&folder), e))?;
             let path = entry.path();
             let kind = entry.file_type().map_err(|e| unreadable(&rel(&path), e))?;
@@ -58,7 +81,7 @@ pub fn no_link_out(dir: &Path) -> Result<(), LinkOut> {
                     Err(_) => return Err(LinkOut::Dangling { path: rel(&path) }),
                 }
             } else if kind.is_dir() {
-                pending.push(path);
+                pending.push((path, depth + 1));
             } else if !kind.is_file() {
                 return Err(LinkOut::Special { path: rel(&path) });
             }
@@ -80,6 +103,22 @@ mod tests {
         fs::write(pkg.join("lib/deep/a.js"), "").unwrap();
         fs::write(outer.path().join("secret"), "s").unwrap();
         (outer, pkg)
+    }
+
+    /// The walk has a depth cap and a deadline, so a package of deep folders full of links cannot hold a stage past its
+    /// time.
+    #[test]
+    fn a_walk_too_deep_or_too_long_is_refused() {
+        let (_outer, pkg) = package();
+        let mut deep = pkg.join("d");
+        for _ in 0..MAX_DEPTH + 2 {
+            deep = deep.join("d");
+        }
+        fs::create_dir_all(&deep).unwrap();
+        assert!(matches!(no_link_out(&pkg), Err(LinkOut::TooDeep { .. })));
+        let (_outer, pkg) = package();
+        let past = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        assert_eq!(no_link_out_by(&pkg, past), Err(LinkOut::Slow));
     }
 
     #[test]

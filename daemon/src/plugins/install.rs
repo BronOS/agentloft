@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::git::{EntryKind, Git, GitError, INSTALL_LIMITS, Ref, SourceUrl, check_tree, tag_ok};
-use super::package::{LinkOut, no_link_out};
+use super::package::{LinkOut, no_link_out_by};
 
 /// How long a stage waits for approval.
 pub const STAGE_TTL: Duration = Duration::from_secs(10 * 60);
@@ -253,6 +253,7 @@ fn link_out(e: LinkOut) -> FetchError {
     FetchError::LinkOut(match e {
         LinkOut::Leaves { path } | LinkOut::Dangling { path } | LinkOut::Special { path } => path.display().to_string(),
         LinkOut::Unreadable { path, error } => format!("{}: {error}", path.display()),
+        e @ (LinkOut::TooDeep { .. } | LinkOut::Slow) => e.to_string(),
     })
 }
 
@@ -301,7 +302,7 @@ fn fetch_into(
     let dir = stage.join("package");
     std::fs::create_dir(&dir).map_err(io)?;
     git.checkout(&repo, &fetched.commit, &dir, deadline)?;
-    no_link_out(&dir).map_err(link_out)?;
+    no_link_out_by(&dir, deadline).map_err(link_out)?;
     // What was checked out must be what was read: the manifest is read once more from the files.
     if std::fs::read(dir.join(MANIFEST)).map_err(io)? != manifest {
         return Err(FetchError::NoManifest);
