@@ -137,6 +137,8 @@ pub struct Reach {
     pub net_hosts: Vec<String>,
     /// The debug builds' test knob: `http` to these addresses counts as `https`. Release builds pass none.
     pub also_https: HashSet<SocketAddr>,
+    /// A test daemon's `netNames`: `http` to one of these, at an address in `also_https`, counts as `https`.
+    pub names: std::collections::HashMap<(String, u16), SocketAddr>,
 }
 
 impl Reach {
@@ -147,10 +149,12 @@ impl Reach {
         }
         let host = url.host_str().unwrap_or_default();
         let ip = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).parse().ok();
-        url.scheme() == "http"
-            && ip
-                .zip(url.port_or_known_default())
-                .is_some_and(|(ip, port)| self.also_https.contains(&SocketAddr::new(ip, port)))
+        let port = url.port_or_known_default();
+        let at = match ip {
+            Some(ip) => port.map(|port| SocketAddr::new(ip, port)),
+            None => port.and_then(|port| self.names.get(&(host.to_ascii_lowercase(), port)).copied()),
+        };
+        url.scheme() == "http" && at.is_some_and(|at| self.also_https.contains(&at))
     }
 }
 

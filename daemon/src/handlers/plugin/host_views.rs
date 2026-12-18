@@ -1,20 +1,32 @@
-//! A backend's view placements. Not built yet: every method answers `unavailable`.
+//! A backend's view placements: open, close, raise, set its words, list. `reveal`, `post` and `watch` are not
+//! built yet: they answer `unavailable`.
 
 use agentloft_protocol::{
-    HostViewsClose, HostViewsList, HostViewsOpen, HostViewsPost, HostViewsRaise, HostViewsReveal, HostViewsSet,
-    HostViewsWatch,
+    Empty, HostViewsClose, HostViewsList, HostViewsListResult, HostViewsOpen, HostViewsPost, HostViewsRaise,
+    HostViewsReveal, HostViewsSet, HostViewsWatch,
 };
 
-use crate::router::Router;
+use super::files::host_of;
+use crate::router::{HandlerError, Router};
 use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
-    super::stub::<HostViewsOpen>(r);
-    super::stub::<HostViewsClose>(r);
-    super::stub::<HostViewsRaise>(r);
+    r.add::<HostViewsOpen>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        s.plugins.views.open(&key, p).map_err(HandlerError)
+    });
+    // The router lets a backend name only its own placements.
+    r.add::<HostViewsClose>(|s, _, p| {
+        s.plugins.views.close(p.placement, "plugin").map(|()| Empty {}).map_err(HandlerError)
+    });
+    r.add::<HostViewsRaise>(|s, _, p| s.plugins.views.raise(p.placement).map(|()| Empty {}).map_err(HandlerError));
+    r.add::<HostViewsSet>(|s, _, p| s.plugins.views.set(p).map(|()| Empty {}).map_err(HandlerError));
+    r.add::<HostViewsList>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        let project = p.project.as_ref().or(key.project.as_ref());
+        Ok(HostViewsListResult { placements: s.plugins.views.list(&key.plugin, p.view.as_deref(), project) })
+    });
     super::stub::<HostViewsReveal>(r);
-    super::stub::<HostViewsSet>(r);
-    super::stub::<HostViewsList>(r);
     super::stub::<HostViewsPost>(r);
     super::stub::<HostViewsWatch>(r);
 }

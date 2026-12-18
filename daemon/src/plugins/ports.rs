@@ -13,7 +13,9 @@ use std::time::Instant;
 
 use agentloft_protocol::{
     BlobRef, CallFrom, CallId, CallPayload, ChildId, Effect, ErrorCode, HoldId, HostReadyResult, HostStatus,
-    InstanceId, PluginId, ProjectId, SecretState, StopReason, StreamId, SubId, WireError, reason,
+    HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId,
+    ProjectId, SecretState, StopReason, StreamId, SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
+    WireError, reason,
 };
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
@@ -303,14 +305,46 @@ pub trait Effects: Send + Sync {
     fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError>;
 }
 
-/// The views placed and shown.
+/// The client connection attaching to a placement, as `view.attach` sees it.
+#[derive(Debug, Clone)]
+pub struct Attacher {
+    pub connection: ConnectionId,
+    /// Who it is: its view ticket is this identity's.
+    pub identity: crate::access::Identity,
+    /// Its `From` (the principal, the connection as `client`).
+    pub from: CallFrom,
+    /// A guest's instance never gets `params`.
+    pub guest: bool,
+    /// The `#al=` fragment's theme and scheme words, as the client's settings name them.
+    pub look: (String, String),
+}
+
+/// The views placed and shown: the placements (through the domain), each client's instances, the backend's side.
 pub trait Views: Send + Sync {
     /// The projects where an owner client shows a view of some plugin.
     fn shown_projects(&self) -> BTreeSet<ProjectId>;
-    /// A plugin was disabled or removed: its placements close.
+    /// A plugin was disabled, removed or updated: its placements close, except in the projects it is still on in
+    /// with the same manifest (a disable in one project closes that project's).
     fn removed(&self, plugin: &PluginId);
+    /// `host.views.open` from a backend.
+    fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError>;
+    /// Closes a placement; `how` is what its backend's `closed` outcome says (`person`, `plugin`).
+    fn close(&self, placement: PlacementId, how: &str) -> Result<(), WireError>;
+    fn raise(&self, placement: PlacementId) -> Result<(), WireError>;
+    fn set(&self, p: HostViewsSetParams) -> Result<(), WireError>;
+    /// A backend's placements (of one view, in one project).
+    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo>;
+    fn attach(&self, who: Attacher, placement: PlacementId) -> Result<ViewAttachResult, WireError>;
+    /// Ends one of the connection's instances (`view.detach`, or `view.left` when its frame navigated).
+    fn detach(&self, connection: ConnectionId, placement: PlacementId, instance: InstanceId) -> Result<(), WireError>;
+    fn shown(&self, connection: ConnectionId, p: &ViewShownParams) -> Result<(), WireError>;
+    fn dirty(&self, connection: ConnectionId, p: &ViewDirtyParams) -> Result<(), WireError>;
+    /// The connection closed: its instances end.
+    fn disconnected(&self, connection: ConnectionId);
+    /// Every placement as clients draw it (the owner's snapshot; each connection projects it).
+    fn infos(&self) -> Vec<ViewInfo>;
     /// The plugin's standing settings view, when its manifest has one hosted in settings.
-    fn settings_view(&self, _plugin: &PluginId) -> Option<agentloft_protocol::PlacementId> {
+    fn settings_view(&self, _plugin: &PluginId) -> Option<PlacementId> {
         None
     }
 }

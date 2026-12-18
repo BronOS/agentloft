@@ -1,0 +1,451 @@
+//! The views runtime: each client's instances of the placements, the plugin's overlay rate, and the backend's side
+//! (`view.connect`, `view.disconnect`, `view.shown`, `view.hidden`, the hold a connected instance keeps, the
+//! `closed` outcome on the handle's `sub`). The placements themselves are the domain's ([`Placements`]).
+//!
+//! The inner mutex is a leaf: nothing under it calls the domain, the hosts or the fanout; what it hands out (a
+//! replaced instance and its hold) is dropped after it is released.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::handlers::overlay::SIZES;
+
+use agentloft_protocol::{
+    CallPayload, ErrorCode, HandleOutcome, HostState, HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams,
+    InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId, SubId, Target, ViewAttachResult,
+    ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewRemoved, ViewRemovedData, ViewShownParams,
+    WireError, Zone,
+};
+
+use super::{OverlayRate, Spot, host_at};
+use crate::access::Resolved;
+use crate::plugins::instances::{Instance, Instances};
+use crate::plugins::ports::{Attacher, HoldKind, HostKey, Hosts, PluginRecords, Views};
+use crate::plugins::record::PluginRecord;
+use crate::plugins::tickets::Tickets;
+use crate::ports::{
+    Clock, Fanout, Model, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements, broadcast,
+};
+use crate::router::{ConnectionId, HandlerError};
+
+/// How long a backend has to answer `view.connect`.
+pub const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
+/// A placement's title, at most, in characters (as a frame's).
+pub const MAX_TITLE: usize = 80;
+/// A badge, at most, in characters.
+pub const MAX_BADGE: usize = 8;
+/// A meta line, at most, in characters.
+pub const MAX_META: usize = 120;
+/// The panel a zone view opens in when its manifest names none.
+pub const DEFAULT_ZONE: Zone = Zone::Right;
+
+pub struct Live {
+    pub placements: Arc<dyn Placements>,
+    pub records: Arc<dyn PluginRecords>,
+    pub hosts: Arc<dyn Hosts>,
+    pub model: Arc<dyn Model>,
+    pub fanout: Arc<dyn Fanout>,
+    pub clock: Arc<dyn Clock>,
+    pub tickets: Arc<Tickets>,
+    inner: Arc<Mutex<Inner>>,
+}
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod tests;
+
+#[derive(Default)]
+struct Inner {
+    instances: Instances,
+    rate: OverlayRate,
+    /// Each open placement's handle: the backend that opened it and the `sub` its `closed` outcome goes on.
+    subs: HashMap<PlacementId, (HostKey, SubId)>,
+    /// Connections that attached as a guest.
+    guests: HashSet<ConnectionId>,
+}
+
+fn refused(why: &str) -> WireError {
+    WireError::new(ErrorCode::Refused, why)
+}
+
+fn bad(why: impl Into<String>) -> WireError {
+    WireError::new(ErrorCode::BadParams, why.into())
+}
+
+/// Words a backend sets, cleaned; `None` past `max` characters.
+fn words(raw: &str, max: usize, what: &str) -> Result<String, WireError> {
+    let clean = crate::label::clean(raw);
+    if clean.chars().count() > max {
+        return Err(bad(format!("{what} is longer than {max} characters")));
+    }
+    Ok(clean)
+}
+
+/// The backend a placement's view talks to: the app host, or its project's.
+fn host_key(record: &PluginRecord, project: Option<&ProjectId>) -> HostKey {
+    let project = match record.scope() {
+        PluginScope::App => None,
+        PluginScope::Project => project.cloned(),
+    };
+    HostKey { plugin: record.id.clone(), project }
+}
+
+impl Live {
+    pub fn new(
+        placements: Arc<dyn Placements>,
+        records: Arc<dyn PluginRecords>,
+        hosts: Arc<dyn Hosts>,
+        model: Arc<dyn Model>,
+        fanout: Arc<dyn Fanout>,
+        clock: Arc<dyn Clock>,
+    ) -> Live {
+        Live { placements, records, hosts, model, fanout, clock, tickets: Arc::default(), inner: Arc::default() }
+    }
+
+    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().expect("views lock")
+    }
+
+    /// Where a placement is now, as a host; a settings placement is on its settings page.
+    fn host_of(&self, r: &PlacementRecord) -> Option<ViewHost> {
+        match self.model.resolve(&Target::View(r.id))? {
+            Resolved::View { place, .. } if r.project.is_some() => host_at(place),
+            Resolved::View { .. } => Some(ViewHost::Settings),
+            _ => None,
+        }
+    }
+
+    fn info(&self, r: &PlacementRecord) -> Option<ViewInfo> {
+        let record = self.records.plugin(&r.plugin)?;
+        let decl = record.manifest.contributes.views.iter().find(|d| d.id == r.view)?;
+        let place = self.host_of(r)?;
+        let key = host_key(&record, r.project.as_ref());
+        let status = self.hosts.status(&r.plugin).into_iter().find(|s| s.project == key.project);
+        let backend = match status {
+            Some(s) if s.state == HostState::Failed => agentloft_protocol::Backend::Stopped,
+            Some(s) if matches!(s.state, HostState::Starting | HostState::Stopping) && s.restarts > 0 => {
+                agentloft_protocol::Backend::Restarting
+            }
+            _ => agentloft_protocol::Backend::Up,
+        };
+        let dirty = !self.inner().instances.dirty(r.id).is_empty();
+        Some(ViewInfo {
+            placement: r.id,
+            project: r.project.clone(),
+            plugin: r.plugin.clone(),
+            plugin_name: record.manifest.name.clone(),
+            plugin_icon: record.manifest.icon,
+            view: r.view.clone(),
+            place,
+            title: r.title.clone().unwrap_or_else(|| decl.title.clone()),
+            badge: r.badge.clone(),
+            meta: r.meta.clone(),
+            backend,
+            dirty,
+            hosts: decl.hosts.clone(),
+            overlay_type: None,
+            opener: None,
+            keys: decl.keys.clone(),
+        })
+    }
+
+    fn changed(&self, id: PlacementId) {
+        if let Some(view) = self.placements.placement(id).and_then(|r| self.info(&r)) {
+            broadcast::<ViewChanged>(&*self.fanout, &ViewChangedData { view });
+        }
+    }
+
+    /// Tells the backend its instances ended; their holds go when they are dropped here.
+    fn ended(&self, ended: Vec<Instance>) {
+        for i in ended {
+            if let Some(key) = self.key_of(i.placement) {
+                self.hosts.notify(&key, CallPayload::ViewDisconnect { instance: i.id }, None);
+            }
+        }
+    }
+
+    fn key_of(&self, id: PlacementId) -> Option<HostKey> {
+        let r = self.placements.placement(id)?;
+        let record = self.records.plugin(&r.plugin)?;
+        Some(host_key(&record, r.project.as_ref()))
+    }
+
+    /// A placement closed: its instances end, its backend hears `closed { how }`, clients hear `view.removed`.
+    fn gone(&self, r: &PlacementRecord, how: &str) {
+        let (ended, sub) = {
+            let mut inner = self.inner();
+            (inner.instances.closed_placement(r.id), inner.subs.remove(&r.id))
+        };
+        if let Some(record) = self.records.plugin(&r.plugin) {
+            let key = host_key(&record, r.project.as_ref());
+            for i in &ended {
+                self.hosts.notify(&key, CallPayload::ViewDisconnect { instance: i.id }, None);
+            }
+        }
+        drop(ended);
+        if let Some((key, sub)) = sub {
+            let outcome = HandleOutcome::Closed { how: how.to_string() };
+            self.hosts.signal(&key, sub, serde_json::to_value(outcome).expect("an outcome serializes"));
+            if let Some(subs) = self.hosts.subs(&key) {
+                subs.remove(sub);
+            }
+        }
+        if let Some(project) = r.project.clone() {
+            broadcast::<ViewRemoved>(&*self.fanout, &ViewRemovedData { project, placement: r.id });
+        }
+    }
+
+    /// One of the connection's own instances, changed by `f`; answers what `f` answers.
+    fn with_mine<R>(
+        &self,
+        connection: ConnectionId,
+        placement: PlacementId,
+        instance: InstanceId,
+        f: impl FnOnce(&mut Instance) -> R,
+    ) -> Result<R, WireError> {
+        let mut inner = self.inner();
+        let i = inner.instances.mine(connection, placement, instance).ok_or_else(|| refused("not this client's"))?;
+        Ok(f(i))
+    }
+}
+
+impl Views for Live {
+    fn shown_projects(&self) -> BTreeSet<ProjectId> {
+        let shown: Vec<PlacementId> = {
+            let inner = self.inner();
+            let ids: BTreeSet<PlacementId> = inner
+                .instances
+                .of_all()
+                .filter(|i| i.shown && !inner.guests.contains(&i.connection))
+                .map(|i| i.placement)
+                .collect();
+            ids.into_iter().collect()
+        };
+        shown.into_iter().filter_map(|id| self.placements.placement(id)?.project).collect()
+    }
+
+    fn removed(&self, plugin: &PluginId) {
+        let keep = self.records.plugin(plugin).map(|r| r.on.clone()).unwrap_or_default();
+        for r in self.placements.close_plugin(plugin, &keep) {
+            self.gone(&r, "plugin");
+        }
+    }
+
+    fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
+        let record = self.records.plugin(&by.plugin).ok_or_else(|| refused("no such plugin"))?;
+        let decl = record
+            .manifest
+            .contributes
+            .views
+            .iter()
+            .find(|d| d.id == p.view)
+            .ok_or_else(|| bad(format!("the manifest has no view {}", p.view)))?;
+        let project = match (&by.project, p.project) {
+            (Some(home), None) => home.clone(),
+            (Some(home), Some(q)) if home == &q => q,
+            (Some(_), Some(_)) => return Err(refused("a project's backend opens views in its own project")),
+            (None, Some(q)) => q,
+            (None, None) => return Err(bad("an app plugin names the project")),
+        };
+        let spot = match p.host {
+            ViewHost::Tab => Spot::Tab,
+            ViewHost::Zone => Spot::Zone(decl.zone.unwrap_or(DEFAULT_ZONE)),
+            ViewHost::Slot => Spot::Slot,
+            ViewHost::Overlay => {
+                if p.size.is_some_and(|s| !SIZES.contains(&s)) {
+                    return Err(bad(format!("an overlay's size is {} to {}", SIZES.start(), SIZES.end())));
+                }
+                Spot::Overlay { size: p.size, by: by.plugin.clone() }
+            }
+            ViewHost::Settings => return Err(bad("a settings view is on the plugin's settings page")),
+        };
+        let title = p.title.as_deref().map(|t| words(t, MAX_TITLE, "a title")).transpose()?;
+        let overlay = matches!(spot, Spot::Overlay { .. });
+        if overlay {
+            let now = self.clock.now();
+            self.inner().rate.take(&by.plugin, now).map_err(|retry_ms| {
+                let mut e = WireError::new(ErrorCode::Limited, "10 overlays a minute");
+                e.retry_ms = Some(retry_ms);
+                e
+            })?;
+        }
+        let new = NewPlacement {
+            project,
+            plugin: by.plugin.clone(),
+            view: p.view,
+            key: p.key,
+            params: p.params,
+            title,
+            hosts: decl.hosts.clone(),
+            spot,
+        };
+        let opened = self.placements.open_placement(new);
+        if overlay && !matches!(opened, Ok(Opened::New(_))) {
+            self.inner().rate.give_back(&by.plugin);
+        }
+        let id = match opened.map_err(|e| HandlerError::from(e).0)? {
+            Opened::Existing(id) => {
+                if let Some((_, sub)) = self.inner().subs.get(&id) {
+                    return Ok(HostViewsOpenResult { placement: id, sub: *sub });
+                }
+                id
+            }
+            Opened::New(id) => id,
+        };
+        let subs = self.hosts.subs(by).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "the backend stopped"))?;
+        let sub = subs.add(|| {}).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no subscription ids left"))?;
+        self.inner().subs.insert(id, (by.clone(), sub));
+        self.changed(id);
+        Ok(HostViewsOpenResult { placement: id, sub })
+    }
+
+    fn close(&self, placement: PlacementId, how: &str) -> Result<(), WireError> {
+        let r = self.placements.close_placement(placement).map_err(|_| refused("no such placement"))?;
+        self.gone(&r, how);
+        Ok(())
+    }
+
+    fn raise(&self, placement: PlacementId) -> Result<(), WireError> {
+        self.placements.raise_placement(placement).map_err(|e| HandlerError::from(e).0)?;
+        Ok(())
+    }
+
+    fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
+        let change = PlacementChange {
+            title: p.title.as_deref().map(|t| words(t, MAX_TITLE, "a title")).transpose()?,
+            badge: p.badge.as_deref().map(|b| words(b, MAX_BADGE, "a badge")).transpose()?,
+            meta: p.meta.as_deref().map(|m| words(m, MAX_META, "a meta line")).transpose()?,
+        };
+        self.placements.set_placement(p.placement, change).map_err(|_| refused("no such placement"))?;
+        self.changed(p.placement);
+        Ok(())
+    }
+
+    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+        self.placements
+            .placements_of(plugin)
+            .into_iter()
+            .filter(|r| view.is_none_or(|v| v == r.view) && project.is_none_or(|p| r.project.as_ref() == Some(p)))
+            .filter_map(|r| {
+                Some(PlacementInfo {
+                    placement: r.id,
+                    view: r.view.clone(),
+                    host: self.host_of(&r)?,
+                    project: r.project,
+                    key: r.key,
+                    params: r.params,
+                })
+            })
+            .collect()
+    }
+
+    fn attach(&self, who: Attacher, placement: PlacementId) -> Result<ViewAttachResult, WireError> {
+        let r = self.placements.placement(placement).ok_or_else(|| refused("no such placement"))?;
+        let record = self.records.plugin(&r.plugin).ok_or_else(|| refused("no such placement"))?;
+        let decl = record.manifest.contributes.views.iter().find(|d| d.id == r.view).ok_or_else(|| refused("gone"))?;
+        let host = self.host_of(&r).ok_or_else(|| refused("no such placement"))?;
+        let nonce = format!("{:032x}", rand::random::<u128>());
+        let (instance, old) = {
+            let mut inner = self.inner();
+            if who.guest {
+                inner.guests.insert(who.connection);
+            }
+            inner
+                .instances
+                .attach(who.connection, placement, nonce.clone())
+                .ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no instance ids left"))?
+        };
+        self.ended(old.into_iter().collect());
+        let holder = who.identity.clone();
+        let ticket = self.tickets.mint(&holder, &r.plugin);
+        let (theme, scheme) = &who.look;
+        let url =
+            format!("/v/{ticket}/{}@{}/{}#al={nonce}.{theme}.{scheme}", r.plugin.0, record.manifest.version, decl.page);
+        let params = if who.guest { None } else { r.params.clone() };
+        let key = host_key(&record, r.project.as_ref());
+        let connect =
+            CallPayload::ViewConnect { instance, placement, view: r.view.clone(), host, params: params.clone() };
+        let (hosts, inner, from) = (self.hosts.clone(), self.inner.clone(), who.from.clone());
+        tokio::spawn(async move {
+            let deadline = Instant::now() + CONNECT_DEADLINE;
+            if hosts.call(key.clone(), connect, Some(from), deadline).await.is_err() {
+                return;
+            }
+            let Ok(guard) = hosts.hold(&key, HoldKind::View(instance)) else { return };
+            // Kept by the instance while it lives; dropped (released) here, outside the lock, when it ended meanwhile.
+            let unused = {
+                let mut inner = inner.lock().expect("views lock");
+                match inner.instances.by_id(instance) {
+                    Some(i) => {
+                        i.hold = Some(guard);
+                        None
+                    }
+                    None => Some(guard),
+                }
+            };
+            drop(unused);
+        });
+        Ok(ViewAttachResult { instance, url, nonce, params, from: who.from })
+    }
+
+    fn detach(&self, connection: ConnectionId, placement: PlacementId, instance: InstanceId) -> Result<(), WireError> {
+        let (ended, was_dirty) = {
+            let mut inner = self.inner();
+            let i =
+                inner.instances.detach(connection, placement, instance).ok_or_else(|| refused("not this client's"))?;
+            let dirty = i.dirty;
+            (i, dirty)
+        };
+        self.ended(vec![ended]);
+        if was_dirty {
+            self.changed(placement);
+        }
+        Ok(())
+    }
+
+    fn shown(&self, connection: ConnectionId, p: &ViewShownParams) -> Result<(), WireError> {
+        let changed = self
+            .with_mine(connection, p.placement, p.instance, |i| std::mem::replace(&mut i.shown, p.shown) != p.shown)?;
+        if changed && let Some(key) = self.key_of(p.placement) {
+            let what = if p.shown {
+                CallPayload::ViewShown { instance: p.instance }
+            } else {
+                CallPayload::ViewHidden { instance: p.instance }
+            };
+            self.hosts.notify(&key, what, None);
+        }
+        Ok(())
+    }
+
+    fn dirty(&self, connection: ConnectionId, p: &ViewDirtyParams) -> Result<(), WireError> {
+        let changed = self
+            .with_mine(connection, p.placement, p.instance, |i| std::mem::replace(&mut i.dirty, p.dirty) != p.dirty)?;
+        if changed {
+            self.changed(p.placement);
+        }
+        Ok(())
+    }
+
+    fn disconnected(&self, connection: ConnectionId) {
+        let ended = {
+            let mut inner = self.inner();
+            inner.guests.remove(&connection);
+            inner.instances.closed_connection(connection)
+        };
+        let dirty: BTreeSet<PlacementId> = ended.iter().filter(|i| i.dirty).map(|i| i.placement).collect();
+        self.ended(ended);
+        for id in dirty {
+            self.changed(id);
+        }
+    }
+
+    fn infos(&self) -> Vec<ViewInfo> {
+        self.records
+            .plugins()
+            .iter()
+            .flat_map(|record| self.placements.placements_of(&record.id))
+            .filter_map(|r| self.info(&r))
+            .collect()
+    }
+}

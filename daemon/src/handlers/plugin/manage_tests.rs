@@ -282,13 +282,59 @@ async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
 /// Views that give `dev.t.one` a standing settings view.
 struct SettingsViews;
 
-impl crate::plugins::ports::Views for SettingsViews {
-    fn shown_projects(&self) -> std::collections::BTreeSet<agentloft_protocol::ProjectId> {
-        Default::default()
-    }
-    fn removed(&self, _: &PluginId) {}
-    fn settings_view(&self, plugin: &PluginId) -> Option<agentloft_protocol::PlacementId> {
-        (plugin.0 == "dev.t.one").then_some(agentloft_protocol::PlacementId(9))
+mod views {
+    use std::collections::BTreeSet;
+
+    use agentloft_protocol::*;
+
+    use crate::plugins::fake::NotBuilt;
+    use crate::plugins::ports::*;
+    use crate::router::ConnectionId;
+
+    /// The stand-in's answers, but `dev.t.one` has a standing settings view.
+    impl Views for super::SettingsViews {
+        fn settings_view(&self, plugin: &PluginId) -> Option<PlacementId> {
+            (plugin.0 == "dev.t.one").then_some(PlacementId(9))
+        }
+        fn shown_projects(&self) -> BTreeSet<ProjectId> {
+            Views::shown_projects(&NotBuilt)
+        }
+        fn removed(&self, p: &PluginId) {
+            Views::removed(&NotBuilt, p)
+        }
+        fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
+            Views::open(&NotBuilt, by, p)
+        }
+        fn close(&self, at: PlacementId, how: &str) -> Result<(), WireError> {
+            Views::close(&NotBuilt, at, how)
+        }
+        fn raise(&self, at: PlacementId) -> Result<(), WireError> {
+            Views::raise(&NotBuilt, at)
+        }
+        fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
+            Views::set(&NotBuilt, p)
+        }
+        fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+            Views::list(&NotBuilt, plugin, view, project)
+        }
+        fn attach(&self, who: Attacher, at: PlacementId) -> Result<ViewAttachResult, WireError> {
+            Views::attach(&NotBuilt, who, at)
+        }
+        fn detach(&self, c: ConnectionId, at: PlacementId, i: InstanceId) -> Result<(), WireError> {
+            Views::detach(&NotBuilt, c, at, i)
+        }
+        fn shown(&self, c: ConnectionId, p: &ViewShownParams) -> Result<(), WireError> {
+            Views::shown(&NotBuilt, c, p)
+        }
+        fn dirty(&self, c: ConnectionId, p: &ViewDirtyParams) -> Result<(), WireError> {
+            Views::dirty(&NotBuilt, c, p)
+        }
+        fn disconnected(&self, c: ConnectionId) {
+            Views::disconnected(&NotBuilt, c)
+        }
+        fn infos(&self) -> Vec<ViewInfo> {
+            Views::infos(&NotBuilt)
+        }
     }
 }
 

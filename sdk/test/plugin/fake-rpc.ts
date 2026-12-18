@@ -4,7 +4,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Rpc } from '../../../deno-host/src/ctx/host.ts'
-import type { From } from '../../src/plugin/from.ts'
+import type { From } from '../../src/plugin.gen.ts'
 
 export interface Recorded {
   readonly method: string
@@ -21,8 +21,8 @@ export class FakeRpc implements Rpc {
   readonly answers = new Map<string, Answer>()
   readonly written = new Map<number, Uint8Array[]>()
   readonly readable = new Map<number, Uint8Array[]>()
-  #als = new AsyncLocalStorage<{ from: From; call: number }>()
-  #handlers = new Map<string, (payload: unknown, from: From, signal: AbortSignal) => unknown>()
+  #als = new AsyncLocalStorage<{ from: From | undefined; call: number }>()
+  #handlers = new Map<string, (payload: unknown, from: From | undefined, signal: AbortSignal) => unknown>()
   #listeners = new Map<number, (data: unknown) => void>()
   #held = new Map<number, unknown[]>()
   #nextCall = 1
@@ -74,7 +74,7 @@ export class FakeRpc implements Rpc {
     return this.#listeners.size
   }
 
-  handle(kind: string, handler: (payload: unknown, from: From, signal: AbortSignal) => unknown): Disposable {
+  handle(kind: string, handler: (payload: unknown, from: From | undefined, signal: AbortSignal) => unknown): Disposable {
     if (this.#handlers.has(kind)) throw new Error(`a second handler for ${kind}`)
     this.#handlers.set(kind, handler)
     return { [Symbol.dispose]: () => void this.#handlers.delete(kind) }
@@ -84,8 +84,10 @@ export class FakeRpc implements Rpc {
     return [...this.#handlers.keys()]
   }
 
-  /** The daemon's `plugin.call`: runs the kind's handler in an async context holding `from`; resolves its reply. */
-  invoke(kind: string, payload: unknown, from: From = OWNER): { id: number; reply: Promise<unknown>; abort(): void } {
+  /** The daemon's `plugin.call`: runs the kind's handler in an async context holding `from`; resolves its reply.
+   * `null` is the daemon's own call (a timer, a stop), which comes with no `from`. */
+  invoke(kind: string, payload: unknown, given: From | null = OWNER): { id: number; reply: Promise<unknown>; abort(): void } {
+    const from = given ?? undefined
     const handler = this.#handlers.get(kind)
     const id = this.#nextCall++
     const ac = new AbortController()
@@ -124,5 +126,5 @@ export class FakeRpc implements Rpc {
   }
 }
 
-export const OWNER = { principal: { kind: 'owner', device: 'dev-1' }, client: 7 } as unknown as From
-export const GUEST = { principal: { kind: 'guest', guest: 'g-1', access: 'read' }, client: 9 } as unknown as From
+export const OWNER: From = { principal: { kind: 'owner' }, client: 7 }
+export const GUEST: From = { principal: { kind: 'guest', access: 'read' }, client: 9 }

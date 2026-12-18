@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use agentloft_protocol::{
-    BlobRef, CallFrom, CallId, CallPayload, Effect, HoldId, HostPlugin, HostReadyResult, HostStatus, PluginId,
-    ProjectId, SecretState, StopReason, StreamId, SubId, WireError,
+    BlobRef, CallFrom, CallId, CallPayload, Effect, HoldId, HostPlugin, HostReadyResult, HostStatus,
+    HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId,
+    ProjectId, SecretState, StopReason, StreamId, SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
+    WireError,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -139,6 +141,37 @@ impl Views for NotBuilt {
         BTreeSet::new()
     }
     fn removed(&self, _: &PluginId) {}
+    fn open(&self, _: &HostKey, _: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
+        Err(not_built())
+    }
+    fn close(&self, _: PlacementId, _: &str) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    fn raise(&self, _: PlacementId) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    fn set(&self, _: HostViewsSetParams) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    fn list(&self, _: &PluginId, _: Option<&str>, _: Option<&ProjectId>) -> Vec<PlacementInfo> {
+        Vec::new()
+    }
+    fn attach(&self, _: Attacher, _: PlacementId) -> Result<ViewAttachResult, WireError> {
+        Err(not_built())
+    }
+    fn detach(&self, _: ConnectionId, _: PlacementId, _: InstanceId) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    fn shown(&self, _: ConnectionId, _: &ViewShownParams) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    fn dirty(&self, _: ConnectionId, _: &ViewDirtyParams) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    fn disconnected(&self, _: ConnectionId) {}
+    fn infos(&self) -> Vec<ViewInfo> {
+        Vec::new()
+    }
 }
 
 impl SecretStore for NotBuilt {
@@ -174,6 +207,8 @@ pub struct RecordingHosts {
     pub stops: Mutex<Vec<(PluginId, Option<ProjectId>, StopReason)>>,
     pub stopped_all: AtomicBool,
     asked: Mutex<u32>,
+    /// Each backend's subscriptions: every scripted backend is running.
+    subs: Mutex<HashMap<HostKey, Arc<Subs>>>,
 }
 
 /// A call's kind, as the wire names it (`view.connect`, `command`, …).
@@ -245,8 +280,8 @@ impl Hosts for RecordingHosts {
         self.stopped_all.store(true, Ordering::SeqCst);
         std::future::ready(()).boxed()
     }
-    fn subs(&self, _: &HostKey) -> Option<Arc<Subs>> {
-        None
+    fn subs(&self, key: &HostKey) -> Option<Arc<Subs>> {
+        Some(self.subs.lock().expect("subs").entry(key.clone()).or_default().clone())
     }
     fn ready(&self, key: &HostKey) -> Result<HostReadyResult, WireError> {
         Ok(HostReadyResult {
