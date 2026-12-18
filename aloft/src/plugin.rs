@@ -179,8 +179,14 @@ pub fn staged_lines(staged: &Value) -> Vec<String> {
         out.push("Already allowed:".into());
         out.extend(kept.iter().flat_map(permission_lines));
     }
+    if staged["guestAware"] == Value::Bool(true) {
+        out.push(GUESTS_LINE.into());
+    }
     out
 }
+
+/// Not an ask: what the person may do with it later, project by project.
+pub const GUESTS_LINE: &str = "It can be shown to guests you invite, in a project where you turn that on.";
 
 /// Asks a yes/no question on the terminal; anything but y or yes is no.
 pub trait Ask {
@@ -497,6 +503,21 @@ mod tests {
         assert!(approval(&staged, &Answers::default(), None, &mut script).is_err());
         assert_eq!(script.1.len(), 3);
         assert!(script.1[0].contains("older than 2.0.0") && script.1[1].contains("https://other/r"));
+    }
+
+    /// Being shown to guests is said on its own line, after what it asks.
+    #[test]
+    fn guests_are_said_apart_from_the_asks() {
+        let staged = json!({
+            "plugin": {"id": "dev.x", "name": "X", "version": "1.0.0"},
+            "source": {"kind": "linked", "path": "/p"},
+            "permissions": [],
+            "downgrade": false,
+            "guestAware": true
+        });
+        let lines = staged_lines(&staged);
+        assert_eq!(&lines[1..], ["It asks to:", "  - nothing new", GUESTS_LINE], "{lines:?}");
+        assert!(!staged_lines(&json!({"permissions": [], "downgrade": false})).contains(&GUESTS_LINE.to_string()));
     }
 
     #[test]

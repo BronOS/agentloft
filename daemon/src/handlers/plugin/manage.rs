@@ -293,6 +293,7 @@ fn stage(
         kept,
         installed,
         downgrade,
+        guest_aware: manifest.guests.as_ref().is_some_and(|g| g.aware),
         old_data: old_data.map(|source| OldData { source }),
     };
     let mut stages = m.stages.lock().expect("stages");
@@ -873,6 +874,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
     let data = DataInfo {
         bytes: m.storage.used(&row.id.0).unwrap_or(0) as f64,
         secrets: u32::try_from(m.secrets.count(&row.id.0).unwrap_or(0)).unwrap_or(u32::MAX),
+        sign_ins: u32::try_from(m.secrets.count_sign_ins(&row.id.0).unwrap_or(0)).unwrap_or(u32::MAX),
     };
     Some(PluginInfo {
         id: row.id.clone(),

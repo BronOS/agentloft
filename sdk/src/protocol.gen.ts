@@ -1192,6 +1192,11 @@ kept?: Array<Permission>, installed?: InstalledVersion,
  */
 downgrade: boolean, 
 /**
+ * Its views can be shown to guests you invite, in a project where you turn that on: said apart from the
+ * permissions, which are what it asks for.
+ */
+guestAware: boolean, 
+/**
  * Data kept from an earlier install from another source: approving needs `oldData`.
  */
 oldData?: OldData, };
@@ -1212,7 +1217,15 @@ export type GuestsHeldBy = { project: ProjectId, by: Array<PluginId>, };
 
 export type SetupInfo = { id: string, title: string, text: string, button: string, };
 
-export type DataInfo = { bytes: number, secrets: number, };
+export type DataInfo = { bytes: number, 
+/**
+ * Every secret it keeps: its secret settings, what it asked to keep, and its sign-ins.
+ */
+secrets: number, 
+/**
+ * Of those, its sign-ins.
+ */
+signIns: number, };
 
 export type PluginInfo = { id: PluginId, name: string, version: string, author?: string, icon?: CoreIcon, description?: string, scope: PluginScope, source: PluginSource, 
 /**

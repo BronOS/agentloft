@@ -63,7 +63,6 @@ pub struct Caps {
     /// Services used or collected.
     pub uses: Vec<String>,
     pub commands: Vec<String>,
-    pub guests_aware: bool,
     /// Whether it has any view (a page).
     pub views: bool,
 }
@@ -254,9 +253,6 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
             None,
         ));
     }
-    if caps.guests_aware {
-        out.push(line("guests".into(), Tone::Other, "users", vec![t("Can be shown to guests you invite")], None));
-    }
     for cmd in &caps.commands {
         out.push(line(
             format!("cmd:{cmd}"),
@@ -297,7 +293,6 @@ pub fn caps(m: &Manifest) -> Caps {
         provides: services.map(|s| s.provides.keys().cloned().collect()).unwrap_or_default(),
         uses,
         commands: m.contributes.commands.iter().map(|c| c.name.clone()).collect(),
-        guests_aware: m.guests.as_ref().is_some_and(|g| g.aware),
         views: !m.contributes.views.is_empty(),
     }
 }
@@ -533,7 +528,6 @@ mod tests {
             provides: s(&["reviewer"]),
             uses: s(&["editor"]),
             commands: s(&["review"]),
-            guests_aware: true,
             views: true,
         }
     }
@@ -561,7 +555,6 @@ mod tests {
                 "Other Offer files for you to download",
                 "Other Share data with plugins that use `reviewer`",
                 "Other Read what other plugins provide as `editor`",
-                "Other Can be shown to guests you invite",
                 "Other Add the command `aloft review`; your agents can run it",
             ]
         );
@@ -661,7 +654,6 @@ mod tests {
             files: vec![Files { root: "$project".into(), write: true, also: vec![] }],
             net: s(&["api.github.com", "uploads.github.com"]),
             protocol: r(&["notify", "links.open"]),
-            guests_aware: true,
             ..old.clone()
         };
         assert_eq!(
@@ -671,7 +663,6 @@ mod tests {
                 "Write new Read and change files in this project",
                 "Net new Connect to `uploads.github.com`",
                 "Other new Open links in your browser when you click",
-                "Other new Can be shown to guests you invite",
             ]
         );
         assert_eq!(

@@ -202,6 +202,17 @@ impl KeyFile {
         Ok(open.secrets.keys().filter(|k| k.starts_with(&prefix)).count())
     }
 
+    /// How many of `plugin`'s secrets are sign-ins (`oauth:`), in any scope.
+    pub fn count_sign_ins(&self, plugin: &str) -> Result<usize, SecretError> {
+        let inner = self.inner.lock().expect("secrets lock");
+        let open = inner.open.as_ref().ok_or(SecretError::Locked)?;
+        let prefix = format!("{plugin}\u{0}");
+        let oauth = Namespace::Oauth.as_str();
+        // `<plugin>\0<scope>\0<namespace>\0<name>`
+        let is_sign_in = |rest: &str| rest.split('\u{0}').nth(1) == Some(oauth);
+        Ok(open.secrets.keys().filter(|k| k.strip_prefix(&prefix).is_some_and(is_sign_in)).count())
+    }
+
     /// The names `plugin` keeps in `scope` and `namespace` (never the values).
     pub fn names(&self, plugin: &str, scope: &str, namespace: Namespace) -> Result<Vec<String>, SecretError> {
         let inner = self.inner.lock().expect("secrets lock");

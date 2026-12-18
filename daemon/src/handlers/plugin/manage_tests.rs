@@ -587,6 +587,28 @@ async fn a_persons_close_may_wait_minutes() {
     assert!(matches!(d.answer, crate::router::Answer::Now(Err(_))), "past the most: refused");
 }
 
+/// Being shown to guests is not an ask: the words leave it out and the stage says it on its own. A plugin's kept
+/// secrets count its sign-ins apart from its secret settings.
+#[tokio::test]
+async fn guests_are_not_an_ask_and_a_secret_setting_is_not_a_sign_in() {
+    use crate::plugins::ports::{SecretKey, SecretStore};
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.aware", "1.0.0", json!({ "guests": { "aware": true } })));
+    let staged = link(&r, dir.path()).await.unwrap();
+    assert_eq!(staged["guestAware"], json!(true), "{staged}");
+    let keys: Vec<&str> =
+        staged["permissions"].as_array().unwrap().iter().map(|p| p["key"].as_str().unwrap()).collect();
+    assert!(!keys.contains(&"guests"), "{keys:?}");
+    approve(&r, &staged, json!({})).await.unwrap();
+    let key = |name: &str| SecretKey { plugin: PluginId("dev.i.aware".into()), project: None, name: name.into() };
+    let store = r.plugins.manager().unwrap().secrets.clone();
+    SecretStore::set(&*store, &key("setting:token"), "a").unwrap();
+    SecretStore::set(&*store, &key("oauth:github.com"), "b").unwrap();
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    let row = list["plugins"].as_array().unwrap().iter().find(|p| p["id"] == "dev.i.aware").unwrap().clone();
+    assert_eq!((row["data"]["secrets"].clone(), row["data"]["signIns"].clone()), (json!(2), json!(1)), "{row}");
+}
+
 /// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
 /// see that hold it back; marking those shows it, and its row is sent again although only the other one changed.
 #[tokio::test]
