@@ -6,7 +6,7 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder'] as const
 export const FIRST_RUN_VERBS = ['start'] as const
 export type Verb = (typeof VERBS)[number]
 
@@ -18,6 +18,13 @@ export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
 export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', progress: 'agentloft-first-run:progress' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
+/** A plugin id: reverse-DNS, at most 64 characters. */
+const PLUGIN = /^(?=.{1,64}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/
+/** A setting's key, as a manifest declares it. */
+const FIELD_KEY = /^[a-zA-Z][a-zA-Z0-9]{0,40}$/
+/** A stage the daemon minted, and the sha256 of the manifest it holds. */
+const STAGE = /^[A-Za-z0-9_-]{1,128}$/
+const SHA256 = /^[0-9a-f]{64}$/
 
 function exactKeys(o: object, keys: string[]): boolean {
   const own = Object.keys(o)
@@ -65,6 +72,26 @@ export function approveOf(v: unknown): Approve | null {
     if ((scope === 'all') !== (sorted.length === 0)) return null
     return { kind: 'invite', project: v.project, scope, tabs: sorted, expires }
   }
+  if (v.kind === 'install' && exactKeys(v, ['kind', 'stage', 'manifestHash'])) {
+    const { stage, manifestHash } = v
+    return typeof stage === 'string' && STAGE.test(stage) && typeof manifestHash === 'string' && SHA256.test(manifestHash)
+      ? { kind: 'install', stage, manifestHash }
+      : null
+  }
+  const plugin = typeof v.plugin === 'string' && PLUGIN.test(v.plugin) ? v.plugin : null
+  if (v.kind === 'visibility' && exactKeys(v, ['kind', 'plugin', 'project']) && plugin && projectId(v.project))
+    return { kind: 'visibility', plugin, project: v.project }
+  if (v.kind === 'settingsGrant' && plugin) {
+    const inProject = 'project' in v
+    if (!exactKeys(v, inProject ? ['kind', 'plugin', 'project', 'key', 'value'] : ['kind', 'plugin', 'key', 'value'])) return null
+    if (inProject && !projectId(v.project)) return null
+    // A granting setting is a folder, a program or a server (one string), or a program's arguments (a list of them).
+    const { key, value } = v
+    const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 4096
+    const ok = text(value) || (Array.isArray(value) && value.length > 0 && value.length <= 100 && value.every(text))
+    if (typeof key !== 'string' || !FIELD_KEY.test(key) || !ok) return null
+    return { kind: 'settingsGrant', plugin, ...(inProject ? { project: v.project as ProjectId } : {}), key, value: Array.isArray(value) ? [...(value as string[])] : value }
+  }
   return null
 }
 
@@ -87,6 +114,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'openLink':
       return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
     case 'setLoginItem':
+    case 'chooseFolder':
+      // chooseFolder: the preload adds whether the person's click or key is behind it.
       return args.length === 1 && typeof args[0] === 'boolean' ? [args[0]] : null
     case 'start':
       return args.length === 1 && (args[0] === 'login' || args[0] === 'app') ? [args[0]] : null

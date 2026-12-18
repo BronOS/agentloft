@@ -1556,6 +1556,12 @@
           "readonly": true,
           "type": "ClientId"
         },
+        "guest": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "\"read\" | \"write\""
+        },
         "principal": {
           "kind": "property",
           "optional": false,

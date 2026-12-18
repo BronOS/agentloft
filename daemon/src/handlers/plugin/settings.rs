@@ -19,8 +19,7 @@ use super::files::{blocking, host_of};
 use super::storage::{manager, project_for};
 use crate::auth::Links;
 use crate::plugins::ports::{HostKey, SecretKey};
-use crate::plugins::registry::Plugins;
-use crate::plugins::settings::{GrantKind, SettingError};
+use crate::plugins::settings::SettingError;
 use crate::plugins::storage::Scope;
 use crate::router::{Call, Caller, HandlerError, Limit, Router};
 use crate::state::State;
@@ -166,7 +165,6 @@ fn owner_grant(
     };
     approved::<PluginSettingsGrant>(links, s, caller, what, p.approval.as_deref())?;
     let value = (!p.value.is_null()).then_some(&p.value);
-    let before = held_hosts(&m, &p.plugin, project, &p.key);
     let grants = m.settings.grant(&p.plugin.0, fields, project, &p.key, value).map_err(|e| HandlerError(wire(e)))?;
     let kinds: Vec<serde_json::Value> = grants.iter().map(|g| g.kind.as_str().into()).collect();
     crate::audit::plugin(
@@ -175,25 +173,14 @@ fn owner_grant(
         &p.plugin,
         vec![("key", p.key.clone().into()), ("project", project.into()), ("kinds", kinds.into())],
     );
-    // A host the backend may reach is fixed at its start: a change restarts it.
-    if before || grants.iter().any(|g| g.kind == GrantKind::Host) {
-        let restart = s.plugins.hosts.restart(&p.plugin, StopReason::Restart);
-        if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(restart);
-        }
+    // What a backend may reach (folders, programs, hosts) is fixed in Deno's flags at its start: a saved grant, or
+    // one taken away, restarts the backends it serves at once (one project's, or all of them).
+    let restart = s.plugins.hosts.restart_where(&p.plugin, p.project.as_ref(), StopReason::Restart);
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        rt.spawn(restart);
     }
     super::manage::changed(s, &m, &p.plugin);
     Ok(PluginSettingsGrantResult { permission: crate::plugins::words::for_grants(&p.key, &grants) })
-}
-
-/// Whether `key`'s saved value grants a host now.
-fn held_hosts(m: &Plugins, plugin: &PluginId, project: Option<&str>, key: &str) -> bool {
-    let scope = project.map_or(Scope::App, |p| Scope::Project(p.to_string()));
-    m.settings
-        .all_granted(&plugin.0)
-        .unwrap_or_default()
-        .iter()
-        .any(|(sc, k, g)| *sc == scope && k == key && g.kind == GrantKind::Host)
 }
 
 /// The values a backend sees: its project's, merged over the ones for every project; never a secret.

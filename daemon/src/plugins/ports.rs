@@ -116,10 +116,20 @@ pub trait Registry: Send + Sync {
     fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError>;
     /// Ticks on every change to the records.
     fn changes(&self) -> watch::Receiver<u64>;
+    /// The hosts the plugin's `net` grant names for a backend: the manifest's own, and under each `$setting:<key>`
+    /// it names, the hosts an owner saved in that setting (ADR 0027). Never `public`.
+    fn net_hosts(&self, id: &PluginId, _project: Option<&ProjectId>) -> Vec<String> {
+        self.record(id).map(|r| literal_hosts(&r.manifest.capabilities.net)).unwrap_or_default()
+    }
     /// The plugin manager the `plugin.*` handlers act through; none when the registry is not built.
     fn manager(&self) -> Option<Arc<crate::plugins::registry::Plugins>> {
         None
     }
+}
+
+/// The host names a `net` list spells out: not `public` (the daemon's fetch) and not a `$setting:` entry.
+pub fn literal_hosts(net: &[String]) -> Vec<String> {
+    net.iter().filter(|h| *h != "public" && !h.starts_with('$')).cloned().collect()
 }
 
 // ---- the hosts --------------------------------------------------------------------------------------------------

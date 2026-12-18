@@ -5,6 +5,7 @@
 import { panes } from '@agentloft/sdk/layout.ts'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useHere, useWin, type Win } from '../context.ts'
+import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { KindMark, Status } from '../ui/kit.tsx'
 import { itemName, label, tabStatus } from './tabs.ts'
 
@@ -119,6 +120,8 @@ export function Switcher({ open, onClose }: { open: boolean; onClose: () => void
                       {h.top.kind === 'group' ? `❐ in group “${itemName(h.top, tabs)}”` : h.top.kind === 'split' ? `◫ in split “${itemName(h.top, tabs)}”` : ''}
                     </span>
                   </button>
+                  {/* The selected row's plugin buttons ("From <plugin>"), beside it: a button never sits in another. */}
+                  {i === index ? <ActionGroups place="tabSwitch" target={{ terminal: h.t }} onPress={() => ref.current?.close()} /> : null}
                 </li>
               )
             })}

@@ -25,6 +25,7 @@ import { GroupDialogs } from './TabMenu.tsx'
 import { TabRow } from './TabRow.tsx'
 import { openProjects } from './tabs.ts'
 import './bar.css'
+import { BarSlots } from '../plugins/BarSlot.tsx'
 
 /** The window's keys for tabs, projects and Settings; the bar and the centre have them. */
 export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand | 'settings' | 'openProject'> {
@@ -108,6 +109,7 @@ export function Bar() {
         </button>
       ) : null}
       <span className="grow" />
+      <BarSlots />
       <OverlayMark />
       {guest || !project ? null : (
         <button type="button" className="tb wide-only" title={`Guests in ${project.name}`} onClick={() => ask({ kind: 'share' })}>

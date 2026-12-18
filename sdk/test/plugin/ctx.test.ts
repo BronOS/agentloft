@@ -187,10 +187,12 @@ describe('ctx', () => {
     await rpc.invoke('serviceEvent', { name: 'editor', event: 'saved', data: { path: 'a' } }).reply
     assert.deepEqual(heard, [['saved', { path: 'a' }, 'owner']])
 
-    await rejectsWith(ctx.timers.every('fast', 30, () => {}), 'badParams')
+    await ctx.timers.every('fast', 30, () => {}) // the floor is the daemon's: the SDK passes it on
+    assert.deepEqual(rpc.of('host.timers.every')[0]!.params, { name: 'fast', seconds: 30 })
+    await rejectsWith(ctx.timers.every('half', 1.5, () => {}), 'badParams')
     const fired: string[] = []
     await ctx.timers.every('sync', 300, (name) => void fired.push(name))
-    assert.deepEqual(rpc.of('host.timers.every')[0]!.params, { name: 'sync', seconds: 300 })
+    assert.deepEqual(rpc.of('host.timers.every')[1]!.params, { name: 'sync', seconds: 300 })
     await rpc.invoke('timer', { name: 'sync' }).reply
     await ctx.timers.every('sync', 600, (name) => void fired.push(`again ${name}`)) // the same name replaces the last
     await rpc.invoke('timer', { name: 'sync' }).reply

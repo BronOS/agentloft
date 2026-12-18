@@ -1,0 +1,18 @@
+{
+  "api": 2,
+  "id": "dev.agentloft.bench",
+  "name": "Bench",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "project",
+  "main": "main.ts",
+  "capabilities": {},
+  "contributes": {
+    "commands": [
+      {
+        "name": "bench",
+        "summary": "The bench's and the runtime tests' verbs."
+      }
+    ]
+  }
+}
