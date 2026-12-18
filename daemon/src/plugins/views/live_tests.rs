@@ -404,7 +404,8 @@ async fn a_post_reaches_the_backend_with_its_pages_from() {
     w.hosts.reply("view.message", Ok(serde_json::Value::Null));
     let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
     let mine = w.views.attach(attacher(1, false), placement).unwrap();
-    let theirs = w.views.attach(attacher(2, true), placement).unwrap();
+    let ann = guest_of_all_tabs(&w);
+    let theirs = w.views.attach(Attacher { identity: ann, ..attacher(2, true) }, placement).unwrap();
     settle().await;
     post(&w, 1, mine.instance, placement, serde_json::json!({ "n": 1 })).unwrap();
     post(&w, 2, theirs.instance, placement, serde_json::json!("plain")).unwrap();
@@ -566,4 +567,79 @@ async fn a_dirty_close_waits_for_the_person() {
     // Nothing unsaved in an owner's client: it may close at once.
     w.views.dirty(ConnectionId(1), &ViewDirtyParams { placement, instance: first, dirty: false }).unwrap();
     assert!(w.views.ask_close(placement, deadline).await.is_ok(), "a guest's mark holds nothing");
+}
+
+/// Plugin `a` guest-aware, and marked visible to the project's guests when `on`.
+fn mark(w: &World, on: bool) {
+    let mut r = (*w.d.plugin(&PluginId("a".into())).unwrap()).clone();
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["guests"] = serde_json::json!({ "aware": true });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    if on {
+        r.guests.insert(w.p.clone());
+    } else {
+        r.guests.clear();
+    }
+    w.d.set_plugin(Arc::new(r));
+}
+
+/// A guest invited to every tab of the project, who sees plugin `a`.
+fn guest_of_all_tabs(w: &World) -> Identity {
+    use crate::ports::{AccessStore, NewInvite};
+    mark(w, true);
+    let invite = NewInvite {
+        project: w.p.clone(),
+        name: "Ann".into(),
+        scope: crate::access::Scope::All,
+        hash: [1; 32],
+        expires: Time(i64::MAX),
+        by: Identity::LocalShell,
+    };
+    w.d.create_invite(invite).unwrap();
+    Identity::Guest { id: w.d.redeem_invite(&[1; 32], Time(1_000_000), [2; 32]).unwrap().id }
+}
+
+/// §10: "A shrink closes a guest's views before the next post": the guest's instance ends (its backend hears the
+/// disconnect) before a message moves either way.
+#[tokio::test]
+async fn a_shrink_ends_the_instance_before_the_next_post() {
+    let w = world();
+    let ann = guest_of_all_tabs(&w);
+    let mark = |on: bool| mark(&w, on);
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let guest_id = ann.clone();
+    let guest = w.views.attach(Attacher { identity: ann.clone(), ..attacher(2, true) }, placement).unwrap();
+    settle().await;
+    let page = crate::outbox::Outbox::new(ann.clone(), Arc::new(Over(w.d.clone())), Default::default());
+    w.fanout.add_connection(ConnectionId(2), ann, page.clone());
+    let back = |data| agentloft_protocol::HostViewsPostParams {
+        placement,
+        instance: guest.instance,
+        data,
+        re: None,
+        error: None,
+    };
+    w.views.deliver(&key(), back(serde_json::json!(1))).unwrap();
+    assert_eq!(page.queued_text().iter().filter(|t| t.contains("view.message")).count(), 1, "seen while marked");
+    let disconnects = || {
+        w.hosts
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| crate::plugins::fake::kind_of(&c.what) == "view.disconnect")
+            .count()
+    };
+    assert_eq!(disconnects(), 0);
+    mark(false);
+    assert!(w.views.deliver(&key(), back(serde_json::json!(2))).is_err(), "the page is gone");
+    assert_eq!(disconnects(), 1, "its backend heard the end before the post was answered");
+    assert_eq!(page.queued_text().iter().filter(|t| t.contains("view.message")).count(), 1);
+    // The same from the page's side: its own next post finds it ended.
+    mark(true);
+    let again = w.views.attach(Attacher { identity: guest_id.clone(), ..attacher(2, true) }, placement).unwrap();
+    settle().await;
+    mark(false);
+    assert!(post(&w, 2, again.instance, placement, serde_json::json!(3)).is_err(), "not from the page");
+    assert_eq!(disconnects(), 2);
 }
