@@ -29,7 +29,7 @@ pub fn register(r: &mut Router<State>) {
         async move {
             let key = host_of(&call.identity).map_err(HandlerError)?;
             let client = owner_client(call.cause.as_ref(), p.client).map_err(|r| HandlerError(r.wire()))?;
-            let reach = reach(&s, &key.plugin);
+            let reach = reach(&s, &key);
             let grants = SecretGrants {
                 store: s.plugins.secrets.clone(),
                 plugin: key.plugin.clone(),
@@ -71,8 +71,7 @@ pub fn register(r: &mut Router<State>) {
                     project: key.project.clone(),
                 };
                 let oauth = OAuth::sharing(client_of(&s), s.plugins.clock.clone(), PENDING.clone());
-                let done =
-                    oauth.refresh(grant, &reach(&s, &key.plugin), &grants).await.map_err(|r| HandlerError(r.wire()))?;
+                let done = oauth.refresh(grant, &reach(&s, &key), &grants).await.map_err(|r| HandlerError(r.wire()))?;
                 Ok(OAuthToken::from(done))
             }
             .boxed()
@@ -108,15 +107,17 @@ fn grant_id(text: &str) -> Result<&str, OAuthRefusal> {
     if minted { Ok(text) } else { Err(OAuthRefusal::NotFound) }
 }
 
-/// What the plugin's approved manifest lets it sign in at: `capabilities.oauth`, and the hosts named in `net`.
-fn reach(s: &State, plugin: &PluginId) -> Reach {
+/// What the plugin's approved manifest lets it sign in at: `capabilities.oauth`, and the hosts its `net` grant names
+/// (with those an owner saved in a `$setting:` host field).
+fn reach(s: &State, key: &crate::plugins::ports::HostKey) -> Reach {
+    let plugin = &key.plugin;
     let also_https = s.plugins.knobs.net_allow.clone().unwrap_or_default().into_iter().collect();
     let names = s.plugins.knobs.names();
     let Some(record) = s.plugins.registry.record(plugin) else {
         return Reach { also_https, names, ..Reach::default() };
     };
     let caps = &record.manifest.capabilities;
-    let net_hosts = caps.net.iter().filter(|h| *h != "public" && !h.starts_with('$')).cloned().collect();
+    let net_hosts = s.plugins.registry.net_hosts(plugin, key.project.as_ref());
     Reach { oauth_hosts: caps.oauth.clone(), net_hosts, also_https, names }
 }
 

@@ -135,6 +135,7 @@ mod tests {
             client: None,
             project: None,
             chain: (0..7).map(|i| PluginId(format!("dev.example.p{i}"))).collect(),
+            guest: None,
         };
         assert_eq!(chain(Some(&cause), &me).unwrap().len(), 8);
         cause.chain.push(PluginId("dev.example.p7".into()));

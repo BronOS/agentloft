@@ -715,7 +715,16 @@ impl Hosts for Supervisor {
     fn pending(&self, key: &HostKey, call: CallId) -> Option<CallFrom> {
         let host = self.existing(key)?;
         let inner = host.lock();
-        inner.pending.get(&call.0).and_then(|p| p.from.clone())
+        let pending = inner.pending.get(&call.0)?;
+        // A call the daemon started (a timer, a stop hook, a view's lifecycle) has no one's act behind it: what its
+        // handler asks for, the plugin asks for itself.
+        Some(pending.from.clone().unwrap_or_else(|| CallFrom {
+            principal: agentloft_protocol::FromPrincipal::Plugin { plugin: key.plugin.clone() },
+            client: None,
+            project: key.project.clone(),
+            chain: Vec::new(),
+            guest: None,
+        }))
     }
 
     fn hold(&self, key: &HostKey, kind: HoldKind) -> Result<HoldGuard, WireError> {
@@ -745,7 +754,20 @@ impl Hosts for Supervisor {
     }
 
     fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()> {
-        let hosts = self.keys_of(plugin, None);
+        self.restart_where(plugin, None, reason)
+    }
+
+    fn restart_where(
+        &self,
+        plugin: &PluginId,
+        project: Option<&ProjectId>,
+        reason: StopReason,
+    ) -> BoxFuture<'static, ()> {
+        // An app plugin's one backend serves every project: it is the one restarted for any of them.
+        let mut hosts = self.keys_of(plugin, None);
+        if let Some(p) = project {
+            hosts.retain(|h| h.key.project.as_ref().is_none_or(|own| own == p));
+        }
         let me = self.me.clone();
         async move {
             let Some(me) = me.upgrade() else { return };

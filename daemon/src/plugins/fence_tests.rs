@@ -428,3 +428,19 @@ fn a_rename_storm_elsewhere_changes_no_answer() {
     }
     assert!(differed.is_empty(), "{} answers differed, first: {:?}", differed.len(), differed.first());
 }
+
+/// `readOutside` only reads: what it opens cannot be written through, and the file stays as it was.
+#[test]
+fn outside_is_never_written() {
+    use std::io::Write as _;
+    let w = World::new();
+    let home = w.base.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("notes.txt"), "notes").unwrap();
+    let data = w.base.join("data");
+    fs::create_dir(&data).unwrap();
+    let env = OutsideEnv { home: Some(&home), data_dir: &data, fold_case: false };
+    let (mut f, _) = open_outside(&home.join("notes.txt"), &env).unwrap();
+    assert!(f.write_all(b"changed").is_err(), "opened for reading only");
+    assert_eq!(fs::read(home.join("notes.txt")).unwrap(), b"notes");
+}

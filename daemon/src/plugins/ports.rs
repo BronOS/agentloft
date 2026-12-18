@@ -116,10 +116,20 @@ pub trait Registry: Send + Sync {
     fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError>;
     /// Ticks on every change to the records.
     fn changes(&self) -> watch::Receiver<u64>;
+    /// The hosts the plugin's `net` grant names for a backend: the manifest's own, and under each `$setting:<key>`
+    /// it names, the hosts an owner saved in that setting (ADR 0027). Never `public`.
+    fn net_hosts(&self, id: &PluginId, _project: Option<&ProjectId>) -> Vec<String> {
+        self.record(id).map(|r| literal_hosts(&r.manifest.capabilities.net)).unwrap_or_default()
+    }
     /// The plugin manager the `plugin.*` handlers act through; none when the registry is not built.
     fn manager(&self) -> Option<Arc<crate::plugins::registry::Plugins>> {
         None
     }
+}
+
+/// The host names a `net` list spells out: not `public` (the daemon's fetch) and not a `$setting:` entry.
+pub fn literal_hosts(net: &[String]) -> Vec<String> {
+    net.iter().filter(|h| *h != "public" && !h.starts_with('$')).cloned().collect()
 }
 
 // ---- the hosts --------------------------------------------------------------------------------------------------
@@ -225,6 +235,17 @@ pub trait Hosts: Send + Sync {
     fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()>;
     /// Stops a plugin's backends, then starts again those still held.
     fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()>;
+    /// As [`Hosts::restart`], narrowed to the backend that serves `project` (a project plugin's backend there, an app
+    /// plugin's one backend); none: all of them.
+    fn restart_where(
+        &self,
+        plugin: &PluginId,
+        project: Option<&ProjectId>,
+        reason: StopReason,
+    ) -> BoxFuture<'static, ()> {
+        let _ = project;
+        self.restart(plugin, reason)
+    }
     /// The daemon is exiting: stop every backend by `by`.
     fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()>;
     /// A running backend's subscriptions.

@@ -48,11 +48,25 @@ pub struct CallFrom {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<PluginId>>")]
     pub chain: Vec<PluginId>,
+    /// Set on a call a guest's act started further up a service chain (the principal is then the consumer plugin):
+    /// the backend is narrowed for it as for that guest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub guest: Option<GuestAccess>,
 }
 
 impl CallFrom {
-    /// A cause a guest's act started: the daemon narrows what the backend may do for it.
+    /// A cause a guest's act started, here or further up a service chain: the daemon narrows what the backend may do
+    /// for it.
     pub fn is_guest(&self) -> bool {
-        matches!(self.principal, FromPrincipal::Guest { .. })
+        matches!(self.principal, FromPrincipal::Guest { .. }) || self.guest.is_some()
+    }
+
+    /// The guest's access a cause carries, if a guest's act started it.
+    pub fn guest_access(&self) -> Option<GuestAccess> {
+        match self.principal {
+            FromPrincipal::Guest { access } => Some(access),
+            _ => self.guest,
+        }
     }
 }

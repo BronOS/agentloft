@@ -129,3 +129,41 @@ async fn the_log_tail_is_the_plugins_own_lines() {
     let guest = call(&r, &f.state, crate::state::guest(1), "plugin.log", json!({"plugin": APP})).await;
     assert_eq!(guest.unwrap_err().code, ErrorCode::Refused);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_restart_with_a_project_restarts_only_that_backend() {
+    const PROJ: &str = "dev.example.proj";
+    let record = test_record(PROJ, PluginScope::Project, &["p1", "p2"], Rights::default());
+    let registry = Arc::new(OneRecord::of(record.clone(), "/pkg".into(), "/data".into()));
+    let launch = Arc::new(FakeLaunch::default());
+    *launch.script.lock().unwrap() = Script::on(|_, _| Act::Reply(Ok(json!({}))));
+    let wire = Arc::new(DirectWire::default());
+    let sup = Supervisor::new(
+        registry,
+        launch.clone(),
+        wire.clone(),
+        Arc::new(crate::ports::SystemClock),
+        Timings::from_knobs(&Default::default()),
+    );
+    let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    let f = fake_with_plugins(&["p1", "p2"], vec![record], sup.clone());
+    let r = router();
+    // Both backends running and held.
+    let mut holds = Vec::new();
+    for (n, p) in ["p1", "p2"].into_iter().enumerate() {
+        let key = HostKey { plugin: PluginId(PROJ.into()), project: Some(ProjectId(p.into())) };
+        let what = CallPayload::Action { action: "go".into(), target: ActionTarget::Project(ProjectId(p.into())) };
+        sup.call(key.clone(), what, None, Instant::now() + Duration::from_secs(5)).await.unwrap();
+        holds.push(sup.hold(&key, crate::plugins::ports::HoldKind::Timer(format!("t{n}"))).unwrap());
+    }
+    let started =
+        || launch.starts.lock().unwrap().iter().filter_map(|k| k.project.clone()).map(|p| p.0).collect::<Vec<_>>();
+    assert_eq!(started(), ["p1", "p2"]);
+    let restart = json!({"plugin": PROJ, "project": "p1"});
+    call(&r, &f.state, crate::state::owner(), "plugin.restart", restart).await.unwrap();
+    assert_eq!(started(), ["p1", "p2", "p1"], "only p1's backend");
+    call(&r, &f.state, crate::state::owner(), "plugin.restart", json!({"plugin": PROJ})).await.unwrap();
+    let mut last: Vec<String> = started()[3..].to_vec();
+    last.sort();
+    assert_eq!(last, ["p1", "p2"], "without a project: all of them");
+}
