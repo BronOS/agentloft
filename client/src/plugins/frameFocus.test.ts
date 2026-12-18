@@ -77,6 +77,30 @@ describe('focus entering a plugin’s frame', () => {
     expect(document.activeElement).toBe(term)
   })
 
+  it('a Tab into a frame lets that one move through: its keyup goes to the page, and later grabs are still caught', { timeout: 2000 }, () => {
+    term.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    pageTakesFocus()
+    expect(document.activeElement).toBe(frame)
+    // No keyup here: the page got it. The person goes back to the terminal; the page grabs again.
+    term.focus()
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+  })
+
+  it('a pointer resting on a frame while the person types elsewhere lets no grab through', { timeout: 2000 }, () => {
+    term.focus()
+    over(frame)
+    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+    // The pointer comes over the frame anew, and the person clicks in it: that move stays.
+    over(term)
+    over(frame)
+    pageTakesFocus()
+    expect(document.activeElement).toBe(frame)
+  })
+
   it('stays when the window itself moved it there (a view opened with the keys), and only that once', { timeout: 2000 }, () => {
     term.focus()
     giveFrameFocus(frame)
