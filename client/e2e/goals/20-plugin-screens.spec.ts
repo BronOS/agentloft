@@ -116,7 +116,7 @@ test('add from a folder: the daemon’s words, run first; then the next step and
   const m = await addMenu(page)
   await m.getByRole('menuitem', { name: /From a folder/ }).click()
   const pick = page.getByRole('dialog', { name: 'Add a plugin from a folder' })
-  await pick.getByLabel('Folder on this Mac').fill(runtimeDir)
+  await pick.getByLabel('Folder on this computer').fill(runtimeDir)
   await pick.getByRole('button', { name: 'Read the folder' }).click()
 
   const approve = page.getByRole('dialog', { name: 'Add Test runtime from a folder?' })
@@ -130,7 +130,8 @@ test('add from a folder: the daemon’s words, run first; then the next step and
   await expect(add).toBeEnabled()
   await add.click()
 
-  await expect(page.getByText(/Installed and turned on in harbor/)).toBeVisible()
+  // The next step says where it is on: "Installed", or for a folder "added" (the mock-up's own words for each).
+  await expect(page.getByText(/(Installed|added) and turned on in harbor/).first()).toBeVisible()
   await page.getByRole('button', { name: 'Run the check' }).click()
   await expect(page.getByText('The probe answers.')).toBeVisible()
   // On in harbor only (a new project starts with no plugin on).

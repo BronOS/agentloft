@@ -16,6 +16,9 @@ function send(msg) {
   view.post(msg).catch((e) => show('sent', `refused ${e?.code ?? e}`))
 }
 
+// The window connects the page first: `view.host`, `size`, `from` and `theme` are known once this resolves.
+await view.ready
+
 function describe() {
   show('host', view.host)
   show('size', `${view.size.width}x${view.size.height}`)
