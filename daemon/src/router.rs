@@ -78,9 +78,15 @@ pub struct Call {
     pub cause: Option<CallFrom>,
     pub deadline: Instant,
     after: Arc<Mutex<Afters>>,
+    by_ticket: bool,
 }
 
 impl Call {
+    /// Whether this call's connection signed in by a window ticket (as [`Caller::is_by_ticket`]).
+    pub fn is_by_ticket(&self) -> bool {
+        self.by_ticket
+    }
+
     /// Runs `f` right after this call's answer is queued, if it succeeded.
     pub fn after_response(&self, f: impl FnOnce() + Send + 'static) {
         self.after.lock().expect("call lock").push(Box::new(f));
@@ -374,6 +380,7 @@ impl<S: Lookup + 'static> Router<S> {
                 cause,
                 deadline,
                 after: after.clone(),
+                by_ticket: caller.is_by_ticket(),
             };
             let (who, connection) = (caller.identity.clone(), caller.connection);
             let handler = handler.clone();
@@ -738,7 +745,11 @@ mod tests {
             .collect();
         assert!(widening.contains(&"access.pairLink") && widening.contains(&"access.invite"), "{widening:?}");
         for method in widening {
-            let err = r.dispatch(&s, &window, method, sample(method)).unwrap_err();
+            // Deferred methods (an update stops the old version first) answer through `handle`.
+            let err = match r.handle(&s, &window, method, sample(method), Ask::default()).answer {
+                Answer::Now(answer) => answer.unwrap_err(),
+                Answer::Later { future, .. } => future.await.0.unwrap_err(),
+            };
             assert_eq!(err.code, ErrorCode::Refused, "{method}");
         }
     }

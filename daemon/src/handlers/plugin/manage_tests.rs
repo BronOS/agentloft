@@ -1,7 +1,7 @@
 //! Installs through the router: a linked folder and git tags (the real git, `file://` in a debug build), the stage
 //! and its approval, an update, uninstall, and the index's revocations.
 
-use agentloft_protocol::{ErrorCode, PluginId, SettingChange, WireError};
+use agentloft_protocol::{ErrorCode, PluginId, SettingChange, StopReason, WireError};
 use serde_json::{Value, json};
 
 use super::super::storage::tests::{Rig, rig, rig_full, rig_with};
@@ -176,7 +176,9 @@ async fn uninstall_stops_the_backends_and_says_so() {
     r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.t.gone", "deleteData": true })).await.unwrap();
     tokio::task::yield_now().await;
     let stops = r.hosts.inner.stops.lock().unwrap().clone();
-    assert_eq!(stops, [(PluginId("dev.t.gone".into()), None, agentloft_protocol::StopReason::Uninstall)]);
+    let gone = (PluginId("dev.t.gone".into()), None, agentloft_protocol::StopReason::Uninstall);
+    // The stop waited for before the removal, and one after it for a backend a call started meanwhile.
+    assert_eq!(stops, [gone.clone(), gone]);
     assert!(r.plugins.row(&PluginId("dev.t.gone".into())).is_none());
     let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
     assert_eq!(list["plugins"], json!([]));
@@ -274,6 +276,11 @@ async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
     r.fanout.add(owner(), crate::outbox::Outbox::new(owner(), r.state.clone(), Default::default()));
     assert!(super::index_tick(&r.state).await);
     assert!(r.plugins.record(&id).is_none(), "the revocation stopped it");
+    let stops = r.hosts.stops.lock().unwrap().clone();
+    assert!(
+        stops.iter().any(|(p, _, row)| p == &id && row.as_deref() == Some("Ok 1.0.0")),
+        "stopped while still installed, before the revocation is recorded: {stops:?}"
+    );
     assert!(!super::index_tick(&r.state).await, "fresh: no second fetch");
 }
 
@@ -500,4 +507,25 @@ async fn plugin_link_expands_tilde_with_the_daemons_home() {
     let r = rig(&[]);
     let e = r.call(&owner(), "plugin.link", json!({ "path": "~/agentloft-no-such-folder-7f3c" })).await.unwrap_err();
     assert_eq!((e.code, e.message.as_str()), (ErrorCode::BadParams, "no such folder"));
+}
+
+/// Uninstall and update stop the backend and wait for it before anything is recorded: its stop hook still runs under
+/// the version it is (D77's order); an update then closes the old version's placements.
+#[tokio::test]
+async fn uninstall_and_update_stop_the_backend_first() {
+    let views = std::sync::Arc::new(SettingsViews::default());
+    let r = rig_full(&[], false, None, Some(views.clone()));
+    let _ = views.records.set(r.plugins.clone());
+    let dir = folder(&manifest("dev.i.order", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let id = PluginId("dev.i.order".into());
+    std::fs::write(dir.path().join("plugin.json"), manifest("dev.i.order", "1.0.1", json!({})).to_string()).unwrap();
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let stops = r.hosts.stops.lock().unwrap().clone();
+    assert_eq!(stops[0], (id.clone(), StopReason::Update, Some("Ok 1.0.0".into())), "the old version stops first");
+    let after = stops.len();
+    assert!(views.removed.lock().unwrap().iter().any(|(p, _)| p == &id), "the old version's placements close");
+    r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.i.order", "deleteData": false })).await.unwrap();
+    let stops = r.hosts.stops.lock().unwrap().clone();
+    assert_eq!(stops[after], (id, StopReason::Uninstall, Some("Ok 1.0.1".into())), "stopped while still installed");
 }
