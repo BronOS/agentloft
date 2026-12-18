@@ -71,6 +71,9 @@ The conventions of `ctx`:
 - **Caps refuse, never cut.** A message over 1 MiB, a file over `maxBytes`, a fifth command at once: the call rejects
   with `limited`, nothing is truncated (the one exception is `processes.exec`'s `maxOutputBytes`, which says
   `truncated`).
+- **A write grant is trust to put code there.** A plugin that may write a folder (a project, a setting folder) can
+  already change what runs from it, such as its build scripts; the daemon's fence does not look for programs planted
+  there.
 - **`watch` is state, `on` is happenings.** A watch calls back with the current state first (a store's entries, a
   folder's listing, the list of projects), then each change. `on` hears events from the moment it is registered.
 - **Creating calls return handles** whose promises (`closed`, `ended`, `status`) settle once and never reject. A
@@ -83,7 +86,9 @@ The conventions of `ctx`:
 daemon. While a handler runs, every `ctx` call it makes, across `await`, timers and promise chains, carries its
 cause, so the daemon can treat a click-driven `links.open` as the person's. **The cause ends when the handler
 answers**: work it leaves behind (a timer, a promise, a listener that fires later) acts as the plugin itself, with
-the plugin's own grants, so a guest's call never widens them. Do what the person asked before you return. Once a
+the plugin's own grants, and `ctx.origin()` there is `null`. **A guest's call ends outright**: work left behind by a
+call a guest caused (theirs, or another plugin's made for them) has its `ctx` calls rejected with `cancelled` (reason
+`callEnded`), so a guest's act never reaches the plugin's own grants. Do what was asked before you return. Once a
 call is aborted (its caller cancelled, or its deadline passed), the handler's further `ctx` calls reject with
 `cancelled`. `ctx.origin()` returns the handler's `From`, or `null` for the plugin's own work. A service call another plugin makes for a guest arrives with that plugin as the
 principal and `from.guest` set to the guest's access: your calls for it are narrowed as for that guest. **This is cooperative**: it helps a well-meaning plugin act as the person asked; it

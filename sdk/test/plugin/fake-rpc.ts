@@ -6,6 +6,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Rpc } from '../../../deno-host/src/ctx/host.ts'
 import type { From } from '../../src/plugin.gen.ts'
+import { AgentloftError } from '../../src/plugin/errors.ts'
 
 export interface Recorded {
   readonly method: string
@@ -22,7 +23,7 @@ export class FakeRpc implements Rpc {
   readonly answers = new Map<string, Answer>()
   readonly written = new Map<number, Uint8Array[]>()
   readonly readable = new Map<number, Uint8Array[]>()
-  #als = new AsyncLocalStorage<{ from: From | undefined; call: number }>()
+  #als = new AsyncLocalStorage<{ from: From | undefined; call: number; signal: AbortSignal }>()
   #handlers = new Map<string, (payload: unknown, from: From | undefined, signal: AbortSignal) => unknown>()
   #listeners = new Map<number, (data: unknown) => void>()
   #held = new Map<number, unknown[]>()
@@ -47,7 +48,15 @@ export class FakeRpc implements Rpc {
     const store = this.#als.getStore()
     const p = (params ?? {}) as Record<string, unknown>
     const rec: { -readonly [K in keyof Recorded]: Recorded[K] } = { method, params: p }
-    if (store !== undefined && this.#running.has(store.call)) rec.for = store.call
+    if (store !== undefined) {
+      const running = this.#running.has(store.call)
+      // Refused here, as the real core does: an aborted call's handler, and work a guest's call left behind.
+      if (running && store.signal.aborted) throw new AgentloftError('cancelled', 'the call was aborted')
+      if (!running && guestCaused(store.from)) {
+        throw new AgentloftError('cancelled', "the guest's call has ended", { reason: 'callEnded' })
+      }
+      if (running) rec.for = store.call
+    }
     if (options?.timeoutMs !== undefined) rec.timeoutMs = options.timeoutMs
     this.calls.push(rec)
     await Promise.resolve()
@@ -97,7 +106,7 @@ export class FakeRpc implements Rpc {
     const reply =
       handler === undefined
         ? Promise.reject(Object.assign(new Error(`no handler for ${kind}`), { code: 'unavailable' }))
-        : this.#als.run({ from, call: id }, async () => {
+        : this.#als.run({ from, call: id, signal: ac.signal }, async () => {
             this.#running.add(id)
             try {
               return await handler(payload, from, ac.signal)
@@ -136,6 +145,9 @@ export class FakeRpc implements Rpc {
     return this.calls.filter((c) => c.method === method)
   }
 }
+
+/** A guest's own call, or another plugin's service call made for a guest. */
+const guestCaused = (from: From | undefined) => from !== undefined && (from.principal.kind === 'guest' || from.guest != null)
 
 export const OWNER: From = { principal: { kind: 'owner' }, client: 7 }
 export const GUEST: From = { principal: { kind: 'guest', access: 'read' }, client: 9 }
