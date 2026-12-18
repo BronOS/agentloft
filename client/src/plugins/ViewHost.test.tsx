@@ -52,6 +52,9 @@ const LAYOUT: Layout = {
   slots: [8],
 }
 
+/** The daemon's answer to an attach, as it always gives one: a test that does not answer it itself gets this. */
+const ATTACHED = { instance: 1, url: '/v/tk0/dev.x.review@1.0.0/views/review/index.html', nonce: 'n0', from: { kind: 'person' } }
+
 function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; live?: boolean; answer?: (m: string, p: unknown) => unknown }) {
   const closed: number[] = []
   const win: Win = {
@@ -73,7 +76,12 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; liv
         <HostsContext.Provider value={hosts}>{ui}</HostsContext.Provider>
       </HereContext.Provider>
     </WinContext.Provider>,
-    { guest: opts.guest ?? false, live: opts.live ?? true, views: opts.views, ...(opts.answer ? { answer: opts.answer as never } : {}) },
+    {
+      guest: opts.guest ?? false,
+      live: opts.live ?? true,
+      views: opts.views,
+      answer: ((m: string, p: unknown) => opts.answer?.(m, p) ?? (m === 'view.attach' ? ATTACHED : undefined)) as never,
+    },
   )
   return { ...r, closed, hosts }
 }
@@ -220,7 +228,7 @@ describe('a plugin’s settings view', () => {
         <SettingsView placement={9} />
         <section className="al-set-group" aria-label="Permissions" />
       </>,
-      { live: true, views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })] },
+      { live: true, views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })], answer: ((m: string) => (m === 'view.attach' ? ATTACHED : {})) as never },
     )
     expect(screen.getByRole('region', { name: 'Rules' }).nextElementSibling).toBe(screen.getByRole('region', { name: 'Permissions' }))
   })
