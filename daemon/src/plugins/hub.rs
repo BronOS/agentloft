@@ -1,0 +1,70 @@
+//! The hub: one of each plugin-runtime port, held by the state. [`Hub::real`] builds each from its area's own
+//! `build` (an area not built yet answers with [`super::fake::NotBuilt`]); [`Hub::fake`] is every port refusing,
+//! for tests to replace what they need.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::knobs::Knobs;
+use super::ports::*;
+use crate::ports::Clock;
+
+/// What the areas are built from.
+#[derive(Clone)]
+pub struct Deps {
+    /// The data folder (the plugin folders are under it: `agentloft_protocol::paths::plugin_dirs`).
+    pub data: PathBuf,
+    pub clock: Arc<dyn Clock>,
+    pub knobs: Arc<Knobs>,
+    /// The records in the domain's memory.
+    pub records: Arc<dyn PluginRecords>,
+}
+
+#[derive(Clone)]
+pub struct Hub {
+    pub registry: Arc<dyn Registry>,
+    pub hosts: Arc<dyn Hosts>,
+    pub streams: Arc<dyn Streams>,
+    pub fence: Arc<dyn Fence>,
+    pub blobs: Arc<dyn Blobs>,
+    pub effects: Arc<dyn Effects>,
+    pub views: Arc<dyn Views>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub clock: Arc<dyn Clock>,
+    pub knobs: Arc<Knobs>,
+}
+
+impl Hub {
+    /// The daemon's hub: each area's own build.
+    pub fn real(deps: &Deps) -> Hub {
+        Hub {
+            registry: super::registry::build(deps),
+            hosts: super::supervisor::build(deps),
+            streams: super::link::build(deps),
+            fence: super::fence::build(deps),
+            blobs: super::blobs::build(deps),
+            effects: super::effects::build(deps),
+            views: super::views::build(deps),
+            secrets: super::secret_store::build(deps),
+            clock: deps.clock.clone(),
+            knobs: deps.knobs.clone(),
+        }
+    }
+
+    /// Every port refusing (no plugin is installed, nothing runs).
+    pub fn fake() -> Hub {
+        let no = Arc::new(super::fake::NotBuilt);
+        Hub {
+            registry: no.clone(),
+            hosts: no.clone(),
+            streams: no.clone(),
+            fence: no.clone(),
+            blobs: no.clone(),
+            effects: no.clone(),
+            views: no.clone(),
+            secrets: no,
+            clock: Arc::new(crate::ports::SystemClock),
+            knobs: Arc::default(),
+        }
+    }
+}

@@ -9,7 +9,7 @@ use crate::methods::TerminalId;
 
 /// A plugin's id: reverse-DNS, `[a-z0-9-]+(\.[a-z0-9-]+)+`, at most 64 characters. It keys storage, secrets and
 /// grants for the plugin's life. `agentloft.*` is reserved for plugins bundled with the daemon.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema)]
 pub struct PluginId(pub String);
 
 /// A view's place in a project (a tab, a zone, a slot, an overlay) or a plugin's standing settings view: minted from a
