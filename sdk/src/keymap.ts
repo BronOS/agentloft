@@ -104,6 +104,22 @@ function coreKeys(id: CommandId, preset: Preset, mac: boolean, desktop: boolean)
   return chords.filter((x): x is string => x !== null).map(parse)
 }
 
+/** Every chord the app takes in a window like this one: its commands' (a terminal's own excepted) and the New tab
+ * menu's entries'. A plugin page forwards these to the app instead of using them. */
+export function appKeys(w: Where): Shortcut[] {
+  const out = COMMAND_IDS.filter((id) => !isTerminalCommand(id)).flatMap((id) => coreKeys(id, w.preset, w.mac, w.desktop))
+  for (const e of w.entries) {
+    const c = chord(e.shortcut, w.preset)
+    if (c) out.push(c)
+  }
+  return out
+}
+
+/** The same keys pressed: one code, the same modifiers. */
+export function sameKeys(a: Shortcut, b: Shortcut): boolean {
+  return a.code === b.code && a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift && a.meta === b.meta
+}
+
 /**
  * The keys an entry's shortcut is under a preset: its ⌘ becomes the preset's main key; Ctrl, Alt and Shift stay.
  * `null`: it would be Ctrl+C, D or Z, which always reach the program.

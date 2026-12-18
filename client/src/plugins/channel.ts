@@ -118,6 +118,8 @@ export interface ChannelOptions {
   onMessage: (m: FromPage, gesture: boolean) => void
   /** The frame loaded a second time: the page went to another address. */
   onLeft: () => void
+  /** The port was handed over: the page holds its first state. */
+  onReady?: () => void
   inbox?: Inbox
   activation?: Activation
 }
@@ -155,6 +157,7 @@ export function openChannel(o: ChannelOptions): Channel {
     // The init goes first, queued on the port before the page holds it.
     port.postMessage({ t: 'init', ...o.init() } satisfies ToPage)
     win.postMessage({ type: 'al-port' }, '*', [ch.port2])
+    o.onReady?.()
   }
   const onLoad = () => {
     loads += 1

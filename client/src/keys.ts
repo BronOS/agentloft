@@ -3,7 +3,7 @@
 // terminal's own key handler reads the same one, so the two never disagree about a key.
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
-import { isTerminalCommand, type CommandHandlers, type CommandId, type EntryId, type TerminalCommand } from '@agentloft/sdk/commands.ts'
+import { isTerminalCommand, type CommandHandlers, type CommandId, type EntryId, type Shortcut, type TerminalCommand } from '@agentloft/sdk/commands.ts'
 import { resolve, type Hit, type Where } from '@agentloft/sdk/keymap.ts'
 
 function onMac(): boolean {
@@ -75,13 +75,17 @@ export function handle(e: Press, hit: Hit | null, handlers: () => CommandHandler
  * same handlers (the menu shows a key but never takes it, so each reaches the page once); returns their removal. */
 export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => void): () => void {
   active = handlers
+  activeEntry = entry
   const onKey = (e: KeyboardEvent) => void handle(e, resolve(e, current), handlers, entry)
   addEventListener('keydown', onKey, { capture: true })
   const offMenu = bridge?.onCommand((id) => {
     if (!isTerminalCommand(id) && !ownDialogOpen()) handlers()[id]?.()
   })
   return () => {
-    if (active === handlers) active = null
+    if (active === handlers) {
+      active = null
+      activeEntry = null
+    }
     removeEventListener('keydown', onKey, { capture: true })
     offMenu?.()
   }
@@ -89,6 +93,19 @@ export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => 
 
 /** The handlers of the window listening now. */
 let active: (() => CommandHandlers) | null = null
+let activeEntry: ((id: EntryId) => void) | null = null
+
+/**
+ * An app chord a plugin page forwarded: it acts as the same keys pressed here would. Only from the frame that has the
+ * focus (the caller checks), so it is the person's own key press, handed on; it is the client's key table that decides
+ * what it does, never the page.
+ */
+export function forwardedChord(s: Shortcut): Hit | null {
+  if (!active || !activeEntry) return null
+  const key = { code: s.code, key: '', ctrlKey: s.ctrl, altKey: s.alt, shiftKey: s.shift, metaKey: s.meta, repeat: false }
+  const press = { isTrusted: true, isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} }
+  return handle(press, resolve(key, current), active, activeEntry)
+}
 
 /** Runs one of the window's commands as its key would: for a menu item that offers the same command. */
 export function runCommand(id: Exclude<CommandId, TerminalCommand>): void {
