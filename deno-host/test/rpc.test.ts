@@ -246,3 +246,64 @@ Deno.test("a reply keeps the SDK's AgentloftError: its code and reason", () => {
   // Any other Error is still `failed`, with its message only.
   assertEquals(replyError(new Error("boom")), { code: "failed", message: "boom" });
 });
+
+Deno.test("a method's own longest wait holds: oauth.authorize waits up to 5 min", async () => {
+  const f = fake();
+  f.rpc.call("host.oauth.authorize", {}, { timeoutMs: 300_000 });
+  assertEquals(f.sent[0].timeoutMs, 300_000);
+  await assertRejects(
+    () => f.rpc.call("host.oauth.authorize", {}, { timeoutMs: 300_001 }),
+    AgentloftError,
+    "timeoutMs",
+  );
+  await assertRejects(() => f.rpc.call("host.notify", {}, { timeoutMs: 60_001 }), AgentloftError, "timeoutMs");
+});
+
+Deno.test("once a handler's signal is aborted, its further calls are cancelled here", async () => {
+  const f = fake();
+  let late: Promise<unknown> | undefined;
+  let release!: () => void;
+  f.rpc.handle("action", async (_p, _from, signal) => {
+    await new Promise<void>((r) => release = r);
+    assertEquals(signal.aborted, true);
+    late = f.rpc.call("host.notify", { text: "after the abort" });
+    late.catch(() => {});
+  });
+  f.rpc.open();
+  f.event(7, "action");
+  await until(() => release !== undefined);
+  f.event(8, "abort", { call: 7 });
+  release();
+  await until(() => late !== undefined);
+  const e = await assertRejects(() => late!, AgentloftError);
+  assertEquals((e as AgentloftError).code, "cancelled");
+  assertEquals(f.sent.filter((s) => s.method === "host.notify").length, 0, "nothing was sent");
+});
+
+Deno.test("a call held until open is dropped on its abort, and skipped once its deadline passed", async () => {
+  const sent: Sent[] = [];
+  const link = { send: (t: string) => sent.push(JSON.parse(t)), streams: {} } as unknown as Link;
+  let now = 1_000;
+  const rpc = new Rpc(link, () => now);
+  const ran: number[] = [];
+  rpc.handle("action", (p) => {
+    ran.push((p as { n: number }).n);
+    return {};
+  });
+  const event = (call: number, kind: string, payload: unknown, deadline: number) =>
+    rpc.receive(JSON.stringify({
+      type: "event",
+      topic: "plugin.call",
+      seq: call,
+      data: { call, kind, from: { principal: { kind: "owner" } }, deadline, payload },
+    }));
+  event(1, "action", { n: 1 }, 10_000);
+  event(2, "action", { n: 2 }, 2_000);
+  event(3, "action", { n: 3 }, 10_000);
+  event(4, "abort", { call: 3 }, 0);
+  now += 5_000;
+  rpc.open();
+  await until(() => ran.length >= 1);
+  await tick();
+  assertEquals(ran, [1], "2 was past its deadline, 3 was aborted");
+});

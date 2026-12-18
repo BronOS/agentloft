@@ -2,7 +2,7 @@
 // `ctx` namespaces (deno-host/src/ctx/) are built on:
 //
 //   call(method, params, { signal?, timeoutMs? })  a request; `for` is added from the running handler's cause,
-//                                                  while that handler runs
+//                                                  while that handler runs; cancelled here once its signal aborted
 //   handle(kind, cb)                               the handler of a `plugin.call` kind
 //   onSignal(sub, cb)                              a watch's or a handle's events (`signal { sub, data }`)
 //   current()                                      the running handler's From, or null
@@ -10,7 +10,8 @@
 //
 // Kinds the daemon does not wait on (no reply is sent): view.disconnect, view.shown, view.hidden, abort, signal.
 // Every other kind is answered with `host.reply` when its handler returns or throws; `abort { call }` aborts that
-// handler's signal. Calls arrive only after `activate` has resolved: until then they wait here.
+// handler's signal. Calls arrive only after `activate` has resolved: until then they wait here (an aborted one is
+// dropped, one past its deadline skipped).
 
 import { type Cause, currentCause, type From, runFor, runOwn } from "./context.ts";
 import type { Link } from "./link.ts";
@@ -50,6 +51,8 @@ export const UNANSWERED = new Set(["view.disconnect", "view.shown", "view.hidden
 /** The default and the longest wait of a call (the daemon's own limits decide; these only shape the request). */
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const MAX_TIMEOUT_MS = 60_000;
+/** The methods whose longest wait is another (the daemon's own limits match): `oauth.authorize` waits for a person. */
+const MAX_TIMEOUT_OF: Record<string, number> = { "host.oauth.authorize": 5 * 60_000 };
 
 /** Signals that arrive before their listener are kept this long, for at most this many subs and this many per sub. */
 export const HELD_MS = 10_000;
@@ -112,8 +115,8 @@ export class Rpc {
   /** Signals for a sub nobody listens to yet (a watch's answer and its first signal race), kept HELD_MS. */
   #heldSignals = new Map<number, { at: number; data: unknown[] }>();
   #now: () => number;
-  /** Calls that came before `open()`. */
-  #held: PluginCall[] | null = [];
+  /** Calls that came before `open()`, with when each came. */
+  #held: { c: PluginCall; at: number }[] | null = [];
   #ended = false;
 
   constructor(link: Link, now: () => number = Date.now) {
@@ -157,7 +160,13 @@ export class Rpc {
   open(): void {
     const held = this.#held ?? [];
     this.#held = null;
-    for (const c of held) this.#dispatch(c);
+    const now = this.#now();
+    for (const { c, at } of held) {
+      // One whose deadline passed meanwhile is over at the daemon: it is not run late.
+      const left = (c.deadline ?? 0) > 0 ? c.deadline! - (now - at) : 0;
+      if ((c.deadline ?? 0) > 0 && left <= 0) continue;
+      this.#dispatch(left > 0 ? { ...c, deadline: left } : c);
+    }
   }
 
   /** The link ended: every pending call rejects, every handler is aborted. */
@@ -172,13 +181,19 @@ export class Rpc {
   /** A request to the daemon, for the running handler's cause if there is one. */
   call<R = unknown>(method: string, params: unknown = {}, opts: CallOptions = {}): Promise<R> {
     if (this.#ended) return Promise.reject(new AgentloftError("unavailable", "the link to the daemon ended"));
-    if (opts.timeoutMs !== undefined && !(opts.timeoutMs > 0 && opts.timeoutMs <= MAX_TIMEOUT_MS)) {
-      return Promise.reject(new AgentloftError("badParams", `timeoutMs must be 1 to ${MAX_TIMEOUT_MS}`));
+    const max = MAX_TIMEOUT_OF[method] ?? MAX_TIMEOUT_MS;
+    if (opts.timeoutMs !== undefined && !(opts.timeoutMs > 0 && opts.timeoutMs <= max)) {
+      return Promise.reject(new AgentloftError("badParams", `timeoutMs must be 1 to ${max}`));
     }
     if (opts.signal?.aborted) return Promise.reject(new AgentloftError("cancelled", "aborted before it was sent"));
+    const cause = currentCause();
+    // A handler whose call was aborted (by its caller or its deadline) does no more for it, nor does its work left
+    // behind (D96).
+    if (cause?.signal.aborted) {
+      return Promise.reject(new AgentloftError("cancelled", "the call this work was for was aborted"));
+    }
     const id = this.#next;
     this.#next = this.#next >= 0x7fffffff ? 1 : this.#next + 1;
-    const cause = currentCause();
     const request: Record<string, unknown> = { type: "request", id, method, params };
     // Work a handler started may outlive it (a timer, a promise, a listener): once the call is answered it is no
     // longer pending at the daemon, which would refuse a `for` naming it, so that work acts as the plugin itself.
@@ -258,9 +273,11 @@ export class Rpc {
     if (c.kind === "abort") {
       const { call } = (c.payload ?? {}) as { call: number };
       this.#running.get(call)?.abort(new AgentloftError("cancelled", "the caller cancelled"));
+      // One still held is dropped: it never runs.
+      if (this.#held) this.#held = this.#held.filter((h) => h.c.call !== call);
       return;
     }
-    if (this.#held) this.#held.push(c);
+    if (this.#held) this.#held.push({ c, at: this.#now() });
     else this.#dispatch(c);
   }
 
