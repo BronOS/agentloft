@@ -9,7 +9,7 @@
 //! - Size changes reach every viewer as `terminal.size` in order with its output frames: a resize is an item in the
 //!   terminal's subscription stream, so the forwarding task sends the event between the right chunks.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -86,6 +86,8 @@ pub struct Live {
     /// viewers' lock: `state.sync` reads every tab's state, and a viewer can hold that lock while it waits for a
     /// terminal digesting output. With it, whether a close had begun when the program ended (`closed`).
     exit: std::sync::OnceLock<(Option<i32>, bool)>,
+    /// Where an owner viewer counts its project as shown; set once the run is registered.
+    shown: std::sync::OnceLock<Arc<ShownProjects>>,
 }
 
 #[derive(Default)]
@@ -123,6 +125,61 @@ struct Viewer {
     resyncs: Arc<AtomicU32>,
     /// Its snapshot is queued: events go to it from here on, after the snapshot.
     started: bool,
+    /// An owner's viewer counts its project as shown while it exists.
+    _shown: Option<ShownGuard>,
+}
+
+/// The projects where an owner connection watches a terminal, published on a watch (the plugin backends' idle rules
+/// read it). Each owner viewer counts while it exists, so every way a viewer goes (a detach, a disconnect, a close,
+/// a fresh attach replacing it) takes its project out when it was the last.
+pub struct ShownProjects {
+    counts: Mutex<BTreeMap<ProjectId, u32>>,
+    tx: tokio::sync::watch::Sender<BTreeSet<ProjectId>>,
+}
+
+impl ShownProjects {
+    pub fn new() -> Arc<ShownProjects> {
+        Arc::new(ShownProjects { counts: Mutex::default(), tx: tokio::sync::watch::Sender::new(BTreeSet::new()) })
+    }
+
+    pub fn watch(&self) -> tokio::sync::watch::Receiver<BTreeSet<ProjectId>> {
+        self.tx.subscribe()
+    }
+
+    fn enter(self: &Arc<Self>, project: &ProjectId) -> ShownGuard {
+        let mut counts = self.counts.lock().expect("shown lock");
+        let n = counts.entry(project.clone()).or_default();
+        *n += 1;
+        if *n == 1 {
+            // Under the counts lock: the watch sees enters and leaves in their order.
+            self.tx.send_modify(|set| {
+                set.insert(project.clone());
+            });
+        }
+        ShownGuard { shown: self.clone(), project: project.clone() }
+    }
+}
+
+/// One owner viewer's count in [`ShownProjects`].
+struct ShownGuard {
+    shown: Arc<ShownProjects>,
+    project: ProjectId,
+}
+
+impl Drop for ShownGuard {
+    fn drop(&mut self) {
+        let mut counts = self.shown.counts.lock().expect("shown lock");
+        let last = counts.get_mut(&self.project).is_some_and(|n| {
+            *n -= 1;
+            *n == 0
+        });
+        if last {
+            counts.remove(&self.project);
+            self.shown.tx.send_modify(|set| {
+                set.remove(&self.project);
+            });
+        }
+    }
 }
 
 impl Drop for Viewer {
@@ -195,7 +252,13 @@ impl Live {
             inner: Mutex::default(),
             started: tokio::sync::Notify::new(),
             exit: std::sync::OnceLock::new(),
+            shown: std::sync::OnceLock::new(),
         }
+    }
+
+    /// From now on an owner viewer counts this terminal's project in `shown`.
+    pub fn report_shown(&self, shown: Arc<ShownProjects>) {
+        let _ = self.shown.set(shown);
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -351,6 +414,10 @@ impl Live {
                 generation,
                 resyncs: Arc::default(),
                 started: false,
+                _shown: match caller.identity {
+                    Identity::Owner { .. } => self.shown.get().map(|s| s.enter(&self.project)),
+                    _ => None,
+                },
             };
             inner.viewers.insert(caller.connection, viewer);
             // Checked after the insert, under the same lock: a revoke closes the outbox first and detaches after, so

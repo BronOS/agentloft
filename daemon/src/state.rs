@@ -83,6 +83,8 @@ pub struct Ports {
     pub agent_tokens: Arc<dyn AgentTokens>,
     pub clock: Arc<dyn Clock>,
     pub layouts: Arc<dyn Layouts>,
+    /// The plugin runtime's ports.
+    pub plugins: crate::plugins::Hub,
 }
 
 impl Ports {
@@ -102,6 +104,7 @@ impl Ports {
             agent_tokens: not_built,
             clock: Arc::new(crate::ports::SystemClock),
             layouts: model,
+            plugins: crate::plugins::Hub::fake(),
         }
     }
 }
@@ -118,6 +121,8 @@ pub struct State {
     pub agent_tokens: Arc<dyn AgentTokens>,
     pub clock: Arc<dyn Clock>,
     pub layouts: Arc<dyn Layouts>,
+    /// The plugin runtime's ports.
+    pub plugins: crate::plugins::Hub,
     /// The running terminals.
     pub terminals: Terminals,
     spawner: Spawner,
@@ -148,6 +153,8 @@ pub struct State {
     sizeless: Mutex<HashSet<TerminalId>>,
     /// An agent's `overlay.open` and `frame.set` calls, per calling terminal (`crate::handlers::overlay`). A leaf lock.
     pub(crate) agent_rates: Mutex<HashMap<(TerminalId, &'static str), crate::handlers::overlay::Bucket>>,
+    /// The projects where an owner connection watches a terminal.
+    shown: Arc<crate::viewers::ShownProjects>,
 }
 
 /// What [`State::open_at`] opens, and where.
@@ -329,6 +336,7 @@ impl State {
             agent_tokens,
             clock,
             layouts,
+            plugins,
         } = ports;
         State {
             model,
@@ -342,6 +350,7 @@ impl State {
             agent_tokens,
             clock,
             layouts,
+            plugins,
             terminals: Terminals::default(),
             spawner,
             shutting_down: Arc::new(AtomicBool::new(false)),
@@ -354,7 +363,13 @@ impl State {
             setters: Setters::default(),
             sizeless: Mutex::default(),
             agent_rates: Mutex::default(),
+            shown: crate::viewers::ShownProjects::new(),
         }
+    }
+
+    /// The projects where an owner connection watches a terminal, as they change (the plugin backends' presence).
+    pub fn presence(&self) -> tokio::sync::watch::Receiver<std::collections::BTreeSet<ProjectId>> {
+        self.shown.watch()
     }
 
     /// Changes terminal `id`'s frame. With buttons, `caller` hears them from now on: their presses and its program's
@@ -660,6 +675,7 @@ impl State {
                 self.agent_tokens.forget(live.id, live.run);
                 return Err(CLOSED.into());
             }
+            live.report_shown(self.shown.clone());
             terminals.insert(live.id, live.clone());
             // Under the terminals lock: a close finds the tab running or dormant, never neither.
             self.dormant.lock().expect("dormant lock").remove(&live.id);
@@ -982,6 +998,17 @@ impl Lookup for State {
     fn grant(&self, who: &Identity) -> Option<Grant> {
         self.model.grant(who)
     }
+
+    /// A call still pending to this backend: only a backend's link names one.
+    fn cause(&self, who: &Identity, call: agentloft_protocol::CallId) -> Option<agentloft_protocol::CallFrom> {
+        match who {
+            Identity::Plugin { id, project } => {
+                let key = crate::plugins::ports::HostKey { plugin: id.clone(), project: project.clone() };
+                self.plugins.hosts.pending(&key, call)
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Connections for State {
@@ -1103,6 +1130,29 @@ pub(crate) fn fake_state(
 ) -> (Arc<State>, Arc<crate::terminal::fake::FakeLog>) {
     let f = fake(projects, script);
     (f.state, f.log)
+}
+
+/// [`fake`] with plugin records and scripted backends (`plugins::fake::RecordingHosts`, or any `Hosts`).
+#[cfg(test)]
+pub(crate) fn fake_with_plugins(
+    projects: &[&str],
+    records: Vec<crate::plugins::record::PluginRecord>,
+    hosts: Arc<dyn crate::plugins::ports::Hosts>,
+) -> Fake {
+    use crate::plugins::ports::PluginRecords as _;
+    let f = fake_with(projects, crate::terminal::fake::FakeScript::default(), move |ports, _| {
+        ports.plugins.hosts = hosts;
+    });
+    for r in records {
+        f.mem.set_plugin(Arc::new(r));
+    }
+    f
+}
+
+/// A plugin backend's identity in tests: an app host, or a project host.
+#[cfg(test)]
+pub(crate) fn plugin(id: &str, project: Option<&str>) -> Identity {
+    Identity::Plugin { id: agentloft_protocol::PluginId(id.into()), project: project.map(|p| ProjectId(p.into())) }
 }
 
 /// The owner's identity in tests: the `local` device.

@@ -1,0 +1,350 @@
+//! The plugin runtime's ports: each area of the runtime behind one trait, so the router, the handlers and the tests
+//! reach them the same way, and an area not built yet is a stub that refuses ([`not_built`]). The hub
+//! ([`super::hub::Hub`]) holds one of each.
+//!
+//! Every port answers with a [`WireError`] when it refuses, so a handler passes the refusal on as it is.
+
+use std::collections::{BTreeSet, HashMap};
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use agentloft_protocol::{
+    BlobRef, CallFrom, CallId, CallPayload, ChildId, Effect, ErrorCode, HoldId, HostStatus, InstanceId, PluginId,
+    ProjectId, SecretState, StopReason, StreamId, SubId, WireError, reason,
+};
+use futures_util::future::BoxFuture;
+use tokio::sync::{broadcast, watch};
+
+use super::record::PluginRecord;
+use crate::router::ConnectionId;
+
+/// The answer a part of the runtime this daemon does not have yet gives: `unavailable`, reason `notBuilt`.
+pub fn not_built() -> WireError {
+    WireError::new(ErrorCode::Unavailable, "not built yet").because(reason::NOT_BUILT)
+}
+
+/// The most a plugin's message may carry (a call's params or result, a post, a signal's data), serialized.
+pub const MAX_PLUGIN_DATA: usize = agentloft_protocol::MAX_PLUGIN_MESSAGE;
+
+/// The one size check every handler that takes plugin data runs: above the cap the call is `limited`, reason
+/// `tooBig` (bigger goes by blob or stream); nothing is ever cut.
+pub fn within_message_cap(data: &serde_json::Value) -> Result<(), WireError> {
+    let mut counter = Counter(0);
+    // Serializing into a counter: nothing is allocated for the size.
+    let fits = serde_json::to_writer(&mut counter, data).is_ok() && counter.0 <= MAX_PLUGIN_DATA;
+    if fits {
+        Ok(())
+    } else {
+        Err(WireError::new(ErrorCode::Limited, "above 1 MiB: send it as a blob or a stream").because(reason::TOO_BIG))
+    }
+}
+
+/// Counts bytes; refuses past the cap, so a huge value stops early.
+struct Counter(usize);
+
+impl std::io::Write for Counter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        if self.0 > MAX_PLUGIN_DATA {
+            return Err(std::io::Error::other("above the cap"));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// ---- the records ------------------------------------------------------------------------------------------------
+
+/// The plugin records, kept in the domain's memory beside its other records (read by every grant check, never from
+/// SQLite on a hot path). The registry is the one writer; [`Lookup::grant`](crate::access::Lookup) and `resolve`
+/// read them.
+pub trait PluginRecords: Send + Sync {
+    /// Adds or replaces a record (installed, enabled or disabled somewhere, a grant changed).
+    fn set_plugin(&self, record: Arc<PluginRecord>);
+    /// The plugin is gone: nobody from the next call on.
+    fn remove_plugin(&self, id: &PluginId);
+    fn plugin(&self, id: &PluginId) -> Option<Arc<PluginRecord>>;
+    fn plugins(&self) -> Vec<Arc<PluginRecord>>;
+}
+
+// ---- the registry -----------------------------------------------------------------------------------------------
+
+/// A folder a grant covers, from the stored approval (for `$project` too): its canonical path, whether it may be
+/// written, and the paths under it the write deny list lets through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Granted {
+    pub path: PathBuf,
+    pub write: bool,
+    pub also: Vec<String>,
+}
+
+/// What re-reading a linked plugin's manifest found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reloaded {
+    /// Same or narrower: the record was updated.
+    Current,
+    /// Wider: the old manifest and grants stay in force until the person approves.
+    NeedsApproval,
+}
+
+/// The installed plugins: a facade over [`PluginRecords`] plus what the package folders hold.
+pub trait Registry: Send + Sync {
+    fn record(&self, id: &PluginId) -> Option<Arc<PluginRecord>>;
+    /// The plugins turned on in a project.
+    fn on_in(&self, project: &ProjectId) -> Vec<PluginId>;
+    /// Where its package is; none for an unknown plugin.
+    fn package_dir(&self, id: &PluginId) -> Option<PathBuf>;
+    /// Its data folder: the app host's, or a project host's.
+    fn data_dir(&self, id: &PluginId, project: Option<&ProjectId>) -> Option<PathBuf>;
+    /// The folder a `folder` setting grants.
+    fn setting_root(&self, id: &PluginId, project: Option<&ProjectId>, key: &str) -> Option<Granted>;
+    /// The project's folder as the plugin's `$project` grant covers it.
+    fn project_root(&self, id: &PluginId, project: &ProjectId) -> Option<Granted>;
+    /// The plugin picked to provide a service in a project.
+    fn provider(&self, project: &ProjectId, service: &str) -> Option<PluginId>;
+    /// The plugin a command name belongs to.
+    fn command(&self, name: &str) -> Option<PluginId>;
+    /// Re-reads a linked plugin's manifest before a start or a restart.
+    fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError>;
+    /// Ticks on every change to the records.
+    fn changes(&self) -> watch::Receiver<u64>;
+}
+
+// ---- the hosts --------------------------------------------------------------------------------------------------
+
+/// One backend: an app plugin's, or a project plugin's in one project.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HostKey {
+    pub plugin: PluginId,
+    pub project: Option<ProjectId>,
+}
+
+/// What keeps a backend running while it is idle.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum HoldKind {
+    View(InstanceId),
+    Watch(SubId),
+    Timer(String),
+    Process(ChildId),
+    /// The backend's own `host.hold`.
+    Asked(HoldId),
+}
+
+/// A hold, released when dropped.
+pub struct HoldGuard(Option<Box<dyn FnOnce() + Send>>);
+
+impl HoldGuard {
+    pub fn new(release: impl FnOnce() + Send + 'static) -> HoldGuard {
+        HoldGuard(Some(Box::new(release)))
+    }
+}
+
+impl Drop for HoldGuard {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.take() {
+            release();
+        }
+    }
+}
+
+/// A backend's open subscriptions (watches and handles): each has an id and what ends it on the daemon's side,
+/// run when it is removed or when the backend ends.
+#[derive(Default)]
+pub struct Subs {
+    inner: Mutex<SubsInner>,
+}
+
+#[derive(Default)]
+struct SubsInner {
+    last: u32,
+    open: HashMap<SubId, Box<dyn FnOnce() + Send>>,
+}
+
+impl Subs {
+    /// A new subscription; `on_drop` ends it on the daemon's side.
+    pub fn add(&self, on_drop: impl FnOnce() + Send + 'static) -> Option<SubId> {
+        let mut s = self.inner.lock().expect("subs lock");
+        s.last = s.last.checked_add(1)?;
+        let id = SubId(s.last);
+        s.open.insert(id, Box::new(on_drop));
+        Some(id)
+    }
+
+    /// Ends one; false when it was not open.
+    pub fn remove(&self, sub: SubId) -> bool {
+        let gone = self.inner.lock().expect("subs lock").open.remove(&sub);
+        gone.map(|end| end()).is_some()
+    }
+
+    pub fn is_open(&self, sub: SubId) -> bool {
+        self.inner.lock().expect("subs lock").open.contains_key(&sub)
+    }
+
+    /// Ends every one (the backend stopped).
+    pub fn clear(&self) {
+        let all: Vec<_> = self.inner.lock().expect("subs lock").open.drain().map(|(_, end)| end).collect();
+        for end in all {
+            end();
+        }
+    }
+}
+
+/// The backends: started on demand, called, held, stopped.
+pub trait Hosts: Send + Sync {
+    /// Calls a backend, starting it if needed; the answer or the error, by `deadline`.
+    fn call(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>>;
+    /// An unanswered call to a running backend; dropped when it is not running (never starts one).
+    fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>);
+    /// A watch's change or a handle's outcome, to a running backend.
+    fn signal(&self, key: &HostKey, sub: SubId, data: serde_json::Value);
+    /// Who caused a call still pending to this backend: what a `for` names.
+    fn pending(&self, key: &HostKey, call: CallId) -> Option<CallFrom>;
+    /// Keeps a running backend from its idle stop; refused when it is not running.
+    fn hold(&self, key: &HostKey, kind: HoldKind) -> Result<HoldGuard, WireError>;
+    fn status(&self, plugin: &PluginId) -> Vec<HostStatus>;
+    fn changes(&self) -> broadcast::Receiver<HostStatus>;
+    /// Stops a plugin's backends (one project's, or all of them).
+    fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()>;
+    /// Stops a plugin's backends, then starts again those still held.
+    fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()>;
+    /// The daemon is exiting: stop every backend by `by`.
+    fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()>;
+    /// A running backend's subscriptions.
+    fn subs(&self, key: &HostKey) -> Option<Arc<Subs>>;
+}
+
+// ---- bytes ------------------------------------------------------------------------------------------------------
+
+pub type ByteSink = Pin<Box<dyn tokio::io::AsyncWrite + Send>>;
+pub type ByteSource = Pin<Box<dyn tokio::io::AsyncRead + Send>>;
+
+/// Byte streams on a backend's link (above 1 MiB, and a child's input and output).
+pub trait Streams: Send + Sync {
+    /// A new stream the daemon writes to the backend.
+    fn send(&self, key: &HostKey) -> Result<(StreamId, ByteSink), WireError>;
+    /// A stream the backend opened and writes.
+    fn receive(&self, key: &HostKey, id: StreamId) -> Result<ByteSource, WireError>;
+}
+
+// ---- files ------------------------------------------------------------------------------------------------------
+
+/// How a file is opened under a grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Open {
+    Read,
+    /// Created or replaced (a temp name, then a rename).
+    Write {
+        private: bool,
+    },
+    /// A folder, to list or watch.
+    Dir,
+}
+
+/// Every file a plugin reaches, opened under its grant and never outside it.
+pub trait Fence: Send + Sync {
+    fn open(&self, root: &Granted, rel: &Path, how: Open) -> Result<OwnedFd, WireError>;
+    /// A folder under the grant, as a path for a child's working folder.
+    fn dir(&self, root: &Granted, rel: &Path) -> Result<PathBuf, WireError>;
+    /// A file the person picked outside every grant.
+    fn outside(&self, path: &Path) -> Result<OwnedFd, WireError>;
+}
+
+/// Blobs: bytes for pages and services, each its plugin's.
+pub trait Blobs: Send + Sync {
+    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError>;
+    /// `None`: unknown, or not this plugin's to read.
+    fn open(&self, plugin: &PluginId, blob: &BlobRef) -> Option<std::fs::File>;
+    /// A blob passed from one plugin to another (in a service call, result or event): `to` may read it from now on.
+    /// False when `from` may not read it itself.
+    fn share(&self, blob: &BlobRef, from: &PluginId, to: &PluginId) -> bool;
+}
+
+// ---- clients ----------------------------------------------------------------------------------------------------
+
+/// What core does in a client for a plugin: the one limiter of links and the clipboard.
+pub trait Effects: Send + Sync {
+    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError>;
+}
+
+/// The views placed and shown.
+pub trait Views: Send + Sync {
+    /// The projects where an owner client shows a view of some plugin.
+    fn shown_projects(&self) -> BTreeSet<ProjectId>;
+    /// A plugin was disabled or removed: its placements close.
+    fn removed(&self, plugin: &PluginId);
+}
+
+// ---- secrets ----------------------------------------------------------------------------------------------------
+
+/// A secret's place: the plugin, the scope, and the name with its namespace (`secret:`, `setting:`, `oauth:`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SecretKey {
+    pub plugin: PluginId,
+    pub project: Option<ProjectId>,
+    pub name: String,
+}
+
+/// The system's secret store; refuses while locked.
+pub trait SecretStore: Send + Sync {
+    fn get(&self, key: &SecretKey) -> Result<Option<String>, WireError>;
+    fn set(&self, key: &SecretKey, value: &str) -> Result<(), WireError>;
+    fn delete(&self, key: &SecretKey) -> Result<(), WireError>;
+    fn state(&self) -> SecretState;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_message_above_the_cap_is_refused() {
+        let at = "x".repeat(MAX_PLUGIN_DATA - 2);
+        assert!(within_message_cap(&json!(at)).is_ok(), "exactly the cap (with its quotes) fits");
+        let over = "x".repeat(MAX_PLUGIN_DATA - 1);
+        let err = within_message_cap(&json!(over)).unwrap_err();
+        assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Limited, Some(reason::TOO_BIG)));
+        let deep = json!({"a": ["x".repeat(MAX_PLUGIN_DATA / 2), "y".repeat(MAX_PLUGIN_DATA / 2)]});
+        assert!(within_message_cap(&deep).is_err(), "counted across the whole value");
+    }
+
+    #[test]
+    fn subs_end_once() {
+        let ended = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let subs = Subs::default();
+        let e = ended.clone();
+        let a = subs.add(move || {
+            e.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        let a = a.unwrap();
+        let e = ended.clone();
+        subs.add(move || {
+            e.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert!(subs.remove(a));
+        assert!(!subs.remove(a), "once");
+        subs.clear();
+        assert_eq!(ended.load(std::sync::atomic::Ordering::SeqCst), 11);
+        assert!(!subs.is_open(a));
+    }
+
+    #[test]
+    fn a_hold_is_released_when_dropped() {
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r = released.clone();
+        drop(HoldGuard::new(move || r.store(true, std::sync::atomic::Ordering::SeqCst)));
+        assert!(released.load(std::sync::atomic::Ordering::SeqCst));
+    }
+}
