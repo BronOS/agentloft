@@ -108,11 +108,46 @@ async fn a_stage_is_its_makers_and_a_window_needs_its_approval() {
     let what = agentloft_protocol::Approve::Install {
         stage: agentloft_protocol::StageId(staged["stage"].as_str().unwrap().into()),
         manifest_hash: staged["manifestHash"].as_str().unwrap().into(),
+        old_data: None,
+        enable_in: None,
     };
     let now = crate::ports::Clock::now(r.state.clock.as_ref()).0;
     let approval = r.links.approvals.mint(what, now).unwrap().0.text().to_string();
     let with = json!({ "stage": staged["stage"], "approval": approval });
     r.call_by(&window, "plugin.approve", with).await.unwrap();
+}
+
+/// A window's approval names what the system dialog worded: the project it turns on in, the old data's fate. A call
+/// that adds either to an approval minted without it is refused.
+#[tokio::test]
+async fn a_window_approval_binds_the_project_and_the_old_data() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.bind", "1.0.0", json!({})));
+    let window = r.caller(&owner()).by_ticket();
+    let staged = r.call_by(&window, "plugin.link", json!({ "path": dir.path().to_str().unwrap() })).await.unwrap();
+    let mint = |what: agentloft_protocol::Approve| {
+        let now = crate::ports::Clock::now(r.state.clock.as_ref()).0;
+        r.links.approvals.mint(what, now).unwrap().0.text().to_string()
+    };
+    let install = |enable_in: Option<agentloft_protocol::ProjectId>| agentloft_protocol::Approve::Install {
+        stage: agentloft_protocol::StageId(staged["stage"].as_str().unwrap().into()),
+        manifest_hash: staged["manifestHash"].as_str().unwrap().into(),
+        old_data: None,
+        enable_in,
+    };
+    let bare = mint(install(None));
+    let p1 = r.p1.0.clone();
+    let on_p1 = json!({ "stage": staged["stage"], "enableIn": p1, "approval": bare });
+    assert_eq!(
+        err(r.call_by(&window, "plugin.approve", on_p1).await),
+        ErrorCode::Refused,
+        "the dialog named no project"
+    );
+    assert!(r.plugins.row(&PluginId("dev.i.bind".into())).is_none());
+    let named = mint(install(Some(r.p1.clone())));
+    let on_p1 = json!({ "stage": staged["stage"], "enableIn": p1, "approval": named });
+    r.call_by(&window, "plugin.approve", on_p1).await.unwrap();
+    assert!(r.plugins.row(&PluginId("dev.i.bind".into())).unwrap().on.contains(&r.p1));
 }
 
 #[tokio::test]

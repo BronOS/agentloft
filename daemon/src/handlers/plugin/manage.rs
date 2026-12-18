@@ -416,7 +416,12 @@ async fn approve(
     {
         return Err(HandlerError::bad_params("no such project"));
     }
-    let what = Approve::Install { stage: p.stage.clone(), manifest_hash: staged.manifest_hash.clone() };
+    let what = Approve::Install {
+        stage: p.stage.clone(),
+        manifest_hash: staged.manifest_hash.clone(),
+        old_data: p.old_data,
+        enable_in: p.enable_in.clone(),
+    };
     super::settings::approved_as::<PluginApprove>(
         links,
         s,

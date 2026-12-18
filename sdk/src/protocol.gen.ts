@@ -358,7 +358,7 @@ export type AccessWindowTicketResult = { ticket: string,
  */
 expiresAt: string, };
 
-export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
+export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
 
 export type AccessApproveParams = { what: Approve, };
 
