@@ -270,6 +270,8 @@ function heard(port: MessagePort): Record<string, unknown>[] {
 
 /** How many times a view was attached. */
 const attaches = (calls: { method: string }[]) => calls.filter((c) => c.method === 'view.attach').length
+/** A new place for a view, as a split or a panel draws one. */
+const place = () => document.body.appendChild(document.createElement('div'))
 
 describe('a page and the window’s connection', () => {
   const ATTACH = { instance: 3, url: '/v/tk1/dev.x.review@1.0.0/views/review/index.html#al=n1.hearth.dark', nonce: 'n1', from: { kind: 'person' } }
@@ -282,7 +284,6 @@ describe('a page and the window’s connection', () => {
 
   it('loads its page once: moving the view to another host (a split, a panel) moves the same frame, no second load', async () => {
     const { calls, hosts } = inWindow(<ViewLayer placements={[5]} />, { views: [view(5)], answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
-    const place = () => document.body.appendChild(document.createElement('div'))
     await act(async () => void hosts.set(5, place()))
     const frame = document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!
     const src = frame.getAttribute('src')
