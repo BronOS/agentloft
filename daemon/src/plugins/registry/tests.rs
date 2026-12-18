@@ -54,6 +54,8 @@ fn deps(domains: &Arc<SqlDomains>, data: &Path) -> Deps {
         records: domains.clone(),
         store: domains.plugin_store(),
         model: domains.clone(),
+        placements: domains.clone(),
+        fanout: Arc::new(crate::ports::fake::RecordingFanout::default()),
         daemon: Default::default(),
     }
 }

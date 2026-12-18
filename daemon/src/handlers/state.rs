@@ -14,7 +14,9 @@ pub fn register(r: &mut Router<State>) {
         let grant = state.model.grant(&caller.identity).ok_or_else(refused)?;
         let live = state.live_status();
         // Under the model's emit mutex: no event is both in the snapshot and after its seq.
-        let full = state.model.snapshot(live.as_ref(), &mut || caller.outbox.seq());
+        let mut full = state.model.snapshot(live.as_ref(), &mut || caller.outbox.seq());
+        // The placements as clients draw them (a `view.changed` after the seq says the same again).
+        full.views = state.plugins.views.infos();
         seed_tab_list(&grant, &full, &caller.outbox);
         let mut seen = view_snapshot(&grant, &full);
         seen.me = principal_kind(&caller.identity, &grant);

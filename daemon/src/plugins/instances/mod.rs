@@ -59,6 +59,16 @@ impl Instances {
         self.live.get(&id)
     }
 
+    /// An instance by id alone: the daemon's own use, never a client's.
+    pub fn by_id(&mut self, id: InstanceId) -> Option<&mut Instance> {
+        self.live.get_mut(&id)
+    }
+
+    /// Every instance.
+    pub fn of_all(&self) -> impl Iterator<Item = &Instance> {
+        self.live.values()
+    }
+
     /// Ends one of `connection`'s instances; `None` when it is not its own.
     pub fn detach(&mut self, connection: ConnectionId, placement: PlacementId, id: InstanceId) -> Option<Instance> {
         self.mine(connection, placement, id)?;

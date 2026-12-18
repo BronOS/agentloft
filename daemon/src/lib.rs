@@ -300,6 +300,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
             records: domains.clone(),
             store: domains.plugin_store(),
             model: domains.clone(),
+            placements: domains.clone(),
+            fanout: open.clone(),
             daemon: late.clone(),
         }),
     };

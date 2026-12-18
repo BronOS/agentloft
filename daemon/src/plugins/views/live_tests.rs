@@ -1,0 +1,261 @@
+//! The views runtime over a real domain and scripted backends.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use agentloft_protocol::{
+    CallPayload, ErrorCode, FromPrincipal, HandleOutcome, HostViewsOpenParams, LayoutRefusal, PlacementId, PluginId,
+    PluginScope, ProjectId, ViewDirtyParams, ViewHost,
+};
+
+use super::Live;
+use crate::access::Identity;
+use crate::domain::SqlDomains;
+use crate::plugins::fake::{RecordingHosts, kind_of};
+use crate::plugins::ports::{Attacher, HostKey, PluginRecords, Views};
+use crate::plugins::record::test_record;
+use crate::ports::fake::{FixedClock, RecordingFanout};
+use crate::ports::{Placements, Projects, Time};
+use crate::router::ConnectionId;
+
+struct World {
+    d: Arc<SqlDomains>,
+    hosts: Arc<RecordingHosts>,
+    clock: Arc<FixedClock>,
+    views: Live,
+    p: ProjectId,
+    root: tempfile::TempDir,
+}
+
+fn a() -> PluginId {
+    PluginId("a".into())
+}
+
+fn key() -> HostKey {
+    HostKey { plugin: a(), project: None }
+}
+
+/// Plugin "a" (an app plugin) with a view "v" for tab, zone and overlay, on in the projects given.
+fn record(d: &SqlDomains, on: &[&ProjectId]) {
+    d.store()
+        .write(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO plugins (id, version, source_json, first_source, manifest_json, manifest_hash,
+                     grants_json, state)
+                 VALUES ('a', '1.0.0', '{}', '{}', '{}', 'h', '{}', 'ok')",
+                [],
+            )
+        })
+        .unwrap();
+    let on: Vec<&str> = on.iter().map(|p| p.0.as_str()).collect();
+    let mut r = test_record("a", PluginScope::App, &on, Default::default());
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = serde_json::json!({ "views": [
+        { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V" }
+    ] });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    d.set_plugin(Arc::new(r));
+}
+
+fn world() -> World {
+    let root = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FixedClock(Mutex::new(Time(1_000_000))));
+    let d = Arc::new(SqlDomains::memory(clock.clone()).unwrap());
+    let folder = root.path().join("a");
+    std::fs::create_dir_all(&folder).unwrap();
+    let p = d.add(folder).unwrap().id;
+    record(&d, &[&p]);
+    let hosts = Arc::new(RecordingHosts::default());
+    hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    let fanout = Arc::new(RecordingFanout::default());
+    let views = Live::new(d.clone(), d.clone(), hosts.clone(), d.clone(), fanout, clock.clone());
+    World { d, hosts, clock, views, p, root }
+}
+
+fn open(w: &World, host: ViewHost, key: Option<&str>) -> HostViewsOpenParams {
+    HostViewsOpenParams {
+        view: "v".into(),
+        host,
+        project: Some(w.p.clone()),
+        key: key.map(String::from),
+        params: Some(serde_json::json!({ "secret": "owner-only" })),
+        title: None,
+        size: None,
+        focus: None,
+        client: None,
+        overlay: None,
+    }
+}
+
+fn attacher(connection: u32, guest: bool) -> Attacher {
+    let (identity, principal) = if guest {
+        (
+            Identity::Guest { id: agentloft_protocol::GuestId("g".into()) },
+            FromPrincipal::Guest { access: agentloft_protocol::GuestAccess::Read },
+        )
+    } else {
+        (Identity::Owner { device: agentloft_protocol::DeviceId("d".into()) }, FromPrincipal::Owner)
+    };
+    Attacher {
+        connection: ConnectionId(connection),
+        identity,
+        from: agentloft_protocol::CallFrom { principal, client: Some(connection), project: None, chain: Vec::new() },
+        guest,
+        look: ("hearth".into(), "dark".into()),
+    }
+}
+
+/// The calls the backend got, in order.
+fn calls(w: &World) -> Vec<CallPayload> {
+    w.hosts.calls.lock().unwrap().iter().map(|c| c.what.clone()).collect()
+}
+
+/// Lets the spawned view.connect calls run.
+async fn settle() {
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+}
+
+fn closed(how: &str) -> serde_json::Value {
+    serde_json::to_value(HandleOutcome::Closed { how: how.into() }).unwrap()
+}
+
+#[test]
+fn view_overlay_caps() {
+    let w = world();
+    // 3 open at once per plugin.
+    let first: Vec<PlacementId> =
+        (0..3).map(|_| w.views.open(&key(), open(&w, ViewHost::Overlay, None)).unwrap().placement).collect();
+    let fourth = w.views.open(&key(), open(&w, ViewHost::Overlay, None)).unwrap_err();
+    assert_eq!(fourth.code, ErrorCode::Failed, "a layout cap: {fourth:?}");
+    assert_eq!(fourth.refusal, Some(LayoutRefusal::Full { cap: 3 }));
+    // 10 opened a minute: the refused one was not counted.
+    for id in first {
+        w.views.close(id, "plugin").unwrap();
+    }
+    for _ in 0..7 {
+        let id = w.views.open(&key(), open(&w, ViewHost::Overlay, None)).unwrap().placement;
+        w.views.close(id, "plugin").unwrap();
+    }
+    let limited = w.views.open(&key(), open(&w, ViewHost::Overlay, None)).unwrap_err();
+    assert_eq!((limited.code, limited.retry_ms), (ErrorCode::Limited, Some(60_000)));
+    // Tabs are not overlays.
+    assert!(w.views.open(&key(), open(&w, ViewHost::Tab, None)).is_ok());
+    *w.clock.0.lock().unwrap() = Time(1_060_000);
+    assert!(w.views.open(&key(), open(&w, ViewHost::Overlay, None)).is_ok(), "a minute later");
+}
+
+#[test]
+fn a_key_opens_once() {
+    let w = world();
+    let one = w.views.open(&key(), open(&w, ViewHost::Tab, Some("notes"))).unwrap();
+    let two = w.views.open(&key(), open(&w, ViewHost::Tab, Some("notes"))).unwrap();
+    assert_eq!((one.placement, one.sub), (two.placement, two.sub), "the same placement and handle");
+    assert_eq!(w.views.list(&a(), None, None).len(), 1);
+    let unlisted = w.views.open(&key(), open(&w, ViewHost::Slot, None)).unwrap_err();
+    assert_eq!(unlisted.refusal, Some(LayoutRefusal::NoHost), "a host the manifest does not list");
+}
+
+#[tokio::test]
+async fn one_instance_per_connection() {
+    let w = world();
+    let id = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let one = w.views.attach(attacher(1, false), id).unwrap();
+    let two = w.views.attach(attacher(2, false), id).unwrap();
+    assert_ne!(one.instance, two.instance, "a second window gets its own");
+    assert_ne!(one.nonce, two.nonce);
+    let tail = format!("/a@1.0.0/views/v/index.html#al={}.hearth.dark", one.nonce);
+    assert!(one.url.starts_with("/v/") && one.url.ends_with(&tail), "{}", one.url);
+    settle().await;
+    assert_eq!(calls(&w).iter().filter(|c| kind_of(c) == "view.connect").count(), 2);
+    // A disconnect ends its instance (and its hold); the other stays.
+    w.views.disconnected(ConnectionId(1));
+    let ended: Vec<_> = calls(&w)
+        .into_iter()
+        .filter_map(|c| match c {
+            CallPayload::ViewDisconnect { instance } => Some(instance),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ended, vec![one.instance]);
+    assert!(w.views.detach(ConnectionId(1), id, one.instance).is_err(), "gone");
+    assert!(w.views.detach(ConnectionId(1), id, two.instance).is_err(), "not this client's");
+    assert!(w.views.detach(ConnectionId(2), id, two.instance).is_ok());
+}
+
+#[tokio::test]
+async fn a_guest_connect_has_no_params() {
+    let w = world();
+    let id = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let owner = w.views.attach(attacher(1, false), id).unwrap();
+    let guest = w.views.attach(attacher(2, true), id).unwrap();
+    assert_eq!(owner.params, Some(serde_json::json!({ "secret": "owner-only" })));
+    assert_eq!(guest.params, None);
+    settle().await;
+    let params: Vec<_> = calls(&w)
+        .into_iter()
+        .filter_map(|c| match c {
+            CallPayload::ViewConnect { instance, params, .. } => Some((instance, params.is_some())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(params, vec![(owner.instance, true), (guest.instance, false)]);
+    assert_ne!(owner.url.split('/').nth(2), guest.url.split('/').nth(2), "each holder its own ticket");
+}
+
+#[test]
+fn placements_follow_the_plugin() {
+    let w = world();
+    let folder = w.root.path().join("b");
+    std::fs::create_dir_all(&folder).unwrap();
+    let q = w.d.add(folder).unwrap().id;
+    record(&w.d, &[&w.p, &q]);
+    let in_p = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap();
+    let mut in_q_params = open(&w, ViewHost::Tab, None);
+    in_q_params.project = Some(q.clone());
+    let in_q = w.views.open(&key(), in_q_params).unwrap();
+    // Turned off in q: q's placement closes, and its backend hears how.
+    record(&w.d, &[&w.p]);
+    w.views.removed(&a());
+    let left: BTreeSet<_> = w.views.list(&a(), None, None).into_iter().map(|i| i.placement).collect();
+    assert_eq!(left, BTreeSet::from([in_p.placement]));
+    let heard = calls(&w);
+    assert!(
+        heard
+            .iter()
+            .any(|c| matches!(c, CallPayload::Signal { sub, data } if *sub == in_q.sub && data == &closed("plugin")))
+    );
+    // Uninstalled: every placement closes.
+    w.d.remove_plugin(&a());
+    w.views.removed(&a());
+    assert!(w.d.placements_of(&a()).is_empty());
+}
+
+#[test]
+fn a_persons_close_tells_the_backend() {
+    let w = world();
+    let opened = w.views.open(&key(), open(&w, ViewHost::Zone, None)).unwrap();
+    w.views.close(opened.placement, "person").unwrap();
+    let heard = calls(&w);
+    assert!(
+        heard
+            .iter()
+            .any(|c| matches!(c, CallPayload::Signal { sub, data } if *sub == opened.sub && data == &closed("person")))
+    );
+    assert!(w.views.close(opened.placement, "person").is_err(), "already closed");
+}
+
+#[tokio::test]
+async fn dirty_is_any_clients_mark() {
+    let w = world();
+    let id = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let one = w.views.attach(attacher(1, false), id).unwrap();
+    let mark = |dirty| ViewDirtyParams { placement: id, instance: one.instance, dirty };
+    assert!(!w.views.infos()[0].dirty);
+    w.views.dirty(ConnectionId(1), &mark(true)).unwrap();
+    assert!(w.views.infos()[0].dirty);
+    assert!(w.views.dirty(ConnectionId(2), &mark(false)).is_err(), "another client's instance");
+    w.views.disconnected(ConnectionId(1));
+    assert!(!w.views.infos()[0].dirty, "its mark goes with the connection");
+}
