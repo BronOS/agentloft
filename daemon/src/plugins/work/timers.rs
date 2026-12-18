@@ -1,6 +1,7 @@
 //! Kept timers (`ctx.timers.every`): rows in `plugin_timers` (the store keeps them across restarts), and the task
 //! that starts a backend when one is due (a `timer` call, 60 s). At least 60 s apart, 16 a plugin. A timer missed while
-//! the daemon was down fires once, at start.
+//! the daemon was down fires once, at start (the scheduler starts once the daemon serves links). Whatever a timer's
+//! call answers, it is due again a period later.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,9 +24,6 @@ pub const TIMER_CALL: Duration = Duration::from_secs(60);
 pub const NAME_MAX: usize = 64;
 /// The scheduler looks again at least this often.
 const IDLE_WAKE: Duration = Duration::from_secs(3600);
-/// A due timer whose backend could not be started (the daemon not serving links yet, Deno missing) tries again this
-/// soon (or at its period, when shorter), not a whole period later.
-const RETRY: Duration = Duration::from_secs(10);
 
 /// One kept timer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,15 +162,6 @@ impl Timers {
         rows.unwrap_or_default()
     }
 
-    fn set_due_if(&self, k: &Kept, was: i64, due: i64) {
-        let _ = self.store.write(|tx| {
-            tx.execute(
-                "UPDATE plugin_timers SET due = ?5 WHERE plugin = ?1 AND scope = ?2 AND name = ?3 AND due = ?4",
-                params![k.plugin.0, scope(k.project.as_ref()), k.name, was, due],
-            )
-        });
-    }
-
     fn set_due(&self, k: &Kept, due: i64) {
         let _ = self.store.write(|tx| {
             tx.execute(
@@ -191,7 +180,7 @@ impl Timers {
                 let due = if k.due <= now {
                     let due = now.saturating_add(i64::from(k.seconds) * 1000);
                     self.set_due(&k, due);
-                    self.fire(&k, due);
+                    self.fire(&k);
                     due
                 } else {
                     k.due
@@ -208,7 +197,7 @@ impl Timers {
     }
 
     /// Starts the timer's backend with a `timer` call, unless its plugin is gone or off where it was kept.
-    fn fire(self: &Arc<Self>, k: &Kept, due: i64) {
+    fn fire(self: &Arc<Self>, k: &Kept) {
         let Some(record) = self.registry.record(&k.plugin) else { return };
         let on = match &k.project {
             Some(p) => record.on.contains(p),
@@ -228,15 +217,10 @@ impl Timers {
             None,
             std::time::Instant::now() + TIMER_CALL,
         );
-        let (me, k) = (self.clone(), k.clone());
+        // Its answer, whatever it is (a plugin's own `unavailable` included), is the timer's: it is due a period
+        // later. A timer due before the daemon serves links waits for it (the scheduler starts once it does).
         tokio::spawn(async move {
-            // Not delivered (no backend started): due again soon, unless the timer changed meanwhile.
-            if call.await.is_err_and(|e| e.code == ErrorCode::Unavailable) {
-                let retry = RETRY.min(Duration::from_secs(u64::from(k.seconds)));
-                let soon = me.clock.now().0.saturating_add(i64::try_from(retry.as_millis()).unwrap_or(i64::MAX));
-                me.set_due_if(&k, due, soon);
-                me.wake.notify_one();
-            }
+            let _ = call.await;
         });
     }
 }
