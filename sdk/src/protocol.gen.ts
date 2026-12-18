@@ -941,7 +941,11 @@ hosts: Array<ViewHost>, overlayType?: OverlayData,
 /**
  * The plugin that opened it, when it is a typed overlay another plugin opened.
  */
-opener?: PluginId, };
+opener?: PluginId, 
+/**
+ * The chords its page takes while it has focus (the manifest's `keys`): the client forwards only the others.
+ */
+keys?: Array<string>, };
 
 export type ViewAttachParams = { placement: PlacementId, };
 

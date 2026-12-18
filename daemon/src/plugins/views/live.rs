@@ -146,6 +146,7 @@ impl Live {
             hosts: decl.hosts.clone(),
             overlay_type: None,
             opener: None,
+            keys: decl.keys.clone(),
         })
     }
 

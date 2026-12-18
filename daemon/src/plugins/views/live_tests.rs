@@ -51,7 +51,7 @@ fn record(d: &SqlDomains, on: &[&ProjectId]) {
     let mut r = test_record("a", PluginScope::App, &on, Default::default());
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"] = serde_json::json!({ "views": [
-        { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V" }
+        { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] }
     ] });
     r.manifest = Arc::new(serde_json::from_value(m).unwrap());
     d.set_plugin(Arc::new(r));
@@ -244,6 +244,13 @@ fn a_persons_close_tells_the_backend() {
             .any(|c| matches!(c, CallPayload::Signal { sub, data } if *sub == opened.sub && data == &closed("person")))
     );
     assert!(w.views.close(opened.placement, "person").is_err(), "already closed");
+}
+
+#[test]
+fn a_views_declared_keys_reach_the_client() {
+    let w = world();
+    w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap();
+    assert_eq!(w.views.infos()[0].keys, vec!["Ctrl+Shift+KeyD".to_string()]);
 }
 
 #[tokio::test]
