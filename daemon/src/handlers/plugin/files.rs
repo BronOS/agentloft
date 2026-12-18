@@ -38,7 +38,10 @@ static WATCHES: LazyLock<Slots> = LazyLock::new(|| Slots::new(watch::WATCH_MAX))
 
 pub fn register(r: &mut Router<State>) {
     r.add_later::<HostFilesRead>(Limit::DEFAULT, |s, call, p| later(s, call, read(p)));
-    r.add_later::<HostFilesWrite>(Limit::DEFAULT, |s, call, p| later(s, call, write(p)));
+    r.add_later::<HostFilesWrite>(Limit::DEFAULT, |s, call, p| {
+        let until = call.deadline;
+        later(s, call, write(p, until))
+    });
     r.add_later::<HostFilesList>(Limit::DEFAULT, |s, call, p| later(s, call, list(p)));
     r.add_later::<HostFilesStat>(Limit::DEFAULT, |s, call, p| later(s, call, stat(p)));
     r.add_later::<HostFilesRemove>(Limit::DEFAULT, |s, call, p| later(s, call, remove(p)));
@@ -170,19 +173,33 @@ pub(super) async fn answer_vec(
     Ok((None, Some(id)))
 }
 
-/// A stream the backend writes, read on a blocking thread as a plain reader.
+/// A stream the backend writes, read on a blocking thread as a plain reader, until the call's deadline: a stream that
+/// stalls fails the read then, so it never holds the thread longer than the call.
 pub(super) struct Bridge {
-    pub src: crate::plugins::ports::ByteSource,
-    pub rt: tokio::runtime::Handle,
+    src: crate::plugins::ports::ByteSource,
+    rt: tokio::runtime::Handle,
+    until: tokio::time::Instant,
+}
+
+impl Bridge {
+    /// On the current runtime (call it from the async handler, before going to a blocking thread).
+    pub fn new(src: crate::plugins::ports::ByteSource, until: tokio::time::Instant) -> Bridge {
+        Bridge { src, rt: tokio::runtime::Handle::current(), until }
+    }
 }
 
 impl Read for Bridge {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.rt.block_on(self.src.read(buf))
+        let (src, until) = (&mut self.src, self.until);
+        self.rt.block_on(async move {
+            tokio::time::timeout_at(until, src.read(buf))
+                .await
+                .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+        })
     }
 }
 
-fn write(p: HostFilesWriteParams) -> Work<RevisionResult> {
+fn write(p: HostFilesWriteParams, until: tokio::time::Instant) -> Work<RevisionResult> {
     Box::new(move |s, key| {
         async move {
             let root = root_of(&s, &key, &p.root)?;
@@ -191,10 +208,7 @@ fn write(p: HostFilesWriteParams) -> Work<RevisionResult> {
             let private = p.private.unwrap_or(false);
             let mut src: Box<dyn Read + Send> = match (p.bytes, p.stream) {
                 (Some(text), None) => Box::new(std::io::Cursor::new(b64::decode(&text)?)),
-                (None, Some(id)) => Box::new(Bridge {
-                    src: s.plugins.streams.receive(&key, id)?,
-                    rt: tokio::runtime::Handle::current(),
-                }),
+                (None, Some(id)) => Box::new(Bridge::new(s.plugins.streams.receive(&key, id)?, until)),
                 _ => return Err(WireError::new(ErrorCode::BadParams, "bytes or a stream, one of them")),
             };
             let revision = blocking(move || {

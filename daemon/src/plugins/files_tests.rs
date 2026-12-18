@@ -106,6 +106,46 @@ fn a_private_file_is_0600_and_a_replaced_file_keeps_its_mode() {
     assert_eq!(fs::metadata(w.at("run.sh")).unwrap().permissions().mode() & 0o7777, 0o755, "kept, never set-id");
 }
 
+/// The bytes are read before the path's lock is taken: a write whose stream stalls holds no other write to the same
+/// path (or its lock stripe), and the compare-and-swap still holds at the rename.
+#[test]
+fn a_stalled_write_holds_no_lock() {
+    struct Slow(std::sync::mpsc::Receiver<Vec<u8>>);
+    impl Read for Slow {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.recv() {
+                Ok(b) => {
+                    buf[..b.len()].copy_from_slice(&b);
+                    Ok(b.len())
+                }
+                Err(_) => Ok(0),
+            }
+        }
+    }
+    let w = World::new();
+    let r0 = put(&w.root(true), "x", "0", &IfRevision::Any).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let base = w.base.clone();
+    let stalled = std::thread::spawn(move || {
+        let root = Root::open(&base.join("root"), true, Vec::new()).unwrap();
+        write(&root, &rel("x"), &mut Slow(rx), 1 << 20, &IfRevision::Is(r0), false)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let base = w.base.clone();
+    std::thread::spawn(move || {
+        let root = Root::open(&base.join("root"), true, Vec::new()).unwrap();
+        let _ = done_tx.send(put(&root, "x", "other", &IfRevision::Any));
+    });
+    let other = done_rx.recv_timeout(std::time::Duration::from_secs(3)).expect("not held by the stalled write");
+    assert!(other.is_ok());
+    tx.send(b"late".to_vec()).unwrap();
+    drop(tx);
+    assert_eq!(stalled.join().unwrap(), Err(Refusal::Stale), "its revision is checked again at the rename");
+    assert_eq!(text(&w.root(true), "x"), "other");
+    assert_eq!(fs::read_dir(w.at("")).unwrap().count(), 1, "the temporary file is gone");
+}
+
 #[test]
 fn a_write_above_its_cap_is_refused_and_changes_nothing() {
     let w = World::new();

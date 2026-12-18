@@ -339,13 +339,27 @@ pub trait Fence: Send + Sync {
 
 /// Blobs: bytes for pages and services, each its plugin's.
 pub trait Blobs: Send + Sync {
-    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError>;
+    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError> {
+        self.put_from(plugin, kind, bytes.len() as u64, &mut &bytes[..])
+    }
+    /// A blob of `size` bytes read from `src` as they come (it blocks: off the async workers). The type, the size and
+    /// the plugin's room are checked before the first byte is read, and nothing is held in memory.
+    fn put_from(
+        &self,
+        plugin: &PluginId,
+        kind: &str,
+        size: u64,
+        src: &mut dyn std::io::Read,
+    ) -> Result<BlobRef, WireError>;
     /// `None`: unknown, or not this plugin's to read. The ref answered is the store's (its size and type), never the
     /// caller's.
     fn open(&self, plugin: &PluginId, blob: &BlobRef) -> Option<(std::fs::File, BlobRef)>;
     /// A blob passed from one plugin to another (in a service call, result or event): `to` may read it from now on.
     /// False when `from` may not read it itself.
     fn share(&self, blob: &BlobRef, from: &PluginId, to: &PluginId) -> bool;
+    /// Uninstall: every blob of `plugin`'s is deleted (a plugin it shared one with loses it too), and every share with
+    /// it is dropped, so a later install under the same id reads none of them. It deletes files: off the async workers.
+    fn remove_plugin(&self, plugin: &PluginId);
 }
 
 // ---- clients ----------------------------------------------------------------------------------------------------

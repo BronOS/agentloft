@@ -36,7 +36,7 @@ pub const FILE_MAX: u64 = 64 << 20;
 /// The fence as the runtime's port: every file another area opens for a plugin (a page's file, a child's working
 /// folder, an outside file) goes through here.
 pub fn build(deps: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Fence> {
-    std::sync::Arc::new(FencePort { data: deps.data.clone() })
+    std::sync::Arc::new(FencePort { data: deps.data.clone(), roots: std::sync::OnceLock::new() })
 }
 
 /// The root a stored grant names: its folder, opened now, and the paths the deny list lets through.
@@ -56,18 +56,47 @@ fn rel_of(rel: &Path) -> Result<RelPath, Refusal> {
 
 /// The fence port over a data folder (the daemon builds it from `Deps`; tests from a folder).
 pub fn port(data: std::path::PathBuf) -> std::sync::Arc<dyn super::ports::Fence> {
-    std::sync::Arc::new(FencePort { data })
+    std::sync::Arc::new(FencePort { data, roots: std::sync::OnceLock::new() })
 }
 
 /// The fence behind the port.
 pub struct FencePort {
     data: std::path::PathBuf,
+    /// The person's home and this daemon's data folder for the outside rule, resolved at the first outside read.
+    roots: std::sync::OnceLock<OutsideRoots>,
 }
 
 impl FencePort {
-    /// Core's outside-file rule with this daemon's data folder and the person's home.
-    fn outside_env(&self) -> (Option<std::path::PathBuf>, &Path) {
-        (std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute()), &self.data)
+    fn outside_roots(&self) -> &OutsideRoots {
+        self.roots.get_or_init(|| {
+            let home = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+            OutsideRoots::new(home, self.data.clone())
+        })
+    }
+}
+
+/// The home and the data folder core's outside rule compares against, as spelled and as resolved, so a home behind a
+/// link (`/home` → `/var/home`) or a linked data folder is refused under either name.
+pub struct OutsideRoots {
+    home: Option<PathBuf>,
+    data: PathBuf,
+    real_home: Option<PathBuf>,
+    real_data: PathBuf,
+}
+
+impl OutsideRoots {
+    /// Resolves both now; one that cannot be resolved is kept as spelled.
+    pub fn new(home: Option<PathBuf>, data: PathBuf) -> OutsideRoots {
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        OutsideRoots { real_home: home.as_deref().map(real), real_data: real(&data), home, data }
+    }
+
+    /// The rule's two views: as spelled, and as resolved.
+    pub fn envs(&self, fold_case: bool) -> [OutsideEnv<'_>; 2] {
+        [
+            OutsideEnv { home: self.home.as_deref(), data_dir: &self.data, fold_case },
+            OutsideEnv { home: self.real_home.as_deref(), data_dir: &self.real_data, fold_case },
+        ]
     }
 }
 
@@ -98,9 +127,8 @@ impl super::ports::Fence for FencePort {
     }
 
     fn outside(&self, path: &Path) -> Result<OwnedFd, agentloft_protocol::WireError> {
-        let (home, data_dir) = self.outside_env();
-        let env = OutsideEnv { home: home.as_deref(), data_dir, fold_case: cfg!(target_os = "macos") };
-        Ok(open_outside(path, &env).map_err(Refusal::wire)?.0.into())
+        let envs = self.outside_roots().envs(cfg!(target_os = "macos"));
+        Ok(open_outside(path, &envs).map_err(Refusal::wire)?.0.into())
     }
 }
 
@@ -507,13 +535,15 @@ pub(crate) fn openat(dir: BorrowedFd, name: &OsStr, flags: c_int, mode: libc::mo
 }
 
 /// The one read outside every grant: `path` must be absolute, and neither it nor the real path of what was opened
-/// may be refused by core's outside-file rule. Only a regular file is answered (opened without blocking, so a pipe
+/// may be refused by core's outside-file rule under any of `envs` (the home and data folder as spelled and as resolved:
+/// [`OutsideRoots`]). Only a regular file is answered (opened without blocking, so a pipe
 /// cannot hang the daemon), with its real path.
-pub fn open_outside(path: &Path, env: &OutsideEnv) -> Result<(File, PathBuf), Refusal> {
+pub fn open_outside(path: &Path, envs: &[OutsideEnv]) -> Result<(File, PathBuf), Refusal> {
+    let refused = |p: &Path| envs.iter().any(|env| outside::refused(p, env));
     if !path.is_absolute() {
         return Err(Refusal::BadPath);
     }
-    if outside::refused(path, env) {
+    if refused(path) {
         return Err(Refusal::Outside);
     }
     let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Refusal::BadPath)?;
@@ -529,7 +559,7 @@ pub fn open_outside(path: &Path, env: &OutsideEnv) -> Result<(File, PathBuf), Re
     // SAFETY: just opened, owned by nobody else.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
     let real = fd_path(fd.as_fd()).map_err(|e| Refusal::from_io(&e))?;
-    if outside::refused(&real, env) {
+    if refused(&real) {
         return Err(Refusal::Outside);
     }
     // On Linux the first open only named the file (`O_PATH` reads nothing and opens no device); this one opens the
