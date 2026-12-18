@@ -1,0 +1,175 @@
+import { assertEquals, assertRejects } from "./assert.ts";
+import { AgentloftError, Rpc } from "../src/rpc.ts";
+import type { Link } from "../src/link.ts";
+
+type Sent = {
+  type: string;
+  id: number;
+  method: string;
+  params: Record<string, unknown>;
+  for?: number;
+  timeoutMs?: number;
+};
+
+function fake() {
+  const sent: Sent[] = [];
+  const link = { send: (t: string) => sent.push(JSON.parse(t)), streams: {} } as unknown as Link;
+  const rpc = new Rpc(link);
+  const event = (call: number, kind: string, payload: unknown = {}, deadline = 10_000) =>
+    rpc.receive(JSON.stringify({
+      type: "event",
+      topic: "plugin.call",
+      seq: call,
+      data: { call, kind, from: { principal: { kind: "owner" } }, deadline, payload },
+    }));
+  const answer = (id: number, result: unknown) => rpc.receive(JSON.stringify({ type: "response", id, result }));
+  return { rpc, sent, event, answer };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function until(cond: () => boolean): Promise<void> {
+  for (let i = 0; i < 1000 && !cond(); i++) await tick();
+  if (!cond()) throw new Error("never happened");
+}
+
+Deno.test("a call is answered by its response or its error", async () => {
+  const f = fake();
+  const a = f.rpc.call("host.projects.list");
+  const b = f.rpc.call("host.timers.every", { name: "t", seconds: 5 });
+  f.answer(f.sent[0].id, { projects: [] });
+  f.rpc.receive(
+    JSON.stringify({
+      type: "error",
+      id: f.sent[1].id,
+      error: { code: "badParams", message: "under 60 s", reason: "tooOften" },
+    }),
+  );
+  assertEquals(await a, { projects: [] });
+  const e = await assertRejects(() => b, AgentloftError);
+  assertEquals([(e as AgentloftError).code, (e as AgentloftError).reason], ["badParams", "tooOften"]);
+  assertEquals(f.sent[0].for, undefined, "the plugin's own work has no cause");
+});
+
+Deno.test("a call made for a handler carries its cause, through awaits and timers", async () => {
+  const f = fake();
+  f.rpc.handle("action", async () => {
+    await f.rpc.call("host.notify", { text: "now" });
+    await new Promise<void>((r) =>
+      setTimeout(() => {
+        f.rpc.call("host.notify", { text: "later" });
+        r();
+      }, 1)
+    );
+    return { done: true };
+  });
+  f.rpc.open();
+  f.event(41, "action");
+  await until(() => f.sent.length >= 1);
+  f.answer(f.sent[0].id, {});
+  await until(() => f.sent.some((s) => s.method === "host.reply"));
+  const notes = f.sent.filter((s) => s.method === "host.notify");
+  assertEquals(notes.map((s) => s.for), [41, 41]);
+  const reply = f.sent.find((s) => s.method === "host.reply")!;
+  assertEquals(reply.params, { call: 41, result: { done: true } });
+  assertEquals(reply.for, undefined, "a reply is never sent for the call it answers");
+});
+
+Deno.test("calls wait until open", async () => {
+  const f = fake();
+  let ran = 0;
+  f.rpc.handle("command", () => ++ran);
+  f.event(1, "command");
+  await tick();
+  assertEquals(ran, 0);
+  f.rpc.open();
+  await until(() => ran === 1);
+});
+
+Deno.test("only answered kinds get a reply; a missing handler is unavailable", async () => {
+  const f = fake();
+  const seen: string[] = [];
+  for (const kind of ["view.shown", "view.hidden", "view.disconnect", "view.message", "service"]) {
+    f.rpc.handle(kind, () => void seen.push(kind));
+  }
+  f.rpc.open();
+  f.event(1, "view.shown");
+  f.event(2, "view.hidden");
+  f.event(3, "view.disconnect");
+  f.event(4, "view.message");
+  f.event(5, "service");
+  f.event(6, "timer");
+  await until(() => f.sent.length === 3);
+  await tick();
+  const replies = f.sent.filter((s) => s.method === "host.reply").map((s) => s.params);
+  assertEquals(seen.sort(), ["service", "view.disconnect", "view.hidden", "view.message", "view.shown"]);
+  assertEquals(replies.map((r) => r.call).sort(), [4, 5, 6]);
+  assertEquals((replies.find((r) => r.call === 6)!.error as { code: string }).code, "unavailable");
+});
+
+Deno.test("a thrown error becomes the reply's error", async () => {
+  const f = fake();
+  f.rpc.handle("command", () => {
+    throw new AgentloftError("refused", "not for you", { reason: "guest" });
+  });
+  f.rpc.handle("action", () => {
+    throw new Error("boom");
+  });
+  f.rpc.open();
+  f.event(1, "command");
+  f.event(2, "action");
+  await until(() => f.sent.length === 2);
+  const byCall = Object.fromEntries(f.sent.map((s) => [s.params.call, s.params.error]));
+  assertEquals(byCall[1], { code: "refused", message: "not for you", reason: "guest" });
+  assertEquals(byCall[2], { code: "failed", message: "boom" });
+});
+
+Deno.test("abort and the deadline reach the handler's signal", async () => {
+  const f = fake();
+  const reasons: string[] = [];
+  f.rpc.handle("command", (_p, _f, signal) =>
+    new Promise((_, reject) =>
+      signal.addEventListener("abort", () => {
+        reasons.push((signal.reason as AgentloftError).code);
+        reject(signal.reason);
+      })
+    ));
+  f.rpc.open();
+  f.event(7, "command");
+  f.event(8, "abort", { call: 7 });
+  f.event(9, "command", {}, 5);
+  await until(() => reasons.length === 2);
+  assertEquals(reasons.sort(), ["cancelled", "timeout"]);
+});
+
+Deno.test("signals reach their subscribers, even before open", () => {
+  const f = fake();
+  const got: unknown[] = [];
+  const sub = f.rpc.onSignal(3, (d) => got.push(d));
+  f.event(1, "signal", { sub: 3, data: { exit: 0 } });
+  f.event(2, "signal", { sub: 4, data: "not mine" });
+  assertEquals(got, [{ exit: 0 }]);
+  sub.dispose();
+  f.event(3, "signal", { sub: 3, data: "after" });
+  assertEquals(got.length, 1);
+  assertEquals(f.sent.length, 0, "signals are never answered");
+});
+
+Deno.test("an aborted call is cancelled at the daemon; a bad timeout is refused", async () => {
+  const f = fake();
+  const c = new AbortController();
+  const p = f.rpc.call("host.processes.exec", {}, { signal: c.signal, timeoutMs: 30_000 });
+  assertEquals(f.sent[0].timeoutMs, 30_000);
+  c.abort();
+  await assertRejects(() => p, AgentloftError, "aborted");
+  assertEquals(f.sent[1].method, "host.cancel");
+  assertEquals(f.sent[1].params, { request: f.sent[0].id });
+  await assertRejects(() => f.rpc.call("x", {}, { timeoutMs: 60_001 }), AgentloftError, "timeoutMs");
+});
+
+Deno.test("the link's end rejects what is pending and every later call", async () => {
+  const f = fake();
+  const p = f.rpc.call("host.projects.list");
+  f.rpc.end();
+  assertEquals(((await assertRejects(() => p, AgentloftError)) as AgentloftError).code, "unavailable");
+  await assertRejects(() => f.rpc.call("host.projects.list"), AgentloftError);
+});

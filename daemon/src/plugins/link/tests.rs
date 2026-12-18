@@ -348,3 +348,57 @@ fn what_the_connection_sends_becomes_a_frame_or_the_end() {
     assert_eq!(to_host(Message::Close(Some(close))), ToHost::Close(Some(4403)));
     assert_eq!(to_host(Message::Binary(Bytes::from_static(b"terminal"))), ToHost::Close(None));
 }
+
+/// Both ends read and write the same frames: the host library's reader and encoder (deno-host/src/link.ts), run by
+/// the pinned Deno, echo every kind of frame back byte for byte, a 4 MiB message and a full chunk included.
+#[tokio::test]
+async fn the_host_library_reads_and_writes_the_same_frames() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    let deno = crate::plugins::deno::tests::pinned_deno();
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../deno-host");
+    let mut child = Command::new(deno)
+        .args(["run", "--no-prompt", "--no-remote", "--no-npm", "--no-config", "--no-lock"])
+        .arg(format!("--allow-read={}", root.display()))
+        .arg(root.join("test/fixtures/echo.ts"))
+        .env_clear()
+        .env("NO_COLOR", "1")
+        .env("DENO_NO_UPDATE_CHECK", "1")
+        .env("DENO_DIR", std::env::temp_dir().join("agentloft-test-deno-dir"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("deno starts");
+    let frames = vec![
+        Frame::Json(r#"{"type":"request","id":1,"method":"host.ready","params":{"sdk":"1.0.0"}}"#.into()),
+        Frame::Json(format!(r#"{{"big":"{}"}}"#, "é".repeat((MAX_JSON - 12) / 2))),
+        Frame::Bytes { stream: 3, flags: 0, data: Bytes::from((0..MAX_CHUNK).map(|i| i as u8).collect::<Vec<_>>()) },
+        Frame::Bytes { stream: 3, flags: END, data: Bytes::new() },
+        Frame::Bytes { stream: 4, flags: ABORT, data: Bytes::from_static(b"x") },
+        Frame::Credit { stream: u32::MAX, bytes: CREDIT },
+        Frame::Ping,
+        Frame::Pong,
+    ];
+    let wire: Vec<u8> = frames.iter().flat_map(Frame::encode).collect();
+    let mut stdin = child.stdin.take().unwrap();
+    // Dropping stdin at the end of the thread ends the echo.
+    let writer = std::thread::spawn(move || stdin.write_all(&wire));
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut back = Vec::new();
+        let read = stdout.read_to_end(&mut back);
+        let _ = tx.send(read.map(|_| back));
+    });
+    let back = match rx.recv_timeout(Duration::from_secs(60)) {
+        Ok(back) => back.expect("the echo's output"),
+        Err(_) => {
+            let _ = child.kill();
+            panic!("the echo did not end in 60 s");
+        }
+    };
+    writer.join().unwrap().expect("the frames were written");
+    assert!(child.wait().unwrap().success());
+    assert_eq!(decode_all(&back).await.expect("frames the daemon reads"), frames);
+}

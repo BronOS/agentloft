@@ -1,0 +1,8 @@
+{
+  "lock": false,
+  "fmt": { "lineWidth": 120 },
+  "tasks": {
+    "check": "deno check src/main.ts && deno fmt --check && deno lint",
+    "test": "deno test --no-remote --no-npm --allow-read=. test/"
+  }
+}

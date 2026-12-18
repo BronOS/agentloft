@@ -267,4 +267,4 @@ fn file_url(p: &Path) -> Result<String, Refusal> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
