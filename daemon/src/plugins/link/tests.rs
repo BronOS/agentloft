@@ -400,6 +400,8 @@ async fn the_host_library_reads_and_writes_the_same_frames() {
     use std::process::{Command, Stdio};
 
     let deno = crate::plugins::deno::tests::pinned_deno();
+    // Deno's cache for this run, gone when the test ends.
+    let deno_dir = tempfile::tempdir().unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../deno-host");
     let mut child = Command::new(deno)
         .args(["run", "--no-prompt", "--no-remote", "--no-npm", "--no-config", "--no-lock"])
@@ -408,7 +410,7 @@ async fn the_host_library_reads_and_writes_the_same_frames() {
         .env_clear()
         .env("NO_COLOR", "1")
         .env("DENO_NO_UPDATE_CHECK", "1")
-        .env("DENO_DIR", std::env::temp_dir().join("agentloft-test-deno-dir"))
+        .env("DENO_DIR", deno_dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
