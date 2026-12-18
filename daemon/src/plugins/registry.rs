@@ -540,6 +540,7 @@ impl Plugins {
     /// A project is being removed: no plugin is on in it or shown to its guests any more, and its picks go. Answers
     /// the plugins that were on there, each with whether it is still on anywhere.
     pub fn project_removed(&self, project: &ProjectId) -> Result<Vec<(PluginId, bool)>, WireError> {
+        let _edit = self.edits.lock().expect("edits");
         let mut was_on = Vec::new();
         for mut row in self.installed() {
             let on = row.on.remove(project);
