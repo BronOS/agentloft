@@ -1,0 +1,495 @@
+//! The approval words (ADR 0030): what a plugin may do, in plain words, generated from its capabilities, never written
+//! per plugin and never taken from an index. One order: what runs as the person first (`run`, `terminals.open` with it,
+//! programs chosen in settings, write exceptions to the deny list), then write access, then the network (with the
+//! line that a plugin's pages can send what they show anywhere, when it has views and any net), then the rest. An
+//! update lists only what is new, each line marked new, and then what was already allowed.
+//!
+//! Pure: the client draws these lines and never rewrites them; a screen's words can be compared with this module.
+
+use std::collections::BTreeSet;
+
+/// One part of a line: plain text, or a name drawn as code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    Text(String),
+    Code(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Run,
+    Write,
+    Net,
+    Page,
+    Read,
+    Other,
+}
+
+/// One permission line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    /// Stable per capability, for diffing and tests.
+    pub key: String,
+    pub tone: Tone,
+    pub icon: &'static str,
+    pub text: Vec<Part>,
+    pub more: Option<&'static str>,
+    pub new: bool,
+}
+
+/// A `files` entry: a root (`$project`, `$data`, `$setting:<key>`), read or write, and exact paths under it exempt
+/// from the write deny list.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Files {
+    pub root: String,
+    pub write: bool,
+    pub also: Vec<String>,
+}
+
+/// What the words are made from: a manifest's capabilities and the parts of it that widen.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Caps {
+    /// Program names, absolute paths, `$setting:<key>`.
+    pub run: Vec<String>,
+    pub files: Vec<Files>,
+    /// Hosts, `public`, `$setting:<key>`.
+    pub net: Vec<String>,
+    /// Authorization hosts.
+    pub oauth: Vec<String>,
+    /// Protocol rights (`notify`, `terminals.open`, ...).
+    pub protocol: Vec<String>,
+    pub provides: Vec<String>,
+    /// Services used or collected.
+    pub uses: Vec<String>,
+    pub commands: Vec<String>,
+    pub guests_aware: bool,
+    /// Whether it has any view (a page).
+    pub views: bool,
+}
+
+const SETTING: &str = "$setting:";
+
+fn setting(s: &str) -> bool {
+    s.starts_with(SETTING)
+}
+
+fn t(s: &str) -> Part {
+    Part::Text(s.to_string())
+}
+
+fn c(s: &str) -> Part {
+    Part::Code(s.to_string())
+}
+
+/// `a`, `a and b`, `a, b and c`, each as code.
+fn list(items: &[&str]) -> Vec<Part> {
+    let mut out = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(t(if i == items.len() - 1 { " and " } else { ", " }));
+        }
+        out.push(c(item));
+    }
+    out
+}
+
+fn line(key: String, tone: Tone, icon: &'static str, text: Vec<Part>, more: Option<&'static str>) -> Line {
+    Line { key, tone, icon, text, more, new: false }
+}
+
+/// The words for a protocol right. Every right 1.0 knows has its own; one this build does not know is shown by name,
+/// as something the person should ask about, never left out.
+fn right(name: &str) -> (&'static str, Vec<Part>) {
+    match name {
+        "terminals.read" => ("term", vec![t("See your terminals' names and bring one to the front")]),
+        "files.outside" => ("file", vec![t("Read files outside the project that you open from it, read-only")]),
+        "links.open" => ("external", vec![t("Open links in your browser when you click")]),
+        "transfers.offer" => ("file", vec![t("Offer files for you to download")]),
+        "notify" => ("bell", vec![t("Show notifications")]),
+        other => ("warn", vec![t("Use "), c(other), t(", which this version of agentloft cannot describe")]),
+    }
+}
+
+/// Every permission of `caps`, in the one order.
+pub fn permissions(caps: &Caps) -> Vec<Line> {
+    let mut out = Vec::new();
+    // What runs as the person.
+    let named: Vec<&str> = caps.run.iter().map(String::as_str).filter(|r| !setting(r)).collect();
+    if !named.is_empty() {
+        let mut text = vec![t("Run ")];
+        text.extend(list(&named));
+        text.push(t(" as you, outside the sandbox"));
+        out.push(line(
+            format!("run:{}", named.join(",")),
+            Tone::Run,
+            "warn",
+            text,
+            Some("A program it runs can do anything you can."),
+        ));
+    }
+    if caps.protocol.iter().any(|p| p == "terminals.open") {
+        out.push(line(
+            "p:terminals.open".into(),
+            Tone::Run,
+            "warn",
+            vec![t("Open terminals in your projects; what runs in them runs as you")],
+            Some("A program in a terminal can do anything you can."),
+        ));
+    }
+    if caps.run.iter().any(|r| setting(r)) {
+        out.push(line(
+            "run:$setting".into(),
+            Tone::Run,
+            "warn",
+            vec![t("Run programs you choose in its settings, as you, outside the sandbox")],
+            Some("You approve each program when you save it."),
+        ));
+    }
+    for f in caps.files.iter().filter(|f| f.write) {
+        for path in &f.also {
+            let place = if f.root == "$project" { " in your project" } else { " in a folder you choose" };
+            out.push(line(
+                format!("also:{}:{path}", f.root),
+                Tone::Run,
+                "warn",
+                vec![t("May change "), c(path), t(place), t(": what it holds may run as you")],
+                Some("Hooks and tool settings there run programs."),
+            ));
+        }
+    }
+    // Write access.
+    for f in caps.files.iter().filter(|f| f.write) {
+        let (text, more) = match f.root.as_str() {
+            "$project" => (
+                vec![t("Read and change files in this project")],
+                Some("Never .git, .claude or editor settings folders, unless listed above."),
+            ),
+            "$data" => (vec![t("Read and change files in its own data folder")], None),
+            _ => (
+                vec![t("Read and change a folder you choose in its settings")],
+                Some("You approve the folder when you save it."),
+            ),
+        };
+        out.push(line(format!("write:{}", f.root), Tone::Write, "pen", text, more));
+    }
+    // The network.
+    let public = caps.net.iter().any(|n| n == "public");
+    if public {
+        out.push(line(
+            "net:public".into(),
+            Tone::Net,
+            "globe",
+            vec![t("Load anything from the public internet")],
+            Some("Never your own computer or local network."),
+        ));
+    }
+    for host in caps.net.iter().filter(|n| *n != "public" && !setting(n)) {
+        out.push(line(format!("net:{host}"), Tone::Net, "globe", vec![t("Connect to "), c(host)], None));
+    }
+    if caps.net.iter().any(|n| setting(n)) {
+        out.push(line(
+            "net:$setting".into(),
+            Tone::Net,
+            "globe",
+            vec![t("Connect to servers you choose in its settings")],
+            Some("You approve each server when you save it. Never your own computer or local network."),
+        ));
+    }
+    if caps.views && !caps.net.is_empty() {
+        out.push(line(
+            "page".into(),
+            Tone::Page,
+            "info",
+            vec![t("Its views can send what they show to any website")],
+            Some("A page can leave for another address; the desktop app stops that, a browser cannot."),
+        ));
+    }
+    // The rest.
+    for f in caps.files.iter().filter(|f| !f.write) {
+        let text = match f.root.as_str() {
+            "$project" => vec![t("Read files in this project")],
+            "$data" => vec![t("Read files in its own data folder")],
+            _ => vec![t("Read a folder you choose in its settings")],
+        };
+        out.push(line(format!("read:{}", f.root), Tone::Read, "files", text, None));
+    }
+    for host in &caps.oauth {
+        out.push(line(
+            format!("oauth:{host}"),
+            Tone::Other,
+            "key",
+            vec![t("Sign in to "), c(host), t(" for you")],
+            Some("The sign-in is kept in agentloft's secret store."),
+        ));
+    }
+    for p in caps.protocol.iter().filter(|p| *p != "terminals.open") {
+        let (icon, text) = right(p);
+        out.push(line(format!("p:{p}"), Tone::Other, icon, text, None));
+    }
+    for s in &caps.provides {
+        out.push(line(
+            format!("sp:{s}"),
+            Tone::Other,
+            "link",
+            vec![t("Share data with plugins that use "), c(s)],
+            None,
+        ));
+    }
+    for s in &caps.uses {
+        out.push(line(
+            format!("su:{s}"),
+            Tone::Other,
+            "link",
+            vec![t("Read what other plugins provide as "), c(s)],
+            None,
+        ));
+    }
+    if caps.guests_aware {
+        out.push(line("guests".into(), Tone::Other, "users", vec![t("Can be shown to guests you invite")], None));
+    }
+    for cmd in &caps.commands {
+        out.push(line(
+            format!("cmd:{cmd}"),
+            Tone::Other,
+            "term",
+            vec![t("Add the command "), c(&format!("aloft {cmd}")), t("; your agents can run it")],
+            None,
+        ));
+    }
+    if out.is_empty() {
+        out.push(line("none".into(), Tone::Other, "check", vec![t("Nothing beyond its own views and data")], None));
+    }
+    out
+}
+
+fn added(new: &[String], old: &[String]) -> Vec<String> {
+    let old: BTreeSet<&String> = old.iter().collect();
+    new.iter().filter(|n| !old.contains(n)).cloned().collect()
+}
+
+fn both(new: &[String], old: &[String]) -> Vec<String> {
+    let old: BTreeSet<&String> = old.iter().collect();
+    new.iter().filter(|n| old.contains(n)).cloned().collect()
+}
+
+/// Whether a line's key names the programs listed by name (one line for them all).
+fn named_run(key: &str) -> bool {
+    key.starts_with("run:") && key != "run:$setting"
+}
+
+/// The line for these programs only, if any.
+fn run_line(programs: Vec<String>) -> Option<Line> {
+    permissions(&Caps { run: programs, ..Caps::default() }).into_iter().find(|l| named_run(&l.key))
+}
+
+/// What `new` may do that `old` could not: each line marked new, in the one order. Empty means the update is the
+/// same or narrower and needs no approval. A read that became a write, a new exception to the deny list, a first view
+/// on a plugin with net (its page line) and guest awareness all count; a write that became a read does not.
+pub fn widening(old: &Caps, new: &Caps) -> Vec<Line> {
+    let had: BTreeSet<String> = permissions(old).into_iter().map(|l| l.key).collect();
+    let mut out = Vec::new();
+    for l in permissions(new) {
+        let fresh = if named_run(&l.key) {
+            run_line(added(&new.run, &old.run))
+        } else if let Some(root) = l.key.strip_prefix("read:") {
+            (!had.contains(&l.key) && !had.contains(&format!("write:{root}"))).then_some(l)
+        } else {
+            (l.key != "none" && !had.contains(&l.key)).then_some(l)
+        };
+        if let Some(mut l) = fresh {
+            l.new = true;
+            out.push(l);
+        }
+    }
+    out
+}
+
+/// For an update's dialog: what was already allowed and stays, without what a new line replaces (a read that became
+/// a write).
+pub fn kept(old: &Caps, new: &Caps) -> Vec<Line> {
+    let now: BTreeSet<String> = permissions(new).into_iter().map(|l| l.key).collect();
+    permissions(old)
+        .into_iter()
+        .filter_map(|l| {
+            if named_run(&l.key) {
+                return run_line(both(&new.run, &old.run));
+            }
+            (l.key != "none" && now.contains(&l.key)).then_some(l)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    fn render(lines: &[Line]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| {
+                let text: String = l
+                    .text
+                    .iter()
+                    .map(|p| match p {
+                        Part::Text(t) => t.clone(),
+                        Part::Code(c) => format!("`{c}`"),
+                    })
+                    .collect();
+                format!("{:?}{} {text}", l.tone, if l.new { " new" } else { "" })
+            })
+            .collect()
+    }
+
+    fn reviewer() -> Caps {
+        Caps {
+            run: s(&["git", "$setting:languageServer"]),
+            files: vec![
+                Files { root: "$project".into(), write: true, also: s(&[".git/"]) },
+                Files { root: "$setting:exports".into(), write: false, also: vec![] },
+            ],
+            net: s(&["api.github.com", "$setting:host"]),
+            oauth: s(&["github.com"]),
+            protocol: s(&[
+                "notify",
+                "terminals.read",
+                "terminals.open",
+                "links.open",
+                "files.outside",
+                "transfers.offer",
+            ]),
+            provides: s(&["reviewer"]),
+            uses: s(&["editor"]),
+            commands: s(&["review"]),
+            guests_aware: true,
+            views: true,
+        }
+    }
+
+    /// `run` first, `terminals.open` with it (D23 in the design's words), then write, net, the page line, the rest.
+    #[test]
+    fn words_order_snapshot() {
+        assert_eq!(
+            render(&permissions(&reviewer())),
+            [
+                "Run Run `git` as you, outside the sandbox",
+                "Run Open terminals in your projects; what runs in them runs as you",
+                "Run Run programs you choose in its settings, as you, outside the sandbox",
+                "Run May change `.git/` in your project: what it holds may run as you",
+                "Write Read and change files in this project",
+                "Net Connect to `api.github.com`",
+                "Net Connect to servers you choose in its settings",
+                "Page Its views can send what they show to any website",
+                "Read Read a folder you choose in its settings",
+                "Other Sign in to `github.com` for you",
+                "Other Show notifications",
+                "Other See your terminals' names and bring one to the front",
+                "Other Open links in your browser when you click",
+                "Other Read files outside the project that you open from it, read-only",
+                "Other Offer files for you to download",
+                "Other Share data with plugins that use `reviewer`",
+                "Other Read what other plugins provide as `editor`",
+                "Other Can be shown to guests you invite",
+                "Other Add the command `aloft review`; your agents can run it",
+            ]
+        );
+        assert_eq!(render(&permissions(&Caps::default())), ["Other Nothing beyond its own views and data"]);
+        let three = Caps { run: s(&["git", "rg", "/opt/bin/x"]), ..Caps::default() };
+        assert_eq!(render(&permissions(&three)), ["Run Run `git`, `rg` and `/opt/bin/x` as you, outside the sandbox"]);
+    }
+
+    #[test]
+    fn words_for_terminals_also_and_oauth() {
+        let caps = Caps {
+            protocol: s(&["terminals.read"]),
+            files: vec![Files { root: "$project".into(), write: true, also: s(&[".git/", ".husky/"]) }],
+            oauth: s(&["accounts.google.com"]),
+            ..Caps::default()
+        };
+        let words = render(&permissions(&caps));
+        assert!(words[0].contains("`.git/`") && words[1].contains("`.husky/`"), "{words:?}");
+        assert!(words.iter().any(|w| w == "Other See your terminals' names and bring one to the front"));
+        assert!(!words.iter().any(|w| w.contains("what your terminals show")), "names only, never content");
+        assert!(words.iter().any(|w| w == "Other Sign in to `accounts.google.com` for you"));
+    }
+
+    #[test]
+    fn no_capability_without_words() {
+        for right in ["notify", "terminals.open", "terminals.read", "files.outside", "links.open", "transfers.offer"] {
+            let words = permissions(&Caps { protocol: s(&[right]), ..Caps::default() });
+            assert_eq!(words.len(), 1, "{right}");
+            assert!(!render(&words)[0].contains("cannot describe"), "{right} has its own words");
+        }
+        let unknown = permissions(&Caps { protocol: s(&["agents.send"]), ..Caps::default() });
+        assert!(render(&unknown)[0].contains("`agents.send`"), "an unknown right is shown, never dropped");
+    }
+
+    #[test]
+    fn widening_lists_only_new() {
+        let old = Caps {
+            run: s(&["git"]),
+            files: vec![Files { root: "$project".into(), write: false, also: vec![] }],
+            net: s(&["api.github.com"]),
+            protocol: s(&["notify"]),
+            views: true,
+            ..Caps::default()
+        };
+        assert!(widening(&old, &old).is_empty(), "the same asks nothing");
+        let narrower = Caps { run: vec![], protocol: vec![], ..old.clone() };
+        assert!(widening(&old, &narrower).is_empty(), "a narrowing applies at once");
+        let new = Caps {
+            run: s(&["git", "gh"]),
+            files: vec![Files { root: "$project".into(), write: true, also: vec![] }],
+            net: s(&["api.github.com", "uploads.github.com"]),
+            protocol: s(&["notify", "links.open"]),
+            guests_aware: true,
+            ..old.clone()
+        };
+        assert_eq!(
+            render(&widening(&old, &new)),
+            [
+                "Run new Run `gh` as you, outside the sandbox",
+                "Write new Read and change files in this project",
+                "Net new Connect to `uploads.github.com`",
+                "Other new Open links in your browser when you click",
+                "Other new Can be shown to guests you invite",
+            ]
+        );
+        assert_eq!(
+            render(&kept(&old, &new)),
+            [
+                "Run Run `git` as you, outside the sandbox",
+                "Net Connect to `api.github.com`",
+                "Page Its views can send what they show to any website",
+                "Other Show notifications"
+            ],
+            "the read became a write: it is not listed again"
+        );
+    }
+
+    /// A first view on a plugin with net gains the page line, so it asks again (D18's line counts as wider).
+    #[test]
+    fn a_new_view_on_a_plugin_with_net_widens() {
+        let old = Caps { net: s(&["api.example.com"]), ..Caps::default() };
+        let new = Caps { views: true, ..old.clone() };
+        assert_eq!(render(&widening(&old, &new)), ["Page new Its views can send what they show to any website"]);
+        let with_view = Caps { views: true, ..Caps::default() };
+        assert!(widening(&with_view, &Caps { views: true, ..with_view.clone() }).is_empty());
+    }
+
+    #[test]
+    fn a_new_exception_on_a_writable_root_adds_only_itself() {
+        let old = Caps { files: vec![Files { root: "$project".into(), write: true, also: vec![] }], ..Caps::default() };
+        let new = Caps {
+            files: vec![Files { root: "$project".into(), write: true, also: s(&[".git/"]) }],
+            ..Caps::default()
+        };
+        assert_eq!(
+            render(&widening(&old, &new)),
+            ["Run new May change `.git/` in your project: what it holds may run as you"]
+        );
+    }
+}
