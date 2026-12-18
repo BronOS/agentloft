@@ -17,7 +17,7 @@
     "./plugin/*": "./src/plugin/*"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p view/tsconfig.json",
     "test": "node --test test/"
   },
   "engines": {
