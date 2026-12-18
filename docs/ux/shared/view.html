@@ -27,6 +27,16 @@
   .diff .hunk { color: var(--al-fg-subtle); }
   .note { margin: 6px 14px 10px 56px; display: grid; gap: 8px; padding: 10px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-surface-1); font-family: var(--al-font-ui); white-space: normal; }
   .note .r { display: flex; gap: 6px; justify-content: flex-end; }
+  /* In a panel the page is narrow (D22: it is told its new size): the files go above the diff, as chips. */
+  @media (width < 560px) {
+    .bar { flex-wrap: wrap; row-gap: 2px; }
+    .bar h1 { flex: 1 1 100%; }
+    .rv { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .rv nav { border-right: 0; border-bottom: 1px solid var(--al-border); padding: 4px 6px; }
+    .rv nav .al-list { display: flex; gap: 4px; overflow-x: auto; }
+    .rv nav .al-row { flex: none; }
+    .note { margin-left: 14px; }
+  }
   .note small { color: var(--al-fg-subtle); }
   /* editor and file */
   .code { flex: 1; min-height: 0; display: grid; grid-template-columns: 44px minmax(0, 1fr); font: 12.5px/1.6 var(--al-font-mono); background: var(--al-term-bg); color: var(--al-term-fg); }

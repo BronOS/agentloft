@@ -179,8 +179,8 @@
 const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, notice, toast, reviewStrip, params, M } = UI
 const PROJ = M.projects.find((p) => p.id === (params.get('project') || 'harbor'))
 // Step 3.3's plugin screens: their own strip of links.
-const P33 = [['Installed', '#plugins'], ['From a folder', '?open=folder#plugins'], ['From git', '?open=git#plugins'], ['Install approval', '?open=approve#plugin/issues'], ['Widening update', '?open=widen#plugins'], ['Tag moved', '#plugins'], ['Stopped plugin', '#p/notes'], ['Setting that widens', '?open=grant#p/editor'], ['Plugin page', '#p/mail'], ['Uninstall', '?open=uninstall#p/mail'], ['Discover', '#plugins/discover'], ['Palette keys', '#keyboard/plugins']]
-if (params.has('p33') || ['folder', 'git', 'approve', 'widen', 'grant', 'uninstall'].includes(params.get('open'))) document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Plugins (3.3)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 settings', 'settings.html?reset=1#general'], ...P33.map(([l, u]) => [l, `settings.html${u.startsWith('?') ? u.replace('#', '&p33=1#') : '?p33=1' + u}`])].map(([l, u]) => h('a', { href: u, onclick: () => setTimeout(() => location.reload(), 0) }, l))) }))
+const P33 = [['Installed', '#plugins'], ['From a folder', '?open=folder#plugins'], ['From git', '?open=git#plugins'], ['Install approval', '?open=approve#plugin/issues'], ['Widening update', '?open=widen#plugins'], ['Tag moved', '#plugins'], ['Stopped plugin', '#p/notes'], ['Setting that widens', '?open=grant#p/editor'], ['Host from settings', '?open=granthost#p/mail'], ['Plugin page', '#p/mail'], ['Uninstall', '?open=uninstall#p/mail'], ['Discover', '#plugins/discover'], ['Palette keys', '#keyboard/plugins']]
+if (params.has('p33') || ['folder', 'git', 'approve', 'widen', 'grant', 'granthost', 'uninstall'].includes(params.get('open'))) document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Plugins (3.3)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 settings', 'settings.html?reset=1#general'], ...P33.map(([l, u]) => [l, `settings.html${u.startsWith('?') ? u.replace('#', '&p33=1#') : '?p33=1' + u}`])].map(([l, u]) => h('a', { href: u, onclick: () => setTimeout(() => location.reload(), 0) }, l))) }))
 else document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Settings and plugins', note: 'Try: Keyboard › a scheme; New tab menu › Edit, then record a shortcut.', extra: h('span', { class: 'rv-links' }, [['Keyboard', 'settings.html?reset=1#keyboard'], ['Keyboard on Linux', 'settings.html?os=linux&reset=1#keyboard'], ['Entry dialog', 'settings.html?open=entry#newtab'], ['Agent entry', 'settings.html?open=agent&effort=high#newtab'], ['Overlay size', 'settings.html#appearance'], ['Shortcut conflict', 'settings.html?open=entry&rec=M%2BJ#newtab'], ['Plain Ctrl warning', 'settings.html?open=entry&rec=C%2BR#newtab'], ['Main window', 'main.html'], ['Plugins (3.3) ›', 'settings.html?p33=1&reset=1#plugins']].map(([l, u]) => h('a', { href: u }, l))) }))
 document.querySelector('.search').prepend(icon('search'))
 const back = document.getElementById('back')
@@ -200,6 +200,7 @@ const P = (id) => M.plugins.find((p) => p.id === id)
 const isOn = (id, proj = PROJ.id) => (S.on[id] || []).includes(proj)
 S.schemes ??= { mac: 'cmd', other: 'ctrl' }
 S.grants ??= { languageServer: 'typescript-language-server', folder: '~/notes' }
+S.grants.imapHost ??= 'imap.example.org'; S.grants.smtpHost ??= 'smtp.example.org'
 S.keys ??= { quick: 'C+`', lazygit: 'A+M+G', pnpm: 'M+J' }
 
 // ── Keys (Step 3.2). Chords are written as M (⌘), C (Ctrl), A (Alt/⌥), S (Shift) and the key, joined by +.
@@ -445,7 +446,6 @@ const PAGES = {
 const NEXT = {
   calendar: { title: 'Connect an account', text: 'Calendar signs in through your browser; the token goes to the secret store.', act: 'Connect…', done: 'work@example.org', check: 'Reads today’s events once and shows what it found.', ok: 'It read 4 events for today from work@example.org. It is working.' },
   issues: { title: 'Connect the tracker', text: 'Paste a token for issues.example.com; it goes to the secret store.', act: 'Add token…', done: 'token saved', check: 'Lists the 5 newest issues for harbor-api.', ok: 'It found 37 open issues for harbor-api. It is working.' },
-  lmstudio: { title: 'Start LM Studio', text: 'The adapter talks to LM Studio on localhost:1234. Start it there; agentloft finds it.', act: 'I started it', done: 'LM Studio found', check: 'Lists the models LM Studio serves.', ok: 'It found 2 models. They are in the + menu under Agents.' },
   fjord: { title: 'Choose it', text: 'A theme changes only colours. Pick it in Appearance, for light, dark or both.', act: 'Use Fjord now', done: 'in use', check: null },
   default: { title: 'Open it', text: 'It has a view in the right panel and needs no setup.', act: 'Show its view', done: 'shown', check: null }
 }
@@ -487,6 +487,10 @@ function pluginPage(path) {
       return [group('Accounts', 'Sign-ins are shared by every project; each project picks which one it shows.',
         row({ id: 'acc', label: 'Account shown', help: 'Work mail in one project, personal in another.', over: S.mailAccount[PROJ.id] != null, scope: scopeLine('mailAccount', accts), control: sel('acc', accts, val, (e) => { if (S.mailAccount[PROJ.id] != null) S.mailAccount[PROJ.id] = e.target.value; else S.mailAccount.all = e.target.value; save(); route() }) }),
         row({ id: 'add', label: 'Signed in', help: accts.join(' · '), control: h('button', {}, 'Add account…') })),
+      // D21: a server is a grant. Saving a new one asks first, then restarts Mail's backend (its net list is fixed at start).
+      group('Servers', 'Mail connects only to the servers saved here. A new one asks you first.',
+        grantRow({ id: 'imap', label: 'Incoming mail (IMAP)', key: 'imapHost', kind: 'host', p }),
+        grantRow({ id: 'smtp', label: 'Outgoing mail (SMTP)', key: 'smtpHost', kind: 'host', p })),
       group('Inbox', '',
         row({ id: 'unread', label: 'Show unread only', control: sw('unread', true) }),
         row({ id: 'notify', label: 'Notify about new mail', help: 'Same in every project.', control: sw('notify', false) }))]
@@ -513,7 +517,7 @@ function pluginPage(path) {
   const src = srcOf(p)
   const perms = p.manifest ? h('section', { class: 'al-set-group', id: 'sec-permissions' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'Permissions'), h('p', {}, `What you approved for ${p.version}${p.source?.approved ? `, on ${p.source.approved}` : ''}. An update that asks for more asks again.`))),
     h('div', { class: 'al-set-card', style: { padding: '8px' } }, ALPerm.wordList(ALPerm.words(p.manifest), { compact: true }),
-      ['editor', 'notes'].includes(id) ? h('p', { class: 'al-help', style: { margin: '6px 8px 2px' } }, 'Also, from its settings: ', h('code', {}, id === 'editor' ? (S.grants.languageServer || 'typescript-language-server') : (S.grants.folder || '~/notes')), '.') : null)) : null
+      ['editor', 'notes', 'mail'].includes(id) ? h('p', { class: 'al-help', style: { margin: '6px 8px 2px' } }, 'Also, from its settings: ', ...(id === 'editor' ? [S.grants.languageServer] : id === 'notes' ? [S.grants.folder] : [S.grants.imapHost, S.grants.smtpHost]).flatMap((v, i) => [i ? ' and ' : '', h('code', {}, v)]), '.') : null)) : null
   const logLines = stopped(p)
     ? [['dim', '12:40:02 start (pid 48211)'], ['err', '12:40:03 TypeError: Cannot read properties of undefined (reading "folder")'], ['err', '    at activate (main.ts:14:22)'], ['dim', '12:40:04 exited with code 1; restart in 1 s'], ['err', '12:40:05 TypeError: Cannot read properties of undefined (reading "folder")'], ['dim', '12:40:10 exited with code 1; restart in 5 s'], ['err', '12:40:40 exited with code 1: 3 crashes in 5 minutes, stopped']]
     : [['dim', '11:58:10 start (pid 47002)'], ['', '11:58:10 ready in 21 ms'], ['', '12:03:44 view connected: ' + p.name + ' (window 1)'], ['dim', '12:05:01 idle: no hold for 60 s, stopped']]
@@ -639,26 +643,33 @@ function openWiden(p) {
 // ── A setting that widens access (D11): a folder or a program picked in a plugin's settings is a grant, approved
 // when the owner saves it, asked again on every change. Such a row does not save as you type: it has a Save. ──
 const grantDlg = dialog({ id: 'grant', title: 'Allow', wide: 480, body: [], foot: [] })
-function askGrant({ p, words, value, onok }) {
-  grantDlg.querySelector('h1').textContent = `Let ${p.name} use ${value}?`
-  grantDlg.querySelector('.al-dialog-body').replaceChildren(ALPerm.wordList(words), h('p', { class: 'al-help', style: { margin: 0 } }, 'Asked again whenever this setting changes. An agent or a guest changing it allows nothing.'))
+function askGrant({ p, words, value, title, note, onok }) {
+  grantDlg.querySelector('h1').textContent = title || `Let ${p.name} use ${value}?`
+  grantDlg.querySelector('.al-dialog-body').replaceChildren(ALPerm.wordList(words), h('p', { class: 'al-help', style: { margin: 0 } }, 'Asked again whenever this setting changes. An agent or a guest changing it allows nothing.', note ? ` ${note}` : ''))
   const ok = h('button', { class: 'al-primary', onclick: () => { grantDlg.close(); onok() } }, 'Allow and save')
   grantDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => grantDlg.close() }, 'Cancel'), ok)
   grantDlg.showModal(); arm(ok)
 }
 function grantRow({ id, label, help, key, kind, p, choices }) {
-  // kind: program | folder. The saved value is the grant; a typed one waits for Save.
+  // kind: program | folder | host. The saved value is the grant; a typed one waits for Save.
   S.grants ??= { languageServer: 'typescript-language-server', folder: '~/notes' }
   const saved = S.grants[key]
   const input = choices ? h('select', { id }, choices.map((c) => h('option', { selected: c === saved }, c))) : h('input', { id, value: saved, style: { fontFamily: 'var(--al-font-mono)' } })
   const saveBtn = h('button', { class: 'al-small', hidden: true, onclick: () => {
-    const v = input.value
+    const v = input.value.trim()
+    // D16: never this computer or the local network, whatever the owner types.
+    if (kind === 'host') {
+      input.setCustomValidity(/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1|.*\.local$)/i.test(v) ? 'A plugin can never connect to this computer or your local network.' : !/^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?$/i.test(v) ? 'Type a server name, like imap.example.com.' : '')
+      if (!input.reportValidity()) return
+      return askGrant({ p, value: v, title: `Let ${p.name} connect to ${v}?`, words: [{ tone: 'net', icon: 'globe', text: ['Connect to ', { code: v }], more: `Only this server, in place of ${saved}.` }, { tone: 'page', icon: 'info', text: ['Its views can send what they show to any website'], more: 'As before: a page can leave for another address; the desktop app stops that, a browser cannot.' }],
+        note: `Saving restarts ${p.name}’s backend; its views wait and pick up where they were.`, onok: () => { S.grants[key] = v; save(); toast(`Saved. ${p.name} restarts to connect to ${v}`); route() } })
+    }
     const words = kind === 'program'
       ? [{ tone: 'run', icon: 'warn', text: ['Run ', { code: v === 'gopls' ? '~/go/bin/gopls' : v }, ' as you, outside the sandbox'], more: 'A program it runs can do anything you can.' }]
       : [{ tone: 'write', icon: 'pen', text: ['Read and change ', { code: v }] }]
     askGrant({ p, words, value: v, onok: () => { S.grants[key] = v; save(); toast(`Saved. ${p.name} may use ${v}`); route() } })
   } }, 'Save…')
-  input.addEventListener(choices ? 'change' : 'input', () => (saveBtn.hidden = input.value === saved))
+  input.addEventListener(choices ? 'change' : 'input', () => { input.setCustomValidity(''); saveBtn.hidden = input.value === saved })
   return row({ id, label, help, control: h('span', { class: 'pending' }, input, saveBtn) })
 }
 
@@ -833,6 +844,7 @@ if (params.get('open') === 'git') openGit()
 if (params.get('open') === 'approve') openInstall(P('issues'))
 if (params.get('open') === 'widen') openWiden(P('reviewer'))
 if (params.get('open') === 'uninstall') openUninstall(P('mail'))
+if (params.get('open') === 'granthost') { const im = document.getElementById('imap'); im.value = 'imap.example.com'; im.dispatchEvent(new Event('input')); im.closest('.al-set-row').querySelector('button:not([hidden])').click() }
 if (params.get('open') === 'grant') { const ls = document.getElementById('ls'); ls.value = 'gopls'; ls.dispatchEvent(new Event('change')); ls.closest('.al-set-row').querySelector('button:not([hidden])').click() }
 </script>
 </body>

@@ -265,7 +265,12 @@ dialog.ov::backdrop { background: rgb(0 0 0 / .42); }
 /* ── Step 3.3: plugin views. A view is a page a plugin draws in a frame core owns. Core's part is the header (it
    names the plugin on every view, D-§8 "core UI is never covered or imitated"), the state strips and the buttons'
    order; the plugin's part is the page and the buttons it adds (after core's, ✕ last). ── */
-.pane.view { background: var(--al-bg); }
+.pane.view { background: var(--al-bg); container-type: inline-size; }
+/* A narrow frame (a view in a panel): the meta goes, plugin buttons keep their icon and their name in the tooltip. */
+@container (width < 460px) {
+  .vh .meta { display: none; }
+  .vh .pgrp .ob:has(svg) .bl { display: none; }
+}
 .fh.vh { background: var(--al-bg-bar); color: var(--al-fg-muted); gap: 6px; }
 .split .pane.focus .fh.vh { color: var(--al-fg); }
 /* Who drew this: the plugin's icon and name, core's text, always first. */
@@ -379,9 +384,9 @@ const flows = h('span', { class: 'rv-links' }, [
   ['Overlay', 'main.html?open=quick'], ['Two', 'main.html?open=stack'], ['Agent', 'main.html?open=agent'], ['Hidden', 'main.html?hidden=many'], ['Guest', 'main.html?guest=sam']].map(([l, u]) => h('a', { href: u }, l)))
 // Step 3.3's plugin screens get their own strip of links (?p33 or any of these links): states, views, overlays, palette.
 const P33 = [['Views', 'main.html?sel=v1'], ['Loading', 'main.html?sel=v1&vstate=loading'], ['Restarting', 'main.html?sel=v1&vstate=restarting'], ['Stopped', 'main.html?sel=v1&vstate=stopped'], ['Left its page', 'main.html?sel=v1&vstate=left'],
-  ['In a split', 'main.html?sel=s1'], ['Dirty close', 'main.html?sel=s1&open=dirty'], ['In a group', 'main.html?sel=g1&show=v3'], ['Overlay', 'main.html?open=review'], ['Typed overlay', 'main.html?open=file'],
+  ['In a split', 'main.html?sel=s1'], ['Dirty close', 'main.html?sel=s1&open=dirty'], ['In a group', 'main.html?sel=g1&show=v3'], ['In the right panel', 'main.html?dock=v1'], ['Overlay', 'main.html?open=review'], ['Typed overlay', 'main.html?open=file'],
   ['Palette', 'main.html?open=palette'], ['⌘. list', 'main.html?open=acts'], ['Link notice', 'main.html?sel=v1&ask=link'], ['Copy notice', 'main.html?sel=g1&show=v3&ask=copy']]
-const IS33 = [...params.keys()].some((k) => ['sel', 'vstate', 'ask', 'p33'].includes(k)) || ['review', 'file', 'palette', 'acts', 'dirty'].includes(params.get('open'))
+const IS33 = [...params.keys()].some((k) => ['sel', 'vstate', 'ask', 'p33', 'dock'].includes(k)) || ['review', 'file', 'palette', 'acts', 'dirty'].includes(params.get('open'))
 document.getElementById('review').replaceWith(IS33
   ? reviewStrip({ page: 'Plugin views (3.3)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 window', 'main.html'], ...P33].map(([l, u]) => h('a', { href: u, 'aria-current': location.search === u.slice(9) ? 'page' : null }, l))) })
   : reviewStrip({ page: 'Main window', note: 'Right-click a tab.', extra: h('span', { class: 'rv-links' }, [...flows.children, h('a', { href: 'main.html?p33=1' }, 'Plugin views ›')]) }))
@@ -398,6 +403,9 @@ const L = (id, kind, title, st, extra = {}) => ({ id, kind, title, status: st, .
 // Step 3.3: a leaf can be a plugin view (a placement). Its title, badge and meta are set by the plugin's backend; the
 // plugin name and icon are core's. buttons: the plugin's viewFrame actions. aware: shown to guests (D9).
 const PLUG = Object.fromEntries(M.plugins.map((p) => [p.id, p]))
+// Where each plugin's views may live, as its manifest lists them (shared/manifests.js). A view moves only among these (D22).
+const HOSTS = { reviewer: ['tab', 'zone', 'overlay'], editor: ['tab', 'overlay'], team: ['zone', 'tab'], mail: ['zone'], files: ['zone'] }
+const canDock = (v) => (HOSTS[v.plugin] || []).includes('zone')
 const V = (id, plugin, page, title, extra = {}) => ({ id, kind: 'view', plugin, page, title, status: 'waiting', buttons: [], ...extra })
 function harborTabs() {
   const out = []
@@ -407,7 +415,7 @@ function harborTabs() {
     else if (n.group === 'split') out.push({ id: n.id, title: n.title, axis: 'row', children: [n.members[0], { id: 's1b', axis: 'column', children: [V('v2', 'editor', 'editor', 'deliver.ts', { meta: 'src/webhooks', dirty: true, buttons: [{ label: 'Format', ic: 'fit' }] }), L('t21', 'command', 'pnpm test --watch', 'busy', { buttons: ['Re-run'] })] }] })
     else out.push(n)
     // A plain tab that is a view: Reviewer's review of the webhooks diff.
-    if (n.id === 't2') out.push(V('v1', 'reviewer', 'reviewer', 'Review: webhook retries', { meta: '3 files · +41 −12', badge: 2, aware: true, buttons: [{ label: 'Approve', ic: 'check' }, { label: 'Request changes' }] }))
+    if (n.id === 't2') out.push(V('v1', 'reviewer', 'reviewer', 'Review: webhook retries', { meta: '3 files · +41 −12', badge: 2, aware: true, buttons: [{ label: 'Approve', ic: 'check' }, { label: 'Request changes', ic: 'bubble' }] }))
   }
   return out
 }
@@ -422,7 +430,7 @@ const OVS = {
   ask: { id: 'ask', kind: 'claude', title: 'quick question', status: 'needs-you', model: 'Sonnet 5.5', by: 'Claude, from “migrations”', from: 'claude' },
   // Step 3.3: views in the stack. review: Reviewer's own overlay. file: a typed overlay (core type file { path })
   // that Files opened; Editor's Edit sits on it because Editor declares an action for overlayType "file".
-  review: { ...V('review', 'reviewer', 'reviewer', 'Review: webhook retries', { meta: '3 files', badge: 2, buttons: [{ label: 'Approve', ic: 'check' }, { label: 'Request changes' }] }) },
+  review: { ...V('review', 'reviewer', 'reviewer', 'Review: webhook retries', { meta: '3 files', badge: 2, buttons: [{ label: 'Approve', ic: 'check' }, { label: 'Request changes', ic: 'bubble' }] }) },
   file: { ...V('file', 'files', 'file', 'src/webhooks/deliver.ts', { meta: 'read only', type: 'file', buttons: [{ label: 'Copy path' }], others: [{ plugin: 'editor', label: 'Edit', ic: 'pen' }] }) }
 }
 const SHARED = ['s1', 'g1', 't12']
@@ -655,6 +663,7 @@ function ownItems(leaf, inBlock) {
     const p = PLUG[leaf.plugin]
     return [subItem('split', 'Split', () => splitSub(leaf)),
       inBlock ? item('ungroup', 'Ungroup', null, () => ungroup(leaf.id)) : subItem('stack', 'Group', () => groupSub(tabOf(leaf.id))),
+      canDock(leaf) ? subItem('panelR', 'Move to', () => moveSub(leaf, 'tab')) : null,
       h('hr'), cap(`From ${p.name}`), item(leaf.plugin === 'reviewer' ? 'refresh' : leaf.plugin === 'editor' ? 'files' : 'list', leaf.plugin === 'reviewer' ? 'Review again' : leaf.plugin === 'editor' ? 'Reveal in Files' : 'Open the room log', null, () => toast(`${p.name}: done`)),
       h('hr'), item('close', 'Close', inBlock ? null : '⌘W', () => (inBlock ? closeMember(leaf.id) : closeTab(leaf.id)), 'al-danger')]
   }
@@ -668,6 +677,25 @@ function ownItems(leaf, inBlock) {
     ...fromPlugins,
     h('hr'),
     item('close', 'Close', inBlock ? null : '⌘W', () => (inBlock ? closeMember(leaf.id) : closeTab(leaf.id)), 'al-danger')]
+}
+/** Move to ▸ for a view: the hosts its manifest lists (D22). The page is told its new host and size; it does not reload. */
+function moveSub(v, here) {
+  const row = (where, ic, label, go) => where === here ? mi({ disabled: true }, icon(ic), h('span', { class: 'al-lbl' }, label), h('span', { class: 'al-hint' }, 'here')) : item(ic, label, null, go)
+  return [row('tab', 'window', 'A tab', () => undock(v)), row('right', 'panelR', 'The right panel', () => dock(v, 'right')), row('bottom', 'panelB', 'The bottom panel', () => dock(v, 'bottom'))]
+}
+/** A docked view back to a tab of its own, after the selected one. */
+function undock(v) {
+  for (const w of ['right', 'bottom']) { const i = DOCK[w].indexOf(v); if (i >= 0) DOCK[w].splice(i, 1) }
+  const top = TABS[ST.proj]; top.splice(top.findIndex((x) => x.id === ST.sel) + 1, 0, v); ST.sel = v.id; render(); toast(`${v.title} moved to a tab`)
+}
+function dockedMenu(v, where, at, trigger) {
+  const p = PLUG[v.plugin]
+  openCtx(v.title, [subItem('panelR', 'Move to', () => moveSub(v, where)), h('hr'), cap(`From ${p.name}`), item('refresh', 'Review again', null, () => toast(`${p.name}: done`)), h('hr'), item('close', 'Close', null, () => closeDocked(v, where), 'al-danger')], at, trigger)
+}
+function closeDocked(d, where) {
+  const go = () => { DOCK[where].splice(DOCK[where].indexOf(d), 1); toast(d.kind === 'view' ? `${d.title} closed` : `${d.title} ended`); render() }
+  if (d.kind === 'view' && d.dirty) return askDirty(d, go)
+  go()
 }
 /** The group-level items: in the ▾ list and after a group or split tab's own menu (G14). */
 function blockItems(t) {
@@ -727,8 +755,10 @@ function ungroupAll(t) {
 }
 // D4: a terminal in a panel is never shown to a guest; moving it there ends a guest's view of it.
 function dock(leaf, where) {
-  const shared = SHARED.includes(tabOf(leaf.id).id)
-  detach(leaf.id); DOCK[where].push(leaf)
+  const from = ['right', 'bottom'].find((w) => DOCK[w].includes(leaf))
+  const shared = !from && SHARED.includes(tabOf(leaf.id).id)
+  if (from) DOCK[from].splice(DOCK[from].indexOf(leaf), 1); else detach(leaf.id)
+  DOCK[where].push(leaf)
   if (where === 'bottom') ST.bottomSel = leaf.id; else ST.rightSel = leaf.id
   openPanel(where); render(); toast(`${leaf.title} moved to the ${where} panel${shared ? '. Sam no longer sees it' : ''}`)
 }
@@ -818,7 +848,7 @@ function viewHeader(v, { closable = true, inSplit, tab } = {}) {
     v.meta ? h('span', { class: 'meta' }, v.meta) : null,
     st ? h('span', { class: 'meta' }, '· ', WHY[st]) : null,
     h('span', { class: 'sp' }),
-    v.buttons.length ? h('span', { class: 'pgrp', role: 'group', 'aria-label': `From ${p.name}` }, v.buttons.map((b) => h('button', { class: 'ob al-small al-ghost', title: `${b.label} · added by ${p.name}`, disabled: !!st, onclick: () => toast(`${p.name}: ${b.label}`) }, b.ic ? icon(b.ic) : null, b.label))) : null,
+    v.buttons.length ? h('span', { class: 'pgrp', role: 'group', 'aria-label': `From ${p.name}` }, v.buttons.map((b) => h('button', { class: 'ob al-small al-ghost', title: `${b.label} · added by ${p.name}`, disabled: !!st, 'aria-label': b.label, onclick: () => toast(`${p.name}: ${b.label}`) }, b.ic ? icon(b.ic) : null, h('span', { class: 'bl' }, b.label)))) : null,
     closable ? h('button', { class: 'fx', 'aria-label': `Close ${v.title}`, title: v.dirty ? `Close: not saved, so it asks first` : 'Close the view. Right-click for more.', onclick: (e) => { e.stopPropagation(); endLeaf(v) } }, icon('close')) : null)
   if (closable && !GUEST && tab) hd.addEventListener('contextmenu', (e) => { e.preventDefault(); if (inSplit) { ST.focus[tab.id] = v.id; drawCentre() } paneMenu(v, { x: e.clientX, y: e.clientY }) })
   return hd
@@ -857,7 +887,7 @@ function viewPane(t, tab) {
     viewHeader(t, { inSplit, tab }), viewBody(t))
 }
 /** Find a view by id: in the tabs, the panels or the overlay stack. */
-const viewById = (id) => Object.values(TABS).flat().flatMap(leaves).find((x) => x.id === id) || OVS[id] || RIGHT_VIEWS.find((x) => x.id === id)
+const viewById = (id) => Object.values(TABS).flat().flatMap(leaves).find((x) => x.id === id) || OVS[id] || RIGHT_VIEWS.find((x) => x.id === id) || [...DOCK.right, ...DOCK.bottom].find((x) => x.id === id)
 // What pages say. Core trusts the frame (event.source), never the message's word for who sent it.
 addEventListener('message', (e) => {
   const f = [...document.querySelectorAll('iframe[data-vid]')].find((x) => x.contentWindow === e.source); if (!f) return
@@ -991,10 +1021,17 @@ function emptyPanel(where) {
   return h('div', { class: 'pempty' }, h('b', {}, `The ${where} panel is empty`), h('p', {}, `Move a tab here from its right-click menu, or open a program here.${where === 'right' ? ' Plugins put their views here too.' : ''}`), openHere)
 }
 function dockedTabs(where, sel, onSel) {
-  return DOCK[where].map((d) => h('span', { class: 'dtab', role: 'presentation' }, h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': String(sel === d.id), onclick: () => onSel(d.id) }, status(d.status), d.title),
-    h('button', { class: 'x', 'aria-label': `Close ${d.title} (ends it)`, title: 'Close: ends the program', onclick: () => { DOCK[where].splice(DOCK[where].indexOf(d), 1); toast(`${d.title} ended`); render() } }, icon('close'))))
+  return DOCK[where].map((d) => {
+    const isV = d.kind === 'view'
+    const tab = h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': String(sel === d.id), title: isV ? `${d.title}, a view from ${PLUG[d.plugin].name}. Right-click to move it.` : null, onclick: () => onSel(d.id) }, isV ? viewMark(d) : status(d.status), d.title, isV && d.badge ? h('span', { class: 'al-badge al-quiet' }, d.badge) : null)
+    if (isV) tab.addEventListener('contextmenu', (e) => { e.preventDefault(); dockedMenu(d, where, { x: e.clientX, y: e.clientY }, tab) })
+    return h('span', { class: 'dtab', role: 'presentation' }, tab,
+      h('button', { class: 'x', 'aria-label': isV ? `Close ${d.title}` : `Close ${d.title} (ends it)`, title: isV ? 'Close the view' : 'Close: ends the program', onclick: () => closeDocked(d, where) }, icon('close')))
+  })
 }
 const hideBtn = (where) => h('button', { class: 'al-ghost al-icon al-small', 'aria-label': `Hide the ${where} panel`, title: `Hide (${where === 'bottom' ? '⌘J' : '⌥⌘B'}). Programs here keep running.`, onclick: () => panel(where) }, icon('minus'))
+/** A view in a panel: the same frame as in a tab, without ✕ (the panel's tab row closes it). */
+const dockedView = (v) => h('div', { class: 'pane view', id: `pane-${v.id}` }, viewHeader(v, { closable: false }), viewBody(v))
 const RIGHT_VIEWS = [V('mailv', 'mail', 'mail', 'Inbox', { meta: 'work@example.org', badge: 3, buttons: [{ label: 'Compose', ic: 'pen' }] })]
 function drawRight() {
   const r = document.getElementById('right')
@@ -1003,7 +1040,8 @@ function drawRight() {
   const termSel = DOCK.right.find((d) => d.id === ST.rightSel)
   if (!termSel && !views.find((v) => v[0] === ST.right)) ST.right = views[0]?.[0] ?? null
   const body = h('div', { class: 'cb' })
-  if (termSel) body.append(Object.assign(pre(linesFor(termSel)), { className: 'al-term term-only' }))
+  if (termSel?.kind === 'view') body.append(dockedView(termSel))
+  else if (termSel) body.append(Object.assign(pre(linesFor(termSel)), { className: 'al-term term-only' }))
   else if (!ST.right) body.append(emptyPanel('right'))
   else if (ST.right === 'room') body.append(h('ul', { class: 'room' }, M.room.map((m) => h('li', {}, m.kind === 'person' ? h('span', { class: 'al-am' }, 'Y') : agentMark(m.kind), h('b', {}, m.who, h('span', {}, m.time)), h('p', {}, m.text)))),
     h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); toast('Delivered to 3 agents in the room') } }, h('input', { placeholder: 'Message the room', 'aria-label': 'Message the room' }), h('button', { class: 'al-icon', 'aria-label': 'Send' }, icon('send'))))
@@ -1014,7 +1052,7 @@ function drawBottom() {
   const b = document.getElementById('bottom')
   const sel = DOCK.bottom.find((d) => d.id === ST.bottomSel) || DOCK.bottom[0]
   b.replaceChildren(h('div', { class: 'ch' }, DOCK.bottom.length ? h('div', { class: 'ch-tabs', role: 'tablist', 'aria-label': 'Bottom panel' }, dockedTabs('bottom', sel?.id, (id) => { ST.bottomSel = id; drawBottom() })) : h('span', { class: 'meta' }, 'Bottom panel'), h('span', { class: 'sp' }), hideBtn('bottom')),
-    h('div', { class: 'cb' }, sel ? Object.assign(pre(sel.title === 'docker logs' ? M.term.bottom : linesFor(sel)), { className: 'al-term term-only' }) : emptyPanel('bottom')))
+    h('div', { class: 'cb' }, sel?.kind === 'view' ? dockedView(sel) : sel ? Object.assign(pre(sel.title === 'docker logs' ? M.term.bottom : linesFor(sel)), { className: 'al-term term-only' }) : emptyPanel('bottom')))
 }
 function panel(k) { if (win.dataset[k] === 'closed') openPanel(k); else { win.dataset[k] = 'closed'; drawBar() } }
 function openPanel(k) { win.dataset[k] = 'open'; drawBar() }
@@ -1383,6 +1421,7 @@ if (open === 'split') requestAnimationFrame(() => { ST.sel = 't1'; render(); tab
 if (open === 'switcher') openSwitcher()
 // Step 3.3 starts
 if (params.get('sel')) { ST.sel = params.get('sel'); const g = TABS.harbor.find((u) => u.id === ST.sel); if (g && params.get('show') && isGroup(g)) g.shown = params.get('show'); render() }
+if (params.get('dock')) { const v = viewById(params.get('dock')); if (v) { ST.sel = 't1'; dock(v, params.get('to') || 'right') } }
 if (pinned) { for (const id of ['v1', 'review']) VSTATE[id] = pinned; render() }
 if (open === 'review') openOverlay('review')
 if (open === 'file') { ST.stack = ['quick']; openOverlay('file') }

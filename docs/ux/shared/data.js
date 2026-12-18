@@ -212,8 +212,6 @@ window.MOCK = (() => {
       blurb: 'Notes on any page in the Browser, sent to an agent.', caps: ['Read pages you open in the Browser'] },
     { id: 'fjord', name: 'Fjord theme', by: 'example-labs', version: '1.0.0', scope: 'app', icon: 'palette', installed: false, cat: 'Themes',
       blurb: 'A cool blue theme, light and dark.', caps: ['None: colours only'] },
-    { id: 'lmstudio', name: 'LM Studio agent', by: 'example-labs', version: '0.3.0', scope: 'app', icon: 'cpu', installed: false, cat: 'Agents',
-      blurb: 'Run models served by LM Studio as agents.', caps: ['Connect to localhost:1234', 'Run the lms binary'] },
     { id: 'old-tool', name: 'Legacy sync', by: 'example-labs', version: '0.2.0', scope: 'app', icon: 'sync', installed: false, cat: 'Work', needs: '0.4',
       blurb: 'Syncs notes to a folder.', caps: ['Write to ~/Sync'] }
   ]
