@@ -391,6 +391,9 @@ pub trait Views: Send + Sync {
     /// A plugin was disabled, removed or updated: its placements close, except in the projects it is still on in
     /// with the same manifest (a disable in one project closes that project's).
     fn removed(&self, plugin: &PluginId);
+    /// A project is being removed: every placement in it closes (`closed { how: "project" }`), while its layout is
+    /// still there.
+    fn project_removed(&self, _project: &ProjectId) {}
     /// `host.views.open` from a backend.
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError>;
     /// Closes a placement; `how` is what its backend's `closed` outcome says (`person`, `plugin`).

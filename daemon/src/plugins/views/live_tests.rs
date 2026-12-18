@@ -836,6 +836,29 @@ async fn a_guest_hears_only_the_removal_of_a_view_it_saw() {
     assert_eq!(removed(&owner), vec![u64::from(zone.0), u64::from(tab.0), u64::from(hidden.0)]);
 }
 
+/// A project removed: its placements close while its layout is there, its backend hears `closed { how: "project" }`,
+/// and another project's stay.
+#[test]
+fn a_removed_projects_views_close() {
+    let w = world();
+    let folder = w.root.path().join("b");
+    std::fs::create_dir_all(&folder).unwrap();
+    let q = w.d.add(folder).unwrap().id;
+    record(&w.d, &[&w.p, &q]);
+    let here = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap();
+    let mut there = open(&w, ViewHost::Tab, None);
+    there.project = Some(q.clone());
+    let there = w.views.open(&key(), there).unwrap();
+    w.views.project_removed(&w.p);
+    let left: BTreeSet<_> = w.views.list(&a(), None, None).into_iter().map(|i| i.placement).collect();
+    assert_eq!(left, BTreeSet::from([there.placement]));
+    assert!(
+        calls(&w)
+            .iter()
+            .any(|c| matches!(c, CallPayload::Signal { sub, data } if *sub == here.sub && data == &closed("project")))
+    );
+}
+
 /// D87: a backend sees its views' instances (which page, who, in sight), and hears each change.
 #[tokio::test]
 async fn a_backend_watches_its_instances() {

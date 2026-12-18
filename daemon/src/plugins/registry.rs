@@ -419,6 +419,33 @@ impl Plugins {
         Ok(ids.into_iter().map(ProjectId).filter(|p| self.model.project(p).is_some()).collect())
     }
 
+    /// A project is being removed: no plugin is on in it or shown to its guests any more, and its picks go. Answers
+    /// the plugins that were on there, each with whether it is still on anywhere.
+    pub fn project_removed(&self, project: &ProjectId) -> Result<Vec<(PluginId, bool)>, WireError> {
+        let mut was_on = Vec::new();
+        for mut row in self.installed() {
+            let on = row.on.remove(project);
+            if on || row.guests.remove(project) {
+                let still = !row.on.is_empty();
+                let id = row.id.clone();
+                self.put(row)?;
+                if on {
+                    was_on.push((id, still));
+                }
+            }
+        }
+        let services: Vec<String> = {
+            let picks = self.picks.lock().expect("picks");
+            picks.iter().filter(|(p, _, _)| p == project).map(|(_, s, _)| s.clone()).collect()
+        };
+        for service in services {
+            self.store.write(|tx| rows::set_pick(tx, project, &service, None)).map_err(failed)?;
+        }
+        self.picks.lock().expect("picks").retain(|(p, _, _)| p != project);
+        self.ticks.send_modify(|t| *t = t.wrapping_add(1));
+        Ok(was_on)
+    }
+
     /// Lets a project's guests see a guest-aware plugin that is on there, or stops them.
     pub fn visibility(&self, id: &PluginId, project: &ProjectId, guests: bool) -> Result<(), WireError> {
         let mut row = self.installed_row(id)?;

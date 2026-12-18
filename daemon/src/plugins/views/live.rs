@@ -572,6 +572,21 @@ impl Views for Live {
         shown.into_iter().filter_map(|id| self.placements.placement(id)?.project).collect()
     }
 
+    fn project_removed(&self, project: &ProjectId) {
+        for record in self.records.plugins() {
+            let placements = self.placements.placements_of(&record.id);
+            if !placements.iter().any(|r| r.project.as_ref() == Some(project)) {
+                continue;
+            }
+            let keep: BTreeSet<ProjectId> =
+                placements.iter().filter_map(|r| r.project.clone()).filter(|p| p != project).collect();
+            // Its guests are ended already: none hears these.
+            for r in self.placements.close_plugin(&record.id, &keep) {
+                self.gone(&r, "project", false);
+            }
+        }
+    }
+
     fn removed(&self, plugin: &PluginId) {
         let record = self.records.plugin(plugin);
         let keep = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
