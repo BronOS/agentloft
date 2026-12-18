@@ -1,4 +1,5 @@
 //! The web client is embedded from `client/dist` (`http.rs`, rust-embed): rebuild the daemon when that build changes.
+//! So are the plugin host library (`deno-host/`) and the SDK releases (`sdk/releases/`).
 //! Without a build the daemon still compiles and serves the "how to build" page.
 //!
 //! A path that does not exist counts as changed at every build, which would recompile the daemon every time; so
@@ -13,6 +14,9 @@ use std::path::Path;
 fn main() {
     let watched = ["../client/dist", "../client"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("build.rs");
     println!("cargo:rerun-if-changed={watched}");
+    // The plugin host library and the SDK releases the daemon embeds.
+    println!("cargo:rerun-if-changed=../deno-host");
+    println!("cargo:rerun-if-changed=../sdk/releases");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");

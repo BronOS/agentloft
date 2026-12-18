@@ -75,6 +75,7 @@ pub(crate) fn state(d: &Arc<SqlDomains>) -> State {
         agent_tokens: not_built,
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
+        plugins: crate::plugins::Hub::fake(),
     };
     State::new(Spawner::none(), ports)
 }
