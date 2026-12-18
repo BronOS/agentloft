@@ -68,7 +68,7 @@ fn attacher(s: &State, caller: &Caller, project: Option<agentloft_protocol::Proj
     Ok(Attacher {
         connection: caller.connection,
         identity: caller.identity.clone(),
-        from: CallFrom { principal, client: Some(caller.connection.0), project, chain: Vec::new() },
+        from: CallFrom { principal, client: Some(caller.connection.0), project, chain: Vec::new(), guest: None },
         guest,
         look,
     })

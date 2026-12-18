@@ -173,6 +173,8 @@ pub struct MemModel {
     mem: RwLock<Mem>,
     emit: Mutex<()>,
     wired: OnceLock<Wired>,
+    /// Ticks after each project event.
+    project_seq: tokio::sync::watch::Sender<u64>,
 }
 
 impl Default for MemModel {
@@ -193,7 +195,12 @@ impl MemModel {
             last_seen: None,
         };
         mem.devices.insert(local.id.clone(), local);
-        MemModel { mem: RwLock::new(mem), emit: Mutex::new(()), wired: OnceLock::new() }
+        MemModel {
+            mem: RwLock::new(mem),
+            emit: Mutex::new(()),
+            wired: OnceLock::new(),
+            project_seq: tokio::sync::watch::channel(0).0,
+        }
     }
 
     /// Where events go and where tab states come from. Set once; before it, writes emit nothing.
@@ -391,6 +398,10 @@ impl Model for MemModel {
 
     fn terminal_records(&self) -> Vec<TerminalRecord> {
         self.read().terminals.clone()
+    }
+
+    fn project_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.project_seq.subscribe()
     }
 }
 
@@ -601,6 +612,7 @@ impl Projects for MemModel {
             }
         };
         self.send::<ProjectChanged>(&record.info());
+        self.project_seq.send_modify(|n| *n += 1);
         Ok(record)
     }
 
@@ -625,6 +637,7 @@ impl Projects for MemModel {
             p.clone()
         };
         self.send::<ProjectChanged>(&record.info());
+        self.project_seq.send_modify(|n| *n += 1);
         Ok(record)
     }
 
@@ -672,6 +685,7 @@ impl Projects for MemModel {
             menu_changed
         };
         self.send::<ProjectRemoved>(&ProjectRemovedData { project: id.clone() });
+        self.project_seq.send_modify(|n| *n += 1);
         self.send_access();
         if menu_changed {
             let settings = self.read().settings();

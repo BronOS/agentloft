@@ -745,7 +745,20 @@ impl Hosts for Supervisor {
     }
 
     fn restart(&self, plugin: &PluginId, reason: StopReason) -> BoxFuture<'static, ()> {
-        let hosts = self.keys_of(plugin, None);
+        self.restart_where(plugin, None, reason)
+    }
+
+    fn restart_where(
+        &self,
+        plugin: &PluginId,
+        project: Option<&ProjectId>,
+        reason: StopReason,
+    ) -> BoxFuture<'static, ()> {
+        // An app plugin's one backend serves every project: it is the one restarted for any of them.
+        let mut hosts = self.keys_of(plugin, None);
+        if let Some(p) = project {
+            hosts.retain(|h| h.key.project.as_ref().is_none_or(|own| own == p));
+        }
         let me = self.me.clone();
         async move {
             let Some(me) = me.upgrade() else { return };
