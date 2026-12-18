@@ -64,11 +64,24 @@ pub fn read_manifest(dir: &Path, bundled: bool) -> Result<(Manifest, String), Wi
     manifest_of(&bytes, bundled)
 }
 
+/// A manifest error as it leaves the daemon: it quotes the folder's own keys and values, so it is cleaned (no control,
+/// bidi or zero-width characters) and cut at 300 characters.
+fn quoted(text: &str) -> String {
+    const MAX: usize = 300;
+    let clean = crate::label::clean(text);
+    if clean.chars().count() <= MAX {
+        return clean;
+    }
+    let mut cut: String = clean.chars().take(MAX - 1).collect();
+    cut.push('…');
+    cut
+}
+
 /// The manifest in `bytes`, checked as [`read_manifest`] does.
 pub fn manifest_of(bytes: &[u8], bundled: bool) -> Result<(Manifest, String), WireError> {
     let text = std::str::from_utf8(bytes).map_err(|_| refused("plugin.json is not UTF-8"))?;
-    let manifest = Manifest::parse(text).map_err(|e| refused(e.to_string()))?;
-    manifest.validate(&ValidateOptions { bundled }).map_err(|e| refused(format!("plugin.json: {e}")))?;
+    let manifest = Manifest::parse(text).map_err(|e| refused(quoted(&e.to_string())))?;
+    manifest.validate(&ValidateOptions { bundled }).map_err(|e| refused(quoted(&format!("plugin.json: {e}"))))?;
     let releases: Vec<_> = SDK_RELEASES.iter().filter_map(|v| super::index::Version::parse(v)).collect();
     match sdk_verdict(&manifest.sdk, &releases) {
         Verdict::Serves(_) => {}

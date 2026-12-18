@@ -173,6 +173,20 @@ fn a_waiting_change_is_checked_for_a_command_clash_when_approved() {
     assert!(e.message.contains("foo"), "{}", e.message);
 }
 
+/// A manifest's error text quotes what the folder holds (an unknown key, a value): it is cleaned and cut before it
+/// leaves the daemon.
+#[test]
+fn a_manifest_error_quotes_no_control_characters() {
+    let mut m = manifest("dev.a.b", json!({}));
+    m["x \u{1b}]0;PWNED\u{7}\u{1b}[31mRED"] = json!(1);
+    let e = super::manifest_of(serde_json::to_string(&m).unwrap().as_bytes(), false).unwrap_err();
+    assert!(!e.message.chars().any(char::is_control), "{:?}", e.message);
+    let mut long = manifest("dev.a.b", json!({}));
+    long["y".repeat(5000)] = json!(1);
+    let e = super::manifest_of(serde_json::to_string(&long).unwrap().as_bytes(), false).unwrap_err();
+    assert!(e.message.chars().count() <= 300, "{}", e.message.len());
+}
+
 #[test]
 fn a_narrowing_needs_no_approval() {
     let w = World::new();
