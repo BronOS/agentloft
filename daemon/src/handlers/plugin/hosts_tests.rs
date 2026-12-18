@@ -93,3 +93,39 @@ async fn status_shows_a_running_backend_and_a_restart_stops_an_unheld_one() {
     assert_ne!(after["hosts"][0]["state"], "ready", "{after}");
     assert_eq!(launch.starts.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn the_log_tail_is_the_plugins_own_lines() {
+    use crate::plugins::log::{PluginLog, Source};
+    use crate::plugins::ports::PluginRecords as _;
+    let dir = tempfile::tempdir().unwrap();
+    let logs = agentloft_protocol::paths::plugin_dirs(dir.path()).logs;
+    use crate::ports::Time;
+    let at: Time = Time(1_766_031_567_000);
+    let mut log = PluginLog::open(&logs, &PluginId(APP.into())).unwrap();
+    for i in 0..300 {
+        log.write(at, None, Source::Stderr, &format!("line {i}"));
+    }
+    let mut other = PluginLog::open(&logs, &PluginId("dev.example.other".into())).unwrap();
+    other.write(at, None, Source::Stderr, "not yours");
+    let record = test_record(APP, PluginScope::App, &["p1"], Rights::default());
+    let data = dir.path().to_path_buf();
+    let f = crate::state::fake_with(&["p1"], crate::terminal::fake::FakeScript::default(), move |ports, _| {
+        let records = Arc::new(crate::ports::fake::MemModel::default());
+        ports.plugins.work = Arc::new(crate::plugins::work::Work::at(data, records));
+    });
+    f.mem.set_plugin(Arc::new(record));
+    let r = router();
+    let tail = call(&r, &f.state, crate::state::owner(), "plugin.log", json!({"plugin": APP})).await.unwrap();
+    let lines = tail["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), super::DEFAULT_LINES);
+    assert!(lines.last().unwrap().as_str().unwrap().ends_with("line 299"), "{:?}", lines.last());
+    assert!(lines.iter().all(|l| !l.as_str().unwrap().contains("not yours")));
+    let five =
+        call(&r, &f.state, crate::state::owner(), "plugin.log", json!({"plugin": APP, "lines": 5})).await.unwrap();
+    assert_eq!(five["lines"].as_array().unwrap().len(), 5);
+    let many = call(&r, &f.state, crate::state::owner(), "plugin.log", json!({"plugin": APP, "lines": 1001})).await;
+    assert_eq!(many.unwrap_err().code, ErrorCode::BadParams);
+    let guest = call(&r, &f.state, crate::state::guest(1), "plugin.log", json!({"plugin": APP})).await;
+    assert_eq!(guest.unwrap_err().code, ErrorCode::Refused);
+}

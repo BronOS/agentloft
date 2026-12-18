@@ -40,7 +40,7 @@ const ANSWER: Duration = Duration::from_secs(10);
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     r.add::<PluginList>(|s, _, _| {
         let m = manager(s).map_err(HandlerError)?;
-        let plugins = m.installed().iter().filter_map(|row| info(&m, row)).collect();
+        let plugins = m.installed().iter().filter_map(|row| info(s, &m, row)).collect();
         Ok(PluginListResult { plugins, secrets: secrets_info(&m) })
     });
     r.add::<PluginEnable>(|s, caller, p| {
@@ -402,23 +402,61 @@ fn approve(
             ("source", describe(&row.source).into()),
         ],
     );
-    let info = info(&m, &row).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
+    let info = info(s, &m, &row).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
     crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info.clone() });
     Ok(PluginApproveResult { plugin: info })
 }
 
 /// The index, fetched when asked, when never fetched, or a day after the last fetch; a revocation it lists stops
 /// that plugin.
+/// The index's address: a test daemon's knob, else the owner's setting (by default the public index).
+fn index_url(s: &State) -> Result<String, WireError> {
+    s.plugins
+        .knobs
+        .index_url
+        .clone()
+        .or_else(|| s.settings().map(|x| x.plugin_index))
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no plugin index is set"))
+}
+
+/// How often [`keep_index_fresh`] looks whether the index is due.
+const INDEX_CHECK_SECS: u64 = 3600;
+
+/// Keeps the index fresh while an owner client is connected, so a revocation acts without anyone opening Discover:
+/// every hour it fetches when the last fetch is a day old. Ends with the daemon.
+pub async fn keep_index_fresh(s: std::sync::Weak<State>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(INDEX_CHECK_SECS)).await;
+        let Some(s) = s.upgrade() else { return };
+        index_tick(&s).await;
+    }
+}
+
+/// One look: a fetch when an owner client is connected and the index is due; whether it fetched. A failed fetch
+/// is tried again at the next look.
+pub(crate) async fn index_tick(s: &Arc<State>) -> bool {
+    let Ok(m) = manager(s) else { return false };
+    let now = s.clock.now().0;
+    let due = !m.index.lock().expect("index").as_ref().is_some_and(|c| now - c.at < INDEX_EVERY_MS);
+    if !due || !owner_connected(s) {
+        return false;
+    }
+    index(s, &m, false).await.is_ok()
+}
+
+/// Whether a client of the owner's (a browser, a window) is connected; `aloft` and the backends are not clients.
+fn owner_connected(s: &State) -> bool {
+    let mut any = false;
+    s.fanout.each(&mut |o| any |= matches!(o.identity(), Identity::Owner { .. }) && !o.is_closed());
+    any
+}
+
 async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexSnapshot, WireError> {
     let now = s.clock.now().0;
-    let fresh = m.index.lock().expect("index").as_ref().is_some_and(|c| now - c.at < INDEX_EVERY_MS);
+    let url = index_url(s)?;
+    let fresh = m.index.lock().expect("index").as_ref().is_some_and(|c| c.url == url && now - c.at < INDEX_EVERY_MS);
     if refresh || !fresh {
-        let url = s
-            .plugins
-            .knobs
-            .index_url
-            .clone()
-            .ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no plugin index is set"))?;
         let parsed = SourceUrl::parse(&url, cfg!(debug_assertions))
             .map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
         let git = m.git()?;
@@ -546,7 +584,7 @@ pub(super) fn changed(s: &State, m: &Plugins, plugin: &PluginId) {
 }
 
 fn changed_info(s: &State, m: &Plugins, plugin: &PluginId) {
-    if let Some(info) = m.row(plugin).as_ref().and_then(|row| info(m, row)) {
+    if let Some(info) = m.row(plugin).as_ref().and_then(|row| info(s, m, row)) {
         crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info });
     }
 }
@@ -560,7 +598,7 @@ fn secrets_info(m: &Plugins) -> SecretsInfo {
 }
 
 /// An installed plugin as the owner sees it; none for a removed one.
-pub(super) fn info(m: &Plugins, row: &PluginRow) -> Option<PluginInfo> {
+pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow) -> Option<PluginInfo> {
     let (manifest, _) = row.manifest.as_ref()?;
     let state = match row.state {
         RowState::Ok => PluginState::Ok,
@@ -620,7 +658,11 @@ pub(super) fn info(m: &Plugins, row: &PluginRow) -> Option<PluginInfo> {
         hosts,
         permissions: crate::plugins::words::permissions(manifest),
         grants,
-        settings_view: None,
+        // plugin.list names no project: a project plugin's settings view is per project, so it is absent here.
+        settings_view: match manifest.scope {
+            PluginScope::App => s.plugins.views.settings_view(&row.id, None),
+            PluginScope::Project => None,
+        },
         setup,
         data: Some(data),
     })

@@ -1,0 +1,121 @@
+//! A plugin's own command through `aloft <name>`, against a real daemon in this process: a core name always wins, and
+//! a name no plugin has falls to usage.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+/// A number no other call in this process gets, for folder names.
+fn unique() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A private folder under /tmp (short, for the socket path), removed on drop.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Folder {
+        use std::os::unix::fs::PermissionsExt;
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = PathBuf::from(format!("/tmp/aloft-pl-{}-{nanos}-{}", std::process::id(), unique()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Folder(dir.canonicalize().unwrap())
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A daemon in this process on `data`; its socket.
+async fn start_daemon(data: &Path) -> PathBuf {
+    let config = agentloft_daemon::parse_args(["--port".to_string(), "0".to_string()]).unwrap();
+    let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
+    let spawner = agentloft_daemon::state::Spawner {
+        backend: Some(std::sync::Arc::new(agentloft_daemon::terminal::pty::PortablePtyBackend)),
+        grid: std::sync::Arc::new(agentloft_daemon::terminal::default_grid),
+        env: std::sync::Arc::new(move || env.clone()),
+    };
+    let data = data.to_path_buf();
+    let socket = agentloft_protocol::paths::socket_path(&data).unwrap();
+    tokio::spawn(async move {
+        if let Err(e) = agentloft_daemon::run(config, data, spawner).await {
+            panic!("the daemon stopped: {}", e.message);
+        }
+    });
+    for _ in 0..500 {
+        if tokio::net::UnixStream::connect(&socket).await.is_ok() {
+            return socket;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the daemon's socket did not appear");
+}
+
+/// A daemon with one open project in `folder/p`.
+struct World {
+    folder: Folder,
+    socket: PathBuf,
+}
+
+impl World {
+    async fn new() -> World {
+        let folder = Folder::new();
+        let socket = start_daemon(&folder.0.join("data")).await;
+        let mut shell = aloft::connect(&socket, "").await.unwrap();
+        std::fs::create_dir(folder.0.join("p")).unwrap();
+        aloft::call(&mut shell, "project.add", json!({"folder": folder.0.join("p")})).await.unwrap();
+        World { folder, socket }
+    }
+
+    /// A plugin folder `name` holding this manifest.
+    fn plugin(&self, name: &str, manifest: &Value) -> PathBuf {
+        let dir = self.folder.0.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.join("main.ts"), "export default {}").unwrap();
+        dir
+    }
+
+    async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        let mut shell = aloft::connect(&self.socket, "").await.unwrap();
+        aloft::call(&mut shell, method, params).await
+    }
+}
+
+fn manifest(id: &str, version: &str, extra: Value) -> Value {
+    let mut m = json!({
+        "api": 2, "id": id, "name": "N", "version": version, "sdk": "^1.0", "scope": "project", "main": "main.ts",
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    m
+}
+
+#[tokio::test]
+async fn a_plugin_cannot_shadow_a_core_command() {
+    let w = World::new().await;
+    for core in aloft::CORE_COMMANDS {
+        let m =
+            manifest("dev.al.shadow", "1.0.0", json!({"contributes": {"commands": [{"name": core, "summary": "s"}]}}));
+        let dir = w.plugin("shadow", &m);
+        let refused = w.call("plugin.link", json!({"path": dir})).await.unwrap_err();
+        assert!(refused.starts_with("refused") && refused.contains(core), "{core}: {refused}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the daemon's command.list"]
+async fn a_name_no_plugin_has_falls_to_usage() {
+    let w = World::new().await;
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let ran = aloft::command::fall_through(&w.socket, "", "nosuch", &[], &mut out, &mut err).await;
+    assert_eq!(ran, Ok(None));
+    assert!(out.is_empty() && err.is_empty());
+}

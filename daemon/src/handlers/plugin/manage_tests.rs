@@ -1,10 +1,10 @@
 //! Installs through the router: a linked folder and git tags (the real git, `file://` in a debug build), the stage
 //! and its approval, an update, uninstall, and the index's revocations.
 
-use agentloft_protocol::{ErrorCode, PluginId, WireError};
+use agentloft_protocol::{ErrorCode, PluginId, SettingChange, WireError};
 use serde_json::{Value, json};
 
-use super::super::storage::tests::{Rig, rig, rig_with};
+use super::super::storage::tests::{Rig, rig, rig_full, rig_with};
 use crate::plugins::git::tests::Repo;
 use crate::plugins::ports::Registry as _;
 
@@ -231,4 +231,122 @@ async fn a_revoked_plugin_stops_when_the_index_says_so() {
     assert_eq!(list["plugins"][0]["revokedReason"], "it sends your files away");
     let stops = r.hosts.inner.stops.lock().unwrap().clone();
     assert!(stops.iter().any(|(p, _, _)| *p == id), "{stops:?}");
+}
+
+#[tokio::test]
+async fn the_index_address_is_the_setting_unless_a_test_names_one() {
+    let r = rig(&[]);
+    assert_eq!(
+        super::index_url(&r.state).unwrap(),
+        crate::domain::settings::PLUGIN_INDEX,
+        "the public index by default"
+    );
+    let mine = "https://example.dev/my-index";
+    crate::ports::SettingsStore::set(r.state.settings_store.as_ref(), SettingChange::PluginIndex(mine.into())).unwrap();
+    assert_eq!(super::index_url(&r.state).unwrap(), mine);
+    let r = rig_with(&[], false, Some("file:///knob".into()));
+    assert_eq!(super::index_url(&r.state).unwrap(), "file:///knob", "a test daemon's knob wins");
+}
+
+/// The daily look fetches only while an owner client is connected and only when the index is a day old; a
+/// revocation it reads stops the plugin without anyone opening Discover.
+#[tokio::test]
+async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
+    let index = Repo::new();
+    let plugin = Repo::new();
+    let commit = tagged(&plugin, &manifest("dev.i.day", "1.0.0", json!({})), "v1");
+    let entry = json!({ "id": "dev.i.day", "name": "Day", "repo": url(&plugin), "tag": "v1", "version": "1.0.0",
+        "sdk": "^1.0" });
+    index.write("index.json", &json!({ "version": 1, "plugins": [entry], "revoked": [] }).to_string());
+    index.commit();
+    let r = rig_with(&[], false, Some(url(&index)));
+    let staged = stage(&r, json!({ "kind": "index", "id": "dev.i.day" })).await.unwrap();
+    approve(&r, &staged, json!({})).await.unwrap();
+    let revoked = json!({ "id": "dev.i.day", "commit": commit, "reason": "bad" });
+    index.write("index.json", &json!({ "version": 1, "plugins": [], "revoked": [revoked] }).to_string());
+    index.commit();
+    let id = PluginId("dev.i.day".into());
+    let age = |r: &Rig| r.plugins.index.lock().unwrap().as_mut().unwrap().at -= super::INDEX_EVERY_MS;
+
+    age(&r);
+    assert!(!super::index_tick(&r.state).await, "no owner client: no fetch");
+    let shell = crate::access::Identity::LocalShell;
+    r.fanout.add(shell.clone(), crate::outbox::Outbox::new(shell, r.state.clone(), Default::default()));
+    assert!(!super::index_tick(&r.state).await, "aloft is not a client");
+    r.fanout.add(owner(), crate::outbox::Outbox::new(owner(), r.state.clone(), Default::default()));
+    assert!(super::index_tick(&r.state).await);
+    assert!(r.plugins.record(&id).is_none(), "the revocation stopped it");
+    assert!(!super::index_tick(&r.state).await, "fresh: no second fetch");
+}
+
+/// Views that give `dev.t.one` a standing settings view.
+struct SettingsViews;
+
+mod views {
+    use std::collections::BTreeSet;
+
+    use agentloft_protocol::*;
+
+    use crate::plugins::fake::NotBuilt;
+    use crate::plugins::ports::*;
+    use crate::router::ConnectionId;
+
+    /// The stand-in's answers, but every plugin has a standing settings view: 9 for the app, 10 in a project.
+    impl Views for super::SettingsViews {
+        fn settings_view(&self, _: &PluginId, project: Option<&ProjectId>) -> Option<PlacementId> {
+            Some(PlacementId(if project.is_some() { 10 } else { 9 }))
+        }
+        fn shown_projects(&self) -> BTreeSet<ProjectId> {
+            Views::shown_projects(&NotBuilt)
+        }
+        fn removed(&self, p: &PluginId) {
+            Views::removed(&NotBuilt, p)
+        }
+        fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
+            Views::open(&NotBuilt, by, p)
+        }
+        fn close(&self, at: PlacementId, how: &str) -> Result<(), WireError> {
+            Views::close(&NotBuilt, at, how)
+        }
+        fn raise(&self, at: PlacementId) -> Result<(), WireError> {
+            Views::raise(&NotBuilt, at)
+        }
+        fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
+            Views::set(&NotBuilt, p)
+        }
+        fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+            Views::list(&NotBuilt, plugin, view, project)
+        }
+        fn attach(&self, who: Attacher, at: PlacementId) -> Result<ViewAttachResult, WireError> {
+            Views::attach(&NotBuilt, who, at)
+        }
+        fn detach(&self, c: ConnectionId, at: PlacementId, i: InstanceId) -> Result<(), WireError> {
+            Views::detach(&NotBuilt, c, at, i)
+        }
+        fn shown(&self, c: ConnectionId, p: &ViewShownParams) -> Result<(), WireError> {
+            Views::shown(&NotBuilt, c, p)
+        }
+        fn dirty(&self, c: ConnectionId, p: &ViewDirtyParams) -> Result<(), WireError> {
+            Views::dirty(&NotBuilt, c, p)
+        }
+        fn disconnected(&self, c: ConnectionId) {
+            Views::disconnected(&NotBuilt, c)
+        }
+        fn infos(&self) -> Vec<ViewInfo> {
+            Views::infos(&NotBuilt)
+        }
+    }
+}
+
+/// An app plugin's settings view is named; a project plugin's is per project, and plugin.list names no project.
+#[tokio::test]
+async fn the_list_names_an_app_plugins_settings_view() {
+    let r = rig_full(&["one"], false, None, Some(std::sync::Arc::new(SettingsViews)));
+    let dir = folder(&manifest("dev.i.app", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    let rows = list["plugins"].as_array().unwrap();
+    let view = |id: &str| rows.iter().find(|p| p["id"] == id).unwrap()["settingsView"].clone();
+    assert_eq!(view("dev.i.app"), 9);
+    assert_eq!(view("dev.t.one"), Value::Null, "a project plugin listed without a project");
 }
