@@ -254,6 +254,10 @@ impl super::ports::Blobs for BlobStore {
     ) -> bool {
         BlobStore::share(self, &blob.id, &from.0, &to.0)
     }
+
+    fn remove_plugin(&self, plugin: &agentloft_protocol::PluginId) {
+        BlobStore::remove_plugin(self, &plugin.0)
+    }
 }
 
 impl BlobRefusal {
@@ -337,6 +341,24 @@ mod tests {
         put(&s, "p", b"after an hour the old ones are gone").unwrap();
         assert_eq!(s.used("p"), 35);
         assert_eq!(fs::read_dir(&s.dir).unwrap().count(), 1, "their files too");
+    }
+
+    /// Through the port, as uninstall calls it: a same-id install afterwards finds nothing, and the bytes are gone.
+    #[test]
+    fn uninstall_removes_a_plugins_blobs() {
+        use super::super::ports::Blobs;
+        use agentloft_protocol::PluginId;
+        let (_t, s, _) = store();
+        let (gmail, inbox) = (PluginId("gmail".into()), PluginId("inbox".into()));
+        let own = s.put_from(&gmail, "text/plain", 4, &mut &b"mine"[..]).unwrap();
+        let given = s.put_from(&inbox, "text/plain", 5, &mut &b"given"[..]).unwrap();
+        assert!(Blobs::share(&s, &given, &inbox, &gmail));
+        Blobs::remove_plugin(&s, &gmail);
+        assert!(Blobs::open(&s, &gmail, &own).is_none(), "its own: gone");
+        assert!(Blobs::open(&s, &gmail, &given).is_none(), "a share with it: dropped");
+        assert!(Blobs::open(&s, &inbox, &given).is_some(), "another plugin's blob stays");
+        assert_eq!(s.used("gmail"), 0);
+        assert_eq!(fs::read_dir(&s.dir).unwrap().count(), 1, "its file deleted");
     }
 
     #[test]

@@ -128,6 +128,7 @@ impl Blobs for NotBuilt {
     fn share(&self, _: &BlobRef, _: &PluginId, _: &PluginId) -> bool {
         false
     }
+    fn remove_plugin(&self, _: &PluginId) {}
 }
 
 impl Effects for NotBuilt {

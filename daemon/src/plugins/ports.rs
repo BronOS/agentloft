@@ -329,6 +329,9 @@ pub trait Blobs: Send + Sync {
     /// A blob passed from one plugin to another (in a service call, result or event): `to` may read it from now on.
     /// False when `from` may not read it itself.
     fn share(&self, blob: &BlobRef, from: &PluginId, to: &PluginId) -> bool;
+    /// Uninstall: every blob of `plugin`'s is deleted (a plugin it shared one with loses it too), and every share with
+    /// it is dropped, so a later install under the same id reads none of them. It deletes files: off the async workers.
+    fn remove_plugin(&self, plugin: &PluginId);
 }
 
 // ---- clients ----------------------------------------------------------------------------------------------------
