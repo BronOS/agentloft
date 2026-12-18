@@ -54,6 +54,40 @@ pub fn socket_path(data: &Path) -> Result<PathBuf, PathTooLong> {
     if path.as_os_str().len() > SOCKET_PATH_MAX { Err(PathTooLong(path)) } else { Ok(path) }
 }
 
+/// Where plugins live under the data folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginDirs {
+    /// `plugins/packages/<id>/<version>/`: installed packages, read-only once installed.
+    pub packages: PathBuf,
+    /// `plugins/data/<id>/`: each plugin's own files (`$data`).
+    pub data: PathBuf,
+    /// `plugins/logs/<id>.log`.
+    pub logs: PathBuf,
+    /// `plugins/staging/<stage>/`: fetched, not yet approved.
+    pub staging: PathBuf,
+    /// `plugins/blobs/`: the blob store.
+    pub blobs: PathBuf,
+    /// `plugins/runtime/`: what a running backend needs and nothing keeps.
+    pub runtime: PathBuf,
+    /// `plugins/runtime/hosts/`: one folder per running backend.
+    pub hosts: PathBuf,
+}
+
+/// The plugin folders of a data folder. Nothing is created here.
+pub fn plugin_dirs(data: &Path) -> PluginDirs {
+    let root = data.join("plugins");
+    let runtime = root.join("runtime");
+    PluginDirs {
+        packages: root.join("packages"),
+        data: root.join("data"),
+        logs: root.join("logs"),
+        staging: root.join("staging"),
+        blobs: root.join("blobs"),
+        hosts: runtime.join("hosts"),
+        runtime,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

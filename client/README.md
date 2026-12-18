@@ -33,3 +33,29 @@ The Chromium project uses Playwright's `Desktop Chrome`, which sends a Windows u
 `navigator.platform` stays the real one (`MacIntel` on a Mac). A spec that needs to know the platform must not read one
 signal and expect the app to have read the other: on CI's Mac runner they disagree.
 
+
+## Plugin views in the e2e goals
+
+Goals 13 to 20 (`e2e/goals/1[3-9]-*.spec.ts`, `20-plugin-screens.spec.ts`) drive the test plugins in `plugins/`
+(see its README) through the real daemon. `e2e/goals/plugin-helpers.ts` starts a debug daemon with `--plugin-test`
+(short idle, backoff and grace times), links the plugins as the trusted device (the data folder's `local-token`, the
+way this machine's own window signs in), and runs the plugin's `probe` command to ask its backend what it saw. Only a
+debug daemon takes `--plugin-test` and `file://` sources, so these goals run against `cargo build -p
+agentloft-daemon`, never the release build.
+
+The specs select by the hooks below. The clipboard's contents are read back in Chromium only; in WebKit the specs check
+the notice and its button.
+
+## Test hooks for plugins
+
+Stable attributes a spec may select by; each is set by core, never by a plugin's page.
+
+- A view's frame: `data-placement` (its placement id) on the element around it, and `data-view-state` (`loading`,
+  `ready`, `restarting`, `stopped`, `left`) on its body. `data-plugin` comes with the view hosts.
+- A plugin's button, wherever core draws it (a terminal's hover corner, a tab's menu, the switcher's row, a frame's
+  header, an overlay's toolbar): `data-action="<plugin>/<action>"`. A group of them is named "From <plugin>".
+- The palette's rows (role `option`): a plugin's reads "<Plugin> › <label>".
+- Settings: `/settings/plugins`, `/settings/plugins/discover`, `/settings/plugin/<id>` (an installed plugin's page, or
+  the index's entry); Settings › Keyboard › From plugins is `#kb-plugins`.
+- The dialogs (install, update, grant, uninstall, the index) by their roles and the names the mock-ups give them; a
+  plugin's notice is a toast reading "<Plugin>: <text>".

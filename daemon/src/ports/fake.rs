@@ -62,6 +62,8 @@ struct Mem {
     guest_hashes: HashMap<[u8; 32], GuestId>,
     invites: BTreeMap<InviteId, (InviteRecord, [u8; 32])>,
     online: BTreeSet<Identity>,
+    /// The plugin records, as the domain keeps them.
+    plugins: BTreeMap<agentloft_protocol::PluginId, Arc<crate::plugins::record::PluginRecord>>,
     /// The last id of each kind handed out; never reused.
     last_project: u32,
     last_terminal: u32,
@@ -171,6 +173,8 @@ pub struct MemModel {
     mem: RwLock<Mem>,
     emit: Mutex<()>,
     wired: OnceLock<Wired>,
+    /// Ticks after each project event.
+    project_seq: tokio::sync::watch::Sender<u64>,
 }
 
 impl Default for MemModel {
@@ -191,7 +195,12 @@ impl MemModel {
             last_seen: None,
         };
         mem.devices.insert(local.id.clone(), local);
-        MemModel { mem: RwLock::new(mem), emit: Mutex::new(()), wired: OnceLock::new() }
+        MemModel {
+            mem: RwLock::new(mem),
+            emit: Mutex::new(()),
+            wired: OnceLock::new(),
+            project_seq: tokio::sync::watch::channel(0).0,
+        }
     }
 
     /// Where events go and where tab states come from. Set once; before it, writes emit nothing.
@@ -286,21 +295,46 @@ fn next_color(projects: &[ProjectRecord]) -> ProjectColor {
         .unwrap_or(ProjectColor::ALL[projects.len() % ProjectColor::ALL.len()])
 }
 
+impl crate::plugins::ports::PluginRecords for MemModel {
+    fn set_plugin(&self, record: Arc<crate::plugins::record::PluginRecord>) {
+        self.write().plugins.insert(record.id.clone(), record);
+    }
+
+    fn remove_plugin(&self, id: &agentloft_protocol::PluginId) {
+        self.write().plugins.remove(id);
+    }
+
+    fn plugin(&self, id: &agentloft_protocol::PluginId) -> Option<Arc<crate::plugins::record::PluginRecord>> {
+        self.read().plugins.get(id).cloned()
+    }
+
+    fn plugins(&self) -> Vec<Arc<crate::plugins::record::PluginRecord>> {
+        self.read().plugins.values().cloned().collect()
+    }
+}
+
 impl Model for MemModel {
     fn grant(&self, who: &Identity) -> Option<Grant> {
         let m = self.read();
         match who {
             Identity::Owner { device } => m.devices.get(device).map(|d| Grant::Owner { trusted: d.trusted }),
             Identity::LocalShell => Some(Grant::LocalShell),
-            Identity::Guest { id } => m
-                .guests
-                .get(id)
-                .filter(|g| m.project(&g.project).is_some())
-                .map(|g| Grant::Guest { project: g.project.clone(), scope: g.scope.clone() }),
+            Identity::Guest { id } => {
+                m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| Grant::Guest {
+                    project: g.project.clone(),
+                    scope: g.scope.clone(),
+                    plugins: crate::plugins::record::guest_plugins(m.plugins.values().map(|r| &**r), &g.project),
+                    // The test model keeps no placements.
+                    views: Default::default(),
+                })
+            }
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
                 .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
+            Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => {
+                m.plugins.get(id)?.grant(who, |p| m.project(p).is_some())
+            }
         }
     }
 
@@ -324,9 +358,12 @@ impl Model for MemModel {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
+                    LayoutItem::View { .. } => false,
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
+            Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
+            Target::View(_) => None,
         }
     }
 
@@ -351,6 +388,9 @@ impl Model for MemModel {
             settings: Some(settings),
             access: Some(access),
             recent: Some(recent),
+            plugins: Some(Vec::new()),
+            views: Vec::new(),
+            actions: Some(Vec::new()),
         }
     }
 
@@ -361,12 +401,16 @@ impl Model for MemModel {
     fn terminal_records(&self) -> Vec<TerminalRecord> {
         self.read().terminals.clone()
     }
+
+    fn project_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.project_seq.subscribe()
+    }
 }
 
 impl Records for MemModel {
     fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
         let frame = new.frame();
-        let NewTerminal { project, launch, title, by, at, entry, agent, .. } = new;
+        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, .. } = new;
         let project = &project;
         if let Launch::Command { argv } = &launch
             && argv.first().is_none_or(|p| p.is_empty())
@@ -394,7 +438,7 @@ impl Records for MemModel {
         let layout = layouts::place(&before, &at, id, entry).map_err(LayoutError::Refused)?;
         m.last_terminal = last;
         m.layouts.entry(project.clone()).or_default().layout = layout;
-        let record = TerminalRecord { id, project: project.clone(), launch, title, opened_by: by, agent, frame };
+        let record = TerminalRecord { id, project: project.clone(), launch, title, opened_by: by, agent, frame, cwd };
         // After the project's last tab and before the next project's first, as the store reads them back.
         let rank = |p: &ProjectId| m.projects.iter().position(|q| &q.id == p);
         let mine = rank(project);
@@ -570,6 +614,7 @@ impl Projects for MemModel {
             }
         };
         self.send::<ProjectChanged>(&record.info());
+        self.project_seq.send_modify(|n| *n += 1);
         Ok(record)
     }
 
@@ -594,6 +639,7 @@ impl Projects for MemModel {
             p.clone()
         };
         self.send::<ProjectChanged>(&record.info());
+        self.project_seq.send_modify(|n| *n += 1);
         Ok(record)
     }
 
@@ -641,6 +687,7 @@ impl Projects for MemModel {
             menu_changed
         };
         self.send::<ProjectRemoved>(&ProjectRemovedData { project: id.clone() });
+        self.project_seq.send_modify(|n| *n += 1);
         self.send_access();
         if menu_changed {
             let settings = self.read().settings();
@@ -659,7 +706,8 @@ impl Layouts for MemModel {
             let kept = m.layouts.get(project).cloned().unwrap_or_default();
             (kept.rev, kept.layout)
         };
-        let after = layouts::apply(&before, &change).map_err(LayoutError::Refused)?;
+        // The test model keeps no placements: a view has no hosts.
+        let after = layouts::apply(&before, &change, &|_| None).map_err(LayoutError::Refused)?;
         if after == before {
             return Ok(rev);
         }
@@ -720,6 +768,14 @@ impl SettingsStore for MemModel {
                 SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
                 SettingChange::KeyPreset(v) => s.key_preset = v,
                 SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
+                SettingChange::PluginIndex(v) => {
+                    crate::domain::settings::plugin_index_ok(&v)?;
+                    s.plugin_index = v;
+                }
+                SettingChange::PluginKeys(v) => {
+                    crate::domain::settings::plugin_keys_ok(&v)?;
+                    s.plugin_keys = v;
+                }
             }
             // The default names the shell or an entry in the menu; if its entry went, the shell.
             if s.new_tab_default != SHELL && !s.new_tab_menu.iter().any(|e| e.id == s.new_tab_default) {
@@ -888,7 +944,10 @@ impl AccessStore for MemModel {
                         m.devices.remove(device);
                         m.device_hashes.retain(|_, d| d != device);
                     }
-                    Identity::LocalShell | Identity::Agent { .. } => {}
+                    Identity::LocalShell
+                    | Identity::Agent { .. }
+                    | Identity::Plugin { .. }
+                    | Identity::PluginChild { .. } => {}
                 }
                 m.online.remove(who);
             }
@@ -906,7 +965,10 @@ impl AccessStore for MemModel {
             let known = match who {
                 Identity::Owner { device } => m.devices.contains_key(device),
                 Identity::Guest { id } => m.guests.contains_key(id),
-                Identity::LocalShell | Identity::Agent { .. } => false,
+                Identity::LocalShell
+                | Identity::Agent { .. }
+                | Identity::Plugin { .. }
+                | Identity::PluginChild { .. } => false,
             };
             if !known {
                 return;
@@ -931,11 +993,19 @@ impl AccessStore for MemModel {
 #[derive(Default)]
 pub struct RecordingFanout {
     outboxes: Mutex<Vec<(Identity, Outbox)>>,
+    /// Connections added with their ids, for `to`.
+    connections: Mutex<Vec<(crate::router::ConnectionId, Identity, Outbox)>>,
 }
 
 impl RecordingFanout {
     pub fn add(&self, who: Identity, outbox: Outbox) {
         self.outboxes.lock().expect("fanout lock").push((who, outbox));
+    }
+
+    /// [`RecordingFanout::add`], reachable by its id too.
+    pub fn add_connection(&self, id: crate::router::ConnectionId, who: Identity, outbox: Outbox) {
+        self.connections.lock().expect("fanout lock").push((id, who.clone(), outbox.clone()));
+        self.add(who, outbox);
     }
 
     pub fn clear(&self) {
@@ -960,6 +1030,11 @@ impl Fanout for RecordingFanout {
                 f(&o);
             }
         }
+    }
+
+    fn to(&self, connection: crate::router::ConnectionId, f: &mut dyn FnMut(&Identity, &Outbox)) -> bool {
+        let one = self.connections.lock().expect("fanout lock").iter().find(|(id, _, _)| *id == connection).cloned();
+        one.map(|(_, who, outbox)| f(&who, &outbox)).is_some()
     }
 }
 
@@ -1472,7 +1547,7 @@ macro_rules! contract {
                 let one = m.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
                 let two = m.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
                 let three = m.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
-                let beside = MoveTo::Beside { pane: one, side: Side::Right };
+                let beside = MoveTo::Beside { pane: one.into(), side: Side::Right };
                 m.change(&p, LayoutChange::Move { item: LayoutItem::Terminal { terminal: two }, to: beside }).unwrap();
                 let fanout = Arc::new(RecordingFanout::default());
                 let (outbox, events) = $crate::ports::fake::recording_outbox(m.clone());

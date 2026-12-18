@@ -90,7 +90,10 @@ pub fn opener(caller: &Caller) -> Opener {
     match &caller.identity {
         Identity::Agent { terminal } => Opener::Agent { terminal: *terminal },
         Identity::LocalShell => Opener::Shell,
-        Identity::Owner { .. } | Identity::Guest { .. } => Opener::Client { connection: caller.connection.0 },
+        // A plugin never reaches the overlay methods (the router's rule).
+        Identity::Owner { .. } | Identity::Guest { .. } | Identity::Plugin { .. } | Identity::PluginChild { .. } => {
+            Opener::Client { connection: caller.connection.0 }
+        }
     }
 }
 
@@ -99,7 +102,9 @@ pub fn frame_by(who: &Identity) -> FrameBy {
     match who {
         Identity::Agent { terminal } => FrameBy::Agent { terminal: *terminal },
         Identity::LocalShell => FrameBy::Shell,
-        Identity::Owner { .. } | Identity::Guest { .. } => FrameBy::Person,
+        Identity::Owner { .. } | Identity::Guest { .. } | Identity::Plugin { .. } | Identity::PluginChild { .. } => {
+            FrameBy::Person
+        }
     }
 }
 
@@ -178,6 +183,7 @@ pub fn register(r: &mut Router<State>) {
             // Without a size (a command line has no screen), the first owner that looks at it sizes it.
             size: viewport,
             colours: state.appearance(caller.connection).unwrap_or_default(),
+            cwd: None,
         };
         let (terminal, _) = state.open_at(caller, open)?;
         // Its opener hears its end, and the presses of buttons it sets.
@@ -260,6 +266,7 @@ mod tests {
                 entry: None,
                 size: None,
                 colours: Default::default(),
+                cwd: None,
             };
             state.open_at(&c.caller, open)
         };

@@ -1,0 +1,752 @@
+// The backend's `ctx`: one namespace a concern, plural nouns (except `lifecycle`, `net` and `notify`). Every call
+// is async, takes call options last and rejects with an `AgentloftError`; `watch` is state (the current value first,
+// then each change), `on` is happenings. Caps refuse, never cut. Nothing here is a rule of the app: the daemon checks
+// every call, whoever makes it.
+
+import type { ClientId, From, PlacementId, PluginId, ProjectId, Revision, TerminalId } from './from.ts'
+import type {
+  BlobRef,
+  RevealOptions,
+  CallOptions,
+  Child,
+  ChildStatus,
+  Json,
+  Registration,
+  TerminalHandle,
+  ViewHandle,
+  ViewHost,
+  ViewInstance,
+} from './handles.ts'
+import type { Services } from './services.ts'
+
+export interface Ctx {
+  /** This plugin, as installed. */
+  readonly plugin: PluginInfo
+  /** The project a project-scoped plugin runs in; absent for an app-scoped plugin, which names a project per call. */
+  readonly project?: ProjectInfo
+  /** Lines in the plugin's log (its page in settings shows the tail). `console.*` lands there too. */
+  readonly log: Log
+  /** Who the code now running acts for: the `From` of the handler it was called from, or `null` for the plugin's own work. */
+  origin(): From | null
+  /** A notice in the person's windows. 6 a minute. Needs `notify` in the manifest's `protocol` list. */
+  notify(text: string, options?: NotifyOptions): Promise<void>
+  readonly lifecycle: Lifecycle
+  readonly storage: Storage
+  readonly secrets: Secrets
+  readonly settings: Settings
+  readonly oauth: OAuth
+  readonly services: Services
+  readonly views: Views
+  readonly actions: Actions
+  readonly terminals: Terminals
+  readonly processes: Processes
+  readonly commands: Commands
+  readonly timers: Timers
+  readonly transfers: Transfers
+  readonly projects: Projects
+  readonly files: Files
+  readonly net: Net
+  readonly links: Links
+  readonly blobs: Blobs
+  /** Reserved for agents (a later version). Every call answers `unavailable`. */
+  readonly agents: Agents
+  /** Reserved for rooms (a later version). Every call answers `unavailable`. */
+  readonly rooms: Rooms
+}
+
+export interface PluginInfo {
+  readonly id: PluginId
+  readonly version: string
+  /** The SDK version of the host library running this plugin. */
+  readonly sdk: string
+  /** The plugin's own folder: the one place it may read and write with Deno's own file calls. */
+  readonly dataDir: string
+}
+
+export interface ProjectInfo {
+  readonly id: ProjectId
+  readonly name: string
+  readonly folder: string
+}
+
+export interface Log {
+  debug(message: string, fields?: Readonly<Record<string, Json>>): void
+  info(message: string, fields?: Readonly<Record<string, Json>>): void
+  warn(message: string, fields?: Readonly<Record<string, Json>>): void
+  error(message: string, fields?: Readonly<Record<string, Json>>): void
+}
+
+/**
+ * How loud a notice is.
+ * @open
+ */
+export type NoticeLevel = 'info' | 'warn' | 'error'
+
+export interface NotifyOptions extends CallOptions {
+  readonly level?: NoticeLevel
+  readonly project?: ProjectId
+  /** Only in this window. */
+  readonly client?: ClientId
+}
+
+/** For a call shown in one window: the cause's window by default. */
+export interface ClientOptions extends CallOptions {
+  readonly client?: ClientId
+}
+
+export interface ProjectOptions extends CallOptions {
+  /** An app-scoped plugin names the project; a project-scoped one is in its own. */
+  readonly project?: ProjectId
+}
+
+// lifecycle
+
+export interface Lifecycle {
+  /**
+   * Keeps the plugin running with no view open and no work pending (it stops after 60 s without a hold). The reason
+   * is shown on the plugin's page. At most 8 at once. Dispose the hold to let it stop again.
+   */
+  hold(reason: string, options?: CallOptions): Promise<Registration>
+}
+
+// storage
+
+export interface Storage {
+  /** The plugin's store across all projects. */
+  readonly app: Store
+  /** A project's store; a project-scoped plugin's own project by default. */
+  project(id?: ProjectId): Store
+}
+
+/** Keys and JSON values: 1 MiB a value, 1,000 keys a store, 64 MiB a plugin. */
+export interface Store {
+  get(key: string, options?: CallOptions): Promise<StoreEntry | null>
+  /** `ifRevision`: write only if the stored revision is this one; `null`: only if the key does not exist. */
+  set(key: string, value: Json, options?: StoreWriteOptions): Promise<StoreWritten>
+  /** `ifRevision`: delete only if the stored revision is this one. */
+  delete(key: string, options?: StoreDeleteOptions): Promise<void>
+  /** Keys in order, a page at a time: pass `next` back as `after`. */
+  list(options?: StoreListOptions): Promise<StoreKeys>
+  /** The keys under a prefix with their revisions (never values: `get` the ones you need), then each change. */
+  watch(handler: (event: StoreEvent) => void, options?: StoreWatchOptions): Promise<Registration>
+}
+
+export interface StoreEntry {
+  readonly value: Json
+  readonly revision: Revision
+}
+
+export interface StoreWritten {
+  readonly revision: Revision
+}
+
+export interface StoreWriteOptions extends CallOptions {
+  readonly ifRevision?: Revision | null
+}
+
+export interface StoreDeleteOptions extends CallOptions {
+  readonly ifRevision?: Revision
+}
+
+export interface StoreListOptions extends CallOptions {
+  readonly prefix?: string
+  readonly after?: string
+  /** At most 1,000. */
+  readonly limit?: number
+}
+
+export interface StoreKeys {
+  readonly keys: readonly StoreKey[]
+  readonly next?: string
+}
+
+export interface StoreKey {
+  readonly key: string
+  readonly revision: Revision
+}
+
+export interface StoreWatchOptions extends CallOptions {
+  readonly prefix?: string
+}
+
+/** First a snapshot, then one event a change. */
+export type StoreEvent = StoreSnapshot | StoreChange
+
+export interface StoreSnapshot {
+  readonly kind: 'snapshot'
+  readonly keys: readonly StoreKey[]
+}
+
+export interface StoreChange {
+  readonly kind: 'change'
+  readonly key: string
+  /** The new revision; absent when the key was deleted. */
+  readonly revision?: Revision
+}
+
+// secrets
+
+/** Secrets kept by the daemon's secret store, per app or per project. A locked store answers `unavailable`, reason `locked`. */
+export interface Secrets {
+  get(key: string, options?: ProjectOptions): Promise<string | null>
+  set(key: string, value: string, options?: ProjectOptions): Promise<void>
+  delete(key: string, options?: ProjectOptions): Promise<void>
+}
+
+// settings
+
+/**
+ * The type of a field in the manifest's `settings`: what its value is and how the settings page asks for it.
+ * `folder`, `program` and `host` are grants: the person picks them, and the plugin gets that much reach.
+ * `argv` is a list of strings; a `list` is a list of records, one key for each of its `of` fields; `secret` is read
+ * with `settings.secret`, never in `get`.
+ * @open
+ */
+export type SettingType =
+  | 'string'
+  | 'integer'
+  | 'number'
+  | 'boolean'
+  | 'choice'
+  | 'secret'
+  | 'folder'
+  | 'program'
+  | 'host'
+  | 'argv'
+  | 'list'
+
+/** The values the person set on the plugin's settings page, a project's own over the all-projects ones. */
+export type SettingsValues = Readonly<Record<string, Json>>
+
+export interface Settings {
+  /** Every field but secrets, merged for the project. */
+  get(options?: ProjectOptions): Promise<SettingsValues>
+  /** A `secret` field's value, or `null` when it is not set. */
+  secret(key: string, options?: ProjectOptions): Promise<string | null>
+  /** The merged values, then again on every change. */
+  watch(handler: (values: SettingsValues) => void, options?: ProjectOptions): Promise<Registration>
+}
+
+// oauth
+
+/**
+ * An OAuth provider, passed on every call. Both URLs are `https`; the authorization host is in the manifest's
+ * `oauth` list and both hosts in `net`.
+ * @input
+ */
+export interface OAuthProvider {
+  readonly authUrl: string
+  readonly tokenUrl: string
+  readonly clientId: string
+  readonly clientSecret?: string
+  readonly scopes: readonly string[]
+  /** Extra query parameters for the authorization page. */
+  readonly params?: Readonly<Record<string, string>>
+}
+
+/** A sign-in the daemon keeps: the refresh token stays with it; the plugin gets access tokens. */
+export type OAuthGrant = string & { readonly __brand: 'OAuthGrant' }
+
+export interface OAuthToken {
+  readonly grant: OAuthGrant
+  readonly accessToken: string
+  /** ISO 8601. */
+  readonly expiresAt: string
+  readonly grantedScopes: readonly string[]
+}
+
+export interface AuthorizeOptions extends ProjectOptions {
+  /** The window whose click started it; the cause's by default. */
+  readonly client?: ClientId
+}
+
+/**
+ * Why a sign-in failed: the `reason` of the `AgentloftError` an OAuth call rejects with.
+ * @open
+ */
+export type OAuthFailure =
+  | 'denied'
+  | 'invalidGrant'
+  | 'timeout'
+  | 'cancelled'
+  | 'locked'
+  | 'badResponse'
+  | 'noClient'
+  | 'notAllowed'
+  | 'busy'
+  | 'notFound'
+
+/**
+ * Sign-in runs in the daemon (PKCE, a one-shot loopback listener) and opens the provider's page in the person's
+ * browser, on a click. Up to 5 min; the signal aborts it. A failure's `reason` is an `OAuthFailure`.
+ */
+export interface OAuth {
+  authorize(provider: OAuthProvider, options?: AuthorizeOptions): Promise<OAuthToken>
+  refresh(grant: OAuthGrant, options?: CallOptions): Promise<OAuthToken>
+  /** Forgets the sign-in here; it does not revoke it at the provider. */
+  forget(grant: OAuthGrant, options?: CallOptions): Promise<void>
+}
+
+// views
+
+/**
+ * Whether opening a view takes focus. `take` only in answer to a click; otherwise it is shown as `mark`.
+ * @open
+ */
+export type ViewFocus = 'take' | 'mark' | 'none'
+
+export interface ViewOpenOptions extends ProjectOptions {
+  /** The view's id in the manifest. */
+  readonly view: string
+  /** One of the hosts the manifest lists for it. */
+  readonly host: ViewHost
+  /** The same key in the same project answers the open view instead of a second one. */
+  readonly key?: string
+  /** Given to the person's windows, never to a guest's. */
+  readonly params?: Json
+  readonly title?: string
+  readonly focus?: ViewFocus
+  /** The window to raise it in. */
+  readonly client?: ClientId
+  /** For an overlay: its type and data (core's `file`, a service's type, or this plugin's `<id>/<name>`). */
+  readonly overlay?: ViewOverlay
+  /** An overlay's size, in percent of the window. */
+  readonly size?: number
+}
+
+/**
+ * An overlay's type and data.
+ * @input
+ */
+export interface ViewOverlay {
+  readonly type: string
+  readonly data: Json
+}
+
+export interface ViewListOptions extends ProjectOptions {
+  readonly view?: string
+}
+
+/** A request to send text to an agent, which the view's page started (a later version). */
+export interface SendTextRequest {
+  readonly id: string
+  readonly placement: PlacementId
+  readonly from: From
+}
+
+/**
+ * What became of a sent text.
+ * @open
+ */
+export type SendOutcomeKind = 'delivered' | 'dropped' | 'refused'
+
+export interface SendOutcome {
+  readonly id: string
+  readonly placement: PlacementId
+  readonly outcome: SendOutcomeKind
+}
+
+export interface Views {
+  /** Opens (or, with a `key`, finds) a view; rejects at once on a cap: 3 overlays open, 10 opened a minute. */
+  open(options: ViewOpenOptions): Promise<ViewHandle>
+  list(options?: ViewListOptions): Promise<ViewHandle[]>
+  /**
+   * Messages from the view's pages. What the handler returns answers a page's `request`; a thrown
+   * `AgentloftError` rejects it. For a plain `post` the answer is dropped.
+   */
+  onMessage(view: string, handler: (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>): Registration
+  /** The view's instances (one a window), then the list again on every change. */
+  watch(view: string, handler: (instances: readonly ViewInstance[]) => void, options?: CallOptions): Promise<Registration>
+  /** The text a page's "send to agent" sends. Agents come in a later version; until then this is never called. */
+  onSendText(view: string, handler: (request: SendTextRequest) => string | Promise<string>): Registration
+  /** What became of a text `onSendText` gave. Never called until agents exist. */
+  onSendOutcome(view: string, handler: (outcome: SendOutcome) => void): Registration
+}
+
+// actions
+
+/**
+ * What an action button sits on.
+ * @open
+ */
+export type ActionTarget = TerminalTarget | ViewTarget | OverlayTarget | ProjectTarget
+
+export interface TerminalTarget {
+  readonly terminal: TerminalId
+}
+
+export interface ViewTarget {
+  readonly view: PlacementId
+}
+
+export interface OverlayTarget {
+  readonly overlay: TypedOverlay
+}
+
+/** A typed overlay, with the data the daemon recorded (never what a page claims). */
+export interface TypedOverlay {
+  readonly type: string
+  readonly data: Json
+}
+
+export interface ProjectTarget {
+  readonly project: ProjectId
+}
+
+/**
+ * How a button looks, on every target or on one.
+ * @input
+ */
+export interface ActionState {
+  readonly hidden?: boolean
+  readonly disabled?: boolean
+  readonly pressed?: boolean
+  readonly busy?: boolean
+  readonly label?: string
+  readonly badge?: number | string | null
+}
+
+/**
+ * A change to a button.
+ * @input
+ */
+export interface ActionUpdate extends ActionState {
+  /** Only on this target; without one, on every target. */
+  readonly target?: ActionTarget
+}
+
+export interface Actions {
+  /** A press of the button. The page never sees it. A press counts as the person's click. */
+  on(action: string, handler: (target: ActionTarget, from: From) => void | Promise<void>): Registration
+  update(action: string, update: ActionUpdate, options?: ProjectOptions): Promise<void>
+  /** The targets the button shows on now, then again on every change (hide it per target, e.g. on a binary file). */
+  watch(action: string, handler: (targets: readonly ActionTarget[]) => void, options?: CallOptions): Promise<Registration>
+}
+
+// terminals
+
+/**
+ * A program to run in a terminal.
+ * @input
+ */
+export interface TerminalCommand {
+  readonly argv: readonly string[]
+}
+
+/**
+ * Where a new terminal goes: a tab of its own, a tab beside a terminal or in its group, or an overlay (its size in
+ * percent of the window).
+ * @open
+ */
+export type TerminalPlace =
+  | { readonly kind: 'tab' }
+  | { readonly kind: 'beside'; readonly terminal: TerminalId }
+  | { readonly kind: 'into'; readonly terminal: TerminalId }
+  | { readonly kind: 'overlay'; readonly size?: number }
+
+export interface TerminalOpenOptions extends ProjectOptions {
+  /** A program, or the person's shell. What runs in it runs as the person. */
+  readonly launch: TerminalCommand | 'shell'
+  readonly cwd?: FilePlace
+  readonly title?: string
+  readonly place?: TerminalPlace
+  /** The same key in the same project answers the open terminal. */
+  readonly key?: string
+  readonly focus?: ViewFocus
+}
+
+/** A terminal's name and state; never its content. */
+export interface TerminalInfo {
+  readonly terminal: TerminalId
+  readonly project: ProjectId
+  readonly title: string
+  readonly running: boolean
+  /** This plugin opened it. */
+  readonly mine: boolean
+}
+
+export interface Terminals {
+  /** Needs `terminals.open`. */
+  open(options: TerminalOpenOptions): Promise<TerminalHandle>
+  /** Closes a terminal this plugin opened. */
+  close(terminal: TerminalId, options?: CallOptions): Promise<void>
+  /** Needs `terminals.read`. */
+  list(options?: ProjectOptions): Promise<TerminalInfo[]>
+  watch(handler: (terminals: readonly TerminalInfo[]) => void, options?: ProjectOptions): Promise<Registration>
+  /** Shows a terminal in one window, in answer to that window's click. Needs `terminals.read`. */
+  reveal(terminal: TerminalId, options: RevealOptions): Promise<void>
+}
+
+// processes
+
+export interface SpawnOptions extends ProjectOptions {
+  /** Inside a folder the plugin was granted; its data folder by default. */
+  readonly cwd?: FilePlace
+  readonly env?: Readonly<Record<string, string>>
+  readonly stdin?: 'pipe' | 'null'
+}
+
+export interface ExecOptions extends ProjectOptions {
+  readonly cwd?: FilePlace
+  readonly env?: Readonly<Record<string, string>>
+  readonly input?: Uint8Array | string
+  /** Output past this is dropped and `truncated` set. */
+  readonly maxOutputBytes?: number
+}
+
+export interface ExecResult extends ChildStatus {
+  readonly stdout: Uint8Array
+  readonly stderr: Uint8Array
+  readonly truncated: boolean
+}
+
+/** Programs from the manifest's `run` list. A program runs outside every fence, as the person. */
+export interface Processes {
+  spawn(argv: readonly string[], options?: SpawnOptions): Promise<Child>
+  exec(argv: readonly string[], options?: ExecOptions): Promise<ExecResult>
+  /** Where a program name resolves, or `null`. */
+  which(name: string, options?: CallOptions): Promise<string | null>
+}
+
+// commands
+
+/** One run of `aloft <name>`. */
+export interface CommandCall {
+  readonly argv: readonly string[]
+  /** What `aloft --stdin <name>` read (at most 1 MiB, for a command the manifest marks `stdin`); null without it. */
+  readonly stdin: Uint8Array | null
+  readonly cwd: string
+  readonly from: From
+  /** Aborted on Ctrl+C or the 30 s deadline. */
+  readonly signal: AbortSignal
+}
+
+/**
+ * What `aloft <name>` prints and exits with.
+ * @input
+ */
+export interface CommandResult {
+  readonly stdout?: string | Uint8Array
+  readonly stderr?: string | Uint8Array
+  readonly code?: number
+}
+
+export interface Commands {
+  /** Answers `aloft <name>` for a command the manifest declares. 4 at once; 1 MiB each way. */
+  register(name: string, handler: (call: CommandCall) => CommandResult | Promise<CommandResult>): Registration
+}
+
+// timers
+
+export interface Timers {
+  /**
+   * Runs `handler` every `seconds` (60 or more), even when the plugin is not running: the daemon starts it. Call it
+   * in `activate` each time; the same name replaces the last. At most 16. Refused in a guest's call (reason
+   * `guestCause`): a guest's act cannot keep a timer.
+   */
+  every(name: string, seconds: number, handler: (name: string) => void | Promise<void>, options?: ProjectOptions): Promise<void>
+  cancel(name: string, options?: ProjectOptions): Promise<void>
+}
+
+// transfers
+
+export interface Transfers {
+  /** Offers a file for download in a window. Not built yet: answers `unavailable`. */
+  offer(path: string, options?: ClientOptions): Promise<void>
+}
+
+// projects
+
+export interface ProjectState {
+  readonly id: ProjectId
+  readonly name: string
+  /** Only for a plugin acting for the person. */
+  readonly folder?: string
+  /** Open in a window. */
+  readonly open: boolean
+  /** Shown in one of the person's windows now. */
+  readonly shown: boolean
+}
+
+export interface Projects {
+  list(options?: CallOptions): Promise<ProjectState[]>
+  watch(handler: (projects: readonly ProjectState[]) => void, options?: CallOptions): Promise<Registration>
+}
+
+// files
+
+/** A granted folder: the project's, or one the person picked in a `folder` setting. */
+export type FileRoot = 'project' | SettingRoot
+
+/**
+ * A folder the person picked in a `folder` setting, by the setting's key.
+ * @input
+ */
+export interface SettingRoot {
+  readonly setting: string
+}
+
+/**
+ * A path under a granted folder.
+ * @input
+ */
+export interface FilePlace {
+  readonly root?: FileRoot
+  readonly path: string
+}
+
+export interface FileOptions extends ProjectOptions {
+  /** `project` by default. */
+  readonly root?: FileRoot
+}
+
+export interface ReadOptions extends FileOptions {
+  /** At most 64 MiB. */
+  readonly maxBytes?: number
+}
+
+export interface WriteOptions extends FileOptions {
+  /** Write only over this revision; `null`: only if the file does not exist. */
+  readonly ifRevision?: Revision | null
+  /** Readable by the person only (0600). */
+  readonly private?: boolean
+}
+
+export interface ListOptions extends FileOptions {
+  readonly after?: string
+  /** At most 1,000. */
+  readonly limit?: number
+}
+
+export interface FileRead {
+  readonly bytes: Uint8Array
+  readonly revision: Revision
+}
+
+export interface FileWritten {
+  readonly revision: Revision
+}
+
+/**
+ * @open
+ */
+export type FileKind = 'file' | 'dir' | 'link' | 'other'
+
+export interface FileEntry {
+  readonly name: string
+  /** A link's is its target's. */
+  readonly kind: FileKind
+  readonly size: number
+  /** ISO 8601. */
+  readonly mtime: string
+  /** A link that stays inside the folder. */
+  readonly link?: boolean
+}
+
+export interface FileStat {
+  readonly kind: FileKind
+  readonly size: number
+  readonly mtime: string
+  readonly revision: Revision
+  readonly link?: boolean
+}
+
+export interface FileList {
+  readonly entries: readonly FileEntry[]
+  readonly next?: string
+  /** Names that are not UTF-8, left out. */
+  readonly skipped?: number
+}
+
+/**
+ * First the folder's entries, then one event a change; `gone` when the folder was removed or moved away, after which
+ * the watch has ended. A snapshot may come again (the system dropped changes): it replaces what you had.
+ * @open
+ */
+export type FileEvent = FileSnapshot | FileChange | FileGone
+
+export interface FileSnapshot {
+  readonly kind: 'snapshot'
+  readonly entries: readonly FileEntry[]
+}
+
+export interface FileGone {
+  readonly kind: 'gone'
+}
+
+export interface FileChange {
+  readonly kind: 'change'
+  readonly name: string
+  /** Absent when it was removed. */
+  readonly entry?: FileEntry
+}
+
+/**
+ * Files in the project and in folders the person picked, read and written by the daemon. A link that leaves the
+ * folder is refused; `.git/` and other tool folders are read-only unless the manifest declares them.
+ */
+export interface Files {
+  read(path: string, options?: ReadOptions): Promise<FileRead>
+  write(path: string, data: Uint8Array | string, options?: WriteOptions): Promise<FileWritten>
+  list(path: string, options?: ListOptions): Promise<FileList>
+  /** `null` when nothing is there. */
+  stat(path: string, options?: FileOptions): Promise<FileStat | null>
+  /** One folder's entries, then each change. At most 128 folders watched. */
+  watch(path: string, handler: (event: FileEvent) => void, options?: FileOptions): Promise<Registration>
+  remove(path: string, options?: FileOptions): Promise<void>
+  rename(from: string, to: string, options?: FileOptions): Promise<void>
+  /** Reads a file outside the grants under core's one rule for that, read-only, 16 MiB. Needs `files.outside`. */
+  readOutside(path: string, options?: ReadOutsideOptions): Promise<FileRead>
+}
+
+// net
+
+export interface FetchOptions extends CallOptions {
+  /** At most 16 MiB. */
+  readonly maxBytes?: number
+}
+
+export interface ReadOutsideOptions extends CallOptions {
+  /** At most 16 MiB. */
+  readonly maxBytes?: number
+}
+
+export interface Fetched {
+  readonly status: number
+  readonly type?: string
+  readonly bytes: Uint8Array
+}
+
+/** The plugin reaches the hosts in its `net` list with `fetch` itself; any public host only through this. */
+export interface Net {
+  /** A GET by the daemon: public addresses only, no cookies, redirects checked again. Needs `net: ["public"]`. 30 s. */
+  fetchPublic(url: string, options?: FetchOptions): Promise<Fetched>
+}
+
+// links
+
+export interface Links {
+  /** Opens an `http` or `https` page in the person's browser, in answer to their click. 3 per 10 s. Needs `links.open`. */
+  open(url: string, options?: ClientOptions): Promise<void>
+}
+
+// blobs
+
+export interface BlobPutOptions extends CallOptions {
+  /** A media type, e.g. `image/png`. */
+  readonly type: string
+}
+
+/** Bytes for pages and services: 64 MiB each, kept 1 h, 256 MiB in all. */
+export interface Blobs {
+  put(data: Uint8Array | Blob, options: BlobPutOptions): Promise<BlobRef>
+  get(ref: BlobRef, options?: CallOptions): Promise<Uint8Array>
+}
+
+// reserved
+
+/** Agents: a later version. */
+export interface Agents {}
+
+/** Rooms: a later version. */
+export interface Rooms {}

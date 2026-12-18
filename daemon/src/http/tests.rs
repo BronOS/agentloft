@@ -45,6 +45,25 @@ pub(crate) async fn start(files: Option<&[(&str, &str)]>) -> Live {
 
 /// [`start`], with the front door's clock (what a redeem is checked against) given.
 pub(crate) async fn start_with(files: Option<&[(&str, &str)]>, front_clock: Arc<dyn Clock>) -> Live {
+    start_full(files, front_clock, None, None).await
+}
+
+/// [`start`], serving views' files from `views`.
+pub(crate) async fn start_views(views: crate::plugins::page_files::PageFiles) -> Live {
+    start_full(Some(CLIENT), Arc::new(crate::ports::SystemClock), Some(views), None).await
+}
+
+/// `start_views`, with an upload's body given `deadline` to arrive.
+pub(crate) async fn start_views_within(views: crate::plugins::page_files::PageFiles, deadline: Duration) -> Live {
+    start_full(Some(CLIENT), Arc::new(crate::ports::SystemClock), Some(views), Some(deadline)).await
+}
+
+async fn start_full(
+    files: Option<&[(&str, &str)]>,
+    front_clock: Arc<dyn Clock>,
+    views: Option<crate::plugins::page_files::PageFiles>,
+    body_deadline: Option<Duration>,
+) -> Live {
     let dir = files.map(|files| {
         let dir = TestDir::new();
         for (path, body) in files {
@@ -92,7 +111,15 @@ pub(crate) async fn start_with(files: Option<&[(&str, &str)]>, front_clock: Arc<
         mem.clone(),
         clock.clone(),
     ));
-    let front = Arc::new(Front::new(links.clone(), mem.clone(), front_clock, files));
+    let front = Front::new(links.clone(), mem.clone(), front_clock, files);
+    let front = match views {
+        Some(views) => front.with_views(views),
+        None => front,
+    };
+    let front = Arc::new(match body_deadline {
+        Some(d) => front.with_body_deadline(d),
+        None => front,
+    });
     tokio::spawn(serve(listener, app(daemon, front)));
     Live { addr, port: addr.port(), mem, links, local: local.text().to_string(), state, _dir: dir }
 }
@@ -117,7 +144,9 @@ impl Raw {
 pub(crate) async fn send(addr: SocketAddr, head: &str, body: &[u8]) -> Raw {
     let mut stream = TcpStream::connect(addr).await.unwrap();
     let mut req = format!("{head}\r\nConnection: close\r\n");
-    if !body.is_empty() || head.starts_with("POST") {
+    let framed = head.to_ascii_lowercase().contains("\r\ncontent-length:")
+        || head.to_ascii_lowercase().contains("\r\ntransfer-encoding:");
+    if (!body.is_empty() || head.starts_with("POST")) && !framed {
         req.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     req.push_str("\r\n");
@@ -150,7 +179,7 @@ pub(crate) async fn send(addr: SocketAddr, head: &str, body: &[u8]) -> Raw {
     Raw { status, headers, body: out[split..].to_vec(), bytes }
 }
 
-fn get(live: &Live, path: &str) -> String {
+pub(crate) fn get(live: &Live, path: &str) -> String {
     format!("GET {path} HTTP/1.1\r\nHost: localhost:{}", live.port)
 }
 
@@ -228,11 +257,12 @@ fn path_of(route: &str) -> String {
     match route {
         "/assets/{*rest}" => "/assets/app.js".into(),
         "/theme/{*rest}" => "/theme/dark.css".into(),
+        "/sdk/{*rest}" => "/sdk/1/view.js".into(),
         p => p.replace("{*rest}", "x"),
     }
 }
 
-const CLIENT: &[(&str, &str)] = &[
+pub(crate) const CLIENT: &[(&str, &str)] = &[
     ("index.html", "<!doctype html><title>agentloft</title>"),
     ("boot.js", "/* boot */"),
     ("assets/app.js", "/* app */"),
@@ -244,6 +274,11 @@ const CLIENT: &[(&str, &str)] = &[
 async fn served_routes_equal_declared_routes() {
     let live = start(Some(CLIENT)).await;
     for route in ROUTES {
+        // A ticket route answers 404 to every ticket but a live one (`daemon/tests/plugins_routes.rs` serves them);
+        // `handler` panics at start for a route it does not serve.
+        if route.auth == agentloft_protocol::routes::Auth::Ticket {
+            continue;
+        }
         let path = path_of(route.path);
         let origin = format!("\r\nOrigin: http://localhost:{}", live.port);
         let raw = match route.method {
@@ -286,8 +321,7 @@ async fn every_kind_of_response(live: &Live) -> Vec<(String, Raw)> {
     let p = live.port;
     let ours = format!("http://localhost:{p}");
     let mut out = Vec::new();
-    for path in ["/", "/open", "/join", "/guest", "/settings/x", "/boot.js", "/assets/app.js", "/theme/dark.css", "/x"]
-    {
+    for path in ["/", "/open", "/join", "/guest", "/settings/x", "/boot.js", "/assets/app.js", "/x"] {
         out.push((format!("GET {path}"), send(live.addr, &get(live, path), b"").await));
     }
     let foreign = format!("GET / HTTP/1.1\r\nHost: evil.example:{p}");
@@ -328,6 +362,65 @@ async fn every_response_has_the_security_headers() {
     assert_eq!(cache("/theme/dark.css").await.as_deref(), Some("no-cache"));
     assert_eq!(cache("/assets/app.js").await.as_deref(), Some("public, max-age=31536000, immutable"));
     assert_eq!(redeem(&live, "pair", "nope").await.header("cache-control"), Some("no-store"));
+}
+
+/// `/theme/` and `/sdk/` (D48, D36) and `/v/` carry their own header set: readable from a sandboxed frame, framed
+/// only by our origin, sandboxed when opened. `/v/` is never stored and never redirected.
+#[tokio::test]
+async fn theme_is_cross_origin_readable() {
+    let live = start(Some(CLIENT)).await;
+    let p = live.port;
+    let sandboxed = |raw: &Raw, what: &str| {
+        let csp = raw.header("content-security-policy").unwrap_or_else(|| panic!("{what}: no CSP"));
+        assert!(csp.starts_with("sandbox allow-scripts; default-src 'none';"), "{what}: {csp}");
+        assert!(csp.ends_with(&format!("frame-ancestors http://localhost:{p}")), "{what}: {csp}");
+        assert_eq!(raw.header("cross-origin-resource-policy"), Some("cross-origin"), "{what}");
+        assert_eq!(raw.header("access-control-allow-origin"), Some("*"), "{what}");
+        assert_eq!(raw.header("x-frame-options"), None, "{what}");
+        assert_eq!(raw.header("referrer-policy"), Some("no-referrer"), "{what}");
+        assert_eq!(raw.header("x-content-type-options"), Some("nosniff"), "{what}");
+        assert!(raw.headers.iter().all(|(n, _)| n != "set-cookie"), "{what}");
+    };
+    let theme = send(live.addr, &get(&live, "/theme/dark.css"), b"").await;
+    assert_eq!((theme.status, theme.header("cache-control")), (200, Some("no-cache")));
+    sandboxed(&theme, "theme");
+    let view = send(live.addr, &get(&live, &format!("/v/{}/a@1.0.0/index.html", "0".repeat(32))), b"").await;
+    assert_eq!((view.status, view.header("cache-control")), (404, Some("no-store")));
+    sandboxed(&view, "a dead ticket");
+    let alias =
+        send(live.addr, &format!("GET /v/{}/a@1.0.0/x.html HTTP/1.1\r\nHost: 127.0.0.1:{p}", "0".repeat(32)), b"")
+            .await;
+    assert_eq!(alias.status, 403, "never redirected");
+    sandboxed(&alias, "an alias host");
+    if crate::plugins::sdk_files::get("1/view.js").is_none() {
+        return; // No SDK release in this build.
+    }
+    let sdk = send(live.addr, &get(&live, "/sdk/1/view.js"), b"").await;
+    assert_eq!((sdk.status, sdk.header("cache-control")), (200, Some("no-cache")), "the major alias revalidates");
+    assert_eq!(sdk.header("content-type"), Some("text/javascript; charset=utf-8"));
+    sandboxed(&sdk, "sdk");
+    let etag = sdk.header("etag").expect("an etag").to_string();
+    let again = send(live.addr, &format!("{}\r\nIf-None-Match: {etag}", get(&live, "/sdk/1/view.js")), b"").await;
+    assert_eq!((again.status, again.body.len()), (304, 0));
+    let release = etag.trim_matches('"').rsplit_once('-').unwrap().0.to_string();
+    let pinned = send(live.addr, &get(&live, &format!("/sdk/{release}/view.js")), b"").await;
+    assert_eq!(pinned.header("cache-control"), Some("public, max-age=31536000, immutable"), "a pinned release");
+    assert_eq!(pinned.body, sdk.body);
+    for miss in ["/sdk/9/view.js", "/sdk/1/../README.md", "/sdk/1/nope.js", "/sdk/README.md"] {
+        assert_eq!(send(live.addr, &get(&live, miss), b"").await.status, 404, "{miss}");
+    }
+}
+
+/// A view's page has an opaque origin (`null`): the socket refuses it.
+#[tokio::test]
+async fn a_view_cannot_open_the_socket() {
+    let live = start(Some(CLIENT)).await;
+    let upgrade = format!(
+        "GET /ws HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: null\r\nUpgrade: websocket\r\n\
+         Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+        live.port
+    );
+    assert_eq!(send(live.addr, &upgrade, b"").await.status, 403);
 }
 
 #[tokio::test]

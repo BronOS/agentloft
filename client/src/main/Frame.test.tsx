@@ -1,4 +1,5 @@
-import type { Layout, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WinContext, type Win } from '../context.ts'
@@ -18,7 +19,7 @@ const tab = (terminal: number, over: Partial<TabInfo> = {}): TabInfo => ({
   ...over,
 })
 
-const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] }
+const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
 /** A window around the frame: its tabs, and the calls its buttons make. */
 function inWindow(node: React.ReactNode, tabs: TabInfo[]) {
@@ -31,7 +32,8 @@ function inWindow(node: React.ReactNode, tabs: TabInfo[]) {
     project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
     layout: EMPTY,
     tabs: new Map(tabs.map((t) => [t.terminal, t])),
-    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {} },
+    views: new Map(),
+    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
     guest: false,
     panels: { left: false, bottom: true, right: false },
     actions,

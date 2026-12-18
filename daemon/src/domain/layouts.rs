@@ -7,7 +7,11 @@
 //! guests' viewers of every terminal that left the main area are cut, then `layout.changed`. An intent that changes
 //! nothing writes nothing, sends nothing and answers the current revision.
 
-use agentloft_protocol::{Docked, EntryId, Item, Layout, LayoutRefusal, NodeId, Overlay, ProjectId, TerminalId, Top};
+use std::collections::HashMap;
+
+use agentloft_protocol::{
+    Docked, EntryId, Item, Layout, LayoutRefusal, NodeId, Overlay, PlacementId, ProjectId, TerminalId, Top, ViewHost,
+};
 use rusqlite::{Connection, params};
 
 use super::{SqlDomains, new_id};
@@ -39,17 +43,22 @@ pub(crate) fn place(
     entry: Option<EntryId>,
 ) -> Result<Layout, LayoutRefusal> {
     match at {
-        At::Main(to) => layout::insert(l, Docked { terminal, entry }, to, &mut new_node),
-        At::Overlay { size, opener } => {
-            layout::push_overlay(l, Overlay { terminal, entry, size: *size, opener: opener.clone() })
-        }
+        At::Main(to) => layout::insert(l, Docked::Terminal { terminal, entry }, to, &mut new_node),
+        At::Overlay { size, opener } => layout::push_overlay(
+            l,
+            Overlay { shows: Docked::Terminal { terminal, entry }, size: *size, opener: opener.clone() },
+        ),
     }
 }
 
-/// `l` with one intent applied.
-pub(crate) fn apply(l: &Layout, change: &LayoutChange) -> Result<Layout, LayoutRefusal> {
+/// `l` with one intent applied. `hosts` gives a placement's listed hosts: a view moves only between them.
+pub(crate) fn apply(
+    l: &Layout,
+    change: &LayoutChange,
+    hosts: &dyn Fn(PlacementId) -> Option<Vec<ViewHost>>,
+) -> Result<Layout, LayoutRefusal> {
     match change {
-        LayoutChange::Move { item, to } => layout::move_item(l, item, to, &mut new_node),
+        LayoutChange::Move { item, to } => crate::plugins::views::move_in(l, item, to, hosts, &mut new_node),
         LayoutChange::Rename { node, name } => layout::rename(l, node, Some(name.clone())),
         LayoutChange::Dissolve { node } => layout::dissolve(l, node),
         LayoutChange::Raise { terminal } => layout::raise(l, *terminal),
@@ -75,12 +84,12 @@ pub(crate) fn place_in(l: Option<&Layout>, terminal: TerminalId) -> Place {
 pub(crate) fn has_node(l: &Layout, node: &NodeId) -> bool {
     fn item(i: &Item, node: &NodeId) -> bool {
         match i {
-            Item::Pane { .. } => false,
+            Item::Pane { .. } | Item::View { .. } => false,
             Item::Split(s) => &s.id == node || s.children.iter().any(|c| item(c, node)),
         }
     }
     l.main.iter().any(|t| match t {
-        Top::Pane { .. } => false,
+        Top::Pane { .. } | Top::View { .. } => false,
         Top::Split(s) => &s.id == node || s.children.iter().any(|c| item(c, node)),
         Top::Group(g) => &g.id == node || g.members.iter().any(|m| item(m, node)),
     })
@@ -108,13 +117,15 @@ pub(super) fn save(c: &Connection, project: &ProjectId, l: &Layout) -> rusqlite:
 impl Layouts for SqlDomains {
     fn change(&self, project: &ProjectId, change: LayoutChange) -> Result<u32, LayoutError> {
         let _emit = self.emitting();
-        let (rev, before) = {
+        let (rev, before, hosts) = {
             let m = self.read();
             m.project(project).ok_or(DomainError::NotFound)?;
             let kept = m.layouts.get(project).cloned().unwrap_or_default();
-            (kept.rev, kept.layout)
+            let hosts: HashMap<PlacementId, Vec<ViewHost>> =
+                layout::placements(&kept.layout).into_iter().filter_map(|id| Some((id, m.view_hosts(id)?))).collect();
+            (kept.rev, kept.layout, hosts)
         };
-        let after = apply(&before, &change).map_err(LayoutError::Refused)?;
+        let after = apply(&before, &change, &|id| hosts.get(&id).cloned()).map_err(LayoutError::Refused)?;
         if after == before {
             return Ok(rev);
         }

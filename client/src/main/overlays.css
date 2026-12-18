@@ -32,7 +32,7 @@ dialog.ovl .fh .k { color: var(--al-fg-subtle); white-space: nowrap; flex: 0 1 a
 dialog.ovl .fh .fx { width: 24px; height: 24px; }
 dialog.ovl .fh .fx svg { width: 14px; height: 14px; }
 dialog.ovl .fh .agent { font-weight: 600; color: var(--al-fg); }
-/* Opened by an agent or a shell (D21): it has the screen, not the keys, until a click. */
+/* Opened by an agent or a shell: it has the screen, not the keys, until a click. */
 dialog.ovl .nokeys {
   display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 9px;
   font-size: var(--al-text-s); color: var(--al-fg-muted); background: var(--al-surface-3); white-space: nowrap;

@@ -39,6 +39,100 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `frame.press` | `terminal.write` | A person pressed a frame's button: told to whoever set it, and nothing else. |
 | `agents.list` | `settings.read` | The agents an entry can start, each with its models and efforts. The owner's. |
 | `daemon.stop` | `daemon.stop` | "Stop agentloft and all sessions": every program ends and the daemon exits; connections close with 4410. |
+| `plugin.list` | `plugin.read` | The installed plugins, and the secret store's state. |
+| `plugin.link` | `plugin.link` | Stage a plugin from a folder on this machine (the trusted device and the local shell only). |
+| `plugin.stage` | `plugin.install` | Fetch and check a plugin from git or the index, ready for approval; installs nothing. |
+| `plugin.staged` | `plugin.read` | Read a stage back (the desktop words its own dialog from it). |
+| `plugin.approve` | `plugin.install` | Install or update a staged plugin, as the person approved it. |
+| `plugin.discard` | `plugin.install` | Drop a stage. |
+| `plugin.enable` | `plugin.manage` | Turn a plugin on or off in a project, or in every current project. |
+| `plugin.visibility` | `plugin.manage` | Let a project's guests see a guest-aware plugin, or stop them. |
+| `plugin.pick` | `plugin.manage` | Pick which plugin provides a service in a project. |
+| `plugin.uninstall` | `plugin.manage` | Uninstall a plugin; its data and sign-ins stay unless asked. |
+| `plugin.restart` | `plugin.manage` | Restart a plugin's backend (a linked plugin re-reads its folder). |
+| `plugin.status` | `plugin.read` | A plugin's backends: state, holds, restarts. |
+| `plugin.log` | `plugin.read` | The tail of a plugin's log. |
+| `plugin.settings.get` | `plugin.read` | A plugin's settings: its fields and values. |
+| `plugin.settings.set` | `plugin.manage` | Set one of a plugin's settings (not one that grants). |
+| `plugin.settings.grant` | `plugin.install` | Save a folder, program or host setting: a grant, in plain words first. |
+| `plugin.check` | `plugin.manage` | Run a plugin's "it works" check. |
+| `plugin.setup` | `plugin.manage` | Run one of a plugin's setup steps (its button). |
+| `plugin.index.list` | `plugin.read` | The plugin index (Discover); entries this daemon cannot run are hidden. |
+| `view.attach` | `view.use` | Attach this connection to a placement: an instance, the URL its frame loads and the nonce of its first message. |
+| `view.detach` | `view.use` | End this connection's instance of a placement. |
+| `view.left` | `view.use` | The instance's frame loaded a second page (it navigated itself): the instance ends. |
+| `view.shown` | `view.use` | The instance became visible or hidden in this client. |
+| `view.post` | `view.use` | A page's message to its backend; answered when the backend's handler returns. |
+| `view.dirty` | `view.use` | The page has unsaved changes in this client (core asks before closing it). |
+| `view.act` | `view.use` | A page asks for a link or the clipboard; needs a gesture within 2 s, else the one-click notice. |
+| `view.answerClose` | `view.use` | The person's answer to closing a view with unsaved changes. |
+| `view.close` | `layout.edit` | Close a view's placement (a person's ✕). |
+| `action.press` | `action.use` | Press a plugin's action on a target; accepted only for a button the daemon shows this client. |
+| `command.run` | `command.run` | Run a plugin's command (`aloft <name>`); answered when it ends (30 s). |
+| `command.abort` | `command.run` | Abort one of this connection's command runs (Ctrl+C). |
+| `command.list` | `command.run` | The plugin commands installed. |
+| `host.actions.update` | `plugin.self` | Set one of the plugin's actions' state, on one target or every one. |
+| `host.actions.watch` | `plugin.self` | Watch the targets where one of the plugin's actions shows; the first signal is the snapshot. |
+| `host.views.open` | `plugin.self` | Place one of the plugin's views; refused at once on a cap. |
+| `host.views.close` | `plugin.self` | Close one of the plugin's placements. |
+| `host.views.raise` | `plugin.self` | Bring one of the plugin's overlays to the top of its stack. |
+| `host.views.reveal` | `plugin.self` | Show and focus a placement in one client, in answer to a gesture there. |
+| `host.views.set` | `plugin.self` | Set a placement's title, badge or meta line. |
+| `host.views.list` | `plugin.self` | The plugin's placements. |
+| `host.views.post` | `plugin.self` | A message to one instance of one of the plugin's views. |
+| `host.views.watch` | `plugin.self` | Watch the instances of the plugin's views (who, shown): a snapshot of every ViewInstanceInfo first, then again after each change. |
+| `host.terminals.open` | `host.terminals.open` | Open a terminal in a project for the plugin (it runs as the person). |
+| `host.terminals.close` | `host.terminals.open` | Close a terminal the plugin opened (never a typed one). |
+| `host.terminals.list` | `host.terminals.read` | The project's terminals: names and states, never content. |
+| `host.terminals.watch` | `host.terminals.read` | Watch the project's terminals (names and states); the first signal is the snapshot. |
+| `host.terminals.reveal` | `host.terminals.reveal` | Bring a terminal to the front in one client, in answer to an owner's gesture there. |
+| `host.links.open` | `links.open` | Open an http(s) address in the person's browser, on one client. |
+| `host.ready` | `plugin.self` | The backend's first call: who it is and where. |
+| `host.reply` | `plugin.self` | Answer a call the daemon made (`plugin.call`). |
+| `host.cancel` | `plugin.self` | Give up one of the backend's own waiting requests (it answers `cancelled`). |
+| `host.hold` | `plugin.self` | Keep the backend running until released (8 a plugin). |
+| `host.release` | `plugin.self` | Release a hold. |
+| `host.unwatch` | `plugin.self` | End a watch. |
+| `host.timers.every` | `plugin.self` | Keep a timer: the daemon starts the backend when it is due (16 a plugin). |
+| `host.timers.cancel` | `plugin.self` | Drop a kept timer. |
+| `host.projects.list` | `plugin.self` | The projects the plugin is on in. |
+| `host.projects.watch` | `plugin.self` | Watch the projects the plugin is on in; the first signal is the snapshot. |
+| `host.services.call` | `plugin.self` | Call the project's provider of a service the plugin uses. |
+| `host.services.available` | `plugin.self` | Which plugin provides a service in the project, if any. |
+| `host.services.collect` | `plugin.self` | Every provider of a service the plugin collects, in the project. |
+| `host.services.emit` | `plugin.self` | A provider's event to the running users of its service (50 a second). |
+| `host.services.watch` | `plugin.self` | Watch a service's availability and pick; the first signal is the snapshot. |
+| `host.processes.spawn` | `process.spawn` | Start a program from the plugin's run list, with byte streams. |
+| `host.processes.exec` | `process.spawn` | Run a program from the plugin's run list to its end, output capped. |
+| `host.processes.kill` | `plugin.self` | Signal one of the plugin's programs (its group). |
+| `host.processes.which` | `plugin.self` | Where a program of the plugin's run list is found, if anywhere. |
+| `host.storage.get` | `plugin.self` | Read a stored value. |
+| `host.storage.set` | `plugin.self` | Store a value (1 MiB a value, 1,000 keys a store). |
+| `host.storage.delete` | `plugin.self` | Delete a stored value. |
+| `host.storage.list` | `plugin.self` | List stored keys, a page at a time. |
+| `host.storage.watch` | `plugin.self` | Watch stored keys (keys and revisions, never values); the first signal is the snapshot. |
+| `host.secrets.get` | `plugin.self` | Read one of the plugin's secrets. |
+| `host.secrets.set` | `plugin.self` | Keep one of the plugin's secrets. |
+| `host.secrets.delete` | `plugin.self` | Forget one of the plugin's secrets. |
+| `host.settings.get` | `plugin.self` | The plugin's settings, merged for a project. |
+| `host.settings.secret` | `plugin.self` | One secret setting's value. |
+| `host.settings.watch` | `plugin.self` | Watch the plugin's settings; the first signal is the snapshot. |
+| `host.notify` | `notify` | Show a notice in the owner's clients (6 a minute). |
+| `host.transfers.offer` | `transfers.offer` | Offer a file to a client as a download (not built yet: `unavailable`). |
+| `host.files.read` | `files.read` | Read a file under a granted folder. |
+| `host.files.write` | `files.write` | Write a file under a granted folder (its parents made). |
+| `host.files.list` | `files.read` | List a folder under a granted folder, a page at a time. |
+| `host.files.stat` | `files.read` | A file's kind, size, time and revision. |
+| `host.files.watch` | `files.read` | Watch one folder (not its subfolders); the first signal is `ready`. |
+| `host.files.remove` | `files.write` | Remove a file or an empty folder. |
+| `host.files.rename` | `files.write` | Rename within one granted folder; never overwrites. |
+| `host.files.readOutside` | `files.outside` | Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). |
+| `host.net.fetchPublic` | `net.public` | GET a public address through the daemon (16 MiB, 30 s). |
+| `host.oauth.authorize` | `oauth.signIn` | Sign the person in at a provider (in their browser, 5 min); the daemon keeps the refresh token. |
+| `host.oauth.refresh` | `plugin.self` | A fresh access token for a grant. |
+| `host.oauth.forget` | `plugin.self` | Forget a grant here. |
+| `host.blobs.put` | `plugin.self` | Keep bytes as a blob (64 MiB, 1 h). |
+| `host.blobs.get` | `plugin.self` | Read a blob the plugin may read, as a stream. |
 
 ## Events
 
@@ -54,11 +148,24 @@ A connection receives an event only if its principal holds the capability on the
 | `settings.changed` | `settings.read` | A setting changed; carries every setting. |
 | `access.changed` | `access.read` | Devices, guests or invites changed, or one came online or went offline. |
 | `frame.event` | `frame.edit` | A frame's button was pressed, or its program ended: sent to whoever set it or opened it. |
+| `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |
+| `view.changed` | `view.use` | A placement was opened or changed (never its params). |
+| `view.removed` | `view.use` | A placement was closed. |
+| `view.message` | `view.use` | A backend's message to one instance of its view. |
+| `view.askClose` | `view.use` | Ask this client whether to close a view it marks changed. |
+| `view.askEnded` | `view.use` | A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. |
+| `client.effect` | `connected` | Do something in this client for a plugin (a link, the clipboard, focus). |
+| `notice.show` | `connected` | A plugin's notice, in this client. |
+| `plugin.changed` | `plugin.read` | A plugin was installed or changed. |
+| `plugin.removed` | `plugin.read` | A plugin was uninstalled. |
+| `plugin.host` | `plugin.read` | One of a plugin's backends changed state. |
+| `plugin.call` | `plugin.self` | The daemon calls a plugin's backend (directed to that backend only). |
 
 ## HTTP routes
 
 Every route the daemon serves. `static` is public code with no data (ADR 0020), `redeem` is authenticated by
-the one-time secret in its body, `socket` by the credential in `hello`.
+the one-time secret in its body, `socket` by the credential in `hello`, `ticket` by the view ticket in its path
+(one holder, one plugin, checked at each request).
 
 | Route | Auth | What it serves |
 |---|---|---|
@@ -72,6 +179,9 @@ the one-time secret in its body, `socket` by the credential in `hello`.
 | `GET /join` | `static` | Redeems an invite from its fragment (the page; the secret never reaches the server here). |
 | `GET /assets/{*rest}` | `static` | The client's hashed, immutable files. |
 | `GET /boot.js` | `static` | Sets the theme before the first paint. |
-| `GET /theme/{*rest}` | `static` | The component stylesheet and theme files. |
+| `GET /theme/{*rest}` | `static` | The component stylesheet and theme files (readable cross-origin, like `/sdk/`). |
+| `GET /sdk/{*rest}` | `static` | The plugin SDK's released files: `/sdk/<M.m.p>/…` (immutable) or `/sdk/<major>/…`, the newest release of that major this daemon carries (`no-cache`, an ETag). Readable cross-origin, sandboxed when opened. |
+| `GET /v/{ticket}/{*rest}` | `ticket` | A view's page files (`<plugin>@<version>/<path>`, only from its declared view folders) and its blobs (`blob/<id>`), while the ticket's holder may see the plugin; anything else is 404. Sandboxed, `no-store`. |
+| `POST /v/{ticket}/blob` | `ticket` | A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket. |
 | `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

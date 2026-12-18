@@ -1,0 +1,340 @@
+// One plugin view's frame: the sandboxed iframe with its page, and what core says over it (starting, restarting,
+// stopped, the page left, the page asks for a click). The page talks only on its port (`channel.ts`); everything it
+// asks the daemon for goes through `Attached`, the view's instance on the daemon.
+
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import { Icon, Notice } from '../ui/kit.tsx'
+import { onFrameGrab } from './frameFocus.ts'
+import { openChannel, type Act, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
+
+/** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
+export interface Attached {
+  url: string
+  nonce: string
+  from: unknown
+  params?: unknown
+  /** The page's message for its backend, with the client's own gesture reading; `req`: the page waits for the answer,
+   * which comes back as a `msg` with `re`. */
+  /** `req` for a request, `post` for a post that wants its done; neither for one that does not. */
+  post(data: unknown, gesture: boolean, id?: { req: number } | { post: number }): void
+  dirty(dirty: boolean): void
+  /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
+   * the client's own reading of the person's click. */
+  act(act: Act, gesture: boolean): Promise<void>
+  shown(shown: boolean): void
+  /** The page went to another address. */
+  left(): void
+  detach(): void
+}
+
+/** What a host can do with its frame's page. */
+export interface FrameHandle {
+  send(m: ToPage): void
+  /** Esc from core's own chrome: true when the page used it; no answer in time counts as not. */
+  escape(): Promise<boolean>
+}
+
+export type BackendState = 'up' | 'restarting' | 'stopped'
+export type ViewState = 'loading' | 'ready' | 'restarting' | 'stopped' | 'left' | 'paused'
+
+/** How long core waits for a page to answer Esc before it closes the overlay. */
+export const ESC_WAIT_MS = 200
+
+export interface ViewFrameProps {
+  pluginName: string
+  title: string
+  backend: BackendState
+  host: HostSize
+  theme: PageTheme
+  /** The app's keys and the ones the plugin declared, for the page to forward what it does not use. */
+  keys: { app: Shortcut[]; declared: Shortcut[] }
+  blob: string
+  attach: () => Promise<Attached>
+  /** The page did not use Esc: an overlay closes. */
+  onEscape?: () => void
+  /** An app chord the page forwarded; only while its frame has the focus. */
+  onChord?: (chord: Shortcut) => void
+  onDirty?: (dirty: boolean) => void
+  /** The page's content height (a host that sizes to it listens). */
+  onHeight?: (px: number) => void
+  /** Start the plugin again, and its log (the stopped strip's buttons). */
+  onStart?: () => void
+  onLog?: () => void
+  /** A guest's view: no effects at all. */
+  guest?: boolean
+  handle?: (h: FrameHandle | null) => void
+  /** The client's reading of the person's activation (tests replace it). */
+  activation?: Pick<Navigator, 'userActivation'>
+  escWait?: number
+}
+
+/** The page's address: the daemon's, with this window's fragment (`#al=<nonce>.<theme>.<scheme>`) in place of any it
+ * came with. The page reads the fragment whole, and this window's look is the one it is drawn in. */
+export function pageSrc(url: string, nonce: string, theme: { name: string; scheme: string }): string {
+  const at = url.indexOf('#')
+  return `${at < 0 ? url : url.slice(0, at)}#al=${nonce}.${theme.name}.${theme.scheme}`
+}
+
+export function ViewFrame(p: ViewFrameProps): ReactNode {
+  // A Reload is a new instance of the page: a new attach, a new frame.
+  const [round, setRound] = useState(0)
+  return <Instance key={round} {...p} reload={() => setRound((n) => n + 1)} />
+}
+
+function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [attached, setAttached] = useState<Attached | null>(null)
+  // The page's address, fixed when it is attached: a new address would be a new page, which the frame takes for the
+  // view leaving. A later look goes to the page over the channel.
+  const [src, setSrc] = useState<string | null>(null)
+  const [ready, setReady] = useState(false)
+  const [left, setLeft] = useState(false)
+  // The page took the keyboard without the person's click, and the window took it back. Once may be a page focusing
+  // its own field as it loads; twice, it is unloaded until the person shows it again.
+  const [paused, setPaused] = useState(false)
+  useEffect(() => {
+    let grabs = 0
+    return onFrameGrab((f) => {
+      if (f === frame.current && ++grabs >= 2) setPaused(true)
+    })
+  }, [])
+  // Why the daemon would not attach the view: shown with a way to try again.
+  const [failed, setFailed] = useState<string | null>(null)
+  // The latest props for the channel's callbacks, which live as long as the instance.
+  const props = useRef(p)
+  useEffect(() => {
+    props.current = p
+  })
+
+  // Attach once; detach when the frame goes.
+  useEffect(() => {
+    let gone = false
+    let mine: Attached | null = null
+    props.current.attach().then(
+      (a) => {
+        if (gone) return a.detach()
+        mine = a
+        setSrc(pageSrc(a.url, a.nonce, props.current.theme))
+        setAttached(a)
+      },
+      (e: unknown) => {
+        if (!gone) setFailed(e instanceof Error ? e.message : String(e))
+      },
+    )
+    return () => {
+      gone = true
+      mine?.detach()
+    }
+  }, [])
+
+  // The channel: from the frame's first load to its second.
+  const channel = useRef<Channel | null>(null)
+  const escWaiters = useRef<((handled: boolean) => void)[]>([])
+  useEffect(() => {
+    const el = frame.current
+    if (!attached || !el) return
+    // One chord each time the focus enters the frame: it counts again only once the focus went elsewhere in this
+    // window (a forwarded chord mostly moves it there itself).
+    let spent = false
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target !== el) spent = false
+    }
+    document.addEventListener('focusin', onFocusIn, true)
+    const ch = openChannel({
+      frame: el,
+      nonce: attached.nonce,
+      ...(props.current.activation ? { activation: props.current.activation } : {}),
+      init: () => {
+        const q = props.current
+        const { kind, ...place } = q.host
+        return {
+          host: kind,
+          ...place,
+          from: attached.from,
+          ...(attached.params === undefined ? {} : { params: attached.params }),
+          theme: q.theme,
+          keys: q.keys,
+          backend: q.backend === 'up' ? 'up' : 'down',
+          blob: q.blob,
+        }
+      },
+      onMessage: (m, gesture) => {
+        const q = props.current
+        switch (m.t) {
+          case 'msg':
+            attached.post(m.data, gesture, m.req !== undefined ? { req: m.req } : m.post !== undefined ? { post: m.post } : undefined)
+            return
+          case 'dirty':
+            attached.dirty(m.dirty)
+            q.onDirty?.(m.dirty)
+            return
+          case 'height':
+            q.onHeight?.(m.px)
+            return
+          case 'esc': {
+            const waiters = escWaiters.current.splice(0)
+            if (waiters.length) for (const w of waiters) w(m.handled)
+            else if (!m.handled) q.onEscape?.()
+            return
+          }
+          case 'key':
+            // A chord counts only from the frame that has the focus, right after the person's own key press there (it
+            // activates this window too): a page in the background, or one sending on a timer, cannot press keys.
+            if (!gesture || document.activeElement !== el || spent) return
+            spent = true
+            q.onChord?.(m.chord)
+            return
+          case 'act': {
+            const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
+            if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
+            // The daemon does it: it sends the effect back to this window as client.effect, with its verdict on the
+            // click, and the window acts or asks there. The page hears the daemon's answer.
+            attached.act(m.act, gesture).then(
+              () => answer(null),
+              (e: { code?: string; reason?: string }) => answer({ code: e.code ?? 'refused', ...(e.reason ? { reason: e.reason } : {}) }),
+            )
+            return
+          }
+        }
+      },
+      onLeft: () => {
+        attached.left()
+        setLeft(true)
+      },
+      onReady: () => setReady(true),
+    })
+    channel.current = ch
+    return () => {
+      document.removeEventListener('focusin', onFocusIn, true)
+      ch.close()
+      channel.current = null
+    }
+  }, [attached])
+
+  // What the host can do with the page.
+  useEffect(() => {
+    const handle: FrameHandle = {
+      send: (m) => channel.current?.send(m),
+      escape: () =>
+        new Promise((res) => {
+          if (!channel.current?.ready) return res(false)
+          let done = false
+          const finish = (handled: boolean) => {
+            if (done) return
+            done = true
+            res(handled)
+          }
+          escWaiters.current.push(finish)
+          channel.current.send({ t: 'esc' })
+          setTimeout(() => {
+            escWaiters.current = escWaiters.current.filter((w) => w !== finish)
+            finish(false)
+          }, props.current.escWait ?? ESC_WAIT_MS)
+        }),
+    }
+    props.current.handle?.(handle)
+    return () => props.current.handle?.(null)
+  }, [])
+
+  // Changes reach a ready page on its port.
+  const { kind, side, width, height } = p.host
+  useEffect(() => {
+    if (ready) channel.current?.send({ t: 'host', kind, ...(side ? { side } : {}), width, height })
+  }, [ready, kind, side, width, height])
+  const theme = p.theme
+  useEffect(() => {
+    if (ready) channel.current?.send({ t: 'theme', ...theme })
+  }, [ready, theme])
+  const down = p.backend !== 'up'
+  useEffect(() => {
+    if (ready) channel.current?.send({ t: 'state', backend: down ? 'down' : 'up' })
+  }, [ready, down])
+
+  const state: ViewState = left ? 'left' : p.backend !== 'up' ? p.backend : ready ? 'ready' : 'loading'
+
+  if (failed !== null)
+    return (
+      <div className="vbody" data-view-state="failed">
+        <div className="vstrip">
+          <Notice tone="error" title={`${p.pluginName} could not open this view`} actions={[{ label: 'Try again', primary: true, onClick: p.reload }]}>
+            {failed}
+          </Notice>
+        </div>
+      </div>
+    )
+  if (paused)
+    return (
+      <div className="vbody" data-view-state="paused">
+        <div className="vleft">
+          <div className="al-empty">
+            <Icon name="warn" />
+            <b>{`${p.pluginName}’s page was paused`}</b>
+            <span>It took the keyboard without your click, so agentloft gave the keys back to where you were and paused it.</span>
+            <button type="button" className="al-small al-primary" onClick={p.reload}>
+              <Icon name="refresh" />
+              Show it again
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  if (left)
+    return (
+      <div className="vbody" data-view-state="left">
+        <div className="vleft">
+          <div className="al-empty">
+            <Icon name="warn" />
+            <b>This view left its page</b>
+            <span>{`${p.pluginName}’s page went to another address, so agentloft closed it. Nothing it showed was kept.`}</span>
+            <button
+              type="button"
+              className="al-small al-primary"
+              onClick={p.reload}
+            >
+              <Icon name="refresh" />
+              Reload
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  return (
+    <div className="vbody" data-view-state={state}>
+      {state === 'loading' ? (
+        <output className="vload">{`Starting ${p.pluginName}…`}</output>
+      ) : null}
+      {state === 'restarting' ? (
+        <div className="vstrip">
+          <Notice tone="info" icon="refresh" title={`${p.pluginName} is restarting`}>
+            Its backend stopped answering. The page waits here and picks up where it was.
+          </Notice>
+        </div>
+      ) : null}
+      {state === 'stopped' ? (
+        <div className="vstrip">
+          <Notice
+            tone="error"
+            title={`${p.pluginName} stopped`}
+            actions={[
+              ...(p.onStart ? [{ label: 'Start again', primary: true, onClick: p.onStart }] : []),
+              ...(p.onLog ? [{ label: 'Show log', onClick: p.onLog }] : []),
+            ]}
+          >
+            This view is frozen until it starts again.
+          </Notice>
+        </div>
+      ) : null}
+      {attached ? (
+        <iframe
+          ref={frame}
+          src={src ?? undefined}
+          sandbox="allow-scripts"
+          title={`${p.title}, a view from ${p.pluginName}`}
+          inert={state === 'restarting' || state === 'stopped'}
+          hidden={state === 'loading'}
+        />
+      ) : null}
+    </div>
+  )
+}

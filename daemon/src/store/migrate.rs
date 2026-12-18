@@ -28,6 +28,9 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 2, sql: include_str!("../../migrations/0002_created_by.sql"), then: None },
     Migration { version: 3, sql: include_str!("../../migrations/0003_layouts.sql"), then: Some(v3_settings) },
     Migration { version: 4, sql: include_str!("../../migrations/0004_this_computer.sql"), then: None },
+    Migration { version: 5, sql: include_str!("../../migrations/0005_plugins.sql"), then: None },
+    Migration { version: 6, sql: include_str!("../../migrations/0006_view_overlay.sql"), then: None },
+    Migration { version: 7, sql: include_str!("../../migrations/0007_terminal_cwd.sql"), then: None },
 ];
 
 /// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a
@@ -278,7 +281,8 @@ mod tests {
             .filter_map(|e| e.unwrap().file_name().into_string().ok())
             .filter(|n| n.contains(".bak-v"))
             .collect();
-        names.sort();
+        // By version, not by text: v10 comes after v9.
+        names.sort_by_key(|n| n.rsplit("-v").next().and_then(|v| v.parse::<u32>().ok()));
         names
     }
 
@@ -464,6 +468,112 @@ mod tests {
         }
     }
 
+    /// Schema 5's plugin rows go with their plugin or project; a plugin uninstalled with its data kept ('removed')
+    /// keeps its storage; no secret column exists to fill.
+    #[test]
+    fn plugin_rows_go_with_their_plugin_or_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(DB_FILE);
+        {
+            let mut raw = Connection::open(&db).unwrap();
+            run(&mut raw, Some(&db), &MIGRATIONS[..4]).unwrap();
+            raw.execute_batch(
+                "INSERT INTO projects (id, name, folder, color, open, position, created_at)
+                     VALUES ('p_one', 'one', '/one', 'blue', 1, 0, 0), ('p_two', 'two', '/two', 'red', 1, 1, 0);",
+            )
+            .unwrap();
+        }
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.read(version).unwrap(), 7);
+        assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v4")]);
+        let next: String = store
+            .read(|c| c.query_row("SELECT value FROM meta WHERE key = 'next_placement_id'", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(next, "1");
+        let add = |id: &str| {
+            store
+                .write(|tx| {
+                    tx.execute_batch(&format!(
+                        "INSERT INTO plugins (id, version, source_json, first_source, manifest_json, manifest_hash,
+                             grants_json, state)
+                             VALUES ('{id}', '1.0.0', '{{}}', '{{}}', '{{}}', 'h', '{{}}', 'ok');
+                         INSERT INTO plugin_on (plugin, project) VALUES ('{id}', 'p_one'), ('{id}', 'p_two');
+                         INSERT INTO plugin_guests (plugin, project) VALUES ('{id}', 'p_one');
+                         INSERT INTO plugin_picks (project, service, provider) VALUES ('p_one', 'svc-{id}', '{id}');
+                         INSERT INTO plugin_storage (plugin, scope, key, value_json, revision)
+                             VALUES ('{id}', 'app', 'k', '1', 1);
+                         INSERT INTO plugin_settings (plugin, scope, key, value_json) VALUES ('{id}', 'p_one', 'k', '1');
+                         INSERT INTO plugin_setting_grants (plugin, scope, key, kind, value)
+                             VALUES ('{id}', 'app', 'dir', 'folderRead', '/x');
+                         INSERT INTO plugin_timers (plugin, scope, name, seconds, due) VALUES ('{id}', 'app', 't', 60, 0);
+                         INSERT INTO views (placement, project, plugin, view) VALUES (
+                             (SELECT coalesce(max(placement), 0) + 1 FROM views), 'p_one', '{id}', 'panel');"
+                    ))
+                })
+                .unwrap();
+        };
+        let rows = |table: &str, plugin_column: &str, id: &str| -> i64 {
+            store
+                .read(|c| {
+                    c.query_row(&format!("SELECT count(*) FROM {table} WHERE {plugin_column} = ?1"), [id], |r| r.get(0))
+                })
+                .unwrap()
+        };
+        let children = [
+            ("plugin_on", "plugin"),
+            ("plugin_guests", "plugin"),
+            ("plugin_picks", "provider"),
+            ("plugin_storage", "plugin"),
+            ("plugin_settings", "plugin"),
+            ("plugin_setting_grants", "plugin"),
+            ("plugin_timers", "plugin"),
+            ("views", "plugin"),
+        ];
+        add("a.one");
+        add("a.two");
+        store.write(|tx| tx.execute("DELETE FROM projects WHERE id = 'p_one'", [])).unwrap();
+        assert_eq!(rows("plugin_on", "plugin", "a.one"), 1, "the other project's row stays");
+        for (table, column) in [("plugin_guests", "plugin"), ("plugin_picks", "provider"), ("views", "plugin")] {
+            assert_eq!(rows(table, column, "a.one"), 0, "{table} went with its project");
+        }
+        assert_eq!(rows("plugin_storage", "plugin", "a.one"), 1, "storage is scoped, not tied to a project row");
+
+        store.write(|tx| tx.execute("DELETE FROM plugins WHERE id = 'a.two'", [])).unwrap();
+        for (table, column) in children {
+            assert_eq!(rows(table, column, "a.two"), 0, "{table} went with its plugin");
+        }
+        // A removed row holds no manifest, grants or hash, and keeps its storage.
+        let removed = store.write(|tx| {
+            tx.execute(
+                "UPDATE plugins SET state = 'removed', manifest_json = NULL, manifest_hash = NULL, grants_json = NULL
+                 WHERE id = 'a.one'",
+                [],
+            )
+        });
+        assert!(removed.is_ok(), "{removed:?}");
+        assert_eq!(rows("plugin_storage", "plugin", "a.one"), 1);
+        let half = store.write(|tx| tx.execute("UPDATE plugins SET state = 'ok' WHERE id = 'a.one'", []));
+        assert!(half.is_err(), "an installed plugin has its manifest");
+        let unexplained = store.write(|tx| {
+            tx.execute(
+                "INSERT INTO plugins (id, version, source_json, first_source, manifest_json, manifest_hash,
+                     grants_json, state) VALUES ('a.three', '1.0.0', '{}', '{}', '{}', 'h', '{}', 'revoked')",
+                [],
+            )
+        });
+        assert!(unexplained.is_err(), "a revocation says why");
+        let columns: Vec<String> = store
+            .read(|c| {
+                let mut s = c.prepare(
+                    "SELECT p.name FROM sqlite_schema m, pragma_table_info(m.name) p
+                     WHERE m.type = 'table' AND (m.name LIKE 'plugin%' OR m.name = 'views')",
+                )?;
+                s.query_map([], |r| r.get(0))?.collect()
+            })
+            .unwrap();
+        assert!(!columns.iter().any(|c| c.contains("secret") || c.contains("token")), "{columns:?}");
+    }
+
     #[test]
     fn a_fresh_store_makes_no_backup() {
         let dir = tempfile::tempdir().unwrap();
@@ -481,10 +591,19 @@ mod tests {
             "invites",
             "layouts",
             "meta",
+            "plugin_guests",
+            "plugin_on",
+            "plugin_picks",
+            "plugin_setting_grants",
+            "plugin_settings",
+            "plugin_storage",
+            "plugin_timers",
+            "plugins",
             "projects",
             "recent_folders",
             "settings",
             "terminals",
+            "views",
         ];
         let memory = Store::memory().unwrap();
         assert_eq!(memory.read(version).unwrap(), NOW);

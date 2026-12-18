@@ -1,0 +1,366 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Act } from './channel.ts'
+import { runAct, type EffectDeps } from './effects.ts'
+import { ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
+import { guardFrameFocus } from './frameFocus.ts'
+
+afterEach(cleanup)
+
+const THEME = { name: 'hearth', scheme: 'dark' as const, colors: {}, mono: { family: 'Mono', size: 13 } }
+
+function attached(over: Partial<Attached> = {}) {
+  const calls: string[] = []
+  const a: Attached = {
+    url: 'http://localhost:7433/v/tK/reviewer@0.8.0/index.html',
+    nonce: 'n0',
+    from: {},
+    post: () => void calls.push('post'),
+    dirty: () => void calls.push('dirty'),
+    act: async () => void calls.push('act'),
+    shown: () => void calls.push('shown'),
+    left: () => void calls.push('left'),
+    detach: () => void calls.push('detach'),
+    ...over,
+  }
+  return { a, calls }
+}
+
+/** Gives the frame a page window and says ready from it: the port the page gets. */
+async function handshake(f: HTMLIFrameElement, nonce = 'n0'): Promise<MessagePort> {
+  const ports: MessagePort[] = []
+  const win = { postMessage: (_m: unknown, _o: string, t?: Transferable[]) => void ports.push(t![0] as MessagePort) }
+  Object.defineProperty(f, 'contentWindow', { value: win })
+  await act(async () => void dispatchEvent(new MessageEvent('message', { data: { type: 'al-ready', nonce }, source: win as never })))
+  expect(ports).toHaveLength(1)
+  return ports[0]!
+}
+
+/** The next message the page gets, past the ones it was sent before. */
+function nextOn(port: MessagePort, t: string): Promise<Record<string, unknown>> {
+  return new Promise((res) => {
+    const on = (e: MessageEvent) => {
+      if ((e.data as { t?: string }).t !== t) return
+      port.removeEventListener('message', on)
+      res(e.data as Record<string, unknown>)
+    }
+    port.addEventListener('message', on)
+    port.start()
+  })
+}
+
+async function mount(over: Partial<ViewFrameProps> = {}, a = attached()) {
+  let handle: FrameHandle | null = null
+  const props: ViewFrameProps = {
+    pluginName: 'Reviewer',
+    title: 'Diff',
+    backend: 'up',
+    host: { kind: 'tab', width: 800, height: 600 },
+    theme: THEME,
+    keys: { app: [], declared: [] },
+    blob: '/v/tK/blob',
+    attach: async () => a.a,
+    handle: (h) => void (handle = h),
+    ...over,
+  }
+  const r = render(<ViewFrame {...props} />)
+  await act(async () => {})
+  return { ...r, ...a, props, handle: () => handle, iframe: () => document.querySelector('iframe') }
+}
+
+// happy-dom loads no frame pages and prints a DOMException for each; nothing here needs a page.
+
+describe('a view frame', () => {
+  it('a_view_frame_has_exactly_allow_scripts', async () => {
+    const v = await mount()
+    const f = v.iframe()!
+    expect(f.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(f.getAttribute('allow')).toBeNull()
+    // The theme comes in the address, so the page draws its first frame in it.
+    expect(f.getAttribute('src')).toBe('http://localhost:7433/v/tK/reviewer@0.8.0/index.html#al=n0.hearth.dark')
+    expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('loading')
+  })
+
+  it('a backend that restarts is down, then up, for the page: what view.js turns into onReconnect', async () => {
+    const v = await mount({ backend: 'up' })
+    const port = await handshake(v.iframe()!)
+    // Once ready, the page is told the backend's state as it is (up); then each change.
+    expect(await nextOn(port, 'state')).toEqual({ t: 'state', backend: 'up' })
+    const down = nextOn(port, 'state')
+    v.rerender(<ViewFrame {...v.props} backend="restarting" />)
+    expect(await down).toEqual({ t: 'state', backend: 'down' })
+    const up = nextOn(port, 'state')
+    v.rerender(<ViewFrame {...v.props} backend="up" />)
+    expect(await up).toEqual({ t: 'state', backend: 'up' })
+    port.close()
+  })
+
+  it('a new look does not change the page’s address: it goes over the channel, and the page stays', async () => {
+    const v = await mount()
+    const port = await handshake(v.iframe()!)
+    // The look it was opened in comes first, when it says ready; then the new one.
+    await nextOn(port, 'theme')
+    const theme = nextOn(port, 'theme')
+    v.rerender(<ViewFrame {...v.props} theme={{ ...THEME, scheme: 'light' }} />)
+    await act(async () => {})
+    expect(v.iframe()!.getAttribute('src')).toBe('http://localhost:7433/v/tK/reviewer@0.8.0/index.html#al=n0.hearth.dark')
+    expect(await theme).toMatchObject({ t: 'theme', scheme: 'light' })
+  })
+
+  it('a_second_load_ends_the_instance', async () => {
+    const v = await mount()
+    const f = v.iframe()!
+    fireEvent.load(f)
+    expect(v.calls).not.toContain('left')
+    fireEvent.load(f)
+    expect(v.calls).toContain('left')
+    expect(screen.getByText('This view left its page')).toBeTruthy()
+    expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('left')
+    // Reload attaches a new instance.
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await act(async () => {})
+    expect(v.iframe()).not.toBeNull()
+  })
+
+  it('a page that takes the keyboard twice without the person’s click is paused, until Show it again', async () => {
+    const off = guardFrameFocus()
+    try {
+      const v = await mount()
+      // The frame layer's slot, which the guard watches.
+      v.container.classList.add('vframe')
+      const term = document.createElement('textarea')
+      document.body.append(term)
+      term.focus()
+      // The page focuses itself from its own script, the pointer nowhere near it.
+      const grab = async () => {
+        v.iframe()!.focus()
+        await act(async () => {
+          dispatchEvent(new FocusEvent('blur'))
+          await new Promise((r) => setTimeout(r, 5))
+        })
+        expect(document.activeElement).toBe(term)
+      }
+      // Once: a page focusing its own field as it loads. The keys go back; the page stays.
+      await grab()
+      expect(v.iframe()).not.toBeNull()
+      await grab()
+      expect(v.iframe()).toBeNull()
+      expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('paused')
+      expect(screen.getByText('Reviewer’s page was paused')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Show it again' }))
+      await act(async () => {})
+      expect(v.iframe()).not.toBeNull()
+      term.remove()
+    } finally {
+      off()
+    }
+  })
+
+  it('a title with markup is text', async () => {
+    const v = await mount({ title: '<img src=x onerror=alert(1)>', pluginName: '<b>R</b>' })
+    expect(v.iframe()!.title).toBe('<img src=x onerror=alert(1)>, a view from <b>R</b>')
+    expect(document.querySelector('img, b')).toBeNull()
+  })
+
+  it('a_chord_from_an_unfocused_frame_is_ignored, and so is one the person did not just press', async () => {
+    const chords: unknown[] = []
+    // Messages on a port arrive in order: a `dirty` after the key says the key was handled.
+    let handled: (() => void) | null = null
+    // The window's activation: a key press in the frame activates it; a page's timer does not.
+    const nav = { userActivation: { isActive: true, hasBeenActive: true } } as unknown as Pick<Navigator, 'userActivation'>
+    const v = await mount({ onChord: (c) => void chords.push(c), onDirty: () => handled?.(), activation: nav })
+    const f = v.iframe()!
+    const ports = [await handshake(f)]
+    expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('ready')
+    const chord = { code: 'KeyP', ctrl: false, alt: false, shift: true, meta: true }
+    const send = async () => {
+      const got = new Promise<void>((res) => (handled = res))
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      ports[0]!.postMessage({ t: 'key', chord })
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      ports[0]!.postMessage({ t: 'dirty', dirty: false })
+      await act(async () => got)
+    }
+    await send()
+    expect(chords).toEqual([])
+    f.focus()
+    expect(document.activeElement).toBe(f)
+    await send()
+    expect(chords).toEqual([chord])
+    // One chord each time the focus enters the frame: a second, with the window still active, is the page's own.
+    await send()
+    expect(chords).toEqual([chord])
+    const elsewhere = document.createElement('button')
+    document.body.append(elsewhere)
+    elsewhere.focus()
+    f.focus()
+    await send()
+    expect(chords).toEqual([chord, chord])
+    elsewhere.focus()
+    f.focus()
+    elsewhere.remove()
+    // Focused, but no key press of the person's: a page sending on its own.
+    ;(nav.userActivation as { isActive: boolean }).isActive = false
+    await send()
+    expect(chords).toEqual([chord, chord])
+    ports[0]!.close()
+  })
+
+  it('a page’s effect goes to the daemon alone, which sends it back as client.effect: the frame runs none itself', async () => {
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const acted: unknown[] = []
+    const a = attached({ act: async (x, gesture) => void acted.push([x, gesture]) })
+    const v = await mount({}, a)
+    const port = await handshake(v.iframe()!)
+    const done = nextOn(port, 'done')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 4, act: { kind: 'open', url: 'https://example.com/' } })
+    expect(await act(async () => done)).toEqual({ t: 'done', id: 4 })
+    expect(acted).toEqual([[{ kind: 'open', url: 'https://example.com/' }, false]])
+    expect(opened).not.toHaveBeenCalled()
+    expect(screen.queryByText(/wants to open/)).toBeNull()
+    // The daemon's refusal is the page's answer.
+    v.unmount()
+    const r = attached({ act: async () => Promise.reject({ code: 'limited' }) })
+    const w = await mount({}, r)
+    const port2 = await handshake(w.iframe()!)
+    const refused = nextOn(port2, 'done')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port2.postMessage({ t: 'act', id: 5, act: { kind: 'copy', text: 'x' } })
+    expect(await act(async () => refused)).toEqual({ t: 'done', id: 5, error: { code: 'limited' } })
+    expect(opened).not.toHaveBeenCalled()
+    opened.mockRestore()
+    port.close()
+    port2.close()
+  })
+
+  it('a_page_message_presses_nothing: whatever a page sends, only its own instance hears it', async () => {
+    let done: (() => void) | null = null
+    const v = await mount({ onDirty: () => done?.() })
+    const ports = [await handshake(v.iframe()!)]
+    const got = new Promise<void>((res) => (done = res))
+    // A page that tries every way to press a plugin's button, or core's.
+    for (const m of [
+      { t: 'press', plugin: 'dev.x.review', action: 'review', target: { terminal: 3 } },
+      { t: 'action', plugin: 'dev.x.review', action: 'review' },
+      { t: 'msg', data: { method: 'action.press', params: { plugin: 'dev.x.review', action: 'review' } } },
+      { t: 'act', id: 1, act: { kind: 'press', action: 'review' } },
+      { type: 'al-port', nonce: 'n0' },
+      { t: 'dirty', dirty: true },
+    ])
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      ports[0]!.postMessage(m)
+    await act(async () => got)
+    // The frame has no way to press: its whole reach is the instance's post, dirty and act (here: one message post,
+    // the dirty mark). An act it cannot read is dropped.
+    expect(v.calls).toEqual(['post', 'dirty'])
+    ports[0]!.close()
+  })
+
+  it('esc_goes_to_the_page_first', async () => {
+    let closed = 0
+    let closing: (() => void) | null = null
+    const v = await mount({
+      onEscape: () => {
+        closed++
+        closing?.()
+      },
+    })
+    const port = await handshake(v.iframe()!)
+    // Esc on core's chrome: the page is asked; it used it, so the overlay stays.
+    const asked = nextOn(port, 'esc')
+    const answer = v.handle()!.escape()
+    await asked
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'esc', handled: true })
+    expect(await act(async () => answer)).toBe(true)
+    expect(closed).toBe(0)
+    // Esc inside the page, which did not use it: the page says so unasked, and the overlay closes.
+    const closed1 = new Promise<void>((res) => (closing = res))
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'esc', handled: false })
+    await act(async () => closed1)
+    expect(closed).toBe(1)
+    port.close()
+  })
+
+  it('the_first_port_message_is_init, with the host, theme, keys and backend of that moment', async () => {
+    const v = await mount({ backend: 'up', keys: { app: [], declared: [{ code: 'KeyK', ctrl: false, alt: false, shift: false, meta: true }] } })
+    const port = await handshake(v.iframe()!)
+    const first = await new Promise<Record<string, unknown>>((res) => {
+      port.addEventListener('message', (e) => res(e.data as Record<string, unknown>), { once: true })
+      port.start()
+    })
+    // The page reads where it is shown as `host` (view.host); `kind` is the name only in a later host message.
+    expect(first).toMatchObject({ t: 'init', host: 'tab', width: 800, height: 600, backend: 'up', blob: '/v/tK/blob', theme: THEME })
+    expect(first).not.toHaveProperty('kind')
+    expect((first.keys as { declared: unknown[] }).declared).toHaveLength(1)
+    port.close()
+  })
+
+  it('backend down: the page stays, out of reach, under a strip that says why', async () => {
+    const started: string[] = []
+    const v = await mount({ backend: 'stopped', onStart: () => void started.push('start') })
+    expect(v.iframe()!.inert).toBe(true)
+    expect(screen.getByText('Reviewer stopped')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Start again' }))
+    expect(started).toEqual(['start'])
+  })
+
+  it('Esc from core’s chrome: a page that does not answer counts as not using it', async () => {
+    vi.useFakeTimers()
+    try {
+      const v = await mount({ escWait: 200 })
+      // No page holds the port: nothing to ask.
+      const answer = v.handle()!.escape()
+      vi.advanceTimersByTime(200)
+      expect(await answer).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+const deps = (copyOk = true) => {
+  const done: string[] = []
+  const d: EffectDeps = {
+    openLink: async (url) => void done.push(`open ${url}`),
+    copy: async (text) => (done.push(`copy ${text}`), copyOk),
+  }
+  return { d, done }
+}
+
+describe('what a page asks the client to do', () => {
+  const open: Act = { kind: 'open', url: 'https://example.com/pr/1' }
+
+  it('an_effect_without_a_click_asks', async () => {
+    const { d, done } = deps()
+    const asked: Act[] = []
+    expect(await runAct(open, false, async (a) => (asked.push(a), false), d)).toEqual({ code: 'refused', reason: 'noGesture' })
+    expect(asked).toEqual([open])
+    expect(done).toEqual([])
+    expect(await runAct(open, false, async () => true, d)).toBeNull()
+    expect(done).toEqual(['open https://example.com/pr/1'])
+  })
+
+  it('right after a click it happens at once', async () => {
+    const { d, done } = deps()
+    expect(await runAct(open, true, async () => expect.fail('asked'), d)).toBeNull()
+    expect(done).toEqual(['open https://example.com/pr/1'])
+  })
+
+  it('only web and mail links open', async () => {
+    const { d, done } = deps()
+    for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'agentloft-app://x', 'not a url'])
+      expect(await runAct({ kind: 'open', url }, true, async () => true, d)).toEqual({ code: 'refused', reason: 'notAllowed' })
+    expect(done).toEqual([])
+  })
+
+  it('a copy the engine refused in the click asks once, and copies in that click', async () => {
+    const { d, done } = deps(false)
+    let asks = 0
+    expect(await runAct({ kind: 'copy', text: 'x' }, true, async () => (asks++, true), d)).toEqual({ code: 'refused', reason: 'noGesture' })
+    expect(asks).toBe(1)
+    expect(done).toEqual(['copy x', 'copy x'])
+  })
+})

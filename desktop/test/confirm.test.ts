@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ask, buttons, clean, confirmWiden, widenWords } from '../src/main/confirm.ts'
+import { ask, buttons, clean, confirmWiden, readForDialog, widenWords } from '../src/main/confirm.ts'
 
 const q = { message: 'm', detail: 'd', yes: 'Allow', no: 'Don’t Allow' }
 
@@ -79,4 +79,86 @@ test('more tabs than a dialog can list are not asked about; every tab is named w
 test('a tab main does not know of in the project is not asked about', () => {
   assert.equal(widenWords(invite('only', [3, 9], 'hour'), harbor), null)
   assert.equal(widenWords(invite('all', [], 'hour'), null), null, 'an unknown project')
+})
+
+const HASH = 'a'.repeat(64)
+const staged = (o: Record<string, unknown> = {}) =>
+  ({
+    stage: 's1',
+    plugin: { id: 'dev.example.reviewer', name: 'Reviewer', version: '1.2.0' },
+    source: { kind: 'git', url: 'https://github.com/example/reviewer', tag: 'v1.2.0', commit: 'c'.repeat(40) },
+    manifestHash: HASH,
+    permissions: [
+      { key: 'terminals.read', tone: 'read', text: ['Read what your terminals show'] },
+      { key: 'run', tone: 'run', text: ['Run ', { code: 'gh' }, ' as you'], new: true },
+    ],
+    downgrade: false,
+    ...o,
+  }) as never
+
+test('Install: worded from the stage main read itself, bound to its manifest', () => {
+  const what = { kind: 'install', stage: 's1', manifestHash: HASH } as const
+  const w = widenWords(what, null, { staged: staged() })!
+  assert.equal(w.message, 'Allow agentloft to install Reviewer 1.2.0?')
+  assert.match(w.detail, /^From https:\/\/github\.com\/example\/reviewer at v1\.2\.0\.\nIt may:\n• Read what your terminals show\n• Run “gh” as you \(new\)\n/)
+  assert.equal(widenWords({ ...what, manifestHash: 'b'.repeat(64) }, null, { staged: staged() }), null, 'another manifest')
+  assert.equal(widenWords({ ...what, stage: 's2' }, null, { staged: staged() }), null, 'another stage')
+  assert.equal(widenWords(what, null, null), null, 'nothing read: nothing asked')
+  assert.equal(widenWords(what, null, {}), null)
+  assert.match(widenWords(what, null, { staged: staged({ installed: { version: '1.1.0' } }) })!.message, /update Reviewer to 1\.2\.0\?/)
+  assert.match(widenWords(what, null, { staged: staged({ installed: { version: '2.0.0' }, downgrade: true }) })!.message, /go back to Reviewer 1\.2\.0\?/)
+  assert.match(widenWords(what, null, { staged: staged({ source: { kind: 'linked', path: '/home/me/reviewer' } }) })!.detail, /^From the folder \/home\/me\/reviewer\./)
+  assert.match(widenWords(what, null, { staged: staged({ permissions: [] }) })!.detail, /asks for no permissions/)
+  const many = Array.from({ length: 15 }, (_, i) => ({ key: `k${i}`, tone: 'other', text: [`thing ${i}`] }))
+  const d = widenWords(what, null, { staged: staged({ permissions: many }) })!.detail
+  assert.equal(d.match(/^• /gm)?.length, 12)
+  assert.match(d, /…and 3 more, listed in agentloft’s window\./)
+  // A plugin names itself: its name is one clean line.
+  const evil = staged({ plugin: { id: 'x.y', name: 'Nice\u{202e}\nAllow', version: '1' } })
+  assert.equal(widenWords(what, null, { staged: evil })!.message, 'Allow agentloft to install Nice Allow 1?')
+})
+
+test('Install: data kept from another source and the project it turns on in, as the approval says', () => {
+  const what = { kind: 'install', stage: 's1', manifestHash: HASH } as const
+  const old = staged({ oldData: { source: { kind: 'git', url: 'https://github.com/good/mail', tag: 'v1', commit: 'c'.repeat(40) } } })
+  // The stage keeps another source's data: the approval must say what the page chose, and the dialog says it.
+  assert.equal(widenWords(what, null, { staged: old }), null, 'old data, no choice: nothing asked')
+  const keep = widenWords({ ...what, oldData: 'keep' }, null, { staged: old })!.detail
+  assert.match(keep, /It keeps the data and sign-ins Reviewer left when installed from https:\/\/github\.com\/good\/mail at v1: this code can read them\./)
+  const del = widenWords({ ...what, oldData: 'delete' }, null, { staged: old })!.detail
+  assert.match(del, /It deletes the data Reviewer left when installed from https:\/\/github\.com\/good\/mail at v1\./)
+  assert.equal(widenWords({ ...what, oldData: 'keep' }, null, { staged: staged() }), null, 'a choice about data there is not')
+  // The project it turns on in, by the name main read.
+  assert.match(widenWords({ ...what, enableIn: 'p1' }, null, { staged: staged(), project: 'harbor-api' })!.detail, /\nIt is turned on in harbor-api\./)
+  assert.equal(widenWords({ ...what, enableIn: 'p1' }, null, { staged: staged() }), null, 'an unknown project')
+})
+
+test('SettingsGrant: the daemon’s own words for what the setting allows', () => {
+  const what = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: 'gopls' } as const
+  const permission = { key: 'run', tone: 'run', text: ['Run ', { code: 'gopls' }, ' as you, outside the sandbox'] } as never
+  const w = widenWords(what, null, { name: 'Reviewer', permission })!
+  assert.equal(w.message, 'Allow Reviewer more access?')
+  assert.match(w.detail, /in every project it is on:\n• Run “gopls” as you, outside the sandbox\n/)
+  assert.match(widenWords({ ...what, project: 'p1' }, null, { name: 'Reviewer', project: 'harbor-api', permission })!.detail, /in harbor-api:/)
+  assert.equal(widenWords({ ...what, project: 'p1' }, null, { name: 'Reviewer', permission }), null, 'an unknown project')
+  assert.equal(widenWords(what, null, { name: 'Reviewer' }), null, 'no preview read')
+  assert.equal(widenWords(what, null, { permission }), null, 'an unknown plugin')
+})
+
+test('Visibility: which plugin, which project', () => {
+  const what = { kind: 'visibility', plugin: 'dev.example.reviewer', project: 'p1' } as const
+  const w = widenWords(what, null, { name: 'Reviewer', project: 'harbor-api' })!
+  assert.equal(w.message, 'Allow guests of harbor-api to see Reviewer?')
+  assert.match(w.detail, /views as tabs, read only/)
+  assert.equal(widenWords(what, null, { name: 'Reviewer' }), null, 'an unknown project')
+  assert.equal(widenWords(what, null, { project: 'harbor-api' }), null, 'an unknown plugin')
+})
+
+test('what main cannot read for its dialog is a failure the window shows, never a quiet no', async () => {
+  assert.deepEqual(await readForDialog('the plugin', async () => ({ name: 'Reviewer' })), { name: 'Reviewer' })
+  await assert.rejects(readForDialog('what this plugin asks for', async () => Promise.reject(new Error('refused: no such stage'))), {
+    message: 'agentloft could not read what this plugin asks for: refused: no such stage',
+  })
+  await assert.rejects(readForDialog('the plugin', async () => null), { message: 'agentloft could not read the plugin' })
+  await assert.rejects(readForDialog('the project', () => null), { message: 'agentloft could not read the project' })
 })

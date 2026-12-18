@@ -23,7 +23,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::{Map, Value};
 use tokio::time::Instant;
 
-use agentloft_protocol::{Approve, Capability, DeviceId, GuestId, InviteId, ProjectId, Target};
+use agentloft_protocol::{Approve, Capability, DeviceId, GuestId, InviteId, PluginId, ProjectId, Target};
 
 use crate::access::Identity;
 use crate::auth::Transport;
@@ -68,6 +68,9 @@ pub fn name(who: &Identity) -> String {
         Identity::LocalShell => "local shell".into(),
         Identity::Guest { id } => format!("guest {}", id.0),
         Identity::Agent { terminal } => format!("agent of terminal {}", terminal.0),
+        Identity::Plugin { id, project: None } => format!("plugin {}", id.0),
+        Identity::Plugin { id, project: Some(p) } => format!("plugin {} in project {}", id.0, p.0),
+        Identity::PluginChild { id, child, .. } => format!("program {} of plugin {}", child.0, id.0),
     }
 }
 
@@ -77,6 +80,8 @@ fn target_name(target: &Target) -> String {
         Target::Project(p) => format!("project {}", p.0),
         Target::Terminal(t) => format!("terminal {}", t.0),
         Target::Layout { project, .. } => format!("layout of project {}", project.0),
+        Target::Plugin(p) => format!("plugin {}", p.0),
+        Target::View(v) => format!("view {}", v.0),
     }
 }
 
@@ -92,6 +97,18 @@ pub fn refused(connection: ConnectionId, who: &Identity, method: &str, cap: Capa
         ("exists", exists.into()),
     ]);
     limited(Source::Who(who.clone()), "refused", fields);
+}
+
+/// A handler found no such thing (a stage gone or never made): said as that, not as a refusal. Rate-limited per
+/// identity, with the refusals.
+pub fn not_found(connection: ConnectionId, who: &Identity, method: &str, target: &Target) {
+    let fields = object([
+        ("connection", connection.0.into()),
+        ("who", name(who).into()),
+        ("method", method.into()),
+        ("target", target_name(target).into()),
+    ]);
+    limited(Source::Who(who.clone()), "not-found", fields);
 }
 
 /// A `hello` whose credential named no one. Rate-limited with every other caller that has no connection yet.
@@ -154,6 +171,22 @@ pub fn approved(by: &Identity, what: &Approve) {
             fields.insert("tabs".into(), tabs.iter().map(|t| t.0).collect::<Vec<_>>().into());
             fields.insert("expires".into(), serde_json::to_value(expires).unwrap_or_default())
         }
+        Approve::Install { stage, .. } => {
+            fields.insert("what".into(), "install".into());
+            fields.insert("stage".into(), stage.0.clone().into())
+        }
+        // The key only: a value is the person's.
+        Approve::SettingsGrant { plugin, project, key, .. } => {
+            fields.insert("what".into(), "settingsGrant".into());
+            fields.insert("plugin".into(), plugin.0.clone().into());
+            fields.insert("project".into(), project.as_ref().map(|p| p.0.clone()).into());
+            fields.insert("key".into(), key.clone().into())
+        }
+        Approve::Visibility { plugin, project } => {
+            fields.insert("what".into(), "visibility".into());
+            fields.insert("plugin".into(), plugin.0.clone().into());
+            fields.insert("project".into(), project.0.clone().into())
+        }
     };
     always("approved", fields);
 }
@@ -162,6 +195,41 @@ pub fn approved(by: &Identity, what: &Approve) {
 /// Never the approval.
 pub fn approval_spent(by: &Identity, method: &str) {
     always("approval-spent", object([("method", method.into()), ("by", name(by).into())]));
+}
+
+/// What happened to a plugin, for its kept line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginEvent {
+    /// A package was fetched or a folder read, and waits for approval.
+    Staged,
+    /// Installed, updated, or a linked plugin's wider manifest approved.
+    Approved,
+    /// A setting that grants a folder, a program or a host was saved.
+    Grant,
+    /// Uninstalled.
+    Removed,
+    /// The index revoked it: it stopped and stays off.
+    Revoked,
+}
+
+impl PluginEvent {
+    fn event(self) -> &'static str {
+        match self {
+            PluginEvent::Staged => "plugin-staged",
+            PluginEvent::Approved => "plugin-approved",
+            PluginEvent::Grant => "plugin-grant",
+            PluginEvent::Removed => "plugin-removed",
+            PluginEvent::Revoked => "plugin-revoked",
+        }
+    }
+}
+
+/// A plugin's install, approval, grant, removal or revocation, by a person or (`by` none) by the daemon itself.
+/// `fields` are names, versions, commits, hashes and keys: never a setting's value, a secret or a token.
+pub fn plugin(by: Option<&Identity>, event: PluginEvent, plugin: &PluginId, fields: Vec<(&str, Value)>) {
+    let mut line = object([("plugin", plugin.0.clone().into()), ("by", by.map_or("daemon".into(), name).into())]);
+    line.extend(fields.into_iter().map(|(k, v)| (k.to_string(), v)));
+    always(event.event(), line);
 }
 
 /// `daemon.stop`: a person stopped agentloft and every session.
@@ -208,7 +276,7 @@ pub enum Source {
 }
 
 /// The events written whatever the rate, and kept in `access.log` when it rotates.
-const KEPT_EVENTS: [&str; 10] = [
+const KEPT_EVENTS: [&str; 15] = [
     "pair-link",
     "paired",
     "invited",
@@ -219,6 +287,11 @@ const KEPT_EVENTS: [&str; 10] = [
     "approved",
     "approval-spent",
     "stopped",
+    "plugin-staged",
+    "plugin-approved",
+    "plugin-grant",
+    "plugin-removed",
+    "plugin-revoked",
 ];
 
 pub struct AccessLog {

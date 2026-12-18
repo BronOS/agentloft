@@ -1,0 +1,147 @@
+//! Daemon → backend: the directed event `plugin.call`, to one backend only, answered by `host.reply` (or not answered,
+//! for the kinds that say so). The daemon holds each deadline; the first caller is always answered.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::{ActionTarget, CallFrom, CallId, InstanceId, PlacementId, PluginId, SubId, ViewHost};
+use crate::capability::{Capability, Target};
+use crate::event::Event;
+
+/// Why a backend is being stopped. Open: a backend treats a word it does not know as a plain stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum StopReason {
+    Idle,
+    Disabled,
+    Update,
+    Uninstall,
+    Restart,
+    DaemonStop,
+}
+
+/// What the daemon asks of a backend, with its payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "payload")]
+pub enum CallPayload {
+    /// A client's copy of a view connected. Answered (10 s).
+    #[serde(rename = "view.connect")]
+    ViewConnect {
+        instance: InstanceId,
+        placement: PlacementId,
+        view: String,
+        host: ViewHost,
+        /// Never for a guest's instance.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        params: Option<serde_json::Value>,
+        /// Whether the page is in sight as this is sent; `view.shown` and `view.hidden` follow its changes.
+        shown: bool,
+    },
+    /// A page posted. Answered when the handler returns; with `req`, its answer goes back to the page.
+    #[serde(rename = "view.message")]
+    ViewMessage {
+        instance: InstanceId,
+        data: serde_json::Value,
+        gesture: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        req: Option<u32>,
+    },
+    /// Unanswered.
+    #[serde(rename = "view.disconnect")]
+    ViewDisconnect { instance: InstanceId },
+    /// Unanswered.
+    #[serde(rename = "view.shown")]
+    ViewShown { instance: InstanceId },
+    /// Unanswered.
+    #[serde(rename = "view.hidden")]
+    ViewHidden { instance: InstanceId },
+    /// A person pressed one of its actions. Answered (10 s).
+    #[serde(rename = "action")]
+    Action { action: String, target: ActionTarget },
+    /// `aloft <name>`. Answered with `{ stdout?, stderr?, code? }` (30 s).
+    #[serde(rename = "command")]
+    Command {
+        run: u32,
+        name: String,
+        argv: Vec<String>,
+        /// Base64.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        stdin: Option<String>,
+        cwd: String,
+    },
+    /// A service call from another plugin. Answered (the caller's deadline).
+    #[serde(rename = "service")]
+    Service { name: String, method: String, args: serde_json::Value },
+    /// A service event from a provider. Answered when the handler returns.
+    #[serde(rename = "serviceEvent")]
+    ServiceEvent { name: String, event: String, data: serde_json::Value },
+    /// A kept timer is due. Answered (60 s).
+    #[serde(rename = "timer")]
+    Timer { name: String },
+    /// A setup step's button. Answered (10 s).
+    #[serde(rename = "setup")]
+    Setup { step: String },
+    /// "It works". Answered with `{ ok, message }` (10 s).
+    #[serde(rename = "check")]
+    Check {},
+    /// The text to send for a view (the send-to-agent popover). Answered (10 s).
+    #[serde(rename = "sendText")]
+    SendText { placement: PlacementId },
+    /// The backend is being stopped. Answered (5 s), then its group is ended.
+    #[serde(rename = "stop")]
+    Stop { reason: StopReason },
+    /// An earlier call was given up (its caller left or its deadline passed). Unanswered.
+    #[serde(rename = "abort")]
+    Abort { call: CallId },
+    /// A watch's change, or a handle's outcome. Unanswered.
+    #[serde(rename = "signal")]
+    Signal { sub: SubId, data: serde_json::Value },
+}
+
+impl CallPayload {
+    /// Whether the backend answers it with `host.reply`. An unanswered call has no pending entry, so no `for` may
+    /// name it.
+    pub fn answered(&self) -> bool {
+        !matches!(
+            self,
+            CallPayload::ViewDisconnect { .. }
+                | CallPayload::ViewShown { .. }
+                | CallPayload::ViewHidden { .. }
+                | CallPayload::Abort { .. }
+                | CallPayload::Signal { .. }
+        )
+    }
+}
+
+/// `plugin.call`'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PluginCallData {
+    /// The backend's own plugin (the target of the grant check).
+    pub plugin: PluginId,
+    pub call: CallId,
+    /// Who caused it; absent for the daemon's own calls (a timer, a stop, a signal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<CallFrom>,
+    /// Milliseconds left to answer; absent for an unanswered kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deadline: Option<u32>,
+    #[serde(flatten)]
+    pub what: CallPayload,
+}
+
+pub struct PluginCall;
+
+impl Event for PluginCall {
+    const TOPIC: &'static str = "plugin.call";
+    const DOC: &'static str = "The daemon calls a plugin's backend (directed to that backend only).";
+    const CAPABILITY: Capability = Capability::PluginSelf;
+    type Data = PluginCallData;
+    fn target(data: &PluginCallData) -> Target {
+        Target::Plugin(data.plugin.clone())
+    }
+}

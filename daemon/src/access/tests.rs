@@ -32,7 +32,59 @@ fn by_agent(terminal: u32) -> Identity {
 }
 
 fn guest(project: &str, scope: Scope) -> Grant {
-    Grant::Guest { project: p(project), scope }
+    Grant::Guest { project: p(project), scope, plugins: BTreeSet::new(), views: BTreeSet::new() }
+}
+
+fn pid(id: &str) -> PluginId {
+    PluginId(id.into())
+}
+
+/// A guest who may see plugin `a`'s views.
+fn guest_seeing_a(project: &str, scope: Scope) -> Grant {
+    Grant::Guest { project: p(project), scope, plugins: BTreeSet::from([pid("a")]), views: BTreeSet::new() }
+}
+
+/// Every right a manifest can ask for today.
+fn all_rights() -> Rights {
+    Rights {
+        protocol: BTreeSet::from([
+            ProtocolRight::Notify,
+            ProtocolRight::TerminalsOpen,
+            ProtocolRight::TerminalsRead,
+            ProtocolRight::FilesOutside,
+            ProtocolRight::LinksOpen,
+            ProtocolRight::TransfersOffer,
+        ]),
+        run: true,
+        files_read: true,
+        files_write: true,
+        net_public: true,
+        oauth: true,
+    }
+}
+
+fn plugin(id: &str, home: Option<&str>, on: &[&str], rights: Rights, via: Via, cause: Cause) -> Grant {
+    Grant::Plugin(PluginGrant {
+        id: pid(id),
+        home: home.map(p),
+        on: on.iter().map(|o| p(o)).collect(),
+        rights,
+        via,
+        cause,
+    })
+}
+
+/// Plugin `a`'s backend, app-scoped, on in p1, with every right, doing its own work.
+fn app_a() -> Grant {
+    plugin("a", None, &["p1"], all_rights(), Via::Link, Cause::Own)
+}
+
+fn view(placement: u32, plugin: &str, project: Option<&str>, place: Place) -> Resolved {
+    Resolved::View { placement: PlacementId(placement), plugin: pid(plugin), project: project.map(p), place }
+}
+
+fn by_plugin(id: &str) -> Identity {
+    Identity::Plugin { id: pid(id), project: None }
 }
 
 fn only(ids: &[u32]) -> Scope {
@@ -50,6 +102,15 @@ fn every_grant() -> Vec<Grant> {
         agent(1, "p1"),
         agent(2, "p1"),
         agent(1, "p2"),
+        guest_seeing_a("p1", Scope::All),
+        guest_seeing_a("p1", only(&[1])),
+        app_a(),
+        plugin("a", None, &["p1", "p2"], Rights::default(), Via::Link, Cause::Own),
+        plugin("a", Some("p1"), &["p1"], all_rights(), Via::Link, Cause::Owner),
+        plugin("a", Some("p1"), &["p2"], all_rights(), Via::Link, Cause::Own),
+        plugin("a", None, &["p1"], all_rights(), Via::Link, Cause::Guest),
+        plugin("a", Some("p1"), &["p1"], all_rights(), Via::Child, Cause::Own),
+        plugin("b", None, &["p2"], all_rights(), Via::Link, Cause::Agent),
     ]
 }
 
@@ -68,8 +129,46 @@ fn every_target() -> Vec<Resolved> {
         placed(2, "p1", Place::Overlay, by_agent(2)),
         placed(3, "p2", Place::Overlay, by_agent(1)),
         placed(4, "p1", Place::Main, Identity::Owner { device: DeviceId::local() }),
+        placed(5, "p1", Place::Main, by_plugin("a")),
+        placed(6, "p2", Place::Main, by_plugin("a")),
+        placed(7, "p1", Place::Main, by_plugin("b")),
+        Resolved::Plugin(pid("a")),
+        Resolved::Plugin(pid("b")),
+        view(1, "a", Some("p1"), Place::Main),
+        view(2, "a", Some("p1"), Place::Panel),
+        view(3, "a", Some("p2"), Place::Main),
+        view(4, "b", Some("p1"), Place::Main),
+        view(5, "a", None, Place::Nowhere),
     ]
 }
+
+/// The capabilities only a plugin's backend holds.
+const PLUGIN_ONLY: [Capability; 13] = [
+    Capability::PluginSelf,
+    Capability::ProcessSpawn,
+    Capability::FilesRead,
+    Capability::FilesWrite,
+    Capability::FilesOutside,
+    Capability::NetPublic,
+    Capability::OAuthSignIn,
+    Capability::Notify,
+    Capability::TransfersOffer,
+    Capability::LinksOpen,
+    Capability::HostTerminalsOpen,
+    Capability::HostTerminalsRead,
+    Capability::HostTerminalsReveal,
+];
+
+/// The capabilities a plugin acting for a guest loses.
+const NOT_FOR_A_GUEST: [Capability; 7] = [
+    Capability::ProcessSpawn,
+    Capability::FilesWrite,
+    Capability::OAuthSignIn,
+    Capability::TransfersOffer,
+    Capability::LinksOpen,
+    Capability::HostTerminalsOpen,
+    Capability::HostTerminalsReveal,
+];
 
 /// The grant rule written a second way, as a table of who holds what, for the property test to compare with.
 fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
@@ -78,51 +177,88 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Nothing,
         Project,
         Terminal,
+        Plugin,
+        View,
     }
     let on = match target {
         Resolved::None => On::Nothing,
         Resolved::Project(_) => On::Project,
         Resolved::Terminal { .. } => On::Terminal,
+        Resolved::Plugin(_) => On::Plugin,
+        Resolved::View { .. } => On::View,
     };
     let target_project = match target {
-        Resolved::None => None,
+        Resolved::None | Resolved::Plugin(_) => None,
         Resolved::Project(p) | Resolved::Terminal { project: p, .. } => Some(p),
+        Resolved::View { project, .. } => project.as_ref(),
     };
     let (id, place, opener) = match target {
         Resolved::Terminal { id, place, opener, .. } => (Some(*id), Some(*place), Some(opener)),
-        Resolved::None | Resolved::Project(_) => (None, None, None),
+        Resolved::View { place, .. } => (None, Some(*place), None),
+        Resolved::None | Resolved::Project(_) | Resolved::Plugin(_) => (None, None, None),
     };
     // Which targets each capability takes at all.
     let takes = match cap {
-        Capability::Connected => vec![On::Nothing, On::Project, On::Terminal],
+        Capability::Connected => vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View],
         Capability::ProjectRead | Capability::ProjectEdit | Capability::AccessInvite => vec![On::Project],
         Capability::ProjectManage => vec![On::Nothing, On::Project],
         Capability::TerminalManage => vec![On::Project, On::Terminal],
         Capability::TerminalRead | Capability::TerminalWrite | Capability::FrameEdit => vec![On::Terminal],
-        Capability::LayoutEdit | Capability::OverlayOpen => vec![On::Project],
+        Capability::OverlayOpen | Capability::ActionUse => vec![On::Project],
+        Capability::LayoutEdit => vec![On::Project, On::View],
         Capability::SettingsRead
         | Capability::SettingsEdit
         | Capability::AccessRead
         | Capability::AccessNarrow
         | Capability::AccessWiden
-        | Capability::DaemonStop => vec![On::Nothing],
+        | Capability::DaemonStop
+        | Capability::PluginLink
+        | Capability::CommandRun => vec![On::Nothing],
+        Capability::PluginRead | Capability::PluginInstall => vec![On::Nothing, On::Plugin],
+        Capability::PluginManage => vec![On::Plugin, On::Project],
+        Capability::ViewUse => vec![On::View, On::Project],
+        Capability::PluginSelf => vec![On::Nothing, On::Project, On::Plugin, On::View],
+        Capability::HostTerminalsOpen => vec![On::Nothing, On::Project, On::Terminal],
+        Capability::HostTerminalsReveal => vec![On::Terminal],
+        Capability::ProcessSpawn
+        | Capability::FilesRead
+        | Capability::FilesWrite
+        | Capability::FilesOutside
+        | Capability::NetPublic
+        | Capability::OAuthSignIn
+        | Capability::Notify
+        | Capability::TransfersOffer
+        | Capability::LinksOpen
+        | Capability::HostTerminalsRead => vec![On::Nothing, On::Project],
     };
     if !takes.contains(&on) {
         return false;
     }
+    let plugin_only = PLUGIN_ONLY.contains(&cap);
     match who {
-        Grant::LocalShell | Grant::Owner { trusted: true } => true,
-        Grant::Owner { trusted: false } => cap != Capability::AccessWiden,
-        Grant::Guest { project, scope } => match cap {
+        Grant::LocalShell | Grant::Owner { trusted: true } => !plugin_only,
+        Grant::Owner { trusted: false } => {
+            !plugin_only && cap != Capability::AccessWiden && cap != Capability::PluginLink
+        }
+        Grant::Guest { project, scope, plugins, .. } => match cap {
             Capability::Connected => true,
             Capability::ProjectRead => target_project == Some(project),
             Capability::TerminalRead => {
                 target_project == Some(project) && id.is_some_and(|id| scope.contains(id)) && place == Some(Place::Main)
             }
+            Capability::ViewUse => match target {
+                Resolved::View { plugin, .. } => {
+                    target_project == Some(project)
+                        && place == Some(Place::Main)
+                        && plugins.contains(plugin)
+                        && *scope == Scope::All
+                }
+                _ => target_project == Some(project),
+            },
             _ => false,
         },
         Grant::Agent { terminal, project } => match cap {
-            Capability::Connected => true,
+            Capability::Connected | Capability::CommandRun => true,
             Capability::OverlayOpen => target_project == Some(project),
             Capability::FrameEdit => {
                 target_project == Some(project)
@@ -130,6 +266,49 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
             }
             _ => false,
         },
+        Grant::Plugin(g) => {
+            let link = g.via == Via::Link;
+            // Where it may reach: its home (no project means the home), else any project it is on.
+            let reach = link
+                && match (&g.home, target_project) {
+                    (Some(home), None) => g.on.contains(home),
+                    (Some(home), Some(at)) => home == at && g.on.contains(at),
+                    (None, None) => true,
+                    (None, Some(at)) => g.on.contains(at),
+                };
+            let guest = g.cause == Cause::Guest;
+            let right = |r: ProtocolRight| g.rights.protocol.contains(&r);
+            if guest && NOT_FOR_A_GUEST.contains(&cap) {
+                return false;
+            }
+            match cap {
+                Capability::Connected | Capability::CommandRun => true,
+                Capability::PluginSelf => match target {
+                    Resolved::Plugin(id) => link && id == &g.id,
+                    Resolved::View { plugin, .. } => plugin == &g.id && reach,
+                    _ => reach,
+                },
+                Capability::HostTerminalsOpen => match opener {
+                    Some(opener) => {
+                        matches!(opener, Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } if id == &g.id)
+                            && reach
+                    }
+                    None => right(ProtocolRight::TerminalsOpen) && reach,
+                },
+                Capability::HostTerminalsReveal => right(ProtocolRight::TerminalsRead) && reach,
+                Capability::HostTerminalsRead => right(ProtocolRight::TerminalsRead) && reach,
+                Capability::Notify => right(ProtocolRight::Notify) && reach,
+                Capability::FilesOutside => right(ProtocolRight::FilesOutside) && reach,
+                Capability::LinksOpen => right(ProtocolRight::LinksOpen) && reach,
+                Capability::TransfersOffer => right(ProtocolRight::TransfersOffer) && reach,
+                Capability::ProcessSpawn => g.rights.run && reach,
+                Capability::FilesRead => g.rights.files_read && reach,
+                Capability::FilesWrite => g.rights.files_write && reach,
+                Capability::NetPublic => g.rights.net_public && reach,
+                Capability::OAuthSignIn => g.rights.oauth && reach,
+                _ => false,
+            }
+        }
     }
 }
 
@@ -142,10 +321,52 @@ fn any_grant() -> impl Strategy<Value = Grant> {
     prop_oneof![
         any::<bool>().prop_map(|trusted| Grant::Owner { trusted }),
         Just(Grant::LocalShell),
-        (prop_oneof![Just("p1"), Just("p2")], scope).prop_map(|(proj, scope)| guest(proj, scope)),
         (1u32..6, prop_oneof![Just("p1"), Just("p2")])
             .prop_map(|(t, proj)| Grant::Agent { terminal: TerminalId(t), project: p(proj) }),
+        (prop_oneof![Just("p1"), Just("p2")], scope, any::<bool>()).prop_map(|(proj, scope, sees_a)| {
+            if sees_a { guest_seeing_a(proj, scope) } else { guest(proj, scope) }
+        }),
+        any_plugin(),
     ]
+}
+
+fn any_rights() -> impl Strategy<Value = Rights> {
+    let rights = proptest::sample::subsequence(
+        vec![
+            ProtocolRight::Notify,
+            ProtocolRight::TerminalsOpen,
+            ProtocolRight::TerminalsRead,
+            ProtocolRight::FilesOutside,
+            ProtocolRight::LinksOpen,
+            ProtocolRight::TransfersOffer,
+        ],
+        0..=6,
+    );
+    (rights, any::<[bool; 6]>()).prop_map(|(protocol, [run, files_read, files_write, net_public, oauth, _])| Rights {
+        protocol: protocol.into_iter().collect(),
+        run,
+        files_read,
+        files_write,
+        net_public,
+        oauth,
+    })
+}
+
+fn any_plugin() -> impl Strategy<Value = Grant> {
+    let id = prop_oneof![Just("a"), Just("b")];
+    let home = prop_oneof![Just(None), Just(Some("p1")), Just(Some("p2"))];
+    let on = proptest::sample::subsequence(vec!["p1", "p2", "p3"], 1..=3);
+    let via = prop_oneof![Just(Via::Link), Just(Via::Child)];
+    let cause = prop_oneof![
+        Just(Cause::Own),
+        Just(Cause::Owner),
+        Just(Cause::Guest),
+        Just(Cause::Agent),
+        Just(Cause::Shell),
+        Just(Cause::Plugin)
+    ];
+    (id, home, on, any_rights(), via, cause)
+        .prop_map(|(id, home, on, rights, via, cause)| plugin(id, home, &on, rights, via, cause))
 }
 
 fn any_target() -> impl Strategy<Value = Resolved> {
@@ -154,12 +375,22 @@ fn any_target() -> impl Strategy<Value = Resolved> {
         Just(Identity::LocalShell),
         Just(Identity::Owner { device: DeviceId::local() }),
         (1u32..6).prop_map(by_agent),
+        prop_oneof![Just("a"), Just("b")].prop_map(by_plugin),
     ];
+    let view_place = prop_oneof![Just(Place::Main), Just(Place::Panel), Just(Place::Overlay), Just(Place::Nowhere)];
     prop_oneof![
         Just(Resolved::None),
         prop_oneof![Just("p1"), Just("p2"), Just("p3")].prop_map(project),
         (1u32..6, prop_oneof![Just("p1"), Just("p2")], place, opener)
             .prop_map(|(t, proj, place, opener)| placed(t, proj, place, opener)),
+        prop_oneof![Just("a"), Just("b"), Just("c")].prop_map(|id| Resolved::Plugin(pid(id))),
+        (
+            1u32..6,
+            prop_oneof![Just("a"), Just("b")],
+            prop_oneof![Just(None), Just(Some("p1")), Just(Some("p2"))],
+            view_place
+        )
+            .prop_map(|(n, plugin, proj, place)| view(n, plugin, proj, place)),
     ]
 }
 
@@ -335,6 +566,7 @@ fn layout(project: &str, ids: &[u32]) -> ProjectLayout {
 fn a_guest_never_sees_a_program_s_title() {
     use crate::ports::{Launch, TerminalRecord, tab_info};
     let record = |title: Option<&str>| TerminalRecord {
+        cwd: None,
         id: TerminalId(1),
         project: p("p1"),
         launch: Launch::Shell,
@@ -395,9 +627,45 @@ fn full_snapshot() -> StateSnapshot {
                 other: agentloft_protocol::Preset::Ctrl,
             },
             when_app_quits: agentloft_protocol::WhenAppQuits::Keep,
+            plugin_index: "https://example.dev/index".into(),
+            plugin_keys: Vec::new(),
         }),
         access: Some(AccessInfo::default()),
         recent: Some(vec![FOLDER.into()]),
+        plugins: Some(Vec::new()),
+        views: vec![
+            view_info(1, "a", Some("p1"), ViewHost::Tab),
+            view_info(2, "a", Some("p1"), ViewHost::Zone),
+            view_info(3, "b", Some("p1"), ViewHost::Tab),
+            view_info(4, "a", Some("p2"), ViewHost::Tab),
+            view_info(5, "a", None, ViewHost::Settings),
+        ],
+        actions: Some(Vec::new()),
+    }
+}
+
+fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHost) -> ViewInfo {
+    ViewInfo {
+        placement: PlacementId(placement),
+        project: project.map(p),
+        plugin: pid(plugin),
+        plugin_name: plugin.into(),
+        plugin_icon: None,
+        view: "v".into(),
+        place,
+        title: "t".into(),
+        badge: None,
+        meta: None,
+        backend: agentloft_protocol::Backend::Up,
+        dirty: false,
+        hosts: vec![place],
+        // A typed overlay's data can name a path on the owner's machine.
+        overlay_type: Some(agentloft_protocol::OverlayData {
+            kind: "file".into(),
+            data: serde_json::json!({ "path": FOLDER }),
+        }),
+        opener: Some(pid("b")),
+        keys: Vec::new(),
     }
 }
 
@@ -427,10 +695,9 @@ fn layout_changed_is_projected_to_scope() {
     assert_eq!(TerminalChanged::view(&guest("p1", only(&[2])), &tab(1, "p1")), None, "outside the scope");
     // A docked terminal and an overlay are not in a guest's tabs, whatever its scope.
     let mut placed = changed(&[1]);
-    placed.layout.bottom = vec![agentloft_protocol::Docked { terminal: TerminalId(2), entry: None }];
+    placed.layout.bottom = vec![agentloft_protocol::Docked::terminal(TerminalId(2))];
     placed.layout.overlays = vec![agentloft_protocol::Overlay {
-        terminal: TerminalId(3),
-        entry: None,
+        shows: agentloft_protocol::Docked::terminal(TerminalId(3)),
         size: None,
         opener: agentloft_protocol::Opener::Shell,
     }];
@@ -478,7 +745,7 @@ proptest! {
         full in any_snapshot(),
         who in any_guest(),
     ) {
-        let Grant::Guest { project, scope } = &who else { unreachable!() };
+        let Grant::Guest { project, scope, plugins, .. } = &who else { unreachable!() };
         let seen = view_snapshot(&who, &full);
         prop_assert!(seen.projects.len() <= 1);
         prop_assert!(seen.projects.iter().all(|p| &p.id == project && p.folder.is_none()));
@@ -501,6 +768,21 @@ proptest! {
         prop_assert!(seen.layouts.iter().all(|l| &l.project == project && l.rev == 0 && l.repaired.is_empty()));
         prop_assert_eq!(seen.layouts.len(), seen.projects.len());
         prop_assert!(seen.settings.is_none() && seen.access.is_none() && seen.recent.is_none());
+        // Views: only its project's main-area tabs, of a plugin it may see, when it sees every tab; no opener.
+        prop_assert!(seen.plugins.is_none() && seen.actions.is_none());
+        let views: Vec<PlacementId> = full
+            .views
+            .iter()
+            .filter(|v| {
+                v.project.as_ref() == Some(project)
+                    && v.place == ViewHost::Tab
+                    && plugins.contains(&v.plugin)
+                    && *scope == Scope::All
+            })
+            .map(|v| v.placement)
+            .collect();
+        prop_assert_eq!(seen.views.iter().map(|v| v.placement).collect::<Vec<_>>(), views);
+        prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none()));
         prop_assert_eq!(seen.seq, full.seq, "the seq is the connection's, whoever asks");
         prop_assert!(!serde_json::to_string(&seen).unwrap().contains(FOLDER));
     }
@@ -572,10 +854,18 @@ fn a_guest_tab_has_no_frame() {
 /// A layout with every kind of thing in it: tabs, splits (some named, nested), groups holding panes and splits, docked
 /// terminals with entries, overlays with entries, sizes and openers. Every terminal once; ids from 1.
 fn any_full_layout() -> impl Strategy<Value = Layout> {
-    use agentloft_protocol::{Axis, Docked, EntryId, Group, Item, NodeId, Opener, Overlay, Split, Top};
+    use agentloft_protocol::{
+        Axis, Docked, EntryId, Group, Item, NodeId, Opener, Overlay, PlacementId, PluginId, Split, Top,
+    };
     let shape = (0u8..4, 1usize..4, any::<bool>());
     let panels = (0usize..3, 0usize..3, 0usize..3);
     (proptest::collection::vec(shape, 0..6), panels, 0usize..3).prop_map(|(tops, (left, right, bottom), over)| {
+        // A view beside every kind of place: a guest sees none of them yet.
+        let mut views = 0u32;
+        let mut view = || {
+            views += 1;
+            PlacementId(views)
+        };
         let mut next = 0u32;
         let mut take = || {
             next += 1;
@@ -591,6 +881,7 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
         for (kind, n, named) in tops {
             let name = |id: &NodeId| named.then(|| format!("NAME-{}", id.0));
             match kind {
+                0 if named => main.push(Top::View { placement: view() }),
                 0 => main.push(Top::Pane { terminal: take() }),
                 1 => {
                     let id = node();
@@ -616,24 +907,31 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
                     };
                     let mut members: Vec<Item> = (0..n).map(|_| pane(take())).collect();
                     members.push(Item::Split(split));
+                    members.push(Item::View { placement: view() });
                     main.push(Top::Group(Group { name: name(&id), id, members }));
                 }
             }
         }
         let entry = Some(EntryId("ENTRY-x".into()));
         let mut docked = |count: usize| -> Vec<Docked> {
-            (0..count).map(|_| Docked { terminal: take(), entry: entry.clone() }).collect()
+            (0..count).map(|_| Docked::Terminal { terminal: take(), entry: entry.clone() }).collect()
         };
-        let (left, right, bottom) = (docked(left), docked(right), docked(bottom));
-        let overlays = (0..over)
+        let (mut left, right, bottom) = (docked(left), docked(right), docked(bottom));
+        let mut overlays: Vec<Overlay> = (0..over)
             .map(|_| Overlay {
-                terminal: take(),
-                entry: entry.clone(),
+                shows: Docked::Terminal { terminal: take(), entry: entry.clone() },
                 size: Some(77),
                 opener: Opener::Agent { terminal: TerminalId(1) },
             })
             .collect();
-        Layout { main, left, right, bottom, overlays }
+        left.push(Docked::View { placement: view() });
+        overlays.push(Overlay {
+            shows: Docked::View { placement: view() },
+            size: None,
+            opener: Opener::Plugin { plugin: PluginId("PLUGIN-x".into()) },
+        });
+        let slots = vec![view()];
+        Layout { main, left, right, bottom, overlays, slots }
     })
 }
 
@@ -651,6 +949,9 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     fn item(i: &Item, scope: &Scope, out: &mut Vec<(String, bool)>) -> bool {
         match i {
             Item::Pane { terminal } => scope.contains(*terminal),
+            // A view hidden from a guest of all tabs does not hide its node's name: a name that went when a view
+            // joined would be a channel from the plugin to the guest. Guests of some tabs see no name at all.
+            Item::View { .. } => true,
             Item::Split(s) => node(s.name.as_ref(), &s.children, scope, out),
         }
     }
@@ -662,7 +963,7 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for t in &full.main {
         match t {
-            Top::Pane { .. } => {}
+            Top::Pane { .. } | Top::View { .. } => {}
             Top::Split(s) => {
                 node(s.name.as_ref(), &s.children, scope, &mut out);
             }
@@ -680,20 +981,35 @@ proptest! {
     /// repaired.
     /// Searched as the JSON text the guest would read.
     #[test]
-    fn a_guest_layout_gives_nothing_away(full in any_full_layout(), scope in any_scope(), rev in any::<u32>()) {
+    fn a_guest_layout_gives_nothing_away(
+        full in any_full_layout(),
+        scope in any_scope(),
+        rev in any::<u32>(),
+        views in proptest::collection::btree_set((1u32..20).prop_map(agentloft_protocol::PlacementId), 0..10),
+    ) {
         let project = ProjectLayout { project: p("p1"), rev, layout: full.clone(), repaired: vec![TerminalId(1)] };
-        let seen = guest_layout(&project, &scope);
+        let seen = guest_layout(&project, &scope, &views);
         prop_assert_eq!(seen.rev, 0);
         prop_assert!(seen.repaired.is_empty());
         prop_assert!(seen.layout.left.is_empty() && seen.layout.right.is_empty() && seen.layout.bottom.is_empty());
-        prop_assert!(seen.layout.overlays.is_empty());
-        let main_of_full: Vec<TerminalId> = crate::layout::terminals(&Layout { main: full.main.clone(), ..Layout::default() });
+        prop_assert!(seen.layout.overlays.is_empty() && seen.layout.slots.is_empty());
+        // Its grant's views in the main area, in their order, and only to a guest of every tab.
+        let main_only = Layout { main: full.main.clone(), ..Layout::default() };
+        let shown: Vec<agentloft_protocol::PlacementId> = crate::layout::placements(&main_only)
+            .into_iter()
+            .filter(|v| scope == Scope::All && views.contains(v))
+            .collect();
+        prop_assert_eq!(crate::layout::placements(&seen.layout), shown.clone());
+        let main_of_full: Vec<TerminalId> = crate::layout::terminals(&main_only);
         let expected: Vec<TerminalId> = main_of_full.into_iter().filter(|t| scope.contains(*t)).collect();
         prop_assert_eq!(crate::layout::terminals(&seen.layout), expected);
         prop_assert_eq!(&seen.layout, &crate::layout::normalize(seen.layout.clone()));
         let text = serde_json::to_string(&seen).unwrap();
-        for word in ["ENTRY-x", "\"entry\"", "\"size\"", "\"opener\"", "\"repaired\":[1"] {
+        for word in ["ENTRY-x", "PLUGIN-x", "\"entry\"", "\"size\"", "\"opener\"", "\"repaired\":[1"] {
             prop_assert!(!text.contains(word), "{} in {}", word, text);
+        }
+        if shown.is_empty() {
+            prop_assert!(!text.contains("\"placement\""), "a view in {}", text);
         }
         // A guest invited to some tabs sees no name at all: a name that comes and goes would tell when a hidden tab
         // joined its group.
@@ -706,4 +1022,142 @@ proptest! {
             }
         }
     }
+
+    /// A view a guest cannot see changes nothing it is shown: the same projection with every such view taken out
+    /// first. No one-way channel from a plugin to a guest through where its views sit.
+    #[test]
+    fn a_hidden_view_changes_nothing_a_guest_sees(
+        full in any_full_layout(),
+        scope in any_scope(),
+        views in proptest::collection::btree_set((1u32..20).prop_map(agentloft_protocol::PlacementId), 0..10),
+    ) {
+        let without = crate::layout::placements(&full)
+            .into_iter()
+            .filter(|v| !views.contains(v) || scope != Scope::All)
+            .fold(full.clone(), |l, view| crate::layout::remove(&l, agentloft_protocol::Leaf::View { view }));
+        let at = |layout: Layout| {
+            guest_layout(&ProjectLayout { project: p("p1"), rev: 0, layout, repaired: vec![] }, &scope, &views)
+        };
+        prop_assert_eq!(at(full), at(without));
+    }
+}
+
+// ---- plugins -----------------------------------------------------------------------------------------------------
+
+/// A plugin reaches only its own things, where it is on: its home project when it has one, never another.
+#[test]
+fn a_plugin_reaches_only_where_it_is_on() {
+    let home = plugin("a", Some("p1"), &["p1"], all_rights(), Via::Link, Cause::Own);
+    assert!(allows(&home, Capability::PluginSelf, &Resolved::None), "no project: its home");
+    assert!(allows(&home, Capability::PluginSelf, &project("p1")));
+    assert!(!allows(&home, Capability::PluginSelf, &project("p2")), "a project-scoped backend names another");
+    let off = plugin("a", None, &["p2"], all_rights(), Via::Link, Cause::Own);
+    assert!(!allows(&off, Capability::FilesRead, &project("p1")), "an app backend where it is off");
+    assert!(allows(&off, Capability::FilesRead, &project("p2")));
+    assert!(allows(&app_a(), Capability::PluginSelf, &Resolved::Plugin(pid("a"))), "a call to itself");
+    assert!(!allows(&app_a(), Capability::PluginSelf, &Resolved::Plugin(pid("b"))), "another plugin's");
+    assert!(allows(&app_a(), Capability::PluginSelf, &view(1, "a", Some("p1"), Place::Panel)), "its own placement");
+    assert!(!allows(&app_a(), Capability::PluginSelf, &view(4, "b", Some("p1"), Place::Main)));
+    assert!(allows(&app_a(), Capability::HostTerminalsOpen, &placed(5, "p1", Place::Main, by_plugin("a"))));
+    assert!(!allows(&app_a(), Capability::HostTerminalsOpen, &placed(7, "p1", Place::Main, by_plugin("b"))));
+    assert!(!allows(&app_a(), Capability::HostTerminalsOpen, &terminal(1, "p1")), "one it did not open");
+}
+
+/// A plugin never holds a core capability, on any target: what a client, a guest or an agent does is not its.
+#[test]
+fn a_plugin_holds_no_core_capability() {
+    let core = Capability::ALL
+        .into_iter()
+        .filter(|c| !PLUGIN_ONLY.contains(c) && !matches!(c, Capability::Connected | Capability::CommandRun));
+    for cap in core {
+        for target in every_target() {
+            assert!(!allows(&app_a(), cap, &target), "{cap:?} on {target:?}");
+        }
+    }
+}
+
+/// A program a plugin started reaches its commands and liveness, nothing of the backend's.
+#[test]
+fn a_plugin_child_holds_only_commands() {
+    let child = plugin("a", Some("p1"), &["p1"], all_rights(), Via::Child, Cause::Own);
+    for cap in Capability::ALL {
+        for target in every_target() {
+            let expected =
+                matches!(cap, Capability::Connected) || (cap == Capability::CommandRun && target == Resolved::None);
+            assert_eq!(allows(&child, cap, &target), expected, "{cap:?} on {target:?}");
+        }
+    }
+}
+
+proptest! {
+    /// A guest cause never allows what the plugin's own work is refused, and refuses the writing, starting, signing
+    /// in and leaving ones.
+    #[test]
+    fn a_guest_cause_narrows_the_grant(who in any_plugin(), cap in proptest::sample::select(Capability::ALL.to_vec()), target in any_target()) {
+        let Grant::Plugin(g) = &who else { unreachable!() };
+        let own = Grant::Plugin(PluginGrant { cause: Cause::Own, ..g.clone() });
+        let guest = Grant::Plugin(PluginGrant { cause: Cause::Guest, ..g.clone() });
+        prop_assert!(!allows(&guest, cap, &target) || allows(&own, cap, &target));
+        if NOT_FOR_A_GUEST.contains(&cap) {
+            prop_assert!(!allows(&guest, cap, &target));
+        }
+    }
+}
+
+/// A guest uses a view only of its project's main area, of a plugin it may see, when it sees every tab.
+#[test]
+fn a_guest_uses_only_the_views_it_may_see() {
+    let who = guest_seeing_a("p1", Scope::All);
+    assert!(allows(&who, Capability::ViewUse, &view(1, "a", Some("p1"), Place::Main)));
+    assert!(!allows(&who, Capability::ViewUse, &view(2, "a", Some("p1"), Place::Panel)), "a panel");
+    assert!(!allows(&who, Capability::ViewUse, &view(4, "b", Some("p1"), Place::Main)), "a plugin it may not see");
+    assert!(!allows(&who, Capability::ViewUse, &view(3, "a", Some("p2"), Place::Main)), "another project");
+    assert!(!allows(&who, Capability::ViewUse, &view(5, "a", None, Place::Nowhere)), "a settings page");
+    let some_tabs = guest_seeing_a("p1", only(&[1]));
+    assert!(!allows(&some_tabs, Capability::ViewUse, &view(1, "a", Some("p1"), Place::Main)), "a scope of tabs");
+}
+
+/// `plugin.call` goes to that plugin's link alone; the plugins' own events to owners; a plugin's snapshot is empty.
+#[test]
+fn plugin_events_go_where_they_belong() {
+    let call = agentloft_protocol::PluginCallData {
+        plugin: pid("a"),
+        call: CallId(1),
+        from: None,
+        deadline: None,
+        what: agentloft_protocol::CallPayload::Check {},
+    };
+    assert!(PluginCall::view(&app_a(), &call).is_some());
+    let b = plugin("b", None, &["p1"], all_rights(), Via::Link, Cause::Own);
+    let child = plugin("a", None, &["p1"], all_rights(), Via::Child, Cause::Own);
+    for who in [b, child, Grant::LocalShell, guest("p1", Scope::All)] {
+        assert!(PluginCall::view(&who, &call).is_none(), "{who:?}");
+    }
+    let changed = agentloft_protocol::PluginRemovedData { plugin: pid("a") };
+    assert!(PluginRemoved::view(&Grant::Owner { trusted: false }, &changed).is_some());
+    assert!(PluginRemoved::view(&app_a(), &changed).is_none());
+    assert!(PluginRemoved::view(&guest("p1", Scope::All), &changed).is_none());
+    let seen = view_snapshot(&app_a(), &full_snapshot());
+    assert!(seen.projects.is_empty() && seen.tabs.is_empty() && seen.views.is_empty() && seen.plugins.is_none());
+    assert!(ProjectChanged::view(&app_a(), &info("p1")).is_none(), "no core event");
+}
+
+#[test]
+fn a_plugin_kind_says_which_plugin() {
+    let me = Identity::Plugin { id: pid("a"), project: Some(p("p1")) };
+    assert_eq!(principal_kind(&me, &app_a()), PrincipalKind::Plugin { plugin: pid("a"), project: Some(p("p1")) });
+}
+
+/// A view's removal: the owner hears every one; a guest only as `GuestViewRemoved`, sent when it could see the view
+/// (D9), and only a guest who sees every tab of that project.
+#[test]
+fn a_views_removal_reaches_a_guest_only_when_it_saw_the_view() {
+    let data = agentloft_protocol::ViewRemovedData { project: p("p1"), placement: agentloft_protocol::PlacementId(4) };
+    assert!(ViewRemoved::view(&Grant::LocalShell, &data).is_some());
+    assert!(ViewRemoved::view(&guest_seeing_a("p1", Scope::All), &data).is_none(), "not the plain event");
+    assert!(GuestViewRemoved::view(&guest_seeing_a("p1", Scope::All), &data).is_some());
+    assert!(GuestViewRemoved::view(&guest_seeing_a("p2", Scope::All), &data).is_none(), "another project");
+    let some = guest_seeing_a("p1", Scope::Only(BTreeSet::new()));
+    assert!(GuestViewRemoved::view(&some, &data).is_none(), "it sees no views");
+    assert!(GuestViewRemoved::view(&Grant::LocalShell, &data).is_none(), "an owner keeps the view");
 }

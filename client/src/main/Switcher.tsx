@@ -5,6 +5,7 @@
 import { panes } from '@agentloft/sdk/layout.ts'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useHere, useWin, type Win } from '../context.ts'
+import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { KindMark, Status } from '../ui/kit.tsx'
 import { itemName, label, tabStatus } from './tabs.ts'
 
@@ -18,7 +19,7 @@ export function openSwitcher(w: Pick<Win, 'ask'>, back = false): void {
 }
 
 export function Switcher({ open, onClose }: { open: boolean; onClose: () => void }): ReactNode {
-  const { layout, tabs, view, project } = useWin()
+  const { layout, tabs, views, view, project } = useWin()
   const { pick } = useHere()
   const ref = useRef<HTMLDialogElement>(null)
   const listId = useId()
@@ -116,9 +117,11 @@ export function Switcher({ open, onClose }: { open: boolean; onClose: () => void
                     {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={tab.kind} />}
                     <span className="nm">{label(tab)}</span>
                     <span className="g">
-                      {h.top.kind === 'group' ? `❐ in group “${itemName(h.top, tabs)}”` : h.top.kind === 'split' ? `◫ in split “${itemName(h.top, tabs)}”` : ''}
+                      {h.top.kind === 'group' ? `❐ in group “${itemName(h.top, tabs, views)}”` : h.top.kind === 'split' ? `◫ in split “${itemName(h.top, tabs, views)}”` : ''}
                     </span>
                   </button>
+                  {/* The selected row's plugin buttons ("From <plugin>"), beside it: a button never sits in another. */}
+                  {i === index ? <ActionGroups place="tabSwitch" target={{ terminal: h.t }} onPress={() => ref.current?.close()} /> : null}
                 </li>
               )
             })}

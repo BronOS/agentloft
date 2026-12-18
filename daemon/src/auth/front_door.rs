@@ -21,6 +21,9 @@ pub enum Kind {
     Post,
     /// A WebSocket upgrade (`GET /ws`).
     Upgrade,
+    /// A request under `/v/` (a view's files and blobs, a page's blob upload): its ticket is the capability, so any
+    /// Origin passes (a sandboxed page's is `null`); the canonical Host only, and never a redirect.
+    Ticket,
 }
 
 /// What the HTTP layer does with a request.
@@ -109,7 +112,83 @@ pub fn decide(
             Some(o) if o == ours => Decision::Pass,
             Some(_) => Decision::Refuse(Why::Origin),
         },
+        // A frame's address is always the canonical origin's; an alias is no page of ours and gets no redirect.
+        Kind::Ticket => {
+            if h == Host::Canonical {
+                Decision::Pass
+            } else {
+                Decision::Refuse(Why::Host)
+            }
+        }
     }
+}
+
+/// Which header set a response gets, by its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// The web client's pages and routes: [`security_headers`].
+    App,
+    /// `/sdk/` and `/theme/`: files a view's sandboxed frame loads (an opaque origin), so readable cross-origin.
+    Shared,
+    /// `/v/`: a view's pages and blobs. As `Shared`, and never stored.
+    View,
+}
+
+pub fn class(path: &str) -> Class {
+    if path.starts_with("/v/") {
+        Class::View
+    } else if path.starts_with("/sdk/") || path.starts_with("/theme/") {
+        Class::Shared
+    } else {
+        Class::App
+    }
+}
+
+/// The paths one view page may load from: its plugin version's folder under its ticket, and the ticket's blobs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PagePaths {
+    /// `/v/<ticket>/<plugin>@<version>/`.
+    pub package: String,
+    /// `/v/<ticket>/blob`.
+    pub blobs: String,
+}
+
+/// The CSP of a `/v/` or `/sdk/` response. It begins `sandbox allow-scripts`, so a file opened as a top-level page
+/// is still an opaque origin that cannot read the client's credential. A view page's (`page`) names exact origins
+/// and paths, never `'self'`: scripts from its own folder and the SDK, styles the same plus inline ones, images,
+/// media and fonts the same plus `data:`, `blob:` and its blobs (fonts also the theme's, which the SDK's stylesheet
+/// loads: D48), `connect-src` its blobs only. Anything else
+/// (an SDK file, a theme file, a miss) loads nothing.
+pub fn view_csp(origin: &str, page: Option<&PagePaths>) -> String {
+    let tail = format!("form-action 'none'; base-uri 'none'; frame-ancestors {origin}");
+    let Some(p) = page else {
+        return format!("sandbox allow-scripts; default-src 'none'; {tail}");
+    };
+    let code = format!("{origin}{} {origin}/sdk/", p.package);
+    let media = format!("{code} data: blob: {origin}{}/", p.blobs);
+    format!(
+        "sandbox allow-scripts; default-src 'none'; script-src {code}; style-src {code} 'unsafe-inline'; \
+         img-src {media}; media-src {media}; font-src {media} {origin}/theme/fonts/; connect-src {origin}{b} {origin}{b}/; \
+         worker-src blob:; {tail}",
+        b = p.blobs
+    )
+}
+
+/// The headers of the `Shared` and `View` classes besides the CSP: readable from a sandboxed frame (CORP
+/// `cross-origin`, `Access-Control-Allow-Origin: *`, since a module script, an `import()` and a blob read from an
+/// opaque origin are CORS requests), framed only by our origin (the CSP's `frame-ancestors`, so no
+/// `X-Frame-Options`). No cookie ever. A `View` response is never stored.
+pub fn shared_headers(class: Class) -> Vec<(&'static str, &'static str)> {
+    let mut headers = vec![
+        ("referrer-policy", "no-referrer"),
+        ("x-content-type-options", "nosniff"),
+        ("cross-origin-resource-policy", "cross-origin"),
+        ("access-control-allow-origin", "*"),
+    ];
+    if class == Class::View {
+        headers.push(("cache-control", "no-store"));
+    }
+    headers
 }
 
 /// The headers on every response, refusals and redirects included. `no_store` is for the pages and routes that see
@@ -317,6 +396,61 @@ mod tests {
         assert_eq!(decide(Kind::Static, Some("localhost:50123"), None, "/", 50123), Decision::Pass);
         assert_eq!(decide(Kind::Static, Some("localhost:7433"), None, "/", 50123), Decision::Refuse(Why::Host));
         assert_eq!(canonical_origin(50123), "http://localhost:50123");
+    }
+
+    #[test]
+    fn a_ticket_request_takes_any_origin_and_only_the_canonical_host() {
+        for origin in [None, Some("null"), Some("http://evil.example"), Some("http://localhost:7433")] {
+            assert_eq!(decide(Kind::Ticket, Some("localhost:7433"), origin, "/v/t/blob", P), Decision::Pass);
+            for alias in ["127.0.0.1:7433", "[::1]:7433"] {
+                assert_eq!(
+                    decide(Kind::Ticket, Some(alias), origin, "/v/t/a@1.0.0/index.html", P),
+                    Decision::Refuse(Why::Host),
+                    "no redirect from {alias}"
+                );
+            }
+            assert_eq!(
+                decide(Kind::Ticket, Some("evil.example:7433"), origin, "/v/t/x", P),
+                Decision::Refuse(Why::Host)
+            );
+        }
+    }
+
+    #[test]
+    fn view_routes_have_their_own_headers() {
+        assert_eq!(class("/v/t/a@1.0.0/index.html"), Class::View);
+        assert_eq!(class("/sdk/1/view.js"), Class::Shared);
+        assert_eq!(class("/theme/dark.css"), Class::Shared);
+        for app in ["/", "/v", "/sdk", "/p/x", "/assets/a.js", "/ws", "/auth/redeem", "/vx/"] {
+            assert_eq!(class(app), Class::App, "{app}");
+        }
+        let o = "http://localhost:7433";
+        let page = PagePaths { package: "/v/T/a@1.2.3/".into(), blobs: "/v/T/blob".into() };
+        assert_eq!(
+            view_csp(o, Some(&page)),
+            "sandbox allow-scripts; default-src 'none'; \
+             script-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/; \
+             style-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ 'unsafe-inline'; \
+             img-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ data: blob: http://localhost:7433/v/T/blob/; \
+             media-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ data: blob: http://localhost:7433/v/T/blob/; \
+             font-src http://localhost:7433/v/T/a@1.2.3/ http://localhost:7433/sdk/ data: blob: http://localhost:7433/v/T/blob/ \
+             http://localhost:7433/theme/fonts/; \
+             connect-src http://localhost:7433/v/T/blob http://localhost:7433/v/T/blob/; worker-src blob:; \
+             form-action 'none'; base-uri 'none'; frame-ancestors http://localhost:7433"
+        );
+        assert_eq!(
+            view_csp(o, None),
+            "sandbox allow-scripts; default-src 'none'; form-action 'none'; base-uri 'none'; \
+             frame-ancestors http://localhost:7433"
+        );
+        for csp in [view_csp(o, Some(&page)), view_csp(o, None)] {
+            assert!(!csp.contains("'self'") && !csp.contains("unsafe-eval") && !csp.contains("allow-same-origin"));
+        }
+        let shared = shared_headers(Class::Shared);
+        assert!(shared.contains(&("cross-origin-resource-policy", "cross-origin")));
+        assert!(shared.contains(&("access-control-allow-origin", "*")));
+        assert!(shared.iter().all(|(k, _)| *k != "set-cookie" && *k != "x-frame-options" && *k != "cache-control"));
+        assert!(shared_headers(Class::View).contains(&("cache-control", "no-store")));
     }
 
     #[test]

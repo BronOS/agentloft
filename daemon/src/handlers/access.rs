@@ -112,6 +112,29 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 }
                 invite_approval(&project, scope, &tabs, expires)
             }
+            // What a plugin approval names must exist now; the method it is spent on compares the rest.
+            Approve::Install { stage, manifest_hash, old_data, enable_in } => {
+                if enable_in.as_ref().is_some_and(|p| s.resolve(&Target::Project(p.clone())).is_none()) {
+                    return Err(HandlerError::refused::<AccessApprove>());
+                }
+                Approve::Install { stage, manifest_hash, old_data, enable_in }
+            }
+            Approve::SettingsGrant { plugin, project, key, value } => {
+                let known = s.resolve(&Target::Plugin(plugin.clone())).is_some()
+                    && project.as_ref().is_none_or(|p| s.resolve(&Target::Project(p.clone())).is_some());
+                if !known {
+                    return Err(HandlerError::refused::<AccessApprove>());
+                }
+                Approve::SettingsGrant { plugin, project, key, value }
+            }
+            Approve::Visibility { plugin, project } => {
+                let known = s.resolve(&Target::Plugin(plugin.clone())).is_some()
+                    && s.resolve(&Target::Project(project.clone())).is_some();
+                if !known {
+                    return Err(HandlerError::refused::<AccessApprove>());
+                }
+                Approve::Visibility { plugin, project }
+            }
         };
         let (secret, expires) =
             l.approvals.mint(what.clone(), s.clock.now().0).map_err(|e| HandlerError::failed(e.to_string()))?;

@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { signIn, watchSocket } from './pages.ts'
+import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 // xterm draws with WebGL, which leaves no text to read: these tests turn WebGL off, so it falls back to its DOM
 // renderer, and the shell's output is text in the page.
@@ -29,7 +30,7 @@ const dock = (terminal: TerminalId, where: 'bottom' | 'right' | 'left' = 'bottom
   owner.call('layout.move', { project, item: { kind: 'terminal', terminal }, to: { kind: 'dock', where } })
 const state = () => owner.call('state.sync', {})
 const docked = async (where: 'bottom' | 'right' | 'left' = 'bottom') =>
-  (await state()).layouts.find((l) => l.project === project)!.layout[where].map((d) => d.terminal)
+  terminalsOnly((await state()).layouts.find((l) => l.project === project)!.layout)[where].map((d) => d.terminal)
 
 /** The window on the first tab, with the bottom panel's parts. */
 async function open(page: Page) {
@@ -69,7 +70,7 @@ test('hiding a panel keeps its programs', async ({ page }) => {
   await expect(bottom).toContainText('kept-42')
 
   // ✕ on its tab ends it, and the panel says what can go there.
-  await bottom.getByRole('button', { name: 'Close logs (ends it)' }).click()
+  await closeX(bottom, 'logs')
   await expect(bottom.getByText('The bottom panel is empty')).toBeVisible()
   await expect(bottom.getByRole('button', { name: 'Open here…' })).toBeVisible()
   await expect.poll(async () => (await state()).tabs.some((t) => t.terminal === logs)).toBe(false)
@@ -193,7 +194,7 @@ test('closing a docked program gives the keys back', async ({ page }) => {
   // Closed here while it has the keys: they go back to the tab on show.
   await bottom.getByRole('tab', { name: 'mine' }).click()
   await expect(keys(bottom)).toBeFocused()
-  await bottom.getByRole('button', { name: 'Close mine (ends it)' }).click()
+  await closeX(bottom, 'mine')
   await expect(bottom.getByRole('tab', { name: 'mine' })).toHaveCount(0)
   await expect(keys(centre)).toBeFocused()
   await page.keyboard.type('echo back-$((6*7))')
@@ -537,3 +538,9 @@ test('the left, right and bottom panels at once do not overlap each other or the
   await expect(rightSplitter).toHaveAttribute('aria-valuenow', '55')
   await check()
 })
+
+/** Clicks the ✕ on a panel tab: a pointer control only (hidden from assistive technology, which closes with Delete on
+ * the tab or its menu), so it is found beside the tab, not by role. */
+async function closeX(panel: Locator, tab: string) {
+  await panel.locator('.dtab', { has: panel.page().getByRole('tab', { name: tab }) }).locator('button.x').click()
+}

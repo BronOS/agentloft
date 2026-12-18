@@ -1,7 +1,28 @@
 //! agentloftd's entry point: parse the command line and run the daemon (`lib.rs` says how to use it).
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    // The reaper shim a plugin's program runs under: before any runtime starts, and never on a terminal.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // SAFETY: isatty and fcntl only read the descriptor table.
+    let on_a_tty = unsafe { libc::isatty(0) == 1 || libc::isatty(1) == 1 };
+    let fd_open = |fd: i32| unsafe { libc::fcntl(fd, libc::F_GETFD) } != -1;
+    if let Some(reap) = agentloft_daemon::reap_args(&args, on_a_tty, fd_open) {
+        match reap {
+            Ok(reap) => std::process::exit(agentloft_daemon::plugins::procs::reap_main(reap)),
+            Err(e) => {
+                eprintln!("agentloft-daemon: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap_or_else(|e| {
+        eprintln!("agentloft-daemon: no runtime: {e}");
+        std::process::exit(2);
+    });
+    runtime.block_on(daemon());
+}
+
+async fn daemon() {
     // For the bench: which build this is (its numbers are a release build's).
     if std::env::args().nth(1).as_deref() == Some("--build-profile") {
         println!("{}", if cfg!(debug_assertions) { "debug" } else { "release" });

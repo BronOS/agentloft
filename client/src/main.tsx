@@ -11,10 +11,15 @@ import { LinkFailed, Redeeming, redeemLink } from './session/pair.tsx'
 import { Session } from './session/session.ts'
 import { resetRouter } from './router.ts'
 import { bridge } from '@agentloft/sdk/bridge.ts'
+import { guardFrameFocus, pressedIn } from './plugins/frameFocus.ts'
 
 const root = createRoot(document.getElementById('app')!)
 
 const app = bridge
+
+// A plugin's page gets the focus only when the person or this window moves it there. In the desktop app the app reads
+// the mouse too: a press inside the frame, which this page never sees, is the person's.
+guardFrameFocus(document, app ? { pressedIn: (f) => pressedIn(app, f) } : {})
 
 function start(role: 'owner' | 'guest'): void {
   resetRouter()

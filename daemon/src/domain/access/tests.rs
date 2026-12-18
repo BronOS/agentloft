@@ -84,7 +84,12 @@ fn an_only_scope_keeps_the_tabs_still_open() {
     d.remove_terminal(t[1]).unwrap();
     assert_eq!(
         d.grant(&Identity::Guest { id: g.id.clone() }),
-        Some(Grant::Guest { project: p.clone(), scope: only(&[]) })
+        Some(Grant::Guest {
+            project: p.clone(),
+            scope: only(&[]),
+            plugins: Default::default(),
+            views: Default::default()
+        })
     );
     assert!(stored_tabs(&d, &g.id).is_empty());
     let other = tempfile::tempdir().unwrap();

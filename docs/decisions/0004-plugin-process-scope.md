@@ -1,6 +1,7 @@
 # 0004. Plugin processes: the plugin declares its scope
 
-Status: accepted (2026-12-15, brainstorm)
+Status: accepted (2026-12-15, brainstorm). Refined by ADR 0026: the project fence is the daemon's, per call, so an
+app-scoped plugin may also declare project files; project scope still means a process and a data folder per project.
 
 ## Context
 cc-cockpit ran one plugin host per project window: memory grew with every window and app-wide state needed main as a

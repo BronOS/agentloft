@@ -30,6 +30,18 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
+        // The daemon installs a plugin host's runtime read-only: give the folders their write bit back, or the removal
+        // stops at them and leaves the folder in /tmp.
+        fn writable(dir: &Path) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    writable(&entry.path());
+                }
+            }
+        }
+        writable(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -50,9 +62,15 @@ impl Daemon {
 
     /// [`Daemon::start`], with these variables in the daemon's environment as well (a fake program on `PATH`).
     pub fn start_with(dir: &Path, envs: &[(&str, &std::ffi::OsStr)]) -> Daemon {
+        Daemon::start_args(dir, envs, &[])
+    }
+
+    /// [`Daemon::start_with`], with these arguments as well (`--plugin-test`).
+    pub fn start_args(dir: &Path, envs: &[(&str, &std::ffi::OsStr)], args: &[&str]) -> Daemon {
         let data = dir.join("data");
         let mut child = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
             .args(["--exit-with-stdin", "--port", "0"])
+            .args(args)
             .envs(envs.iter().copied())
             .env("AGENTLOFT_DATA_DIR", &data)
             .env("HOME", dir)

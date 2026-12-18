@@ -31,6 +31,8 @@ const settings: Settings = {
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
+  pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
+  pluginKeys: [],
 }
 
 /** Opens the Edit dialog of the entry at `at` in the list. */

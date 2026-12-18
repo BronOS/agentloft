@@ -1,5 +1,6 @@
 import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
-import type { Layout, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView } from '@agentloft/sdk/view.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { useSyncExternalStore, type ReactNode } from 'react'
@@ -35,10 +36,10 @@ const project = { id: 'p1', name: 'harbor', color: 'blue' as const, open: true, 
 const projects = [project, { id: 'p2', name: 'tidepool', color: 'green' as const, open: true, folder: null }]
 const pane = (terminal: number) => ({ kind: 'pane' as const, terminal })
 const group = (id: string, ...ts: number[]) => ({ kind: 'group' as const, id, members: ts.map(pane) })
-const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [] })
+const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [], slots: [] })
 
 /** A window over a layout that a test changes, with a real view; nothing it does reaches a daemon. */
-function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean } = {}) {
+function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean; views?: ViewInfo[]; actions?: Partial<Actions> } = {}) {
   let layout = start
   const listeners = new Set<() => void>()
   const view = createView({ layout: () => layout, onLayout: (cb) => (listeners.add(cb), () => listeners.delete(cb)), start: o.start ?? null, moved: () => {} })
@@ -46,10 +47,11 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     project,
     layout,
     tabs: new Map(tabs.map((t) => [t.terminal, t])),
+    views: new Map((o.views ?? []).map((v) => [v.placement, v])),
     view,
     guest: o.guest ?? false,
     panels: { left: false, bottom: false, right: false },
-    actions: {} as Actions,
+    actions: (o.actions ?? {}) as Actions,
     ask: () => {},
     notice: () => {},
   })
@@ -62,7 +64,7 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     )
     return (
       <WinContext.Provider value={win()}>
-        <HereContext.Provider value={{ tab: null, fresh: null, pick: (_p, t) => view.show(t) }}>{children}</HereContext.Provider>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: (_p, t) => (typeof t === 'number' ? view.show(t) : view.showView(t.view)) }}>{children}</HereContext.Provider>
       </WinContext.Provider>
     )
   }
@@ -126,6 +128,27 @@ async function openDropdown(bridge: Bridge | null) {
   fireEvent.click(screen.getByRole('button', { name: /^Project:/ }))
   await act(() => Promise.resolve())
 }
+
+describe('Split ›', () => {
+  it('brings a plugin view beside the terminal, as it brings another terminal', async () => {
+    const moved: unknown[] = []
+    const pad = { placement: 6, plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'tab', title: 'Pad', backend: 'up', dirty: false, hosts: ['tab'] } as ViewInfo
+    const w = window(layoutOf(pane(1), { kind: 'view', placement: 6 }), tabs, { start: 1, views: [pad], actions: { move: async (item, to) => (moved.push([item, to]), null) } })
+    renderInApp(w.wrap(<TabRow />), { projects, tabs })
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /^lead/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Split/ }))
+    await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Pad, to the right' })))
+    expect(moved).toEqual([[{ kind: 'view', placement: 6 }, { kind: 'beside', pane: 1, side: 'right' }]])
+  })
+
+  it('a split holding a view is named with the view’s title in its menu, as on its tab', () => {
+    const pad = { placement: 6, plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'tab', title: 'Pad', backend: 'up', dirty: false, hosts: ['tab'] } as ViewInfo
+    const w = window(layoutOf({ kind: 'split', id: 's', axis: 'row', children: [pane(1), { kind: 'view', placement: 6 }] }), tabs, { start: 1, views: [pad] })
+    renderInApp(w.wrap(<TabRow />), { projects, tabs })
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /^lead \+ Pad/ }))
+    expect(screen.getByText('◫ Split “lead + Pad”')).toBeTruthy()
+  })
+})
 
 describe('the project dropdown', () => {
   it('quit is in the dropdown on Linux', async () => {

@@ -4,7 +4,7 @@
 // only this daemon's socket in the temp data folder can answer.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,44 @@ import { Client } from '@agentloft/sdk/client.ts'
 import type { AccessInviteParams, InviteExpiry, ProjectId, ScopeKind, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+/** Removes a throwaway folder. The daemon installs the plugin host's runtime read-only, so the folders get their write
+ * bit back first, or the removal stops at them. */
+function removeTree(dir: string) {
+  const writable = (d: string) => {
+    chmodSync(d, 0o700)
+    for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) writable(join(d, e.name))
+  }
+  try {
+    writable(dir)
+  } catch {
+    // Gone already, or not ours to change: the removal says which.
+  }
+  rmSync(dir, { recursive: true, force: true })
+}
+/** How old a data folder of this fixture must be before a later run removes it: no run lasts this long. */
+const STALE_MS = 3 * 60 * 60 * 1000
+let swept = false
+
+/** Removes the folders a run stopped before its cleanup (a timeout, a kill) left behind: only this fixture's (`home`
+ * beside a data folder `d` with a store in it; the desktop fixture's have `h`), and only hours old, so no live run loses
+ * its folder. */
+function sweepStale() {
+  if (swept) return
+  swept = true
+  for (const name of readdirSync('/tmp')) {
+    if (!name.startsWith('al-e2e-')) continue
+    const dir = join('/tmp', name)
+    try {
+      if (Date.now() - statSync(dir).mtimeMs < STALE_MS) continue
+      if (!existsSync(join(dir, 'home')) || !existsSync(join(dir, 'd', 'agentloft.db'))) continue
+      removeTree(dir)
+    } catch {
+      // Another run's, or gone meanwhile.
+    }
+  }
+}
+
 const BIN = process.env.AGENTLOFT_BIN_DIR ?? join(ROOT, 'target', 'debug')
 /** Every wait here is bounded. */
 const START_MS = 15_000
@@ -30,7 +68,7 @@ export type Seeded = { project: ProjectId; other: ProjectId; tabs: TerminalId[] 
 export type Daemon = {
   /** The canonical origin, `http://localhost:<port>`; the same across restarts, so stored credentials still apply. */
   url: string
-  /** The data folder; HOME is its `home` subfolder. */
+  /** The data folder; HOME is `home` beside it, never inside: the daemon grants nothing beneath its data folder. */
   dataDir: string
   /** HOME for the daemon's shells: a place for test projects. */
   home: string
@@ -42,6 +80,11 @@ export type Daemon = {
   seed(tabs: number): Promise<Seeded>
   /** A one-time guest link, made by the owner. */
   invite(opts: InviteOpts): Promise<string>
+  /** The token file's credential: the trusted device (this machine), which a plugin's linked install needs. The daemon
+   * writes a fresh one at each start, so read it again after `restart()`. */
+  localToken(): string
+  /** A connection as the trusted device, signed in with `localToken()`. Closed by stop() and restart(). */
+  trusted(): Promise<Client>
   /** Stops the daemon and starts it again on the same data and port. */
   restart(): Promise<void>
   /** Stops the daemon and removes its data. */
@@ -58,8 +101,8 @@ function run(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<strin
   })
 }
 
-function launch(env: NodeJS.ProcessEnv, port: number): Promise<{ child: ChildProcess; port: number }> {
-  const child = spawn(join(BIN, 'agentloft-daemon'), ['--exit-with-stdin', '--port', String(port)], {
+function launch(env: NodeJS.ProcessEnv, port: number, extra: string[]): Promise<{ child: ChildProcess; port: number }> {
+  const child = spawn(join(BIN, 'agentloft-daemon'), ['--exit-with-stdin', '--port', String(port), ...extra], {
     env,
     stdio: ['pipe', 'pipe', 'inherit'],
   })
@@ -87,12 +130,14 @@ function launch(env: NodeJS.ProcessEnv, port: number): Promise<{ child: ChildPro
   })
 }
 
+/** Resolves once the daemon has exited: past `STOP_MS` it is killed, and then waited for too (bounded), so nothing it
+ * writes on its way out (its last log line, its database pages) lands after its folder is removed. */
 function exited(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
-      resolve()
+      setTimeout(resolve, STOP_MS)
     }, STOP_MS)
     child.once('exit', () => {
       clearTimeout(timer)
@@ -108,10 +153,30 @@ export function secretOf(link: string): string {
   return new URL(link).hash.slice(1)
 }
 
-export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daemon> {
+/** The debug build's test knobs for plugins (`--plugin-test`, refused by a release build): short waits, and where the
+ * index and Deno are. Every field is optional. */
+export type PluginKnobs = {
+  idleMs?: number
+  backoffMs?: [number, number, number]
+  stopGraceMs?: number
+  timerMinSeconds?: number
+  netAllow?: string[]
+  indexUrl?: string
+  denoPath?: string
+  heapMb?: number
+  silenceMs?: number
+  pingMs?: number
+  readyMs?: number
+}
+
+export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs } = {}): Promise<Daemon> {
   // Under /tmp, not the macOS temp folder: the socket path must stay short.
-  const dataDir = opts.dataDir ?? mkdtempSync('/tmp/al-e2e-')
-  const home = join(dataDir, 'home')
+  if (!opts.dataDir) sweepStale()
+  // The run's folder holds the data folder `d` and HOME side by side; a given data folder gets its HOME beside it.
+  const root = opts.dataDir ? dirname(opts.dataDir) : mkdtempSync('/tmp/al-e2e-')
+  const dataDir = opts.dataDir ?? join(root, 'd')
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+  const home = join(root, 'home')
   mkdirSync(home, { recursive: true })
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -121,7 +186,8 @@ export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daem
     HOME: home,
     SHELL: '/bin/sh',
   }
-  let { child, port } = await launch(env, 0)
+  const extra = opts.plugins ? ['--plugin-test', JSON.stringify(opts.plugins)] : []
+  let { child, port } = await launch(env, 0, extra)
   const url = `http://localhost:${port}`
   const clients: Client[] = []
   const folder = (name: string) => {
@@ -163,12 +229,26 @@ export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daem
     return ownerClient
   }
 
+  const localToken = () => readFileSync(join(dataDir, 'local-token'), 'utf8').trim()
+  let trustedClient: Promise<Client> | null = null
+  const trusted = () => {
+    trustedClient ??= (async () => {
+      const client = await Client.connect(`ws://localhost:${port}/ws`, localToken())
+      clients.push(client)
+      return client
+    })()
+    trustedClient.catch(() => (trustedClient = null))
+    return trustedClient
+  }
+
   return {
     url,
     dataDir,
     home,
     ownerLink,
     owner,
+    localToken,
+    trusted,
     async seed(n) {
       const client = await owner()
       const project = (await client.call('project.add', { folder: folder('harbor') })).id
@@ -201,13 +281,17 @@ export async function startDaemon(opts: { dataDir?: string } = {}): Promise<Daem
     async restart() {
       for (const c of clients.splice(0)) c.close()
       ownerClient = null
+      trustedClient = null
       await exited(child)
-      ;({ child } = await launch(env, port))
+      ;({ child } = await launch(env, port, extra))
     },
     async stop() {
       for (const c of clients.splice(0)) c.close()
       await exited(child)
-      if (!opts.dataDir) rmSync(dataDir, { recursive: true, force: true })
+      if (opts.dataDir) return
+      removeTree(root)
+      // Killed past its wait, the daemon may still be on its way out: whatever it writes then goes when it exits.
+      if (child.exitCode === null && child.signalCode === null) child.once('exit', () => removeTree(root))
     },
   }
 }

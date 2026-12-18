@@ -8,21 +8,23 @@
 
 mod access;
 pub(crate) mod layouts;
+pub mod plugins;
 mod projects;
 pub(crate) mod settings;
 mod terminals;
+mod views;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use agentloft_protocol::{
-    AccessChanged, AccessInfo, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, LayoutChanged,
-    LayoutChangedData, LayoutItem, PrincipalKind, ProjectColor, ProjectId, ProjectInfo, ProjectLayout, ScopeKind,
-    Settings, StateSnapshot, Target, TerminalChanged, TerminalId,
+    AccessChanged, AccessInfo, ChildId, DeviceId, DeviceInfo, GuestId, GuestInfo, InviteId, InviteInfo, LayoutChanged,
+    LayoutChangedData, LayoutItem, PluginId, PrincipalKind, ProjectColor, ProjectId, ProjectInfo, ProjectLayout,
+    ScopeKind, Settings, StateSnapshot, Target, TerminalChanged, TerminalId,
 };
 
-use crate::access::{Grant, Identity, Resolved, Scope, Visible};
+use crate::access::{Grant, Identity, Place, Resolved, Scope, Visible};
 use crate::ports::tab_info;
 use crate::ports::{
     Clock, DeviceRecord, DomainError, Fanout, GuestRecord, InviteRecord, Launch, LiveStatus, Model, ProjectRecord,
@@ -103,6 +105,12 @@ fn identity_json(who: &Identity) -> String {
         Identity::LocalShell => serde_json::json!({ "kind": "localShell" }),
         Identity::Guest { id } => serde_json::json!({ "kind": "guest", "guest": id.0 }),
         Identity::Agent { terminal } => serde_json::json!({ "kind": "agent", "terminal": terminal.0 }),
+        Identity::Plugin { id, project } => {
+            serde_json::json!({ "kind": "plugin", "plugin": id.0, "project": project.as_ref().map(|p| &p.0) })
+        }
+        Identity::PluginChild { id, project, child } => serde_json::json!({
+            "kind": "pluginChild", "plugin": id.0, "project": project.as_ref().map(|p| &p.0), "child": child.0
+        }),
     };
     v.to_string()
 }
@@ -115,6 +123,12 @@ fn identity_from(text: &str) -> Option<Identity> {
         "localShell" => Identity::LocalShell,
         "guest" => Identity::Guest { id: GuestId(s("guest")?) },
         "agent" => Identity::Agent { terminal: TerminalId(u32::try_from(v["terminal"].as_u64()?).ok()?) },
+        "plugin" => Identity::Plugin { id: PluginId(s("plugin")?), project: s("project").map(ProjectId) },
+        "pluginChild" => Identity::PluginChild {
+            id: PluginId(s("plugin")?),
+            project: s("project").map(ProjectId),
+            child: ChildId(u32::try_from(v["child"].as_u64()?).ok()?),
+        },
         _ => return None,
     })
 }
@@ -179,9 +193,57 @@ pub(crate) struct Mem {
     invite_hashes: HashMap<[u8; 32], InviteId>,
     /// Identities with at least one open connection.
     online: BTreeSet<Identity>,
+    /// The plugin records (memory only, written by the registry).
+    plugins: BTreeMap<agentloft_protocol::PluginId, Arc<crate::plugins::record::PluginRecord>>,
+    /// The plugins each project's guests may see, recomputed when a record changes, never inside `grant`.
+    guest_plugins: HashMap<ProjectId, BTreeSet<agentloft_protocol::PluginId>>,
+    /// The view placements, by id.
+    views: BTreeMap<agentloft_protocol::PlacementId, crate::ports::PlacementRecord>,
+    /// The next placement id (the store's `next_placement_id`); past `u32::MAX` there are none left.
+    next_placement: u64,
 }
 
 impl Mem {
+    /// Recomputes what each project's guests may see, after a plugin record changed.
+    fn plugins_changed(&mut self) {
+        let projects: BTreeSet<ProjectId> = self.plugins.values().flat_map(|r| r.guests.iter().cloned()).collect();
+        self.guest_plugins = projects
+            .into_iter()
+            .map(|p| {
+                let seen = crate::plugins::record::guest_plugins(self.plugins.values().map(|r| &**r), &p);
+                (p, seen)
+            })
+            .filter(|(_, seen)| !seen.is_empty())
+            .collect();
+    }
+
+    /// The projects whose guests' closure changed since `before`, each with its placements of the plugins it lost and
+    /// of those it gained.
+    fn closure_moved(&self, before: &HashMap<ProjectId, BTreeSet<agentloft_protocol::PluginId>>) -> Vec<Moved> {
+        let none = BTreeSet::new();
+        let projects: BTreeSet<&ProjectId> = before.keys().chain(self.guest_plugins.keys()).collect();
+        projects
+            .into_iter()
+            .filter_map(|p| {
+                let (was, now) = (before.get(p).unwrap_or(&none), self.guest_plugins.get(p).unwrap_or(&none));
+                if was == now {
+                    return None;
+                }
+                let of = |gone: &BTreeSet<agentloft_protocol::PluginId>,
+                          kept: &BTreeSet<agentloft_protocol::PluginId>| {
+                    self.views
+                        .values()
+                        .filter(|r| {
+                            r.project.as_ref() == Some(p) && gone.contains(&r.plugin) && !kept.contains(&r.plugin)
+                        })
+                        .map(|r| r.id)
+                        .collect()
+                };
+                Some(Moved { project: p.clone(), lost: of(was, now), gained: of(now, was) })
+            })
+            .collect()
+    }
+
     /// A live project: not retired.
     fn project(&self, id: &ProjectId) -> Option<&ProjectRecord> {
         self.projects.iter().find(|p| &p.id == id && !self.retired.contains(id))
@@ -266,11 +328,19 @@ struct Wired {
 
 /// The domain over the store. One per daemon: `open` holds the data folder's lock.
 pub struct SqlDomains {
-    store: Store,
+    store: Arc<Store>,
     mem: RwLock<Mem>,
     emit: Mutex<()>,
     wired: OnceLock<Wired>,
     clock: Arc<dyn Clock>,
+    /// Ticks after each project event (the plugins' projects watch follows it).
+    project_seq: tokio::sync::watch::Sender<u64>,
+    /// Ticks after every `layout.changed`.
+    layout_seq: tokio::sync::watch::Sender<u64>,
+    /// Ticks with every layout and every tab announced.
+    terminal_seq: tokio::sync::watch::Sender<u64>,
+    /// Each growth of a project's guest closure (ADR 0031).
+    gains: tokio::sync::broadcast::Sender<crate::ports::ClosureMove>,
 }
 
 impl SqlDomains {
@@ -292,16 +362,27 @@ impl SqlDomains {
                 [now.0 - INVITE_RETENTION_MS],
             )
         })?;
-        let (mem, repaired) = store.read(load)?;
+        let (mem, repaired, orphans) = store.read(load)?;
         // Written back at once: the next start reads a valid document, and does not tell the repair again.
-        if !repaired.is_empty() {
+        if !repaired.is_empty() || !orphans.is_empty() {
             store.write(|tx| {
+                views::delete(tx, &orphans)?;
                 repaired
                     .iter()
                     .try_for_each(|p| layouts::save(tx, p, &mem.layouts.get(p).cloned().unwrap_or_default().layout))
             })?;
         }
-        Ok(SqlDomains { store, mem: RwLock::new(mem), emit: Mutex::new(()), wired: OnceLock::new(), clock })
+        Ok(SqlDomains {
+            store: Arc::new(store),
+            mem: RwLock::new(mem),
+            emit: Mutex::new(()),
+            wired: OnceLock::new(),
+            clock,
+            project_seq: tokio::sync::watch::channel(0).0,
+            layout_seq: tokio::sync::watch::channel(0).0,
+            terminal_seq: tokio::sync::watch::channel(0).0,
+            gains: tokio::sync::broadcast::channel(64).0,
+        })
     }
 
     /// Where events go and where tab states come from. Set once, before the daemon listens (a second call panics);
@@ -345,6 +426,23 @@ impl SqlDomains {
         }
     }
 
+    /// The guests' closure changed in these projects: their connected guests get their layout as it now shows, and
+    /// the removal of each view they can no longer see (an owner's window keeps those).
+    /// The views runtime hears both ways: it describes each view gained and ends the guests' instances of those
+    /// lost.
+    fn tell_guests(&self, moved: Vec<Moved>) {
+        for Moved { project, lost, gained } in moved {
+            for placement in &lost {
+                let data = agentloft_protocol::ViewRemovedData { project: project.clone(), placement: *placement };
+                self.send::<crate::access::GuestViewRemoved>(&data);
+            }
+            if !gained.is_empty() || !lost.is_empty() {
+                let _ = self.gains.send(crate::ports::ClosureMove { project: project.clone(), gained, lost });
+            }
+            self.send_layout(&project);
+        }
+    }
+
     /// `layout.changed` with a project's layout and its terminals in order.
     fn send_layout(&self, project: &ProjectId) {
         let (records, titles, layout) = {
@@ -357,6 +455,8 @@ impl SqlDomains {
         let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), self.status(r.id))).collect();
         let data = LayoutChangedData { project: project.clone(), rev: layout.rev, layout: layout.layout, tabs };
         self.send::<LayoutChanged>(&data);
+        self.layout_seq.send_modify(|n| *n += 1);
+        self.terminal_seq.send_modify(|n| *n += 1);
     }
 
     /// `terminal.changed` for one tab; nothing for an id that is gone.
@@ -368,6 +468,7 @@ impl SqlDomains {
         let Some((record, title)) = found else { return false };
         let info = tab_info(&record, title.as_ref(), self.status(id));
         self.send::<TerminalChanged>(&info);
+        self.terminal_seq.send_modify(|n| *n += 1);
         true
     }
 
@@ -379,7 +480,11 @@ impl SqlDomains {
 
 /// Reads every live row into memory, each project's layout repaired against its terminals. Also answers the projects
 /// whose stored document is not the one loaded, to be written back.
-fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
+fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<agentloft_protocol::PlacementId>)> {
+    let next_placement = c
+        .query_row("SELECT value FROM meta WHERE key = 'next_placement_id'", [], |r| r.get::<_, String>(0))?
+        .parse()
+        .unwrap_or(u64::from(u32::MAX) + 1);
     let next_terminal = c
         .query_row("SELECT value FROM meta WHERE key = 'next_terminal_id'", [], |r| r.get::<_, String>(0))?
         .parse()
@@ -400,6 +505,10 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
         invite_hashes: HashMap::new(),
         invites: BTreeMap::new(),
         online: BTreeSet::new(),
+        plugins: BTreeMap::new(),
+        guest_plugins: HashMap::new(),
+        views: views::load(c)?,
+        next_placement,
     };
 
     let mut stmt = c.prepare("SELECT id, name, folder, color, open FROM projects ORDER BY position, created_at")?;
@@ -413,7 +522,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
     }
 
     let mut stmt = c.prepare(
-        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by, t.frame_title, t.frame_by, t.agent
+        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by, t.frame_title, t.frame_by, t.agent, t.cwd
          FROM terminals t JOIN projects p ON p.id = t.project_id
          ORDER BY p.position, p.created_at, t.id",
     )?;
@@ -422,10 +531,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
             (r.get::<_, u32>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?),
             (r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?),
             (r.get::<_, Option<String>>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?),
+            r.get::<_, Option<String>>(9)?,
         ))
     })?;
     for row in rows {
-        let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent)) = row?;
+        let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent), cwd) = row?;
         let launch = match (kind.as_str(), argv) {
             ("command", Some(argv)) => match serde_json::from_str::<Vec<String>>(&argv) {
                 Ok(argv) if !argv.is_empty() => Launch::Command { argv },
@@ -450,6 +560,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
                 buttons: Vec::new(),
                 by,
             }),
+            cwd: cwd.map(std::path::PathBuf::from),
         });
     }
 
@@ -462,7 +573,9 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
     for p in &m.projects {
         let live: Vec<TerminalId> = m.terminals.iter().filter(|t| t.project == p.id).map(|t| t.id).collect();
         let stored = docs.get(&p.id.0).map(String::as_str);
-        let (layout, repaired) = crate::layout::repair(stored.unwrap_or(""), &live, &mut layouts::new_node);
+        // A view leaf stays only for a placement with a row in this project.
+        let placed = views::of_project(&m.views, &p.id);
+        let (layout, repaired) = crate::layout::repair(stored.unwrap_or(""), &live, &placed, &mut layouts::new_node);
         if !repaired.is_empty() {
             eprintln!("store: project {}: {} terminal(s) placed in the bottom panel", p.id.0, repaired.len());
         }
@@ -567,7 +680,52 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
             InviteRecord { id: id.clone(), project: ProjectId(project), name, scope, expires: Time(expires), by };
         m.invites.insert(id, invite);
     }
-    Ok((m, rewrite))
+    let orphans = views::orphans(&m);
+    for id in &orphans {
+        m.views.remove(id);
+    }
+    Ok((m, rewrite, orphans))
+}
+
+impl crate::plugins::ports::PluginRecords for SqlDomains {
+    fn set_plugin(&self, record: Arc<crate::plugins::record::PluginRecord>) {
+        let _emit = self.emitting();
+        let moved = {
+            let mut m = self.write();
+            let before = m.guest_plugins.clone();
+            m.plugins.insert(record.id.clone(), record);
+            m.plugins_changed();
+            m.closure_moved(&before)
+        };
+        self.tell_guests(moved);
+    }
+
+    fn remove_plugin(&self, id: &agentloft_protocol::PluginId) {
+        let _emit = self.emitting();
+        let moved = {
+            let mut m = self.write();
+            let before = m.guest_plugins.clone();
+            m.plugins.remove(id);
+            m.plugins_changed();
+            m.closure_moved(&before)
+        };
+        self.tell_guests(moved);
+    }
+
+    fn plugin(&self, id: &agentloft_protocol::PluginId) -> Option<Arc<crate::plugins::record::PluginRecord>> {
+        self.read().plugins.get(id).cloned()
+    }
+
+    fn plugins(&self) -> Vec<Arc<crate::plugins::record::PluginRecord>> {
+        self.read().plugins.values().cloned().collect()
+    }
+}
+
+/// A project whose guests' closure moved: its placements they lost and gained.
+struct Moved {
+    project: ProjectId,
+    lost: Vec<agentloft_protocol::PlacementId>,
+    gained: Vec<agentloft_protocol::PlacementId>,
 }
 
 impl Model for SqlDomains {
@@ -577,15 +735,27 @@ impl Model for SqlDomains {
             // `trusted` is the record's, never the identity's.
             Identity::Owner { device } => m.devices.get(device).map(|d| Grant::Owner { trusted: d.trusted }),
             Identity::LocalShell => Some(Grant::LocalShell),
-            Identity::Guest { id } => m
-                .guests
-                .get(id)
-                .filter(|g| m.project(&g.project).is_some())
-                .map(|g| Grant::Guest { project: g.project.clone(), scope: g.scope.clone() }),
+            Identity::Guest { id } => {
+                m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| {
+                    let plugins = m.guest_plugins.get(&g.project).cloned().unwrap_or_default();
+                    // Its project's placements of a plugin it may see: the projections decide where they show.
+                    let views = m
+                        .views
+                        .values()
+                        .filter(|r| r.project.as_ref() == Some(&g.project) && plugins.contains(&r.plugin))
+                        .map(|r| r.id)
+                        .collect();
+                    Grant::Guest { project: g.project.clone(), scope: g.scope.clone(), plugins, views }
+                })
+            }
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
                 .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
+            // No record, or on in no live project: nobody (fail closed).
+            Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => {
+                m.plugins.get(id)?.grant(who, |p| m.project(p).is_some())
+            }
         }
     }
 
@@ -609,8 +779,24 @@ impl Model for SqlDomains {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
+                    LayoutItem::View { placement } => {
+                        m.views.get(placement).is_some_and(|r| r.project.as_ref() == Some(project))
+                    }
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
+            }
+            Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
+            // A placement resolves while its plugin is installed and its project (if any) is live.
+            Target::View(id) => {
+                let r = m.views.get(id).filter(|r| m.plugins.contains_key(&r.plugin))?;
+                let place = match &r.project {
+                    Some(p) => {
+                        m.project(p)?;
+                        m.layouts.get(p).and_then(|k| crate::layout::place_of(&k.layout, *id)).unwrap_or(Place::Nowhere)
+                    }
+                    None => Place::Nowhere,
+                };
+                Some(Resolved::View { placement: *id, plugin: r.plugin.clone(), project: r.project.clone(), place })
             }
         }
     }
@@ -635,6 +821,9 @@ impl Model for SqlDomains {
             settings: Some(settings),
             access: Some(access),
             recent: Some(recent),
+            plugins: Some(Vec::new()),
+            views: Vec::new(),
+            actions: Some(Vec::new()),
         }
     }
 
@@ -644,6 +833,22 @@ impl Model for SqlDomains {
 
     fn terminal_records(&self) -> Vec<TerminalRecord> {
         self.read().terminals.clone()
+    }
+
+    fn project_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.project_seq.subscribe()
+    }
+
+    fn layout_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.layout_seq.subscribe()
+    }
+
+    fn terminal_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.terminal_seq.subscribe()
+    }
+
+    fn closure_moves(&self) -> tokio::sync::broadcast::Receiver<crate::ports::ClosureMove> {
+        self.gains.subscribe()
     }
 }
 
@@ -661,7 +866,7 @@ impl LiveStatus for AllRunning {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// A state whose every store port is `d`, for handler tests.
 #[cfg(test)]

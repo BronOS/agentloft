@@ -123,6 +123,42 @@
   .dev-row .me { display: flex; gap: 6px; }
   .dev-row .me select:first-child { width: 150px; } .dev-row .me select + select { width: 110px; }
   .mde { display: grid; grid-template-columns: 1.2fr 1fr .9fr; gap: 12px; }
+  /* ── Step 3.3 ── */
+  /* Permission words, generated from the manifest (shared/manifests.js). run first, its line set apart: it is the one
+     that leaves the sandbox. */
+  .perms { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .perms li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 8px; border-radius: var(--al-radius-s); }
+  .perms li > svg.al-i { margin-top: 1px; color: var(--al-fg-subtle); }
+  .perms .pw { display: grid; gap: 1px; min-width: 0; }
+  .perms small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .perms code { font: 500 12px var(--al-font-mono); padding: 0 3px; border-radius: 3px; background: var(--al-surface-3); }
+  .perms li[data-tone='run'] { background: color-mix(in srgb, var(--al-status-needs-you) 10%, transparent); }
+  .perms li[data-tone='run'] > svg.al-i { color: var(--al-status-needs-you); }
+  .perms li[data-tone='run'] .pt { font-weight: 600; }
+  .perms li[data-tone='run'] small { color: var(--al-fg-muted); }
+  .perms li[data-new] { box-shadow: inset 2px 0 0 var(--al-status-needs-you); }
+  .perms.compact li { padding: 4px 6px; }
+  .src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+  .src code { font: 11.5px var(--al-font-mono); color: var(--al-fg-muted); }
+  .pl-row .t .src { margin-top: 2px; }
+  .pl-note { padding: 0 14px 12px 60px; }
+  .pl-row + .pl-note { border-top: 0; }
+  .pl-note + .pl-row { border-top: 1px solid var(--al-border); }
+  .logbox { margin: 0; padding: 10px 12px; max-height: 180px; overflow: auto; font: 11.5px/1.55 var(--al-font-mono); color: var(--al-term-fg); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); white-space: pre-wrap; }
+  .logbox .err { color: var(--al-term-red); } .logbox .dim { color: var(--al-term-dim); }
+  .card-foot { display: flex; gap: 8px; align-items: center; padding: 10px 14px; }
+  .card-foot .grow { flex: 1; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .sv { display: block; width: 100%; height: 180px; border: 0; background: transparent; }
+  .fetched { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; padding: 10px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); font-size: var(--al-text-s); }
+  .fetched dt { color: var(--al-fg-subtle); } .fetched dd { margin: 0; }
+  .fetched code { font: 12px var(--al-font-mono); }
+  .armed:disabled { opacity: 1; background: linear-gradient(90deg, var(--al-accent-hover) var(--arm, 0%), color-mix(in srgb, var(--al-accent) 55%, var(--al-bg)) var(--arm, 0%)); border-color: transparent; }
+  details.kept summary { cursor: default; color: var(--al-fg-muted); font-size: var(--al-text-s); padding: 4px 0; }
+  .idx { margin: -6px 0 14px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+  .idx svg.al-i { width: 14px; height: 14px; vertical-align: -3px; margin-right: 6px; }
+  .idx button { margin-left: 8px; }
+  .idx code { font: 11.5px var(--al-font-mono); color: var(--al-fg-muted); }
+  .pending { display: flex; gap: 6px; align-items: center; }
 </style>
 </head>
 <body>
@@ -138,10 +174,14 @@
 </div>
 <script src="../shared/data.js"></script>
 <script src="../shared/kit.js"></script>
+<script src="../shared/manifests.js"></script>
 <script>
 const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, notice, toast, reviewStrip, params, M } = UI
 const PROJ = M.projects.find((p) => p.id === (params.get('project') || 'harbor'))
-document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Settings and plugins', note: 'Try: Keyboard › a scheme; New tab menu › Edit, then record a shortcut.', extra: h('span', { class: 'rv-links' }, [['Keyboard', 'settings.html?reset=1#keyboard'], ['Keyboard on Linux', 'settings.html?os=linux&reset=1#keyboard'], ['Entry dialog', 'settings.html?open=entry#newtab'], ['Agent entry', 'settings.html?open=agent&effort=high#newtab'], ['Overlay size', 'settings.html#appearance'], ['Shortcut conflict', 'settings.html?open=entry&rec=M%2BJ#newtab'], ['Plain Ctrl warning', 'settings.html?open=entry&rec=C%2BR#newtab'], ['Main window', 'main.html']].map(([l, u]) => h('a', { href: u }, l))) }))
+// Step 3.3's plugin screens: their own strip of links.
+const P33 = [['Installed', '#plugins'], ['From a folder', '?open=folder#plugins'], ['From git', '?open=git#plugins'], ['Install approval', '?open=approve#plugin/issues'], ['Widening update', '?open=widen#plugins'], ['Tag moved', '#plugins'], ['Stopped plugin', '#p/notes'], ['Setting that widens', '?open=grant#p/editor'], ['Host from settings', '?open=granthost#p/mail'], ['Plugin page', '#p/mail'], ['Uninstall', '?open=uninstall#p/mail'], ['Discover', '#plugins/discover'], ['Palette keys', '#keyboard/plugins']]
+if (params.has('p33') || ['folder', 'git', 'approve', 'widen', 'grant', 'granthost', 'uninstall'].includes(params.get('open'))) document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Plugins (3.3)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 settings', 'settings.html?reset=1#general'], ...P33.map(([l, u]) => [l, `settings.html${u.startsWith('?') ? u.replace('#', '&p33=1#') : '?p33=1' + u}`])].map(([l, u]) => h('a', { href: u, onclick: () => setTimeout(() => location.reload(), 0) }, l))) }))
+else document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Settings and plugins', note: 'Try: Keyboard › a scheme; New tab menu › Edit, then record a shortcut.', extra: h('span', { class: 'rv-links' }, [['Keyboard', 'settings.html?reset=1#keyboard'], ['Keyboard on Linux', 'settings.html?os=linux&reset=1#keyboard'], ['Entry dialog', 'settings.html?open=entry#newtab'], ['Agent entry', 'settings.html?open=agent&effort=high#newtab'], ['Overlay size', 'settings.html#appearance'], ['Shortcut conflict', 'settings.html?open=entry&rec=M%2BJ#newtab'], ['Plain Ctrl warning', 'settings.html?open=entry&rec=C%2BR#newtab'], ['Main window', 'main.html'], ['Plugins (3.3) ›', 'settings.html?p33=1&reset=1#plugins']].map(([l, u]) => h('a', { href: u }, l))) }))
 document.querySelector('.search').prepend(icon('search'))
 const back = document.getElementById('back')
 back.append(icon('back'), h('span', { class: 'pd', style: { '--c': `var(--al-project-${PROJ.color})` } }), `Back to ${PROJ.name}`, h('kbd', {}, 'esc'))
@@ -159,6 +199,8 @@ const save = () => sessionStorage.setItem('al-settings', JSON.stringify(S))
 const P = (id) => M.plugins.find((p) => p.id === id)
 const isOn = (id, proj = PROJ.id) => (S.on[id] || []).includes(proj)
 S.schemes ??= { mac: 'cmd', other: 'ctrl' }
+S.grants ??= { languageServer: 'typescript-language-server', folder: '~/notes' }
+S.grants.imapHost ??= 'imap.example.org'; S.grants.smtpHost ??= 'smtp.example.org'
 S.keys ??= { quick: 'C+`', lazygit: 'A+M+G', pnpm: 'M+J' }
 
 // ── Keys (Step 3.2). Chords are written as M (⌘), C (Ctrl), A (Alt/⌥), S (Shift) and the key, joined by +.
@@ -240,7 +282,7 @@ function drawNav(current) {
   ul.append(h('li', { class: 'nav-sep', role: 'separator' }), h('li', { class: 'nav-cap' }, 'Plugin settings'))
   for (const id of S.installed) {
     const p = P(id)
-    ul.append(h('li', {}, h('a', { href: `#p/${id}`, 'aria-current': current === `p/${id}` ? 'page' : null }, icon(p.icon), p.name, isOn(id) ? null : h('span', { class: 'off', title: `Off in ${PROJ.name}` }, 'off here'))))
+    ul.append(h('li', {}, h('a', { href: `#p/${id}`, 'aria-current': current.split('/').slice(0, 2).join('/') === `p/${id}` ? 'page' : null }, icon(p.icon), p.name, p.failing && !S.restarted?.[id] ? h('span', { class: 'tail', title: `${p.name} stopped` }, h('span', { class: 'al-st', 'data-st': 'exited' })) : isOn(id) ? null : h('span', { class: 'off', title: `Off in ${PROJ.name}` }, 'off here'))))
   }
 }
 
@@ -282,7 +324,8 @@ const PAGES = {
       group('Projects', 'Each project’s colour shows on its avatar, its window and its tabs.',
         ...M.projects.map((p) => row({ id: `pc-${p.id}`, label: p.name, help: p.path, control: h('span', { style: { display: 'flex', gap: '6px' } }, ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'grey'].map((c) => h('button', { class: 'al-icon al-small', 'aria-label': c, 'aria-pressed': String(c === p.color), style: { borderRadius: '50%', width: '18px', height: '18px', background: `var(--al-project-${c})`, borderColor: c === p.color ? 'var(--al-fg)' : 'transparent', borderWidth: '2px' } }))) })))]
   },
-  keyboard() {
+  keyboard(sub) {
+    if (sub === 'plugins') setTimeout(() => document.getElementById('kb-plugins')?.scrollIntoView({ block: 'start' }), 0)
     const os = OS
     const mine = S.schemes[os]
     const other = os === 'mac' ? 'other' : 'mac'
@@ -304,6 +347,10 @@ const PAGES = {
       h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'From the New tab menu'), h('p', {}, 'An entry’s own shortcut is set in its dialog. Core keys win a conflict.')), h('a', { class: 'al-btn al-small', href: '#newtab' }, 'New tab menu')),
         h('div', { class: 'al-set-card' }, ENTRY_KEYS().map((e) => { const c = conflicts[e.id]
           return h('div', { class: 'kb-row', 'data-find': e.label }, h('span', {}, agentMark(e.kind), ' ', e.label, h('small', {}, M.PLACES[e.place])), h('span', { class: c ? 'keys lost' : 'keys' }, keysEl(e.key)), c ? h('span', { class: 'conf' }, h('span', { class: 'al-chip', 'data-tone': 'warn' }, icon('warn'), `Not used: ${c} has it`), h('button', { class: 'al-small', onclick: () => openEntry(e) }, 'Edit')) : h('button', { class: 'al-small al-ghost', onclick: () => openEntry(e) }, 'Edit')) }))),
+      // Step 3.3 (D10): plugin commands from the palette. None has a key until you give it one.
+      h('section', { class: 'al-set-group', id: 'kb-plugins' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'From plugins'), h('p', {}, 'Commands plugins add to the palette (⇧⌘P). A plugin never brings a key of its own: give one here if you want it.'))),
+        h('div', { class: 'al-set-card' }, [['Reviewer', 'Review the diff', null], ['Editor', 'Open a file…', null], ['Field notes', 'New note', 'C+A+N'], ['Team', 'Open the room', null], ['Mail', 'Compose', null]].map(([pl, l, k]) =>
+          h('div', { class: 'kb-row', 'data-find': `${pl} › ${l}` }, h('span', {}, h('span', { class: 'al-subtle' }, `${pl} › `), l), k ? keysEl(k) : h('span', { class: 'same' }, 'no key'), h('button', { class: 'al-small al-ghost', onclick: () => toast('Press the keys (the recorder of the New tab menu dialog)') }, k ? 'Change' : 'Add a key'))))),
       h('div', { style: { margin: '-6px 0 0' } }, notice({ tone: 'info', title: 'Holding Space is never bound', text: 'It is how you dictate. agentloft and plugins may not use bare Space or hold-Space.' }))]
   },
   newtab() {
@@ -349,22 +396,36 @@ const PAGES = {
       h('button', { role: 'tab', 'aria-selected': String(tab === 'installed'), onclick: () => (location.hash = 'plugins') }, 'Installed ', h('span', { class: 'al-badge al-quiet' }, S.installed.length)),
       h('button', { role: 'tab', 'aria-selected': String(tab === 'discover'), onclick: () => (location.hash = 'plugins/discover') }, 'Discover'))
     if (tab === 'installed') {
-      const list = S.installed.map((id) => {
-        const p = P(id); const n = (S.on[id] || []).length
-        return h('div', { class: 'pl-row', 'data-find': p.name }, pIcon(p, true), h('div', { class: 't' }, h('b', {}, p.name), h('small', {}, `${p.blurb}`)),
-          h('label', { class: 'here' }, h('span', {}, `On in ${PROJ.name}`), sw(`on-${id}`, isOn(id), (e) => { toggleOn(id, e.target.checked); route() }, `${p.name} on in ${PROJ.name}`)),
+      const list = S.installed.flatMap((id) => {
+        const p = P(id)
+        const row = h('div', { class: 'pl-row', 'data-find': p.name }, pIcon(p, true), h('div', { class: 't' }, h('b', {}, p.name), h('small', {}, `${p.blurb}`), sourceLine(p)),
+          stopped(p) ? h('span', { class: 'al-chip', title: 'It crashed 3 times in 5 minutes' }, status('exited'), 'Stopped')
+            : h('label', { class: 'here' }, h('span', {}, `On in ${PROJ.name}`), sw(`on-${id}`, isOn(id), (e) => { toggleOn(id, e.target.checked); route() }, `${p.name} on in ${PROJ.name}`)),
           h('a', { class: 'al-btn al-small al-ghost', href: `#p/${id}` }, 'Settings', icon('chevr')))
+        // A failing plugin and a moved tag say so on their row: what, why, the way out.
+        const note = stopped(p) ? stoppedNotice(p)
+          : p.source?.moved && !S.keptPin ? notice({ tone: 'warn', title: `The tag ${p.source.tag} moved`, text: [`${p.source.url.replace('https://', '')} now has ${p.source.tag} at `, h('code', {}, p.source.moved), `. You installed it at `, h('code', {}, p.source.commit), `, and that is what keeps running: agentloft never follows a moved tag.`], actions: [{ label: `Review ${p.source.moved}…`, onclick: () => openGit({ url: p.source.url, tag: p.source.tag, commit: p.source.moved, plugin: p }) }, { label: `Keep ${p.source.commit}`, ghost: true, onclick: () => { S.keptPin = true; save(); route() } }] })
+          : null
+        return note ? [row, h('div', { class: 'pl-note' }, note)] : [row]
       })
-      return [head('Plugins', `${S.installed.length} installed. The switch turns a plugin on or off in ${PROJ.name}; its page has the rest.`), tabs,
+      const addBtn = h('button', {}, icon('plus'), 'Add', icon('chev'))
+      const addMenu = makeMenu('add-menu', 'Add a plugin', [mi({ onclick: () => openFolder() }, icon('folder'), h('span', { class: 'al-lbl' }, 'From a folder on this Mac…')), mi({ onclick: () => openGit() }, icon('git'), h('span', { class: 'al-lbl' }, 'From a git URL…')), h('hr'), mi({ onclick: () => (location.hash = 'plugins/discover') }, icon('search'), h('span', { class: 'al-lbl' }, 'From Discover'))], 'end')
+      document.getElementById('add-menu')?.remove(); document.body.append(addMenu); wireMenu(addBtn, addMenu)
+      const upd = S.updated ? null : h('div', { style: { marginBottom: '8px' } }, notice({ tone: 'warn', ic: 'download', title: 'Update ready: Reviewer 0.9.0 asks for more', text: 'It wants to run gh and to change files in this project. 0.8.0 keeps running until you look.', actions: [{ label: 'Review the update…', primary: true, onclick: () => openWiden(P('reviewer')) }, { label: 'What’s new', ghost: true }] }))
+      return [head('Plugins', `${S.installed.length} installed. The switch turns a plugin on or off in ${PROJ.name}; its page has the rest.`, [addBtn]), tabs,
+        upd,
         notice({ tone: 'info', ic: 'download', title: 'Update ready: Team 2.0.2', text: 'Same permissions as before.', actions: [{ label: 'Update', primary: true, onclick: () => toast('Team updated to 2.0.2') }, { label: 'What’s new', ghost: true }] }),
         h('div', { style: { height: '14px' } }),
         h('div', { class: 'al-set-card' }, list)]
     }
     // Discover
     const cat = new URLSearchParams(sub.split('?')[1] || '').get('cat') || 'All'
-    const avail = M.plugins.filter((p) => !S.installed.includes(p.id) && !p.needs && (cat === 'All' || p.cat === cat))
+    const avail = M.plugins.filter((p) => !S.installed.includes(p.id) && !p.needs && !p.local && (cat === 'All' || p.cat === cat))
     const cats = ['All', 'Work', 'Code', 'Agents', 'Productivity', 'Themes']
     return [head('Plugins', 'Only plugins you have not installed are listed here.'), tabs,
+      // Where the list comes from (D14): an index in a git repo, its address a setting. Untrusted: approval reads the
+      // plugin's own manifest at the fetched commit, never the index's words.
+      h('p', { class: 'idx' }, icon('git'), 'From the index at ', h('code', {}, S.index || 'github.com/BronOS/agentloft-plugins'), ', checked 10 minutes ago.', h('button', { class: 'al-small al-ghost', onclick: () => idxDlg.showModal() }, 'Change…')),
       h('div', { style: { display: 'flex', gap: '8px' } }, h('input', { type: 'search', placeholder: 'Search plugins', 'aria-label': 'Search plugins', style: { flex: 1 } })),
       h('div', { class: 'chips', role: 'group', 'aria-label': 'Category' }, cats.map((c) => h('button', { 'aria-pressed': String(c === cat), onclick: () => (location.hash = `plugins/discover?cat=${c}`) }, c))),
       avail.length ? h('div', { class: 'cards' }, avail.map((p) => h('button', { class: 'pcard', onclick: () => (location.hash = `plugin/${p.id}`) }, h('div', { class: 'top' }, pIcon(p, true), h('div', {}, h('b', {}, p.name), h('div', { class: 'meta' }, `${p.by} · ${p.scope === 'project' ? 'per project' : 'app-wide'}`))), h('p', {}, p.blurb)))) : h('div', { class: 'al-empty' }, h('b', {}, 'Nothing more in this category'), h('span', {}, 'Everything here is installed.')),
@@ -377,7 +438,7 @@ const PAGES = {
     return [h('a', { class: 'al-btn al-ghost al-small', href: '#plugins/discover', style: { marginBottom: '16px' } }, icon('chevl'), 'Discover'),
       h('div', { class: 'detail-head' }, h('span', { class: 'picon' }, icon(p.icon)), h('div', { class: 't' }, h('h1', { style: { fontSize: 'var(--al-text-xl)' } }, p.name), h('div', { class: 'sub al-subtle' }, `${p.by} · version ${p.version} · ${p.scope === 'project' ? 'runs per project' : 'one for all projects'}`), h('p', {}, p.blurb)), h('button', { class: 'al-primary', onclick: () => openInstall(p) }, icon('download'), 'Install')),
       h('div', { style: { height: '22px' } }),
-      h('div', { class: 'two' }, h('div', { class: 'al-card' }, h('b', {}, 'It will be able to'), h('ul', { class: 'caps', style: { marginTop: '10px' } }, p.caps.map((c) => h('li', {}, icon('check'), h('span', {}, c))))), h('div', { class: 'al-card', style: { display: 'grid', placeItems: 'center', color: 'var(--al-fg-subtle)', minHeight: '140px' } }, 'Preview image'))]
+      h('div', { class: 'two' }, h('div', { class: 'al-card' }, h('b', {}, 'It will be able to'), h('div', { style: { marginTop: '8px' } }, p.manifest ? ALPerm.wordList(ALPerm.words(p.manifest), { compact: true }) : h('ul', { class: 'caps' }, p.caps.map((c) => h('li', {}, icon('check'), h('span', {}, c)))))), h('div', { class: 'al-card', style: { display: 'grid', placeItems: 'center', color: 'var(--al-fg-subtle)', minHeight: '140px' } }, 'Preview image'))]
   }
 }
 
@@ -385,7 +446,6 @@ const PAGES = {
 const NEXT = {
   calendar: { title: 'Connect an account', text: 'Calendar signs in through your browser; the token goes to the secret store.', act: 'Connect…', done: 'work@example.org', check: 'Reads today’s events once and shows what it found.', ok: 'It read 4 events for today from work@example.org. It is working.' },
   issues: { title: 'Connect the tracker', text: 'Paste a token for issues.example.com; it goes to the secret store.', act: 'Add token…', done: 'token saved', check: 'Lists the 5 newest issues for harbor-api.', ok: 'It found 37 open issues for harbor-api. It is working.' },
-  lmstudio: { title: 'Start LM Studio', text: 'The adapter talks to LM Studio on localhost:1234. Start it there; agentloft finds it.', act: 'I started it', done: 'LM Studio found', check: 'Lists the models LM Studio serves.', ok: 'It found 2 models. They are in the + menu under Agents.' },
   fjord: { title: 'Choose it', text: 'A theme changes only colours. Pick it in Appearance, for light, dark or both.', act: 'Use Fjord now', done: 'in use', check: null },
   default: { title: 'Open it', text: 'It has a view in the right panel and needs no setup.', act: 'Show its view', done: 'shown', check: null }
 }
@@ -402,8 +462,10 @@ function installedNext(p) {
     h('p', { class: 'hidden-note' }, icon('info'), `Its settings are under Plugin settings on the left.`)].filter(Boolean)
 }
 
-function pluginPage(id) {
+function pluginPage(path) {
+  const [id, sec] = path.split('/')
   const p = P(id)
+  if (sec) setTimeout(() => document.getElementById(`sec-${sec}`)?.scrollIntoView({ block: 'start' }), 0)
   const on = isOn(id)
   const others = M.projects.filter((x) => x.id !== PROJ.id)
   const scopeLine = (key, opts) => {
@@ -425,6 +487,10 @@ function pluginPage(id) {
       return [group('Accounts', 'Sign-ins are shared by every project; each project picks which one it shows.',
         row({ id: 'acc', label: 'Account shown', help: 'Work mail in one project, personal in another.', over: S.mailAccount[PROJ.id] != null, scope: scopeLine('mailAccount', accts), control: sel('acc', accts, val, (e) => { if (S.mailAccount[PROJ.id] != null) S.mailAccount[PROJ.id] = e.target.value; else S.mailAccount.all = e.target.value; save(); route() }) }),
         row({ id: 'add', label: 'Signed in', help: accts.join(' · '), control: h('button', {}, 'Add account…') })),
+      // D21: a server is a grant. Saving a new one asks first, then restarts Mail's backend (its net list is fixed at start).
+      group('Servers', 'Mail connects only to the servers saved here. A new one asks you first.',
+        grantRow({ id: 'imap', label: 'Incoming mail (IMAP)', key: 'imapHost', kind: 'host', p }),
+        grantRow({ id: 'smtp', label: 'Outgoing mail (SMTP)', key: 'smtpHost', kind: 'host', p })),
       group('Inbox', '',
         row({ id: 'unread', label: 'Show unread only', control: sw('unread', true) }),
         row({ id: 'notify', label: 'Notify about new mail', help: 'Same in every project.', control: sw('notify', false) }))]
@@ -436,11 +502,32 @@ function pluginPage(id) {
       row({ id: 'agents', label: 'Show it on', control: sel('agents', ['Every agent', 'Claude Code only'], 'Every agent') }))],
     speak: () => [group('Voice', '', row({ id: 'v', label: 'Voice', control: sel('v', ['Calm', 'Bright', 'Deep'], 'Calm') }), row({ id: 'sp', label: 'Speed', control: h('input', { id: 'sp', type: 'range', min: 0.8, max: 1.6, step: 0.1, value: 1.1 }) }))],
     picks: () => [group('Service', '', row({ id: 'k', label: 'API key', help: 'Kept in the secret store.', control: h('input', { id: 'k', type: 'password', value: 'sk-••••••••' }) }), row({ id: 'cap', label: 'Daily spending cap', control: sel('cap', ['$1', '$5', 'None'], '$1') }))],
-    calendar: () => [group('Calendar', '', row({ id: 'acc2', label: 'Account', control: sel('acc2', ['work@example.org'], 'work@example.org') }))]
+    calendar: () => [group('Calendar', '', row({ id: 'acc2', label: 'Account', control: sel('acc2', ['work@example.org'], 'work@example.org') }))],
+    // D11: these two rows are grants. Saving asks first.
+    editor: () => [group('Language server', 'A program Editor starts for code it opens. It runs as you, outside the sandbox, so saving a new one asks you.',
+      grantRow({ id: 'ls', label: 'Program', help: 'Found on your login shell’s PATH.', key: 'languageServer', kind: 'program', p, choices: ['typescript-language-server', 'gopls', 'rust-analyzer'] })),
+      group('Editing', '', row({ id: 'tabs', label: 'Indent with tabs', control: sw('tabs', false) }))],
+    notes: () => [group('Where notes live', '', grantRow({ id: 'nf', label: 'Notes folder', help: 'Field notes reads and changes files here, and nowhere else.', key: 'folder', kind: 'folder', p }))],
+    reviewer: () => [group('Reviews', '', row({ id: 'rvb', label: 'Base branch', scope: h('div', { class: 'scope' }, 'All projects', h('button', { class: 'al-ghost' }, `Set for ${PROJ.name} only`)), control: sel('rvb', ['main', 'develop'], 'main') }))]
   }[id] || (() => [])
-  return [head(p.name, `${p.by} · ${p.version} · ${p.globalOnly ? 'the same in every project' : 'can differ per project'}`, [h('button', { class: 'al-ghost' }, 'Uninstall…')], h('span', { class: 'picon' }, icon(p.icon))),
+  // A settings view under the rows (design §11): the plugin's own page, in core's card, named by core.
+  const settingsView = id === 'mail' ? h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'Rules'), h('p', {}, 'Drawn by Mail.'))),
+    h('div', { class: 'al-set-card' }, (() => { const f = h('iframe', { class: 'sv', src: '../shared/view.html?v=rules', title: 'Rules, a view from Mail', 'data-plugin-view': '' }); f.addEventListener('load', () => ALTheme.post(f)); return f })())) : null
+  // What it was approved for: the same words as the approval, from the manifest that is running.
+  const src = srcOf(p)
+  const perms = p.manifest ? h('section', { class: 'al-set-group', id: 'sec-permissions' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'Permissions'), h('p', {}, `What you approved for ${p.version}${p.source?.approved ? `, on ${p.source.approved}` : ''}. An update that asks for more asks again.`))),
+    h('div', { class: 'al-set-card', style: { padding: '8px' } }, ALPerm.wordList(ALPerm.words(p.manifest), { compact: true }),
+      ['editor', 'notes', 'mail'].includes(id) ? h('p', { class: 'al-help', style: { margin: '6px 8px 2px' } }, 'Also, from its settings: ', ...(id === 'editor' ? [S.grants.languageServer] : id === 'notes' ? [S.grants.folder] : [S.grants.imapHost, S.grants.smtpHost]).flatMap((v, i) => [i ? ' and ' : '', h('code', {}, v)]), '.') : null)) : null
+  const logLines = stopped(p)
+    ? [['dim', '12:40:02 start (pid 48211)'], ['err', '12:40:03 TypeError: Cannot read properties of undefined (reading "folder")'], ['err', '    at activate (main.ts:14:22)'], ['dim', '12:40:04 exited with code 1; restart in 1 s'], ['err', '12:40:05 TypeError: Cannot read properties of undefined (reading "folder")'], ['dim', '12:40:10 exited with code 1; restart in 5 s'], ['err', '12:40:40 exited with code 1: 3 crashes in 5 minutes, stopped']]
+    : [['dim', '11:58:10 start (pid 47002)'], ['', '11:58:10 ready in 21 ms'], ['', '12:03:44 view connected: ' + p.name + ' (window 1)'], ['dim', '12:05:01 idle: no hold for 60 s, stopped']]
+  const log = h('section', { class: 'al-set-group', id: 'sec-log' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'Log'), h('p', {}, 'What it wrote, and when agentloft started and stopped it.'))),
+    h('div', { class: 'al-set-card', style: { overflow: 'hidden' } }, h('pre', { class: 'logbox', tabindex: '0', 'aria-label': `${p.name} log` }, logLines.map(([c, t]) => [h('span', { class: c }, t), '\n'])),
+      h('div', { class: 'card-foot' }, h('span', { class: 'grow' }, src.kind === 'linked' ? 'Linked: Restart reads the folder again.' : 'The last 1 MB is kept.'), h('button', { class: 'al-small', onclick: () => toast('The log opens in your editor') }, 'Open the full log'), h('button', { class: 'al-small', onclick: () => { S.restarted = { ...(S.restarted || {}), [id]: true }; save(); toast(`${p.name} restarted`); route() } }, icon('refresh'), 'Restart'))))
+  return [head(p.name, [`${p.by} · ${p.version} · ${p.globalOnly ? 'the same in every project' : 'can differ per project'}`, sourceLine(p) ? h('div', { style: { marginTop: '3px' } }, sourceLine(p)) : null], [h('button', { class: 'al-ghost', onclick: () => openUninstall(p) }, 'Uninstall…')], h('span', { class: 'picon' }, icon(p.icon))),
+    stopped(p) ? h('div', { style: { marginBottom: '18px' } }, stoppedNotice(p)) : null,
     on || p.globalOnly ? null : h('div', { style: { marginBottom: '18px' } }, notice({ tone: 'off', title: `${p.name} is off in ${PROJ.name}`, text: `Installed and on in ${(S.on[id] || []).map((x) => M.projects.find((y) => y.id === x).name).join(', ') || 'no project'}. Its settings below still apply where it is on.`, actions: [{ label: `Turn on in ${PROJ.name}`, primary: true, onclick: () => { toggleOn(id, true); route() } }] })),
-    onCard, body()]
+    onCard, body(), settingsView, perms, log]
 }
 
 function toggleOn(id, v, proj = PROJ.id) {
@@ -449,29 +536,158 @@ function toggleOn(id, v, proj = PROJ.id) {
   S.on[id] = [...set]; save()
 }
 
-// ── Install: approve the permissions in plain words, choose where it is on, then the next step ──
+// ── Install: approve the permissions in plain words, choose where it is on, then the next step (design §12).
+// The words come from the manifest (ALPerm.words): run first, then write access, then net, then the rest. The dialog is
+// core's: its primary button arms after about 1 s, so a click or a key meant for something else cannot install. ──
 let installTarget
-const instDlg = dialog({ id: 'inst', title: 'Install', wide: 480, body: [], foot: [] })
-function openInstall(p) {
-  installTarget = p
-  instDlg.querySelector('h1').textContent = `Install ${p.name}?`
-  instDlg.querySelector('.al-dialog-body').replaceChildren(
-    h('p', { style: { margin: 0 }, class: 'al-muted' }, `${p.name} ${p.version} by ${p.by} asks to:`),
-    h('ul', { class: 'caps' }, p.caps.map((c) => h('li', {}, icon('check'), h('span', {}, c)))),
+const instDlg = dialog({ id: 'inst', title: 'Install', wide: 520, body: [], foot: [] })
+/** Arm a button after ~1 s: disabled until then, filling as it arms (design §8). */
+function arm(btn, ms = 1000) {
+  btn.disabled = true; btn.classList.add('armed')
+  const t0 = performance.now()
+  const step = (t) => { const k = Math.min(1, (t - t0) / ms); btn.style.setProperty('--arm', `${Math.round(k * 100)}%`); if (k < 1) requestAnimationFrame(step); else { btn.disabled = false; btn.classList.remove('armed') } }
+  requestAnimationFrame(step)
+}
+const SRC_WORDS = {
+  index: (p) => ['From the agentloft index · version ', p.version],
+  git: (p, src) => [h('code', {}, src.url.replace('https://', '')), ' · tag ', h('code', {}, src.tag), ' · commit ', h('code', {}, src.commit)],
+  linked: (p, src) => ['Linked from ', h('code', {}, src.path), ' on this Mac']
+}
+function openInstall(p, src = { kind: 'index' }) {
+  installTarget = { p, src }
+  const linked = src.kind === 'linked'
+  instDlg.querySelector('h1').textContent = linked ? `Add ${p.name} from a folder?` : `Install ${p.name}?`
+  instDlg.querySelector('.al-dialog-body').replaceChildren(...[
+    h('div', { class: 'detail-head', style: { alignItems: 'center' } }, pIcon(p, true), h('div', { class: 't' }, h('b', {}, `${p.name} ${p.version}`, h('span', { class: 'al-subtle', style: { fontWeight: 400 } }, ` by ${p.by}`)), h('div', { class: 'src' }, SRC_WORDS[src.kind](p, src)))),
+    linked ? notice({ tone: 'warn', title: 'It runs code from this folder as you', text: 'agentloft reads the folder in place. What you save there runs at the next restart; a change that asks for more asks you again first.' }) : null,
+    h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'It asks to'), ALPerm.wordList(ALPerm.words(p.manifest))),
     h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'Turn it on in'),
       h('fieldset', { class: 'al-seg', style: { justifySelf: 'start' } }, h('legend', { class: 'al-sr' }, 'Turn it on in'), h('label', {}, h('input', { type: 'radio', name: 'where', value: 'here', checked: true }), `${PROJ.name}`), h('label', {}, h('input', { type: 'radio', name: 'where', value: 'all' }), 'Every project')),
-      h('span', { class: 'al-help' }, 'You can change this on its page later. Asking again only if an update wants more.')))
-  instDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { onclick: () => instDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', autofocus: true, onclick: doInstall }, 'Install and turn on'))
-  instDlg.showModal()
+      h('span', { class: 'al-help' }, 'You can change this on its page later. An update that asks for more asks you again.'))].filter(Boolean))
+  const ok = h('button', { class: 'al-primary', onclick: doInstall }, linked ? 'Add and turn on' : 'Install and turn on')
+  instDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => instDlg.close() }, 'Cancel'), ok)
+  instDlg.showModal(); arm(ok)
 }
 function doInstall() {
-  const p = installTarget
+  const { p, src } = installTarget
   const where = instDlg.querySelector('input[name=where]:checked').value
-  S.installed.push(p.id); S.on[p.id] = where === 'all' ? M.projects.map((x) => x.id) : [PROJ.id]
+  if (!S.installed.includes(p.id)) S.installed.push(p.id)
+  S.on[p.id] = where === 'all' ? M.projects.map((x) => x.id) : [PROJ.id]
+  S.src = { ...(S.src || {}), [p.id]: src }
   save(); instDlg.close()
-  toast(`${p.name} installed and turned on in ${where === 'all' ? 'every project' : PROJ.name}`)
-  route()
+  toast(`${p.name} ${src.kind === 'linked' ? 'added' : 'installed'} and turned on in ${where === 'all' ? 'every project' : PROJ.name}`)
+  location.hash = `plugin/${p.id}`; route()
 }
+
+// ── Where a plugin came from: a line on its row and its page ──
+const srcOf = (p) => S.src?.[p.id] || p.source || { kind: 'index' }
+function sourceLine(p) {
+  const src = srcOf(p)
+  if (src.kind === 'git') return h('span', { class: 'src' }, icon('git'), h('code', {}, src.url.replace('https://', '')), h('code', {}, src.tag), h('code', {}, src.commit))
+  if (src.kind === 'linked') return h('span', { class: 'src' }, icon('folder'), 'Linked: ', h('code', {}, src.path), h('span', { class: 'al-chip', title: 'Runs code from this folder as you; edits run at the next restart' }, 'linked'))
+  return null
+}
+const stopped = (p) => p.failing && !S.restarted?.[p.id]
+const stoppedNotice = (p) => notice({ tone: 'error', title: `${p.name} stopped`, text: 'It crashed 3 times in 5 minutes, so agentloft stopped trying. Its views say so and wait.', actions: [{ label: 'Start again', primary: true, onclick: () => { S.restarted = { ...(S.restarted || {}), [p.id]: true }; save(); toast(`${p.name} is running again`); route() } }, { label: 'Show log', onclick: () => { location.hash = `p/${p.id}/log` } }] })
+
+// ── Add from a folder: linked, read in place. Only on this Mac, by its owner (design §12). ──
+const folderDlg = dialog({ id: 'folder-dlg', title: 'Add a plugin from a folder', wide: 500, body: [
+  h('div', { class: 'al-field' }, h('label', { for: 'fpath' }, 'Folder on this Mac'), h('div', { style: { display: 'flex', gap: '6px' } }, h('input', { id: 'fpath', value: '~/code/aloft-todo', style: { flex: 1, fontFamily: 'var(--al-font-mono)' } }), h('button', { onclick: () => toast('The system’s folder picker opens here') }, 'Choose…')), h('span', { class: 'al-help' }, 'The folder that holds plugin.json. For building your own plugin.')),
+  notice({ tone: 'warn', title: 'It runs code from this folder as you', text: 'agentloft does not copy it: what you save there runs at the next restart. Add only a folder whose code you trust.' })],
+  foot: [h('button', { onclick: () => folderDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { folderDlg.close(); openInstall(P('todo'), { kind: 'linked', path: document.getElementById('fpath').value }) } }, 'Read the folder')] })
+function openFolder() { folderDlg.showModal() }
+
+// ── Add from a git URL: https only; the tag is fetched and its commit shown; that commit is the pin (design §12) ──
+const gitDlg = dialog({ id: 'git-dlg', title: 'Add a plugin from git', wide: 520, body: [], foot: [] })
+function openGit(pre) {
+  const url = h('input', { id: 'gurl', value: pre?.url || 'https://github.com/example-ops/aloft-deploys', style: { fontFamily: 'var(--al-font-mono)' } })
+  const tag = h('input', { id: 'gtag', value: pre?.tag || 'v1.2.0', style: { width: '140px', fontFamily: 'var(--al-font-mono)' } })
+  const out = h('div', { 'aria-live': 'polite' })
+  const next = h('button', { class: 'al-primary', disabled: true }, 'Next')
+  const fetchIt = () => {
+    out.replaceChildren(h('div', { class: 'src' }, status('busy'), 'Fetching the tag…'))
+    setTimeout(() => {
+      if (!url.value.startsWith('https://')) { out.replaceChildren(notice({ tone: 'error', title: 'Only https:// addresses', text: 'agentloft fetches plugins over https only.' })); return }
+      const p = pre?.plugin || P('deploys'); const commit = pre?.commit || '4e1d9b2'
+      out.replaceChildren(h('dl', { class: 'fetched' }, h('dt', {}, 'Plugin'), h('dd', {}, `${p.name} ${pre?.plugin ? '0.3.2' : p.version} by ${p.by}`), h('dt', {}, 'Tag'), h('dd', {}, h('code', {}, tag.value), ' is commit ', h('code', {}, commit)), h('dt', {}, 'Fetched'), h('dd', {}, '1.3 MB, 214 files, no links out of the folder')),
+        h('p', { class: 'al-help', style: { margin: '8px 0 0' } }, `agentloft installs this commit. If ${tag.value} later points elsewhere, it keeps ${commit} and tells you.`))
+      next.disabled = false
+      next.onclick = () => { gitDlg.close(); const pp = pre?.plugin ? { ...p, version: '0.3.2' } : p; openInstall(pp, { kind: 'git', url: url.value, tag: tag.value, commit }) }
+    }, 700)
+  }
+  gitDlg.querySelector('.al-dialog-body').replaceChildren(
+    h('div', { style: { display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px', alignItems: 'end' } },
+      h('div', { class: 'al-field' }, h('label', { for: 'gurl' }, 'Repository'), url),
+      h('div', { class: 'al-field' }, h('label', { for: 'gtag' }, 'Tag'), tag)),
+    h('div', {}, h('button', { onclick: fetchIt }, icon('download'), 'Fetch')), out)
+  gitDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { onclick: () => gitDlg.close() }, 'Cancel'), next)
+  gitDlg.showModal()
+  if (pre?.commit) fetchIt()
+}
+
+// ── An update that asks for more: what is new, marked New; Update or Not now; the old version runs meanwhile ──
+const widenDlg = dialog({ id: 'widen', title: 'Update', wide: 520, body: [], foot: [] })
+function openWiden(p) {
+  const to = ALPerm.MANIFESTS[`${p.id}@0.9.0`]
+  const d = ALPerm.diff(p.manifest, to)
+  widenDlg.querySelector('h1').textContent = `Update ${p.name} to ${to.version}?`
+  widenDlg.querySelector('.al-dialog-body').replaceChildren(
+    h('p', { style: { margin: 0 }, class: 'al-muted' }, `${to.version} asks for more than ${p.version}. Until you update, ${p.version} keeps running as it is.`),
+    h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'New in this version'), ALPerm.wordList(d.fresh)),
+    h('details', { class: 'kept' }, h('summary', {}, `Already allowed (${d.kept.length})`), ALPerm.wordList(d.kept, { compact: true })))
+  const ok = h('button', { class: 'al-primary', onclick: () => { S.updated = true; save(); widenDlg.close(); toast(`${p.name} updated to ${to.version}`); route() } }, 'Update')
+  widenDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => { widenDlg.close(); toast(`${p.name} stays at ${p.version}. The update waits on Plugins › Installed.`) } }, 'Not now'), ok)
+  widenDlg.showModal(); arm(ok)
+}
+
+// ── A setting that widens access (D11): a folder or a program picked in a plugin's settings is a grant, approved
+// when the owner saves it, asked again on every change. Such a row does not save as you type: it has a Save. ──
+const grantDlg = dialog({ id: 'grant', title: 'Allow', wide: 480, body: [], foot: [] })
+function askGrant({ p, words, value, title, note, onok }) {
+  grantDlg.querySelector('h1').textContent = title || `Let ${p.name} use ${value}?`
+  grantDlg.querySelector('.al-dialog-body').replaceChildren(ALPerm.wordList(words), h('p', { class: 'al-help', style: { margin: 0 } }, 'Asked again whenever this setting changes. An agent or a guest changing it allows nothing.', note ? ` ${note}` : ''))
+  const ok = h('button', { class: 'al-primary', onclick: () => { grantDlg.close(); onok() } }, 'Allow and save')
+  grantDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => grantDlg.close() }, 'Cancel'), ok)
+  grantDlg.showModal(); arm(ok)
+}
+function grantRow({ id, label, help, key, kind, p, choices }) {
+  // kind: program | folder | host. The saved value is the grant; a typed one waits for Save.
+  S.grants ??= { languageServer: 'typescript-language-server', folder: '~/notes' }
+  const saved = S.grants[key]
+  const input = choices ? h('select', { id }, choices.map((c) => h('option', { selected: c === saved }, c))) : h('input', { id, value: saved, style: { fontFamily: 'var(--al-font-mono)' } })
+  const saveBtn = h('button', { class: 'al-small', hidden: true, onclick: () => {
+    const v = input.value.trim()
+    // D16: never this computer or the local network, whatever the owner types.
+    if (kind === 'host') {
+      input.setCustomValidity(/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1|.*\.local$)/i.test(v) ? 'A plugin can never connect to this computer or your local network.' : !/^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?$/i.test(v) ? 'Type a server name, like imap.example.com.' : '')
+      if (!input.reportValidity()) return
+      return askGrant({ p, value: v, title: `Let ${p.name} connect to ${v}?`, words: [{ tone: 'net', icon: 'globe', text: ['Connect to ', { code: v }], more: `Only this server, in place of ${saved}.` }, { tone: 'page', icon: 'info', text: ['Its views can send what they show to any website'], more: 'As before: a page can leave for another address; the desktop app stops that, a browser cannot.' }],
+        note: `Saving restarts ${p.name}’s backend; its views wait and pick up where they were.`, onok: () => { S.grants[key] = v; save(); toast(`Saved. ${p.name} restarts to connect to ${v}`); route() } })
+    }
+    const words = kind === 'program'
+      ? [{ tone: 'run', icon: 'warn', text: ['Run ', { code: v === 'gopls' ? '~/go/bin/gopls' : v }, ' as you, outside the sandbox'], more: 'A program it runs can do anything you can.' }]
+      : [{ tone: 'write', icon: 'pen', text: ['Read and change ', { code: v }] }]
+    askGrant({ p, words, value: v, onok: () => { S.grants[key] = v; save(); toast(`Saved. ${p.name} may use ${v}`); route() } })
+  } }, 'Save…')
+  input.addEventListener(choices ? 'change' : 'input', () => { input.setCustomValidity(''); saveBtn.hidden = input.value === saved })
+  return row({ id, label, help, control: h('span', { class: 'pending' }, input, saveBtn) })
+}
+
+// ── Uninstall (D13): data and sign-ins stay unless the box is ticked ──
+const unDlg = dialog({ id: 'un', title: 'Uninstall', wide: 460, body: [], foot: [] })
+function openUninstall(p) {
+  unDlg.querySelector('h1').textContent = `Uninstall ${p.name}?`
+  const box = h('input', { type: 'checkbox', id: 'unData' })
+  unDlg.querySelector('.al-dialog-body').replaceChildren(
+    h('p', { style: { margin: 0 } }, `${p.name} stops and its views close. Its settings, where it is on and what you approved go with it.`),
+    h('label', { style: { display: 'flex', gap: '8px', alignItems: 'flex-start' } }, box, h('span', {}, h('b', { style: { fontWeight: 500 } }, 'Also delete its data and sign-ins'), h('span', { class: 'al-help', style: { display: 'block' } }, p.id === 'mail' ? 'Otherwise kept: 2 accounts’ sign-ins and 14 MB of mail it stored. Installing Mail again finds them.' : `Otherwise kept, and found again if you install ${p.name} later.`))))
+  unDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => unDlg.close() }, 'Cancel'), h('button', { class: 'al-danger al-primary', onclick: () => { S.installed = S.installed.filter((x) => x !== p.id); save(); unDlg.close(); toast(`${p.name} uninstalled${box.checked ? ', with its data and sign-ins' : '. Its data and sign-ins are kept'}`); location.hash = 'plugins' } }, 'Uninstall'))
+  unDlg.showModal()
+}
+
+// ── The index address (D14) ──
+const idxDlg = dialog({ id: 'idx', title: 'Plugin index', wide: 480, body: [h('div', { class: 'al-field' }, h('label', { for: 'idxu' }, 'Git repository'), h('input', { id: 'idxu', value: 'https://github.com/BronOS/agentloft-plugins', style: { fontFamily: 'var(--al-font-mono)' } }), h('span', { class: 'al-help' }, 'Discover lists what this repository’s index names. Installing still reads each plugin’s own manifest and asks you.'))],
+  foot: [h('button', { onclick: () => idxDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { S.index = document.getElementById('idxu').value.replace('https://', ''); save(); idxDlg.close(); route() } }, 'Use this index')] })
 
 const stopDlg = dialog({ id: 'stop', title: 'Stop agentloft and all sessions?', body: [h('p', { style: { margin: 0 } }, '4 agents are working: auth refactor, webhook retries, api docs, sensor ingest. They stop now. Shells close. Nothing resumes until you start agentloft again.')], foot: [h('button', { class: 'al-danger', onclick: () => stopDlg.close() }, 'Stop everything'), h('button', { autofocus: true, onclick: () => stopDlg.close() }, 'Keep running')] })
 const keyDlg = dialog({ id: 'orkey', title: 'OpenRouter API key', body: [h('div', { class: 'al-field' }, h('label', { for: 'ork' }, 'Key'), h('input', { id: 'ork', type: 'password', placeholder: 'sk-or-…', autofocus: true }), h('span', { class: 'al-help' }, 'Kept in the secret store. agentloft checks it once by listing your models.'))], foot: [h('button', { onclick: () => keyDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { S.orKey = true; save(); keyDlg.close(); toast('Key works: 312 models available'); route() } }, 'Save and check')] })
@@ -623,6 +839,13 @@ addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === '
 route()
 if (params.get('open') === 'entry') openEntry(M.plusMenu.find((e) => e.id === 'lazygit'))
 if (params.get('open') === 'agent') openEntry(M.plusMenu.find((e) => e.kind === 'claude'))
+if (params.get('open') === 'folder') openFolder()
+if (params.get('open') === 'git') openGit()
+if (params.get('open') === 'approve') openInstall(P('issues'))
+if (params.get('open') === 'widen') openWiden(P('reviewer'))
+if (params.get('open') === 'uninstall') openUninstall(P('mail'))
+if (params.get('open') === 'granthost') { const im = document.getElementById('imap'); im.value = 'imap.example.com'; im.dispatchEvent(new Event('input')); im.closest('.al-set-row').querySelector('button:not([hidden])').click() }
+if (params.get('open') === 'grant') { const ls = document.getElementById('ls'); ls.value = 'gopls'; ls.dispatchEvent(new Event('change')); ls.closest('.al-set-row').querySelector('button:not([hidden])').click() }
 </script>
 </body>
 </html>

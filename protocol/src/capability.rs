@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use crate::methods::{LayoutItem, ProjectId, TerminalId};
+use crate::plugin::{PlacementId, PluginId};
 
 /// A named right a method requires (foundations §2). Which principal holds which capability is the daemon's
 /// grant rule (`daemon/src/access.rs`), not the protocol's: the protocol only says what each method needs.
@@ -43,11 +44,51 @@ pub enum Capability {
     FrameEdit,
     /// Stop the daemon and every program it runs.
     DaemonStop,
+    /// See installed plugins, their settings, status, log and the index. The owner's.
+    PluginRead,
+    /// Turn a plugin on or off, its settings (not grants), guests, picks, restart, uninstall. The owner's.
+    PluginManage,
+    /// Stage and approve an install or update, and save a setting that grants. Any owner device.
+    PluginInstall,
+    /// Stage a plugin from a folder on this machine. Only the trusted device and the local shell.
+    PluginLink,
+    /// Attach to a view's placement and use its channel. A guest: a main-area tab of a plugin it may see.
+    ViewUse,
+    /// Press a plugin's action. The owner's.
+    ActionUse,
+    /// Run a plugin's command (`aloft <name>`): an owner, the local shell, an agent, a plugin's child.
+    CommandRun,
+    /// A plugin's backend acting on its own things, in a project where it is on.
+    PluginSelf,
+    /// A plugin's backend starting a program from its run list; never for a guest's cause.
+    ProcessSpawn,
+    /// A plugin's backend reading under a granted folder.
+    FilesRead,
+    /// A plugin's backend changing files under a folder granted for writing; never for a guest's cause.
+    FilesWrite,
+    /// A plugin's backend reading a file outside its folders, under core's outside-file rule.
+    FilesOutside,
+    /// A plugin's backend fetching any public address through the daemon.
+    NetPublic,
+    /// A plugin's backend signing the person in at a provider; never for a guest's cause.
+    OAuthSignIn,
+    /// A plugin's backend showing a notice.
+    Notify,
+    /// A plugin's backend offering a download; never for a guest's cause.
+    TransfersOffer,
+    /// A plugin's backend opening an address in the person's browser; never for a guest's cause.
+    LinksOpen,
+    /// A plugin's backend opening a terminal in a project, or closing one it opened; never for a guest's cause.
+    HostTerminalsOpen,
+    /// A plugin's backend listing a project's terminals by name and state (never their content).
+    HostTerminalsRead,
+    /// A plugin's backend bringing a terminal to the front for an owner's gesture.
+    HostTerminalsReveal,
 }
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 17] = [
+    pub const ALL: [Capability; 37] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -65,6 +106,26 @@ impl Capability {
         Capability::OverlayOpen,
         Capability::FrameEdit,
         Capability::DaemonStop,
+        Capability::PluginRead,
+        Capability::PluginManage,
+        Capability::PluginInstall,
+        Capability::PluginLink,
+        Capability::ViewUse,
+        Capability::ActionUse,
+        Capability::CommandRun,
+        Capability::PluginSelf,
+        Capability::ProcessSpawn,
+        Capability::FilesRead,
+        Capability::FilesWrite,
+        Capability::FilesOutside,
+        Capability::NetPublic,
+        Capability::OAuthSignIn,
+        Capability::Notify,
+        Capability::TransfersOffer,
+        Capability::LinksOpen,
+        Capability::HostTerminalsOpen,
+        Capability::HostTerminalsRead,
+        Capability::HostTerminalsReveal,
     ];
 
     /// The name used in the generated capability table and in `access.log`.
@@ -87,6 +148,26 @@ impl Capability {
             Capability::OverlayOpen => "overlay.open",
             Capability::FrameEdit => "frame.edit",
             Capability::DaemonStop => "daemon.stop",
+            Capability::PluginRead => "plugin.read",
+            Capability::PluginManage => "plugin.manage",
+            Capability::PluginInstall => "plugin.install",
+            Capability::PluginLink => "plugin.link",
+            Capability::ViewUse => "view.use",
+            Capability::ActionUse => "action.use",
+            Capability::CommandRun => "command.run",
+            Capability::PluginSelf => "plugin.self",
+            Capability::ProcessSpawn => "process.spawn",
+            Capability::FilesRead => "files.read",
+            Capability::FilesWrite => "files.write",
+            Capability::FilesOutside => "files.outside",
+            Capability::NetPublic => "net.public",
+            Capability::OAuthSignIn => "oauth.signIn",
+            Capability::Notify => "notify",
+            Capability::TransfersOffer => "transfers.offer",
+            Capability::LinksOpen => "links.open",
+            Capability::HostTerminalsOpen => "host.terminals.open",
+            Capability::HostTerminalsRead => "host.terminals.read",
+            Capability::HostTerminalsReveal => "host.terminals.reveal",
         }
     }
 }
@@ -105,4 +186,8 @@ pub enum Target {
     /// The method acts on a project's layout and names these terminals and nodes in it. Every one must be in that
     /// project's layout, or the target does not resolve: the call is refused as for an unknown target.
     Layout { project: ProjectId, items: Vec<LayoutItem> },
+    /// The method acts on one installed plugin.
+    Plugin(PluginId),
+    /// The method acts on one view placement; the daemon looks up its plugin, project and place.
+    View(PlacementId),
 }

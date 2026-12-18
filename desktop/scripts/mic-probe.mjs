@@ -1,4 +1,4 @@
-// The microphone check (D13): a daemon started the way the service starts it records one second in one of its tabs,
+// The microphone check: a daemon started the way the service starts it records one second in one of its tabs,
 // and this prints the loudest sample. Nothing is stored: the sound goes through a FIFO into this process, which keeps
 // only the peak. A recording that is refused or hears nothing is reported as a failure with the tab's own words, never
 // as silence.

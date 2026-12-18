@@ -4,7 +4,18 @@
 
 import type { Overlay, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 
-export type Stack = { shown: boolean; top: number | null; keys: boolean }
+/**
+ * An overlay's id in the stack: its terminal's id, or its plugin view's placement negated. Both are numbered from 1,
+ * so the two never meet, and the stack's rules read the same for either.
+ */
+export type OverlayId = number
+
+export const overlayId = (o: Overlay): OverlayId => ('terminal' in o ? o.terminal : -o.placement)
+
+/** The placement of a view's overlay id; null for a terminal's. */
+export const placementOf = (id: OverlayId): number | null => (id < 0 ? -id : null)
+
+export type Stack = { shown: boolean; top: OverlayId | null; keys: boolean }
 
 export const EMPTY: Stack = { shown: false, top: null, keys: false }
 
@@ -55,25 +66,26 @@ export function onLayout(
 ): Stack {
   const top = after.at(-1) ?? null
   if (top === null) return EMPTY
-  const was = new Set(before.map((o) => o.terminal))
-  if (!was.has(top.terminal)) {
+  const id = overlayId(top)
+  const was = new Set(before.map(overlayId))
+  if (!was.has(id)) {
     const o = top.opener
-    if (me.opened.has(top.terminal) || (o.kind === 'client' && o.connection === me.connection)) {
-      return { shown: true, top: top.terminal, keys: true }
+    if (me.opened.has(id) || (o.kind === 'client' && o.connection === me.connection)) {
+      return { shown: true, top: id, keys: true }
     }
-    if (o.kind === 'client') return { shown: s.shown, top: top.terminal, keys: false }
-    return { shown: true, top: top.terminal, keys: false }
+    if (o.kind === 'client') return { shown: s.shown, top: id, keys: false }
+    return { shown: true, top: id, keys: false }
   }
-  if (top.terminal === s.top) return s
-  const oldTopGone = s.top !== null && !after.some((x) => x.terminal === s.top)
+  if (id === s.top) return s
+  const oldTopGone = s.top !== null && !after.some((x) => overlayId(x) === s.top)
   if (oldTopGone) {
     const keys = s.shown && s.keys && (ended === 'here' || ended === 'itself')
-    return { shown: s.shown, top: top.terminal, keys }
+    return { shown: s.shown, top: id, keys }
   }
   // Raised from below: by this window's person (an entry's key), shown with the keys; by anyone else, shown where the
   // stack was, without them.
-  if (me.opened.has(top.terminal)) return { shown: true, top: top.terminal, keys: true }
-  return { shown: s.shown, top: top.terminal, keys: false }
+  if (me.opened.has(id)) return { shown: true, top: id, keys: true }
+  return { shown: s.shown, top: id, keys: false }
 }
 
 /** An overlay's size in percent of the window: its opener's, else the setting's, kept within 40 to 100. */
@@ -93,7 +105,7 @@ export function outOfSight(
 ): { count: number; needs: boolean } {
   const hidden = s.shown ? [] : overlays
   const needs = hidden.some((o) => {
-    const t = tabs.get(o.terminal)
+    const t = 'terminal' in o ? tabs.get(o.terminal) : undefined
     return t !== undefined && needsYou(t)
   })
   return { count: hidden.length, needs }

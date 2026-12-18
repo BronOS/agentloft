@@ -4,7 +4,9 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft overlay [--size 40-100] [--title <t>] [--project <path>] [--wait [--button id=Label]...] -- <argv...>
        aloft overlay [...] --agent <id> [--model <m>] [--effort <e>]
        aloft overlay close <terminal>
-       aloft service install [--daemon <path>] | uninstall | status";
+       aloft service install [--daemon <path>] | uninstall | status
+       aloft plugin link|install|list|status|log|restart|enable|disable|uninstall ... (aloft plugin for more)
+       aloft [--stdin] <command> [args...]   a plugin's own command (--stdin: send stdin, read to its end)";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -17,7 +19,43 @@ async fn main() {
             std::process::exit(code);
         }
         Some("service") => service(&args[1..]),
+        Some("plugin") => plugin(&args[1..]).await,
+        Some(name) if !aloft::CORE_COMMANDS.contains(&name) => command(name, &args[1..]).await,
         _ => fail(USAGE),
+    }
+}
+
+async fn plugin(args: &[String]) {
+    let cmd = aloft::plugin::parse(args).unwrap_or_else(|usage| {
+        eprintln!("{usage}");
+        std::process::exit(2)
+    });
+    let (socket, token) = daemon();
+    let mut out = std::io::stdout();
+    if let Err(e) = aloft::plugin::execute(cmd, &socket, &token, &mut out, &mut aloft::plugin::Terminal).await {
+        fail(&e);
+    }
+}
+
+/// A plugin's command; usage when no plugin has one by that name. `--stdin` first reads stdin to its end, before
+/// anything connects; without it the command gets none.
+async fn command(name: &str, args: &[String]) {
+    let (name, args, stdin) = match (name, args.split_first()) {
+        ("--stdin", Some((name, rest))) => {
+            let stdin = aloft::command::read_stdin(&mut std::io::stdin()).unwrap_or_else(|e| fail(&e));
+            (name.as_str(), rest, Some(stdin))
+        }
+        (name, _) => (name, args, None),
+    };
+    if !aloft::command::is_command_name(name) {
+        fail(USAGE);
+    }
+    let (socket, token) = daemon();
+    let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+    match aloft::command::fall_through(&socket, &token, name, args, stdin, &mut out, &mut err).await {
+        Ok(Some(code)) => std::process::exit(code),
+        Ok(None) => fail(USAGE),
+        Err(e) => fail(&e),
     }
 }
 
@@ -90,6 +128,6 @@ fn service(args: &[String]) {
 }
 
 fn fail(message: &str) -> ! {
-    eprintln!("aloft: {message}");
+    eprintln!("aloft: {}", aloft::said(message));
     std::process::exit(if message == USAGE { 2 } else { 1 });
 }

@@ -75,6 +75,7 @@ pub(crate) fn state(d: &Arc<SqlDomains>) -> State {
         agent_tokens: not_built,
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
+        plugins: crate::plugins::Hub::fake(),
     };
     State::new(Spawner::none(), ports)
 }
@@ -238,7 +239,7 @@ async fn every_domain_survives_a_reopen() {
     let clock = clock();
     let before = {
         let d = Arc::new(SqlDomains::open(data.path(), clock.clone()).unwrap());
-        let s = state(&d);
+        let s = Arc::new(state(&d));
         let router = crate::router();
         let caller = Caller::new(Identity::LocalShell, ConnectionId(1), outbox(&d, Identity::LocalShell));
         let call = |method: &str, params: Value| router.dispatch(&s, &caller, method, params).unwrap();
@@ -247,7 +248,13 @@ async fn every_domain_survives_a_reopen() {
         let gone = call("project.add", json!({ "folder": folder(&work, "gone") }));
         call("project.update", json!({ "project": a["id"], "name": "Alpha", "color": "red" }));
         call("project.update", json!({ "project": b["id"], "open": false }));
-        call("project.remove", json!({ "project": gone["id"] }));
+        // Answered later (it waits for the plugins' backends that served it); with none, done on its first poll.
+        let ask = crate::router::Ask::default();
+        let remove = json!({ "project": gone["id"] });
+        match router.handle(&s, &caller, "project.remove", remove, ask).answer {
+            crate::router::Answer::Later { future, .. } => future.await.0.unwrap(),
+            crate::router::Answer::Now(out) => out.unwrap(),
+        };
         call("settings.set", json!({ "key": "theme", "value": "sage" }));
         call("settings.set", json!({ "key": "termSize", "value": 15 }));
         call(
@@ -375,6 +382,37 @@ fn layout_of(d: &SqlDomains, p: &ProjectId) -> agentloft_protocol::ProjectLayout
     d.snapshot(&AllRunning, &mut || 0).layouts.into_iter().find(|l| &l.project == p).expect("its layout")
 }
 
+/// D86: the folder a plugin's terminal runs in is kept; a restart runs there while it is still a folder.
+#[test]
+fn a_terminals_folder_survives_a_reopen() {
+    use crate::ports::{Model, NewTerminal, Records};
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (p, id, inner);
+    {
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        p = d.add(folder(&root, "a")).unwrap().id;
+        inner = folder(&root, "a/web");
+        let new = NewTerminal {
+            cwd: Some(inner.clone()),
+            ..NewTerminal::tab(&p, crate::ports::Launch::Shell, None, &Identity::LocalShell)
+        };
+        id = match d.create_terminal(new).unwrap() {
+            crate::ports::Created::New(r) => r.id,
+            other => panic!("{other:?}"),
+        };
+    }
+    let d = Arc::new(SqlDomains::open(data.path(), clock()).unwrap());
+    let record = d.terminal_records().into_iter().find(|r| r.id == id).unwrap();
+    assert_eq!(record.cwd.as_deref(), Some(inner.as_path()));
+    let s = state(&d);
+    assert_eq!(s.dir_of(&record), Some(inner.clone()));
+    std::fs::remove_dir(&inner).unwrap();
+    assert_eq!(s.dir_of(&record), Some(root.path().join("a")), "gone: the project's folder");
+    let plain = shell(&d, &p);
+    assert_eq!(d.terminal_records().into_iter().find(|r| r.id == plain).unwrap().cwd, None);
+}
+
 #[test]
 fn a_layout_survives_a_reopen() {
     use crate::ports::{LayoutChange, Layouts};
@@ -386,7 +424,7 @@ fn a_layout_survives_a_reopen() {
         let d = SqlDomains::open(data.path(), clock()).unwrap();
         p = d.add(folder(&root, "a")).unwrap().id;
         let [a, b, c, e, f] = [(); 5].map(|_| shell(&d, &p));
-        d.change(&p, moved(b, MoveTo::Beside { pane: a, side: Side::Right })).unwrap();
+        d.change(&p, moved(b, MoveTo::Beside { pane: a.into(), side: Side::Right })).unwrap();
         d.change(
             &p,
             moved(c, MoveTo::Into { target: agentloft_protocol::LayoutItem::Terminal { terminal: a }, before: None }),
@@ -438,7 +476,7 @@ fn a_broken_layout_loads_into_the_bottom_panel() {
     let d = SqlDomains::open(data.path(), clock()).unwrap();
     let l = layout_of(&d, &p);
     assert_eq!(l.layout.main, vec![Top::Pane { terminal: ids[0] }], "the gone pane is dropped");
-    let bottom = |ts: &[TerminalId]| ts.iter().map(|&terminal| Docked { terminal, entry: None }).collect::<Vec<_>>();
+    let bottom = |ts: &[TerminalId]| ts.iter().map(|&terminal| Docked::terminal(terminal)).collect::<Vec<_>>();
     assert_eq!(l.layout.bottom, bottom(&ids[1..]), "a terminal with no place goes to the bottom panel");
     assert_eq!(l.repaired, ids[1..].to_vec(), "and is named");
     let lq = layout_of(&d, &q);

@@ -1,0 +1,212 @@
+// Settings › Plugins › Installed: every plugin with its switch for this project, what needs the owner (an update that
+// asks for more, a moved tag, a revoked or stopped plugin), and Add (from a folder, git, Discover).
+
+import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import type { ReactNode } from 'react'
+import { why } from '../../context.ts'
+import { navigate } from '../../router.ts'
+import { Icon, Notice } from '../../ui/kit.tsx'
+import { Menu, MenuItem } from '../../ui/menu.tsx'
+import { toast } from '../../ui/toast.tsx'
+import { Head, Switch } from '../parts.tsx'
+import { PluginIcon, SourceLine } from './Approve.tsx'
+import { stageThen, useFlows, type FlowEnv } from './flows.tsx'
+import type { PluginInfo } from './shapes.ts'
+import './plugins.css'
+
+const go = (sub?: string) => navigate(sub ? { page: 'settings', section: 'plugins', sub } : { page: 'settings', section: 'plugins' })
+
+export function PluginTabs({ at, installed }: { at: 'installed' | 'discover'; installed: number }): ReactNode {
+  return (
+    <nav className="al-tabs plug-tabs" aria-label="Plugins">
+      <a
+        href="/settings/plugins"
+        aria-current={at === 'installed' ? 'page' : undefined}
+        onClick={(e) => {
+          e.preventDefault()
+          go()
+        }}
+      >
+        Installed <span className="al-badge al-quiet">{installed}</span>
+      </a>
+      <a
+        href="/settings/plugins/discover"
+        aria-current={at === 'discover' ? 'page' : undefined}
+        onClick={(e) => {
+          e.preventDefault()
+          go('discover')
+        }}
+      >
+        Discover
+      </a>
+    </nav>
+  )
+}
+
+export function AddMenu({ open, trusted }: { open: ReturnType<typeof useFlows>['open']; trusted: boolean }): ReactNode {
+  return (
+    <Menu
+      label="Add a plugin"
+      trigger={(t) => (
+        <button type="button" {...t}>
+          <Icon name="plus" />
+          Add
+          <Icon name="chev" />
+        </button>
+      )}
+    >
+      {/* A linked folder runs its code as the owner: only from the trusted device (the desktop app) or the local shell.
+          Where it can be done goes on a line of its own, so the menu's width never clips the item's name. */}
+      <MenuItem onSelect={() => open({ kind: 'folder' })} disabled={!trusted} className={trusted ? undefined : 'add-folder'}>
+        <Icon name="folder" />
+        {trusted ? (
+          <span className="al-lbl">From a folder on this computer…</span>
+        ) : (
+          <span className="two">
+            <span>From a folder on this computer…</span>
+            <small>
+              In the desktop app, or <code>aloft plugin link</code>
+            </small>
+          </span>
+        )}
+      </MenuItem>
+      <MenuItem onSelect={() => open({ kind: 'git' })}>
+        <Icon name="git" />
+        <span className="al-lbl">From a git URL…</span>
+      </MenuItem>
+      <MenuItem onSelect={() => navigate({ page: 'settings', section: 'plugins', sub: 'discover' })}>
+        <Icon name="search" />
+        <span className="al-lbl">From Discover</span>
+      </MenuItem>
+    </Menu>
+  )
+}
+
+/** What a plugin's row or page says needs the owner: revoked, waiting for approval, a moved tag. */
+export function PluginNotices({ p, env, open }: { p: PluginInfo; env: FlowEnv; open: ReturnType<typeof useFlows>['open'] }): ReactNode {
+  const out: ReactNode[] = []
+  if (p.state === 'revoked')
+    out.push(
+      <Notice key="revoked" tone="error" title={`${p.name} was withdrawn`}>
+        {p.revokedReason ?? 'Its index withdrew this version, so agentloft stopped it.'}
+      </Notice>,
+    )
+  if (p.state === 'needsApproval')
+    out.push(
+      <Notice
+        key="approve"
+        tone="warn"
+        title={`${p.name} waits for your approval`}
+        actions={[{ label: 'Review…', primary: true, onClick: () => stageThen(env.api, open, { kind: 'update', plugin: p.id }, why) }]}
+      >
+        It asks for more than you approved, so it does not run until you look.
+      </Notice>,
+    )
+  if (p.tagMoved && p.source.kind !== 'linked') {
+    const src = p.source
+    out.push(
+      <Notice
+        key="moved"
+        tone="warn"
+        title={`The tag ${src.tag} moved`}
+        actions={[{ label: `Review ${p.tagMoved.commit}…`, onClick: () => open({ kind: 'git', url: src.url, tag: src.tag }) }]}
+      >
+        {`${src.url.replace(/^https:\/\//, '')} now has ${src.tag} at ${p.tagMoved.commit}. You installed it at ${src.commit}, and that is what keeps running: agentloft never follows a moved tag.`}
+      </Notice>,
+    )
+  }
+  return out.length ? out : null
+}
+
+export function Installed({
+  plugins,
+  env,
+  trusted,
+  stopped = new Set(),
+}: {
+  plugins: readonly PluginInfo[]
+  env: FlowEnv
+  /** This device is the trusted one (a linked folder only from there). */
+  trusted: boolean
+  stopped?: ReadonlySet<string>
+}): ReactNode {
+  const { open, node } = useFlows(env)
+  const here = env.project
+  const toggle = (p: PluginInfo, project: ProjectId, on: boolean) =>
+    void env.api.enable(p.id, project, on).catch((e: unknown) => toast(`Not changed: ${why(e)}`, { error: true }))
+  const updates = plugins.filter((p) => p.update)
+  return (
+    <>
+      <Head
+        title="Plugins"
+        sub={`${plugins.length} installed.${here ? ` The switch turns a plugin on or off in ${here.name}; its page has the rest.` : ''}`}
+        right={<AddMenu open={open} trusted={trusted} />}
+      />
+      <PluginTabs at="installed" installed={plugins.length} />
+      {updates.map((p) => (
+        <div key={p.id} className="pl-update">
+          <Notice
+            tone={p.update!.widens ? 'warn' : 'info'}
+            icon="download"
+            title={`Update ready: ${p.name} ${p.update!.version}${p.update!.widens ? ' asks for more' : ''}`}
+            actions={[
+              {
+                label: p.update!.widens ? 'Review the update…' : 'Update',
+                primary: true,
+                onClick: () => stageThen(env.api, open, { kind: 'update', plugin: p.id }, why),
+              },
+            ]}
+          >
+            {p.update!.widens ? `${p.version} keeps running until you look.` : 'Same permissions as before.'}
+          </Notice>
+        </div>
+      ))}
+      {plugins.length === 0 ? (
+        <div className="al-empty">
+          <b>No plugins yet</b>
+          <span>Find one in Discover, or add one from git or a folder.</span>
+        </div>
+      ) : (
+        <div className="al-set-card">
+          {plugins.map((p) => (
+            <div key={p.id} className="pl-item">
+              <div className="pl-row">
+                <PluginIcon icon={p.icon} />
+                <div className="t">
+                  <b>{p.name}</b>
+                  {p.description ? <small>{p.description}</small> : null}
+                  {p.source.kind !== 'index' ? <SourceLine source={p.source} /> : null}
+                </div>
+                {stopped.has(p.id) ? (
+                  <span className="al-chip" data-tone="error">
+                    Stopped
+                  </span>
+                ) : here ? (
+                  <label className="here">
+                    <span>{`On in ${here.name}`}</span>
+                    <Switch checked={p.on.includes(here.id)} onChange={(e) => toggle(p, here.id, e.target.checked)} aria-label={`${p.name} on in ${here.name}`} />
+                  </label>
+                ) : (
+                  <span />
+                )}
+                <a
+                  className="al-btn al-small al-ghost"
+                  href={`/settings/plugin/${encodeURIComponent(p.id)}`}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    navigate({ page: 'settings', section: 'plugin', sub: p.id })
+                  }}
+                >
+                  Settings
+                  <Icon name="chevr" />
+                </a>
+              </div>
+              <PluginNotices p={p} env={env} open={open} />
+            </div>
+          ))}
+        </div>
+      )}
+      {node}
+    </>
+  )
+}

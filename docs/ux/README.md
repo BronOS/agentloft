@@ -21,7 +21,12 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
 - `screens/`: `main.html` (the window: tabs on top, a split or a tab group as one tab with a ▾ list, the panels, the overlay stack), `settings.html` (settings
   and plugins), `access.html` (machines, devices, sign-in, guests), `browser.html` and `desktop.html` (the desktop
   app's first run and the system's confirmation).
-- `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip.
+- `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip. Step 3.3
+  adds `manifests.js` (the mock plugins' manifests and the permission words generated from them) and `view.html` (a
+  mock plugin page, one variant per `?v=`, loaded in every view frame).
+- Step 3.3's plugin screens are in `main.html` (views, frames, overlays, the palette, the bar slot) and `settings.html`
+  (adding, approving, updating, the plugin page); `index.html` links each one. Their pages have their own strip of
+  links.
 - `open-questions.md`: the three questions, now answered (D-3 to D-5). `directions.md` and `directions/`: the Step 5
   directions, kept as the record of why C was chosen.
 - `brief.md`, `findings.md`, `findings-detail.md`: the run's brief and the v1 findings it designed against. The ADR
@@ -43,6 +48,10 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
   setting's own row (D-5), never through a gear per card, a "This Project" page or a filter.
 - **Plugins:** Installed and Discover are separate places. Install shows the permissions in plain words, turns the
   plugin on in the current project, and gives a next step and an "it works" check.
+- **Plugin views** sit in a frame core draws: its header names the plugin first, then the plugin's title, badge and
+  meta, then the plugin's buttons in their own group, core's ✕ last. Loading, restarting, stopped and "left its page"
+  are core's, in the frame; the page stays in place while the backend is down. Approval words are generated from the
+  manifest, never written per plugin.
 - **Terminal buttons** from plugins show on hover in the plugin's corner, with no cap, and ⌘. lists them from the
   keyboard. The latest reply comes from the adapter (D-4).
 - **Contrast:** text at least 4.5:1 on every surface and marks at least 3:1, in both themes and both schemes. A new

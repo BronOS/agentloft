@@ -7,7 +7,7 @@ import { Client } from '@agentloft/sdk/client.ts'
 import { connect } from 'node:net'
 import WebSocket from 'ws'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 
@@ -23,9 +23,33 @@ export interface Sandbox {
   data: string
   env: Record<string, string>
   done(): void
+  /** A process on this sandbox: what it writes after `done` (a daemon's last WAL page, its log) goes when it exits. */
+  track(p: ChildProcess): void
+}
+
+/** How old a sandbox of this fixture must be before a later run removes it: no run lasts this long. */
+const STALE_MS = 3 * 60 * 60 * 1000
+let swept = false
+
+/** Removes this fixture's sandboxes that a run stopped before its cleanup (a timeout, a kill) left behind: only those
+ * with its own layout (`h` and the data folder beside it), and only when hours old, so no live run loses its folder. */
+function sweepStale() {
+  if (swept) return
+  swept = true
+  for (const name of readdirSync('/tmp')) {
+    if (!name.startsWith('al-e2e-')) continue
+    const dir = join('/tmp', name)
+    try {
+      if (Date.now() - statSync(dir).mtimeMs < STALE_MS || !existsSync(join(dir, 'h'))) continue
+      removeTree(dir)
+    } catch {
+      // Another run's, or gone meanwhile.
+    }
+  }
 }
 
 export function sandbox(): Sandbox {
+  sweepStale()
   const dir = mkdtempSync('/tmp/al-e2e-')
   const home = join(dir, 'h')
   // A space and a colon, as in macOS's "Application Support": the socket path must never pass through a URL.
@@ -42,7 +66,18 @@ export function sandbox(): Sandbox {
     AGENTLOFT_DAEMON: BIN.daemon,
     AGENTLOFT_ALOFT: BIN.aloft,
   })
-  return { dir, home, data, env, done: () => rmSync(dir, { recursive: true, force: true }) }
+  let ended = false
+  return {
+    dir,
+    home,
+    data,
+    env,
+    done: () => {
+      ended = true
+      removeTree(dir)
+    },
+    track: (p) => void p.once('exit', () => ended && removeTree(dir)),
+  }
 }
 
 export async function freePort(): Promise<number> {
@@ -56,9 +91,10 @@ export async function freePort(): Promise<number> {
   })
 }
 
-/** A daemon on the sandbox's data; it ends with the test (its stdin closes). */
-export async function daemon(sb: Sandbox, port: number): Promise<ChildProcess & { log(): string }> {
-  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin'], { env: sb.env, stdio: ['pipe', 'ignore', 'pipe'] })
+/** A daemon on the sandbox's data; it ends with the test (its stdin closes). `args` adds flags (`--plugin-test`). */
+export async function daemon(sb: Sandbox, port: number, args: string[] = []): Promise<ChildProcess & { log(): string }> {
+  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin', ...args], { env: sb.env, stdio: ['pipe', 'ignore', 'pipe'] })
+  sb.track(child)
   let err = ''
   child.stderr!.on('data', (b: Buffer) => (err += b.toString()))
   Object.assign(child, { log: () => err })
@@ -74,11 +110,13 @@ export async function daemon(sb: Sandbox, port: number): Promise<ChildProcess & 
 
 export async function launch(sb: Sandbox, args: string[] = []): Promise<ElectronApplication> {
   const show = process.env.AGENTLOFT_E2E_SHOW === '1' || process.platform === 'darwin'
-  return electron.launch({
+  const app = await electron.launch({
     args: [join(import.meta.dirname, '..'), ...(show ? [] : ['--ozone-platform=headless']), ...args],
     env: sb.env,
     cwd: sb.dir,
   })
+  sb.track(app.process())
+  return app
 }
 
 /** Runs `fn(arg)` in the page as during a click (transient user activation), the way the app's own buttons call the
@@ -210,4 +248,19 @@ export async function windowAt(app: ElectronApplication, prefix: string): Promis
       ...app.windows().map((w) => w.waitForEvent('framenavigated', { timeout: 0 }).catch(() => {})),
     ])
   }
+}
+
+/** Removes a throwaway folder. The daemon installs the plugin host's runtime read-only, so the folders get their write
+ * bit back first, or the removal stops at them. */
+function removeTree(dir: string) {
+  const writable = (d: string) => {
+    chmodSync(d, 0o700)
+    for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) writable(join(d, e.name))
+  }
+  try {
+    writable(dir)
+  } catch {
+    // Gone already, or not ours to change: the removal says which.
+  }
+  rmSync(dir, { recursive: true, force: true })
 }

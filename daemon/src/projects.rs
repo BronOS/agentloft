@@ -18,9 +18,14 @@ pub fn register(r: &mut Router<State>) {
         let record = state.project_store.update(&p.project, change)?;
         Ok::<ProjectInfo, HandlerError>(record.info())
     });
-    r.add::<ProjectRemove>(|state: &State, _, p| {
-        remove(state, &p.project)?;
-        Ok(Empty {})
+    // Answered later: the plugins' backends that served it are stopped and waited for (up to their stop grace) before
+    // the project goes. With none to wait for it is done at once.
+    r.add_later::<ProjectRemove>(crate::router::Limit::taking(90), |state, _, p| {
+        let state = state.clone();
+        futures_util::FutureExt::boxed(async move {
+            remove(&state, &p.project).await?;
+            Ok(Empty {})
+        })
     });
 }
 
@@ -69,9 +74,32 @@ fn check(folder: &Path) -> Result<(), HandlerError> {
     Ok(())
 }
 
-/// `project.remove`, in its order: retire the project (from now on nothing new lands in it), end its guests and
-/// revoke its invites through the one revoke path, delete its rows, then kill its terminals.
-fn remove(state: &State, project: &ProjectId) -> Result<(), HandlerError> {
+/// `project.remove`, in its order: its plugins' backends there stop, and are waited for, while the project is all
+/// still there (a stop hook has its files and storage; a turn-off held keeps them from starting again); then the
+/// project is retired (from now on nothing new lands in it), its guests end and its invites go through the one revoke
+/// path, its plugins are taken off it, its rows are deleted, and its terminals are killed. With a backend to wait for,
+/// all of it from the stop on runs in its own task: a caller that goes away meanwhile leaves nothing half done.
+async fn remove(state: &std::sync::Arc<State>, project: &ProjectId) -> Result<(), HandlerError> {
+    if state.model.project(project).is_none() {
+        return Err(crate::ports::DomainError::NotFound.into());
+    }
+    let stopping = crate::handlers::plugin::manage::project_removing(state, project);
+    if stopping.none() {
+        return finish_removal(state, project, stopping);
+    }
+    let (state, project) = (state.clone(), project.clone());
+    let task = tokio::spawn(async move {
+        let stopped = stopping.wait().await;
+        finish_removal(&state, &project, stopped)
+    });
+    task.await.unwrap_or_else(|_| Err(HandlerError::failed("the removal stopped")))
+}
+
+fn finish_removal(
+    state: &State,
+    project: &ProjectId,
+    stopped: crate::handlers::plugin::manage::RemovalStops,
+) -> Result<(), HandlerError> {
     state.project_store.retire(project)?;
     // Before the delete, which takes the guests out of memory: after it nothing would close their connections. So a
     // delete that fails leaves them ended, which fails closed.
@@ -79,6 +107,8 @@ fn remove(state: &State, project: &ProjectId) -> Result<(), HandlerError> {
         // The rows go below either way, and with them every grant of the project's guests.
         eprintln!("project.remove: ending the guests of {}: {e:?}", project.0);
     }
+    // Before the delete too: a delete that fails leaves the plugins off there, which fails closed.
+    crate::handlers::plugin::manage::project_removed(state, project, stopped);
     state.project_store.remove(project)?;
     // Only once the delete is committed: a failed one leaves every tab as it was.
     crate::ports::Terminals::close_project(state, project);
@@ -163,16 +193,16 @@ mod tests {
         assert_eq!(s.model.snapshot(&crate::domain::AllRunning, &mut || 0).projects.len(), 1);
     }
 
-    #[test]
-    fn remove_takes_the_project_and_its_tabs() {
-        let s = state();
+    #[tokio::test]
+    async fn remove_takes_the_project_and_its_tabs() {
+        let s = Arc::new(state());
         let root = tempfile::tempdir().unwrap();
         let p = add(&s, root.path().to_str().unwrap(), None).unwrap().id;
         s.records.create_tab(&p, crate::ports::Launch::Shell, None, &crate::access::Identity::LocalShell).unwrap();
-        remove(&s, &p).unwrap();
+        remove(&s, &p).await.unwrap();
         assert_eq!(s.model.project(&p), None);
         assert!(s.model.terminal_records().is_empty());
-        assert!(remove(&s, &p).is_err(), "a second remove finds nothing");
+        assert!(remove(&s, &p).await.is_err(), "a second remove finds nothing");
     }
 
     #[tokio::test]
@@ -196,15 +226,17 @@ mod tests {
             agent_tokens: not_built,
             clock: Arc::new(crate::ports::SystemClock),
             layouts: d.clone(),
+            plugins: crate::plugins::Hub::fake(),
         };
         let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));
-        let s = State::new(Spawner { backend: Some(Arc::new(backend)), grid, env: Arc::new(Vec::new) }, ports);
+        let s =
+            Arc::new(State::new(Spawner { backend: Some(Arc::new(backend)), grid, env: Arc::new(Vec::new) }, ports));
         let root = tempfile::tempdir().unwrap();
         let p = add(&s, root.path().to_str().unwrap(), None).unwrap().id;
         let shell = crate::ports::Launch::Shell;
         let id = s.open(&p, shell, None, &crate::access::Identity::LocalShell, 80, 24).unwrap();
         assert!(s.terminal(id).is_some());
-        remove(&s, &p).unwrap();
+        remove(&s, &p).await.unwrap();
         assert!(s.terminal(id).is_none(), "out of the registry at once");
         assert_eq!(log.kills(), 1, "its program hung up");
         assert!(s.model.terminal_records().is_empty());

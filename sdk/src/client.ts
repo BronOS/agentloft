@@ -31,11 +31,14 @@ export class ProtocolError extends Error {
   readonly retryMs: number | undefined
   /** With `failed` from a layout change only: why it changed nothing. */
   readonly refusal: LayoutRefusal | undefined
-  constructor(code: ErrorCode, message: string, retryMs?: number, refusal?: LayoutRefusal) {
+  /** The daemon's word a program can match (`notBuilt`, `backendDown`, …), when it gave one. */
+  readonly reason: string | undefined
+  constructor(code: ErrorCode, message: string, retryMs?: number, refusal?: LayoutRefusal, reason?: string) {
     super(`${code}: ${message}`)
     this.code = code
     this.retryMs = retryMs
     this.refusal = refusal
+    this.reason = reason
   }
 }
 
@@ -69,6 +72,11 @@ export const SNAPSHOT_TOPICS: ReadonlySet<string> = new Set([
   'terminal.changed',
   'settings.changed',
   'access.changed',
+  'plugin.changed',
+  'plugin.removed',
+  'action.changed',
+  'view.changed',
+  'view.removed',
 ])
 
 export class Client {
@@ -245,7 +253,7 @@ export class Client {
     if (!pending) return
     this.#pending.delete(msg.id)
     if (msg.type === 'response') pending.resolve(msg.result)
-    else pending.reject(new ProtocolError(msg.error.code, msg.error.message, msg.error.retryMs, msg.error.refusal))
+    else pending.reject(new ProtocolError(msg.error.code, msg.error.message, msg.error.retryMs, msg.error.refusal, msg.error.reason))
   }
 
   #onEvent(topic: string, data: unknown, seq: number): void {

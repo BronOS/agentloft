@@ -1,6 +1,7 @@
 # 0011. Child tokens and isolated agent work
 
-Status: accepted (2026-12-15, open questions round)
+Status: accepted (2026-12-15, open questions round). Refined by ADR 0024: a plugin's host has no token (it is known
+by its pipes), its children do; "guest-originated" is a call's cause, which is cooperative.
 
 ## Context
 A process the daemon spawns for a plugin (an Ask-style `claude -p`) has no terminal token, so `aloft` inside it would

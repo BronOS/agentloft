@@ -1,0 +1,8 @@
+main { padding: 12px; font: 13px/1.4 var(--al-font-ui, system-ui); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 12px; }
+dt { color: var(--al-subtle, #888); }
+dd { margin: 0; }
+section { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+iframe { width: 40px; height: 40px; border: 1px solid var(--al-line, #ccc); }
+[role='dialog'] { border: 1px solid var(--al-line, #ccc); padding: 8px; }
+#log { max-height: 120px; overflow: auto; font-family: var(--al-font-mono, monospace); }

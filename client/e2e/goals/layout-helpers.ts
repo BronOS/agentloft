@@ -6,17 +6,20 @@ import { mkdirSync } from 'node:fs'
 import { type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { Client } from '@agentloft/sdk/client.ts'
 import type {
-  Item,
   Launch,
-  Layout,
   MenuEntry,
   MoveTo,
   ProjectId,
   StateSnapshot,
   TabInfo,
   TerminalId,
-  Top,
 } from '@agentloft/sdk/protocol.gen.ts'
+import {
+  terminalsOnly,
+  type TerminalItem as Item,
+  type TerminalLayout as Layout,
+  type TerminalTop as Top,
+} from '@agentloft/sdk/layout.ts'
 import { secretOf, type Daemon } from '../fixture.ts'
 import { expect } from './helpers.ts'
 
@@ -27,7 +30,7 @@ export async function layoutOf(client: Client, project: ProjectId): Promise<{ re
   const snapshot = await client.call('state.sync', {})
   const found = snapshot.layouts.find((l) => l.project === project)
   if (!found) throw new Error(`no layout for ${project}`)
-  return { rev: found.rev, layout: found.layout }
+  return { rev: found.rev, layout: terminalsOnly(found.layout) }
 }
 
 /** Waits until the project's layout passes `check`; answers it. A wait for a state, never for a time. */

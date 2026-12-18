@@ -55,6 +55,9 @@ function snapshot(seq: number): StateSnapshot {
     settings: null,
     access: null,
     recent: [],
+    plugins: [],
+    views: [],
+    actions: [],
   }
 }
 

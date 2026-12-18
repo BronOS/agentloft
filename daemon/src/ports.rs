@@ -34,12 +34,13 @@
 
 pub mod fake;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use agentloft_protocol::{
     AgentId, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem, LayoutRefusal, MoveTo,
-    NodeId, Opener, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind,
-    Target, TerminalId, WireError,
+    NodeId, Opener, PlacementId, PluginId, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings,
+    StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
 };
 
 pub use agentloft_protocol::{Launch, TabState};
@@ -127,6 +128,8 @@ pub struct TerminalRecord {
     pub agent: Option<AgentId>,
     /// The header its opener set; its buttons are memory only.
     pub frame: Option<Frame>,
+    /// The folder it runs in, when its opener named one inside a grant; none: its project's folder.
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 /// A tab's title: the person's, else its opener's (the frame's), else the program's (`program`), else what it runs.
@@ -203,6 +206,8 @@ pub struct NewTerminal {
     /// The New tab menu entry it opens, for a panel or an overlay: one already running there is answered instead.
     pub entry: Option<EntryId>,
     pub agent: Option<AgentId>,
+    /// A folder inside a grant, already through the fence; none: the project's folder.
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 impl NewTerminal {
@@ -217,6 +222,7 @@ impl NewTerminal {
             at: At::Main(MoveTo::Tab { before: None }),
             entry: None,
             agent: None,
+            cwd: None,
         }
     }
 
@@ -232,7 +238,10 @@ pub fn frame_by(who: &Identity) -> FrameBy {
     match who {
         Identity::Agent { terminal } => FrameBy::Agent { terminal: *terminal },
         Identity::LocalShell => FrameBy::Shell,
-        Identity::Owner { .. } | Identity::Guest { .. } => FrameBy::Person,
+        // A plugin never reaches the frame methods (the router's rule); a terminal it opens is framed as a person's.
+        Identity::Owner { .. } | Identity::Guest { .. } | Identity::Plugin { .. } | Identity::PluginChild { .. } => {
+            FrameBy::Person
+        }
     }
 }
 
@@ -447,6 +456,30 @@ pub trait Model: Send + Sync {
     fn project(&self, id: &ProjectId) -> Option<ProjectRecord>;
     /// Every tab, in tab order.
     fn terminal_records(&self) -> Vec<TerminalRecord>;
+    /// Ticks after every project change the model announces (added, renamed, recoloured, opened, closed, removed).
+    fn project_changes(&self) -> tokio::sync::watch::Receiver<u64>;
+    /// Ticks after every `layout.changed` (a terminal or a view placed, moved or gone). A model without one never ticks.
+    fn layout_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        tokio::sync::watch::channel(0).1
+    }
+    /// Ticks after every `layout.changed` and `terminal.changed` (a tab's title or state). A model without one never
+    /// ticks.
+    fn terminal_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        tokio::sync::watch::channel(0).1
+    }
+    /// Each move of a project's guest closure, with that project's placements of the plugins it gained (ADR 0031) and
+    /// lost. A model without one never sends.
+    fn closure_moves(&self) -> tokio::sync::broadcast::Receiver<ClosureMove> {
+        tokio::sync::broadcast::channel(1).1
+    }
+}
+
+/// A project's guests may now see the placements `gained` (their plugins joined the closure), and no longer `lost`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureMove {
+    pub project: ProjectId,
+    pub gained: Vec<agentloft_protocol::PlacementId>,
+    pub lost: Vec<agentloft_protocol::PlacementId>,
 }
 
 /// Terminal records. Each write commits, updates memory, then emits, under the emit mutex.
@@ -484,6 +517,86 @@ pub trait Layouts: Send + Sync {
     fn change(&self, project: &ProjectId, change: LayoutChange) -> Result<u32, LayoutError>;
     /// A live project's `rev` and layout.
     fn layout(&self, project: &ProjectId) -> Option<(u32, Layout)>;
+}
+
+/// A view placement as the domain keeps it: its row (the leaf is in its project's layout). The badge is memory only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacementRecord {
+    pub id: PlacementId,
+    /// `None` for a plugin's settings view (no row, no leaf).
+    pub project: Option<ProjectId>,
+    pub plugin: PluginId,
+    /// The view's id in the manifest.
+    pub view: String,
+    pub key: Option<String>,
+    /// The opener's params: owner instances only.
+    pub params: Option<serde_json::Value>,
+    pub title: Option<String>,
+    pub meta: Option<String>,
+    pub badge: Option<String>,
+    /// A plugin's standing settings placement (S77): memory only, no row and no leaf, owner-only.
+    pub settings: bool,
+    /// A typed overlay's type and data, as the daemon checked them when it opened (never what a page says).
+    pub overlay: Option<agentloft_protocol::OverlayData>,
+}
+
+/// A new placement in a project's layout.
+#[derive(Debug, Clone)]
+pub struct NewPlacement {
+    pub project: ProjectId,
+    pub plugin: PluginId,
+    pub view: String,
+    pub key: Option<String>,
+    pub params: Option<serde_json::Value>,
+    pub title: Option<String>,
+    /// The hosts the view's manifest lists.
+    pub hosts: Vec<ViewHost>,
+    pub spot: crate::plugins::views::Spot,
+    /// A typed overlay's type and data, already checked.
+    pub overlay: Option<agentloft_protocol::OverlayData>,
+}
+
+/// What opening a placement did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    New(PlacementId),
+    /// One with the same key was open: nothing changed.
+    Existing(PlacementId),
+}
+
+/// A placement's backend-set words: each `Some` replaces, `Some("")` clears.
+#[derive(Debug, Clone, Default)]
+pub struct PlacementChange {
+    pub title: Option<String>,
+    pub badge: Option<String>,
+    pub meta: Option<String>,
+}
+
+/// The view placements. Each change commits the row and its leaf in one transaction, updates memory, then emits
+/// `layout.changed`, under the emit mutex.
+pub trait Placements: Send + Sync {
+    /// Places a view; a key already open in the project for that plugin and view answers that placement.
+    fn open_placement(&self, new: NewPlacement) -> Result<Opened, LayoutError>;
+    /// Closes one: its row and its leaf.
+    fn close_placement(&self, id: PlacementId) -> Result<PlacementRecord, DomainError>;
+    /// Closes the plugin's placements in every project not in `keep` (its settings placements there too; an app
+    /// settings placement stays while the plugin is installed).
+    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>) -> Vec<PlacementRecord>;
+    /// The plugin's standing settings placement of `view` (in `project` for a project plugin), minted once.
+    fn settings_placement(
+        &self,
+        plugin: &PluginId,
+        project: Option<&ProjectId>,
+        view: &str,
+    ) -> Result<PlacementId, DomainError>;
+    /// The plugin is gone: its settings placements go.
+    fn forget_settings(&self, plugin: &PluginId) -> Vec<PlacementRecord>;
+    fn set_placement(&self, id: PlacementId, change: PlacementChange) -> Result<PlacementRecord, DomainError>;
+    /// Brings an overlay placement to the top of its stack; answers the layout's `rev`.
+    fn raise_placement(&self, id: PlacementId) -> Result<u32, LayoutError>;
+    fn placement(&self, id: PlacementId) -> Option<PlacementRecord>;
+    /// The plugin's placements, by id.
+    fn placements_of(&self, plugin: &PluginId) -> Vec<PlacementRecord>;
 }
 
 pub trait Projects: Send + Sync {
@@ -553,6 +666,10 @@ pub trait Terminals: Send + Sync {
 pub trait Fanout: Send + Sync {
     fn each(&self, f: &mut dyn FnMut(&Outbox));
     fn of(&self, who: &Identity, f: &mut dyn FnMut(&Outbox));
+    /// One connection, with who it is; false when it is not open.
+    fn to(&self, _connection: crate::router::ConnectionId, _f: &mut dyn FnMut(&Identity, &Outbox)) -> bool {
+        false
+    }
 }
 
 /// Offers an event to every connection; each outbox checks its own grant and projects the data for it.

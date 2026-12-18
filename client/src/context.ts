@@ -1,11 +1,12 @@
 // What every screen reads: the session (to call the daemon), the model, and the look. The main window adds its own:
 // its project, layout and view, the calls it makes, and the dialogs it asks for.
 
-import type { Layout, LayoutItem, ProjectInfo, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, LayoutItem, Leaf, ProjectInfo, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
 import type { Actions } from './main/actions.ts'
+import type { PaletteRow } from './plugins/Palette.tsx'
 import type { Model } from './session/model.ts'
 import type { Session } from './session/session.ts'
 
@@ -26,8 +27,42 @@ export function useApp(): AppContext {
 
 /** A refusal or failure as a sentence for the person. */
 export function why(e: unknown): string {
-  if (e instanceof Error) return e.message.replace(/^\w+: /, '')
-  return String(e)
+  return plain(e instanceof Error ? e.message.replace(/^\w+: /, '') : String(e), MAX_WHY)
+}
+
+/** The most characters a failure's words are shown with: a plugin's error may be megabytes. */
+const MAX_WHY = 300
+/** The most marks drawn on one letter: past it they only pile up over other lines. */
+const MAX_MARKS = 4
+const PICTOGRAPH = /\p{Extended_Pictographic}/u
+
+/** `text` as plain words on one line, as the daemon cleans a label: control and invisible format characters (terminal
+ * escapes, bidirectional controls, zero-width and tag characters) go, white space runs become one space, marks past
+ * four on a letter go; every script and emoji stays, an emoji's joiner included. Cut to `max` characters with "…". */
+export function plain(text: string, max: number): string {
+  const cs = Array.from(text)
+  const out: string[] = []
+  let space = false
+  let marks = 0
+  for (let i = 0; i < cs.length && out.length <= max; i++) {
+    const c = cs[i]!
+    if (c === '\u200D') {
+      if (PICTOGRAPH.test(cs[i - 1] ?? '') && PICTOGRAPH.test(cs[i + 1] ?? '')) out.push(c)
+      continue
+    }
+    if (/\s/u.test(c)) {
+      space = out.length > 0
+      continue
+    }
+    if (/[\p{Cc}\p{Cf}]/u.test(c)) continue
+    if (/\p{M}/u.test(c)) {
+      if (++marks > MAX_MARKS) continue
+    } else marks = 0
+    if (space) out.push(' ')
+    space = false
+    out.push(c)
+  }
+  return out.length > max ? `${out.slice(0, max - 1).join('')}…` : out.join('')
 }
 
 /** A dialog of the window's own, asked for by any part of it; one is open at a time. */
@@ -35,6 +70,10 @@ export type Ask =
   | { kind: 'find' | 'switcher' | 'openProject' | 'command' | 'share' }
   | { kind: 'rename'; item: LayoutItem }
   | { kind: 'close'; terminals: number[] }
+  | { kind: 'palette'; rows: readonly PaletteRow[] }
+  | { kind: 'pluginButtons'; terminal: number }
+  /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */
+  | { kind: 'closeView'; placement: number; ask: number }
 
 /** One main window: what its parts read, and what they do through it. */
 export interface Win {
@@ -42,6 +81,8 @@ export interface Win {
   layout: Layout
   /** The project's terminals, by id. */
   tabs: ReadonlyMap<number, TabInfo>
+  /** The project's plugin views, by placement. */
+  views: ReadonlyMap<number, ViewInfo>
   /** This window's own selection in the layout; nothing in it is sent. */
   view: ClientView
   guest: boolean
@@ -67,7 +108,8 @@ export function useWin(): Win {
 export interface Here {
   tab: TabInfo | null
   fresh: number | null
-  pick(project: string, terminal: number): void
+  /** A terminal's tab, or a plugin view's (`{ view }`). */
+  pick(project: string, leaf: Leaf): void
 }
 
 export const HereContext = createContext<Here | null>(null)

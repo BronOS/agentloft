@@ -1,4 +1,4 @@
-// The first run (D12): the app never assumes a local daemon and never installs or starts one by itself. With no
+// The first run: the app never assumes a local daemon and never installs or starts one by itself. With no
 // daemon answering, no login service of ours and no earlier choice, it shows the first-run page and waits for a click.
 // The page's two verbs start agentloft one of two ways; the choice "only when I open the app" is remembered, so later
 // launches start it the same way.

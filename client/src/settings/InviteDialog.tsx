@@ -75,11 +75,12 @@ export function InviteDialog({
     const forName = name.trim()
     const forWhat = what
     try {
-      // In the app: the system's own "Allow?" first. No (or Esc, or a closed dialog, or a failure) makes nothing.
+      // In the app: the system's own "Allow?" first. No (or Esc, or a closed dialog) makes nothing; a confirmation
+      // main could not word makes nothing either, and says why.
       const tabIds = scope === 'only' ? chosen.map((t) => t.terminal) : []
       // The app asks about exactly this invite: the project, the tabs and the expiry are what the approval allows.
       const asked = { kind: 'invite', project: project.id, scope, tabs: tabIds, expires } as const
-      const approval = bridge ? await bridge.confirmWiden(asked).catch(() => null) : undefined
+      const approval = bridge ? await bridge.confirmWiden(asked) : undefined
       if (approval === null) return
       const result = await session.call('access.invite', {
         project: project.id,

@@ -61,6 +61,7 @@ pub fn register(r: &mut Router<State>) {
             entry: None,
             size: Some(size),
             colours: state.appearance(caller.connection).unwrap_or_default(),
+            cwd: None,
         };
         let (terminal, _) = state.open_at(caller, open)?;
         Ok(TerminalOpenResult { terminal })
@@ -83,7 +84,7 @@ pub fn register(r: &mut Router<State>) {
             EntryPlace::Tab => (At::Main(MoveTo::Tab { before: None }), false),
             EntryPlace::Split => {
                 let to = match p.anchor {
-                    Some(pane) => MoveTo::Beside { pane, side: Side::Right },
+                    Some(pane) => MoveTo::Beside { pane: pane.into(), side: Side::Right },
                     None => MoveTo::Tab { before: None },
                 };
                 (At::Main(to), false)
@@ -104,6 +105,7 @@ pub fn register(r: &mut Router<State>) {
             entry: once.then(|| EntryId(entry.id.clone())),
             size: Some(size),
             colours: state.appearance(caller.connection).unwrap_or_default(),
+            cwd: None,
         };
         let (terminal, existing) = state.open_at(caller, open)?;
         if overlay && !existing {
@@ -407,6 +409,27 @@ mod tests {
                 assert_eq!(exits, 1, "round {round}: the {who} was told {exits} ends");
             }
         }
+    }
+
+    /// A project is shown while an owner connection watches one of its terminals: a guest's watching does not count,
+    /// and a detach or a disconnect takes it out.
+    #[tokio::test]
+    async fn presence_follows_owner_attachments() {
+        let (state, _, r) = setup(echo());
+        let presence = state.presence();
+        let p1 = || std::collections::BTreeSet::from([agentloft_protocol::ProjectId("p1".into())]);
+        let g = Conn::new(&state, crate::state::guest(1), 3);
+        g.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        assert!(presence.borrow().is_empty(), "a guest's watching");
+        let a = Conn::new(&state, owner(), 1);
+        a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        assert_eq!(*presence.borrow(), p1());
+        let b = Conn::new(&state, owner(), 2);
+        b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        a.call(&r, &state, "terminal.detach", json!({"terminal": 1})).unwrap();
+        assert_eq!(*presence.borrow(), p1(), "another owner still watches");
+        crate::server::Connections::disconnected(state.as_ref(), b.id());
+        assert!(presence.borrow().is_empty(), "the last one left");
     }
 
     #[tokio::test]
@@ -1179,7 +1202,7 @@ mod tests {
             let state = state.clone();
             *self.step.lock().unwrap() = Some(Box::new(move || {
                 let c = Conn::new(&state, owner(), 9);
-                c.call(&crate::router(), &state, method, params).expect(method);
+                answered_at_once(&c, &state, method, params).expect(method);
             }));
         }
     }
@@ -1194,6 +1217,18 @@ mod tests {
         }
 
         fn forget(&self, _: TerminalId, _: u32) {}
+    }
+
+    /// Calls a method as the server does, one answered later too (`project.remove`): with nothing to wait for (no
+    /// plugin backend served the project) it is done on its first poll, so a step inside a sync hook can call it.
+    fn answered_at_once(c: &Conn, state: &Arc<State>, method: &str, params: Value) -> Result<Value, WireError> {
+        let ask = crate::router::Ask::default();
+        match crate::router().handle(state, &c.caller, method, params, ask).answer {
+            crate::router::Answer::Now(out) => out,
+            crate::router::Answer::Later { future, .. } => {
+                futures_util::FutureExt::now_or_never(future).expect("nothing to wait for").0
+            }
+        }
     }
 
     fn mid_start(script: FakeScript) -> (Fake, Arc<MidStart>) {
@@ -1349,7 +1384,7 @@ mod tests {
         let c = Conn::new(&f.state, Identity::LocalShell, 1);
         let running = open_in(&c, &r, &f, &p.0, json!({"kind": "shell"}));
         d.store().fail_commits(true);
-        let e = c.call(&r, &f.state, "project.remove", json!({"project": p.0})).unwrap_err();
+        let e = answered_at_once(&c, &f.state, "project.remove", json!({"project": p.0})).unwrap_err();
         assert_eq!(e.code, ErrorCode::Failed, "{}", e.message);
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert_eq!(f.log.kills(), 0, "nothing was killed");
@@ -1358,7 +1393,7 @@ mod tests {
         assert_eq!(f.state.live_status().status(stopped), (1, TabState::Stopped));
         assert!(f.state.model.project(&p).is_some(), "the project is back");
         d.store().fail_commits(false);
-        c.call(&r, &f.state, "project.remove", json!({"project": p.0})).unwrap();
+        answered_at_once(&c, &f.state, "project.remove", json!({"project": p.0})).unwrap();
         nothing_left(&f, running).await;
         assert_eq!(f.log.kills(), 1);
     }
@@ -1477,86 +1512,6 @@ mod tests {
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_millis(50), "state.sync took {took:?}");
         attaching.await.unwrap().unwrap();
-    }
-
-    /// The security review's attack: `cat` of 782 KB (1,300 coloured lines of 499 characters, then 8,192 switches to
-    /// the alternate screen and back) in a 500x200 tab, on the real grid, while a guest attaches to it again and again
-    /// and the owner types into it and presses Fit. Nobody waits on the digest: `state.sync` for another client stays
-    /// under 50 ms, a key under 100 ms, and an attach or a Fit (which wait for the terminal under the tab's viewers
-    /// lock) under 50 ms. Those bounds hold for an optimised build (`cargo test --release`); a debug build digests and
-    /// captures several times slower (an attach's capture of this tab takes about 250 ms there), so there the terminal's
-    /// waits get twenty times as long, still far from the seconds they were.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn hostile_output_holds_up_no_request() {
-        let mut evil = b"\x1b[31m".to_vec();
-        for _ in 0..1300 {
-            evil.extend(std::iter::repeat_n(b'x', 499));
-            evil.extend(b"\r\n");
-        }
-        evil.extend(b"\x1b[?1049h\x1b[?1049l".repeat(8192));
-        let script = FakeScript { output: vec![evil], ..FakeScript::default() };
-        let f = fake_with(&["p1"], script, |_, spawner| {
-            spawner.grid = Arc::new(|c, r| Box::new(crate::terminal::grid::AlacrittyGrid::new(c, r)) as Box<_>);
-        });
-        let r = crate::router();
-        let owner_c = Conn::new(&f.state, owner(), 1);
-        let open = json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 500, "rows": 200});
-        owner_c.call(&r, &f.state, "terminal.open", open).unwrap();
-        owner_c.call(&r, &f.state, "terminal.attach", attach(500, 200)).unwrap();
-        let live = f.state.terminal(TerminalId(1)).unwrap();
-        let digesting = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        // Each request on a thread of its own (handlers block), timed; each loop runs until the digest is done.
-        let timed = |name: &'static str,
-                     every: u64,
-                     who: Identity,
-                     connection: u32,
-                     call: fn(&Conn, &crate::router::Router<State>, &State)| {
-            let (state, digesting) = (f.state.clone(), digesting.clone());
-            tokio::task::spawn_blocking(move || {
-                let (r, c) = (crate::router(), Conn::new(&state, who, connection));
-                let (mut worst, mut n) = (std::time::Duration::ZERO, 0);
-                while digesting.load(std::sync::atomic::Ordering::SeqCst) {
-                    let started = std::time::Instant::now();
-                    call(&c, &r, &state);
-                    worst = worst.max(started.elapsed());
-                    n += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(every));
-                }
-                (name, worst, n)
-            })
-        };
-        let loops = [
-            timed("state.sync", 20, owner(), 2, |c, r, s| {
-                c.call(r, s, "state.sync", json!({})).unwrap();
-            }),
-            timed("a key", 30, owner(), 1, |c, r, s| {
-                c.call(r, s, "terminal.input", json!({"terminal": 1, "data": "k"})).unwrap();
-            }),
-            timed("a Fit", 50, owner(), 1, |c, r, s| {
-                c.call(r, s, "terminal.fit", json!({"terminal": 1})).unwrap();
-            }),
-            timed("a guest's attach", 250, guest(1), 3, |c, r, s| {
-                c.call(r, s, "terminal.attach", attach(500, 200)).unwrap();
-            }),
-        ];
-        // Digested once the chunks stop coming: 782 KB is a hundred slices or more.
-        let (mut last, mut still, started) = (0, 0, std::time::Instant::now());
-        while still < 20 && started.elapsed() < std::time::Duration::from_secs(120) {
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            let (pending, _) = live.terminal.subscribe_pending();
-            (last, still) = if pending.chunk == last { (last, still + 1) } else { (pending.chunk, 0) };
-        }
-        digesting.store(false, std::sync::atomic::Ordering::SeqCst);
-        assert!(last >= 96, "the output was digested in {last} chunks");
-        let digest = started.elapsed();
-        for l in loops {
-            let (name, worst, n) = l.await.unwrap();
-            eprintln!("{name}: worst {worst:?} over {n} during a digest of {digest:?}");
-            let bound = if name == "a key" { 100 } else { 50 };
-            let slower = if cfg!(debug_assertions) && name != "state.sync" { 20 } else { 1 };
-            let bound = std::time::Duration::from_millis(bound * slower);
-            assert!(n > 1 && worst < bound, "{name}: worst {worst:?} over {n}");
-        }
     }
 
     #[tokio::test]

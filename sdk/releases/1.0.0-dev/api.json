@@ -1,0 +1,5437 @@
+{
+  "plugin": {
+    "ActionState": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "badge": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number | string | null"
+        },
+        "busy": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "disabled": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "hidden": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "label": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "pressed": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "ActionTarget": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "TerminalTarget | ViewTarget | OverlayTarget | ProjectTarget",
+      "union": [
+        "TerminalTarget",
+        "ViewTarget",
+        "OverlayTarget",
+        "ProjectTarget"
+      ],
+      "open": true
+    },
+    "ActionUpdate": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ActionState"
+      ],
+      "input": true,
+      "members": {
+        "target": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ActionTarget"
+        }
+      }
+    },
+    "Actions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "on": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "action: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (target: ActionTarget, from: From) => void | Promise<void>",
+                  "type": "(target: ActionTarget, from: From) => void | Promise<void>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "update": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "action: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "update: ActionUpdate",
+                  "type": "ActionUpdate",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "action: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (targets: readonly ActionTarget[]) => void",
+                  "type": "(targets: readonly ActionTarget[]) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
+    },
+    "AgentPrincipal": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"agent\""
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        }
+      }
+    },
+    "AgentloftError": {
+      "kind": "class",
+      "typeParams": "",
+      "extends": "Error",
+      "constructors": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "code: ErrorCode",
+              "type": "ErrorCode",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "text": "message: string",
+              "type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "text": "init?: AgentloftErrorInit",
+              "type": "AgentloftErrorInit",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "void"
+        }
+      ],
+      "members": {
+        "code": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ErrorCode"
+        },
+        "reason": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "retryMs": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "static is": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "e: unknown",
+                  "type": "unknown",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "e is AgentloftError"
+            }
+          ]
+        }
+      }
+    },
+    "AgentloftErrorInit": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "reason": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "retryMs": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "Agents": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {}
+    },
+    "AuthorizeOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "client": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ClientId"
+        }
+      }
+    },
+    "BlobPutOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "type": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "BlobRef": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "size": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "type": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "Blobs": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "get": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "ref: BlobRef",
+                  "type": "BlobRef",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Uint8Array>"
+            }
+          ]
+        },
+        "put": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "data: Uint8Array | Blob",
+                  "type": "Uint8Array | Blob",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options: BlobPutOptions",
+                  "type": "BlobPutOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<BlobRef>"
+            }
+          ]
+        }
+      }
+    },
+    "CallOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "signal": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "AbortSignal"
+        },
+        "timeoutMs": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "CheckResult": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "message": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "ok": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "Child": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kill": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "signal?: KillSignal",
+                  "type": "KillSignal",
+                  "optional": true,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "status": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Promise<ChildStatus>"
+        },
+        "stderr": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ReadableStream<Uint8Array>"
+        },
+        "stdin": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "WritableStream<Uint8Array> | null"
+        },
+        "stdout": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ReadableStream<Uint8Array>"
+        }
+      }
+    },
+    "ChildStatus": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "code": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number | null"
+        },
+        "signal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string | null"
+        }
+      }
+    },
+    "ClientId": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "number & { readonly __brand: \"ClientId\" }",
+      "open": false
+    },
+    "ClientOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "client": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ClientId"
+        }
+      }
+    },
+    "CloseHow": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"person\" | \"plugin\" | \"project\" | \"stopped\" | \"sent\"",
+      "union": [
+        "\"person\"",
+        "\"plugin\"",
+        "\"project\"",
+        "\"stopped\"",
+        "\"sent\""
+      ],
+      "open": true
+    },
+    "CommandCall": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "argv": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly string[]"
+        },
+        "cwd": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "from": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "From"
+        },
+        "signal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "AbortSignal"
+        },
+        "stdin": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Uint8Array | null"
+        }
+      }
+    },
+    "CommandResult": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "code": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "stderr": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string | Uint8Array"
+        },
+        "stdout": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string | Uint8Array"
+        }
+      }
+    },
+    "Commands": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "register": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (call: CommandCall) => CommandResult | Promise<CommandResult>",
+                  "type": "(call: CommandCall) => CommandResult | Promise<CommandResult>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        }
+      }
+    },
+    "Ctx": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "actions": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Actions"
+        },
+        "agents": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Agents"
+        },
+        "blobs": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Blobs"
+        },
+        "commands": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Commands"
+        },
+        "files": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Files"
+        },
+        "lifecycle": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Lifecycle"
+        },
+        "links": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Links"
+        },
+        "log": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Log"
+        },
+        "net": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Net"
+        },
+        "notify": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "text: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: NotifyOptions",
+                  "type": "NotifyOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "oauth": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "OAuth"
+        },
+        "origin": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "From | null"
+            }
+          ]
+        },
+        "plugin": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PluginInfo"
+        },
+        "processes": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Processes"
+        },
+        "project": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ProjectInfo"
+        },
+        "projects": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Projects"
+        },
+        "rooms": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Rooms"
+        },
+        "secrets": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Secrets"
+        },
+        "services": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Services"
+        },
+        "settings": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Settings"
+        },
+        "storage": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Storage"
+        },
+        "terminals": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Terminals"
+        },
+        "timers": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Timers"
+        },
+        "transfers": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Transfers"
+        },
+        "views": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Views"
+        }
+      }
+    },
+    "Editor": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "open": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "args: FileLocation",
+                  "type": "FileLocation",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "null"
+            }
+          ]
+        }
+      }
+    },
+    "EmitOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ServiceOptions"
+      ],
+      "input": true,
+      "members": {
+        "to": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "PluginId"
+        }
+      }
+    },
+    "ErrorCode": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"refused\" | \"badParams\" | \"limited\" | \"failed\" | \"timeout\" | \"cancelled\" | \"unavailable\"",
+      "union": [
+        "\"refused\"",
+        "\"badParams\"",
+        "\"limited\"",
+        "\"failed\"",
+        "\"timeout\"",
+        "\"cancelled\"",
+        "\"unavailable\""
+      ],
+      "open": false
+    },
+    "ExecOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "cwd": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "FilePlace"
+        },
+        "env": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Readonly<Record<string, string>>"
+        },
+        "input": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Uint8Array | string"
+        },
+        "maxOutputBytes": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "ExecResult": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ChildStatus"
+      ],
+      "input": false,
+      "members": {
+        "stderr": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Uint8Array"
+        },
+        "stdout": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Uint8Array"
+        },
+        "truncated": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "FetchOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "maxBytes": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "Fetched": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "bytes": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Uint8Array"
+        },
+        "status": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "type": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "FileChange": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "entry": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "FileEntry"
+        },
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"change\""
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "FileEntry": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "FileKind"
+        },
+        "link": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "mtime": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "size": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "FileEvent": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "FileSnapshot | FileChange | FileGone",
+      "union": [
+        "FileSnapshot",
+        "FileChange",
+        "FileGone"
+      ],
+      "open": true
+    },
+    "FileGone": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"gone\""
+        }
+      }
+    },
+    "FileKind": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"file\" | \"dir\" | \"link\" | \"other\"",
+      "union": [
+        "\"file\"",
+        "\"dir\"",
+        "\"link\"",
+        "\"other\""
+      ],
+      "open": true
+    },
+    "FileList": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "entries": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly FileEntry[]"
+        },
+        "next": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "skipped": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "FileLocation": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "col": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "line": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "path": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "FileOpener": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "open": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "args: FileLocation",
+                  "type": "FileLocation",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "null"
+            }
+          ]
+        }
+      }
+    },
+    "FileOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "root": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "FileRoot"
+        }
+      }
+    },
+    "FileOverlay": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "data": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "{ readonly path: string }"
+        },
+        "type": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"file\""
+        }
+      }
+    },
+    "FilePlace": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "path": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "root": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "FileRoot"
+        }
+      }
+    },
+    "FileRead": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "bytes": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Uint8Array"
+        },
+        "revision": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Revision"
+        }
+      }
+    },
+    "FileRoot": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"project\" | SettingRoot",
+      "union": [
+        "\"project\"",
+        "SettingRoot"
+      ],
+      "open": false
+    },
+    "FileSnapshot": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "entries": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly FileEntry[]"
+        },
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"snapshot\""
+        }
+      }
+    },
+    "FileStat": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "FileKind"
+        },
+        "link": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "mtime": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "revision": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Revision"
+        },
+        "size": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "FileWritten": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "revision": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Revision"
+        }
+      }
+    },
+    "Files": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "list": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ListOptions",
+                  "type": "ListOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<FileList>"
+            }
+          ]
+        },
+        "read": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ReadOptions",
+                  "type": "ReadOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<FileRead>"
+            }
+          ]
+        },
+        "readOutside": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ReadOutsideOptions",
+                  "type": "ReadOutsideOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<FileRead>"
+            }
+          ]
+        },
+        "remove": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: FileOptions",
+                  "type": "FileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "rename": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "from: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "to: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: FileOptions",
+                  "type": "FileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "stat": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: FileOptions",
+                  "type": "FileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<FileStat | null>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (event: FileEvent) => void",
+                  "type": "(event: FileEvent) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: FileOptions",
+                  "type": "FileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        },
+        "write": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "data: Uint8Array | string",
+                  "type": "Uint8Array | string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: WriteOptions",
+                  "type": "WriteOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<FileWritten>"
+            }
+          ]
+        }
+      }
+    },
+    "From": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "chain": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "readonly PluginId[]"
+        },
+        "client": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ClientId"
+        },
+        "guest": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "\"read\" | \"write\""
+        },
+        "principal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Principal"
+        },
+        "project": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ProjectId"
+        }
+      }
+    },
+    "GuestPrincipal": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "access": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"read\" | \"write\""
+        },
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"guest\""
+        }
+      }
+    },
+    "InstanceId": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "number & { readonly __brand: \"InstanceId\" }",
+      "open": false
+    },
+    "Json": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json | undefined }",
+      "union": [
+        "null",
+        "boolean",
+        "number",
+        "string",
+        "readonly Json[]",
+        "{ readonly [key: string]: Json | undefined }"
+      ],
+      "open": false
+    },
+    "KillSignal": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"TERM\" | \"KILL\" | \"INT\" | \"HUP\"",
+      "union": [
+        "\"TERM\"",
+        "\"KILL\"",
+        "\"INT\"",
+        "\"HUP\""
+      ],
+      "open": true
+    },
+    "Lifecycle": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "hold": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "reason: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
+    },
+    "Links": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "open": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "url: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ClientOptions",
+                  "type": "ClientOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        }
+      }
+    },
+    "ListOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "FileOptions"
+      ],
+      "input": true,
+      "members": {
+        "after": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "limit": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "LocalShellPrincipal": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"localShell\""
+        }
+      }
+    },
+    "Log": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "debug": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "message: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "fields?: Readonly<Record<string, Json>>",
+                  "type": "Readonly<Record<string, Json>>",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "error": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "message: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "fields?: Readonly<Record<string, Json>>",
+                  "type": "Readonly<Record<string, Json>>",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "info": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "message: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "fields?: Readonly<Record<string, Json>>",
+                  "type": "Readonly<Record<string, Json>>",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "warn": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "message: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "fields?: Readonly<Record<string, Json>>",
+                  "type": "Readonly<Record<string, Json>>",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        }
+      }
+    },
+    "Net": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "fetchPublic": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "url: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: FetchOptions",
+                  "type": "FetchOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Fetched>"
+            }
+          ]
+        }
+      }
+    },
+    "NoticeLevel": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"info\" | \"warn\" | \"error\"",
+      "union": [
+        "\"info\"",
+        "\"warn\"",
+        "\"error\""
+      ],
+      "open": true
+    },
+    "NotifyOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "client": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ClientId"
+        },
+        "level": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "NoticeLevel"
+        },
+        "project": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ProjectId"
+        }
+      }
+    },
+    "OAuth": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "authorize": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "provider: OAuthProvider",
+                  "type": "OAuthProvider",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: AuthorizeOptions",
+                  "type": "AuthorizeOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<OAuthToken>"
+            }
+          ]
+        },
+        "forget": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "grant: OAuthGrant",
+                  "type": "OAuthGrant",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "refresh": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "grant: OAuthGrant",
+                  "type": "OAuthGrant",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<OAuthToken>"
+            }
+          ]
+        }
+      }
+    },
+    "OAuthFailure": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"denied\" | \"invalidGrant\" | \"timeout\" | \"cancelled\" | \"locked\" | \"badResponse\" | \"noClient\" | \"notAllowed\" | \"busy\" | \"notFound\"",
+      "union": [
+        "\"denied\"",
+        "\"invalidGrant\"",
+        "\"timeout\"",
+        "\"cancelled\"",
+        "\"locked\"",
+        "\"badResponse\"",
+        "\"noClient\"",
+        "\"notAllowed\"",
+        "\"busy\"",
+        "\"notFound\""
+      ],
+      "open": true
+    },
+    "OAuthGrant": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "string & { readonly __brand: \"OAuthGrant\" }",
+      "open": false
+    },
+    "OAuthProvider": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "authUrl": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "clientId": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "clientSecret": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "params": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Readonly<Record<string, string>>"
+        },
+        "scopes": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly string[]"
+        },
+        "tokenUrl": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "OAuthToken": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "accessToken": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "expiresAt": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "grant": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "OAuthGrant"
+        },
+        "grantedScopes": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly string[]"
+        }
+      }
+    },
+    "OverlayTarget": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "overlay": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TypedOverlay"
+        }
+      }
+    },
+    "OwnerPrincipal": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"owner\""
+        }
+      }
+    },
+    "PlacementId": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "number & { readonly __brand: \"PlacementId\" }",
+      "open": false
+    },
+    "PluginDefinition": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "activate": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "ctx: Ctx",
+                  "type": "Ctx",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void | Promise<void>"
+            }
+          ]
+        },
+        "check": {
+          "kind": "method",
+          "optional": true,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "from: From",
+                  "type": "From",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "CheckResult | Promise<CheckResult>"
+            }
+          ]
+        },
+        "deactivate": {
+          "kind": "method",
+          "optional": true,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "reason: StopReason",
+                  "type": "StopReason",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "signal: AbortSignal",
+                  "type": "AbortSignal",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void | Promise<void>"
+            }
+          ]
+        },
+        "setup": {
+          "kind": "method",
+          "optional": true,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "stepId: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "from: From",
+                  "type": "From",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void | Promise<void>"
+            }
+          ]
+        }
+      }
+    },
+    "PluginId": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "string & { readonly __brand: \"PluginId\" }",
+      "open": false
+    },
+    "PluginInfo": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "dataDir": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PluginId"
+        },
+        "sdk": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "version": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "PluginPrincipal": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"plugin\""
+        },
+        "plugin": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PluginId"
+        }
+      }
+    },
+    "Principal": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "OwnerPrincipal | GuestPrincipal | AgentPrincipal | LocalShellPrincipal | PluginPrincipal",
+      "union": [
+        "OwnerPrincipal",
+        "GuestPrincipal",
+        "AgentPrincipal",
+        "LocalShellPrincipal",
+        "PluginPrincipal"
+      ],
+      "open": true
+    },
+    "Processes": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "exec": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "argv: readonly string[]",
+                  "type": "readonly string[]",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ExecOptions",
+                  "type": "ExecOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<ExecResult>"
+            }
+          ]
+        },
+        "spawn": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "argv: readonly string[]",
+                  "type": "readonly string[]",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: SpawnOptions",
+                  "type": "SpawnOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Child>"
+            }
+          ]
+        },
+        "which": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<string | null>"
+            }
+          ]
+        }
+      }
+    },
+    "ProjectId": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "string & { readonly __brand: \"ProjectId\" }",
+      "open": false
+    },
+    "ProjectInfo": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "folder": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "ProjectOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "project": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ProjectId"
+        }
+      }
+    },
+    "ProjectState": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "folder": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "open": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "shown": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "ProjectTarget": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "project": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        }
+      }
+    },
+    "Projects": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "list": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<ProjectState[]>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (projects: readonly ProjectState[]) => void",
+                  "type": "(projects: readonly ProjectState[]) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
+    },
+    "ReadOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "FileOptions"
+      ],
+      "input": true,
+      "members": {
+        "maxBytes": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "ReadOutsideOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "maxBytes": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "Registration": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "Disposable"
+      ],
+      "input": false,
+      "members": {
+        "dispose": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        }
+      }
+    },
+    "RevealOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "client": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ClientId"
+        }
+      }
+    },
+    "Revision": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "string & { readonly __brand: \"Revision\" }",
+      "open": false
+    },
+    "Rooms": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {}
+    },
+    "Secrets": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "delete": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "get": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<string | null>"
+            }
+          ]
+        },
+        "set": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "value: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        }
+      }
+    },
+    "SendOutcome": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "outcome": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "SendOutcomeKind"
+        },
+        "placement": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PlacementId"
+        }
+      }
+    },
+    "SendOutcomeKind": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"delivered\" | \"dropped\" | \"refused\"",
+      "union": [
+        "\"delivered\"",
+        "\"dropped\"",
+        "\"refused\""
+      ],
+      "open": true
+    },
+    "SendTextRequest": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "from": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "From"
+        },
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "placement": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PlacementId"
+        }
+      }
+    },
+    "ServiceAvailability": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "available": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ServiceProvider | null"
+        }
+      }
+    },
+    "ServiceClient": {
+      "kind": "type",
+      "typeParams": "<S>",
+      "type": "{ readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: CallOptions) => Promise<Awaited<R>> : never }",
+      "open": false
+    },
+    "ServiceImpl": {
+      "kind": "type",
+      "typeParams": "<S>",
+      "type": "{ readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, from: From) => R | Promise<Awaited<R>> : never }",
+      "open": false
+    },
+    "ServiceOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "project": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ProjectId"
+        }
+      }
+    },
+    "ServiceProvider": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "plugin": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PluginId"
+        },
+        "version": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "Services": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "available": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ServiceOptions",
+                  "type": "ServiceOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<ServiceProvider | null>"
+            }
+          ]
+        },
+        "collect": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ServiceOptions",
+                  "type": "ServiceOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<ServiceProvider[]>"
+            }
+          ]
+        },
+        "emit": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "event: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "data: Json",
+                  "type": "Json",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: EmitOptions",
+                  "type": "EmitOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "on": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (event: string, data: Json, from: From) => void | Promise<void>",
+                  "type": "(event: string, data: Json, from: From) => void | Promise<void>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "provide": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "<S = UntypedService>",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "impl: ServiceImpl<NoInfer<S>>",
+                  "type": "ServiceImpl<NoInfer<S>>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "use": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "<S = UntypedService>",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: UseOptions",
+                  "type": "UseOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "ServiceClient<S>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (state: ServiceAvailability) => void",
+                  "type": "(state: ServiceAvailability) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ServiceOptions",
+                  "type": "ServiceOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
+    },
+    "SettingRoot": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "setting": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "SettingType": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"string\" | \"integer\" | \"number\" | \"boolean\" | \"choice\" | \"secret\" | \"folder\" | \"program\" | \"host\" | \"argv\" | \"list\"",
+      "union": [
+        "\"string\"",
+        "\"integer\"",
+        "\"number\"",
+        "\"boolean\"",
+        "\"choice\"",
+        "\"secret\"",
+        "\"folder\"",
+        "\"program\"",
+        "\"host\"",
+        "\"argv\"",
+        "\"list\""
+      ],
+      "open": true
+    },
+    "Settings": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "get": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<SettingsValues>"
+            }
+          ]
+        },
+        "secret": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<string | null>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (values: SettingsValues) => void",
+                  "type": "(values: SettingsValues) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
+    },
+    "SettingsValues": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "Readonly<Record<string, Json>>",
+      "open": false
+    },
+    "SpawnOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "cwd": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "FilePlace"
+        },
+        "env": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Readonly<Record<string, string>>"
+        },
+        "stdin": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "\"pipe\" | \"null\""
+        }
+      }
+    },
+    "StopReason": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"idle\" | \"disabled\" | \"update\" | \"uninstall\" | \"restart\" | \"daemonStop\"",
+      "union": [
+        "\"idle\"",
+        "\"disabled\"",
+        "\"update\"",
+        "\"uninstall\"",
+        "\"restart\"",
+        "\"daemonStop\""
+      ],
+      "open": true
+    },
+    "Storage": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "app": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Store"
+        },
+        "project": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "id?: ProjectId",
+                  "type": "ProjectId",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Store"
+            }
+          ]
+        }
+      }
+    },
+    "Store": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "delete": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: StoreDeleteOptions",
+                  "type": "StoreDeleteOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "get": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<StoreEntry | null>"
+            }
+          ]
+        },
+        "list": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: StoreListOptions",
+                  "type": "StoreListOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<StoreKeys>"
+            }
+          ]
+        },
+        "set": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "value: Json",
+                  "type": "Json",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: StoreWriteOptions",
+                  "type": "StoreWriteOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<StoreWritten>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (event: StoreEvent) => void",
+                  "type": "(event: StoreEvent) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: StoreWatchOptions",
+                  "type": "StoreWatchOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
+    },
+    "StoreChange": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "key": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"change\""
+        },
+        "revision": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Revision"
+        }
+      }
+    },
+    "StoreDeleteOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "ifRevision": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Revision"
+        }
+      }
+    },
+    "StoreEntry": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "revision": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Revision"
+        },
+        "value": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Json"
+        }
+      }
+    },
+    "StoreEvent": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "StoreSnapshot | StoreChange",
+      "union": [
+        "StoreSnapshot",
+        "StoreChange"
+      ],
+      "open": false
+    },
+    "StoreKey": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "key": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "revision": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Revision"
+        }
+      }
+    },
+    "StoreKeys": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "keys": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly StoreKey[]"
+        },
+        "next": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "StoreListOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "after": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "limit": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "prefix": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "StoreSnapshot": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "keys": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly StoreKey[]"
+        },
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"snapshot\""
+        }
+      }
+    },
+    "StoreWatchOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "prefix": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "StoreWriteOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "ifRevision": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Revision | null"
+        }
+      }
+    },
+    "StoreWritten": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "revision": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Revision"
+        }
+      }
+    },
+    "TerminalCommand": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "argv": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly string[]"
+        }
+      }
+    },
+    "TerminalEnded": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "code": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number | null"
+        }
+      }
+    },
+    "TerminalHandle": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "ended": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Promise<TerminalEnded>"
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        }
+      }
+    },
+    "TerminalId": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "number & { readonly __brand: \"TerminalId\" }",
+      "open": false
+    },
+    "TerminalInfo": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "mine": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "project": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        },
+        "running": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        },
+        "title": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "TerminalOpenOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "cwd": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "FilePlace"
+        },
+        "focus": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ViewFocus"
+        },
+        "key": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "launch": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalCommand | \"shell\""
+        },
+        "place": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "TerminalPlace"
+        },
+        "title": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "TerminalPlace": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "{ readonly kind: \"tab\" } | { readonly kind: \"beside\"; readonly terminal: TerminalId } | { readonly kind: \"into\"; readonly terminal: TerminalId } | { readonly kind: \"overlay\"; readonly size?: number }",
+      "union": [
+        "{ readonly kind: \"tab\" }",
+        "{ readonly kind: \"beside\"; readonly terminal: TerminalId }",
+        "{ readonly kind: \"into\"; readonly terminal: TerminalId }",
+        "{ readonly kind: \"overlay\"; readonly size?: number }"
+      ],
+      "open": true
+    },
+    "TerminalTarget": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        }
+      }
+    },
+    "Terminals": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "close": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "terminal: TerminalId",
+                  "type": "TerminalId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "list": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<TerminalInfo[]>"
+            }
+          ]
+        },
+        "open": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options: TerminalOpenOptions",
+                  "type": "TerminalOpenOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<TerminalHandle>"
+            }
+          ]
+        },
+        "reveal": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "terminal: TerminalId",
+                  "type": "TerminalId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options: RevealOptions",
+                  "type": "RevealOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (terminals: readonly TerminalInfo[]) => void",
+                  "type": "(terminals: readonly TerminalInfo[]) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
+    },
+    "Timers": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "cancel": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "every": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "seconds: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (name: string) => void | Promise<void>",
+                  "type": "(name: string) => void | Promise<void>",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        }
+      }
+    },
+    "Transfers": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "offer": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ClientOptions",
+                  "type": "ClientOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        }
+      }
+    },
+    "TypedOverlay": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "data": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Json"
+        },
+        "type": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "UntypedService": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "[method: string]": {
+          "kind": "index",
+          "readonly": true,
+          "type": "(args: Json) => Json"
+        }
+      }
+    },
+    "UseOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "project": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ProjectId"
+        }
+      }
+    },
+    "ViewClosed": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "how": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "CloseHow"
+        }
+      }
+    },
+    "ViewFocus": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"take\" | \"mark\" | \"none\"",
+      "union": [
+        "\"take\"",
+        "\"mark\"",
+        "\"none\""
+      ],
+      "open": true
+    },
+    "ViewHandle": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "close": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "closed": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Promise<ViewClosed>"
+        },
+        "host": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ViewHost"
+        },
+        "key": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "placement": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PlacementId"
+        },
+        "project": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        },
+        "raise": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "reveal": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options: RevealOptions",
+                  "type": "RevealOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "setBadge": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "badge: number | string | null",
+                  "type": "number | string | null",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "setMeta": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "meta: string | null",
+                  "type": "string | null",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "setTitle": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "title: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "view": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "ViewHost": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\"",
+      "union": [
+        "\"zone\"",
+        "\"slot\"",
+        "\"tab\"",
+        "\"overlay\"",
+        "\"settings\""
+      ],
+      "open": true
+    },
+    "ViewInstance": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "from": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "From"
+        },
+        "instance": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "InstanceId"
+        },
+        "placement": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PlacementId"
+        },
+        "post": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "message: Json",
+                  "type": "Json",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "shown": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "view": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "ViewListOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "view": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "ViewOpenOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "client": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ClientId"
+        },
+        "focus": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ViewFocus"
+        },
+        "host": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ViewHost"
+        },
+        "key": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "overlay": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ViewOverlay"
+        },
+        "params": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Json"
+        },
+        "size": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "title": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "view": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "ViewOverlay": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "data": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Json"
+        },
+        "type": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "ViewTarget": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "view": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PlacementId"
+        }
+      }
+    },
+    "Views": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "list": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: ViewListOptions",
+                  "type": "ViewListOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<ViewHandle[]>"
+            }
+          ]
+        },
+        "onMessage": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "view: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>",
+                  "type": "(message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onSendOutcome": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "view: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (outcome: SendOutcome) => void",
+                  "type": "(outcome: SendOutcome) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onSendText": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "view: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (request: SendTextRequest) => string | Promise<string>",
+                  "type": "(request: SendTextRequest) => string | Promise<string>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "open": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options: ViewOpenOptions",
+                  "type": "ViewOpenOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<ViewHandle>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "view: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (instances: readonly ViewInstance[]) => void",
+                  "type": "(instances: readonly ViewInstance[]) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
+    },
+    "WELL_KNOWN_SERVICES": {
+      "kind": "const",
+      "type": "{ fileOpener: string; editor: string }"
+    },
+    "WriteOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "FileOptions"
+      ],
+      "input": true,
+      "members": {
+        "ifRevision": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Revision | null"
+        },
+        "private": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "definePlugin": {
+      "kind": "function",
+      "signatures": [
+        {
+          "typeParams": "<P extends PluginDefinition>",
+          "params": [
+            {
+              "text": "plugin: P",
+              "type": "P",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "P"
+        }
+      ]
+    }
+  },
+  "view": {
+    "AgentloftError": {
+      "kind": "class",
+      "typeParams": "",
+      "extends": "Error",
+      "constructors": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "code: ErrorCode",
+              "type": "ErrorCode",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "text": "message: string",
+              "type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "text": "init?: AgentloftErrorInit",
+              "type": "AgentloftErrorInit",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "void"
+        }
+      ],
+      "members": {
+        "code": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ErrorCode"
+        },
+        "reason": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "retryMs": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "static is": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "e: unknown",
+                  "type": "unknown",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "e is AgentloftError"
+            }
+          ]
+        }
+      }
+    },
+    "AgentloftErrorInit": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "reason": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "retryMs": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "BackendState": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"up\" | \"down\"",
+      "union": [
+        "\"up\"",
+        "\"down\""
+      ],
+      "open": true
+    },
+    "BlobPutOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "type": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "BlobRef": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "size": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "type": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "CallOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "signal": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "AbortSignal"
+        },
+        "timeoutMs": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "Chord": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "alt": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "code": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "ctrl": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "meta": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "shift": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "ErrorCode": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"refused\" | \"badParams\" | \"limited\" | \"failed\" | \"timeout\" | \"cancelled\" | \"unavailable\"",
+      "union": [
+        "\"refused\"",
+        "\"badParams\"",
+        "\"limited\"",
+        "\"failed\"",
+        "\"timeout\"",
+        "\"cancelled\"",
+        "\"unavailable\""
+      ],
+      "open": false
+    },
+    "Json": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json | undefined }",
+      "union": [
+        "null",
+        "boolean",
+        "number",
+        "string",
+        "readonly Json[]",
+        "{ readonly [key: string]: Json | undefined }"
+      ],
+      "open": false
+    },
+    "MonoFont": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "family": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "size": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "PageBlobs": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "put": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "data: Blob | ArrayBuffer | Uint8Array",
+                  "type": "Blob | ArrayBuffer | Uint8Array",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options: BlobPutOptions",
+                  "type": "BlobPutOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<BlobRef>"
+            }
+          ]
+        }
+      }
+    },
+    "PageFrom": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "access": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"owner\" | \"write\" | \"read\""
+        },
+        "client": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "Registration": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "Disposable"
+      ],
+      "input": false,
+      "members": {
+        "dispose": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        }
+      }
+    },
+    "RequestOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {}
+    },
+    "SendToAgentOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "text": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "ThemeColors": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "accent": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "accent-fg": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "accent-hover": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "accent-soft": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "bg": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "bg-menu": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "border": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "border-strong": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "fg": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "fg-muted": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "fg-subtle": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "focus": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "shadow": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "status-busy": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "status-exited": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "status-needs-you": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "status-starting": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "status-unknown": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "status-waiting": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "surface-1": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "surface-2": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "surface-3": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "term-bg": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "term-blue": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "term-dim": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "term-fg": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "term-green": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "term-red": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "term-yellow": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "View": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "backend": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "BackendState"
+        },
+        "blobUrl": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "ref: BlobRef",
+                  "type": "BlobRef",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "string"
+            }
+          ]
+        },
+        "blobs": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PageBlobs"
+        },
+        "copy": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "text: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "from": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PageFrom"
+        },
+        "host": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ViewHost"
+        },
+        "onBackend": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (state: BackendState) => void",
+                  "type": "(state: BackendState) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onEscape": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: () => boolean | void",
+                  "type": "() => boolean | void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onKey": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (chord: Chord, event: KeyboardEvent) => void",
+                  "type": "(chord: Chord, event: KeyboardEvent) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onMessage": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (message: Json) => void",
+                  "type": "(message: Json) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onReconnect": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: () => void",
+                  "type": "() => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onResize": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (size: ViewSize) => void",
+                  "type": "(size: ViewSize) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onTheme": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (theme: ViewTheme) => void",
+                  "type": "(theme: ViewTheme) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "openUrl": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "url: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "params": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Json | undefined"
+        },
+        "post": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "message: Json",
+                  "type": "Json",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: RequestOptions",
+                  "type": "RequestOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "ready": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Promise<void>"
+        },
+        "request": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "message: Json",
+                  "type": "Json",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: RequestOptions",
+                  "type": "RequestOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Json>"
+            }
+          ]
+        },
+        "sendToAgent": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: SendToAgentOptions",
+                  "type": "SendToAgentOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "setDirty": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "dirty: boolean",
+                  "type": "boolean",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "size": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ViewSize"
+        },
+        "theme": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ViewTheme"
+        }
+      }
+    },
+    "ViewHost": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\"",
+      "union": [
+        "\"zone\"",
+        "\"slot\"",
+        "\"tab\"",
+        "\"overlay\"",
+        "\"settings\""
+      ],
+      "open": true
+    },
+    "ViewSize": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "height": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "width": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "ViewTheme": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "colors": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ThemeColors"
+        },
+        "mono": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "MonoFont"
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "scheme": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "\"light\" | \"dark\""
+        }
+      }
+    },
+    "view": {
+      "kind": "const",
+      "type": "View"
+    }
+  }
+}

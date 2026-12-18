@@ -1,0 +1,82 @@
+import { ProtocolError } from '@agentloft/sdk/client.ts'
+import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { renderInApp } from '../../test/app.tsx'
+import { HereContext, WinContext, type Win } from '../context.ts'
+import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
+
+afterEach(() => {
+  act(() => endCloseQuestion(7, 3))
+  cleanup()
+})
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+  }
+})
+
+const pad: ViewInfo = { placement: 7, project: 'p1', plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'tab', title: 'Notes', backend: 'up', dirty: true, hosts: ['tab'] }
+const LAYOUT: Layout = { main: [{ kind: 'view', placement: 7 }], left: [], right: [], bottom: [], overlays: [], slots: [] } as unknown as Layout
+
+/** The window's dialog host, asked about closing Pad (question 3); what the daemon was told and what was noticed. */
+function asked(answerClose: () => unknown = () => ({})) {
+  const notices: string[] = []
+  const win = {
+    project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+    layout: LAYOUT,
+    tabs: new Map(),
+    views: new Map([[7, pad]]),
+    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+    guest: false,
+    actions: {},
+    notice: (t: string) => void notices.push(t),
+  } as unknown as Win
+  const r = renderInApp(
+    <WinContext.Provider value={win}>
+      <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+        <DialogHost />
+      </HereContext.Provider>
+    </WinContext.Provider>,
+    { views: [pad], answer: ((m: string) => (m === 'view.answerClose' ? answerClose() : {})) as never },
+  )
+  act(() => askDialog({ kind: 'closeView', placement: 7, ask: 3 }))
+  return { ...r, notices }
+}
+
+const question = () => screen.queryByRole('dialog', { name: 'Close Notes?' })
+
+describe('the question before closing an unsaved view', () => {
+  it('ends when the view is saved meanwhile, or gone', { timeout: 2000 }, () => {
+    const saved = asked()
+    expect(question()).toBeTruthy()
+    saved.update((m) => ({ ...m, views: { ...m.views, 7: { ...pad, dirty: false } } }))
+    expect(question()).toBeNull()
+    cleanup()
+    const gone = asked()
+    expect(question()).toBeTruthy()
+    gone.update((m) => ({ ...m, views: {} }))
+    expect(question()).toBeNull()
+  })
+
+  it('ends when the daemon says that question ended; another question’s end does not end it', { timeout: 2000 }, () => {
+    asked()
+    // Another view's question, and an earlier question about this view, answered meanwhile.
+    act(() => endCloseQuestion(8, 3))
+    act(() => endCloseQuestion(7, 2))
+    expect(question()).toBeTruthy()
+    act(() => endCloseQuestion(7, 3))
+    expect(question()).toBeNull()
+  })
+
+  it('an answer that came too late says the view was kept', { timeout: 2000 }, async () => {
+    const r = asked(() => Promise.reject(new ProtocolError('refused', 'no such question')))
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Close without saving' })))
+    expect(r.calls.some((c) => c.method === 'view.answerClose')).toBe(true)
+    expect(question()).toBeNull()
+    expect(r.notices).toEqual(['That question had already ended, so Notes was kept. Close it again to be asked again.'])
+  })
+})

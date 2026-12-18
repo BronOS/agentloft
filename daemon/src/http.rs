@@ -163,7 +163,19 @@ fn content_type(path: &str) -> &'static str {
         "woff2" => "font/woff2",
         "woff" => "font/woff",
         "wasm" => "application/wasm",
-        "txt" => "text/plain; charset=utf-8",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "wav" => "audio/wav",
+        "pdf" => "application/pdf",
+        "ts" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }
@@ -177,6 +189,14 @@ pub struct Front {
     /// Failed redeems: a secret that matched nothing takes a token, and an empty bucket answers 429.
     redeem: Mutex<Bucket>,
     redeeming: Arc<tokio::sync::Semaphore>,
+    /// The views' files under their tickets; `None` (every `/v/` request 404) until the hub is wired.
+    pub views: Option<Arc<crate::plugins::page_files::PageFiles>>,
+    /// The uploads (`POST /v/<ticket>/blob`) read at once, across every page.
+    uploads: Arc<tokio::sync::Semaphore>,
+    /// How long an upload's body has to arrive once it is admitted.
+    body_deadline: std::time::Duration,
+    /// The `/v/` reads sent at once, across every page and per ticket.
+    reads: Arc<plugin::Reads>,
 }
 
 impl Front {
@@ -188,7 +208,23 @@ impl Front {
             files,
             redeem: Mutex::new(Bucket::new(REDEEM_BURST, REDEEM_PER_SECOND)),
             redeeming: Arc::new(tokio::sync::Semaphore::new(MAX_REDEEMS_AT_ONCE)),
+            views: None,
+            uploads: Arc::new(tokio::sync::Semaphore::new(plugin::UPLOADS_AT_ONCE)),
+            body_deadline: plugin::BODY_DEADLINE,
+            reads: Arc::new(plugin::Reads::new()),
         }
+    }
+
+    /// An upload's body gets `deadline` to arrive (tests shorten it).
+    pub fn with_body_deadline(mut self, deadline: std::time::Duration) -> Front {
+        self.body_deadline = deadline;
+        self
+    }
+
+    /// Serves the views' files under their tickets.
+    pub fn with_views(mut self, views: crate::plugins::page_files::PageFiles) -> Front {
+        self.views = Some(Arc::new(views));
+        self
     }
 
     fn port(&self) -> u16 {
@@ -223,7 +259,14 @@ fn handler<S: Lookup + Connections + 'static>(
         (HttpMethod::Get, Auth::Static, "/boot.js" | "/assets/{*rest}" | "/theme/{*rest}") => {
             get(move |req: Request| async move { file(&front, req.uri().path()) })
         }
+        (HttpMethod::Get, Auth::Static, "/sdk/{*rest}") => get(move |req: Request| async move { plugin::sdk(&req) }),
         (HttpMethod::Get, Auth::Static, _) => get(move || async move { page(&front) }),
+        (HttpMethod::Get, Auth::Ticket, "/v/{ticket}/{*rest}") => {
+            get(move |req: Request| async move { plugin::view_get(&front, req).await })
+        }
+        (HttpMethod::Post, Auth::Ticket, "/v/{ticket}/blob") => {
+            post(move |req: Request| async move { plugin::blob_put(&front, req).await })
+        }
         (HttpMethod::Post, Auth::Redeem, "/auth/redeem") => {
             post(move |headers: HeaderMap, body: Body| async move { redeem(&front, &headers, body).await })
         }
@@ -415,6 +458,8 @@ async fn front_door(
     // to the canonical one even when the request asks to upgrade.
     let kind = match *req.method() {
         Method::GET | Method::HEAD if path == SOCKET_PATH => Kind::Upgrade,
+        // A view's files and a page's blob upload: the ticket is the capability.
+        Method::GET | Method::HEAD | Method::POST if path.starts_with("/v/") => Kind::Ticket,
         Method::GET | Method::HEAD => Kind::Static,
         // A POST, and any other method (which no route takes), must prove our Origin.
         _ => Kind::Post,
@@ -436,6 +481,7 @@ async fn front_door(
                 Kind::Static => "static",
                 Kind::Post => "post",
                 Kind::Upgrade => "upgrade",
+                Kind::Ticket => "ticket",
             };
             let why = match why {
                 front_door::Why::Host => "host",
@@ -446,8 +492,22 @@ async fn front_door(
         }
     };
     let out = response.headers_mut();
-    for (name, value) in front_door::security_headers(sees_a_secret(&path)) {
-        out.insert(name, HeaderValue::from_static(value));
+    match front_door::class(&path) {
+        front_door::Class::App => {
+            for (name, value) in front_door::security_headers(sees_a_secret(&path)) {
+                out.insert(name, HeaderValue::from_static(value));
+            }
+        }
+        class @ (front_door::Class::Shared | front_door::Class::View) => {
+            for (name, value) in front_door::shared_headers(class) {
+                out.insert(name, HeaderValue::from_static(value));
+            }
+            // A served page has its own CSP (its folder and blobs); anything else loads nothing.
+            if !out.contains_key(header::CONTENT_SECURITY_POLICY) {
+                let csp = front_door::view_csp(&front_door::canonical_origin(front.port()), None);
+                out.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).expect("our origin"));
+            }
+        }
     }
     out.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static(cache_control(&path)));
     response
@@ -463,6 +523,8 @@ fn sees_a_secret(path: &str) -> bool {
 fn cache_control(path: &str) -> &'static str {
     if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "no-cache" }
 }
+
+mod plugin;
 
 #[cfg(test)]
 mod tests;

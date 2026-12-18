@@ -1,0 +1,148 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { giveFrameFocus, guardFrameFocus, onFrameGrab } from './frameFocus.ts'
+
+let off: (() => void) | null = null
+let term: HTMLTextAreaElement
+let frame: HTMLIFrameElement
+
+beforeEach(() => {
+  document.body.innerHTML = '<textarea id="term"></textarea><div class="vframe"><iframe title="page"></iframe></div>'
+  term = document.querySelector('#term')!
+  frame = document.querySelector('iframe')!
+  vi.useFakeTimers()
+  off = guardFrameFocus()
+})
+afterEach(() => {
+  off?.()
+  vi.useRealTimers()
+  document.body.innerHTML = ''
+})
+
+/** The page focusing itself from its own script: the frame becomes the active element, and this window blurs. */
+function pageTakesFocus() {
+  frame.focus()
+  window.dispatchEvent(new FocusEvent('blur'))
+  vi.runAllTimers()
+}
+
+const over = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+
+describe('focus entering a plugin’s frame', () => {
+  it('a page that takes the focus on its own gives it back to where the person was typing', { timeout: 2000 }, () => {
+    over(term)
+    term.focus()
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+  })
+
+  it('a grab it took back is told to whoever pauses that page; a move the person made is not', { timeout: 2000 }, () => {
+    const grabbed: HTMLIFrameElement[] = []
+    const stop = onFrameGrab((f) => void grabbed.push(f))
+    over(term)
+    term.focus()
+    pageTakesFocus()
+    expect(grabbed).toEqual([frame])
+    term.focus()
+    over(frame)
+    pageTakesFocus()
+    expect(grabbed).toEqual([frame])
+    stop()
+  })
+
+  it('takes it back again each time the page takes it, the window not blurring again', { timeout: 2000 }, () => {
+    over(term)
+    term.focus()
+    pageTakesFocus()
+    frame.focus()
+    term.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    vi.runAllTimers()
+    expect(document.activeElement).toBe(term)
+  })
+
+  it('stays where the person clicked: the pointer is on that frame', { timeout: 2000 }, () => {
+    term.focus()
+    over(frame)
+    pageTakesFocus()
+    expect(document.activeElement).toBe(frame)
+  })
+
+  it('stays when the person moved it there with Tab, and only for that move', { timeout: 2000 }, () => {
+    term.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    pageTakesFocus()
+    expect(document.activeElement).toBe(frame)
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', bubbles: true }))
+    term.focus()
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+  })
+
+  it('a Tab into a frame lets that one move through: its keyup goes to the page, and later grabs are still caught', { timeout: 2000 }, () => {
+    term.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    pageTakesFocus()
+    expect(document.activeElement).toBe(frame)
+    // No keyup here: the page got it. The person goes back to the terminal; the page grabs again.
+    term.focus()
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+  })
+
+  it('a Tab the terminal keeps (completion: the focus stays) lets no grab through before its keyup', { timeout: 2000 }, () => {
+    const grabbed: HTMLIFrameElement[] = []
+    const stop = onFrameGrab((f) => void grabbed.push(f))
+    // The terminal keeps Tab for its shell's completion.
+    term.addEventListener('keydown', (e) => e.key === 'Tab' && e.preventDefault())
+    term.focus()
+    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }))
+    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    vi.runAllTimers()
+    // Tab still held: the page grabs.
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+    expect(grabbed).toEqual([frame])
+    stop()
+  })
+
+    it('a pointer resting on a frame while the person types elsewhere lets no grab through', { timeout: 2000 }, () => {
+    term.focus()
+    over(frame)
+    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+    // The pointer comes over the frame anew, and the person clicks in it: that move stays.
+    over(term)
+    over(frame)
+    pageTakesFocus()
+    expect(document.activeElement).toBe(frame)
+  })
+
+  it('where the window sees no pointer (the desktop app), a press the app saw inside that frame is the person’s', { timeout: 2000 }, async () => {
+    off?.()
+    let inside = true
+    const asked: HTMLIFrameElement[] = []
+    off = guardFrameFocus(document, { pressedIn: async (f) => (asked.push(f), inside) })
+    term.focus()
+    pageTakesFocus()
+    await vi.runAllTimersAsync()
+    expect(document.activeElement).toBe(frame)
+    // Asked about that frame (once per sign of the move: the element losing the focus, the window blurring).
+    expect(new Set(asked)).toEqual(new Set([frame]))
+    term.focus()
+    inside = false
+    pageTakesFocus()
+    await vi.runAllTimersAsync()
+    expect(document.activeElement).toBe(term)
+  })
+
+    it('stays when the window itself moved it there (a view opened with the keys), and only that once', { timeout: 2000 }, () => {
+    term.focus()
+    giveFrameFocus(frame)
+    window.dispatchEvent(new FocusEvent('blur'))
+    vi.runAllTimers()
+    expect(document.activeElement).toBe(frame)
+    term.focus()
+    pageTakesFocus()
+    expect(document.activeElement).toBe(term)
+  })
+})

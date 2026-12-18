@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0-dev",
+  "files": {
+    "al.css": "14949df46714722003dae592236c219243eb1a63f90af5d0d54d613e60ccd965",
+    "api.json": "3786194d8186f97d4bef0aafa808ea4c72329a19643ca2dfd16d094eec773977",
+    "frame-links.js": "0ed51ec23eec6ed23205856a1148cb6956732de46eadc67a7bdeef5e0b2fef33",
+    "manifest.schema.json": "d94d5714ee0c3791257d84b06fc76d75d8a9b052dc2f72be001456aa949102dd",
+    "plugin.d.ts": "44c3ddf98cbe369c7078c11e5af1ad3e64df8d29378201ffa6920294b1b16527",
+    "since.json": "4e69a038e86302e0d583f813dbbb66df927b0730c235bc2f0162cb9f8b3a5eca",
+    "view.d.ts": "37d961575c87b6b72cf868fc55816ed60840172c7e4badf7fed8941a75d711b9",
+    "view.js": "a3ba09e03dde74d473973a1673942a06f0739571604fdcc5306f2d0af8aa685e"
+  }
+}

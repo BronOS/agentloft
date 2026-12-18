@@ -10,6 +10,7 @@ use super::{ProjectId, TabInfo, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
+use crate::plugin::{Leaf, PlacementId, PluginId};
 
 /// A split's or a group's id, minted by the daemon. It lives as long as its node and is never reused.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -50,12 +51,34 @@ pub struct Group {
     pub members: Vec<Item>,
 }
 
-/// What a split or a group holds: a terminal's pane, or a split. A pane's identity is its terminal.
+/// What a split or a group holds: a terminal's pane, a plugin view's placement, or a split. A pane's identity is its
+/// terminal; a view's, its placement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Item {
     Pane { terminal: TerminalId },
+    View { placement: PlacementId },
     Split(Split),
+}
+
+impl Item {
+    /// The leaf it is, if it is one.
+    pub fn leaf(&self) -> Option<Leaf> {
+        match self {
+            Item::Pane { terminal } => Some(Leaf::Terminal(*terminal)),
+            Item::View { placement } => Some(Leaf::View { view: *placement }),
+            Item::Split(_) => None,
+        }
+    }
+}
+
+impl From<Leaf> for Item {
+    fn from(leaf: Leaf) -> Item {
+        match leaf {
+            Leaf::Terminal(terminal) => Item::Pane { terminal },
+            Leaf::View { view } => Item::View { placement: view },
+        }
+    }
 }
 
 /// One tab of the main area: a pane, a split, or a group. No group sits inside a split or a group.
@@ -63,27 +86,83 @@ pub enum Item {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Top {
     Pane { terminal: TerminalId },
+    View { placement: PlacementId },
     Split(Split),
     Group(Group),
+}
+
+impl Top {
+    /// The leaf it is, if it is one.
+    pub fn leaf(&self) -> Option<Leaf> {
+        match self {
+            Top::Pane { terminal } => Some(Leaf::Terminal(*terminal)),
+            Top::View { placement } => Some(Leaf::View { view: *placement }),
+            Top::Split(_) | Top::Group(_) => None,
+        }
+    }
 }
 
 impl From<Item> for Top {
     fn from(item: Item) -> Top {
         match item {
             Item::Pane { terminal } => Top::Pane { terminal },
+            Item::View { placement } => Top::View { placement },
             Item::Split(split) => Top::Split(split),
         }
     }
 }
 
-/// A program in a panel. `entry` names the New tab menu entry it was opened from, while it stays in a panel: a second
-/// press of that entry shows this one instead of starting another.
+impl From<Leaf> for Top {
+    fn from(leaf: Leaf) -> Top {
+        Top::from(Item::from(leaf))
+    }
+}
+
+/// A panel's tab, or what an overlay shows: a program, or a plugin view's placement. A program's `entry` names the New
+/// tab menu entry it was opened from, while it stays in a panel or the stack: a second press of that entry shows this
+/// one instead of starting another. Untagged, so a document stored before views reads unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct Docked {
-    pub terminal: TerminalId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub entry: Option<EntryId>,
+#[serde(untagged)]
+pub enum Docked {
+    Terminal {
+        terminal: TerminalId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        entry: Option<EntryId>,
+    },
+    View {
+        placement: PlacementId,
+    },
+}
+
+impl Docked {
+    /// A program with no menu entry.
+    pub fn terminal(terminal: TerminalId) -> Docked {
+        Docked::Terminal { terminal, entry: None }
+    }
+
+    pub fn leaf(&self) -> Leaf {
+        match self {
+            Docked::Terminal { terminal, .. } => Leaf::Terminal(*terminal),
+            Docked::View { placement } => Leaf::View { view: *placement },
+        }
+    }
+
+    /// The program's menu entry; a view has none.
+    pub fn entry(&self) -> Option<&EntryId> {
+        match self {
+            Docked::Terminal { entry, .. } => entry.as_ref(),
+            Docked::View { .. } => None,
+        }
+    }
+
+    /// The leaf, with a program's menu entry kept.
+    pub fn of(leaf: Leaf, entry: Option<EntryId>) -> Docked {
+        match leaf {
+            Leaf::Terminal(terminal) => Docked::Terminal { terminal, entry },
+            Leaf::View { view } => Docked::View { placement: view },
+        }
+    }
 }
 
 /// Who opened an overlay.
@@ -96,15 +175,17 @@ pub enum Opener {
     Shell,
     /// `aloft` inside a terminal: that terminal.
     Agent { terminal: TerminalId },
+    /// A plugin's backend.
+    Plugin { plugin: PluginId },
 }
 
-/// A program over the window, in the stack of overlays.
+/// A program or a plugin view over the window, in the stack of overlays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Overlay {
-    pub terminal: TerminalId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub entry: Option<EntryId>,
+    /// What it shows: `{ terminal, entry? }` or `{ placement }`, beside the fields below.
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub shows: Docked,
     /// Percent of the window's width and height, 40 to 100; without it the `overlaySize` setting applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -123,6 +204,9 @@ pub struct Layout {
     pub bottom: Vec<Docked>,
     /// In the order they opened: the last one is on top, and the only one shown.
     pub overlays: Vec<Overlay>,
+    /// Plugin views in the window's small slots, in order.
+    #[serde(default)]
+    pub slots: Vec<PlacementId>,
 }
 
 /// A project's layout as `state.sync` gives it.
@@ -137,12 +221,33 @@ pub struct ProjectLayout {
     pub repaired: Vec<TerminalId>,
 }
 
-/// What an intent moves: a terminal's pane, or a split or group.
+/// What an intent moves: a terminal's pane, a view's placement, or a split or group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LayoutItem {
     Terminal { terminal: TerminalId },
+    View { placement: PlacementId },
     Node { node: NodeId },
+}
+
+impl LayoutItem {
+    /// The leaf it names, if it names one.
+    pub fn leaf(&self) -> Option<Leaf> {
+        match self {
+            LayoutItem::Terminal { terminal } => Some(Leaf::Terminal(*terminal)),
+            LayoutItem::View { placement } => Some(Leaf::View { view: *placement }),
+            LayoutItem::Node { .. } => None,
+        }
+    }
+}
+
+impl From<Leaf> for LayoutItem {
+    fn from(leaf: Leaf) -> LayoutItem {
+        match leaf {
+            Leaf::Terminal(terminal) => LayoutItem::Terminal { terminal },
+            Leaf::View { view } => LayoutItem::View { placement: view },
+        }
+    }
 }
 
 /// Which side of a pane a split puts the moved item on.
@@ -156,7 +261,7 @@ pub enum Side {
 }
 
 /// A panel a terminal can dock in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Zone {
     Left,
@@ -174,8 +279,8 @@ pub enum MoveTo {
         #[ts(optional)]
         before: Option<LayoutItem>,
     },
-    /// Beside a pane: a split with it.
-    Beside { pane: TerminalId, side: Side },
+    /// Beside a pane or a view: a split with it.
+    Beside { pane: Leaf, side: Side },
     /// Into a tab: a group with it, or into its group.
     Into {
         target: LayoutItem,
@@ -190,7 +295,7 @@ pub enum MoveTo {
         zone: Zone,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        before: Option<TerminalId>,
+        before: Option<Leaf>,
     },
 }
 
@@ -204,7 +309,8 @@ pub enum LayoutRefusal {
     Full { cap: u32 },
     /// It would put a group inside a split or a group.
     Nested,
-    /// Nothing can show it there yet (the left panel, until plugin views).
+    /// Nothing can show it there: a panel's or the stack's item named as an anchor, or a view in a host its manifest
+    /// does not list.
     NoHost,
 }
 
@@ -213,9 +319,9 @@ impl MoveTo {
     pub fn items(&self) -> Vec<LayoutItem> {
         match self {
             MoveTo::Tab { before } => before.iter().cloned().collect(),
-            MoveTo::Beside { pane, .. } => vec![LayoutItem::Terminal { terminal: *pane }],
+            MoveTo::Beside { pane, .. } => vec![LayoutItem::from(*pane)],
             MoveTo::Into { target, before } => std::iter::once(target.clone()).chain(before.iter().cloned()).collect(),
-            MoveTo::Dock { before, .. } => before.iter().map(|&terminal| LayoutItem::Terminal { terminal }).collect(),
+            MoveTo::Dock { before, .. } => before.iter().map(|&leaf| LayoutItem::from(leaf)).collect(),
         }
     }
 }
@@ -345,8 +451,8 @@ mod tests {
                     ],
                 }),
             ],
-            bottom: vec![Docked { terminal: TerminalId(5), entry: Some(EntryId("logs".into())) }],
-            overlays: vec![Overlay { terminal: TerminalId(6), entry: None, size: Some(80), opener: Opener::Shell }],
+            bottom: vec![Docked::Terminal { terminal: TerminalId(5), entry: Some(EntryId("logs".into())) }],
+            overlays: vec![Overlay { shows: Docked::terminal(TerminalId(6)), size: Some(80), opener: Opener::Shell }],
             ..Layout::default()
         };
         let wire = json!({
@@ -364,8 +470,41 @@ mod tests {
             "bottom": [{"terminal": 5, "entry": "logs"}],
             "overlays": [{"terminal": 6, "size": 80, "opener": {"kind": "shell"}}]
         });
-        assert_eq!(serde_json::to_value(&layout).unwrap(), wire);
-        assert_eq!(serde_json::from_value::<Layout>(wire).unwrap(), layout);
+        // Read as it was written before views; written with the slots.
+        assert_eq!(serde_json::from_value::<Layout>(wire.clone()).unwrap(), layout);
+        let mut with_slots = wire;
+        with_slots["slots"] = json!([]);
+        assert_eq!(serde_json::to_value(&layout).unwrap(), with_slots);
+
+        // A view in each place a terminal goes, and in a slot.
+        let views = Layout {
+            main: vec![Top::View { placement: PlacementId(1) }],
+            right: vec![Docked::View { placement: PlacementId(2) }],
+            overlays: vec![Overlay {
+                shows: Docked::View { placement: PlacementId(3) },
+                size: None,
+                opener: Opener::Plugin { plugin: PluginId("acme.notes".into()) },
+            }],
+            slots: vec![PlacementId(4)],
+            ..Layout::default()
+        };
+        let wire = json!({
+            "main": [{"kind": "view", "placement": 1}],
+            "left": [],
+            "right": [{"placement": 2}],
+            "bottom": [],
+            "overlays": [{"placement": 3, "opener": {"kind": "plugin", "plugin": "acme.notes"}}],
+            "slots": [4]
+        });
+        assert_eq!(serde_json::to_value(&views).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Layout>(wire).unwrap(), views);
+        let beside = MoveTo::Beside { pane: Leaf::View { view: PlacementId(1) }, side: Side::Left };
+        assert_eq!(
+            serde_json::to_value(&beside).unwrap(),
+            json!({"kind": "beside", "pane": {"view": 1}, "side": "left"})
+        );
+        let beside = MoveTo::Beside { pane: Leaf::Terminal(TerminalId(2)), side: Side::Left };
+        assert_eq!(serde_json::to_value(&beside).unwrap(), json!({"kind": "beside", "pane": 2, "side": "left"}));
 
         let dock = MoveTo::Dock { zone: Zone::Bottom, before: None };
         assert_eq!(serde_json::to_value(&dock).unwrap(), json!({"kind": "dock", "where": "bottom"}));

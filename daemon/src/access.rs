@@ -10,9 +10,11 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    AccessChanged, Capability, DeviceId, Event, FrameEvent, GuestId, LayoutChanged, LayoutChangedData, PrincipalKind,
-    ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved, SettingsChanged, StateSnapshot, TabInfo, Target,
-    TerminalChanged, TerminalId, TerminalSize,
+    AccessChanged, ActionChanged, CallFrom, CallId, Capability, ChildId, ClientEffect, DeviceId, Event, FrameEvent,
+    FromPrincipal, GuestId, HostChanged, LayoutChanged, LayoutChangedData, NoticeShow, PlacementId, PluginCall,
+    PluginChanged, PluginId, PluginRemoved, PrincipalKind, ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved,
+    ProtocolRight, SettingsChanged, StateSnapshot, TabInfo, Target, TerminalChanged, TerminalId, TerminalSize,
+    ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
 };
 
 pub use crate::layout::Place;
@@ -32,6 +34,20 @@ pub enum Identity {
     Guest { id: GuestId },
     /// `aloft` from inside a terminal the daemon started, by that terminal's token.
     Agent { terminal: TerminalId },
+    /// A plugin's backend on its own link; a project-scoped backend's project is part of who it is.
+    Plugin { id: PluginId, project: Option<ProjectId> },
+    /// `aloft` inside a program a plugin's backend started, by that program's token: the plugin, for its commands.
+    PluginChild { id: PluginId, project: Option<ProjectId>, child: ChildId },
+}
+
+impl Identity {
+    /// The plugin this identity acts for, if any.
+    pub fn plugin(&self) -> Option<&PluginId> {
+        match self {
+            Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => Some(id),
+            Identity::Owner { .. } | Identity::LocalShell | Identity::Guest { .. } | Identity::Agent { .. } => None,
+        }
+    }
 }
 
 /// Which of its project's terminals a guest sees.
@@ -59,10 +75,94 @@ pub enum Grant {
     Owner { trusted: bool },
     /// The person at a shell prompt on this machine: the trusted owner's rights.
     LocalShell,
-    /// A guest who watches one project, within its scope. Guests never type (read-only in 3.1).
-    Guest { project: ProjectId, scope: Scope },
+    /// A guest who watches one project, within its scope, and the plugins it may see there (its project's closure).
+    /// Guests never type (read-only in 3.1).
+    /// `views`: its project's placements of a plugin in `plugins` (the closure); the layout shows those in the main
+    /// area to a guest of every tab.
+    Guest { project: ProjectId, scope: Scope, plugins: BTreeSet<PluginId>, views: BTreeSet<PlacementId> },
     /// An agent in one terminal: in 3.1, liveness only. Never `access.*`.
     Agent { terminal: TerminalId, project: ProjectId },
+    /// A plugin, from its stored record and approved grants.
+    Plugin(PluginGrant),
+}
+
+/// A plugin's rights now: where it is on, what its approved grants allow, how it is connected, and for whom it acts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginGrant {
+    pub id: PluginId,
+    /// A project-scoped backend's project; `None` for an app-scoped one. A target with no project means this one.
+    pub home: Option<ProjectId>,
+    /// The projects it is turned on in (never empty: a plugin on in no project has no grant).
+    pub on: BTreeSet<ProjectId>,
+    pub rights: Rights,
+    pub via: Via,
+    /// Who caused the call being checked (the envelope's `for`); only a guest narrows.
+    pub cause: Cause,
+}
+
+/// What a plugin's approved manifest and grants allow it beyond its own things.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rights {
+    /// The `capabilities.protocol` rights.
+    pub protocol: BTreeSet<ProtocolRight>,
+    /// A non-empty run list.
+    pub run: bool,
+    /// Any granted folder.
+    pub files_read: bool,
+    /// A folder granted for writing.
+    pub files_write: bool,
+    /// `net` holds `public`.
+    pub net_public: bool,
+    /// `capabilities.oauth` names a host.
+    pub oauth: bool,
+}
+
+/// How a plugin's identity reached the daemon: its backend's link, or `aloft` in a program it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Link,
+    Child,
+}
+
+/// For whom a plugin acts on a call: its own work, or the principal of the pending call it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    Own,
+    Owner,
+    Guest,
+    Agent,
+    Shell,
+    Plugin,
+}
+
+impl Cause {
+    pub fn of(from: &CallFrom) -> Cause {
+        // A guest's act further up a service chain narrows as that guest, whoever the principal is (the consumer).
+        if from.is_guest() {
+            return Cause::Guest;
+        }
+        match from.principal {
+            FromPrincipal::Owner => Cause::Owner,
+            FromPrincipal::Guest { .. } => Cause::Guest,
+            FromPrincipal::Agent { .. } => Cause::Agent,
+            FromPrincipal::LocalShell => Cause::Shell,
+            FromPrincipal::Plugin { .. } => Cause::Plugin,
+        }
+    }
+}
+
+impl Grant {
+    /// The grant for a call made for `cause` (a pending call's `From`): a plugin's narrows to that cause; any other
+    /// grant has no cause and is unchanged.
+    pub fn caused_by(self, cause: Option<&CallFrom>) -> Grant {
+        match (self, cause) {
+            (Grant::Plugin(mut p), Some(from)) => {
+                p.cause = Cause::of(from);
+                Grant::Plugin(p)
+            }
+            (grant, _) => grant,
+        }
+    }
 }
 
 /// What the `welcome` and the snapshot show a client about itself. Built from the grant, so `trusted` is the
@@ -77,6 +177,10 @@ pub fn principal_kind(who: &Identity, grant: &Grant) -> PrincipalKind {
         }
         (Identity::Agent { terminal }, Grant::Agent { project, .. }) => {
             PrincipalKind::Agent { terminal: *terminal, project: project.clone() }
+        }
+        (Identity::Plugin { id, project }, _) => PrincipalKind::Plugin { plugin: id.clone(), project: project.clone() },
+        (Identity::PluginChild { id, project, .. }, _) => {
+            PrincipalKind::PluginChild { plugin: id.clone(), project: project.clone() }
         }
         (Identity::LocalShell, _) => PrincipalKind::LocalShell,
         // A grant of another kind than the identity cannot come from a correct lookup; show the least.
@@ -102,6 +206,15 @@ pub enum Resolved {
         opener: Identity,
         place: Place,
     },
+    /// An installed plugin.
+    Plugin(PluginId),
+    /// A view's placement: its plugin, its project (`None` for a settings page), and where it is now.
+    View {
+        placement: PlacementId,
+        plugin: PluginId,
+        project: Option<ProjectId>,
+        place: Place,
+    },
 }
 
 /// Looks a target up in the daemon's state. `None` means it does not exist, which refuses (fail closed).
@@ -113,6 +226,12 @@ pub trait Resolve {
 pub trait Lookup: Resolve + Send + Sync {
     /// The identity's grant now; `None` for a missing, ended or unknown record (nobody).
     fn grant(&self, who: &Identity) -> Option<Grant>;
+
+    /// The cause of a call still pending to a plugin's backend: what a request's `for` names. `None` (no such call,
+    /// or answered) refuses the request. Nothing is pending where no backends run.
+    fn cause(&self, _who: &Identity, _call: CallId) -> Option<CallFrom> {
+        None
+    }
 }
 
 /// The trusted owner's rights: the token file's device and the local shell.
@@ -120,7 +239,7 @@ fn trusted(who: &Grant) -> bool {
     match who {
         Grant::Owner { trusted } => *trusted,
         Grant::LocalShell => true,
-        Grant::Guest { .. } | Grant::Agent { .. } => false,
+        Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_) => false,
     }
 }
 
@@ -128,83 +247,130 @@ fn trusted(who: &Grant) -> bool {
 fn owner(who: &Grant) -> bool {
     match who {
         Grant::Owner { .. } | Grant::LocalShell => true,
-        Grant::Guest { .. } | Grant::Agent { .. } => false,
+        Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_) => false,
     }
 }
+
+/// A plugin's backend (never its child's `aloft`) where a target with `project` is: in its home project when it has
+/// one (no project means that one, another is refused), else in a project it is on (no project: its own work).
+fn plugin_reach(p: &PluginGrant, project: Option<&ProjectId>) -> bool {
+    p.via == Via::Link
+        && match (&p.home, project) {
+            (Some(home), None) => p.on.contains(home),
+            (Some(home), Some(project)) => home == project && p.on.contains(project),
+            (None, None) => true,
+            (None, Some(project)) => p.on.contains(project),
+        }
+}
+
+/// Where a resolved target is, for a plugin: `None` for a target it may never reach by place (a plugin record).
+fn target_project(target: &Resolved) -> Option<Option<&ProjectId>> {
+    match target {
+        Resolved::None => Some(None),
+        Resolved::Project(p) => Some(Some(p)),
+        Resolved::Terminal { project, .. } => Some(Some(project)),
+        Resolved::View { project, .. } => Some(project.as_ref()),
+        Resolved::Plugin(_) => None,
+    }
+}
+
+/// A plugin's right to a capability that needs `right`, at a target with no project or a project it may reach.
+fn plugin_may(who: &Grant, target: &Resolved, right: impl Fn(&PluginGrant) -> bool) -> bool {
+    match (who, target) {
+        (Grant::Plugin(p), R::None | R::Project(_)) => {
+            right(p) && target_project(target).is_some_and(|at| plugin_reach(p, at))
+        }
+        (Grant::Plugin(_), R::Terminal { .. } | R::View { .. } | R::Plugin(_)) => false,
+        (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
+    }
+}
+
+/// A plugin acting for a guest is refused anything that writes, starts, signs in or leaves the machine.
+fn not_for_a_guest(p: &PluginGrant) -> bool {
+    p.cause != Cause::Guest
+}
+
+use Resolved as R;
 
 /// The grant rule: may `who` use `capability` on `target`? Exhaustive over capabilities and resolved targets, and
 /// every arm names the principals it lets through, so a new variant of any of them needs a decision here.
 pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
-    use Resolved as R;
+    let has = |right: ProtocolRight| move |p: &PluginGrant| p.rights.protocol.contains(&right);
     match capability {
         Capability::Connected => match who {
-            Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. } => true,
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_) => {
+                true
+            }
         },
         // Seeing a project: any owner; a guest only its own.
         Capability::ProjectRead => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell, R::Project(_)) => true,
             (Grant::Guest { project: mine, .. }, R::Project(p)) => mine == p,
-            (Grant::Agent { .. }, _) => false,
-            (_, R::None | R::Terminal { .. }) => false,
+            (Grant::Agent { .. } | Grant::Plugin(_), _) => false,
+            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
         },
         // Adding (no target) and removing (a project) projects: the owner's.
         Capability::ProjectManage => match target {
             R::None | R::Project(_) => owner(who),
-            R::Terminal { .. } => false,
+            R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
         },
         // The project record is the owner's: a guest never renames it.
         Capability::ProjectEdit => match target {
             R::Project(_) => owner(who),
-            R::None | R::Terminal { .. } => false,
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
         },
         // Opening (on a project), closing, renaming and restarting (on a terminal) are the owner's; a guest never
-        // starts or ends a process on the owner's machine.
+        // starts or ends a process on the owner's machine. A plugin opens terminals by its own capability.
         Capability::TerminalManage => match target {
             R::Project(_) | R::Terminal { .. } => owner(who),
-            R::None => false,
+            R::None | R::Plugin(_) | R::View { .. } => false,
         },
         // Watching: any owner, or a guest for a terminal of its own project within its scope, while it is in the main
-        // area (a panel's or the stack's terminal is the owner's alone, whatever the scope).
+        // area (a panel's or the stack's terminal is the owner's alone, whatever the scope). Never a plugin: its
+        // `terminals.read` is names and state, never content.
         Capability::TerminalRead => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell, R::Terminal { .. }) => true,
-            (Grant::Guest { project: mine, scope }, R::Terminal { id, project, place, .. }) => {
+            (Grant::Guest { project: mine, scope, .. }, R::Terminal { id, project, place, .. }) => {
                 mine == project && scope.contains(*id) && *place == Place::Main
             }
-            (Grant::Agent { .. }, _) => false,
-            (_, R::None | R::Project(_)) => false,
+            (Grant::Agent { .. } | Grant::Plugin(_), _) => false,
+            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. }) => false,
         },
         // Typing and fit: the owner only. Guests are read-only in 3.1; typing guests come with the desktop app.
         Capability::TerminalWrite => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell, R::Terminal { .. }) => true,
-            (Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
-            (_, R::None | R::Project(_)) => false,
+            (Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_), _) => false,
+            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. }) => false,
         },
         Capability::SettingsRead | Capability::SettingsEdit | Capability::AccessRead | Capability::AccessNarrow => {
             match target {
                 R::None => owner(who),
-                R::Project(_) | R::Terminal { .. } => false,
+                R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
             }
         }
         // Inviting a watching guest into a project: any owner device (ADR 0010).
         Capability::AccessInvite => match target {
             R::Project(_) => owner(who),
-            R::None | R::Terminal { .. } => false,
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
         },
         // Widening access (pairing a device): the trusted device and the local shell only.
         Capability::AccessWiden => match target {
             R::None => trusted(who),
-            R::Project(_) | R::Terminal { .. } => false,
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
         },
-        // A project's layout: the owner's. An agent and a guest are refused.
+        // A project's layout, and closing a view's placement in it: the owner's. An agent, a guest and a plugin are
+        // refused.
         Capability::LayoutEdit => match target {
-            R::Project(_) => owner(who),
-            R::None | R::Terminal { .. } => false,
+            R::Project(_) | R::View { .. } => owner(who),
+            R::None | R::Terminal { .. } | R::Plugin(_) => false,
         },
         // Opening an overlay: any owner, or an agent in its own project. A guest never.
         Capability::OverlayOpen => match (who, target) {
             (Grant::Agent { project: home, .. }, R::Project(p)) => home == p,
-            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. }, R::Project(_)) => owner(who),
-            (_, R::None | R::Terminal { .. }) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), R::Project(_)) => {
+                owner(who)
+            }
+            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
         },
         // A frame's title and buttons, and closing an overlay: any owner, or an agent in its own project for its own
         // terminal or one it opened. A guest never.
@@ -212,13 +378,99 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Agent { terminal: mine, project: home }, R::Terminal { id, project, opener, .. }) => {
                 home == project && (id == mine || *opener == Identity::Agent { terminal: *mine })
             }
-            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. }, R::Terminal { .. }) => owner(who),
-            (_, R::None | R::Project(_)) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), R::Terminal { .. }) => {
+                owner(who)
+            }
+            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. }) => false,
         },
         // Stopping the daemon and every program: the owner's.
         Capability::DaemonStop => match target {
             R::None => owner(who),
-            R::Project(_) | R::Terminal { .. } => false,
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
+        },
+        // The plugins page: the owner's, on the list or one plugin.
+        Capability::PluginRead | Capability::PluginInstall => match target {
+            R::None | R::Plugin(_) => owner(who),
+            R::Project(_) | R::Terminal { .. } | R::View { .. } => false,
+        },
+        // Turning a plugin on, its settings, guests, picks (a project's), restart and uninstall: the owner's.
+        Capability::PluginManage => match target {
+            R::Plugin(_) | R::Project(_) => owner(who),
+            R::None | R::Terminal { .. } | R::View { .. } => false,
+        },
+        // Staging from a folder on this machine: the trusted device and the local shell.
+        Capability::PluginLink => match target {
+            R::None => trusted(who),
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
+        },
+        // A view's channel: any owner; a guest for a placement of its project's main area, of a plugin it may see,
+        // when it sees every tab (a view is not a tab its scope can list). Never an agent or a plugin.
+        Capability::ViewUse => match (who, target) {
+            (Grant::Owner { .. } | Grant::LocalShell, R::View { .. } | R::Project(_)) => true,
+            (Grant::Guest { project: mine, scope, plugins, .. }, R::View { plugin, project, place, .. }) => {
+                project.as_ref() == Some(mine)
+                    && *place == Place::Main
+                    && plugins.contains(plugin)
+                    && *scope == Scope::All
+            }
+            (Grant::Guest { project: mine, .. }, R::Project(p)) => mine == p,
+            (Grant::Agent { .. } | Grant::Plugin(_), _) => false,
+            (_, R::None | R::Terminal { .. } | R::Plugin(_)) => false,
+        },
+        // Pressing a plugin's action: the owner's.
+        Capability::ActionUse => match target {
+            R::Project(_) => owner(who),
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
+        },
+        // A plugin's command: an owner, an agent, the plugin's backend or a program it started. A guest never.
+        Capability::CommandRun => match (who, target) {
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } | Grant::Plugin(_), R::None) => true,
+            (Grant::Guest { .. }, _) => false,
+            (_, R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
+        },
+        // A plugin's own things: its backend, where it may reach; its own placements; calls to itself.
+        Capability::PluginSelf => match (who, target) {
+            (Grant::Plugin(p), R::Plugin(id)) => p.via == Via::Link && &p.id == id,
+            (Grant::Plugin(p), R::View { plugin, project, .. }) => &p.id == plugin && plugin_reach(p, project.as_ref()),
+            (Grant::Plugin(p), R::None | R::Project(_)) => target_project(target).is_some_and(|at| plugin_reach(p, at)),
+            (Grant::Plugin(_), R::Terminal { .. }) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
+        },
+        Capability::ProcessSpawn => plugin_may(who, target, |p| p.rights.run && not_for_a_guest(p)),
+        Capability::FilesRead => plugin_may(who, target, |p| p.rights.files_read),
+        Capability::FilesWrite => plugin_may(who, target, |p| p.rights.files_write && not_for_a_guest(p)),
+        Capability::FilesOutside => plugin_may(who, target, has(ProtocolRight::FilesOutside)),
+        Capability::NetPublic => plugin_may(who, target, |p| p.rights.net_public),
+        Capability::OAuthSignIn => plugin_may(who, target, |p| p.rights.oauth && not_for_a_guest(p)),
+        Capability::Notify => plugin_may(who, target, has(ProtocolRight::Notify)),
+        Capability::TransfersOffer => plugin_may(who, target, |p| {
+            p.rights.protocol.contains(&ProtocolRight::TransfersOffer) && not_for_a_guest(p)
+        }),
+        Capability::LinksOpen => {
+            plugin_may(who, target, |p| p.rights.protocol.contains(&ProtocolRight::LinksOpen) && not_for_a_guest(p))
+        }
+        // Opening a terminal in a project it may reach; closing one it opened. Neither for a guest.
+        Capability::HostTerminalsOpen => match (who, target) {
+            (Grant::Plugin(p), R::Terminal { project, opener, .. }) => {
+                opener.plugin() == Some(&p.id) && not_for_a_guest(p) && plugin_reach(p, Some(project))
+            }
+            (Grant::Plugin(_), R::None | R::Project(_)) => plugin_may(who, target, |p| {
+                p.rights.protocol.contains(&ProtocolRight::TerminalsOpen) && not_for_a_guest(p)
+            }),
+            (Grant::Plugin(_), R::Plugin(_) | R::View { .. }) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
+        },
+        // A project's terminals by name and state.
+        Capability::HostTerminalsRead => plugin_may(who, target, has(ProtocolRight::TerminalsRead)),
+        // Bringing a terminal to the front for an owner's gesture.
+        Capability::HostTerminalsReveal => match (who, target) {
+            (Grant::Plugin(p), R::Terminal { project, .. }) => {
+                p.rights.protocol.contains(&ProtocolRight::TerminalsRead)
+                    && not_for_a_guest(p)
+                    && plugin_reach(p, Some(project))
+            }
+            (Grant::Plugin(_), R::None | R::Project(_) | R::Plugin(_) | R::View { .. }) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
         },
     }
 }
@@ -268,7 +520,7 @@ impl Visible for ProjectChanged {
                 p.folder = None;
                 p
             }),
-            Grant::Agent { .. } => None,
+            Grant::Agent { .. } | Grant::Plugin(_) => None,
         }
     }
 }
@@ -297,18 +549,18 @@ impl Visible for LayoutChanged {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
-            Grant::Guest { project, scope } => (project == &data.project).then(|| {
+            Grant::Guest { project, scope, views, .. } => (project == &data.project).then(|| {
                 let full = ProjectLayout {
                     project: project.clone(),
                     rev: data.rev,
                     layout: data.layout.clone(),
                     repaired: Vec::new(),
                 };
-                let shown = guest_layout(&full, scope);
+                let shown = guest_layout(&full, scope, views);
                 let tabs = guest_tabs(&data.tabs, project, &shown);
                 LayoutChangedData { project: project.clone(), rev: 0, layout: shown.layout, tabs }
             }),
-            Grant::Agent { .. } => None,
+            Grant::Agent { .. } | Grant::Plugin(_) => None,
         }
     }
 }
@@ -319,7 +571,7 @@ impl Visible for FrameEvent {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } => Some(data.clone()),
-            Grant::Guest { .. } => None,
+            Grant::Guest { .. } | Grant::Plugin(_) => None,
         }
     }
 }
@@ -336,17 +588,17 @@ impl Visible for TerminalChanged {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
-            Grant::Guest { project, scope } => {
+            Grant::Guest { project, scope, .. } => {
                 (project == &data.project && scope.contains(data.terminal)).then(|| guest_tab(data))
             }
-            Grant::Agent { .. } => None,
+            Grant::Agent { .. } | Grant::Plugin(_) => None,
         }
     }
 }
 
 impl Visible for TerminalSize {
-    fn view(_: &Grant, data: &Self::Data) -> Option<Self::Data> {
-        Some(data.clone())
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        (!matches!(who, Grant::Plugin(_))).then(|| data.clone())
     }
 }
 
@@ -362,16 +614,166 @@ impl Visible for AccessChanged {
     }
 }
 
+/// The plugins' own events (`plugin.changed`, `plugin.removed`, `plugin.host`, `action.changed`): the owner's.
+macro_rules! owner_only {
+    ($($event:ty),*) => {$(
+        impl Visible for $event {
+            fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+                owner(who).then(|| data.clone())
+            }
+        }
+    )*};
+}
+
+owner_only!(PluginChanged, PluginRemoved, HostChanged, ActionChanged);
+
+/// A view as a guest sees it: who opened it is not said.
+/// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine).
+fn guest_view(view: &ViewInfo) -> ViewInfo {
+    ViewInfo { opener: None, overlay_type: None, ..view.clone() }
+}
+
+/// Whether a guest may see a view's placement in a list (the snapshot): one of its project's main-area tabs, of a
+/// plugin it may see, when it sees every tab. `allows` decides the same from the placement's live place.
+fn guest_sees_view(view: &ViewInfo, project: &ProjectId, scope: &Scope, plugins: &BTreeSet<PluginId>) -> bool {
+    view.project.as_ref() == Some(project)
+        && view.place == ViewHost::Tab
+        && plugins.contains(&view.plugin)
+        && *scope == Scope::All
+}
+
+impl Visible for ViewChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
+            Grant::Guest { project, scope, plugins, .. } => guest_sees_view(&data.view, project, scope, plugins)
+                .then(|| agentloft_protocol::ViewChangedData { view: guest_view(&data.view) }),
+            Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
+/// A view's removal reaches guests only as [`GuestViewRemoved`], sent when they could see the view before it closed
+/// (D9): by the time this is sent the placement is gone, and nothing here could tell a hidden plugin's from a seen one.
+impl Visible for ViewRemoved {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
+            Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
+/// `view.removed` for a guest only: a view its guests can no longer see (their closure shrank) still exists for an
+/// owner, whose window keeps it.
+pub struct GuestViewRemoved;
+
+impl agentloft_protocol::Event for GuestViewRemoved {
+    const TOPIC: &'static str = <ViewRemoved as agentloft_protocol::Event>::TOPIC;
+    const DOC: &'static str = <ViewRemoved as agentloft_protocol::Event>::DOC;
+    const CAPABILITY: agentloft_protocol::Capability = <ViewRemoved as agentloft_protocol::Event>::CAPABILITY;
+    type Data = <ViewRemoved as agentloft_protocol::Event>::Data;
+    fn target(data: &Self::Data) -> Target {
+        <ViewRemoved as agentloft_protocol::Event>::target(data)
+    }
+}
+
+impl Visible for GuestViewRemoved {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            // A guest who sees only some tabs sees no views (`guest_sees_view`).
+            Grant::Guest { project, scope, .. } => {
+                (project == &data.project && *scope == Scope::All).then(|| data.clone())
+            }
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
+/// `view.changed` for a guest only: a view its guests may now see (their closure grew), which an owner had all along.
+pub struct GuestViewChanged;
+
+impl agentloft_protocol::Event for GuestViewChanged {
+    const TOPIC: &'static str = <ViewChanged as agentloft_protocol::Event>::TOPIC;
+    const DOC: &'static str = <ViewChanged as agentloft_protocol::Event>::DOC;
+    const CAPABILITY: agentloft_protocol::Capability = <ViewChanged as agentloft_protocol::Event>::CAPABILITY;
+    type Data = <ViewChanged as agentloft_protocol::Event>::Data;
+    fn target(data: &Self::Data) -> Target {
+        <ViewChanged as agentloft_protocol::Event>::target(data)
+    }
+}
+
+impl Visible for GuestViewChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Guest { .. } => ViewChanged::view(who, data),
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
+/// A view's messages and close question go to the one connection that attached it, owner or guest.
+impl Visible for ViewMessage {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } => Some(data.clone()),
+            Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
+/// A close question's end goes to the owners' windows asked; a guest is never asked.
+impl Visible for agentloft_protocol::ViewAskEnded {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
+            Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
+impl Visible for ViewAskClose {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } => Some(data.clone()),
+            Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
+/// Opening a link, copying, focusing and revealing are done for an owner's client; a notice is the owner's.
+impl Visible for ClientEffect {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+impl Visible for NoticeShow {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+/// A call to a plugin's backend: to that plugin's link alone.
+impl Visible for PluginCall {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Plugin(p) => (p.via == Via::Link && p.id == data.plugin).then(|| data.clone()),
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. } => None,
+        }
+    }
+}
+
 /// The snapshot a grant may see, from the owner's full one: the same rule as the events. A guest gets its one
-/// project (no folder), the tabs in its scope (no argv), and no settings, access or recent folders; an agent gets
-/// nothing but itself.
+/// project (no folder), the tabs in its scope (no argv), the views it may see (no opener), and no settings, access,
+/// recent folders, plugins or actions; an agent and a plugin get nothing but themselves.
 pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
     match who {
         Grant::Owner { .. } | Grant::LocalShell => full.clone(),
-        Grant::Guest { project, scope } => {
+        Grant::Guest { project, scope, plugins, views } => {
             // No layout for its project: no tabs (fail closed).
             let layouts: Vec<ProjectLayout> =
-                full.layouts.iter().filter(|l| &l.project == project).map(|l| guest_layout(l, scope)).collect();
+                full.layouts.iter().filter(|l| &l.project == project).map(|l| guest_layout(l, scope, views)).collect();
             let tabs = layouts.first().map(|shown| guest_tabs(&full.tabs, project, shown)).unwrap_or_default();
             StateSnapshot {
                 seq: full.seq,
@@ -391,9 +793,18 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
                 settings: None,
                 access: None,
                 recent: None,
+                plugins: None,
+                views: full
+                    .views
+                    .iter()
+                    .filter(|v| guest_sees_view(v, project, scope, plugins))
+                    .map(guest_view)
+                    .collect(),
+                actions: None,
             }
         }
-        Grant::Agent { .. } => StateSnapshot {
+        // An agent gets nothing but itself; so does a plugin (it has its own methods, never the core's events).
+        Grant::Agent { .. } | Grant::Plugin(_) => StateSnapshot {
             seq: full.seq,
             me: full.me.clone(),
             projects: Vec::new(),
@@ -402,6 +813,9 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
             settings: None,
             access: None,
             recent: None,
+            plugins: None,
+            views: Vec::new(),
+            actions: None,
         },
     }
 }

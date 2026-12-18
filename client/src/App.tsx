@@ -31,7 +31,7 @@ export function App({ session }: { session: Session }) {
     session.setAppearance(appearanceOf(palette(look)))
   }, [look, settings, session])
 
-  // The keys follow the settings: this kind of device's preset, and the New tab menu's own shortcuts.
+  // The keys follow the settings: this kind of device's preset, the New tab menu's own shortcuts, the plugins' keys.
   useEffect(() => {
     if (!settings) return
     const { mac } = where()
@@ -40,6 +40,7 @@ export function App({ session }: { session: Session }) {
       preset: mac ? keyPreset.mac : keyPreset.other,
       otherPreset: mac ? keyPreset.other : keyPreset.mac,
       entries: settings.newTabMenu.flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
+      plugins: settings.pluginKeys,
     })
   }, [settings])
 
@@ -79,9 +80,17 @@ export function App({ session }: { session: Session }) {
     <AppCtx.Provider value={ctx}>
       {view.updated ? <UpdatedBar /> : null}
       {route.page === 'settings' && !guest ? (
-        <Settings section={route.section} />
+        <Settings section={route.section} sub={route.sub} />
       ) : (
-        <Main route={route.page === 'main' ? route : route.page === 'guest' && route.terminal !== undefined ? { terminal: route.terminal } : {}} />
+        <Main
+          route={
+            route.page === 'main'
+              ? route
+              : route.page === 'guest'
+                ? { ...(route.terminal !== undefined && { terminal: route.terminal }), ...(route.view !== undefined && { view: route.view }) }
+                : {}
+          }
+        />
       )}
     </AppCtx.Provider>
   )

@@ -1,7 +1,8 @@
 // Settings › General: what happens to sessions when the app quits, whether agentloft starts at login (both in the
 // desktop app only), and stopping agentloft with every session, after a list of what stops.
 
-import type { Layout, ProjectInfo, TabInfo, WhenAppQuits } from '@agentloft/sdk/protocol.gen.ts'
+import type { ProjectInfo, TabInfo, WhenAppQuits } from '@agentloft/sdk/protocol.gen.ts'
+import type { Docked, Layout, Overlay } from '@agentloft/sdk/protocol.gen.ts'
 import { bridge as appBridge, type Bridge } from '@agentloft/sdk/bridge.ts'
 import { useEffect, useState } from 'react'
 import { useApp, why } from '../context.ts'
@@ -15,9 +16,10 @@ type LoginItem = 'on' | 'off' | 'foreign'
 /** Where a terminal sits when it is not a tab of the main area: there it may be out of sight, and still running. */
 function placeOf(layout: Layout | undefined, terminal: number): string | null {
   if (!layout) return null
-  if (layout.overlays.some((o) => o.terminal === terminal)) return 'overlay'
-  if (layout.bottom.some((d) => d.terminal === terminal)) return 'bottom panel'
-  if (layout.right.some((d) => d.terminal === terminal)) return 'right panel'
+  const at = (ds: readonly (Docked | Overlay)[]) => ds.some((d) => 'terminal' in d && d.terminal === terminal)
+  if (at(layout.overlays)) return 'overlay'
+  if (at(layout.bottom)) return 'bottom panel'
+  if (at(layout.right)) return 'right panel'
   return null
 }
 

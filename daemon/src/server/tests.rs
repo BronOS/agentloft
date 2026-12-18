@@ -303,3 +303,93 @@ async fn a_failed_accept_waits_before_the_next() {
     assert!(started.elapsed() >= ACCEPT_BACKOFF);
     assert_eq!(accepted(Ok(7)).await, Some(7));
 }
+
+/// A router with `system.ping` answered at once and `daemon.stop` answered after `wait`, deferred.
+fn waiting_daemon(wait: Duration) -> Arc<Daemon<Scripted>> {
+    use agentloft_protocol::{DaemonStop, Empty, Ping, PingResult};
+    let mut r: Router<Scripted> = Router::default();
+    r.add::<Ping>(|_, _, _| Ok(PingResult { protocol: 1 }));
+    r.add_later::<DaemonStop>(crate::router::Limit::DEFAULT, move |_, _, _| {
+        Box::pin(async move {
+            tokio::time::sleep(wait).await;
+            Ok(Empty {})
+        })
+    });
+    let tokens = HashMap::from([("owner".to_string(), owner())]);
+    Arc::new(Daemon::new(r, Scripted::new(u32::MAX), tokens, Limits::default(), Arc::default()))
+}
+
+async fn request(ws: &mut Pipe, id: u32, method: &str, extra: Value) {
+    let mut msg = json!({"type": "request", "id": id, "method": method, "params": {}});
+    if let (Some(msg), Some(extra)) = (msg.as_object_mut(), extra.as_object()) {
+        msg.extend(extra.clone());
+    }
+    ws.send(Message::text(msg.to_string())).await.unwrap();
+}
+
+/// The next answer to a request (the welcome and events skipped).
+async fn answer(ws: &mut Pipe) -> Value {
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(120), ws.next()).await.expect("an answer").unwrap().unwrap();
+        if let Message::Text(t) = msg {
+            let v: Value = serde_json::from_str(t.as_str()).unwrap();
+            if v.get("id").is_some_and(|id| !id.is_null()) {
+                return v;
+            }
+        }
+    }
+}
+
+/// A deferred call waits beside the connection's other requests: a ping sent after it is answered first, and the
+/// deferred one is answered when it ends.
+#[tokio::test(start_paused = true)]
+async fn a_waiting_call_does_not_stall_the_connection() {
+    let d = waiting_daemon(Duration::from_secs(5));
+    let mut ws = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
+    request(&mut ws, 1, "daemon.stop", json!({})).await;
+    request(&mut ws, 2, "system.ping", json!({})).await;
+    let first = answer(&mut ws).await;
+    assert_eq!((first["id"].as_u64(), first["type"].as_str()), (Some(2), Some("response")), "{first}");
+    let second = answer(&mut ws).await;
+    assert_eq!((second["id"].as_u64(), second["type"].as_str()), (Some(1), Some("response")), "{second}");
+}
+
+/// No answer within the call's deadline is `timeout`; one more waiting call than [`MAX_IN_FLIGHT`] is `limited`
+/// at once, and the connection still answers.
+#[tokio::test(start_paused = true)]
+async fn a_call_ends_at_its_deadline_and_the_waiting_are_capped() {
+    let d = waiting_daemon(Duration::from_secs(30));
+    let mut ws = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
+    request(&mut ws, 1, "daemon.stop", json!({"timeoutMs": 1000})).await;
+    let timed_out = answer(&mut ws).await;
+    assert_eq!((timed_out["id"].as_u64(), timed_out["error"]["code"].as_str()), (Some(1), Some("timeout")));
+    let max = u32::try_from(crate::router::MAX_IN_FLIGHT).unwrap();
+    for id in 10..10 + max {
+        request(&mut ws, id, "daemon.stop", json!({})).await;
+    }
+    request(&mut ws, 999, "daemon.stop", json!({})).await;
+    request(&mut ws, 1000, "system.ping", json!({})).await;
+    let limited = answer(&mut ws).await;
+    assert_eq!((limited["id"].as_u64(), limited["error"]["code"].as_str()), (Some(999), Some("limited")));
+    assert_eq!(answer(&mut ws).await["id"].as_u64(), Some(1000), "a ping is still answered");
+}
+
+/// A request id that is still waiting is refused at once, before its method runs: a reuse would overwrite the
+/// first call's cancel handle, and a run of them would pass the cap on calls waiting. The first still answers.
+#[tokio::test(start_paused = true)]
+async fn a_request_id_still_waiting_is_refused() {
+    let d = waiting_daemon(Duration::from_secs(5));
+    let mut ws = pipe(&d, Transport::Tcp).await;
+    say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
+    request(&mut ws, 7, "daemon.stop", json!({})).await;
+    request(&mut ws, 7, "daemon.stop", json!({})).await;
+    let again = answer(&mut ws).await;
+    assert_eq!((again["id"].as_u64(), again["error"]["code"].as_str()), (Some(7), Some("badMessage")), "{again}");
+    let first = answer(&mut ws).await;
+    assert_eq!((first["id"].as_u64(), first["type"].as_str()), (Some(7), Some("response")), "{first}");
+    // Answered: the id is free again.
+    request(&mut ws, 7, "system.ping", json!({})).await;
+    assert_eq!(answer(&mut ws).await["type"].as_str(), Some("response"));
+}

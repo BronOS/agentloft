@@ -147,22 +147,61 @@ pub struct AgentTokens(Mutex<Runs>);
 
 #[derive(Default)]
 struct Runs {
-    /// Each token's tab and run.
-    by_hash: HashMap<[u8; 32], (TerminalId, u32)>,
+    /// Each token's holder (an agent's tab, or a plugin's program) and run.
+    by_hash: HashMap<[u8; 32], (Identity, u32)>,
     /// The connections a live run's token signed in.
-    signed_in: HashMap<(TerminalId, u32), Vec<Outbox>>,
+    signed_in: HashMap<(Identity, u32), Vec<Outbox>>,
 }
 
 impl AgentTokens {
+    /// Who a token names: an agent of a tab, or a program a plugin started.
+    pub fn who(&self, hash: &[u8; 32]) -> Option<Identity> {
+        self.lock().by_hash.get(hash).map(|(who, _)| who.clone())
+    }
+
     pub fn terminal(&self, hash: &[u8; 32]) -> Option<TerminalId> {
-        self.lock().by_hash.get(hash).map(|(t, _)| *t)
+        match self.who(hash)? {
+            Identity::Agent { terminal } => Some(terminal),
+            _ => None,
+        }
+    }
+
+    /// A fresh token for run `run` of `who` (an agent's tab, or a plugin's program); an earlier run's stops working
+    /// and its connections close. Only those two hold a run's token; anyone else is an error.
+    pub fn mint_for(&self, who: Identity, run: u32) -> Result<String, String> {
+        if !matches!(who, Identity::Agent { .. } | Identity::PluginChild { .. }) {
+            return Err("only a terminal's agent or a plugin's program gets a run token".into());
+        }
+        let Ok(secret) = Secret::mint() else {
+            eprintln!("run token for {}: the system's random generator failed", crate::audit::name(&who));
+            return Err("no agent token: the system's random generator failed".into());
+        };
+        let ended = {
+            let mut runs = self.lock();
+            runs.by_hash.retain(|_, (w, _)| *w != who);
+            runs.by_hash.insert(secret.hash(), (who.clone(), run));
+            let earlier: Vec<_> = runs.signed_in.keys().filter(|(w, _)| *w == who).cloned().collect();
+            earlier.iter().filter_map(|k| runs.signed_in.remove(k)).flatten().collect()
+        };
+        end_runs(ended);
+        Ok(secret.text().to_string())
+    }
+
+    /// Forgets that run's token only, and closes the connections it signed in.
+    pub fn forget_for(&self, who: &Identity, run: u32) {
+        let ended = {
+            let mut runs = self.lock();
+            runs.by_hash.retain(|_, (w, r)| !(w == who && *r == run));
+            runs.signed_in.remove(&(who.clone(), run)).unwrap_or_default()
+        };
+        end_runs(ended);
     }
 
     /// Records a connection that signed in with `token`, to be closed when its run ends. `false` when the token is
     /// gone already (the run ended after its `hello` was checked): the caller closes the connection.
     pub fn join(&self, token: &str, outbox: &Outbox) -> bool {
         let mut runs = self.lock();
-        let Some(run) = runs.by_hash.get(&hash(token)).copied() else { return false };
+        let Some(run) = runs.by_hash.get(&hash(token)).cloned() else { return false };
         let joined = runs.signed_in.entry(run).or_default();
         joined.retain(|o| !o.is_closed());
         joined.push(outbox.clone());
@@ -185,28 +224,11 @@ impl crate::ports::AgentTokens for AgentTokens {
     /// A fresh token for run `run` of `terminal`; an earlier run's stops working. A generator failure is an error,
     /// so the terminal is not started.
     fn mint(&self, terminal: TerminalId, run: u32) -> Result<String, String> {
-        let Ok(secret) = Secret::mint() else {
-            eprintln!("agent token for terminal {}: the system's random generator failed", terminal.0);
-            return Err("no agent token: the system's random generator failed".into());
-        };
-        let ended = {
-            let mut runs = self.lock();
-            runs.by_hash.retain(|_, (t, _)| *t != terminal);
-            runs.by_hash.insert(secret.hash(), (terminal, run));
-            let earlier: Vec<_> = runs.signed_in.keys().filter(|(t, _)| *t == terminal).copied().collect();
-            earlier.iter().filter_map(|k| runs.signed_in.remove(k)).flatten().collect()
-        };
-        end_runs(ended);
-        Ok(secret.text().to_string())
+        self.mint_for(Identity::Agent { terminal }, run)
     }
 
     fn forget(&self, terminal: TerminalId, run: u32) {
-        let ended = {
-            let mut runs = self.lock();
-            runs.by_hash.retain(|_, t| *t != (terminal, run));
-            runs.signed_in.remove(&(terminal, run)).unwrap_or_default()
-        };
-        end_runs(ended);
+        self.forget_for(&Identity::Agent { terminal }, run);
     }
 }
 
@@ -295,7 +317,7 @@ impl Credentials {
                 if token.is_empty() {
                     return credential(Identity::LocalShell);
                 }
-                self.agents.terminal(&hash(token)).and_then(|terminal| credential(Identity::Agent { terminal }))
+                self.agents.who(&hash(token)).and_then(credential)
             }
         }
     }

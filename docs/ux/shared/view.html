@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en" hidden>
+<head>
+<meta charset="utf-8">
+<title>Plugin view (mock)</title>
+<!-- A plugin's page, as Step 3.3 serves it: al.css and the theme from the host, nothing else of the app. One file with a
+     variant per ?v= so the mock-ups need no plugin code. It talks to its host only with postMessage here; the real SDK
+     uses the MessagePort core hands over after al-ready (design §8). Made-up content throughout. -->
+<link rel="stylesheet" href="../system/al.css">
+<script src="../system/plugin-view.js"></script>
+<style>
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; min-height: 0; background: var(--al-bg); }
+  .bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--al-border); }
+  .bar h1 { font-size: var(--al-text-m); }
+  .bar .sp { flex: 1; }
+  .grow { flex: 1; min-height: 0; overflow: auto; }
+  code, .mono { font-family: var(--al-font-mono); font-size: 12px; }
+  /* reviewer */
+  .rv { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); }
+  .rv nav { border-right: 1px solid var(--al-border); padding: 6px; overflow: auto; }
+  .rv nav .al-row { height: 30px; min-height: 0; }
+  .diff { margin: 0; padding: 8px 0; font: 12px/1.6 var(--al-font-mono); overflow: auto; }
+  .diff div { padding: 0 14px; white-space: pre; }
+  .diff .add { background: color-mix(in srgb, var(--al-term-green) 13%, transparent); }
+  .diff .del { background: color-mix(in srgb, var(--al-term-red) 12%, transparent); }
+  .diff .hunk { color: var(--al-fg-subtle); }
+  .note { margin: 6px 14px 10px 56px; display: grid; gap: 8px; padding: 10px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-surface-1); font-family: var(--al-font-ui); white-space: normal; }
+  .note .r { display: flex; gap: 6px; justify-content: flex-end; }
+  /* In a panel the page is narrow (D22: it is told its new size): the files go above the diff, as chips. */
+  @media (width < 560px) {
+    .bar { flex-wrap: wrap; row-gap: 2px; }
+    .bar h1 { flex: 1 1 100%; }
+    .rv { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .rv nav { border-right: 0; border-bottom: 1px solid var(--al-border); padding: 4px 6px; }
+    .rv nav .al-list { display: flex; gap: 4px; overflow-x: auto; }
+    .rv nav .al-row { flex: none; }
+    .note { margin-left: 14px; }
+  }
+  .note small { color: var(--al-fg-subtle); }
+  /* editor and file */
+  .code { flex: 1; min-height: 0; display: grid; grid-template-columns: 44px minmax(0, 1fr); font: 12.5px/1.6 var(--al-font-mono); background: var(--al-term-bg); color: var(--al-term-fg); }
+  .code .ln { padding: 8px 8px 0 0; text-align: right; color: var(--al-term-dim); user-select: none; white-space: pre; overflow: hidden; }
+  .code textarea, .code pre { margin: 0; padding: 8px 12px 0; border: 0; border-radius: 0; resize: none; height: 100%; font: inherit; background: none; color: inherit; outline: none; white-space: pre; overflow: auto; }
+  .status { flex: none; display: flex; gap: 14px; padding: 3px 12px; font-size: var(--al-text-s); color: var(--al-fg-subtle); border-top: 1px solid var(--al-border); }
+  /* board */
+  .members { padding: 8px; }
+  /* slot: the page draws on the bar's own colour, one line, 28 px high */
+  body.slot { background: var(--al-bg-bar); justify-content: center; }
+  .slotline { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border-radius: var(--al-radius-s); font-size: var(--al-text-s); color: var(--al-fg-muted); white-space: nowrap; overflow: hidden; }
+  .slotline b { color: var(--al-fg); font-weight: 600; }
+  .slotline:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
+  .slotline .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--al-status-needs-you); }
+  /* settings view (Mail's rules) */
+  body.settings { background: transparent; }
+  .rules { padding: 4px 0; }
+  .rule { display: grid; grid-template-columns: 1fr 24px 1fr auto; gap: 8px; align-items: center; padding: 8px 14px; }
+  .rule + .rule { border-top: 1px solid var(--al-border); }
+  .rule .arrow { color: var(--al-fg-subtle); text-align: center; }
+</style>
+</head>
+<body>
+<script>
+const q = new URLSearchParams(location.search)
+const v = q.get('v') || 'reviewer'
+const post = (m) => parent.postMessage(m, '*')
+// A click inside the frame is the person's gesture; core stamps it on the message (design §8). The mock says it.
+const act = (m) => post({ ...m, gesture: navigator.userActivation?.isActive ?? true })
+const H = (html) => document.body.insertAdjacentHTML('beforeend', html)
+let escHandled = () => false
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return
+  // Esc reaches the page first (D7). The page keeps it when it has something to close; else core closes the overlay.
+  if (escHandled()) { e.preventDefault(); return }
+  post({ type: 'al-escape' })
+})
+// Keys the page did not take go back to the app (design §8: the SDK forwards app chords).
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && (e.key === 'p' || e.key === 'P') && e.shiftKey) { e.preventDefault(); post({ type: 'al-key', key: 'palette' }) }
+  if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); post({ type: 'al-key', key: 'actions' }) }
+})
+
+if (v === 'reviewer') {
+  H(`<div class="bar"><h1>retry webhooks with backoff</h1><span class="al-muted">webhook retries · 3 files · +41 −12</span><span class="sp"></span><button class="al-small" id="gh">Open on GitHub</button></div>
+  <div class="rv"><nav aria-label="Files"><ul class="al-list">
+    <li class="al-row" aria-selected="true"><span class="al-row-title mono">deliver.ts</span><span class="al-badge al-quiet">2</span></li>
+    <li class="al-row"><span class="al-row-title mono">deliver.test.ts</span></li>
+    <li class="al-row"><span class="al-row-title mono">config.ts</span><span class="al-badge al-quiet">1</span></li></ul></nav>
+  <div class="diff grow" id="diff" tabindex="0">
+<div class="hunk">@@ -38,9 +38,14 @@ export async function deliver(job: Job) {</div><div>   for (let attempt = 0; ; attempt++) {</div><div>     const res = await post(job)</div><div>     if (res.ok) return markDone(job)</div><div class="del">-    await sleep(2000)</div><div class="add">+    if (attempt >= MAX_ATTEMPTS) return markDead(job)</div><div class="add">+    const delay = Math.min(30_000, 500 * 2 ** attempt)</div><div class="add">+    await sleep(delay + jitter(delay))</div><div>   }</div><div id="noteAt"></div><div class="hunk">@@ -71,4 +76,6 @@ function markDead(job: Job) {</div><div>   job.state = 'dead'</div><div class="add">+  emit('webhook.dead', { id: job.id })</div><div>   return save(job)</div></div></div>`)
+  const at = document.getElementById('noteAt')
+  const note = () => { at.innerHTML = `<div class="note"><textarea rows="2" aria-label="Note on line 42" placeholder="Note on line 42: the agent reads it">MAX_ATTEMPTS: the config key is maxAttempts</textarea><div class="r"><small>Esc closes this note</small><span style="flex:1"></span><button class="al-small" id="nc">Cancel</button><button class="al-small al-primary">Add note</button></div></div>`; at.querySelector('textarea').focus(); document.getElementById('nc').onclick = () => (at.innerHTML = '') }
+  document.querySelectorAll('.diff .add').forEach((el) => (el.ondblclick = note))
+  if (q.get('note')) note()
+  escHandled = () => { if (at.innerHTML) { at.innerHTML = ''; document.getElementById('diff').focus(); return true } return false }
+  document.getElementById('gh').onclick = () => act({ type: 'al-open', url: 'https://github.com/harbor/harbor-api/pull/214' })
+  if (q.get('ask') === 'link') setTimeout(() => post({ type: 'al-open', url: 'https://github.com/harbor/harbor-api/pull/214', gesture: false }), 900)
+}
+
+if (v === 'editor' || v === 'file') {
+  const src = `import { post, sleep, jitter } from './net'
+import { MAX_ATTEMPTS } from './config'
+
+export async function deliver(job: Job) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await post(job)
+    if (res.ok) return markDone(job)
+    if (attempt >= MAX_ATTEMPTS) return markDead(job)
+    const delay = Math.min(30_000, 500 * 2 ** attempt)
+    await sleep(delay + jitter(delay))
+  }
+}
+
+function markDead(job: Job) {
+  job.state = 'dead'
+  emit('webhook.dead', { id: job.id })
+  return save(job)
+}`
+  const n = src.split('\n').length
+  const lines = Array.from({ length: n }, (_, i) => i + 1).join('\n')
+  if (v === 'editor') {
+    H(`<div class="code"><div class="ln" aria-hidden="true">${lines}</div><textarea id="ed" spellcheck="false" aria-label="src/webhooks/deliver.ts"></textarea></div><div class="status"><span>TypeScript</span><span>Language server: typescript-language-server</span><span style="margin-left:auto" id="st">Saved</span></div>`)
+    const ed = document.getElementById('ed'); ed.value = src
+    let dirty = false
+    const set = (d) => { if (d === dirty) return; dirty = d; document.getElementById('st').textContent = d ? 'Not saved · ⌘S saves' : 'Saved'; post({ type: 'al-dirty', dirty: d }) }
+    ed.addEventListener('input', () => set(true))
+    document.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); set(false) } })
+    if (q.get('dirty')) { ed.value = src.replace('markDead(job)\n    const', 'markDead(job) // TODO: config key\n    const'); setTimeout(() => set(true), 50) }
+  } else {
+    H(`<div class="code"><div class="ln" aria-hidden="true">${lines}</div><pre tabindex="0" aria-label="src/webhooks/deliver.ts, read only"></pre></div><div class="status"><span>Read only</span><span style="margin-left:auto">${n} lines · TypeScript</span></div>`)
+    document.querySelector('pre').textContent = src
+  }
+}
+
+if (v === 'board') {
+  H(`<div class="bar"><h1>Lead’s room</h1><span class="al-muted">3 members</span><span class="sp"></span><button class="al-small" id="copy">Copy invite link</button></div>
+  <ul class="al-list members grow">
+    <li class="al-row"><span class="al-st" data-st="waiting"></span><div class="al-row-main"><span class="al-row-title">lead</span><span class="al-row-meta">Waiting for you: plan ready</span></div></li>
+    <li class="al-row"><span class="al-st" data-st="busy"></span><div class="al-row-main"><span class="al-row-title">dev-1</span><span class="al-row-meta">Working: retries with backoff</span></div></li>
+    <li class="al-row"><span class="al-st" data-st="needs-you"></span><div class="al-row-main"><span class="al-row-title">dev-2</span><span class="al-row-meta">Needs you: may it run pnpm install?</span></div></li></ul>`)
+  document.getElementById('copy').onclick = () => act({ type: 'al-copy', text: 'https://agentloft.example/join/r7Kq2' })
+  if (q.get('ask') === 'copy') setTimeout(() => post({ type: 'al-copy', text: 'https://agentloft.example/join/r7Kq2', gesture: false }), 900)
+}
+
+if (v === 'slot') {
+  document.body.className = 'slot'
+  H(`<div class="slotline" role="button" tabindex="0" id="s" title="Open the inbox"><span class="dot" aria-hidden="true"></span><b>3 new</b> · Deploy window moved</div>`)
+  document.getElementById('s').onclick = () => act({ type: 'al-slot-click' })
+}
+
+if (v === 'mail') {
+  H(`<ul class="al-list grow" style="padding:6px">
+    <li class="al-row" aria-selected="true" tabindex="0"><div class="al-row-main"><span class="al-row-title">Deploy window moved to Thursday</span><span class="al-row-meta">ops-team · 09:12</span></div></li>
+    <li class="al-row" tabindex="0"><div class="al-row-main"><span class="al-row-title">Re: webhook retries</span><span class="al-row-meta">Sam · yesterday</span></div></li>
+    <li class="al-row" tabindex="0"><div class="al-row-main"><span class="al-row-title">Invoice for November</span><span class="al-row-meta">billing@example.com · Mon</span></div></li></ul>
+    <div style="padding:10px;border-top:1px solid var(--al-border);display:flex;gap:8px"><button class="al-small">Mark read</button></div>`)
+}
+
+if (v === 'rules') {
+  document.body.className = 'settings'
+  H(`<div class="rules">
+    <div class="rule"><span>From <code>ci@harbor.dev</code></span><span class="arrow">→</span><span>Skip the inbox</span><button class="al-small al-ghost">Edit</button></div>
+    <div class="rule"><span>Subject has <code>[deploy]</code></span><span class="arrow">→</span><span>Notify me</span><button class="al-small al-ghost">Edit</button></div>
+    <div class="rule"><span>From anyone in <code>harbor.dev</code></span><span class="arrow">→</span><span>Label “team”</span><button class="al-small al-ghost">Edit</button></div>
+    <div style="padding:8px 14px"><button class="al-small">Add a rule</button></div></div>`)
+}
+</script>
+</body>
+</html>

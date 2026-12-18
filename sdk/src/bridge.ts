@@ -33,6 +33,11 @@ export interface Bridge {
   loginItem(): Promise<'on' | 'off' | 'foreign'>
   /** Turning it on asks with a system dialog first; `denied`: the person said no. */
   setLoginItem(on: boolean): Promise<'on' | 'off' | 'foreign' | 'denied'>
+  /** The system's folder picker; the folder chosen, or null. For adding a plugin from a folder on this computer. */
+  chooseFolder(): Promise<string | null>
+  /** The window's last mouse press, in the page's pixels, if it was a moment ago: a press inside a frame from another
+   * origin never reaches the page, so the page asks main, which sees it first. */
+  lastPress(): Promise<{ x: number; y: number } | null>
 }
 
 export const bridge: Bridge | null = (globalThis as { agentloft?: Bridge }).agentloft ?? null

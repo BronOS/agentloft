@@ -9,15 +9,14 @@ import type { Client } from '@agentloft/sdk/client.ts'
 import type {
   Button,
   ErrorCode,
-  Layout,
   LayoutRefusal,
   Methods,
   MoveTo,
   NodeId,
   ProjectId,
   TerminalId,
-  Top,
 } from '@agentloft/sdk/protocol.gen.ts'
+import { terminalsOnly, type TerminalLayout as Layout, type TerminalTop as Top } from '@agentloft/sdk/layout.ts'
 
 export type LayoutMethod = Extract<
   keyof Methods,
@@ -104,7 +103,7 @@ async function leaves(a: Client, w: World, terminal: TerminalId): Promise<void> 
   let stop = () => {}
   const gone = new Promise<void>((resolve) => {
     stop = a.on('layout.changed', (e) => {
-      if (e.project === w.project && !placed(e.layout)) resolve()
+      if (e.project === w.project && !placed(terminalsOnly(e.layout))) resolve()
     })
   })
   if (placed((await w.layout()).layout)) await gone

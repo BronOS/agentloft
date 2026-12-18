@@ -15,9 +15,9 @@ import { menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { createPending, dropMove, dropSpot, type Pending } from './drag.ts'
 import { MemberList } from './MemberList.tsx'
 import { TitleEditor } from './rename.tsx'
-import { askGroup, itemOf, TabMenu } from './TabMenu.tsx'
+import { askGroup, itemOf, TabMenu, ViewMark } from './TabMenu.tsx'
 import { commandLine } from './argv.ts'
-import { focusedPane, needsYou, rowItem, tabStatus, type RowItem } from './tabs.ts'
+import { focusedPane, needsYou, rowItem, tabStatus, type RowItem, type Views } from './tabs.ts'
 
 /** The view's selection as React state: a component drawn from it draws again when it changes. */
 export function useViewState(view: ClientView): Pick<ClientView, 'selected' | 'shown' | 'focused'> {
@@ -40,7 +40,7 @@ const SLOP = 4
 export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo) => boolean; onOverflow?: (over: boolean) => void }) {
   const { model } = useApp()
   const w = useWin()
-  const { project, layout, tabs, guest, actions, view } = w
+  const { project, layout, tabs, views, guest, actions, view } = w
   const here = useHere()
   const sel = useViewState(view)
   const [pending] = useState<Pending>(() => createPending())
@@ -163,12 +163,14 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
     const next = order[(j + order.length) % order.length]
     if (!next || !project) return
     // The arrows show the tab and keep the keys in the row, to go on along it; Enter or a click gives them.
-    const terminal = focusedPane(next, sel)
-    navigate(guest ? { page: 'guest', terminal } : { page: 'main', project: project.id, terminal })
+    const leaf = focusedPane(next, sel)
+    const at = typeof leaf === 'number' ? { terminal: leaf } : { view: leaf.view }
+    navigate(guest ? { page: 'guest', ...at } : { page: 'main', project: project.id, ...at })
     document.getElementById(tabId(keyOf(next)))?.focus()
   }
 
-  const close = (top: Top) => (top.kind === 'pane' ? actions.close([top.terminal]) : askGroup({ kind: 'close', node: top.id }))
+  const close = (top: Top) =>
+    top.kind === 'pane' ? actions.close([top.terminal]) : top.kind === 'view' ? actions.closeView(top.placement) : askGroup({ kind: 'close', node: top.id })
   const menuTop = menu ? (byKey.get(menu.key) ?? null) : null
 
   return (
@@ -185,7 +187,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
         }}
       >
         {order.map((top, i) => {
-          const r = rowItem(top, { tabs, view: sel }, needs)
+          const r = rowItem(top, { tabs, views, view: sel }, needs)
           const key = r.key
           const selected = sel.selected === key
           const lone = top.kind === 'pane' ? tabs.get(top.terminal) : undefined
@@ -194,7 +196,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
           return (
             <div
               key={key}
-              className={`tw${top.kind === 'pane' ? '' : ' multi'}${drag?.moving && drag.key === key ? ' lifted' : ''}${marker}`}
+              className={`tw${top.kind === 'pane' || top.kind === 'view' ? '' : ' multi'}${drag?.moving && drag.key === key ? ' lifted' : ''}${marker}`}
               role="presentation"
               data-key={key}
             >
@@ -219,8 +221,8 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                   aria-controls="centre-panel"
                   tabIndex={selected ? 0 : -1}
                   data-terminal={lone?.terminal}
-                  title={tooltip(top, r, lone, guest)}
-                  {...(r.kind === 'tab' ? {} : { 'aria-description': description(top, r) })}
+                  title={tooltip(top, r, lone, guest, views)}
+                  {...(r.kind === 'tab' || r.kind === 'view' ? {} : { 'aria-description': description(top, r) })}
                   onClick={() => {
                     if (dragged.current) {
                       dragged.current = false
@@ -248,7 +250,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                       return
                     }
                     // ⌥↓ opens a group's or split's member list.
-                    if (e.altKey && !e.shiftKey && e.key === 'ArrowDown' && top.kind !== 'pane') {
+                    if (e.altKey && !e.shiftKey && e.key === 'ArrowDown' && top.kind !== 'pane' && top.kind !== 'view') {
                       e.preventDefault()
                       e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('.caret')?.click()
                     }
@@ -271,16 +273,21 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                     {r.text}
                     {r.also ?? ''}
                   </span>
+                  {top.kind === 'view' && views.get(top.placement)?.badge ? (
+                    <span className="al-badge al-quiet" aria-label={`${views.get(top.placement)?.badge} new`}>
+                      {views.get(top.placement)?.badge}
+                    </span>
+                  ) : null}
                 </button>
               )}
-              {top.kind === 'pane' ? null : <MemberList top={top} row={r} />}
+              {top.kind === 'pane' || top.kind === 'view' ? null : <MemberList top={top} row={r} />}
               {guest ? null : (
                 <button
                   type="button"
                   className="x"
                   tabIndex={-1}
                   aria-label={`Close ${r.text}`}
-                  title={top.kind === 'pane' ? 'Close: ends the program' : `Close all ${r.count} tabs: asks first`}
+                  title={top.kind === 'pane' ? 'Close: ends the program' : top.kind === 'view' ? 'Close the view' : `Close all ${r.count} tabs: asks first`}
                   onClick={(e) => {
                     e.stopPropagation()
                     close(top)
@@ -295,7 +302,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
       </div>
       <TabMenu
         top={menuTop}
-        terminal={menuTop ? focusedPane(menuTop, sel) : null}
+        leaf={menuTop ? focusedPane(menuTop, sel) : null}
         at={menu?.at ?? null}
         onClose={() => setMenu(null)}
       />
@@ -306,7 +313,8 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
 /** The mark before a tab's name: ❐ and the shown member's status for a group, ◫ for a split, a tab's status. */
 function TabMark({ top, tabs, sel }: { top: Top; row: RowItem; tabs: ReadonlyMap<number, TabInfo>; sel: Pick<ClientView, 'shown' | 'focused'> }) {
   if (top.kind === 'split') return <Icon name="split" />
-  const pane = top.kind === 'pane' ? top.terminal : focusedPane(top, sel)
+  const pane = top.kind === 'pane' ? top.terminal : top.kind === 'view' ? { view: top.placement } : focusedPane(top, sel)
+  if (typeof pane !== 'number') return <ViewMark placement={pane.view} />
   const t = tabs.get(pane)
   const st = t ? tabStatus(t) : null
   return (
@@ -325,10 +333,12 @@ function description(top: Top, r: RowItem): string {
   return `${what} “${r.text}”, ${many}.${needs}`
 }
 
-function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean): string {
+function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean, views: Views): string {
   const more = guest ? '' : ' Right-click for more.'
+  if (top.kind === 'view') return `${r.text}, a view from ${views.get(top.placement)?.pluginName ?? 'a plugin'}.${more}`
   if (top.kind !== 'pane') return `${description(top, r)}${more}`
   // The owner sees a command's whole line; a guest never gets the arguments, only what kind of tab it is.
   const line = !lone ? '' : lone.argv && !guest ? ` · ${commandLine(lone.argv)}` : ` · ${lone.kind}`
   return `${r.text}${line}.${more}`
 }
+

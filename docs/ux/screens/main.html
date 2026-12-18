@@ -262,6 +262,73 @@ dialog.ov::backdrop { background: rgb(0 0 0 / .42); }
 .window[data-guest] .tab { padding-right: 10px; }
 .window[data-guest] .tw.multi { padding-right: 4px; }
 
+/* ── Step 3.3: plugin views. A view is a page a plugin draws in a frame core owns. Core's part is the header (it
+   names the plugin on every view, D-§8 "core UI is never covered or imitated"), the state strips and the buttons'
+   order; the plugin's part is the page and the buttons it adds (after core's, ✕ last). ── */
+.pane.view { background: var(--al-bg); container-type: inline-size; }
+/* A narrow frame (a view in a panel): the meta goes, plugin buttons keep their icon and their name in the tooltip. */
+@container (width < 460px) {
+  .vh .meta { display: none; }
+  .vh .pgrp .ob:has(svg) .bl { display: none; }
+}
+.fh.vh { background: var(--al-bg-bar); color: var(--al-fg-muted); gap: 6px; }
+.split .pane.focus .fh.vh { color: var(--al-fg); }
+/* Who drew this: the plugin's icon and name, core's text, always first. */
+.vh .by { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--al-fg-subtle); font-weight: 500; }
+.vh .by svg.al-i { width: 13px; height: 13px; }
+.vh .by::after { content: ''; width: 1px; height: 12px; margin-left: 3px; background: var(--al-border-strong); }
+.vh .t { color: var(--al-fg); }
+.vh .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
+.vh .dirty, .tab .dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--al-fg-muted); }
+/* The plugin's buttons sit in their own group after core's, with a rule before it. */
+.pgrp { display: inline-flex; align-items: center; gap: 4px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--al-border-strong); }
+.pgrp .ob svg.al-i { width: 12px; height: 12px; }
+.vbody { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.vbody iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--al-bg); display: block; }
+/* Backend down: the page stays where it is, dimmed and out of reach, under a strip that says why and what to do. */
+.vbody[data-state='restarting'] iframe, .vbody[data-state='stopped'] iframe { opacity: .5; filter: saturate(.3); pointer-events: none; }
+.vstrip { flex: none; margin: 8px 8px 0; padding: 8px 10px; }
+.vstrip + iframe { margin-top: 8px; border-top: 1px solid var(--al-border); }
+.vstrip .al-notice-text b { font-weight: 600; }
+.vstrip .host { font-weight: 600; color: var(--al-fg); }
+.vstrip .url { display: block; font-family: var(--al-font-mono); font-size: 11.5px; overflow-wrap: anywhere; }
+.vload { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.vload .al-st { width: 14px; height: 14px; }
+.vleft { flex: 1; display: grid; align-content: center; }
+.tab .vic { flex: none; width: 13px; height: 13px; color: var(--al-fg-subtle); }
+.tab .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
+/* A dirty view's tab: a dot where ✕ sits; the ✕ comes back on hover. */
+.tw .x .dirty { display: none; }
+.tw.isdirty .x { opacity: 1; }
+.tw.isdirty:not(:hover) .x svg { display: none; }
+.tw.isdirty:not(:hover) .x .dirty { display: block; margin: auto; }
+/* A view overlay: the page's own background, and a toolbar: core's buttons, then each plugin's, then ✕. */
+dialog.ovl.vov { background: var(--al-bg); }
+dialog.ovl.vov > .fh { gap: 6px; }
+dialog.ovl.vov .vbody { border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); overflow: hidden; }
+.ovtb { display: inline-flex; align-items: center; gap: 4px; }
+.ovtb .ob { height: 24px; }
+.ovtb kbd { margin-left: 2px; font-size: 10px; padding: 0 4px; }
+.ovtb .typed { color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
+/* The bar's slot: a plugin's one-line page, 28 px high, its width declared (here 190 px). */
+.slot { flex: none; position: relative; display: flex; align-items: center; height: 28px; }
+.slot iframe { width: 190px; height: 28px; border: 0; border-radius: var(--al-radius-s); background: var(--al-bg-bar); }
+/* The command palette and the ⌘. list */
+dialog.pal { width: min(560px, calc(100vw - 32px)); margin-top: 12vh; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 24px 64px var(--al-shadow); }
+dialog.pal::backdrop { background: rgb(0 0 0 / .25); }
+.pal input { width: calc(100% - 20px); margin: 10px; height: 34px; font-size: var(--al-text-l); }
+.pal ul { list-style: none; margin: 0; padding: 0 6px 8px; max-height: min(56vh, 460px); overflow: auto; }
+.pal .cap { padding: 8px 10px 4px; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-subtle); }
+.pal li[role='option'] { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px; border-radius: var(--al-radius-s); }
+.pal li[role='option'][aria-selected='true'] { background: var(--al-accent-soft); }
+.pal li .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal li .nm .pn { color: var(--al-fg-subtle); }
+.pal li .k { display: flex; gap: 3px; }
+.pal li .setk { display: none; height: 22px; font-size: var(--al-text-s); }
+.pal li[aria-selected='true'] .setk { display: inline-flex; }
+.pal .foot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--al-border); font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+#acts-menu .al-hint { font-size: var(--al-text-s); }
+
 /* Narrow: a phone or a small browser window. The dropdown keeps its colour only; splits stack; no panels. */
 @media (max-width: 760px) {
   .window, .window[data-guest] { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: var(--al-bar-h) minmax(0, 1fr) !important; }
@@ -288,6 +355,7 @@ dialog.ov::backdrop { background: rgb(0 0 0 / .42); }
     <button class="plus host-only" id="plusBtn" aria-label="New tab" title="New tab (⌘T) · the menu (⇧⌘T)"></button>
     <button class="alltabs" id="allBtn" hidden title="All tabs (⇧⌘A)"></button>
     <span class="grow"></span>
+    <div class="slot host-only wide-only" id="slot"></div>
     <button class="tb ovhint host-only" id="ovhint" hidden></button>
     <button class="tb host-only wide-only" id="shareBtn" title="Sam is watching harbor-api"></button>
     <button class="tb icon wide-only host-only" id="bottomBtn" aria-pressed="true" aria-label="Bottom panel"></button>
@@ -314,7 +382,14 @@ if (params.get('client') === 'web' || GUEST) win.dataset.client = 'web'
 const flows = h('span', { class: 'rv-links' }, [
   ['Desktop', 'main.html'], ['Web', 'main.html?client=web'], ['Members', 'main.html?open=list'], ['Menu', 'main.html?open=tabmenu'], ['Split menu', 'main.html?open=split'], ['Ctrl+Tab', 'main.html?open=switcher'],
   ['Overlay', 'main.html?open=quick'], ['Two', 'main.html?open=stack'], ['Agent', 'main.html?open=agent'], ['Hidden', 'main.html?hidden=many'], ['Guest', 'main.html?guest=sam']].map(([l, u]) => h('a', { href: u }, l)))
-document.getElementById('review').replaceWith(reviewStrip({ page: 'Main window', note: 'Right-click a tab.', extra: flows }))
+// Step 3.3's plugin screens get their own strip of links (?p33 or any of these links): states, views, overlays, palette.
+const P33 = [['Views', 'main.html?sel=v1'], ['Loading', 'main.html?sel=v1&vstate=loading'], ['Restarting', 'main.html?sel=v1&vstate=restarting'], ['Stopped', 'main.html?sel=v1&vstate=stopped'], ['Left its page', 'main.html?sel=v1&vstate=left'],
+  ['In a split', 'main.html?sel=s1'], ['Dirty close', 'main.html?sel=s1&open=dirty'], ['In a group', 'main.html?sel=g1&show=v3'], ['In the right panel', 'main.html?dock=v1'], ['Overlay', 'main.html?open=review'], ['Typed overlay', 'main.html?open=file'],
+  ['Palette', 'main.html?open=palette'], ['⌘. list', 'main.html?open=acts'], ['Link notice', 'main.html?sel=v1&ask=link'], ['Copy notice', 'main.html?sel=g1&show=v3&ask=copy']]
+const IS33 = [...params.keys()].some((k) => ['sel', 'vstate', 'ask', 'p33', 'dock'].includes(k)) || ['review', 'file', 'palette', 'acts', 'dirty'].includes(params.get('open'))
+document.getElementById('review').replaceWith(IS33
+  ? reviewStrip({ page: 'Plugin views (3.3)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 window', 'main.html'], ...P33].map(([l, u]) => h('a', { href: u, 'aria-current': location.search === u.slice(9) ? 'page' : null }, l))) })
+  : reviewStrip({ page: 'Main window', note: 'Right-click a tab.', extra: h('span', { class: 'rv-links' }, [...flows.children, h('a', { href: 'main.html?p33=1' }, 'Plugin views ›')]) }))
 
 // ── State. Shared (the daemon's layout): TABS, DOCK. Per window, never shared: ST. ──
 // The overlay size: Settings › Appearance (one percent for width and height), 90 until set (D16).
@@ -325,12 +400,22 @@ const ST = { proj: 'harbor', sel: 's1', focus: {}, grow: {}, newN: 0, right: 'ro
 // tabs side by side. A tab group: { title, members, shown }, one member at a time; a member is a tab or a split.
 // "webhooks" is right + down: the agent on the left, a shell above a test watcher on the right. "Lead" is a team's tabs.
 const L = (id, kind, title, st, extra = {}) => ({ id, kind, title, status: st, ...extra })
+// Step 3.3: a leaf can be a plugin view (a placement). Its title, badge and meta are set by the plugin's backend; the
+// plugin name and icon are core's. buttons: the plugin's viewFrame actions. aware: shown to guests (D9).
+const PLUG = Object.fromEntries(M.plugins.map((p) => [p.id, p]))
+// Where each plugin's views may live, as its manifest lists them (shared/manifests.js). A view moves only among these (D22).
+const HOSTS = { reviewer: ['tab', 'zone', 'overlay'], editor: ['tab', 'overlay'], team: ['zone', 'tab'], mail: ['zone'], files: ['zone'] }
+const canDock = (v) => (HOSTS[v.plugin] || []).includes('zone')
+const V = (id, plugin, page, title, extra = {}) => ({ id, kind: 'view', plugin, page, title, status: 'waiting', buttons: [], ...extra })
 function harborTabs() {
   const out = []
   for (const n of structuredClone(M.tabs)) {
-    if (n.group === 'tabs') out.push({ id: n.id, title: 'Lead', shown: 't3', members: [L('t3', 'claude', 'lead', 'waiting', { model: 'Opus 5.5' }), L('t4', 'claude', 'dev-1', 'busy', { model: 'Sonnet 5.5' }), L('t5', 'codex', 'dev-2', 'needs-you', { model: 'gpt-6.2-sol' })] })
-    else if (n.group === 'split') out.push({ id: n.id, title: n.title, axis: 'row', children: [n.members[0], { id: 's1b', axis: 'column', children: [n.members[1], L('t21', 'command', 'pnpm test --watch', 'busy', { buttons: ['Re-run'] })] }] })
+    if (n.group === 'tabs') out.push({ id: n.id, title: 'Lead', shown: 't3', members: [L('t3', 'claude', 'lead', 'waiting', { model: 'Opus 5.5' }), L('t4', 'claude', 'dev-1', 'busy', { model: 'Sonnet 5.5' }), L('t5', 'codex', 'dev-2', 'needs-you', { model: 'gpt-6.2-sol' }), V('v3', 'team', 'board', 'Lead’s room', { meta: '3 members', badge: 1 })] })
+    // webhooks: the agent on the left; Editor's view of deliver.ts above the test watcher on the right.
+    else if (n.group === 'split') out.push({ id: n.id, title: n.title, axis: 'row', children: [n.members[0], { id: 's1b', axis: 'column', children: [V('v2', 'editor', 'editor', 'deliver.ts', { meta: 'src/webhooks', dirty: true, buttons: [{ label: 'Format', ic: 'fit' }] }), L('t21', 'command', 'pnpm test --watch', 'busy', { buttons: ['Re-run'] })] }] })
     else out.push(n)
+    // A plain tab that is a view: Reviewer's review of the webhooks diff.
+    if (n.id === 't2') out.push(V('v1', 'reviewer', 'reviewer', 'Review: webhook retries', { meta: '3 files · +41 −12', badge: 2, aware: true, buttons: [{ label: 'Approve', ic: 'check' }, { label: 'Request changes', ic: 'bubble' }] }))
   }
   return out
 }
@@ -342,7 +427,11 @@ const OVS = {
   quick: { id: 'quick', kind: 'shell', title: 'Quick terminal', key: '⌃`', status: 'waiting', by: 'the Quick terminal entry' },
   lazygit: { id: 'lazygit', kind: 'command', title: 'lazygit', size: 60, key: '⌥⌘G', status: 'waiting', buttons: ['Fetch'], by: 'the command that opened it' },
   htop: { id: 'htop', kind: 'command', title: 'htop', status: 'busy', by: 'the htop entry' },
-  ask: { id: 'ask', kind: 'claude', title: 'quick question', status: 'needs-you', model: 'Sonnet 5.5', by: 'Claude, from “migrations”', from: 'claude' }
+  ask: { id: 'ask', kind: 'claude', title: 'quick question', status: 'needs-you', model: 'Sonnet 5.5', by: 'Claude, from “migrations”', from: 'claude' },
+  // Step 3.3: views in the stack. review: Reviewer's own overlay. file: a typed overlay (core type file { path })
+  // that Files opened; Editor's Edit sits on it because Editor declares an action for overlayType "file".
+  review: { ...V('review', 'reviewer', 'reviewer', 'Review: webhook retries', { meta: '3 files', badge: 2, buttons: [{ label: 'Approve', ic: 'check' }, { label: 'Request changes', ic: 'bubble' }] }) },
+  file: { ...V('file', 'files', 'file', 'src/webhooks/deliver.ts', { meta: 'read only', type: 'file', buttons: [{ label: 'Copy path' }], others: [{ plugin: 'editor', label: 'Edit', ic: 'pen' }] }) }
 }
 const SHARED = ['s1', 'g1', 't12']
 const proj = () => M.projects.find((p) => p.id === ST.proj)
@@ -352,7 +441,9 @@ const otherWindow = { tide: 2 }
 const isSplit = (n) => !!n?.children
 const isGroup = (n) => !!n?.members
 const kindOf = (t) => (isGroup(t) ? 'group' : isSplit(t) ? 'split' : 'tab')
-const leaves = (n) => (isSplit(n) ? n.children.flatMap(leaves) : isGroup(n) ? n.members.flatMap(leaves) : [n])
+// A guest's leaves never include a plugin view that is not guest-aware (D9): not even in a count.
+const hiddenFromGuest = (n) => GUEST && n.kind === 'view' && !n.aware
+const leaves = (n) => (isSplit(n) ? n.children.flatMap(leaves) : isGroup(n) ? n.members.flatMap(leaves) : hiddenFromGuest(n) ? [] : [n])
 const list = () => (GUEST ? TABS.harbor.filter((t) => SHARED.includes(t.id)) : TABS[ST.proj])
 const curTab = () => list().find((t) => t.id === ST.sel) || list()[0]
 const shownOf = (g) => g.members.find((m) => m.id === g.shown) || g.members[0]
@@ -443,7 +534,7 @@ function detach(leafId) {
 const tabrow = document.getElementById('tabrow')
 let dragId = null
 function tabEl(t) {
-  const sel = t.id === curTab()?.id; const k = kindOf(t); const n = isGroup(t) ? t.members.length : leaves(t).length
+  const sel = t.id === curTab()?.id; const k = kindOf(t); const n = isGroup(t) ? t.members.filter((m) => !hiddenFromGuest(m)).length : leaves(t).length
   const cur = k === 'tab' ? t : curMember(t)
   // The name: a group's, plus " · member" when it shows another than the first; a split's, else its tabs joined.
   const label = k === 'group' ? (t.shown === t.members[0].id ? t.title : `${t.title} · ${nameOf(cur)}`) : nameOf(t)
@@ -453,11 +544,12 @@ function tabEl(t) {
   const desc = k === 'tab' ? [t.title, t.model].filter(Boolean).join(' · ') : `${k === 'group' ? 'Tab group' : 'Split'} “${nameOf(t)}”, ${n} ${k === 'group' ? 'tabs' : 'panes'}, ${k === 'group' ? 'shows' : 'focused:'} ${nameOf(cur)}.${alerts.length ? ` ${alerts.map((x) => x.title).join(', ')} need${alerts.length > 1 ? '' : 's'} you.` : ''}`
   const b = h('button', { class: `tab${t.fresh ? ' fresh' : ''}`, role: 'tab', id: `tab-${t.id}`, 'aria-selected': String(sel), tabindex: sel ? '0' : '-1', 'aria-controls': 'centre', title: `${desc} Right-click for more.`, 'aria-description': k === 'tab' ? null : desc, onclick: () => select(t.id) },
     k === 'group' ? icon('stack', 'tab group') : k === 'split' ? icon('split', 'split') : null,
-    k === 'split' ? null : status(k === 'group' ? worst(cur) : t.status), h('span', { class: 'lbl' }, label))
+    k === 'split' ? null : cur.kind === 'view' ? viewMark(cur) : status(k === 'group' ? worst(cur) : t.status), h('span', { class: 'lbl' }, label), t.kind === 'view' && t.badge ? h('span', { class: 'al-badge al-quiet', 'aria-label': `${t.badge} new` }, t.badge) : null)
+  if (t.kind === 'view') b.title = `${t.title}: a view from ${PLUG[t.plugin].name}. Right-click for more.`
   const caret = k === 'tab' ? null : h('button', { class: 'caret', tabindex: '-1', 'aria-label': `${n} ${k === 'group' ? 'tabs in the group' : 'panes in the split'}: list them`, title: `The ${k === 'group' ? 'group' : 'split'}’s ${n} tabs`, 'aria-haspopup': 'menu', onclick: (e) => { e.stopPropagation(); if (!sel) select(t.id); openList(tabOf(t.id)) } },
     icon('chev'), String(n), alerts.length ? h('span', { class: 'alert', 'aria-hidden': 'true' }, '!') : null)
-  const x = h('button', { class: 'x', tabindex: '-1', 'aria-label': `Close ${nameOf(t)}`, title: k === 'tab' ? 'Close (⌘W): ends the program' : `Close all ${leaves(t).length} tabs: asks first`, onclick: (e) => { e.stopPropagation(); closeTab(t.id) } }, icon('close'))
-  const w = h('div', { class: `tw${k === 'tab' ? '' : ' multi'}`, role: 'presentation', 'data-id': t.id }, b, caret, x)
+  const x = h('button', { class: 'x', tabindex: '-1', 'aria-label': `Close ${nameOf(t)}${t.dirty ? ' (not saved)' : ''}`, title: t.kind === 'view' ? (t.dirty ? `Not saved. Close: ${PLUG[t.plugin].name} says it has changes, so it asks first` : 'Close (⌘W)') : k === 'tab' ? 'Close (⌘W): ends the program' : `Close all ${leaves(t).length} tabs: asks first`, onclick: (e) => { e.stopPropagation(); closeTab(t.id) } }, icon('close'), h('span', { class: 'dirty', 'aria-hidden': 'true' }))
+  const w = h('div', { class: `tw${k === 'tab' ? '' : ' multi'}${t.dirty ? ' isdirty' : ''}`, role: 'presentation', 'data-id': t.id }, b, caret, x)
   // The keyboard: ⌥↓ on the tab opens its ▾ list.
   if (caret) b.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); select(t.id); openList(tabOf(t.id), true) } })
   if (!GUEST) {
@@ -566,14 +658,44 @@ function groupSub(t) {
 }
 /** A tab's own items, whether it is a plain tab, a pane of a split or a member of a group. */
 function ownItems(leaf, inBlock) {
+  if (leaf.kind === 'view') {
+    // A view keeps its host kind (design §8): it can join a split or a group, never a panel. Its title is the plugin's.
+    const p = PLUG[leaf.plugin]
+    return [subItem('split', 'Split', () => splitSub(leaf)),
+      inBlock ? item('ungroup', 'Ungroup', null, () => ungroup(leaf.id)) : subItem('stack', 'Group', () => groupSub(tabOf(leaf.id))),
+      canDock(leaf) ? subItem('panelR', 'Move to', () => moveSub(leaf, 'tab')) : null,
+      h('hr'), cap(`From ${p.name}`), item(leaf.plugin === 'reviewer' ? 'refresh' : leaf.plugin === 'editor' ? 'files' : 'list', leaf.plugin === 'reviewer' ? 'Review again' : leaf.plugin === 'editor' ? 'Reveal in Files' : 'Open the room log', null, () => toast(`${p.name}: done`)),
+      h('hr'), item('close', 'Close', inBlock ? null : '⌘W', () => (inBlock ? closeMember(leaf.id) : closeTab(leaf.id)), 'al-danger')]
+  }
+  const fromPlugins = !['shell', 'command'].includes(leaf.kind) ? [h('hr'), cap('From Reviewer'), item('eye', 'Review this agent’s diff', null, () => openOverlay('review'))] : []
   return [item('pen', 'Rename…', null, () => rename(leaf, 'tab')),
     subItem('split', 'Split', () => splitSub(leaf)),
     inBlock ? item('ungroup', 'Ungroup', null, () => ungroup(leaf.id)) : subItem('stack', 'Group', () => groupSub(tabOf(leaf.id))),
     h('hr'),
     item('panelB', 'Move to the bottom panel', null, () => dock(leaf, 'bottom')),
     item('panelR', 'Move to the right panel', null, () => dock(leaf, 'right')),
+    ...fromPlugins,
     h('hr'),
     item('close', 'Close', inBlock ? null : '⌘W', () => (inBlock ? closeMember(leaf.id) : closeTab(leaf.id)), 'al-danger')]
+}
+/** Move to ▸ for a view: the hosts its manifest lists (D22). The page is told its new host and size; it does not reload. */
+function moveSub(v, here) {
+  const row = (where, ic, label, go) => where === here ? mi({ disabled: true }, icon(ic), h('span', { class: 'al-lbl' }, label), h('span', { class: 'al-hint' }, 'here')) : item(ic, label, null, go)
+  return [row('tab', 'window', 'A tab', () => undock(v)), row('right', 'panelR', 'The right panel', () => dock(v, 'right')), row('bottom', 'panelB', 'The bottom panel', () => dock(v, 'bottom'))]
+}
+/** A docked view back to a tab of its own, after the selected one. */
+function undock(v) {
+  for (const w of ['right', 'bottom']) { const i = DOCK[w].indexOf(v); if (i >= 0) DOCK[w].splice(i, 1) }
+  const top = TABS[ST.proj]; top.splice(top.findIndex((x) => x.id === ST.sel) + 1, 0, v); ST.sel = v.id; render(); toast(`${v.title} moved to a tab`)
+}
+function dockedMenu(v, where, at, trigger) {
+  const p = PLUG[v.plugin]
+  openCtx(v.title, [subItem('panelR', 'Move to', () => moveSub(v, where)), h('hr'), cap(`From ${p.name}`), item('refresh', 'Review again', null, () => toast(`${p.name}: done`)), h('hr'), item('close', 'Close', null, () => closeDocked(v, where), 'al-danger')], at, trigger)
+}
+function closeDocked(d, where) {
+  const go = () => { DOCK[where].splice(DOCK[where].indexOf(d), 1); toast(d.kind === 'view' ? `${d.title} closed` : `${d.title} ended`); render() }
+  if (d.kind === 'view' && d.dirty) return askDirty(d, go)
+  go()
 }
 /** The group-level items: in the ▾ list and after a group or split tab's own menu (G14). */
 function blockItems(t) {
@@ -595,7 +717,7 @@ function paneMenu(leaf, at) { openCtx(`${leaf.title}: pane`, [cap(leaf.title), .
 /** The ▾ list: one row per member (status, name, status in words, "· shown" or "· focused", ✕), then the items. */
 function openList(t, kb) {
   const g = isGroup(t); const cur = curMember(t)
-  const members = g ? t.members : leaves(t)
+  const members = g ? t.members.filter((m) => !hiddenFromGuest(m)) : leaves(t)
   const rows = members.map((m) => {
     const st = isSplit(m) ? worst(m) : m.status; const on = m.id === cur.id
     const pickIt = mi({ role: 'menuitemradio', 'aria-checked': String(on), onclick: () => pickMember(t, m) }, isSplit(m) ? icon('split') : status(st), h('span', { class: 'al-lbl' }, nameOf(m)), h('span', { class: 'al-hint' }, WORDS[st], on ? (g ? ' · shown' : ' · focused') : ''))
@@ -633,12 +755,28 @@ function ungroupAll(t) {
 }
 // D4: a terminal in a panel is never shown to a guest; moving it there ends a guest's view of it.
 function dock(leaf, where) {
-  const shared = SHARED.includes(tabOf(leaf.id).id)
-  detach(leaf.id); DOCK[where].push(leaf)
+  const from = ['right', 'bottom'].find((w) => DOCK[w].includes(leaf))
+  const shared = !from && SHARED.includes(tabOf(leaf.id).id)
+  if (from) DOCK[from].splice(DOCK[from].indexOf(leaf), 1); else detach(leaf.id)
+  DOCK[where].push(leaf)
   if (where === 'bottom') ST.bottomSel = leaf.id; else ST.rightSel = leaf.id
   openPanel(where); render(); toast(`${leaf.title} moved to the ${where} panel${shared ? '. Sam no longer sees it' : ''}`)
 }
-function endLeaf(leaf) { detach(leaf.id); render(); toast(`${leaf.title} ended`) }
+function endLeaf(leaf) {
+  const go = () => { detach(leaf.id); render(); toast(leaf.kind === 'view' ? `${leaf.title} closed` : `${leaf.title} ended`) }
+  if (leaf.kind === 'view' && leaf.dirty) return askDirty(leaf, go)
+  go()
+}
+// Closing a view some window marks dirty: core's question, never the plugin's (design §8). Core cannot save for the
+// plugin, so the choices are to go back to it or to close without saving.
+const dirtyDlg = dialog({ id: 'dirty-dlg', title: 'Close?', wide: 440, body: [h('p', { id: 'ddText', style: { margin: 0 } })], foot: [h('button', { class: 'al-danger', id: 'ddOk', style: { marginRight: 'auto' } }, 'Close without saving'), h('button', { class: 'al-primary', autofocus: true, id: 'ddBack' }, 'Go back to it')] })
+function askDirty(leaf, go) {
+  document.getElementById('dirty-dlg-t').textContent = `Close ${leaf.title}?`
+  document.getElementById('ddText').replaceChildren(`${PLUG[leaf.plugin].name} says ${leaf.title} has changes that are not saved. Closing the view loses them.`)
+  document.getElementById('ddOk').onclick = () => { dirtyDlg.close(); go() }
+  document.getElementById('ddBack').onclick = () => { dirtyDlg.close(); select(leaf.id); requestAnimationFrame(() => document.querySelector(`#pane-${leaf.id} iframe`)?.focus()) }
+  dirtyDlg.showModal()
+}
 const renDlg = dialog({ id: 'ren-dlg', title: 'Rename', wide: 380, body: [h('div', { class: 'al-field' }, h('label', { for: 'renIn' }, 'Name'), h('input', { id: 'renIn', maxlength: 128 }))], foot: [h('button', { onclick: () => renDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', id: 'renOk' }, 'Rename')] })
 function rename(t, what) {
   const inp = document.getElementById('renIn'); inp.value = nameOf(t)
@@ -652,7 +790,7 @@ const closeDlg = dialog({ id: 'close-dlg', title: 'Close?', wide: 440, body: [h(
 function askClose(title, tabs, go) {
   const busy = tabs.filter((x) => ['busy', 'needs-you', 'starting'].includes(x.status))
   document.getElementById('close-dlg-t')?.replaceChildren(title)
-  document.getElementById('cdText').replaceChildren(h('ul', { class: 'cdl' }, tabs.map((x) => h('li', {}, status(x.status), x.title, h('span', { class: 'm' }, WORDS[x.status])))),
+  document.getElementById('cdText').replaceChildren(h('ul', { class: 'cdl' }, tabs.map((x) => h('li', {}, x.kind === 'view' ? viewMark(x) : status(x.status), x.title, h('span', { class: 'm' }, x.kind === 'view' ? (x.dirty ? `not saved (${PLUG[x.plugin].name})` : `view · ${PLUG[x.plugin].name}`) : WORDS[x.status])))),
     busy.length ? h('p', { class: 'cdw' }, `▲ ${busy.map((x) => x.title).join(', ')} ${busy.length > 1 ? 'are' : 'is'} still running; closing stops ${busy.length > 1 ? 'them' : 'it'}.`) : null)
   document.getElementById('cdOk').textContent = `Close ${tabs.length} tabs`
   document.getElementById('cdOk').onclick = () => { closeDlg.close(); go() }
@@ -661,7 +799,7 @@ function askClose(title, tabs, go) {
 function closeTab(id) {
   const t = tabOf(id); if (!t) return
   const go = () => { keepSel(() => TABS[ST.proj].splice(TABS[ST.proj].indexOf(t), 1)); render(); toast(`${nameOf(t)} closed`) }
-  if (kindOf(t) === 'tab') return go()
+  if (kindOf(t) === 'tab') return t.kind === 'view' && t.dirty ? askDirty(t, go) : go()
   askClose(`Close the ${kindWord(t)} “${nameOf(t)}” and its ${leaves(t).length} tabs?`, leaves(t), go)
 }
 /** Close one member: a tab ends; a split member asks first, as a split does. */
@@ -684,10 +822,93 @@ function linesFor(t) {
   if (t.status === 'busy') return M.term.claude.map(([c, x]) => [c, x.replace('webhook retries', t.title)])
   return [['dim', `╭─ ${A.label} ─ ${t.title} ─────────────────────────────╮`], ['dim', `│  ~/code/${proj().name} · ${t.model}`], ['dim', '╰──────────────────────────────────────────────────────╯'], ['', ''], ['', '  Done. The flaky test was a shared fixture; it now gets a fresh'], ['', '  temp dir per test. 40 runs in a row pass.'], ['', ''], ['prompt', '> ']]
 }
+// ── Step 3.3: plugin views. One frame for every host (tab, split pane, group member, panel, overlay): core's header,
+// the state strips, the page. The page is a sandboxed iframe in the app (design §8); here a plain one, so it can load
+// the system's fonts from this folder. ──
+const VSTATE = {} // view id → loading | restarting | stopped | left (absent: up)
+const VASK = {} // view id → { kind: 'link' | 'copy', value } a one-click notice waiting in its frame
+const pinned = params.get('vstate')
+/** The mark a view has where a terminal has its status: the plugin's icon, or a status shape when it is not up. */
+function viewMark(v) {
+  const st = VSTATE[v.id]
+  if (st === 'restarting' || st === 'loading') return status(st === 'loading' ? 'starting' : 'busy')
+  if (st === 'stopped') return status('exited')
+  if (st === 'left') return status('unknown')
+  const s = icon(PLUG[v.plugin].icon); s.classList.add('vic'); return s
+}
+const WHY = { loading: 'starting', restarting: 'its backend is restarting', stopped: 'its backend stopped', left: 'the view left its page' }
+/** The frame header: who (core), what (the plugin's title, badge, meta), the plugin's buttons, core's ✕. */
+function viewHeader(v, { closable = true, inSplit, tab } = {}) {
+  const p = PLUG[v.plugin]
+  const st = VSTATE[v.id]
+  const hd = h('div', { class: 'fh vh' },
+    h('span', { class: 'by', title: `A view from the plugin ${p.name}` }, icon(p.icon), p.name),
+    h('span', { class: 't' }, v.title), v.dirty ? h('span', { class: 'dirty', role: 'img', 'aria-label': 'not saved', title: `Not saved: ${p.name} says so` }) : null,
+    v.badge ? h('span', { class: 'al-badge al-quiet', title: `${v.badge} new` }, v.badge) : null,
+    v.meta ? h('span', { class: 'meta' }, v.meta) : null,
+    st ? h('span', { class: 'meta' }, '· ', WHY[st]) : null,
+    h('span', { class: 'sp' }),
+    v.buttons.length ? h('span', { class: 'pgrp', role: 'group', 'aria-label': `From ${p.name}` }, v.buttons.map((b) => h('button', { class: 'ob al-small al-ghost', title: `${b.label} · added by ${p.name}`, disabled: !!st, 'aria-label': b.label, onclick: () => toast(`${p.name}: ${b.label}`) }, b.ic ? icon(b.ic) : null, h('span', { class: 'bl' }, b.label)))) : null,
+    closable ? h('button', { class: 'fx', 'aria-label': `Close ${v.title}`, title: v.dirty ? `Close: not saved, so it asks first` : 'Close the view. Right-click for more.', onclick: (e) => { e.stopPropagation(); endLeaf(v) } }, icon('close')) : null)
+  if (closable && !GUEST && tab) hd.addEventListener('contextmenu', (e) => { e.preventDefault(); if (inSplit) { ST.focus[tab.id] = v.id; drawCentre() } paneMenu(v, { x: e.clientX, y: e.clientY }) })
+  return hd
+}
+const pageUrl = (v) => v.src || `../shared/view.html?v=${v.page}${v.dirty ? '&dirty=1' : ''}${params.get('ask') && VASK[v.id] === undefined && ((params.get('ask') === 'link' && v.page === 'reviewer') || (params.get('ask') === 'copy' && v.page === 'board')) ? `&ask=${params.get('ask')}` : ''}`
+/** The frame's body: what core says (loading, down, stopped, left, a page asking for a click), then the page. */
+function viewBody(v) {
+  const p = PLUG[v.plugin]
+  const st = VSTATE[v.id]
+  const body = h('div', { class: 'vbody', 'data-state': st || 'up', 'data-vid': v.id })
+  if (st === 'loading') { body.append(h('div', { class: 'vload', role: 'status' }, status('starting'), `Starting ${p.name}…`)); return body }
+  if (st === 'left') {
+    body.append(h('div', { class: 'vleft' }, h('div', { class: 'al-empty' }, icon('warn'), h('b', {}, 'This view left its page'), h('span', { style: { maxWidth: '46ch' } }, `${p.name}’s page went to another address, so agentloft closed it. Nothing it showed was kept.`), h('button', { class: 'al-small al-primary', onclick: () => { delete VSTATE[v.id]; render() } }, icon('refresh'), 'Reload'))))
+    return body
+  }
+  const strip = (opts) => { const n = UI.notice(opts); n.classList.add('vstrip'); return n }
+  if (st === 'restarting') body.append(strip({ tone: 'info', ic: 'refresh', title: `${p.name} is restarting`, text: 'Its backend stopped answering. The page waits here and picks up where it was; try 2 of 3.' }))
+  if (st === 'stopped') body.append(strip({ tone: 'error', title: `${p.name} stopped`, text: 'It crashed 3 times in 5 minutes. This view is frozen until it starts again.', actions: [{ label: 'Start again', primary: true, onclick: () => { VSTATE[v.id] = 'restarting'; render(); setTimeout(() => { delete VSTATE[v.id]; render(); toast(`${p.name} is running again`) }, 1600) } }, { label: 'Show log', onclick: () => (location.href = `settings.html#p/${v.plugin}/log`) }] }))
+  const ask = VASK[v.id]
+  if (ask) {
+    const host = ask.kind === 'link' ? new URL(ask.value).host : null
+    const done = () => { VASK[v.id] = null; render() }
+    body.append(strip({ tone: 'warn', ic: ask.kind === 'link' ? 'external' : 'file',
+      title: ask.kind === 'link' ? [`${p.name} wants to open `, h('span', { class: 'host' }, host)] : `${p.name} wants to copy a link`,
+      text: [ask.kind === 'link' ? 'It asked without a click from you, so agentloft asks first. ' : 'It asked without a click from you: copy it? ', h('span', { class: 'url' }, ask.value)],
+      actions: [{ label: ask.kind === 'link' ? 'Open' : 'Copy', primary: true, onclick: () => { done(); toast(ask.kind === 'link' ? `Opened ${host} in your browser` : 'Copied') } }, { label: 'Not now', ghost: true, onclick: done }] }))
+  }
+  const f = h('iframe', { src: pageUrl(v), title: `${v.title}, a view from ${p.name}`, 'data-plugin-view': '', 'data-vid': v.id, inert: st ? '' : null })
+  f.addEventListener('load', () => ALTheme.post(f))
+  body.append(f)
+  return body
+}
+function viewPane(t, tab) {
+  const inSplit = isSplit(tab); const focus = inSplit && focusedLeaf(tab).id === t.id
+  return h('div', { class: `pane view${focus ? ' focus' : ''}${t.aware ? ' aware' : ''}`, id: `pane-${t.id}`, 'data-id': t.id, onpointerdown: () => { if (inSplit && ST.focus[tab.id] !== t.id) { ST.focus[tab.id] = t.id; for (const x of document.querySelectorAll('.split .pane')) x.classList.toggle('focus', x.dataset.id === t.id) } } },
+    viewHeader(t, { inSplit, tab }), viewBody(t))
+}
+/** Find a view by id: in the tabs, the panels or the overlay stack. */
+const viewById = (id) => Object.values(TABS).flat().flatMap(leaves).find((x) => x.id === id) || OVS[id] || RIGHT_VIEWS.find((x) => x.id === id) || [...DOCK.right, ...DOCK.bottom].find((x) => x.id === id)
+// What pages say. Core trusts the frame (event.source), never the message's word for who sent it.
+addEventListener('message', (e) => {
+  const f = [...document.querySelectorAll('iframe[data-vid]')].find((x) => x.contentWindow === e.source); if (!f) return
+  const v = viewById(f.dataset.vid); const m = e.data || {}; if (!v) return
+  if (m.type === 'al-dirty') { v.dirty = m.dirty; if (!m.dirty) toast(`${v.title} saved`); drawTabs(); for (const hd of document.querySelectorAll(`#pane-${v.id} > .vh`)) hd.replaceWith(viewHeader(v, { inSplit: true, tab: curTab() })) }
+  if (m.type === 'al-open' || m.type === 'al-copy') {
+    // A click in the page is a gesture (core stamps it from its own userActivation): the link opens, the copy happens.
+    if (m.gesture) toast(m.type === 'al-open' ? `Opened ${new URL(m.url).host} in your browser` : 'Copied')
+    else { VASK[v.id] = { kind: m.type === 'al-open' ? 'link' : 'copy', value: m.url || m.text }; const b = f.closest('.vbody'); b.replaceWith(viewBody(v)) }
+  }
+  if (m.type === 'al-escape' && OVS[v.id]) endOverlay(v.id, 'Esc')
+  if (m.type === 'al-key' && m.key === 'palette') openPalette()
+  if (m.type === 'al-key' && m.key === 'actions') openActs()
+  if (m.type === 'al-slot-click') { openPanel('right'); ST.right = 'mail'; ST.rightSel = null; drawRight() }
+})
+
 function paneEl(t, tab) {
+  if (t.kind === 'view') return viewPane(t, tab)
   const inSplit = isSplit(tab); const focus = inSplit && focusedLeaf(tab).id === t.id
   const agent = !['shell', 'command'].includes(t.kind)
-  const pb = agent ? h('div', { class: 'pbtns', role: 'toolbar', 'aria-label': `Terminal actions for ${t.title}` }, h('button', { class: 'pbtn', title: 'Latest reply · from Reply notes', onclick: () => openReply(t) }, icon('note'), 'Latest reply')) : null
+  const pb = agent ? h('div', { class: 'pbtns', role: 'toolbar', 'aria-label': `Terminal actions for ${t.title} (⌘. lists them)` }, h('button', { class: 'pbtn', title: 'Review the diff · added by Reviewer', onclick: () => openOverlay('review') }, icon('eye'), 'Review'), h('button', { class: 'pbtn', title: 'Latest reply · added by Reply notes', onclick: () => openReply(t) }, icon('note'), 'Latest reply')) : null
   // In a split, each pane has a frame header (D18). A lone tab needs none: the tab is its title.
   const fh = inSplit ? h('div', { class: 'fh' }, status(t.status), agentMark(t.kind), h('span', { class: 't' }, t.title), t.model ? h('span', { class: 'meta' }, t.model) : null, h('span', { class: 'sp' }),
     ...(t.buttons || []).map((b) => h('button', { class: 'ob al-small', title: 'Added by the command that opened it', onclick: () => toast(`${b}: sent to ${t.title}`) }, b)),
@@ -748,8 +969,10 @@ zoneSep(document.getElementById('zsepB'), { prop: '--bottom-h', label: 'Resize t
 // ── Centre: the selected tab, one terminal or its split ──
 function splitEl(s, tab) {
   const el = h('div', { class: 'split', 'data-axis': s.axis })
-  s.children.forEach((c, i) => {
-    if (i) el.append(sepEl(s.children[i - 1], c, s.axis))
+  // A guest never sees a plugin view that is not guest-aware (D9): the split closes up as if it were not there.
+  const kids = GUEST ? s.children.filter((c) => !(c.kind === 'view' && !c.aware)) : s.children
+  kids.forEach((c, i) => {
+    if (i) el.append(sepEl(kids[i - 1], c, s.axis))
     el.append(h('div', { class: 'cell', id: `cell-${c.id}`, style: { flexGrow: ST.grow[c.id] ?? 1 } }, isSplit(c) ? splitEl(c, tab) : paneEl(c, tab)))
   })
   return el
@@ -798,29 +1021,38 @@ function emptyPanel(where) {
   return h('div', { class: 'pempty' }, h('b', {}, `The ${where} panel is empty`), h('p', {}, `Move a tab here from its right-click menu, or open a program here.${where === 'right' ? ' Plugins put their views here too.' : ''}`), openHere)
 }
 function dockedTabs(where, sel, onSel) {
-  return DOCK[where].map((d) => h('span', { class: 'dtab', role: 'presentation' }, h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': String(sel === d.id), onclick: () => onSel(d.id) }, status(d.status), d.title),
-    h('button', { class: 'x', 'aria-label': `Close ${d.title} (ends it)`, title: 'Close: ends the program', onclick: () => { DOCK[where].splice(DOCK[where].indexOf(d), 1); toast(`${d.title} ended`); render() } }, icon('close'))))
+  return DOCK[where].map((d) => {
+    const isV = d.kind === 'view'
+    const tab = h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': String(sel === d.id), title: isV ? `${d.title}, a view from ${PLUG[d.plugin].name}. Right-click to move it.` : null, onclick: () => onSel(d.id) }, isV ? viewMark(d) : status(d.status), d.title, isV && d.badge ? h('span', { class: 'al-badge al-quiet' }, d.badge) : null)
+    if (isV) tab.addEventListener('contextmenu', (e) => { e.preventDefault(); dockedMenu(d, where, { x: e.clientX, y: e.clientY }, tab) })
+    return h('span', { class: 'dtab', role: 'presentation' }, tab,
+      h('button', { class: 'x', 'aria-label': isV ? `Close ${d.title}` : `Close ${d.title} (ends it)`, title: isV ? 'Close the view' : 'Close: ends the program', onclick: () => closeDocked(d, where) }, icon('close')))
+  })
 }
 const hideBtn = (where) => h('button', { class: 'al-ghost al-icon al-small', 'aria-label': `Hide the ${where} panel`, title: `Hide (${where === 'bottom' ? '⌘J' : '⌥⌘B'}). Programs here keep running.`, onclick: () => panel(where) }, icon('minus'))
+/** A view in a panel: the same frame as in a tab, without ✕ (the panel's tab row closes it). */
+const dockedView = (v) => h('div', { class: 'pane view', id: `pane-${v.id}` }, viewHeader(v, { closable: false }), viewBody(v))
+const RIGHT_VIEWS = [V('mailv', 'mail', 'mail', 'Inbox', { meta: 'work@example.org', badge: 3, buttons: [{ label: 'Compose', ic: 'pen' }] })]
 function drawRight() {
   const r = document.getElementById('right')
   const on = (id) => (M.plugins.find((p) => p.id === id)?.on || []).includes(ST.proj)
-  const views = EMPTY ? [] : [['room', 'Room', 'bubble', true], ['mail', 'Mail', 'mail', on('mail')]].filter((v) => v[3])
+  const views = EMPTY ? [] : [['room', 'Room', 'bubble', true], ['mail', 'Mail', 'mail', on('mail'), RIGHT_VIEWS[0].badge]].filter((v) => v[3])
   const termSel = DOCK.right.find((d) => d.id === ST.rightSel)
   if (!termSel && !views.find((v) => v[0] === ST.right)) ST.right = views[0]?.[0] ?? null
   const body = h('div', { class: 'cb' })
-  if (termSel) body.append(Object.assign(pre(linesFor(termSel)), { className: 'al-term term-only' }))
+  if (termSel?.kind === 'view') body.append(dockedView(termSel))
+  else if (termSel) body.append(Object.assign(pre(linesFor(termSel)), { className: 'al-term term-only' }))
   else if (!ST.right) body.append(emptyPanel('right'))
   else if (ST.right === 'room') body.append(h('ul', { class: 'room' }, M.room.map((m) => h('li', {}, m.kind === 'person' ? h('span', { class: 'al-am' }, 'Y') : agentMark(m.kind), h('b', {}, m.who, h('span', {}, m.time)), h('p', {}, m.text)))),
     h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); toast('Delivered to 3 agents in the room') } }, h('input', { placeholder: 'Message the room', 'aria-label': 'Message the room' }), h('button', { class: 'al-icon', 'aria-label': 'Send' }, icon('send'))))
-  else { const f = h('iframe', { class: 'pv', src: '../system/sample-plugin.html', title: 'Mail', 'data-plugin-view': '' }); f.addEventListener('load', () => ALTheme.post(f)); body.append(f) }
-  r.replaceChildren(h('div', { class: 'ch' }, h('div', { class: 'ch-tabs', role: 'tablist', 'aria-label': 'Right panel' }, views.map(([id, l, ic]) => h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': String(!termSel && ST.right === id), onclick: () => { ST.right = id; ST.rightSel = null; drawRight() } }, icon(ic), l)), dockedTabs('right', termSel?.id, (id) => { ST.rightSel = id; drawRight() })), views.length || DOCK.right.length ? null : h('span', { class: 'meta' }, 'Right panel'), h('span', { class: 'sp' }), hideBtn('right')), body)
+  else { const v = RIGHT_VIEWS[0]; body.append(h('div', { class: 'pane view', id: `pane-${v.id}` }, viewHeader(v, { closable: false }), viewBody(v))) }
+  r.replaceChildren(h('div', { class: 'ch' }, h('div', { class: 'ch-tabs', role: 'tablist', 'aria-label': 'Right panel' }, views.map(([id, l, ic, , badge]) => h('button', { class: 'ch-tab', role: 'tab', 'aria-selected': String(!termSel && ST.right === id), onclick: () => { ST.right = id; ST.rightSel = null; drawRight() } }, icon(ic), l, badge ? h('span', { class: 'al-badge al-quiet' }, badge) : null)), dockedTabs('right', termSel?.id, (id) => { ST.rightSel = id; drawRight() })), views.length || DOCK.right.length ? null : h('span', { class: 'meta' }, 'Right panel'), h('span', { class: 'sp' }), hideBtn('right')), body)
 }
 function drawBottom() {
   const b = document.getElementById('bottom')
   const sel = DOCK.bottom.find((d) => d.id === ST.bottomSel) || DOCK.bottom[0]
   b.replaceChildren(h('div', { class: 'ch' }, DOCK.bottom.length ? h('div', { class: 'ch-tabs', role: 'tablist', 'aria-label': 'Bottom panel' }, dockedTabs('bottom', sel?.id, (id) => { ST.bottomSel = id; drawBottom() })) : h('span', { class: 'meta' }, 'Bottom panel'), h('span', { class: 'sp' }), hideBtn('bottom')),
-    h('div', { class: 'cb' }, sel ? Object.assign(pre(sel.title === 'docker logs' ? M.term.bottom : linesFor(sel)), { className: 'al-term term-only' }) : emptyPanel('bottom')))
+    h('div', { class: 'cb' }, sel?.kind === 'view' ? dockedView(sel) : sel ? Object.assign(pre(sel.title === 'docker logs' ? M.term.bottom : linesFor(sel)), { className: 'al-term term-only' }) : emptyPanel('bottom')))
 }
 function panel(k) { if (win.dataset[k] === 'closed') openPanel(k); else { win.dataset[k] = 'closed'; drawBar() } }
 function openPanel(k) { win.dataset[k] = 'open'; drawBar() }
@@ -857,7 +1089,7 @@ function drawProj() {
     ...M.projects.map((x) => { const all = leavesOf(x.id); const nu = all.filter((t) => t.status === 'needs-you').length
       return mi({ role: 'menuitemradio', 'aria-checked': String(x.id === ST.proj), onclick: () => switchProject(x.id) }, h('span', { class: 'pd', style: { width: '10px', height: '10px', borderRadius: '3px', background: `var(--al-project-${x.color})` } }), h('span', { class: 'al-lbl' }, x.name), h('span', { class: 'al-hint' }, otherWindow[x.id] ? 'in window 2 ↗' : nu ? [status('needs-you'), ` ${nu} need${nu > 1 ? '' : 's'} you`] : `${all.length} tabs`)) }),
     h('hr'), mi({ onclick: () => openFolder.showModal() }, icon('folder'), h('span', { class: 'al-lbl' }, 'Open a folder…'), h('span', { class: 'al-key' }, '⌘O')), mi({ onclick: () => toast(`${p.name} opened in a new window`) }, icon('window'), h('span', { class: 'al-lbl' }, 'Open in a new window')),
-    mi({ onclick: () => openFinder() }, icon('search'), h('span', { class: 'al-lbl' }, 'Search all tabs…'), h('span', { class: 'al-key' }, '⇧⌘A')), mi({ onclick: () => (location.href = 'settings.html') }, icon('gear'), h('span', { class: 'al-lbl' }, 'Settings'), h('span', { class: 'al-key' }, '⌘,')),
+    mi({ onclick: () => openFinder() }, icon('search'), h('span', { class: 'al-lbl' }, 'Search all tabs…'), h('span', { class: 'al-key' }, '⇧⌘A')), mi({ onclick: () => openPalette() }, icon('bolt'), h('span', { class: 'al-lbl' }, 'Command palette…'), h('span', { class: 'al-key' }, '⇧⌘P')), mi({ onclick: () => (location.href = 'settings.html') }, icon('gear'), h('span', { class: 'al-lbl' }, 'Settings'), h('span', { class: 'al-key' }, '⌘,')),
     h('hr'), mi({ class: 'al-mi al-danger', onclick: () => toast(`${p.name} closed: its sessions keep running`, [{ label: 'Reopen' }]) }, icon('close'), h('span', { class: 'al-lbl' }, 'Close project'), h('span', { class: 'al-hint' }, 'sessions keep running')))
 }
 if (!GUEST) wireMenu(document.getElementById('projBtn'), projMenu)
@@ -897,6 +1129,7 @@ function addTab(kind, title, model) {
 const ovEls = {}
 const topId = () => ST.stack.at(-1)
 function overlayEl(o) {
+  if (o.kind === 'view') return viewOverlayEl(o)
   const pct = o.size ?? OV_DEFAULT
   const input = h('input', { 'aria-label': `${o.title} input`, autocomplete: 'off', spellcheck: false })
   const term = pre(o.kind === 'claude' ? linesFor(o) : o.id === 'lazygit' ? [['prompt', ' Status ─ harbor-api → main'], ['dim', ' Files ──────────────────────────'], ['', ' M  src/hooks/deliver.ts'], ['', ' M  src/hooks/deliver.test.ts'], ['dim', ' Commits ────────────────────────'], ['', ' 3f2a91c retry webhooks with backoff'], ['', ' a81c0de rate limiter: per-key buckets']] : o.id === 'htop' ? [['ok', '  CPU[||||||||          23.1%]   Tasks: 212, 1 running'], ['ok', '  Mem[|||||||||||   6.20G/32.0G]  Load: 1.12 0.98 0.85'], ['', ''], ['dim', '  PID USER      CPU% MEM%   TIME+  Command'], ['', ' 4121 you       12.0  1.4  3:22.10 node vite'], ['', ' 3307 you        6.5  0.9  1:02.44 agentloft-daemon']] : M.term.quick.slice(0, -1))
@@ -924,6 +1157,39 @@ function overlayEl(o) {
   document.body.append(d)
   return d
 }
+/** A view in the stack (design §8, D7). Its toolbar: core's Hide first, the opener's buttons, then buttons other
+ * plugins put on its type (Editor's Edit on a file overlay), ✕ last. Esc goes to the page first; if the page does not
+ * use it, the overlay closes. */
+function viewOverlayEl(o) {
+  const pct = o.size ?? OV_DEFAULT
+  const p = PLUG[o.plugin]
+  const pile = h('span', { class: 'piles', style: { display: 'contents' } })
+  const below = h('span', { class: 'al-sr' })
+  const grp = (pl, btns) => h('span', { class: 'pgrp', role: 'group', 'aria-label': `From ${PLUG[pl].name}` }, btns.map((b) => h('button', { class: 'ob al-small', title: `${b.label} · added by ${PLUG[pl].name}`, onclick: () => (pl === 'editor' && b.label === 'Edit' ? (endOverlay(o.id, 'Edit'), toast('Editor opened deliver.ts in a tab')) : toast(`${PLUG[pl].name}: ${b.label}`)) }, b.ic ? icon(b.ic) : null, b.label)))
+  const others = Object.entries(Object.groupBy(o.others || [], (b) => b.plugin))
+  const tb = h('div', { class: 'ovtb', role: 'toolbar', 'aria-label': `${o.title}: actions` },
+    h('button', { class: 'ob al-small al-ghost', title: 'Hide every overlay; they stay open. ⌃` shows them again.', onclick: () => hideStack() }, 'Hide', h('kbd', {}, OVS.quick.key)),
+    o.buttons.length ? grp(o.plugin, o.buttons) : null,
+    ...others.map(([pl, bs]) => grp(pl, bs)))
+  const d = h('dialog', { class: 'ovl vov', id: `ovl-${o.id}`, 'aria-labelledby': `ovl-${o.id}-t`, closedby: 'closerequest', 'data-pct': pct, style: { '--pct': pct } }, pile,
+    h('div', { class: 'fh vh' }, h('span', { class: 'by', title: `A view from the plugin ${p.name}` }, icon(p.icon), p.name), h('span', { class: 't', id: `ovl-${o.id}-t` }, o.title), o.badge ? h('span', { class: 'al-badge al-quiet' }, o.badge) : null, o.meta ? h('span', { class: 'meta' }, o.meta) : null, below, h('span', { class: 'sp' }), tb,
+      h('button', { class: 'fx', 'aria-label': `Close ${o.title}`, title: 'Close the view (Esc, when the page does not use it)', onclick: () => endOverlay(o.id, '✕') }, icon('close'))),
+    viewBody(o))
+  // Esc: when the page has the focus it hears Esc first and tells core when it did not use it (al-escape); when core's
+  // toolbar has the focus, Esc closes the overlay at once.
+  d.addEventListener('cancel', (e) => { e.preventDefault(); if (document.activeElement?.tagName !== 'IFRAME') endOverlay(o.id, 'Esc') })
+  d.addEventListener('click', (e) => { if (e.target !== d) return; const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) hideStack() })
+  // The toolbar is one tab stop; arrows move inside it (the toolbar pattern; focusgroup where the browser has it).
+  tb.setAttribute('focusgroup', 'toolbar wrap')
+  if (!('focusGroup' in HTMLElement.prototype)) {
+    const btns = () => [...tb.querySelectorAll('button')]
+    btns().forEach((b, i) => (b.tabIndex = i ? -1 : 0))
+    tb.addEventListener('keydown', (e) => { const bs = btns(); const i = bs.indexOf(document.activeElement); const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: bs.length - 1 }[e.key]; if (i < 0 || j == null) return; e.preventDefault(); const n = bs[(j + bs.length) % bs.length]; bs.forEach((b) => (b.tabIndex = b === n ? 0 : -1)); n.focus() })
+  }
+  d._input = { focus: () => d.querySelector('iframe')?.focus() }; d._below = below; d._pile = pile
+  document.body.append(d)
+  return d
+}
 function showTop() {
   for (const id of ST.stack) if (id !== topId() && ovEls[id]?.open) ovEls[id].close()
   const id = topId(); if (!id) { ST.stackShown = false; drawBar(); return }
@@ -944,7 +1210,7 @@ function hideStack() { for (const id of ST.stack) ovEls[id]?.close(); ST.stackSh
 function endOverlay(id, how) {
   ovEls[id]?.close(); ovEls[id]?.remove(); delete ovEls[id]
   ST.stack = ST.stack.filter((x) => x !== id)
-  toast(`${OVS[id].title} ended (${how})${ST.stack.length ? `. ${OVS[topId()].title} is on top now` : ''}`)
+  toast(`${OVS[id].title} ${OVS[id].kind === 'view' ? 'closed' : 'ended'} (${how})${ST.stack.length ? `. ${OVS[topId()].title} is on top now` : ''}`)
   if (ST.stack.length) { ovEls[topId()]?.removeAttribute('data-nokeys'); showTop() } else hideStack()
 }
 /** The quick terminal's key: show or hide the stack; with no stack, start the quick terminal. */
@@ -1030,6 +1296,86 @@ sw.addEventListener('keydown', (e) => {
 })
 sw.addEventListener('keyup', (e) => { if (e.key === 'Control' && sw.open) swPick() })
 
+// ── Step 3.3: the command palette (⇧⌘P, and in the project menu). Core's commands, then one row per plugin action
+// whose place is "palette": "Plugin › label". A plugin row has no key until the person binds one (D10). ──
+const PAL = [
+  { g: 'agentloft', ic: 'plus', l: 'New tab', k: '⌘T', run: () => addTab('claude', 'new claude', 'Opus 5.5') },
+  { g: 'agentloft', ic: 'split', l: 'Split right', k: '⇧⌘D', run: () => splitNew('right') },
+  { g: 'agentloft', ic: 'search', l: 'Search all tabs', k: '⇧⌘A', run: () => openFinder() },
+  { g: 'agentloft', ic: 'panelB', l: 'Bottom panel', k: '⌘J', run: () => panel('bottom') },
+  { g: 'agentloft', ic: 'panelR', l: 'Right panel', k: '⌥⌘B', run: () => panel('right') },
+  { g: 'agentloft', ic: 'gear', l: 'Settings', k: '⌘,', run: () => (location.href = 'settings.html') },
+  { g: 'reviewer', ic: 'eye', l: 'Review the diff', run: () => openOverlay('review') },
+  { g: 'editor', ic: 'pen', l: 'Open a file…', run: () => openOverlay('file') },
+  { g: 'notes', ic: 'note', l: 'New note', k: '⌃⌥N', run: () => toast('Field notes is stopped: start it again on its page'), off: 'stopped' },
+  { g: 'team', ic: 'room', l: 'Open the room', run: () => { openPanel('right'); ST.right = 'room'; drawRight() } },
+  { g: 'mail', ic: 'mail', l: 'Compose', run: () => toast('Mail: compose') }
+]
+const palIn = h('input', { type: 'search', placeholder: 'Type a command', 'aria-label': 'Command', role: 'combobox', 'aria-controls': 'palList', 'aria-expanded': 'true', 'aria-autocomplete': 'list' })
+const palList = h('ul', { id: 'palList', role: 'listbox', 'aria-label': 'Commands' })
+const pal = h('dialog', { class: 'pal', id: 'palette', 'aria-label': 'Command palette', closedby: 'any' }, palIn, palList,
+  h('div', { class: 'foot' }, h('span', {}, h('kbd', {}, '↑'), h('kbd', {}, '↓'), ' move'), h('span', {}, h('kbd', {}, '↵'), ' run'), h('span', {}, 'Plugin commands get a key in Settings › Keyboard')))
+document.body.append(pal)
+let palAt = 0, palHits = []
+function drawPalette() {
+  const q = palIn.value.toLowerCase()
+  palHits = PAL.filter((c) => !q || `${c.g === 'agentloft' ? '' : PLUG[c.g].name} ${c.l}`.toLowerCase().includes(q))
+  palAt = Math.max(0, Math.min(palAt, palHits.length - 1))
+  const rows = []; let last
+  palHits.forEach((c, i) => {
+    const grp = c.g === 'agentloft' ? 'agentloft' : 'From plugins'
+    if (grp !== last) { rows.push(h('li', { class: 'cap', role: 'presentation' }, grp)); last = grp }
+    const name = c.g === 'agentloft' ? c.l : [h('span', { class: 'pn' }, `${PLUG[c.g].name} › `), c.l]
+    rows.push(h('li', { role: 'option', id: `pal-${i}`, 'aria-selected': String(i === palAt), onclick: () => runPal(i), onpointermove: () => { if (palAt !== i) { palAt = i; drawPalette() } } },
+      icon(c.ic), h('span', { class: 'nm' }, name),
+      c.off ? h('span', { class: 'al-chip' }, status('exited'), c.off) : null,
+      c.k ? h('span', { class: 'k' }, h('kbd', {}, c.k)) : c.g !== 'agentloft' ? h('a', { class: 'al-btn al-ghost setk', href: 'settings.html#keyboard/plugins', onclick: (e) => e.stopPropagation() }, 'Add a key') : null))
+  })
+  palList.replaceChildren(...(rows.length ? rows : [h('li', { class: 'cap', role: 'presentation' }, 'No command matches')]))
+  palIn.setAttribute('aria-activedescendant', `pal-${palAt}`)
+  document.getElementById(`pal-${palAt}`)?.scrollIntoView({ block: 'nearest' })
+}
+function runPal(i) { const c = palHits[i]; if (!c) return; pal.close(); c.run() }
+palIn.addEventListener('input', () => { palAt = 0; drawPalette() })
+palIn.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); palAt = (palAt + (e.key === 'ArrowDown' ? 1 : -1) + palHits.length) % palHits.length; drawPalette() } else if (e.key === 'Enter') { e.preventDefault(); runPal(palAt) } })
+function openPalette() { if (pal.open) return; palIn.value = ''; palAt = 0; drawPalette(); pal.showModal(); palIn.focus() }
+
+// ── Step 3.3: ⌘. lists the focused terminal's hover buttons (each plugin's terminalHover actions), so the keyboard
+// reaches what the pointer finds in the corner. ──
+const actsMenu = makeMenu('acts-menu', 'Terminal actions', [], 'up')
+document.body.append(actsMenu)
+function openActs() {
+  const t = curTab(); const leaf = t && focusedLeaf(t)
+  if (!leaf || leaf.kind === 'view') return toast('⌘. lists a terminal’s buttons: focus a terminal first')
+  const agent = !['shell', 'command'].includes(leaf.kind)
+  const rows = agent
+    ? [mi({ onclick: () => openOverlay('review') }, icon('eye'), h('span', { class: 'al-lbl' }, 'Review'), h('span', { class: 'al-hint' }, 'Reviewer')),
+       mi({ onclick: () => openReply(leaf) }, icon('note'), h('span', { class: 'al-lbl' }, 'Latest reply'), h('span', { class: 'al-hint' }, 'Reply notes')),
+       mi({ onclick: () => toast('Speak: reading the latest reply aloud') }, icon('mic'), h('span', { class: 'al-lbl' }, 'Read it aloud'), h('span', { class: 'al-hint' }, 'Speak'))]
+    : [mi({ disabled: true }, h('span', { class: 'al-lbl' }, 'No plugin adds a button to this terminal'))]
+  actsMenu.replaceChildren(h('div', { class: 'al-menu-cap' }, `Buttons on ${leaf.title}`), ...rows)
+  const pane = document.getElementById(`pane-${leaf.id}`) || document.getElementById('centre')
+  const r = pane.getBoundingClientRect()
+  actsMenu.style.setProperty('position-area', 'none')
+  actsMenu._kb = true
+  actsMenu.showPopover()
+  const m = actsMenu.getBoundingClientRect()
+  Object.assign(actsMenu.style, { position: 'fixed', inset: 'auto', margin: '0', left: `${Math.max(8, r.right - m.width - 12)}px`, top: `${Math.max(8, r.bottom - m.height - 12)}px` })
+  actsMenu.querySelector('.al-mi:not([disabled])')?.focus()
+}
+
+// ── Step 3.3: a slot in the top bar: Mail's one-line page. Core names it on hover and in its right-click menu. ──
+{
+  const slotEl = document.getElementById('slot')
+  const f = h('iframe', { src: '../shared/view.html?v=slot', title: 'Mail, in the bar', 'data-plugin-view': '', 'data-vid': 'mailv' })
+  f.addEventListener('load', () => ALTheme.post(f))
+  slotEl.title = 'Mail (a plugin). Right-click for more.'
+  const sm = makeMenu('slot-menu', 'Mail in the bar', [h('div', { class: 'al-menu-cap' }, 'Mail'), mi({ onclick: () => { slotEl.hidden = true; toast('Mail is no longer in the bar. Its page in Settings puts it back.') } }, icon('minus'), h('span', { class: 'al-lbl' }, 'Hide from the bar')), mi({ onclick: () => (location.href = 'settings.html#p/mail') }, icon('gear'), h('span', { class: 'al-lbl' }, 'Mail settings'))])
+  document.body.append(sm)
+  slotEl.addEventListener('contextmenu', (e) => { e.preventDefault(); sm.showPopover(); const r = slotEl.getBoundingClientRect(); Object.assign(sm.style, { position: 'fixed', inset: 'auto', margin: '0', left: `${r.left}px`, top: `${r.bottom + 4}px` }) })
+  slotEl.append(f)
+}
+
 // ── Keys (the ⌘ scheme; Settings › Keyboard has the others). Every key here is also in a menu. Letters by their
 // physical key, so the Russian layout works. Nothing binds bare Space or hold-Space. ──
 addEventListener('keydown', (e) => {
@@ -1040,7 +1386,9 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey && !e.metaKey && k === 'Backquote') { e.preventDefault(); overlayKey(); return }
   if (cmd && e.altKey && k === 'KeyG' && !e.shiftKey) { e.preventDefault(); topId() === 'lazygit' && ST.stackShown ? hideStack() : openOverlay('lazygit'); return }
   if (document.querySelector('dialog[open]')) return // the top overlay or dialog has the keys
-  if (cmd && e.shiftKey && k === 'KeyA') { e.preventDefault(); openFinder() }
+  if (cmd && e.shiftKey && k === 'KeyP') { e.preventDefault(); openPalette() }
+  else if (cmd && k === 'Period') { e.preventDefault(); openActs() }
+  else if (cmd && e.shiftKey && k === 'KeyA') { e.preventDefault(); openFinder() }
   else if (e.ctrlKey && k === 'Tab') { e.preventDefault(); openSwitcher(e.shiftKey) }
   else if (e.ctrlKey && e.shiftKey && (k === 'BracketLeft' || k === 'BracketRight')) { e.preventDefault(); nextTab(k === 'BracketLeft' ? -1 : 1) }
   else if (cmd && e.shiftKey && e.altKey && k === 'KeyD') { e.preventDefault(); splitNew('down') }
@@ -1071,6 +1419,15 @@ if (open === 'list') requestAnimationFrame(() => { ST.sel = 'g1'; render(); open
 if (open === 'splitlist') requestAnimationFrame(() => openList(curTab()))
 if (open === 'split') requestAnimationFrame(() => { ST.sel = 't1'; render(); tabMenu(curTab(), ...at('t1')); const it = [...ctxMenu.querySelectorAll('[aria-haspopup]')][0]; it.dispatchEvent(new PointerEvent('pointerenter')) })
 if (open === 'switcher') openSwitcher()
+// Step 3.3 starts
+if (params.get('sel')) { ST.sel = params.get('sel'); const g = TABS.harbor.find((u) => u.id === ST.sel); if (g && params.get('show') && isGroup(g)) g.shown = params.get('show'); render() }
+if (params.get('dock')) { const v = viewById(params.get('dock')); if (v) { ST.sel = 't1'; dock(v, params.get('to') || 'right') } }
+if (pinned) { for (const id of ['v1', 'review']) VSTATE[id] = pinned; render() }
+if (open === 'review') openOverlay('review')
+if (open === 'file') { ST.stack = ['quick']; openOverlay('file') }
+if (open === 'palette') openPalette()
+if (open === 'acts') { ST.sel = 't1'; render(); requestAnimationFrame(openActs) }
+if (open === 'dirty') requestAnimationFrame(() => endLeaf(viewById('v2')))
 </script>
 </body>
 </html>

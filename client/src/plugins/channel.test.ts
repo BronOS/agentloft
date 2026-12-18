@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest'
+import { openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
+
+const INIT: Init = {
+  host: 'tab',
+  width: 800,
+  height: 600,
+  from: { principal: 'owner' },
+  theme: { name: 'hearth', scheme: 'light', colors: { '--al-bg': '#fff' }, mono: { family: 'Mono', size: 13 } },
+  keys: { app: [], declared: [] },
+  backend: 'up',
+  blob: '/v/t/blob',
+}
+
+/** A frame whose window records what it is sent, and an inbox the test delivers to by hand. */
+function rig(activation = false, focused = true) {
+  const sent: { message: unknown; transfer?: Transferable[] }[] = []
+  const win = {
+    postMessage: (message: unknown, _o: string, transfer?: Transferable[]) => void sent.push(transfer ? { message, transfer } : { message }),
+  }
+  let onLoad: (() => void) | null = null
+  const frame: FrameLike = {
+    contentWindow: win,
+    addEventListener: (_t, l) => void (onLoad = l),
+    removeEventListener: () => void (onLoad = null),
+  }
+  let onMessage: ((e: MessageEvent) => void) | null = null
+  const inbox: Inbox = {
+    addEventListener: (_t, l) => void (onMessage = l),
+    removeEventListener: () => void (onMessage = null),
+  }
+  const got: { m: FromPage; gesture: boolean }[] = []
+  let wake: (() => void) | null = null
+  const arrives = () => new Promise<void>((res) => (wake = res))
+  let left = 0
+  const ch = openChannel({
+    frame,
+    nonce: 'n0nce',
+    init: () => INIT,
+    onMessage: (m, gesture) => {
+      got.push({ m, gesture })
+      wake?.()
+    },
+    onLeft: () => void left++,
+    inbox,
+    activation: { userActivation: { isActive: activation, hasBeenActive: activation } as UserActivation },
+    focused: () => focused,
+  })
+  const ready = (source: unknown, nonce = 'n0nce') => onMessage?.({ source, data: { type: 'al-ready', nonce }, origin: 'null' } as unknown as MessageEvent)
+  const load = () => onLoad?.()
+  return { ch, win, sent, got, arrives, ready, load, left: () => left }
+}
+
+/** The page's end of the port the rig handed over. */
+const pagePort = (sent: { transfer?: Transferable[] }[]) => sent[0]!.transfer![0] as MessagePort
+const next = (p: MessagePort) =>
+  new Promise<unknown>((res) => {
+    p.addEventListener('message', (e) => res(e.data), { once: true })
+    p.start()
+  })
+
+describe('the handshake', () => {
+  it('a_ready_from_another_window_gets_no_port', () => {
+    const r = rig()
+    r.ready({ postMessage() {} })
+    expect(r.sent).toEqual([])
+    expect(r.ch.ready).toBe(false)
+  })
+
+  it('a_wrong_nonce_gets_no_port', () => {
+    const r = rig()
+    r.ready(r.win, 'other')
+    expect(r.sent).toEqual([])
+  })
+
+  it('a_port_is_never_sent_twice', () => {
+    const r = rig()
+    r.ready(r.win)
+    r.ready(r.win)
+    expect(r.sent).toHaveLength(1)
+    expect(r.sent[0]!.message).toEqual({ type: 'al-port', nonce: 'n0nce' })
+    expect(r.ch.ready).toBe(true)
+    r.ch.close()
+  })
+
+  it('the_first_port_message_is_init', async () => {
+    const r = rig()
+    r.ready(r.win)
+    const p = pagePort(r.sent)
+    const first = next(p)
+    r.ch.send({ t: 'state', backend: 'down' })
+    expect(await first).toEqual({ t: 'init', ...INIT })
+    p.close()
+    r.ch.close()
+  })
+
+  it('a_second_load_ends_the_instance', () => {
+    const r = rig()
+    r.load()
+    r.ready(r.win)
+    expect(r.left()).toBe(0)
+    r.load()
+    expect(r.left()).toBe(1)
+    expect(r.ch.ready).toBe(false)
+  })
+})
+
+describe('what a page sends', () => {
+  it('gesture_is_the_clients_own', async () => {
+    for (const active of [false, true]) {
+      const r = rig(active)
+      r.ready(r.win)
+      const p = pagePort(r.sent)
+      const arrived = r.arrives()
+      // The page claims a gesture; only the client's reading counts.
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      p.postMessage({ t: 'msg', data: { hi: 1 }, gesture: true })
+      await arrived
+      expect(r.got).toEqual([{ m: { t: 'msg', data: { hi: 1 } }, gesture: active }])
+      p.close()
+      r.ch.close()
+    }
+  })
+
+  it('a click elsewhere in the window is no gesture for a page whose frame does not have the focus', async () => {
+    // The window's activation lasts seconds after a click on core's own chrome (a tab, a project); a page that acts
+    // then, without the person touching it, is not clicked.
+    const r = rig(true, false)
+    r.ready(r.win)
+    const p = pagePort(r.sent)
+    const arrived = r.arrives()
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    p.postMessage({ t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } })
+    await arrived
+    expect(r.got).toEqual([{ m: { t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } }, gesture: false }])
+    p.close()
+    r.ch.close()
+  })
+
+  it('drops what it does not know', () => {
+    expect(readPage({ t: 'press', action: 'x' })).toBeNull()
+    expect(readPage({ t: 'msg', data: 1, req: 7 })).toEqual({ t: 'msg', data: 1, req: 7 })
+    expect(readPage({ t: 'msg', data: 1, req: 'x' })).toBeNull()
+    expect(readPage({ t: 'msg', data: 1, req: -1 })).toBeNull()
+    // A post that wants its answer carries its own id; a message is a post or a request, never both.
+    expect(readPage({ t: 'msg', data: 1, post: 3 })).toEqual({ t: 'msg', data: 1, post: 3 })
+    expect(readPage({ t: 'msg', data: 1, post: 'x' })).toBeNull()
+    expect(readPage({ t: 'msg', data: 1, post: 3, req: 4 })).toBeNull()
+    expect(readPage({ t: 'act', id: 1, act: { kind: 'focus' } })).toBeNull()
+    expect(readPage({ t: 'act', id: -1, act: { kind: 'open', url: 'https://a' } })).toBeNull()
+    expect(readPage({ t: 'key', chord: { code: 'KeyP', ctrl: 1 } })).toBeNull()
+    expect(readPage({ t: 'dirty', dirty: 'yes' })).toBeNull()
+    // Its content's height, in whole CSS pixels.
+    expect(readPage({ t: 'height', px: 240 })).toEqual({ t: 'height', px: 240 })
+    for (const px of [0, -1, 1.5, '240', 100_001, Number.NaN]) expect(readPage({ t: 'height', px }), String(px)).toBeNull()
+    expect(readPage('msg')).toBeNull()
+    expect(readPage({ t: 'act', id: 2, act: { kind: 'copy', text: 'x'.repeat(1024 * 1024 + 1) } })).toBeNull()
+    expect(readPage({ t: 'key', chord: { code: 'KeyP', ctrl: true, alt: false, shift: true, meta: false, extra: 1 } })).toEqual({
+      t: 'key',
+      chord: { code: 'KeyP', ctrl: true, alt: false, shift: true, meta: false },
+    })
+  })
+})
