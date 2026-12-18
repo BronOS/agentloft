@@ -462,6 +462,14 @@ impl Plugins {
         if h != hash {
             return Err(refused("the manifest changed since it was staged: stage it again"));
         }
+        // Another plugin may have taken one of its commands while the change waited.
+        if let Some(clash) = super::install::command_clash(
+            &id.0,
+            manifest.contributes.commands.iter().map(|c| c.name.as_str()),
+            &self.other_commands(id),
+        ) {
+            return Err(refused(format!("the command {} is taken", clash.command)));
+        }
         let mut row = self.installed_row(id)?;
         row.version = manifest.version.clone();
         row.manifest = Some((manifest, h));

@@ -155,6 +155,24 @@ fn a_linked_plugin_adding_run_sh_cannot_run_it() {
     assert!(w.plugins.record(&id("dev.a.b")).unwrap().rights.run);
 }
 
+/// A linked plugin's waiting change that adds a command is checked for a clash again when it is approved: another
+/// plugin may have taken the command meanwhile.
+#[test]
+fn a_waiting_change_is_checked_for_a_command_clash_when_approved() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let foo = json!({ "contributes": { "commands": [{ "name": "foo", "summary": "s" }] } });
+    write(dir.path(), &manifest("dev.a.b", foo.clone()));
+    assert_eq!(w.plugins.reload_linked(&id("dev.a.b")).unwrap(), Reloaded::NeedsApproval);
+    let other = folder(&manifest("dev.c.d", foo));
+    link(&w, other.path(), None);
+    let (_, hash) = w.plugins.pending(&id("dev.a.b")).unwrap();
+    let e = w.plugins.approve_pending(&id("dev.a.b"), &hash).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused);
+    assert!(e.message.contains("foo"), "{}", e.message);
+}
+
 #[test]
 fn a_narrowing_needs_no_approval() {
     let w = World::new();
