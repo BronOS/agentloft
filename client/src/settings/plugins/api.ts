@@ -1,13 +1,37 @@
 // The settings screens' `PluginApi` over the session: one daemon call each, in the protocol's own shapes.
 
-import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import { ProtocolError } from '@agentloft/sdk/client.ts'
+import type { Methods, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Session } from '../../session/session.ts'
 import type { PluginApi } from './shapes.ts'
 
 const inProject = (project: ProjectId | undefined) => (project === undefined ? {} : { project })
 
-export function sessionApi(session: Pick<Session, 'call'>): PluginApi {
-  const c = session.call.bind(session)
+/** How long a call waits for the window's connection: a screen drawn on a fresh load asks before it is up. */
+export const CONNECT_WAIT_MS = 10_000
+
+type Connected = Pick<Session, 'call' | 'client' | 'onClient'>
+
+/** Resolves once the session has a live client; refused as not connected when none comes in time. */
+export function connected(session: Connected): Promise<void> {
+  if (session.client !== null) return Promise.resolve()
+  return new Promise((res, rej) => {
+    const off = session.onClient((c) => {
+      if (c === null) return
+      off()
+      clearTimeout(timer)
+      res()
+    })
+    const timer = setTimeout(() => {
+      off()
+      rej(new ProtocolError('failed', 'not connected to agentloft'))
+    }, CONNECT_WAIT_MS)
+  })
+}
+
+export function sessionApi(session: Connected): PluginApi {
+  const c = <M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> =>
+    connected(session).then(() => session.call(method, params))
   return {
     list: () => c('plugin.list', {}),
     link: (path) => c('plugin.link', { path }),

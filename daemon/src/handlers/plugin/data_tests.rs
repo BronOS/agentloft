@@ -108,6 +108,8 @@ pub(crate) struct Rig {
     pub p2: ProjectId,
     pub links: Arc<crate::auth::Links>,
     pub fanout: Arc<crate::ports::fake::RecordingFanout>,
+    /// What each started program was given (its argv, its folder).
+    pub log: Arc<crate::terminal::fake::FakeLog>,
     _dirs: Vec<tempfile::TempDir>,
 }
 
@@ -186,6 +188,7 @@ pub(crate) fn rig_full(
     use crate::plugins::ports::Registry as _;
     actions.follow(plugins.changes());
     let (ports, p2, h2) = (d.clone(), plugins.clone(), hosts.clone());
+    let fence = crate::plugins::fence::port(data.path().to_path_buf());
     let f = crate::state::fake_with(&[], crate::terminal::fake::FakeScript::default(), move |p, _| {
         p.model = ports.clone();
         p.records = ports.clone();
@@ -195,6 +198,7 @@ pub(crate) fn rig_full(
         p.plugins.secrets = p2.secrets.clone();
         p.plugins.registry = p2;
         p.plugins.hosts = h2;
+        p.plugins.fence = fence;
         p.plugins.actions = actions;
         p.plugins.knobs = Arc::new(crate::plugins::knobs::Knobs { index_url, ..Default::default() });
         if let Some(views) = views {
@@ -224,7 +228,7 @@ pub(crate) fn rig_full(
     let links = Arc::new(crate::auth::Links::on(crate::DEFAULT_PORT));
     super::super::register_with(&mut router, links.clone());
     let (p1, p2) = (projects[0].clone(), projects[1].clone());
-    Rig { state: f.state, router, plugins, hosts, p1, p2, links, fanout: f.fanout, _dirs: dirs }
+    Rig { state: f.state, router, plugins, hosts, p1, p2, links, fanout: f.fanout, log: f.log, _dirs: dirs }
 }
 
 pub(crate) fn write_manifest(dir: &Path, m: &Value) {

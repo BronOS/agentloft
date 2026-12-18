@@ -749,7 +749,7 @@ export type HostMethods = {
   "host.views.list": { params: HostViewsListParams; result: HostViewsListResult };
   /** A message to one instance of one of the plugin's views. */
   "host.views.post": { params: HostViewsPostParams; result: Empty };
-  /** Watch the instances of the plugin's views (who, shown); the first signal is the snapshot. */
+  /** Watch the instances of the plugin's views (who, shown): a snapshot of every ViewInstanceInfo first, then again after each change. */
   "host.views.watch": { params: HostViewsWatchParams; result: SubResult };
   /** Open a terminal in a project for the plugin (it runs as the person). */
   "host.terminals.open": { params: HostTerminalsOpenParams; result: HostTerminalsOpenResult };

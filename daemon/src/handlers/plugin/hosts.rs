@@ -16,12 +16,14 @@ pub const DEFAULT_LINES: usize = 200;
 
 pub fn register(r: &mut Router<State>) {
     // The plugin's backends stop and start again where something still holds them; a failed one is cleared.
-    // A linked plugin's folder is re-read at that start. With `project`, only the backend serving it: a project
-    // plugin's there, or an app plugin's one backend.
+    // A linked plugin's folder is read again first, even when no backend runs (a refusal, such as a broken manifest,
+    // is the answer and nothing restarts). With `project`, only the backend serving it: a project plugin's there, or
+    // an app plugin's one backend.
     r.add_later::<PluginRestart>(RESTART_LIMIT, |s, _, p| {
-        let restart = s.plugins.hosts.restart_where(&p.plugin, p.project.as_ref(), StopReason::Restart);
+        let s = s.clone();
         async move {
-            restart.await;
+            super::manage::reread_linked(&s, &p.plugin).await.map_err(HandlerError)?;
+            s.plugins.hosts.restart_where(&p.plugin, p.project.as_ref(), StopReason::Restart).await;
             Ok(Empty {})
         }
         .boxed()

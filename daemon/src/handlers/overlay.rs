@@ -183,6 +183,7 @@ pub fn register(r: &mut Router<State>) {
             // Without a size (a command line has no screen), the first owner that looks at it sizes it.
             size: viewport,
             colours: state.appearance(caller.connection).unwrap_or_default(),
+            cwd: None,
         };
         let (terminal, _) = state.open_at(caller, open)?;
         // Its opener hears its end, and the presses of buttons it sets.
@@ -265,6 +266,7 @@ mod tests {
                 entry: None,
                 size: None,
                 colours: Default::default(),
+                cwd: None,
             };
             state.open_at(&c.caller, open)
         };

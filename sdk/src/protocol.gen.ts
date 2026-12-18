@@ -1056,6 +1056,12 @@ re?: number, error?: AgentloftError, };
 
 export type HostViewsWatchParams = { view?: string, };
 
+export type ViewInstanceInfo = { placement: PlacementId, instance: InstanceId, view: string, 
+/**
+ * Who acts in it, as each message from it says.
+ */
+from: From, shown: boolean, };
+
 export type TerminalPlace = { "kind": "tab" } | { "kind": "beside", terminal: TerminalId, } | { "kind": "into", terminal: TerminalId, } | { "kind": "overlay", size?: number, };
 
 export type RootPath = { root: FileRoot, 
@@ -1863,7 +1869,7 @@ export type Methods = {
   "host.views.list": { params: HostViewsListParams; result: HostViewsListResult };
   /** A message to one instance of one of the plugin's views. Requires `plugin.self`. */
   "host.views.post": { params: HostViewsPostParams; result: Empty };
-  /** Watch the instances of the plugin's views (who, shown); the first signal is the snapshot. Requires `plugin.self`. */
+  /** Watch the instances of the plugin's views (who, shown): a snapshot of every ViewInstanceInfo first, then again after each change. Requires `plugin.self`. */
   "host.views.watch": { params: HostViewsWatchParams; result: SubResult };
   /** Open a terminal in a project for the plugin (it runs as the person). Requires `host.terminals.open`. */
   "host.terminals.open": { params: HostTerminalsOpenParams; result: HostTerminalsOpenResult };

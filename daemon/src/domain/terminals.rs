@@ -13,7 +13,7 @@ use crate::ports::{
 impl Records for SqlDomains {
     fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
         let frame = new.frame();
-        let NewTerminal { project, launch, title, by, at, entry, agent, .. } = new;
+        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, .. } = new;
         let project = &project;
         let argv_json = match &launch {
             Launch::Shell => None,
@@ -58,11 +58,18 @@ impl Records for SqlDomains {
         let kind = if argv_json.is_some() { "command" } else { "shell" };
         let frame_title = frame.as_ref().and_then(|f| f.title.clone());
         let agent_id = agent.as_ref().map(|a| a.0.clone());
+        // A folder the store cannot hold as text is refused before anything is written.
+        let cwd_text = match &cwd {
+            Some(dir) => {
+                Some(dir.to_str().ok_or(DomainError::Store("a folder name that is not UTF-8".into()))?.to_string())
+            }
+            None => None,
+        };
         self.store.transact(|tx| {
             tx.execute(
                 "INSERT INTO terminals
-                     (id, project_id, kind, argv_json, title, opened_by, created_at, frame_title, frame_by, agent)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                     (id, project_id, kind, argv_json, title, opened_by, created_at, frame_title, frame_by, agent, cwd)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     id,
                     project.0,
@@ -73,15 +80,24 @@ impl Records for SqlDomains {
                     now.0,
                     frame_title,
                     frame_by,
-                    agent_id
+                    agent_id,
+                    cwd_text
                 ],
             )?;
             layouts::save(tx, project, &layout)?;
             tx.execute("UPDATE meta SET value = ?1 WHERE key = 'next_terminal_id'", [(u64::from(id) + 1).to_string()])?;
             Ok::<_, DomainError>(())
         })?;
-        let record =
-            TerminalRecord { id: TerminalId(id), project: project.clone(), launch, title, opened_by: by, agent, frame };
+        let record = TerminalRecord {
+            id: TerminalId(id),
+            project: project.clone(),
+            launch,
+            title,
+            opened_by: by,
+            agent,
+            frame,
+            cwd,
+        };
         let mut m = self.write();
         m.next_terminal = u64::from(id) + 1;
         // After the project's last tab and before the next project's first, as the store reads them back.

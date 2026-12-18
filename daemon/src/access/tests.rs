@@ -566,6 +566,7 @@ fn layout(project: &str, ids: &[u32]) -> ProjectLayout {
 fn a_guest_never_sees_a_program_s_title() {
     use crate::ports::{Launch, TerminalRecord, tab_info};
     let record = |title: Option<&str>| TerminalRecord {
+        cwd: None,
         id: TerminalId(1),
         project: p("p1"),
         launch: Launch::Shell,

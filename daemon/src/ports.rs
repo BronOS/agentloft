@@ -128,6 +128,8 @@ pub struct TerminalRecord {
     pub agent: Option<AgentId>,
     /// The header its opener set; its buttons are memory only.
     pub frame: Option<Frame>,
+    /// The folder it runs in, when its opener named one inside a grant (D86); none: its project's folder.
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 /// A tab's title: the person's, else its opener's (the frame's), else the program's (`program`), else what it runs.
@@ -204,6 +206,8 @@ pub struct NewTerminal {
     /// The New tab menu entry it opens, for a panel or an overlay: one already running there is answered instead.
     pub entry: Option<EntryId>,
     pub agent: Option<AgentId>,
+    /// A folder inside a grant, already through the fence; none: the project's folder.
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 impl NewTerminal {
@@ -218,6 +222,7 @@ impl NewTerminal {
             at: At::Main(MoveTo::Tab { before: None }),
             entry: None,
             agent: None,
+            cwd: None,
         }
     }
 

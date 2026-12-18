@@ -30,6 +30,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 4, sql: include_str!("../../migrations/0004_this_computer.sql"), then: None },
     Migration { version: 5, sql: include_str!("../../migrations/0005_plugins.sql"), then: None },
     Migration { version: 6, sql: include_str!("../../migrations/0006_view_overlay.sql"), then: None },
+    Migration { version: 7, sql: include_str!("../../migrations/0007_terminal_cwd.sql"), then: None },
 ];
 
 /// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a
@@ -280,7 +281,8 @@ mod tests {
             .filter_map(|e| e.unwrap().file_name().into_string().ok())
             .filter(|n| n.contains(".bak-v"))
             .collect();
-        names.sort();
+        // By version, not by text: v10 comes after v9.
+        names.sort_by_key(|n| n.rsplit("-v").next().and_then(|v| v.parse::<u32>().ok()));
         names
     }
 
@@ -482,7 +484,7 @@ mod tests {
             .unwrap();
         }
         let store = Store::open(dir.path()).unwrap();
-        assert_eq!(store.read(version).unwrap(), 6);
+        assert_eq!(store.read(version).unwrap(), 7);
         assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v4")]);
         let next: String = store
             .read(|c| c.query_row("SELECT value FROM meta WHERE key = 'next_placement_id'", [], |r| r.get(0)))
