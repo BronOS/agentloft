@@ -158,8 +158,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
-            let (manifest, hash, source) =
-                blocking(move || read_folder(&p.path, home::home().as_deref())).await.map_err(HandlerError)?;
+            let (manifest, hash, source) = {
+                let data = m.daemon_data().to_path_buf();
+                blocking(move || read_folder(&p.path, home::home().as_deref(), &data)).await.map_err(HandlerError)?
+            };
             let approving = match m.pending(&manifest.id) {
                 Some((_, h)) if h == hash && m.row(&manifest.id).is_some_and(|r| r.source == source) => {
                     Approving::Pending { plugin: manifest.id.clone(), hash: hash.clone() }
@@ -241,12 +243,26 @@ fn reach(who: &Identity) -> Option<&Identity> {
 
 /// A folder to link: absolute, read in place; an `agentloft.*` id only from the bundled root (by real path).
 /// A linked plugin's folder as typed: `~/` expanded to `home` (D93), then made real.
-fn read_folder(path: &str, home: Option<&std::path::Path>) -> Result<(Manifest, String, PluginSource), WireError> {
+fn read_folder(
+    path: &str,
+    home: Option<&std::path::Path>,
+    data: &std::path::Path,
+) -> Result<(Manifest, String, PluginSource), WireError> {
     let path = home::expand(path, home).map_err(|why| WireError::new(ErrorCode::BadParams, why))?;
     let given = std::path::Path::new(&path);
     let real = given.canonicalize().map_err(|_| WireError::new(ErrorCode::BadParams, "no such folder"))?;
     if !real.is_dir() {
         return Err(WireError::new(ErrorCode::BadParams, "not a folder"));
+    }
+    // A backend reads its package folder: never the home folder, one holding it, or one holding the data folder.
+    let holds = |inner: Option<&std::path::Path>| {
+        inner.and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(&real))
+    };
+    if holds(home) || holds(Some(data)) {
+        return Err(WireError::new(
+            ErrorCode::Refused,
+            "agentloft does not link your home folder or a folder that holds it; link the plugin's own folder.",
+        ));
     }
     let roots = std::env::current_exe().map(|exe| install::bundled_roots(&exe)).unwrap_or_default();
     let bundled = install::is_bundled(&real, &roots);

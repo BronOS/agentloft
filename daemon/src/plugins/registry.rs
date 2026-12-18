@@ -287,6 +287,11 @@ impl Plugins {
         Ok(StageSlot(self.fetching.clone()))
     }
 
+    /// The daemon's data folder.
+    pub fn daemon_data(&self) -> &Path {
+        &self.data
+    }
+
     pub fn dirs(&self) -> &PluginDirs {
         &self.dirs
     }

@@ -712,16 +712,43 @@ fn a_linked_folder_under_tilde_is_read_from_the_home_folder() {
     let real = home.path().canonicalize().unwrap();
     std::fs::create_dir(real.join("plug")).unwrap();
     write(&real.join("plug"), &manifest("dev.i.home", "1.0.0", json!({})));
-    let (m, _, source) = super::read_folder("~/plug", Some(&real)).expect("expanded");
+    let (m, _, source) =
+        super::read_folder("~/plug", Some(&real), std::path::Path::new("/nonexistent-data")).expect("expanded");
     assert_eq!(m.id.0, "dev.i.home");
     assert!(format!("{source:?}").contains(real.join("plug").to_str().unwrap()), "linked at its full path: {source:?}");
     let refused = |p: &str, home: Option<&std::path::Path>| {
-        let e = super::read_folder(p, home).map(|_| ()).expect_err(p);
+        let e = super::read_folder(p, home, std::path::Path::new("/nonexistent-data")).map(|_| ()).expect_err(p);
         (e.code, e.message)
     };
     assert_eq!(refused("plug", Some(&real)), (ErrorCode::BadParams, "a folder is a full path, or ~/…".into()));
     assert_eq!(refused("~root/plug", Some(&real)).1, "only ~/ is expanded, not another person's ~");
     assert_eq!(refused("~/plug", None).1, "there is no home folder to expand ~ in");
+}
+
+/// Linking the home folder, a folder holding it, or one holding the data folder would let a backend read all of it
+/// (its package folder is readable): each is refused, with or without a manifest in it, by any path that names it.
+#[test]
+fn the_home_folder_and_what_holds_it_or_the_data_are_not_linked() {
+    let top = tempfile::tempdir().unwrap();
+    let top = top.path().canonicalize().unwrap();
+    let home = top.join("home");
+    let data = top.join("srv").join("agentloft");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::os::unix::fs::symlink(&home, top.join("alias")).unwrap();
+    for dir in [&home, &top, &top.join("srv"), &data] {
+        write(dir, &manifest("dev.i.wide", "1.0.0", json!({})));
+    }
+    let words = "agentloft does not link your home folder or a folder that holds it; link the plugin's own folder.";
+    for p in ["~", "~/..", top.to_str().unwrap(), top.join("srv").to_str().unwrap(), data.to_str().unwrap()] {
+        let e = super::read_folder(p, Some(&home), &data).map(|_| ()).expect_err(p);
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Refused, words), "{p}");
+    }
+    let alias = top.join("alias");
+    assert!(super::read_folder(alias.to_str().unwrap(), Some(&home), &data).is_err(), "a link to home is home");
+    std::fs::create_dir(home.join("plug")).unwrap();
+    write(&home.join("plug"), &manifest("dev.i.own", "1.0.0", json!({})));
+    assert!(super::read_folder("~/plug", Some(&home), &data).is_ok(), "a folder inside home is fine");
 }
 
 /// Through the router, the daemon's own home is the one expanded: a missing folder there is not found, not refused.
