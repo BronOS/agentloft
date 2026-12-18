@@ -99,6 +99,29 @@ fn refused(error: agentloft_protocol::WireError) -> Response {
     (status, axum::Json(serde_json::json!({ "error": error }))).into_response()
 }
 
+/// Uploads read at once, across every page.
+pub(super) const UPLOADS_AT_ONCE: usize = 4;
+
+/// Whether an upload may be read now, before a byte of its body is: a declared length within the cap, and a free
+/// slot among the uploads read at once (held while it is read). Answers the slot and the length.
+fn admit(
+    uploads: &std::sync::Arc<tokio::sync::Semaphore>,
+    headers: &axum::http::HeaderMap,
+) -> Result<(tokio::sync::OwnedSemaphorePermit, usize), Response> {
+    use agentloft_protocol::{ErrorCode, WireError};
+    let length = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    let Some(length) = length else { return Err(empty(StatusCode::LENGTH_REQUIRED)) };
+    if length > BLOB_MAX {
+        return Err(refused(WireError::new(ErrorCode::Refused, "above 64 MiB").because("tooBig")));
+    }
+    let slot = uploads.clone().try_acquire_owned().map_err(|_| {
+        let mut busy = WireError::new(ErrorCode::Limited, "too many uploads at once");
+        busy.retry_ms = Some(1000);
+        refused(busy)
+    })?;
+    Ok((slot, usize::try_from(length).unwrap_or(usize::MAX)))
+}
+
 /// `POST /v/<ticket>/blob?type=<type/subtype>`: the body's bytes, kept for the ticket's plugin; answers the
 /// `BlobRef`. A plain POST with no headers of its own, so an opaque page sends it without asking first.
 pub(super) async fn blob_put(front: &Front, req: Request) -> Response {
@@ -108,12 +131,25 @@ pub(super) async fn blob_put(front: &Front, req: Request) -> Response {
     if rest != "blob" {
         return empty(StatusCode::NOT_FOUND);
     }
+    // Judged before a byte of the body is read: any page the person visits may post here (no preflight, by design).
+    match files.may_put(&ticket) {
+        Ok(()) => {}
+        Err(PutRefused::Unknown) => return empty(StatusCode::NOT_FOUND),
+        Err(PutRefused::Refused(e)) => return refused(e),
+    }
+    let (slot, length) = match admit(&front.uploads, req.headers()) {
+        Ok(admitted) => admitted,
+        Err(answer) => return answer,
+    };
     let kind = req.uri().query().and_then(|q| query_value(q, "type")).unwrap_or_default();
-    let Ok(bytes) = axum::body::to_bytes(req.into_body(), BLOB_MAX as usize).await else {
-        let too_big = agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::Refused, "above 64 MiB");
-        return refused(too_big.because("tooBig"));
+    // Read up to the declared length only (the connection frames the body by it).
+    let Ok(bytes) = axum::body::to_bytes(req.into_body(), length).await else {
+        let short = agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::BadParams, "the body was cut");
+        return refused(short);
     };
     let put = tokio::task::spawn_blocking(move || files.put(&ticket, &kind, &bytes)).await;
+    // The slot covers the bytes held, until they are kept.
+    drop(slot);
     match put {
         Ok(Ok(blob)) => axum::Json(blob).into_response(),
         Ok(Err(PutRefused::Unknown)) => empty(StatusCode::NOT_FOUND),
@@ -219,6 +255,50 @@ mod tests {
         let post_dead =
             send(live.addr, &post(&live, &format!("/v/{t}/blob?type=a%2Fb"), "null", "localhost"), b"x").await;
         assert_eq!((post_dead.status, post_dead.body.len()), (404, 0));
+    }
+
+    /// An upload is judged before a byte of its body is read: an unknown ticket, a guest's, a declared length over
+    /// the cap and no declared length at all are answered at once, with the body still on its way.
+    #[tokio::test]
+    async fn an_upload_is_judged_before_its_body_is_read() {
+        let w = world();
+        let t = w.tickets.mint(&owner(), &pid("a"));
+        let g = w.tickets.mint(&guest(), &pid("a"));
+        let p = parts(w);
+        let live = start_views(p.files).await;
+        let declared = |ticket: &str, length: u64| {
+            format!(
+                "{}\r\nContent-Length: {length}",
+                post(&live, &format!("/v/{ticket}/blob?type=a%2Fb"), "null", "localhost")
+            )
+        };
+        // Ten bytes of a declared mebibyte: a server reading first would wait for the rest.
+        let unknown = send(live.addr, &declared(&"0".repeat(32), 1 << 20), &[b'x'; 10]).await;
+        assert_eq!((unknown.status, unknown.body.len()), (404, 0));
+        assert_eq!(send(live.addr, &declared(&g, 1 << 20), &[b'x'; 10]).await.status, 403, "a guest's");
+        let big = send(live.addr, &declared(&t, BLOB_MAX + 1), &[b'x'; 10]).await;
+        let error: serde_json::Value = serde_json::from_slice(&big.body).unwrap();
+        assert_eq!((big.status, error["error"]["reason"].as_str()), (403, Some("tooBig")));
+        let chunked = format!(
+            "{}\r\nTransfer-Encoding: chunked",
+            post(&live, &format!("/v/{t}/blob?type=a%2Fb"), "null", "localhost")
+        );
+        assert_eq!(send(live.addr, &chunked, b"a\r\n0123456789\r\n").await.status, 411, "no declared length");
+        drop(p.grants);
+    }
+
+    /// Uploads read at once are capped across every page: past the cap one is told to wait.
+    #[test]
+    fn uploads_at_once_are_capped() {
+        let uploads = std::sync::Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE));
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("5"));
+        let held: Vec<_> = (0..UPLOADS_AT_ONCE).map(|_| admit(&uploads, &headers).ok().unwrap()).collect();
+        assert_eq!(held[0].1, 5, "the declared length");
+        let Err(busy) = admit(&uploads, &headers) else { panic!("over the cap") };
+        assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
+        drop(held);
+        assert!(admit(&uploads, &headers).is_ok(), "a slot frees when an upload ends");
     }
 
     #[test]

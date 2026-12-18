@@ -42,6 +42,12 @@ fn url(repo: &Repo) -> String {
     format!("file://{}", repo.dir.path().display())
 }
 
+async fn settle() {
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+}
+
 fn owner() -> crate::access::Identity {
     crate::state::owner()
 }
@@ -283,6 +289,7 @@ async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
 struct SettingsViews {
     records: std::sync::OnceLock<std::sync::Arc<crate::plugins::registry::Plugins>>,
     removed: std::sync::Mutex<Vec<(PluginId, Vec<agentloft_protocol::ProjectId>)>>,
+    projects_removed: std::sync::Mutex<Vec<agentloft_protocol::ProjectId>>,
 }
 
 mod views {
@@ -305,6 +312,9 @@ mod views {
         fn removed(&self, p: &PluginId) {
             let on = self.records.get().and_then(|r| r.record(p)).map(|r| r.on.iter().cloned().collect());
             self.removed.lock().unwrap().push((p.clone(), on.unwrap_or_default()));
+        }
+        fn project_removed(&self, project: &ProjectId) {
+            self.projects_removed.lock().unwrap().push(project.clone());
         }
         fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
             Views::open(&NotBuilt, by, p)
@@ -376,6 +386,31 @@ async fn turning_a_plugin_off_closes_its_views_there() {
     assert_eq!(views.removed.lock().unwrap().len(), 1, "on closes nothing");
     r.call(&owner(), "plugin.enable", json!({ "plugin": one, "project": null, "on": false })).await.unwrap();
     assert_eq!(views.removed.lock().unwrap().last(), Some(&(one, vec![])), "off everywhere");
+}
+
+/// Removing a project takes its plugins off there: it is no longer on in it (nor shown to its guests), the backend
+/// that served it stops, and its views close while its layout is still there. An app plugin on only there stops too.
+#[tokio::test]
+async fn removing_a_project_takes_its_plugins_off_there() {
+    let views = std::sync::Arc::new(SettingsViews::default());
+    let r = rig_full(&["one"], false, None, Some(views.clone()));
+    let dir = folder(&manifest("dev.i.app", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    let (one, app) = (PluginId("dev.t.one".into()), PluginId("dev.i.app".into()));
+    let mut router = crate::router::Router::default();
+    crate::projects::register(&mut router);
+    router.dispatch(&r.state, &r.caller(&owner()), "project.remove", json!({ "project": r.p1 })).unwrap();
+    assert_eq!(r.plugins.record(&one).unwrap().on, [r.p2.clone()].into());
+    assert!(r.plugins.record(&app).is_none_or(|a| a.on.is_empty()), "on nowhere now");
+    settle().await;
+    let mut stops = r.hosts.inner.stops.lock().unwrap().clone();
+    stops.sort_by(|a, b| a.0.cmp(&b.0));
+    use agentloft_protocol::StopReason::Disabled;
+    assert_eq!(stops, vec![(app.clone(), None, Disabled), (one.clone(), Some(r.p1.clone()), Disabled)]);
+    assert_eq!(*views.projects_removed.lock().unwrap(), vec![r.p1.clone()]);
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    let row = list["plugins"].as_array().unwrap().iter().find(|p| p["id"] == "dev.t.one").cloned().unwrap();
+    assert_eq!(row["on"], json!([r.p2.0]), "the list says so");
 }
 
 /// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot

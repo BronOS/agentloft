@@ -24,8 +24,8 @@ use futures_util::future::BoxFuture;
 
 use super::{OverlayRate, Spot, host_at};
 use crate::access::{Identity, Resolved};
-use crate::plugins::instances::{Instance, Instances};
-use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Views};
+use crate::plugins::instances::{Instance, Instances, Link};
+use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Subs, Views};
 use crate::plugins::record::PluginRecord;
 use crate::plugins::tickets::Tickets;
 use crate::ports::{
@@ -68,8 +68,9 @@ mod tests;
 struct Inner {
     instances: Instances,
     rate: OverlayRate,
-    /// Each open placement's handle: the backend that opened it and the `sub` its `closed` outcome goes on.
-    subs: HashMap<PlacementId, (HostKey, SubId)>,
+    /// Each open placement's handle: the backend run that opened or re-took it, and the `sub` its `closed` outcome
+    /// goes on. Dropped when that run ends.
+    subs: HashMap<PlacementId, Handle>,
     /// Connections that attached as a guest, and who.
     guests: HashMap<ConnectionId, Identity>,
     /// The close questions waiting for an answer, by id.
@@ -79,8 +80,15 @@ struct Inner {
     hosts: HashMap<HostKey, HostState>,
     /// Backends that crashed and wait out their backoff: their views read `restarting`.
     crashed: HashSet<HostKey>,
-    /// The instances a backend's run knew when it ended: told to the next run once it is ready.
-    stale: HashMap<HostKey, Vec<InstanceId>>,
+    /// The number of the last `view.connect` attempt.
+    last_link: u64,
+}
+
+/// A placement's handle. Sub ids start again on each run, so a handle is good only on the run that took it.
+struct Handle {
+    key: HostKey,
+    sub: SubId,
+    run: std::sync::Weak<Subs>,
 }
 
 /// A close question: the placement, the clients asked, and where the first answer goes.
@@ -203,12 +211,25 @@ impl Live {
             loop {
                 let change = match changes.recv().await {
                     Ok(change) => change,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    // Some changes were missed: every backend's state now stands for them.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        me.resync_hosts();
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
                 me.host_changed(&change);
             }
         });
+    }
+
+    /// Each backend's state as it is now, as if just told: what a follower that lagged missed.
+    fn resync_hosts(&self) {
+        for record in self.records.plugins() {
+            for host in self.hosts.status(&record.id) {
+                self.host_changed(&HostChangedData { plugin: record.id.clone(), host });
+            }
+        }
     }
 
     fn host_changed(&self, change: &HostChangedData) {
@@ -230,15 +251,25 @@ impl Live {
             } else if state != HostState::Absent {
                 inner.crashed.remove(&key);
             }
+            let ids: BTreeSet<PlacementId> = placements.iter().map(|r| r.id).collect();
+            let mine: Vec<InstanceId> =
+                inner.instances.of_all().filter(|i| ids.contains(&i.placement)).map(|i| i.id).collect();
             match state {
-                // A run ended or ends: the instances it knew, for the next one.
+                // A run ended or ends: the next one knows none of its pages, nor its handles.
                 HostState::Absent | HostState::Failed | HostState::Stopping => {
-                    let ids: BTreeSet<PlacementId> = placements.iter().map(|r| r.id).collect();
-                    let known = inner.instances.of_all().filter(|i| ids.contains(&i.placement)).map(|i| i.id).collect();
-                    inner.stale.entry(key.clone()).or_insert(known);
+                    inner.subs.retain(|_, h| h.key != key);
+                    for id in &mine {
+                        if let Some(i) = inner.instances.by_id(*id) {
+                            i.link = Link::None;
+                        }
+                    }
                     Vec::new()
                 }
-                HostState::Ready => inner.stale.remove(&key).unwrap_or_default(),
+                // A run is ready: every page it does not know yet, however it got here (§3: instances stay mounted).
+                HostState::Ready => mine
+                    .into_iter()
+                    .filter(|id| inner.instances.by_id(*id).is_some_and(|i| i.link == Link::None))
+                    .collect(),
                 HostState::Starting => Vec::new(),
             }
         };
@@ -248,46 +279,103 @@ impl Live {
             }
         }
         for instance in replay {
-            self.reconnect(&key, &placements, instance);
+            self.connect(&key, instance);
         }
     }
 
-    /// Tells a backend's new run one page it had (§3: instances stay mounted): `view.connect` with its `From`, then
-    /// `view.shown` when it is in sight. Nothing for a page gone meanwhile.
-    fn reconnect(&self, key: &HostKey, placements: &[PlacementRecord], instance: InstanceId) {
+    /// Tells the backend one page: `view.connect` with its `From` and whether it is in sight, unless one is on its way.
+    /// The page holds the backend either way, so "Start again" starts a backend a page waits for. A backend not ready
+    /// drops notifications, so once the connect is answered what changed meanwhile follows: a page gone is
+    /// disconnected, one shown or hidden is told so. A failed connect is tried again by the next run that is ready.
+    fn connect(&self, key: &HostKey, instance: InstanceId) {
         let found = {
-            let inner = self.inner();
-            inner
-                .instances
-                .get(instance)
-                .map(|i| (i.placement, i.from.clone(), i.shown, inner.guests.contains_key(&i.connection)))
+            let mut inner = self.inner();
+            inner.last_link += 1;
+            let attempt = inner.last_link;
+            let guest =
+                inner.instances.of_all().find(|i| i.id == instance).map(|i| inner.guests.contains_key(&i.connection));
+            match inner.instances.by_id(instance) {
+                Some(i) if !matches!(i.link, Link::Connecting(_)) => {
+                    i.link = Link::Connecting(attempt);
+                    Some((i.placement, i.from.clone(), i.shown, guest == Some(true), attempt))
+                }
+                _ => None,
+            }
         };
-        let Some((placement, Some(from), shown, guest)) = found else { return };
-        let Some(r) = placements.iter().find(|r| r.id == placement) else { return };
-        let Some(host) = self.host_of(r) else { return };
+        let Some((placement, from, shown, guest, attempt)) = found else { return };
+        let r = self.placements.placement(placement);
+        let host = r.as_ref().and_then(|r| self.host_of(r));
+        let (Some(r), Some(host), Some(from)) = (r, host, from) else {
+            self.link_failed(instance, attempt);
+            return;
+        };
         let params = if guest { None } else { r.params.clone() };
-        let connect = CallPayload::ViewConnect { instance, placement, view: r.view.clone(), host, params };
-        let (hosts, key) = (self.hosts.clone(), key.clone());
+        let what = CallPayload::ViewConnect { instance, placement, view: r.view.clone(), host, params, shown };
+        let (me, key) = (self.clone(), key.clone());
         tokio::spawn(async move {
-            let deadline = Instant::now() + CONNECT_DEADLINE;
-            if hosts.call(key.clone(), connect, Some(from), deadline).await.is_ok() && shown {
-                hosts.notify(&key, CallPayload::ViewShown { instance }, None);
+            let answered =
+                me.hosts.call(key.clone(), what, Some(from), Instant::now() + CONNECT_DEADLINE).await.is_ok();
+            let unheld = me.inner().instances.by_id(instance).is_some_and(|i| i.hold.is_none());
+            let guard = if unheld { me.hosts.hold(&key, HoldKind::View(instance)).ok() } else { None };
+            // Kept by the instance while it lives; dropped (released) here, outside the lock, when it ended meanwhile.
+            let (now, unused) = {
+                let mut inner = me.inner();
+                match inner.instances.by_id(instance) {
+                    None => (Some(None), guard),
+                    Some(i) => {
+                        let unused = if i.hold.is_none() {
+                            i.hold = guard;
+                            None
+                        } else {
+                            guard
+                        };
+                        // A run that ended meanwhile reset the link: the next ready run connects it.
+                        let mine = i.link == Link::Connecting(attempt);
+                        if mine {
+                            i.link = if answered { Link::Connected } else { Link::None };
+                        }
+                        ((mine && answered).then_some(Some(i.shown)), unused)
+                    }
+                }
+            };
+            drop(unused);
+            match now {
+                Some(None) if answered => me.hosts.notify(&key, CallPayload::ViewDisconnect { instance }, None),
+                Some(Some(true)) if !shown => me.hosts.notify(&key, CallPayload::ViewShown { instance }, None),
+                Some(Some(false)) if shown => me.hosts.notify(&key, CallPayload::ViewHidden { instance }, None),
+                _ => {}
             }
         });
     }
 
-    /// Follows the guests' closure: each view it gains reaches the connected guests as `view.changed` (D90).
-    pub fn follow_gains(&self, mut gains: tokio::sync::broadcast::Receiver<crate::ports::ClosureGain>) {
+    fn link_failed(&self, instance: InstanceId, attempt: u64) {
+        if let Some(i) = self.inner().instances.by_id(instance)
+            && i.link == Link::Connecting(attempt)
+        {
+            i.link = Link::None;
+        }
+    }
+
+    /// Follows the guests' closure: each view it gains reaches the connected guests as `view.changed` (D90); a
+    /// shrink ends the guests' instances it hides at once (its backend no longer holds or lists them).
+    pub fn follow_moves(&self, mut moves: tokio::sync::broadcast::Receiver<crate::ports::ClosureMove>) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let me = self.clone();
         rt.spawn(async move {
             loop {
-                let gain = match gains.recv().await {
-                    Ok(gain) => gain,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                let moved = match moves.recv().await {
+                    Ok(moved) => moved,
+                    // Missed moves: the prune reads every guest's grant now; a missed gain is drawn on the next sync.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        me.prune_guests();
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
-                for id in gain.placements {
+                if !moved.lost.is_empty() {
+                    me.prune_guests();
+                }
+                for id in moved.gained {
                     if let Some(view) = me.placements.placement(id).and_then(|r| me.info(&r)) {
                         broadcast::<crate::access::GuestViewChanged>(&*me.fanout, &ViewChangedData { view });
                     }
@@ -383,8 +471,24 @@ impl Live {
         Some(host_key(&record, r.project.as_ref()))
     }
 
+    /// The run a handle belongs to, while it is the backend's current one.
+    fn run_of(&self, h: &Handle) -> Option<Arc<Subs>> {
+        let now = self.hosts.subs(&h.key)?;
+        let then = h.run.upgrade()?;
+        Arc::ptr_eq(&now, &then).then_some(now)
+    }
+
     /// A placement closed: its instances end, its backend hears `closed { how }`, clients hear `view.removed`.
-    fn gone(&self, r: &PlacementRecord, how: &str) {
+    /// Whether a project's guests may see a placement now: a main-area tab of a plugin in their closure. Read before
+    /// it closes; only then does a guest hear its removal (D9: a hidden plugin's opens and closes never reach one).
+    fn guests_see(&self, r: &PlacementRecord) -> bool {
+        let Some(project) = &r.project else { return false };
+        let records = self.records.plugins();
+        let closure = crate::plugins::record::guest_plugins(records.iter().map(|r| r.as_ref()), project);
+        closure.contains(&r.plugin) && self.info(r).is_some_and(|v| v.place == ViewHost::Tab)
+    }
+
+    fn gone(&self, r: &PlacementRecord, how: &str, guests_saw: bool) {
         let (ended, sub) = {
             let mut inner = self.inner();
             (inner.instances.closed_placement(r.id), inner.subs.remove(&r.id))
@@ -399,15 +503,20 @@ impl Live {
             }
         }
         drop(ended);
-        if let Some((key, sub)) = sub {
+        // Only to the run that holds the handle: another run's same id is another subscription.
+        if let Some(h) = sub
+            && let Some(subs) = self.run_of(&h)
+        {
             let outcome = HandleOutcome::Closed { how: how.to_string() };
-            self.hosts.signal(&key, sub, serde_json::to_value(outcome).expect("an outcome serializes"));
-            if let Some(subs) = self.hosts.subs(&key) {
-                subs.remove(sub);
-            }
+            self.hosts.signal(&h.key, h.sub, serde_json::to_value(outcome).expect("an outcome serializes"));
+            subs.remove(h.sub);
         }
         if let Some(project) = r.project.clone() {
-            broadcast::<ViewRemoved>(&*self.fanout, &ViewRemovedData { project, placement: r.id });
+            let data = ViewRemovedData { project, placement: r.id };
+            broadcast::<ViewRemoved>(&*self.fanout, &data);
+            if guests_saw {
+                broadcast::<crate::access::GuestViewRemoved>(&*self.fanout, &data);
+            }
         }
     }
 
@@ -463,15 +572,32 @@ impl Views for Live {
         shown.into_iter().filter_map(|id| self.placements.placement(id)?.project).collect()
     }
 
+    fn project_removed(&self, project: &ProjectId) {
+        for record in self.records.plugins() {
+            let placements = self.placements.placements_of(&record.id);
+            if !placements.iter().any(|r| r.project.as_ref() == Some(project)) {
+                continue;
+            }
+            let keep: BTreeSet<ProjectId> =
+                placements.iter().filter_map(|r| r.project.clone()).filter(|p| p != project).collect();
+            // Its guests are ended already: none hears these.
+            for r in self.placements.close_plugin(&record.id, &keep) {
+                self.gone(&r, "project", false);
+            }
+        }
+    }
+
     fn removed(&self, plugin: &PluginId) {
         let record = self.records.plugin(plugin);
         let keep = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
+        let saw: BTreeSet<PlacementId> =
+            self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
         let mut closed = self.placements.close_plugin(plugin, &keep);
         if record.is_none() {
             closed.extend(self.placements.forget_settings(plugin));
         }
         for r in closed {
-            self.gone(&r, "plugin");
+            self.gone(&r, "plugin", saw.contains(&r.id));
         }
     }
 
@@ -533,8 +659,12 @@ impl Views for Live {
         }
         let id = match opened.map_err(|e| HandlerError::from(e).0)? {
             Opened::Existing(id) => {
-                if let Some((_, sub)) = self.inner().subs.get(&id) {
-                    return Ok(HostViewsOpenResult { placement: id, sub: *sub });
+                let held = self.inner().subs.get(&id).filter(|h| &h.key == by).map(|h| (h.sub, h.run.clone()));
+                if let Some((sub, run)) = held
+                    && let Some(subs) = self.run_of(&Handle { key: by.clone(), sub, run })
+                    && subs.is_open(sub)
+                {
+                    return Ok(HostViewsOpenResult { placement: id, sub });
                 }
                 id
             }
@@ -542,14 +672,15 @@ impl Views for Live {
         };
         let subs = self.hosts.subs(by).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "the backend stopped"))?;
         let sub = subs.add(|| {}).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no subscription ids left"))?;
-        self.inner().subs.insert(id, (by.clone(), sub));
+        self.inner().subs.insert(id, Handle { key: by.clone(), sub, run: Arc::downgrade(&subs) });
         self.changed(id);
         Ok(HostViewsOpenResult { placement: id, sub })
     }
 
     fn close(&self, placement: PlacementId, how: &str) -> Result<(), WireError> {
+        let saw = self.placements.placement(placement).is_some_and(|r| self.guests_see(&r));
         let r = self.placements.close_placement(placement).map_err(|_| refused("no such placement"))?;
-        self.gone(&r, how);
+        self.gone(&r, how, saw);
         Ok(())
     }
 
@@ -591,7 +722,7 @@ impl Views for Live {
         let r = self.placements.placement(placement).ok_or_else(|| refused("no such placement"))?;
         let record = self.records.plugin(&r.plugin).ok_or_else(|| refused("no such placement"))?;
         let decl = record.manifest.contributes.views.iter().find(|d| d.id == r.view).ok_or_else(|| refused("gone"))?;
-        let host = self.host_of(&r).ok_or_else(|| refused("no such placement"))?;
+        self.host_of(&r).ok_or_else(|| refused("no such placement"))?;
         let nonce = format!("{:032x}", rand::random::<u128>());
         let (instance, old) = {
             let mut inner = self.inner();
@@ -615,29 +746,7 @@ impl Views for Live {
         let url =
             format!("/v/{ticket}/{}@{}/{}#al={nonce}.{theme}.{scheme}", r.plugin.0, record.manifest.version, decl.page);
         let params = if who.guest { None } else { r.params.clone() };
-        let key = host_key(&record, r.project.as_ref());
-        let connect =
-            CallPayload::ViewConnect { instance, placement, view: r.view.clone(), host, params: params.clone() };
-        let (hosts, inner, from) = (self.hosts.clone(), self.inner.clone(), who.from.clone());
-        tokio::spawn(async move {
-            let deadline = Instant::now() + CONNECT_DEADLINE;
-            if hosts.call(key.clone(), connect, Some(from), deadline).await.is_err() {
-                return;
-            }
-            let Ok(guard) = hosts.hold(&key, HoldKind::View(instance)) else { return };
-            // Kept by the instance while it lives; dropped (released) here, outside the lock, when it ended meanwhile.
-            let unused = {
-                let mut inner = inner.lock().expect("views lock");
-                match inner.instances.by_id(instance) {
-                    Some(i) => {
-                        i.hold = Some(guard);
-                        None
-                    }
-                    None => Some(guard),
-                }
-            };
-            drop(unused);
-        });
+        self.connect(&host_key(&record, r.project.as_ref()), instance);
         Ok(ViewAttachResult { instance, url, nonce, params, from: who.from })
     }
 

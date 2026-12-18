@@ -234,6 +234,7 @@ async fn lazy_start_on_each_trigger() {
             view: "v".into(),
             host: agentloft_protocol::ViewHost::Zone,
             params: None,
+            shown: true,
         },
         action(),
         CallPayload::Command { run: 1, name: "c".into(), argv: vec![], stdin: None, cwd: "/".into() },

@@ -300,7 +300,11 @@ export type CallPayload = { "kind": "view.connect", "payload": { instance: Insta
 /**
  * Never for a guest's instance.
  */
-params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
+params?: JsonValue, 
+/**
+ * Whether the page is in sight as this is sent; `view.shown` and `view.hidden` follow its changes.
+ */
+shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
 /**
  * Base64.
  */
@@ -322,7 +326,11 @@ deadline?: number, } & ({ "kind": "view.connect", "payload": { instance: Instanc
 /**
  * Never for a guest's instance.
  */
-params?: JsonValue, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
+params?: JsonValue, 
+/**
+ * Whether the page is in sight as this is sent; `view.shown` and `view.hidden` follow its changes.
+ */
+shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceId, data: JsonValue, gesture: boolean, req?: number, } } | { "kind": "view.disconnect", "payload": { instance: InstanceId, } } | { "kind": "view.shown", "payload": { instance: InstanceId, } } | { "kind": "view.hidden", "payload": { instance: InstanceId, } } | { "kind": "action", "payload": { action: string, target: ActionTarget, } } | { "kind": "command", "payload": { run: number, name: string, argv: Array<string>, 
 /**
  * Base64.
  */

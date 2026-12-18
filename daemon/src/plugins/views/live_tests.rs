@@ -5,14 +5,14 @@ use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{
     CallPayload, ErrorCode, FromPrincipal, HandleOutcome, HostViewsOpenParams, LayoutRefusal, PlacementId, PluginId,
-    PluginScope, ProjectId, ViewDirtyParams, ViewHost,
+    PluginScope, ProjectId, SubId, ViewDirtyParams, ViewHost,
 };
 
 use super::Live;
 use crate::access::Identity;
 use crate::domain::SqlDomains;
 use crate::plugins::fake::{RecordingHosts, kind_of};
-use crate::plugins::ports::{Attacher, HostKey, PluginRecords, Views};
+use crate::plugins::ports::{Attacher, HostKey, Hosts as _, PluginRecords, Views};
 use crate::plugins::record::test_record;
 use crate::ports::fake::{FixedClock, RecordingFanout};
 use crate::ports::{Layouts, Placements, Projects, Time};
@@ -272,6 +272,149 @@ fn placements_follow_the_plugin() {
     w.d.remove_plugin(&a());
     w.views.removed(&a());
     assert!(w.d.placements_of(&a()).is_empty());
+}
+
+fn host_status(state: agentloft_protocol::HostState, restarts: u32) -> agentloft_protocol::HostStatus {
+    agentloft_protocol::HostStatus {
+        project: None,
+        state,
+        pid: None,
+        since: String::new(),
+        restarts,
+        holds: vec![],
+        last_exit: None,
+    }
+}
+
+/// A page opened on a cold backend: a backend not ready drops a notification, so what the page did before the
+/// connect's answer follows that answer. The connect says whether the page was in sight; shown since: `view.shown`
+/// after it. Closed since: `view.disconnect` after it, so the backend keeps no instance of a page gone.
+#[tokio::test]
+async fn a_cold_backend_hears_what_a_page_did_while_it_started() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.hosts.cold.store(true, SeqCst);
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    let show = agentloft_protocol::ViewShownParams { placement, instance: mine.instance, shown: true };
+    w.views.shown(ConnectionId(1), &show).unwrap();
+    settle().await;
+    let all = calls(&w);
+    let connect = all.iter().position(|c| matches!(c, CallPayload::ViewConnect { .. })).expect("connected");
+    assert!(matches!(all[connect], CallPayload::ViewConnect { shown: false, .. }), "hidden as it was sent");
+    assert_eq!(all[connect + 1..], [CallPayload::ViewShown { instance: mine.instance }]);
+    w.hosts.cold.store(true, SeqCst);
+    let second = w.views.attach(attacher(2, false), placement).unwrap();
+    w.views.detach(ConnectionId(2), placement, second.instance).unwrap();
+    settle().await;
+    let all = calls(&w);
+    let connect = all
+        .iter()
+        .rposition(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == second.instance))
+        .expect("connected");
+    assert_eq!(all[connect + 1..], [CallPayload::ViewDisconnect { instance: second.instance }]);
+}
+
+/// A page attached while its backend has failed: the connect fails, but the page still holds the backend (so "Start
+/// again" starts it), and the run that becomes ready is told the page, once.
+#[tokio::test]
+async fn a_page_attached_to_a_failed_backend_connects_when_one_is_ready() {
+    use agentloft_protocol::{HostChangedData, HostState};
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let (tx, rx) = tokio::sync::broadcast::channel(16);
+    w.views.follow_hosts(rx);
+    let tell = |state, restarts| {
+        tx.send(HostChangedData { plugin: PluginId("a".into()), host: host_status(state, restarts) }).unwrap();
+    };
+    let yield_all = || async {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tell(HostState::Failed, 3);
+    yield_all().await;
+    w.hosts.reply("view.connect", Err(agentloft_protocol::WireError::new(ErrorCode::Unavailable, "failed")));
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    yield_all().await;
+    let connects = |w: &World| {
+        calls(w)
+            .iter()
+            .filter(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == mine.instance))
+            .count()
+    };
+    assert_eq!(connects(&w), 1);
+    assert_eq!(*w.hosts.held.lock().unwrap(), vec![key()], "held although the connect failed");
+    w.hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    w.hosts.new_run(&key());
+    tell(HostState::Starting, 0);
+    tell(HostState::Ready, 0);
+    yield_all().await;
+    assert_eq!(connects(&w), 2, "the ready run is told the page");
+    tell(HostState::Ready, 0);
+    yield_all().await;
+    assert_eq!(connects(&w), 2, "once per run");
+    assert_eq!(w.hosts.held.lock().unwrap().len(), 1, "one hold");
+}
+
+/// The backends' changes come on a bounded channel: a follower that lags missed some, so it reads every backend's
+/// state instead. A lost `ready` still connects the page that waits for it.
+#[tokio::test]
+async fn a_lagging_follower_reads_the_backends_state() {
+    use agentloft_protocol::{HostChangedData, HostState};
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.hosts.reply("view.connect", Err(agentloft_protocol::WireError::new(ErrorCode::Unavailable, "failed")));
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    settle().await;
+    w.hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    let (tx, rx) = tokio::sync::broadcast::channel(1);
+    w.views.follow_hosts(rx);
+    // Its ready is lost behind another plugin's change.
+    w.hosts.statuses.lock().unwrap().insert(PluginId("a".into()), vec![host_status(HostState::Ready, 0)]);
+    tx.send(HostChangedData { plugin: PluginId("a".into()), host: host_status(HostState::Ready, 0) }).unwrap();
+    tx.send(HostChangedData { plugin: PluginId("other".into()), host: host_status(HostState::Ready, 0) }).unwrap();
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let connects = calls(&w)
+        .iter()
+        .filter(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == mine.instance))
+        .count();
+    assert_eq!(connects, 2, "connected after the lag");
+}
+
+/// A placement's handle belongs to the run that took it: sub ids start again at 1 on each run, so a new run's watch
+/// can have the old handle's id. A re-take by key after a restart gets a handle of the new run, and a close signals
+/// only the run that holds the handle; the new run's watch stays open.
+#[test]
+fn a_views_handle_belongs_to_the_run_that_took_it() {
+    let w = world();
+    let keyed = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+    let other = w.views.open(&key(), open(&w, ViewHost::Zone, None)).unwrap();
+    w.hosts.new_run(&key());
+    let subs = w.hosts.subs(&key()).unwrap();
+    let watch = subs.add(|| {}).unwrap();
+    assert_eq!(watch, keyed.sub, "the ids repeat across runs");
+    let again = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+    assert_eq!(again.placement, keyed.placement, "the same placement, re-taken by key");
+    assert_ne!(again.sub, watch, "a handle of this run");
+    let signalled = |w: &World| -> Vec<SubId> {
+        calls(w)
+            .into_iter()
+            .filter_map(|c| match c {
+                CallPayload::Signal { sub, .. } => Some(sub),
+                _ => None,
+            })
+            .collect()
+    };
+    // The old run's placement closes: the new run hears nothing on its ids.
+    w.views.close(other.placement, "person").unwrap();
+    assert_eq!(signalled(&w), Vec::<SubId>::new());
+    assert!(subs.is_open(watch));
+    w.views.close(again.placement, "person").unwrap();
+    assert_eq!(signalled(&w), vec![again.sub], "only the re-taken handle");
+    assert!(subs.is_open(watch), "the new run's watch stays open");
 }
 
 #[test]
@@ -644,6 +787,78 @@ async fn a_shrink_ends_the_instance_before_the_next_post() {
     assert_eq!(disconnects(), 2);
 }
 
+/// A shrink ends a guest's instance at once, not only before the next post: the backend no longer holds or lists
+/// a page its guest may not see.
+#[tokio::test]
+async fn a_shrink_ends_a_guests_instance_at_once() {
+    let w = world();
+    let ann = guest_of_all_tabs(&w);
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let guest = w.views.attach(Attacher { identity: ann, ..attacher(2, true) }, placement).unwrap();
+    let owner = w.views.attach(attacher(1, false), placement).unwrap();
+    settle().await;
+    w.views.follow_moves(crate::ports::Model::closure_moves(&*w.d));
+    mark(&w, false);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let left: Vec<_> = w.views.instances(&PluginId("a".into()), None, None).into_iter().map(|i| i.instance).collect();
+    assert_eq!(left, vec![owner.instance], "the guest's instance ended; the owner's stays");
+    assert!(calls(&w).contains(&CallPayload::ViewDisconnect { instance: guest.instance }));
+}
+
+/// D9: a guest hears a view's removal only when it could see the view, a main-area tab of a plugin in its closure.
+/// A hidden plugin's closes and a seen plugin's panel views say nothing to guests; the owner hears every one.
+#[tokio::test]
+async fn a_guest_hears_only_the_removal_of_a_view_it_saw() {
+    let w = world();
+    let ann = guest_of_all_tabs(&w);
+    let outbox = |who: Identity| crate::outbox::Outbox::new(who, Arc::new(Over(w.d.clone())), Default::default());
+    let (guest, owner) = (outbox(ann.clone()), outbox(Identity::LocalShell));
+    w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, owner.clone());
+    w.fanout.add_connection(ConnectionId(2), ann, guest.clone());
+    let removed = |o: &crate::outbox::Outbox| -> Vec<u64> {
+        o.queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+            .filter(|e| e["topic"] == "view.removed")
+            .map(|e| e["data"]["placement"].as_u64().unwrap())
+            .collect()
+    };
+    let tab = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let zone = w.views.open(&key(), open(&w, ViewHost::Zone, None)).unwrap().placement;
+    w.views.close(zone, "person").unwrap();
+    w.views.close(tab, "person").unwrap();
+    mark(&w, false);
+    let hidden = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.views.close(hidden, "person").unwrap();
+    assert_eq!(removed(&guest), vec![u64::from(tab.0)], "only the tab it saw");
+    assert_eq!(removed(&owner), vec![u64::from(zone.0), u64::from(tab.0), u64::from(hidden.0)]);
+}
+
+/// A project removed: its placements close while its layout is there, its backend hears `closed { how: "project" }`,
+/// and another project's stay.
+#[test]
+fn a_removed_projects_views_close() {
+    let w = world();
+    let folder = w.root.path().join("b");
+    std::fs::create_dir_all(&folder).unwrap();
+    let q = w.d.add(folder).unwrap().id;
+    record(&w.d, &[&w.p, &q]);
+    let here = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap();
+    let mut there = open(&w, ViewHost::Tab, None);
+    there.project = Some(q.clone());
+    let there = w.views.open(&key(), there).unwrap();
+    w.views.project_removed(&w.p);
+    let left: BTreeSet<_> = w.views.list(&a(), None, None).into_iter().map(|i| i.placement).collect();
+    assert_eq!(left, BTreeSet::from([there.placement]));
+    assert!(
+        calls(&w)
+            .iter()
+            .any(|c| matches!(c, CallPayload::Signal { sub, data } if *sub == here.sub && data == &closed("project")))
+    );
+}
+
 /// D87: a backend sees its views' instances (which page, who, in sight), and hears each change.
 #[tokio::test]
 async fn a_backend_watches_its_instances() {
@@ -820,11 +1035,11 @@ async fn instances_stay_mounted_across_a_restart() {
     }
     let seen = connects(&w);
     assert_eq!(seen.len(), 2, "told the page again: {seen:?}");
-    assert_eq!(seen[1], seen[0], "the same instance, placement and From");
-    let all = calls(&w);
-    let again = all.iter().rposition(|c| c == &seen[1].0).unwrap();
-    let after = &all[again..];
-    assert!(after.contains(&CallPayload::ViewShown { instance: mine.instance }), "{after:?}");
+    let mut first = seen[0].clone();
+    if let CallPayload::ViewConnect { shown, .. } = &mut first.0 {
+        *shown = true;
+    }
+    assert_eq!(seen[1], first, "the same instance, placement and From; in sight now");
     assert_eq!(backend().last().map(String::as_str), Some("up"));
     post(&w, 1, mine.instance, placement, serde_json::json!("again")).unwrap();
     assert!(
@@ -853,7 +1068,7 @@ async fn a_growth_tells_a_connected_guest_its_new_views() {
     let (guest, owner) = (outbox(ann.clone()), outbox(Identity::LocalShell));
     w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, owner.clone());
     w.fanout.add_connection(ConnectionId(2), ann, guest.clone());
-    w.views.follow_gains(crate::ports::Model::closure_gains(&*w.d));
+    w.views.follow_moves(crate::ports::Model::closure_moves(&*w.d));
     let changed = |o: &crate::outbox::Outbox| -> Vec<serde_json::Value> {
         o.queued_text()
             .iter()

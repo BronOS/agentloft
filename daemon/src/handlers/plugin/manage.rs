@@ -652,6 +652,33 @@ pub(crate) async fn reread_linked(s: &State, plugin: &PluginId) -> Result<(), Wi
     reread.map(|_| ())
 }
 
+/// A project is being removed (called by `project.remove` while its layout is still there): its views close, no
+/// plugin is on in it or shown to its guests any more, and the backends that served it stop: a project plugin's
+/// there, an app plugin's when it is on nowhere else now. Nothing when the registry is not built.
+pub(crate) fn project_removed(s: &State, project: &ProjectId) {
+    s.plugins.views.project_removed(project);
+    let Ok(m) = manager(s) else { return };
+    let was_on = match m.project_removed(project) {
+        Ok(was_on) => was_on,
+        Err(e) => {
+            eprintln!("project.remove: taking the plugins off {}: {}", project.0, e.message);
+            return;
+        }
+    };
+    for (plugin, still_on) in was_on {
+        let scope = m
+            .record(&plugin)
+            .map(|r| r.scope())
+            .or_else(|| m.row(&plugin).and_then(|row| row.manifest.map(|(mf, _)| mf.scope)));
+        match scope {
+            Some(PluginScope::Project) => spawn(s.plugins.hosts.stop(&plugin, Some(project), StopReason::Disabled)),
+            _ if !still_on => spawn(s.plugins.hosts.stop(&plugin, None, StopReason::Disabled)),
+            _ => {}
+        }
+        changed_info(s, &m, &plugin);
+    }
+}
+
 /// Tells the owner's clients a plugin changed.
 pub(super) fn changed(s: &State, m: &Plugins, plugin: &PluginId) {
     changed_info(s, m, plugin);
