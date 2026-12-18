@@ -277,8 +277,13 @@ async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
     assert!(!super::index_tick(&r.state).await, "fresh: no second fetch");
 }
 
-/// Views that give `dev.t.one` a standing settings view.
-struct SettingsViews;
+/// Views that give `dev.t.one` a standing settings view, and note each `removed` with the projects the plugin is
+/// still on in then.
+#[derive(Default)]
+struct SettingsViews {
+    records: std::sync::OnceLock<std::sync::Arc<crate::plugins::registry::Plugins>>,
+    removed: std::sync::Mutex<Vec<(PluginId, Vec<agentloft_protocol::ProjectId>)>>,
+}
 
 mod views {
     use std::collections::BTreeSet;
@@ -298,7 +303,8 @@ mod views {
             Views::shown_projects(&NotBuilt)
         }
         fn removed(&self, p: &PluginId) {
-            Views::removed(&NotBuilt, p)
+            let on = self.records.get().and_then(|r| r.record(p)).map(|r| r.on.iter().cloned().collect());
+            self.removed.lock().unwrap().push((p.clone(), on.unwrap_or_default()));
         }
         fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
             Views::open(&NotBuilt, by, p)
@@ -339,7 +345,7 @@ mod views {
 /// An app plugin's settings view is named; a project plugin's is per project, and plugin.list names no project.
 #[tokio::test]
 async fn the_list_names_an_app_plugins_settings_view() {
-    let r = rig_full(&["one"], false, None, Some(std::sync::Arc::new(SettingsViews)));
+    let r = rig_full(&["one"], false, None, Some(std::sync::Arc::new(SettingsViews::default())));
     let dir = folder(&manifest("dev.i.app", "1.0.0", json!({})));
     approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
     let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
@@ -354,6 +360,22 @@ async fn the_list_names_an_app_plugins_settings_view() {
     assert_eq!(view("dev.i.app"), 9, "an app plugin's has no project");
     let gone = r.call(&owner(), "plugin.list", json!({ "project": "nope" })).await.unwrap_err();
     assert_eq!(gone.code, ErrorCode::Refused, "an unknown project is refused");
+}
+
+/// Turning a plugin off in a project closes its views there (design §Placement), once it is recorded off: the views
+/// runtime keeps those of the projects it is still on in. Turning it on closes none.
+#[tokio::test]
+async fn turning_a_plugin_off_closes_its_views_there() {
+    let views = std::sync::Arc::new(SettingsViews::default());
+    let r = rig_full(&["one"], false, None, Some(views.clone()));
+    views.records.set(r.plugins.clone()).ok().unwrap();
+    let one = PluginId("dev.t.one".into());
+    r.call(&owner(), "plugin.enable", json!({ "plugin": one, "project": r.p1, "on": false })).await.unwrap();
+    assert_eq!(*views.removed.lock().unwrap(), vec![(one.clone(), vec![r.p2.clone()])], "after it is off in p1");
+    r.call(&owner(), "plugin.enable", json!({ "plugin": one, "project": r.p1, "on": true })).await.unwrap();
+    assert_eq!(views.removed.lock().unwrap().len(), 1, "on closes nothing");
+    r.call(&owner(), "plugin.enable", json!({ "plugin": one, "project": null, "on": false })).await.unwrap();
+    assert_eq!(views.removed.lock().unwrap().last(), Some(&(one, vec![])), "off everywhere");
 }
 
 /// The Plugins page shows "Check" only when the manifest says the plugin answers it.

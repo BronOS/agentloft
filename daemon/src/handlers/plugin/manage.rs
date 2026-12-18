@@ -56,7 +56,11 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             if !p.on {
                 stop_going(&s, &m, &p.plugin, p.project.as_ref()).await;
             }
-            m.enable(&p.plugin, p.project.as_ref(), p.on).map_err(HandlerError)?;
+            let changed = m.enable(&p.plugin, p.project.as_ref(), p.on).map_err(HandlerError)?;
+            // Off in a project: its views there close (design §Placement); those where it is still on stay.
+            if !p.on && !changed.is_empty() {
+                s.plugins.views.removed(&p.plugin);
+            }
             changed_info(&s, &m, &p.plugin);
             Ok(Empty {})
         }
