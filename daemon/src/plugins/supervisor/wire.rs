@@ -9,7 +9,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use super::Wire;
 use crate::access::{Identity, Lookup};
 use crate::auth::SignInBy;
-use crate::plugins::link::Wired;
+use crate::plugins::link::{Links, Wired};
 use crate::plugins::ports::HostKey;
 use crate::server::{Daemon, Known, serve_known};
 use crate::state::State;
@@ -17,6 +17,8 @@ use crate::state::State;
 /// The daemon's side of every backend's link.
 pub struct DaemonWire {
     pub daemon: Arc<OnceLock<Weak<Daemon<State>>>>,
+    /// Each served link's streams, for the Streams port, while it lasts.
+    pub links: Arc<Links>,
 }
 
 fn who(key: &HostKey) -> Identity {
@@ -36,9 +38,12 @@ impl Wire for DaemonWire {
         let who = who(key);
         let grant = daemon.state.grant(&who).ok_or_else(|| down("the plugin is not on there"))?;
         let known = Known { who, by: SignInBy::Credential, grant, token: None, port: None };
-        let Wired { tx, rx, .. } = link;
+        let Wired { tx, rx, streams, .. } = link;
+        self.links.add(key, streams.clone());
+        let (links, key) = (self.links.clone(), key.clone());
         tokio::spawn(async move {
             let _ = serve_known(known, tx, rx, &daemon).await;
+            links.remove(&key, &streams);
         });
         Ok(())
     }

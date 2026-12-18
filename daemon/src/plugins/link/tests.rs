@@ -495,3 +495,63 @@ async fn a_bad_frame_ends_the_link_as_broken() {
     assert_eq!(daemon.rx.next().await, None);
     assert_eq!(daemon.ended.borrow().clone(), Some(Ended::Broken(LinkError::UnknownKind(9))));
 }
+
+fn host_key() -> super::super::ports::HostKey {
+    super::super::ports::HostKey { plugin: agentloft_protocol::PluginId("dev.example.s".into()), project: None }
+}
+
+/// The Streams port over a wired link: what the daemon sends the host reads to its end, what the host sends the
+/// daemon reads; a writer dropped before its shutdown cancels its stream.
+#[tokio::test]
+async fn the_streams_port_reads_and_writes_both_ways() {
+    use super::super::ports::Streams as _;
+    let (daemon, host) = wired_pair();
+    let links = Links::default();
+    let key = host_key();
+    links.add(&key, daemon.streams.clone());
+    let big: Vec<u8> = (0..700_000u32).map(|i| i as u8).collect();
+
+    // Daemon to host, past one credit window.
+    let (id, mut writer) = links.send(&key).unwrap();
+    let mut from_daemon = host.streams.take(id.0).expect("the host claims it");
+    let sent = big.clone();
+    let writing = tokio::spawn(async move {
+        writer.write_all(&sent).await.unwrap();
+        writer.shutdown().await.unwrap();
+    });
+    let mut got = Vec::new();
+    while let Some(chunk) = tokio::time::timeout(LIMIT, from_daemon.next()).await.expect("bytes in time") {
+        got.extend_from_slice(&chunk.unwrap());
+    }
+    writing.await.unwrap();
+    assert_eq!(got, big);
+
+    // Host to daemon.
+    let mut sink = host.streams.open().unwrap();
+    let mut reader = links.receive(&key, agentloft_protocol::StreamId(sink.id())).unwrap();
+    let sent = Bytes::from(big.clone());
+    tokio::spawn(async move {
+        sink.send(sent).await.unwrap();
+        sink.finish().await.unwrap();
+    });
+    let mut got = Vec::new();
+    tokio::time::timeout(LIMIT, reader.read_to_end(&mut got)).await.unwrap().unwrap();
+    assert_eq!(got, big);
+    // An even id is the daemon's own: never one to receive.
+    assert!(links.receive(&key, agentloft_protocol::StreamId(2)).is_err());
+
+    // A writer dropped unfinished: the host reads an abort.
+    let (id, mut writer) = links.send(&key).unwrap();
+    let mut cancelled = host.streams.take(id.0).unwrap();
+    writer.write_all(b"part").await.unwrap();
+    drop(writer);
+    let mut last = None;
+    while let Some(item) = tokio::time::timeout(LIMIT, cancelled.next()).await.unwrap() {
+        last = Some(item);
+    }
+    assert_eq!(last.map(|r| r.map(|_| ())), Some(Err(Aborted)));
+
+    // No link for the host: unavailable.
+    links.remove(&key, &daemon.streams);
+    assert_eq!(links.send(&key).err().unwrap().code, agentloft_protocol::ErrorCode::Unavailable);
+}

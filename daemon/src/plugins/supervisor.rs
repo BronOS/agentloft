@@ -845,12 +845,12 @@ pub fn build(_: &Deps) -> Arc<dyn Hosts> {
 }
 
 /// The daemon's supervisor: hosts in the pinned Deno, their links served by the daemon.
-pub fn real(deps: &Deps, registry: Arc<dyn Registry>, port: u16) -> Arc<Supervisor> {
+pub fn real(deps: &Deps, registry: Arc<dyn Registry>, links: Arc<super::link::Links>, port: u16) -> Arc<Supervisor> {
     let mut launch =
         super::deno::launch::DenoLaunch::new(deps.data.clone(), registry.clone(), deps.clock.clone(), port);
     launch.deno_path = deps.knobs.deno_path.clone();
     launch.heap_mb = deps.knobs.heap_mb;
-    let wire = wire::DaemonWire { daemon: deps.daemon.clone() };
+    let wire = wire::DaemonWire { daemon: deps.daemon.clone(), links };
     Supervisor::new(registry, Arc::new(launch), Arc::new(wire), deps.clock.clone(), Timings::from_knobs(&deps.knobs))
 }
 

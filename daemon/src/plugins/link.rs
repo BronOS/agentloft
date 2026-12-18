@@ -880,9 +880,158 @@ impl futures_util::Sink<Message> for LinkTx {
 
 impl std::error::Error for LinkError {}
 
-/// The `Streams` port. Not wired to hosts yet: it refuses.
+/// The daemon's streams port. Not in the hub yet (it shares [`Links`] with the supervisor): the port refuses.
 pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Streams> {
     std::sync::Arc::new(super::fake::NotBuilt)
+}
+
+// ---- the Streams port -----------------------------------------------------------------------------------------
+
+/// Every running backend's streams, by host: the daemon's wire adds a link's when it serves it, and drops it at its
+/// end. What the handlers reach through [`super::ports::Streams`].
+#[derive(Default)]
+pub struct Links {
+    by_host: Mutex<HashMap<super::ports::HostKey, Arc<Streams>>>,
+}
+
+impl Links {
+    pub fn add(&self, key: &super::ports::HostKey, streams: Arc<Streams>) {
+        self.by_host.lock().expect("links lock").insert(key.clone(), streams);
+    }
+
+    /// Forgets `key`'s link if it is still `streams` (a newer run's stays).
+    pub fn remove(&self, key: &super::ports::HostKey, streams: &Arc<Streams>) {
+        let mut all = self.by_host.lock().expect("links lock");
+        if all.get(key).is_some_and(|s| Arc::ptr_eq(s, streams)) {
+            all.remove(key);
+        }
+    }
+
+    fn of(&self, key: &super::ports::HostKey) -> Result<Arc<Streams>, agentloft_protocol::WireError> {
+        self.by_host.lock().expect("links lock").get(key).cloned().ok_or_else(|| {
+            agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::Unavailable, "the backend is not running")
+                .because(agentloft_protocol::reason::BACKEND_DOWN)
+        })
+    }
+}
+
+impl super::ports::Streams for Links {
+    fn send(
+        &self,
+        key: &super::ports::HostKey,
+    ) -> Result<(agentloft_protocol::StreamId, super::ports::ByteSink), agentloft_protocol::WireError> {
+        let sink = self.of(key)?.open().ok_or_else(|| {
+            let mut e = agentloft_protocol::WireError::new(
+                agentloft_protocol::ErrorCode::Limited,
+                format!("at most {MAX_STREAMS} open streams"),
+            );
+            e.retry_ms = Some(1000);
+            e
+        })?;
+        let id = agentloft_protocol::StreamId(sink.id());
+        Ok((id, Box::pin(SinkWriter::new(sink))))
+    }
+
+    fn receive(
+        &self,
+        key: &super::ports::HostKey,
+        id: agentloft_protocol::StreamId,
+    ) -> Result<super::ports::ByteSource, agentloft_protocol::WireError> {
+        let source = self.of(key)?.take(id.0).ok_or_else(|| {
+            agentloft_protocol::WireError::new(
+                agentloft_protocol::ErrorCode::Refused,
+                "no such stream from the backend",
+            )
+        })?;
+        Ok(Box::pin(SourceReader { source, chunk: Bytes::new() }))
+    }
+}
+
+/// An incoming stream as an `AsyncRead`: its end is EOF, an abort is `ConnectionAborted`.
+pub struct SourceReader {
+    source: ByteSource,
+    chunk: Bytes,
+}
+
+impl AsyncRead for SourceReader {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        use futures_util::Stream;
+        while self.chunk.is_empty() {
+            match Pin::new(&mut self.source).poll_next(cx) {
+                Poll::Ready(Some(Ok(data))) => self.chunk = data,
+                Poll::Ready(Some(Err(Aborted))) => {
+                    return Poll::Ready(Err(std::io::Error::new(
+                        std::io::ErrorKind::ConnectionAborted,
+                        "the stream was cancelled",
+                    )));
+                }
+                Poll::Ready(None) => return Poll::Ready(Ok(())),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+        let n = self.chunk.len().min(buf.remaining());
+        let part = self.chunk.split_to(n);
+        buf.put_slice(&part);
+        Poll::Ready(Ok(()))
+    }
+}
+
+type Sending = Pin<Box<dyn std::future::Future<Output = (Option<ByteSink>, Result<usize, Aborted>)> + Send>>;
+
+/// An outgoing stream as an `AsyncWrite`: each write waits for credit, `shutdown` ends the stream, and dropped
+/// before that it is cancelled.
+pub struct SinkWriter {
+    idle: Option<ByteSink>,
+    busy: Option<Sending>,
+}
+
+impl SinkWriter {
+    pub fn new(sink: ByteSink) -> SinkWriter {
+        SinkWriter { idle: Some(sink), busy: None }
+    }
+
+    fn drive(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<usize>> {
+        let Some(busy) = self.busy.as_mut() else { return Poll::Ready(Ok(0)) };
+        let (sink, sent) = futures_util::ready!(busy.as_mut().poll(cx));
+        self.busy = None;
+        self.idle = sink;
+        Poll::Ready(sent.map_err(|Aborted| aborted()))
+    }
+}
+
+fn aborted() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the stream was cancelled")
+}
+
+impl AsyncWrite for SinkWriter {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        if self.busy.is_none() {
+            let Some(mut sink) = self.idle.take() else { return Poll::Ready(Err(aborted())) };
+            let data = Bytes::copy_from_slice(buf);
+            let n = data.len();
+            self.busy = Some(Box::pin(async move {
+                let sent = sink.send(data).await.map(|()| n);
+                (Some(sink), sent)
+            }));
+        }
+        self.drive(cx)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.drive(cx).map_ok(|_| ())
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        futures_util::ready!(self.as_mut().drive(cx))?;
+        if let Some(sink) = self.idle.take() {
+            self.busy = Some(Box::pin(async move { (None, sink.finish().await.map(|()| 0)) }));
+        }
+        self.drive(cx).map_ok(|_| ())
+    }
 }
 
 #[cfg(test)]
