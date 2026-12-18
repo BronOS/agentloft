@@ -693,3 +693,58 @@ async fn a_backend_watches_its_instances() {
     assert!(rx.has_changed().unwrap(), "a closed placement ticks");
     assert!(w.views.instances(&PluginId("a".into()), None, None).is_empty());
 }
+
+/// A backend's restart reaches every window as `view.changed` for each of its placements: `restarting` while it
+/// starts again, `up` once it is ready (the page's onReconnect). Read from the change itself, so a quick restart still
+/// shows both.
+#[tokio::test]
+async fn a_restart_reaches_the_windows_as_view_changed() {
+    use agentloft_protocol::{HostChangedData, HostState, HostStatus};
+    let w = world();
+    let one = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let two = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let window = crate::outbox::Outbox::new(Identity::LocalShell, Arc::new(Over(w.d.clone())), Default::default());
+    w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, window.clone());
+    let (tx, rx) = tokio::sync::broadcast::channel(8);
+    w.views.follow_hosts(rx);
+    let status = |state, restarts| HostStatus {
+        project: None,
+        state,
+        pid: None,
+        since: String::new(),
+        restarts,
+        holds: vec![],
+        last_exit: None,
+    };
+    let changed = || -> Vec<(u64, String)> {
+        window
+            .queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+            .filter(|e| e["topic"] == "view.changed")
+            .map(|e| {
+                (
+                    e["data"]["view"]["placement"].as_u64().unwrap(),
+                    e["data"]["view"]["backend"].as_str().unwrap().into(),
+                )
+            })
+            .collect()
+    };
+    let theirs = HostChangedData { plugin: PluginId("b".into()), host: status(HostState::Starting, 1) };
+    tx.send(theirs).unwrap();
+    // Plugin `a` runs one app backend: a project's backend of it is not the one its views talk to.
+    let other_host = HostStatus { project: Some(w.p.clone()), ..status(HostState::Starting, 1) };
+    tx.send(HostChangedData { plugin: PluginId("a".into()), host: other_host }).unwrap();
+    // Both states are sent before the views read either: each is told as it was.
+    tx.send(HostChangedData { plugin: PluginId("a".into()), host: status(HostState::Starting, 1) }).unwrap();
+    tx.send(HostChangedData { plugin: PluginId("a".into()), host: status(HostState::Ready, 1) }).unwrap();
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let (a, b) = (u64::from(one.0), u64::from(two.0));
+    assert_eq!(
+        changed(),
+        vec![(a, "restarting".into()), (b, "restarting".into()), (a, "up".into()), (b, "up".into())],
+        "never for another backend"
+    );
+}
