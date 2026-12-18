@@ -276,12 +276,14 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
 pub fn caps(m: &Manifest) -> Caps {
     let c = &m.capabilities;
     let services = m.contributes.services.as_ref();
-    let mut uses: Vec<String> = services.map(|s| s.uses.keys().cloned().collect()).unwrap_or_default();
-    for name in services.map(|s| s.collects.clone()).unwrap_or_default() {
-        if !uses.contains(&name) {
-            uses.push(name);
-        }
-    }
+    // Each name once, in the order first seen (a set, not a scan of the list for each name).
+    let mut seen = BTreeSet::new();
+    let uses: Vec<String> = services
+        .into_iter()
+        .flat_map(|s| s.uses.keys().chain(s.collects.iter()))
+        .filter(|name| seen.insert(name.as_str()))
+        .cloned()
+        .collect();
     Caps {
         run: c.run.clone(),
         files: c

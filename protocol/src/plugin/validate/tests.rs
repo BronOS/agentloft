@@ -212,3 +212,19 @@ fn core_commands_are_reserved() {
         assert!(CORE_COMMANDS.contains(&name), "{name}");
     }
 }
+
+/// Every list a manifest holds has a count cap, so no list makes the daemon's words (rebuilt for every installed
+/// plugin on each sync) slow: past it the manifest is refused, naming the list.
+#[test]
+fn every_list_has_a_count_cap() {
+    let many = |n: usize, f: &dyn Fn(usize) -> Value| Value::Array((0..n).map(f).collect());
+    let cases: Vec<(&[&str], Value)> = vec![
+        (&["contributes"], json!({ "services": { "collects": many(1000, &|i| json!(format!("s{i}"))) } })),
+        (&["capabilities"], json!({ "net": many(1000, &|i| json!(format!("h{i}.example.dev"))) })),
+        (&["capabilities"], json!({ "run": many(1000, &|i| json!(format!("p{i}"))) })),
+    ];
+    for (path, value) in cases {
+        let e = refused(with(minimal(), path, value));
+        assert!(e.message.contains("at most"), "{path:?}: {e:?}");
+    }
+}

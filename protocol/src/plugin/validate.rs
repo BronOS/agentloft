@@ -91,12 +91,45 @@ impl Manifest {
         {
             return err("homepage", "an https:// address");
         }
+        self.counts()?;
         let mut used = Used { floor, paths: Vec::new() };
         self.validate_setup(&mut used)?;
         let fields = self.validate_settings(&mut used)?;
         self.validate_capabilities(&fields, &mut used)?;
         self.validate_contributes(&mut used)?;
         used.check()
+    }
+
+    /// Every list's count cap: the daemon words a manifest for each installed plugin on every sync, so no list may be
+    /// long enough to make that slow.
+    fn counts(&self) -> Result<(), ManifestError> {
+        let c = &self.capabilities;
+        let k = &self.contributes;
+        let services = k.services.as_ref();
+        let lists: [(&str, usize, usize); 16] = [
+            ("capabilities.net", c.net.len(), 64),
+            ("capabilities.files", c.files.len(), 32),
+            ("capabilities.files[].also", c.files.iter().map(|f| f.also.len()).max().unwrap_or(0), 64),
+            ("capabilities.run", c.run.len(), 64),
+            ("capabilities.protocol", c.protocol.len(), 32),
+            ("capabilities.oauth", c.oauth.len(), 16),
+            ("contributes.views", k.views.len(), 32),
+            ("contributes.actions", k.actions.len(), 64),
+            ("contributes.commands", k.commands.len(), 64),
+            ("contributes.skills", k.skills.len(), 32),
+            ("contributes.settings.fields", k.settings.as_ref().map_or(0, |s| s.fields.len()), 100),
+            ("contributes.services.provides", services.map_or(0, |s| s.provides.len()), 64),
+            ("contributes.services.uses", services.map_or(0, |s| s.uses.len()), 64),
+            ("contributes.services.collects", services.map_or(0, |s| s.collects.len()), 64),
+            ("contributes.overlayTypes", k.overlay_types.len(), 32),
+            ("setup.steps", self.setup.as_ref().map_or(0, |s| s.steps.len()), 16),
+        ];
+        for (field, n, max) in lists {
+            if n > max {
+                return err(field, format!("at most {max}"));
+            }
+        }
+        Ok(())
     }
 
     fn validate_setup(&self, used: &mut Used) -> Result<(), ManifestError> {
