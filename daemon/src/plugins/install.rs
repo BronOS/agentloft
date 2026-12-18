@@ -288,6 +288,139 @@ pub fn keep_package(fetched: FetchedPackage, target: &Path) -> std::io::Result<P
     Ok(target.to_path_buf())
 }
 
+// ---- judgments on a staged manifest (pure) ------------------------------------------------------------------------
+
+/// Semantic-version precedence of `MAJOR.MINOR.PATCH[-pre]` (the manifest's check has already refused anything else;
+/// an unreadable version sorts first, so it is never taken for an upgrade).
+pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn parts(v: &str) -> Option<([u64; 3], Option<Vec<&str>>)> {
+        let (core, pre) = match v.split_once('-') {
+            Some((c, p)) => (c, Some(p.split('.').collect())),
+            None => (v, None),
+        };
+        let mut n = core.split('.').map(|x| x.parse::<u64>().ok());
+        let out = [n.next()??, n.next()??, n.next()??];
+        n.next().is_none().then_some((out, pre))
+    }
+    use std::cmp::Ordering;
+    let (Some((ca, pa)), Some((cb, pb))) = (parts(a), parts(b)) else {
+        return parts(a).is_some().cmp(&parts(b).is_some());
+    };
+    ca.cmp(&cb).then_with(|| match (pa, pb) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(x), Some(y)) => {
+            for (i, j) in x.iter().zip(&y) {
+                let o = match (i.parse::<u64>(), j.parse::<u64>()) {
+                    (Ok(m), Ok(n)) => m.cmp(&n),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => i.cmp(j),
+                };
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            x.len().cmp(&y.len())
+        }
+    })
+}
+
+/// A command the staged plugin adds that is taken: by `aloft` itself (`None`) or by another installed plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clash {
+    pub command: String,
+    pub by: Option<String>,
+}
+
+/// The first clash of `commands` with the core names or with `others` (each installed plugin but this one, with its
+/// commands). A clash refuses the install.
+pub fn command_clash<'a>(
+    plugin: &str,
+    commands: impl IntoIterator<Item = &'a str>,
+    others: &[(String, Vec<String>)],
+) -> Option<Clash> {
+    for name in commands {
+        if agentloft_protocol::CORE_COMMANDS.contains(&name) {
+            return Some(Clash { command: name.to_string(), by: None });
+        }
+        if let Some((by, _)) = others.iter().find(|(id, cmds)| id != plugin && cmds.iter().any(|c| c == name)) {
+            return Some(Clash { command: name.to_string(), by: Some(by.clone()) });
+        }
+    }
+    None
+}
+
+/// Where a source comes from, for binding an id to it: a folder, or a repository (a git source and an index entry
+/// of the same repository are one origin).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    Folder(String),
+    Repo(String),
+}
+
+pub fn origin(source: &agentloft_protocol::PluginSource) -> Origin {
+    use agentloft_protocol::PluginSource;
+    match source {
+        PluginSource::Linked { path } => Origin::Folder(path.trim_end_matches('/').to_string()),
+        PluginSource::Git { url, .. } | PluginSource::Index { url, .. } => Origin::Repo(repo_key(url)),
+    }
+}
+
+/// A repository's address compared without case in the host, a trailing `/` or `.git`.
+fn repo_key(url: &str) -> String {
+    let url = url.trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+            format!("{}://{}/{}", scheme.to_ascii_lowercase(), host.to_ascii_lowercase(), path)
+        }
+        None => url.to_string(),
+    }
+}
+
+/// What the store already holds for the staged id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Before {
+    Nothing,
+    /// Installed (any state but removed), with the version and the source it first came from.
+    Installed {
+        version: String,
+        first: agentloft_protocol::PluginSource,
+    },
+    /// Uninstalled with its data kept, from this source.
+    Removed {
+        first: agentloft_protocol::PluginSource,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Judged {
+    /// A new install, or an update (`downgrade`: an older version than the installed one, which needs the person's
+    /// own pick), or a reinstall over kept data (`old_data`: from another source, which must be told).
+    Ok { downgrade: bool, old_data: Option<agentloft_protocol::PluginSource> },
+    /// Installed from another origin: refused until it is uninstalled.
+    OtherOrigin { first: agentloft_protocol::PluginSource },
+}
+
+/// Judges a stage of `version` from `source` against what the store holds.
+pub fn judge(before: &Before, version: &str, source: &agentloft_protocol::PluginSource) -> Judged {
+    match before {
+        Before::Nothing => Judged::Ok { downgrade: false, old_data: None },
+        Before::Installed { version: had, first } => {
+            if origin(first) != origin(source) {
+                return Judged::OtherOrigin { first: first.clone() };
+            }
+            Judged::Ok { downgrade: version_cmp(version, had).is_lt(), old_data: None }
+        }
+        Before::Removed { first } => {
+            Judged::Ok { downgrade: false, old_data: (origin(first) != origin(source)).then(|| first.clone()) }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -421,5 +554,82 @@ mod tests {
             Err(FetchError::Git(GitError::BadTag))
         ));
         assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn versions_order_by_semver() {
+        use std::cmp::Ordering::*;
+        for (a, b, o) in [
+            ("1.0.0", "1.0.0", Equal),
+            ("1.0.10", "1.0.9", Greater),
+            ("1.0.0-dev", "1.0.0", Less),
+            ("1.0.0-alpha.2", "1.0.0-alpha.10", Less),
+            ("1.0.0-alpha", "1.0.0-alpha.1", Less),
+            ("1.0.0-1", "1.0.0-alpha", Less),
+            ("2.0.0", "10.0.0", Less),
+            ("x", "0.0.1", Less),
+        ] {
+            assert_eq!(version_cmp(a, b), o, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn a_command_clash_refuses_the_install() {
+        let others = vec![("dev.x.y".to_string(), vec!["review".to_string()])];
+        assert_eq!(
+            command_clash("dev.a.b", ["mail", "open"], &others),
+            Some(Clash { command: "open".into(), by: None })
+        );
+        assert_eq!(
+            command_clash("dev.a.b", ["review"], &others),
+            Some(Clash { command: "review".into(), by: Some("dev.x.y".into()) })
+        );
+        assert_eq!(command_clash("dev.x.y", ["review"], &others), None, "its own command, on an update");
+        assert_eq!(command_clash("dev.a.b", ["mail"], &others), None);
+    }
+
+    fn git(url: &str) -> agentloft_protocol::PluginSource {
+        agentloft_protocol::PluginSource::Git { url: url.into(), tag: "v1".into(), commit: "c".into() }
+    }
+
+    #[test]
+    fn an_id_from_another_repo_is_refused() {
+        let first = git("https://github.com/a/b");
+        let before = Before::Installed { version: "1.0.0".into(), first: first.clone() };
+        assert_eq!(
+            judge(&before, "1.1.0", &git("https://GitHub.com/a/b.git/")),
+            Judged::Ok { downgrade: false, old_data: None }
+        );
+        let index = agentloft_protocol::PluginSource::Index {
+            id: "dev.a.b".into(),
+            url: "https://github.com/a/b".into(),
+            tag: "v2".into(),
+            commit: "d".into(),
+        };
+        assert!(matches!(judge(&before, "1.1.0", &index), Judged::Ok { .. }), "the index's entry for the same repo");
+        assert_eq!(
+            judge(&before, "1.1.0", &git("https://github.com/evil/b")),
+            Judged::OtherOrigin { first: first.clone() }
+        );
+        let linked = agentloft_protocol::PluginSource::Linked { path: "/src/b".into() };
+        assert_eq!(judge(&before, "1.1.0", &linked), Judged::OtherOrigin { first }, "linked to git: uninstall first");
+    }
+
+    #[test]
+    fn a_downgrade_is_never_silent() {
+        let before = Before::Installed { version: "1.2.0".into(), first: git("https://h.org/a/b") };
+        assert_eq!(judge(&before, "1.1.9", &git("https://h.org/a/b")), Judged::Ok { downgrade: true, old_data: None });
+        assert_eq!(judge(&before, "1.2.0", &git("https://h.org/a/b")), Judged::Ok { downgrade: false, old_data: None });
+    }
+
+    #[test]
+    fn another_source_must_be_told_about_old_data() {
+        let first = git("https://h.org/a/b");
+        let before = Before::Removed { first: first.clone() };
+        assert_eq!(judge(&before, "1.0.0", &git("https://h.org/a/b")), Judged::Ok { downgrade: false, old_data: None });
+        assert_eq!(
+            judge(&before, "1.0.0", &git("https://other.org/a/b")),
+            Judged::Ok { downgrade: false, old_data: Some(first) }
+        );
     }
 }
