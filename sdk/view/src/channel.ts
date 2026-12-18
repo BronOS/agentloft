@@ -44,6 +44,10 @@ export interface Env {
   /** Starts measuring the content's height in CSS pixels (the body's bottom, its margin included), calling `listener`
    * once soon and then at most once a frame while it changes. Called once, and only for a settings page. */
   watchContentHeight(listener: (px: number) => void): void
+  /** Whether a message's source is one of the page's own nested frames (a mail's original), not another window. */
+  isOwnFrame(source: unknown): boolean
+  /** Whether a click of the person's is active in the page; a click in a nested frame activates the page too. */
+  hasGesture(): boolean
 }
 
 export interface KeyEventLike {
@@ -312,8 +316,11 @@ export function createView(env: Env): View {
       p.start?.()
       return
     }
+    // A link from the page's own nested frame (frame-links.js), clicked by the person. Another window (another
+    // plugin's frame beside this one) is never obeyed, and nor is a request no click of the person's started.
     const d = event.data as { type?: unknown; href?: unknown } | null
-    if (d !== null && typeof d === 'object' && d.type === 'al-link' && typeof d.href === 'string') {
+    if (d === null || typeof d !== 'object' || d.type !== 'al-link' || typeof d.href !== 'string') return
+    if (env.isOwnFrame(event.source) && env.hasGesture()) {
       void view.openUrl(d.href).catch(() => {})
     }
   })

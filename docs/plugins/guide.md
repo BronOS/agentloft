@@ -142,7 +142,8 @@ const state = await view.request({ q: 'state' })
   window, so they work with focus in the frame. **Escape** goes to the page first: return `true` from `onEscape` when
   the page used it (closed its own popup), else the window closes the overlay.
 - **Links and copying**: `openUrl` (http and https only) and `copy` need the person's click in the page. A link in a
-  nested frame opens the same way if that document loads `/sdk/1/frame-links.js`.
+  nested frame opens the same way if that document loads `/sdk/1/frame-links.js`: only the page's own frames, and
+  only on the person's click there.
 - **Bytes**: `view.blobs.put` uploads up to 64 MiB for the backend's `ctx.blobs.get`; `view.blobUrl(ref)` is a URL an
   `<img>` can show.
 - `view.sendToAgent` exists and answers `unavailable`: agents come in a later version.
