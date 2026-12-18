@@ -15,7 +15,12 @@ import { Rpc } from "./rpc.ts";
 export const SDK_VERSION = "1.0.0-dev";
 
 /** What `host.ready` answers. */
-export type HostInfo = { plugin: { id: string; version: string; dataDir: string }; project?: string };
+export type HostInfo = {
+  plugin: { id: string; version: string; dataDir: string };
+  project?: string;
+  /** The manifest's command names. */
+  commands?: string[];
+};
 
 /** The plugin's `ctx`, and what releases its watches and handles once `deactivate` has run. */
 export type Context = { ctx: unknown; release(): void | Promise<void> };
