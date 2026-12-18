@@ -231,3 +231,50 @@ async fn a_child_finds_the_daemons_socket() {
     assert!(len.parse::<usize>().unwrap() <= 103, "the child's socket path is {len} bytes: {answer}");
     assert_eq!(kind, "socket", "{answer}");
 }
+
+/// `aloft`, built from this tree (once a test run: cargo builds only what changed).
+fn aloft() -> std::path::PathBuf {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let built = std::process::Command::new(env!("CARGO"))
+        .args(["build", "--quiet", "-p", "aloft"])
+        .current_dir(&root)
+        .status()
+        .unwrap();
+    assert!(built.success(), "cargo build -p aloft");
+    let target = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or(root.join("target"));
+    target.join("debug/aloft").canonicalize().unwrap()
+}
+
+/// `aloft` in a program the plugin runs acts as that program (its `AGENTLOFT_TOKEN`): never the owner and never the
+/// local shell, although the data folder it is given holds this machine's `local-token`.
+#[tokio::test]
+async fn a_childs_aloft_acts_as_the_child_never_the_owner() {
+    let aloft = aloft();
+    let folder = Folder::new("rt-child-aloft");
+    let d = plugins::start(&folder.0, json!({}));
+    assert!(d.data.join("local-token").is_file());
+    let project = with_bench_plugin(&d, &folder.0.join("work")).await;
+    let manifest = plugin_dir(&d).join("plugin.json");
+    let mut asked: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    asked["capabilities"] = json!({"run": [aloft], "files": [{"root": "$project", "access": "read"}]});
+    std::fs::write(&manifest, asked.to_string()).unwrap();
+    let mut owner = plugins::owner(&d).await;
+    let staged = owner.call("plugin.stage", json!({"source": {"kind": "update", "plugin": PLUGIN}})).await;
+    let approved = owner.call("plugin.approve", json!({"stage": staged["result"]["stage"]})).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    restart(&d, &project).await;
+
+    // In the project's folder, where the local shell, too, would be let run the command.
+    let run = json!({"argv": [aloft, "bench", "from"], "cwd": {"root": "project", "path": ""}});
+    let answer = verb(&d, &project, "exec", &run.to_string()).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["value"]["code"], 0, "{answer}");
+    let printed: Value = serde_json::from_str(answer["value"]["stdout"].as_str().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("{e}: {answer}"));
+    let principal = &printed["value"]["principal"];
+    assert_eq!(
+        *principal,
+        json!({"kind": "plugin", "plugin": PLUGIN}),
+        "the child's aloft ran as {principal}: {answer}"
+    );
+}
