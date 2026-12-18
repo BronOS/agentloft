@@ -380,8 +380,8 @@ mod testing {
         picks: std::sync::Mutex<std::collections::HashMap<(ProjectId, String), PluginId>>,
         data: PathBuf,
         tick: watch::Sender<u64>,
-        /// The folder every `$project` and `$setting` root grants (read only), when set.
-        pub roots: std::sync::Mutex<Option<PathBuf>>,
+        /// What every `$project` and `$setting` root grants, when set.
+        pub roots: std::sync::Mutex<Option<Granted>>,
     }
 
     impl ManyRecords {
@@ -396,8 +396,7 @@ mod testing {
         }
 
         fn root(&self) -> Option<Granted> {
-            let path = self.roots.lock().unwrap().clone()?;
-            Some(Granted { path, write: false, also: Vec::new() })
+            self.roots.lock().unwrap().clone()
         }
 
         pub fn add(&self, record: PluginRecord) {

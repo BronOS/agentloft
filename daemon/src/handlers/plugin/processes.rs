@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{
-    ChildId, Empty, ErrorCode, FileRoot, HandleOutcome, HostProcessesExec, HostProcessesExecParams,
+    Access, ChildId, Empty, ErrorCode, FileRoot, HandleOutcome, HostProcessesExec, HostProcessesExecParams,
     HostProcessesExecResult, HostProcessesKill, HostProcessesSpawn, HostProcessesSpawnParams, HostProcessesSpawnResult,
     HostProcessesWhich, HostProcessesWhichResult, KillSignal, ProjectId, RootPath, SubId, WireError, reason,
 };
@@ -73,7 +73,8 @@ fn record_of(s: &State, key: &HostKey) -> Result<Arc<PluginRecord>, WireError> {
     s.plugins.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))
 }
 
-/// Where no program may run from: every project's folder, and the plugin's data folders (it writes there).
+/// Where no program may run from: every project's folder, the plugin's data folders and every folder a setting lets
+/// it write (ADR 0026: never a folder the plugin may write).
 fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
     let registry = &s.plugins.registry;
     let mut out: Vec<PathBuf> = s
@@ -86,6 +87,13 @@ fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
         .collect();
     out.extend(registry.data_dir(&record.id, None));
     out.extend(record.on.iter().filter_map(|p| registry.data_dir(&record.id, Some(p))));
+    let writable = record.manifest.capabilities.files.iter().filter(|f| f.access == Access::Write);
+    for key in writable.filter_map(|f| f.root.strip_prefix("$setting:")) {
+        let scopes = std::iter::once(None).chain(record.on.iter().map(Some));
+        out.extend(
+            scopes.filter_map(|p| registry.setting_root(&record.id, p, key)).filter(|g| g.write).map(|g| g.path),
+        );
+    }
     out
 }
 

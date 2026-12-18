@@ -15,7 +15,9 @@ use crate::access::Rights;
 use crate::auth::AgentTokens;
 use crate::outbox::{Limits, Outbox};
 use crate::plugins::host_fake::{Act, DirectWire, FakeLaunch, ManyRecords, Script};
-use crate::plugins::ports::{ByteSink, ByteSource, HostKey, Hosts, PluginRecords as _, Streams};
+use crate::plugins::ports::{
+    ByteSink, ByteSource, Granted, HostKey, Hosts, PluginRecords as _, Registry as _, Streams,
+};
 use crate::plugins::procs::children::{Children, Shim};
 use crate::plugins::procs::env::BaseEnv;
 use crate::plugins::record::test_record;
@@ -455,7 +457,8 @@ async fn a_cwd_in_a_project_out_of_reach_is_refused() {
         let p2 = r.dir.path().join("p2");
         std::fs::create_dir_all(&p2).unwrap();
         r.fake.mem.seed_project("p2", "p2", p2.clone());
-        *r.registry.roots.lock().unwrap() = Some(p2.canonicalize().unwrap());
+        *r.registry.roots.lock().unwrap() =
+            Some(Granted { path: p2.canonicalize().unwrap(), write: false, also: Vec::new() });
         let run_in = |root: Value| {
             r.call("host.processes.exec", json!({"argv": ["sh", "-c", "pwd"], "cwd": {"root": root, "path": ""}}))
         };
@@ -467,6 +470,40 @@ async fn a_cwd_in_a_project_out_of_reach_is_refused() {
             let err = run_in(root.clone()).await.unwrap_err();
             assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("noRoot")), "{root}");
         }
+    })
+    .await
+    .expect("in time");
+}
+
+/// A folder a setting lets the plugin write is fenced like its data folder (ADR 0026): a program it planted there,
+/// even one on its run list, never runs. A folder it may only read is not.
+#[tokio::test]
+async fn a_program_in_a_writable_setting_folder_never_runs() {
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        r.run().await;
+        let folder = r.dir.path().join("notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let tool = folder.join("tool");
+        crate::plugins::procs::env::write_executable(&tool, "#!/bin/sh\necho planted\n");
+        let mut record = r.registry.record(&PluginId(APP.into())).unwrap().as_ref().clone();
+        let caps = &mut Arc::make_mut(&mut record.manifest).capabilities;
+        caps.files = vec![agentloft_protocol::FilesGrant {
+            root: "$setting:notes".into(),
+            access: agentloft_protocol::Access::Write,
+            also: Vec::new(),
+        }];
+        caps.run.push(tool.to_string_lossy().into_owned());
+        r.registry.add(record);
+        let grant =
+            |write| *r.registry.roots.lock().unwrap() = Some(Granted { path: folder.clone(), write, also: Vec::new() });
+        grant(false);
+        let out = r.exec(&[tool.to_str().unwrap()]).await.unwrap();
+        assert_eq!(text(&out, "stdout"), "planted\n", "a folder it only reads is not fenced");
+        grant(true);
+        let err = r.exec(&[tool.to_str().unwrap()]).await.unwrap_err();
+        assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("notFound")));
     })
     .await
     .expect("in time");
