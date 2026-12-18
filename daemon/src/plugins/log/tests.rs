@@ -83,7 +83,7 @@ fn a_marked_line_is_the_plugins_own_log() {
 fn stderr_splits_into_lines_whatever_its_pieces() {
     let mut lines = Lines::default();
     assert_eq!(lines.feed(b"one\ntw"), [b"one".to_vec()]);
-    assert_eq!(lines.feed(b"o\n\nthree"), [b"two".to_vec(), b"".to_vec()]);
+    assert_eq!(lines.feed(b"o\n\nthree"), [b"two".to_vec()], "an empty line is no line");
     assert_eq!(lines.finish(), Some(b"three".to_vec()));
     assert_eq!(lines.finish(), None);
 }
@@ -109,4 +109,46 @@ fn a_link_at_the_logs_name_is_refused() {
     std::os::unix::fs::symlink("/etc/passwd", dir.path().join("dev.example.notes.log")).unwrap();
     assert!(PluginLog::open(dir.path(), &id()).is_err());
     assert!(PluginLog::open(dir.path(), &PluginId("../x".into())).is_err());
+}
+
+#[test]
+fn empty_lines_are_dropped() {
+    let mut lines = Lines::default();
+    assert!(lines.feed(b"\n\n\r\n\n").is_empty());
+    assert_eq!(lines.feed(b"a\n\n\nb\r\n"), [b"a".to_vec(), b"b\r".to_vec()]);
+}
+
+/// A host logs at most LINES_PER_SEC lines a second; the rest are counted and said in one line when the next second
+/// starts (or stderr ends).
+#[test]
+fn a_flood_is_cut_to_the_rate_and_the_drop_is_said() {
+    let mut pump = Pump::default();
+    let flood: Vec<u8> = (0..LINES_PER_SEC + 100).flat_map(|i| format!("l{i}\n").into_bytes()).collect();
+    let first = pump.feed(AT, &flood);
+    assert_eq!(first.len(), LINES_PER_SEC as usize);
+    assert_eq!(first.last().unwrap(), &(Source::Stderr, format!("l{}", LINES_PER_SEC - 1)));
+    assert!(pump.feed(AT.plus_ms(999), b"still\n").is_empty(), "the same second");
+    let next = pump.feed(AT.plus_ms(1000), b"after\n");
+    assert_eq!(
+        next,
+        [(Source::Agentloft, "101 stderr lines dropped (over 200 a second)".into()), (Source::Stderr, "after".into())]
+    );
+    // Dropped at the end are said at the end.
+    pump.feed(AT.plus_ms(2000), &flood);
+    assert_eq!(
+        pump.finish(AT.plus_ms(2000)),
+        [(Source::Agentloft, "100 stderr lines dropped (over 200 a second)".into())]
+    );
+}
+
+/// One read's lines are one write: the same text as writing them one by one.
+#[test]
+fn a_batch_writes_its_lines_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = PluginLog::open(dir.path(), &id()).unwrap();
+    log.write_lines(AT, Some("p1"), &[(Source::Stderr, "a".into()), (Source::Log(Level::Warn), "b\x07".into())]);
+    assert_eq!(
+        log.tail(TAIL_DEFAULT),
+        ["2025-12-18T04:19:27.000Z p1 stderr a", "2025-12-18T04:19:27.000Z p1 log.warn b"]
+    );
 }

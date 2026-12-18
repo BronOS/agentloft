@@ -1,7 +1,8 @@
 //! A plugin's log (ADR 0024, "Log"): one file a plugin, `<data>/plugins/logs/<id>.log` at 0600, holding its hosts'
 //! stderr, what they wrote with `ctx.log`, and when the daemon started, stopped or restarted each host and why. Each line says when, which host (the project's id, or `app`) and which
 //! source (`stderr`, `log.<level>`, or `agentloft` for the daemon's own lines); control characters other than tab are stripped and a line is cut at
-//! [`MAX_LINE`] bytes. Before a write would take the file past [`ROTATE_AT`], it becomes `<id>.log.1` (replacing the
+//! [`MAX_LINE`] bytes. An empty line is dropped; a host logs at most [`LINES_PER_SEC`] lines a second, and says how many
+//! it dropped past that. Before a write would take the file past [`ROTATE_AT`], it becomes `<id>.log.1` (replacing the
 //! older one) and a new file starts. Nothing a plugin writes reaches the daemon's own stderr or `access.log`.
 
 use std::fs::{File, OpenOptions};
@@ -19,6 +20,8 @@ pub const MAX_LINE: usize = 4096;
 pub const ROTATE_AT: u64 = 1 << 20;
 /// The byte that starts a host library's `ctx.log` line on stderr (`deno-host/src/lifecycle.ts`, `LOG_MARK`).
 pub const LOG_MARK: u8 = 0x1e;
+/// Lines one host may log a second (stderr and `ctx.log` together); past it they are dropped and counted.
+pub const LINES_PER_SEC: u32 = 200;
 /// `plugin.log` returns this many lines by default, and at most [`TAIL_MAX`].
 pub const TAIL_DEFAULT: usize = 200;
 pub const TAIL_MAX: usize = 1000;
@@ -121,9 +124,12 @@ impl Lines {
             if ended {
                 if self.skipping {
                     self.skipping = false;
+                } else if self.buf.is_empty() || self.buf == b"\r" {
+                    // An empty line is no line: a loop of newlines writes nothing.
                 } else {
                     out.push(std::mem::take(&mut self.buf));
                 }
+                self.buf.clear();
             }
         }
         out
@@ -134,6 +140,64 @@ impl Lines {
         let skipping = std::mem::take(&mut self.skipping);
         let rest = std::mem::take(&mut self.buf);
         (!skipping && !rest.is_empty()).then_some(rest)
+    }
+}
+
+/// A host's stderr as log lines: split, parsed and kept within [`LINES_PER_SEC`]. Lines past it in a second are
+/// counted, and the count is one line of the daemon's when the next second's first line comes, or stderr ends.
+#[derive(Debug, Default)]
+pub struct Pump {
+    lines: Lines,
+    /// The second being counted, and the lines logged in it.
+    second: i64,
+    logged: u32,
+    dropped: u64,
+}
+
+impl Pump {
+    /// One read's bytes: the lines to write, as one batch.
+    pub fn feed(&mut self, now: Time, bytes: &[u8]) -> Vec<(Source, String)> {
+        let mut out = Vec::new();
+        self.tick(now, &mut out);
+        for line in self.lines.feed(bytes) {
+            self.keep(line, &mut out);
+        }
+        out
+    }
+
+    /// What is left when stderr ends, and what was dropped.
+    pub fn finish(&mut self, now: Time) -> Vec<(Source, String)> {
+        let mut out = Vec::new();
+        self.tick(now, &mut out);
+        if let Some(last) = self.lines.finish() {
+            self.keep(last, &mut out);
+        }
+        self.said(&mut out);
+        out
+    }
+
+    fn keep(&mut self, line: Vec<u8>, out: &mut Vec<(Source, String)>) {
+        if self.logged < LINES_PER_SEC {
+            self.logged += 1;
+            out.push(parse(&line));
+        } else {
+            self.dropped += 1;
+        }
+    }
+
+    fn tick(&mut self, now: Time, out: &mut Vec<(Source, String)>) {
+        let second = now.0.div_euclid(1000);
+        if second != self.second {
+            self.said(out);
+            (self.second, self.logged) = (second, 0);
+        }
+    }
+
+    fn said(&mut self, out: &mut Vec<(Source, String)>) {
+        if self.dropped > 0 {
+            let n = std::mem::take(&mut self.dropped);
+            out.push((Source::Agentloft, format!("{n} stderr lines dropped (over {LINES_PER_SEC} a second)")));
+        }
     }
 }
 
@@ -175,6 +239,26 @@ impl PluginLog {
             && file.write_all(line.as_bytes()).is_ok()
         {
             self.size += line.len() as u64;
+        }
+    }
+
+    /// Writes a batch of lines with one write. A failure is dropped, as [`PluginLog::write`]'s.
+    pub fn write_lines(&mut self, at: Time, host: Option<&str>, lines: &[(Source, String)]) {
+        if lines.is_empty() {
+            return;
+        }
+        let (when, host) = (at.rfc3339(), host.unwrap_or("app"));
+        let mut batch = String::new();
+        for (source, text) in lines {
+            batch.push_str(&format!("{when} {host} {} {}\n", source.name(), clean(text)));
+        }
+        if self.size > 0 && self.size + batch.len() as u64 > self.rotate_at {
+            self.rotate();
+        }
+        if let Some(file) = self.file.as_mut()
+            && file.write_all(batch.as_bytes()).is_ok()
+        {
+            self.size += batch.len() as u64;
         }
     }
 
