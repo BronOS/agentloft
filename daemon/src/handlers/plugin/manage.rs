@@ -97,10 +97,13 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
+            // Nothing starts the plugin's backends from the stop until the removal is recorded.
+            let off = s.plugins.hosts.turning_off(&p.plugin, None);
             if m.row(&p.plugin).is_some_and(|r| r.state != RowState::Removed) {
                 s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall).await;
             }
             m.uninstall(&p.plugin, p.delete_data).map_err(HandlerError)?;
+            drop(off);
             // A backend a call started while the stop ran ends too: nothing of the plugin is recorded any more.
             spawn(s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall));
             // Its blobs are not data a person keeps: they go either way, so a later install under the id reads none.

@@ -316,6 +316,8 @@ mod testing {
         /// Runs inside each re-read of the linked folder.
         #[allow(clippy::type_complexity)]
         pub on_reload: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+        /// Set once the plugin is recorded removed: no record from then on.
+        pub gone: std::sync::atomic::AtomicBool,
     }
 
     impl OneRecord {
@@ -331,13 +333,14 @@ mod testing {
                 data,
                 reloads: AtomicU32::new(0),
                 on_reload: Default::default(),
+                gone: Default::default(),
             }
         }
     }
 
     impl Registry for OneRecord {
         fn record(&self, id: &PluginId) -> Option<Arc<PluginRecord>> {
-            (id == &self.record.id).then(|| self.record.clone())
+            (id == &self.record.id && !self.gone.load(Ordering::SeqCst)).then(|| self.record.clone())
         }
         fn on_in(&self, _: &ProjectId) -> Vec<PluginId> {
             vec![self.record.id.clone()]

@@ -936,7 +936,9 @@ impl Hosts for Supervisor {
                     if inner.state() == HostState::Failed {
                         me.set_state(host, &mut inner, HostState::Absent);
                     }
-                    if reason == StopReason::Uninstall {
+                    // Forgotten only once the removal is recorded (the stop before it, while the stop hook saves
+                    // what it keeps, leaves the backend known: a call meanwhile finds it, not a fresh one).
+                    if reason == StopReason::Uninstall && me.registry.record(&host.key.plugin).is_none() {
                         drop(inner);
                         me.hosts.lock().expect("hosts lock").remove(&host.key);
                     }

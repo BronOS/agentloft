@@ -629,6 +629,10 @@ async fn an_update_or_an_uninstall_clears_a_failure() {
     }
     let r = crashing();
     failed(&r).await;
+    // The stop before the removal is recorded (the stop hook saves what it keeps) forgets nothing yet.
+    r.sup.stop(&r.key.plugin, None, StopReason::Uninstall).await;
+    assert_eq!(r.sup.status(&r.key.plugin).len(), 1, "still known until the removal is recorded");
+    r.registry.gone.store(true, std::sync::atomic::Ordering::SeqCst);
     r.sup.stop(&r.key.plugin, None, StopReason::Uninstall).await;
     assert!(r.sup.status(&r.key.plugin).is_empty(), "an uninstalled plugin's backend is forgotten");
 }
