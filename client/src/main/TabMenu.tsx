@@ -14,7 +14,7 @@ import { PluginMenuItems } from '../plugins/ActionButtons.tsx'
 import { ContextMenu, MenuItem, SubMenu, type MenuAt } from '../ui/menu.tsx'
 import { refusalWords } from './actions.ts'
 import { CloseGroup, RenameNode } from './dialogs.tsx'
-import { itemName, label, tabStatus, viewName } from './tabs.ts'
+import { itemName, label, tabStatus, viewName, type Views } from './tabs.ts'
 
 /** A tab of the row as the layout names it in a move. */
 export function itemOf(t: Top | Item): LayoutItem {
@@ -53,7 +53,7 @@ export function askGroup(a: GroupAsk): void {
 /** The dialogs `askGroup` opens; drawn once by the bar. */
 export function GroupDialogs(): ReactNode {
   const a = useSyncExternalStore(subscribe, () => asked)
-  const { layout, tabs, actions, view, guest } = useWin()
+  const { layout, tabs, views, actions, view, guest } = useWin()
   const top = a ? (layout.main.find((t) => (t.kind === 'group' || t.kind === 'split') && t.id === a.node) ?? null) : null
   const node = top && (top.kind === 'group' || top.kind === 'split') ? top : null
   const back = () => {
@@ -64,13 +64,13 @@ export function GroupDialogs(): ReactNode {
   return (
     <>
       <RenameNode
-        node={a?.kind === 'rename' && node ? { id: node.id, kind: node.kind, name: node.name ?? itemName(node, tabs) } : null}
+        node={a?.kind === 'rename' && node ? { id: node.id, kind: node.kind, name: node.name ?? itemName(node, tabs, views) } : null}
         onClose={back}
       />
       <CloseGroup
         what={
           a?.kind === 'close' && node
-            ? { kind: node.kind, name: itemName(node, tabs), tabs: panes(node).flatMap((t) => tabs.get(t) ?? []) }
+            ? { kind: node.kind, name: itemName(node, tabs, views), tabs: panes(node).flatMap((t) => tabs.get(t) ?? []) }
             : null
         }
         onCancel={back}
@@ -166,7 +166,7 @@ function SplitItems({ terminal }: { terminal: number }) {
 
 /** Group ›: join a group, or make a new one with another tab or split ("a new group with X" moves X into this tab). */
 function GroupItems({ terminal }: { terminal: number }) {
-  const { layout, tabs, actions, project } = useWin()
+  const { layout, tabs, views, actions, project } = useWin()
   const { pick } = useHere()
   const me: LayoutItem = { kind: 'terminal', terminal }
   const groups = layout.main.filter((t) => t.kind === 'group')
@@ -182,7 +182,7 @@ function GroupItems({ terminal }: { terminal: number }) {
       {groups.map((g) => (
         <MenuItem key={keyOf(g)} onSelect={() => void join(g)}>
           <Icon name="stack" />
-          <span className="al-lbl">{itemName(g, tabs)}</span>
+          <span className="al-lbl">{itemName(g, tabs, views)}</span>
           <span className="al-hint">{g.kind === 'group' ? `${g.members.length} tabs` : ''}</span>
         </MenuItem>
       ))}
@@ -193,7 +193,7 @@ function GroupItems({ terminal }: { terminal: number }) {
         return (
           <MenuItem key={keyOf(o)} onSelect={() => void actions.move(itemOf(o), { kind: 'into', target: me })}>
             {o.kind === 'split' ? <Icon name="split" /> : st ? <Status st={st.st} label={st.label} /> : t ? <KindMark kind={t.kind} /> : null}
-            <span className="al-lbl">{itemName(o, tabs)}</span>
+            <span className="al-lbl">{itemName(o, tabs, views)}</span>
           </MenuItem>
         )
       })}
@@ -289,8 +289,8 @@ export function BlockItems({ top }: { top: Exclude<Top, { kind: 'pane' } | { kin
 }
 
 /** The caption naming a group or split in a menu. */
-export function blockCaption(top: Exclude<Top, { kind: 'pane' }>, tabs: ReadonlyMap<number, TabInfo>): string {
-  return `${top.kind === 'group' ? '❐ Group' : '◫ Split'} “${itemName(top, tabs)}”`
+export function blockCaption(top: Exclude<Top, { kind: 'pane' }>, tabs: ReadonlyMap<number, TabInfo>, views: Views): string {
+  return `${top.kind === 'group' ? '❐ Group' : '◫ Split'} “${itemName(top, tabs, views)}”`
 }
 
 // ── Evening out a split: its sizes are this window's own (Centre keeps them) ──
@@ -317,7 +317,7 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
         {top && (top.kind === 'group' || top.kind === 'split') ? (
           <>
             <hr />
-            <div className="al-menu-cap">{blockCaption(top, tabs)}</div>
+            <div className="al-menu-cap">{blockCaption(top, tabs, views)}</div>
             <BlockItems top={top} />
           </>
         ) : null}
@@ -327,7 +327,7 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
   const terminal = leaf
   const t = terminal !== null ? tabs.get(terminal) : undefined
   const name = t ? label(t) : ''
-  const menuLabel = !top ? 'Tab' : top.kind === 'pane' ? `${name}: tab` : `${name} in ${itemName(top, tabs)}`
+  const menuLabel = !top ? 'Tab' : top.kind === 'pane' ? `${name}: tab` : `${name} in ${itemName(top, tabs, views)}`
   return (
     <ContextMenu at={top && terminal !== null ? at : null} label={menuLabel} onClose={onClose}>
       {top && terminal !== null ? (
@@ -338,7 +338,7 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
             <div className="al-menu-cap">{name}</div>
             <OwnItems terminal={terminal} top={top} />
             <hr />
-            <div className="al-menu-cap">{blockCaption(top, tabs)}</div>
+            <div className="al-menu-cap">{blockCaption(top, tabs, views)}</div>
             <BlockItems top={top} />
           </>
         )

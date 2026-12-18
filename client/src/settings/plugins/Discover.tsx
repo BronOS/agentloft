@@ -81,7 +81,10 @@ export function Discover({ plugins, env }: { plugins: readonly PluginInfo[]; env
           {error}
         </Notice>
       ) : null}
-      <input type="search" className="disc-search" placeholder="Search plugins" aria-label="Search plugins" value={query} onChange={(e) => setQuery(e.target.value)} />
+      {/* Nothing to search until the index is read. */}
+      {index ? (
+        <input type="search" className="disc-search" placeholder="Search plugins" aria-label="Search plugins" value={query} onChange={(e) => setQuery(e.target.value)} />
+      ) : null}
       {index && avail.length === 0 ? (
         <div className="al-empty">
           <b>{words.length ? 'No plugin matches' : 'Nothing more to install'}</b>

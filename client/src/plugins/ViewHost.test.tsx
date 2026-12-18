@@ -187,6 +187,17 @@ describe('a plugin’s settings view', () => {
     expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 9 } })
     expect(document.querySelector('.vframe[data-placement="9"] iframe')?.getAttribute('src')).toMatch(/^\/v\/tk2\/.*#al=n2\./)
   })
+
+  it('keeps the space before the next group: its frame layer is inside its own group', () => {
+    renderInApp(
+      <>
+        <SettingsView placement={9} />
+        <section className="al-set-group" aria-label="Permissions" />
+      </>,
+      { live: true, views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })] },
+    )
+    expect(screen.getByRole('region', { name: 'Rules' }).nextElementSibling).toBe(screen.getByRole('region', { name: 'Permissions' }))
+  })
 })
 
 describe('the keys a view’s page keeps', () => {
@@ -269,6 +280,20 @@ describe('a page and the window’s connection', () => {
     expect(got).toContainEqual({ t: 'done', id: 11 })
     expect(got).toContainEqual({ t: 'done', id: 12, error: { code: 'unavailable', reason: 'pageGone', message: 'unavailable: that page is gone' } })
     expect(got).toContainEqual({ t: 'msg', data: null, re: 13, error: { code: 'unavailable', reason: 'pageGone', message: 'unavailable: that page is gone' } })
+    port.close()
+  })
+
+  it('the page gets the terminal font as a family list with fallbacks, even for a guest who has no settings', async () => {
+    inWindow(both, { views: [view(5)], guest: true, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    await act(async () => {})
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    await act(async () => {
+      for (let i = 0; i < 10 && !got.some((x) => x.t === 'init'); i++) await new Promise((r) => setTimeout(r, 0))
+    })
+    const init = got.find((x) => x.t === 'init') as { theme: { mono: { family: string } } } | undefined
+    // A bare name the computer lacks (Menlo off a Mac) would leave the page with a serif font.
+    expect(init?.theme.mono.family).toMatch(/^"Menlo", .*monospace$/)
     port.close()
   })
 

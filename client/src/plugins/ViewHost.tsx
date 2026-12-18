@@ -20,6 +20,7 @@ import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
 import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
 import { ViewFrame, type Attached, type FrameHandle } from './ViewFrame.tsx'
+import { fontFamily } from '../terminal/fonts.ts'
 
 /** The window's places for frames: one per page, shared by every host and layer in it. */
 export const HostsContext = createContext<Hosts>(new Hosts())
@@ -224,7 +225,8 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const v = model.views[placement]
   const termFont = model.settings?.termFont ?? 'Menlo'
   const termSize = model.settings?.termSize ?? 13
-  const theme = useMemo(() => pageTheme(look, { family: termFont, size: termSize }), [look, termFont, termSize])
+  // As a CSS family list with the terminal's fallbacks: a bare name this computer lacks would leave the page serif.
+  const theme = useMemo(() => pageTheme(look, { family: fontFamily(termFont), size: termSize }), [look, termFont, termSize])
   const keys = keysOf(v)
   const [attached, setAttached] = useState<(Attached & { instance: number }) | null>(null)
   const page = useRef<FrameHandle | null>(null)
@@ -361,8 +363,9 @@ export function SettingsView({ placement }: { placement: PlacementId }): ReactNo
         <div className="al-set-card sv" data-plugin={v?.plugin}>
           <ViewPlace placement={placement} />
         </div>
+        {/* Inside the group (the layer is fixed), so the next group keeps its space after this one. */}
+        <ViewLayer placements={[placement]} />
       </section>
-      <ViewLayer placements={[placement]} />
     </HostsContext.Provider>
   )
 }

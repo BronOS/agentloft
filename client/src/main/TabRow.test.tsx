@@ -140,6 +140,14 @@ describe('Split ›', () => {
     await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Pad, to the right' })))
     expect(moved).toEqual([[{ kind: 'view', placement: 6 }, { kind: 'beside', pane: 1, side: 'right' }]])
   })
+
+  it('a split holding a view is named with the view’s title in its menu, as on its tab', () => {
+    const pad = { placement: 6, plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'tab', title: 'Pad', backend: 'up', dirty: false, hosts: ['tab'] } as ViewInfo
+    const w = window(layoutOf({ kind: 'split', id: 's', axis: 'row', children: [pane(1), { kind: 'view', placement: 6 }] }), tabs, { start: 1, views: [pad] })
+    renderInApp(w.wrap(<TabRow />), { projects, tabs })
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /^lead \+ Pad/ }))
+    expect(screen.getByText('◫ Split “lead + Pad”')).toBeTruthy()
+  })
 })
 
 describe('the project dropdown', () => {

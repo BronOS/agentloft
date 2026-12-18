@@ -134,6 +134,7 @@ describe('the plugin index', () => {
     const f = fakeApi({ indexList: async () => Promise.reject(new Error('the index could not be fetched')) })
     render(<Discover plugins={[]} env={envOf(f.api)} />)
     await settle()
+    expect(screen.queryByRole('searchbox', { name: 'Search plugins' }), 'nothing to search yet').toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Change the index…' }))
     expect(screen.getByLabelText('Git repository')).toBeTruthy()
   })
