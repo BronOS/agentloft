@@ -16,11 +16,11 @@ export interface HostSize {
   height: number
 }
 
-/** The theme as the page gets it: the design system's tokens with their values, the terminal font. */
+/** The theme as the page gets it: the design system's colour tokens with their values, the terminal font. */
 export interface PageTheme {
   name: string
   scheme: 'light' | 'dark'
-  vars: Record<string, string>
+  colors: Record<string, string>
   mono: { family: string; size: number }
 }
 
@@ -38,7 +38,8 @@ export interface Init extends HostSize {
 /** What the client sends a page on the port. */
 export type ToPage =
   | ({ t: 'init' } & Init)
-  | { t: 'msg'; data: unknown }
+  /** From the backend: `re` answers the page's request of that number, with `error` when it failed. */
+  | { t: 'msg'; data: unknown; re?: number; error?: { code: string; message?: string } }
   | ({ t: 'theme' } & PageTheme)
   | ({ t: 'host' } & HostSize)
   | { t: 'keys'; app: Shortcut[]; declared: Shortcut[] }
@@ -51,7 +52,8 @@ export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string }
 
 /** What a page may send on the port, once checked. */
 export type FromPage =
-  | { t: 'msg'; data: unknown }
+  /** `req`: the page waits for the backend's answer to this one. */
+  | { t: 'msg'; data: unknown; req?: number }
   | { t: 'esc'; handled: boolean }
   | { t: 'key'; chord: Shortcut }
   | { t: 'dirty'; dirty: boolean }
@@ -69,12 +71,18 @@ function shortcut(x: unknown): Shortcut | null {
   return { code: x.code, ctrl: x.ctrl as boolean, alt: x.alt as boolean, shift: x.shift as boolean, meta: x.meta as boolean }
 }
 
+/** A number a page names its request or effect by: a whole number that fits the wire. */
+const wireId = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 0x7fff_ffff
+
 /** A page's message as the client accepts it, or null. A copy carries its text; nothing else is taken on its word. */
 export function readPage(x: unknown): FromPage | null {
   if (!isObj(x)) return null
   switch (x.t) {
-    case 'msg':
-      return 'data' in x ? { t: 'msg', data: x.data } : null
+    case 'msg': {
+      if (!('data' in x)) return null
+      if (x.req === undefined) return { t: 'msg', data: x.data }
+      return wireId(x.req) ? { t: 'msg', data: x.data, req: x.req } : null
+    }
     case 'esc':
       return typeof x.handled === 'boolean' ? { t: 'esc', handled: x.handled } : null
     case 'key': {
@@ -84,7 +92,7 @@ export function readPage(x: unknown): FromPage | null {
     case 'dirty':
       return typeof x.dirty === 'boolean' ? { t: 'dirty', dirty: x.dirty } : null
     case 'act': {
-      if (!Number.isInteger(x.id) || (x.id as number) < 0 || (x.id as number) > 0x7fff_ffff || !isObj(x.act)) return null
+      if (!wireId(x.id) || !isObj(x.act)) return null
       const a = x.act
       if (a.kind === 'open' && typeof a.url === 'string') return { t: 'act', id: x.id as number, act: { kind: 'open', url: a.url } }
       if (a.kind === 'copy' && typeof a.text === 'string' && a.text.length <= MAX_COPY)
@@ -156,7 +164,8 @@ export function openChannel(o: ChannelOptions): Channel {
     port.start()
     // The init goes first, queued on the port before the page holds it.
     port.postMessage({ t: 'init', ...o.init() } satisfies ToPage)
-    win.postMessage({ type: 'al-port' }, '*', [ch.port2])
+    // The nonce again, so the page knows the port is its window's answer to its own ready.
+    win.postMessage({ type: 'al-port', nonce: o.nonce }, '*', [ch.port2])
     o.onReady?.()
   }
   const onLoad = () => {

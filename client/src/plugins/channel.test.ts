@@ -6,7 +6,7 @@ const INIT: Init = {
   width: 800,
   height: 600,
   from: { principal: 'owner' },
-  theme: { name: 'hearth', scheme: 'light', vars: { '--al-bg': '#fff' }, mono: { family: 'Mono', size: 13 } },
+  theme: { name: 'hearth', scheme: 'light', colors: { '--al-bg': '#fff' }, mono: { family: 'Mono', size: 13 } },
   keys: { app: [], declared: [] },
   backend: 'up',
   blob: '/v/t/blob',
@@ -77,7 +77,7 @@ describe('the handshake', () => {
     r.ready(r.win)
     r.ready(r.win)
     expect(r.sent).toHaveLength(1)
-    expect(r.sent[0]!.message).toEqual({ type: 'al-port' })
+    expect(r.sent[0]!.message).toEqual({ type: 'al-port', nonce: 'n0nce' })
     expect(r.ch.ready).toBe(true)
     r.ch.close()
   })
@@ -123,6 +123,9 @@ describe('what a page sends', () => {
 
   it('drops what it does not know', () => {
     expect(readPage({ t: 'press', action: 'x' })).toBeNull()
+    expect(readPage({ t: 'msg', data: 1, req: 7 })).toEqual({ t: 'msg', data: 1, req: 7 })
+    expect(readPage({ t: 'msg', data: 1, req: 'x' })).toBeNull()
+    expect(readPage({ t: 'msg', data: 1, req: -1 })).toBeNull()
     expect(readPage({ t: 'act', id: 1, act: { kind: 'focus' } })).toBeNull()
     expect(readPage({ t: 'act', id: -1, act: { kind: 'open', url: 'https://a' } })).toBeNull()
     expect(readPage({ t: 'key', chord: { code: 'KeyP', ctrl: 1 } })).toBeNull()

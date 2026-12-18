@@ -6,7 +6,7 @@ import { ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from 
 
 afterEach(cleanup)
 
-const THEME = { name: 'hearth', scheme: 'dark' as const, vars: {}, mono: { family: 'Mono', size: 13 } }
+const THEME = { name: 'hearth', scheme: 'dark' as const, colors: {}, mono: { family: 'Mono', size: 13 } }
 
 function attached(over: Partial<Attached> = {}) {
   const calls: string[] = []
