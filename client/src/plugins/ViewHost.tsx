@@ -21,6 +21,7 @@ import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
 import { ViewFrame, type Attached, type FrameHandle } from './ViewFrame.tsx'
 import { fontFamily } from '../terminal/fonts.ts'
+import { giveFrameFocus } from './frameFocus.ts'
 
 /** The window's places for frames: one per page, shared by every host and layer in it. */
 export const HostsContext = createContext<Hosts>(new Hosts())
@@ -162,7 +163,12 @@ export function CloseUnsaved({ asked, view, onAnswer }: { asked: { placement: Pl
 /** Gives a view's page the keys, once its frame is drawn (it may be drawn after the host that shows it). */
 export function focusPage(placement: PlacementId): void {
   const page = () => document.querySelector<HTMLIFrameElement>(`.vframe[data-placement="${placement}"]:not([hidden]) iframe`)
-  requestAnimationFrame(() => requestAnimationFrame(() => page()?.focus()))
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const f = page()
+      if (f) giveFrameFocus(f)
+    }),
+  )
 }
 
 /** The views the window's own layer draws: the tab row's, and for the owner the panels' and the bar's slots. A guest
