@@ -24,6 +24,10 @@ pub(crate) struct Running {
     pub inner: RecordingHosts,
     pub subs: Arc<Subs>,
     pub restarts: Mutex<Vec<(PluginId, Option<ProjectId>)>>,
+    /// Each stop asked, with the plugin's row as it was then (`"<state> <version>"`, none when gone).
+    pub stops: Mutex<Vec<(PluginId, StopReason, Option<String>)>>,
+    /// The registry the rows are read from, once the rig has it.
+    pub registry: std::sync::OnceLock<Arc<Plugins>>,
 }
 
 impl Running {
@@ -76,6 +80,8 @@ impl Hosts for Running {
         at: Option<&ProjectId>,
         r: StopReason,
     ) -> futures_util::future::BoxFuture<'static, ()> {
+        let row = self.registry.get().and_then(|reg| reg.row(p)).map(|row| format!("{:?} {}", row.state, row.version));
+        self.stops.lock().unwrap().push((p.clone(), r, row));
         self.inner.stop(p, at, r)
     }
     fn restart(&self, p: &PluginId, r: StopReason) -> futures_util::future::BoxFuture<'static, ()> {
@@ -176,6 +182,7 @@ pub(crate) fn rig_full(
     };
     let plugins = Plugins::open(&deps).unwrap();
     let hosts = Arc::new(Running::default());
+    let _ = hosts.registry.set(plugins.clone());
     // The actions runtime over this domain, following the registry.
     let actions = Arc::new(crate::plugins::actions::Live::new(
         d.clone(),
