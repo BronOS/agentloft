@@ -71,7 +71,8 @@ fn package(root: &std::path::Path, id: &str) -> PathBuf {
     std::fs::write(root.join("outside.txt"), "outside").unwrap();
     std::os::unix::fs::symlink(root.join("outside.txt"), dir.join("views/v/out.txt")).unwrap();
     std::os::unix::fs::symlink(dir.join("main.ts"), dir.join("views/v/main.js")).unwrap();
-    std::os::unix::fs::symlink(dir.join("views/v/css/app.css"), dir.join("views/v/same.css")).unwrap();
+    // A relative link inside the folder (an absolute one is a way out to the fence, wherever it points).
+    std::os::unix::fs::symlink("css/app.css", dir.join("views/v/same.css")).unwrap();
     dir
 }
 
@@ -160,6 +161,21 @@ fn a_page_at_the_root_declares_the_whole_package_but_no_dotfile() {
     assert!(page_file(&r, &dir, "a@1.0.0/views/v/out.txt").is_none(), "a link out of the package");
 }
 
+/// S22, ADR 0028: a page file's real path is inside the package. A view folder that is (or becomes) a link out of
+/// it serves nothing, even a folder the person keeps documents in.
+#[test]
+fn a_view_folder_linked_out_of_the_package_serves_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = package(root.path(), "a");
+    let documents = root.path().join("documents");
+    std::fs::create_dir_all(&documents).unwrap();
+    std::fs::write(documents.join("taxes.pdf"), "private").unwrap();
+    std::fs::remove_dir_all(dir.join("views/v")).unwrap();
+    std::os::unix::fs::symlink(&documents, dir.join("views/v")).unwrap();
+    let r = record("a", true);
+    assert!(page_file(&r, &dir, "a@1.0.0/views/v/taxes.pdf").is_none(), "outside the package");
+}
+
 #[test]
 fn a_dead_ticket_is_404() {
     let page_of = |w: &World, t: &str| page(w, t, "a@1.0.0/views/v/index.html");
@@ -214,8 +230,10 @@ fn a_blob_is_its_plugins_and_a_guest_ticket_cannot_post() {
     let mine = w.tickets.mint(&owner(), &pid("a"));
     let blob = w.files.put(&mine, "image/png", b"png bytes").unwrap();
     assert_eq!(blob.kind, "image/png");
-    let Some(Got::Blob { bytes, kind }) = w.files.get(&mine, &format!("blob/{}", blob.id)) else { panic!() };
-    assert_eq!((bytes.as_slice(), kind.as_str()), (&b"png bytes"[..], "image/png"));
+    let Some(Got::Blob { mut file, size, kind }) = w.files.get(&mine, &format!("blob/{}", blob.id)) else { panic!() };
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+    assert_eq!((bytes.as_slice(), size, kind.as_str()), (&b"png bytes"[..], 9, "image/png"));
     let theirs = w.tickets.mint(&owner(), &pid("b"));
     assert!(w.files.get(&theirs, &format!("blob/{}", blob.id)).is_none(), "another plugin's blob");
     assert!(w.files.get(&mine, "blob/../x").is_none());

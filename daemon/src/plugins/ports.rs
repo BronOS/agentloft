@@ -402,8 +402,9 @@ pub trait Effects: Send + Sync {
     ) -> Result<(), WireError> {
         self.send(connection, effect, by)
     }
-    /// A person's gesture in this connection, now (an action press, a page message stamped with one).
-    fn gesture(&self, _connection: ConnectionId) {}
+    /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
+    /// message stamped with one): it lets that plugin's effects act at once, not another's (S17).
+    fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId) {}
 }
 
 /// Plugins' actions (§9): what clients draw, a person's press, a backend's state and watch.

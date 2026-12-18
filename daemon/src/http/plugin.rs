@@ -54,11 +54,54 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
             let kind = HeaderValue::from_static(content_type(&path));
             ([(header::CONTENT_TYPE, kind), (header::CONTENT_SECURITY_POLICY, csp)], bytes).into_response()
         }
-        Some(Got::Blob { bytes, kind }) => match HeaderValue::from_str(&kind) {
-            Ok(kind) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
+        Some(Got::Blob { file, size, kind }) => match HeaderValue::from_str(&kind) {
+            // Streamed from the file a chunk at a time (S15): a 64 MiB blob is never held whole.
+            Ok(kind) => {
+                let chunks = futures_util::stream::unfold(tokio::fs::File::from_std(file), |mut f| async move {
+                    let mut buf = vec![0u8; 64 * 1024];
+                    match tokio::io::AsyncReadExt::read(&mut f, &mut buf).await {
+                        Ok(0) => None,
+                        Ok(n) => {
+                            buf.truncate(n);
+                            Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), f))
+                        }
+                        Err(e) => Some((Err(e), f)),
+                    }
+                });
+                let length = HeaderValue::from(size);
+                (
+                    [(header::CONTENT_TYPE, kind), (header::CONTENT_LENGTH, length)],
+                    axum::body::Body::from_stream(chunks),
+                )
+                    .into_response()
+            }
             Err(_) => empty(StatusCode::NOT_FOUND),
         },
         None => empty(StatusCode::NOT_FOUND),
+    }
+}
+
+/// An upload's body as a blocking reader over the chunks the route forwards: an error once the body was cut or
+/// its deadline passed, the end when the body ended.
+struct Arriving {
+    rx: tokio::sync::mpsc::Receiver<Result<axum::body::Bytes, ()>>,
+    held: axum::body::Bytes,
+}
+
+impl std::io::Read for Arriving {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while self.held.is_empty() {
+            match self.rx.blocking_recv() {
+                Some(Ok(chunk)) => self.held = chunk,
+                Some(Err(())) => {
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the body did not arrive"));
+                }
+                None => return Ok(0),
+            }
+        }
+        let n = buf.len().min(self.held.len());
+        buf[..n].copy_from_slice(&self.held.split_to(n));
+        Ok(n)
     }
 }
 
@@ -101,6 +144,8 @@ fn refused(error: agentloft_protocol::WireError) -> Response {
 
 /// Uploads read at once, across every page.
 pub(super) const UPLOADS_AT_ONCE: usize = 4;
+/// How long an admitted upload's body has to arrive: a slow one would hold its slot.
+pub(super) const BODY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Whether an upload may be read now, before a byte of its body is: a declared length within the cap, and a free
 /// slot among the uploads read at once (held while it is read). Answers the slot and the length.
@@ -142,13 +187,34 @@ pub(super) async fn blob_put(front: &Front, req: Request) -> Response {
         Err(answer) => return answer,
     };
     let kind = req.uri().query().and_then(|q| query_value(q, "type")).unwrap_or_default();
-    // Read up to the declared length only (the connection frames the body by it).
-    let Ok(bytes) = axum::body::to_bytes(req.into_body(), length).await else {
-        let short = agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::BadParams, "the body was cut");
-        return refused(short);
-    };
-    let put = tokio::task::spawn_blocking(move || files.put(&ticket, &kind, &bytes)).await;
-    // The slot covers the bytes held, until they are kept.
+    // Streamed into the blob as it comes (the connection frames the body by its declared length), a few chunks in
+    // flight at most; a body that does not arrive by the deadline ends the upload, and nothing is kept.
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, ()>>(4);
+    let size = length as u64;
+    let put = tokio::task::spawn_blocking(move || {
+        let mut src = Arriving { rx, held: axum::body::Bytes::new() };
+        files.put_from(&ticket, &kind, size, &mut src)
+    });
+    let mut body = req.into_body().into_data_stream();
+    let fed = tokio::time::timeout(front.body_deadline, async {
+        while let Some(chunk) = futures_util::StreamExt::next(&mut body).await {
+            let cut = chunk.is_err();
+            if tx.send(chunk.map_err(|_| ())).await.is_err() || cut {
+                return;
+            }
+        }
+    })
+    .await;
+    if fed.is_err() {
+        // The writer stops at this mark, whatever it read so far.
+        let _ = tx.try_send(Err(()));
+        drop(tx);
+        let _ = put.await;
+        return empty(StatusCode::REQUEST_TIMEOUT);
+    }
+    drop(tx);
+    let put = put.await;
+    // The slot covers the upload until it is kept.
     drop(slot);
     match put {
         Ok(Ok(blob)) => axum::Json(blob).into_response(),
@@ -284,6 +350,24 @@ mod tests {
             post(&live, &format!("/v/{t}/blob?type=a%2Fb"), "null", "localhost")
         );
         assert_eq!(send(live.addr, &chunked, b"a\r\n0123456789\r\n").await.status, 411, "no declared length");
+        drop(p.grants);
+    }
+
+    /// S15: a body that does not arrive in time ends the upload: its slot frees, and nothing is kept.
+    #[tokio::test]
+    async fn a_slow_upload_ends_at_its_deadline() {
+        let w = world();
+        let t = w.tickets.mint(&owner(), &pid("a"));
+        let p = parts(w);
+        let live = crate::http::tests::start_views_within(p.files, std::time::Duration::from_millis(300)).await;
+        let path = format!("/v/{t}/blob?type=a%2Fb");
+        let slow = format!("{}\r\nContent-Length: 1000", post(&live, &path, "null", "localhost"));
+        let started = std::time::Instant::now();
+        let answer = send(live.addr, &slow, &[b'x'; 10]).await;
+        assert_eq!(answer.status, 408, "ended at its deadline");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let whole = send(live.addr, &post(&live, &path, "null", "localhost"), b"hello").await;
+        assert_eq!(whole.status, 200, "a whole one is kept: {:?}", String::from_utf8_lossy(&whole.body));
         drop(p.grants);
     }
 

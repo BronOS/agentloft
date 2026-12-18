@@ -541,6 +541,25 @@ async fn notify_is_capped_and_its_text_cleaned() {
     assert_eq!(code(empty).0, ErrorCode::BadParams);
 }
 
+/// A plugin's secret writes are paced: past the minute's writes it is told to wait, and another plugin is not.
+#[tokio::test]
+async fn secret_writes_are_paced_per_plugin() {
+    // Its own plugins: the pace is one for the whole process.
+    let r = rig(&["pace", "calm"]);
+    let host = r.host("pace", &r.p1);
+    let mut limited = None;
+    for i in 0..=super::super::secrets::WRITES_PER_MINUTE {
+        if let Err(e) = r.call(&host, "host.secrets.set", json!({ "key": format!("k{}", i % 3), "value": "v" })).await {
+            limited = Some((i, e));
+            break;
+        }
+    }
+    let (at, e) = limited.expect("paced");
+    assert_eq!((at, e.code), (super::super::secrets::WRITES_PER_MINUTE, ErrorCode::Limited));
+    assert!(e.retry_ms.is_some());
+    r.call(&r.host("calm", &r.p1), "host.secrets.set", json!({ "key": "k", "value": "v" })).await.unwrap();
+}
+
 /// A notice for one window (`client`) goes to that window only; one for a window that is gone goes nowhere.
 #[tokio::test]
 async fn a_notice_for_one_window_goes_to_it_only() {
@@ -561,6 +580,27 @@ async fn a_notice_for_one_window_goes_to_it_only() {
     assert_eq!((notices(&one), notices(&two)), (1, 0), "a window that is gone gets nothing, and no other does");
     r.call(&host, "host.notify", json!({ "text": "all" })).await.unwrap();
     assert_eq!((notices(&one), notices(&two)), (2, 1), "no client: every window");
+}
+
+/// A notice for one project names it, so a client shows it only in that project's windows.
+#[tokio::test]
+async fn a_notice_for_a_project_names_it() {
+    use crate::router::ConnectionId;
+    let r = rig(&["noticep"]);
+    let host = r.host("noticep", &r.p1);
+    let o = crate::outbox::Outbox::new(owner_id(), r.state.clone(), Default::default());
+    r.fanout.add_connection(ConnectionId(1), owner_id(), o.clone());
+    r.call(&host, "host.notify", json!({ "text": "here", "project": r.p1.0 })).await.unwrap();
+    r.call(&host, "host.notify", json!({ "text": "app" })).await.unwrap();
+    let shown: Vec<serde_json::Value> = o
+        .queued_text()
+        .iter()
+        .filter(|t| t.contains("notice.show"))
+        .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap()["data"].clone())
+        .collect();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(shown[0]["project"], json!(r.p1.0), "{shown:?}");
+    assert!(shown[1].get("project").is_none(), "no project: none named: {shown:?}");
 }
 
 fn owner_id() -> Identity {

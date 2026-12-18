@@ -12,6 +12,12 @@ import './plugins.css'
 /** How long a notice stays: a plain one, a warning or an error (read slower). An ask stays until it is answered. */
 export const NOTICE_MS = { info: 5000, warn: 8000, error: 10000 } as const
 
+/** Whether a plugin's notice shows in a window of `project`: one the daemon sent for a project, only in its windows;
+ * one for no project, in every window. */
+export function noticeHere(d: NoticeShowData, project: string | null): boolean {
+  return d.project === undefined || d.project === project
+}
+
 /** What a plugin asks to do without a click: an effect on the system, or showing one of this window's places. */
 type Asked = Act | { kind: 'show'; what: string }
 type Ask = { act: Asked; answer: (yes: boolean) => void }

@@ -105,15 +105,21 @@ pub(super) async fn blocking<R: Send + 'static>(
 /// The folder a call names, as the plugin's stored grant has it, opened through the fence.
 fn root_of(s: &State, key: &HostKey, root: &FileRoot) -> Result<Root, WireError> {
     let registry = &s.plugins.registry;
+    // A root's project is reached as a call's `project` is: the backend's own (for a project backend), and one the
+    // plugin is on in. Otherwise P1's backend could read P2's folder, or a plugin turned off in P2 use P2's setting.
+    let record = registry.record(&key.plugin).ok_or_else(|| WireError::new(ErrorCode::Refused, "no such plugin"))?;
+    let reached =
+        |p: &agentloft_protocol::ProjectId| key.project.as_ref().is_none_or(|mine| mine == p) && record.on.contains(p);
     let granted = match root {
         FileRoot::Project { project } => {
             let project = project.as_ref().or(key.project.as_ref()).ok_or_else(|| {
                 WireError::new(ErrorCode::BadParams, "an app plugin names the project").because("noProject")
             })?;
-            registry.project_root(&key.plugin, project)
+            registry.project_root(&key.plugin, project).filter(|_| reached(project))
         }
         FileRoot::Setting { key: setting, project } => {
-            registry.setting_root(&key.plugin, project.as_ref().or(key.project.as_ref()), setting)
+            let p = project.as_ref().or(key.project.as_ref());
+            registry.setting_root(&key.plugin, p, setting).filter(|_| p.is_none_or(reached))
         }
     };
     let granted =

@@ -182,6 +182,8 @@ export function ApproveDialog({
           <PermList perms={fresh} />
         </div>
       ) : null}
+      {/* Not something it asks for: a choice the owner makes per project, said apart. */}
+      {staged.guestAware ? <p className="al-help">Its views can be shown to guests you invite, in a project where you turn that on.</p> : null}
       {update && staged.kept?.length ? (
         <details className="kept">
           <summary>{`Already allowed (${staged.kept.length})`}</summary>

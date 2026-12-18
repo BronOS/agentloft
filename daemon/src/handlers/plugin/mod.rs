@@ -74,6 +74,8 @@ pub fn not_built<M: Method>() -> HandlerError {
 
 /// Registers `M` as not built yet: past the grant check, answered by [`not_built`].
 pub fn stub<M: Method + 'static>(r: &mut Router<State>) {
+    #[cfg(test)]
+    tests::STUBS.lock().expect("stubs").insert(M::NAME);
     r.add::<M>(|_, _, _| Err(not_built::<M>()));
 }
 
@@ -81,10 +83,55 @@ pub fn stub<M: Method + 'static>(r: &mut Router<State>) {
 mod tests {
     use super::*;
 
-    /// Every plugin method has a handler, and a stub never answers success: the owner, who passes every grant
-    /// check of the owner's methods, gets `unavailable` from each.
+    /// The methods [`stub`] registered, by any test's router.
+    pub(super) static STUBS: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+    /// Every stub, called by a caller that passes its grant check (the owner for an owner's method, a backend with
+    /// every right on for a host method), answers `unavailable`/`notBuilt`, never success.
     #[tokio::test]
     async fn a_stub_never_succeeds() {
+        use agentloft_protocol::{PluginScope, ProtocolRight};
+        let mut r: Router<State> = Router::default();
+        register(&mut r);
+        let rights = crate::access::Rights {
+            protocol: [
+                ProtocolRight::Notify,
+                ProtocolRight::TerminalsOpen,
+                ProtocolRight::TerminalsRead,
+                ProtocolRight::LinksOpen,
+                ProtocolRight::TransfersOffer,
+            ]
+            .into(),
+            run: true,
+            files_read: true,
+            files_write: true,
+            net_public: true,
+            oauth: true,
+        };
+        let record = crate::plugins::record::test_record("a", PluginScope::App, &["p1"], rights);
+        let hosts = std::sync::Arc::new(crate::plugins::fake::RecordingHosts::default());
+        let f = crate::state::fake_with_plugins(&["p1"], vec![record], hosts);
+        let caller = |who: crate::access::Identity| {
+            let outbox = crate::outbox::Outbox::new(who.clone(), f.state.clone(), crate::outbox::Limits::default());
+            crate::router::Caller::new(who, crate::router::ConnectionId(1), outbox)
+        };
+        let (owner, backend) = (caller(crate::state::owner()), caller(crate::state::plugin("a", None)));
+        let stubs = STUBS.lock().expect("stubs").clone();
+        let registered: Vec<_> = agentloft_protocol::all_methods().into_iter().map(|m| m.name).collect();
+        for name in &stubs {
+            assert!(registered.contains(name), "{name} is a protocol method");
+            let c = if name.starts_with("host.") { &backend } else { &owner };
+            let params = agentloft_protocol::plugin::examples::example_params(name).expect("an example");
+            let err = r.dispatch(&f.state, c, name, params).unwrap_err();
+            assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Unavailable, Some(reason::NOT_BUILT)), "{name}");
+        }
+    }
+
+    /// An area whose port is not built answers `notBuilt` too: the owner, past every grant check, gets
+    /// `unavailable` from the registry's methods.
+    #[tokio::test]
+    async fn a_method_over_a_port_not_built_never_succeeds() {
         let mut r: Router<State> = Router::default();
         register(&mut r);
         let (s, _) = crate::state::fake_state(&["p1"], crate::terminal::fake::FakeScript::default());

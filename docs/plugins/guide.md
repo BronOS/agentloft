@@ -88,7 +88,8 @@ cause, so the daemon can treat a click-driven `links.open` as the person's. **Th
 answers**: work it leaves behind (a timer, a promise, a listener that fires later) acts as the plugin itself, with
 the plugin's own grants, and `ctx.origin()` there is `null`. **A guest's call ends outright**: work left behind by a
 call a guest caused (theirs, or another plugin's made for them) has its `ctx` calls rejected with `cancelled` (reason
-`callEnded`), so a guest's act never reaches the plugin's own grants. Do what was asked before you return. Once a
+`callEnded`), so a guest's act never reaches the plugin's own grants, and `ctx.timers.every` in a guest's call is refused
+(`refused`, reason `guestCause`): a guest's act cannot keep a timer. Do what was asked before you return. Once a
 call is aborted (its caller cancelled, or its deadline passed), the handler's further `ctx` calls reject with
 `cancelled`. `ctx.origin()` returns the handler's `From`, or `null` for the plugin's own work. A service call another plugin makes for a guest arrives with that plugin as the
 principal and `from.guest` set to the guest's access: your calls for it are narrowed as for that guest. **This is cooperative**: it helps a well-meaning plugin act as the person asked; it

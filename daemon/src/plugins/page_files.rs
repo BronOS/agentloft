@@ -24,8 +24,17 @@ pub type GrantOf = Arc<dyn Fn(&Identity) -> Option<Grant> + Send + Sync>;
 /// What a `GET /v/<ticket>/…` serves.
 #[derive(Debug)]
 pub enum Got {
-    Page { bytes: Vec<u8>, path: String, paths: PagePaths },
-    Blob { bytes: Vec<u8>, kind: String },
+    Page {
+        bytes: Vec<u8>,
+        path: String,
+        paths: PagePaths,
+    },
+    /// A blob, opened: streamed to the page, never read whole into memory.
+    Blob {
+        file: std::fs::File,
+        size: u64,
+        kind: String,
+    },
 }
 
 /// Why a page's blob upload was not kept.
@@ -68,22 +77,27 @@ fn hex128(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The file `rest` (`<plugin>@<version>/<path>`) names in `record`'s package at `package`: the plugin and version
-/// in force, a plain path inside a folder some view's page is in, whose real path (links followed) stays inside that
-/// folder and is a file.
-pub fn page_file(record: &PluginRecord, package: &Path, rest: &str) -> Option<(PathBuf, String)> {
+/// The file `rest` (`<plugin>@<version>/<path>`) names in `record`'s package at `package`, opened: the plugin and
+/// version in force, a plain path inside a folder some view's page is in, whose real path (links followed) stays inside
+/// that folder and inside the package (ADR 0028), and is a file. Opened beneath the package through the fence, so a
+/// link swapped in after the check leads nowhere (S22).
+pub fn page_file(record: &PluginRecord, package: &Path, rest: &str) -> Option<(std::fs::File, String)> {
+    use crate::plugins::fence::{RelPath, Root};
     let (at, path) = rest.split_once('/')?;
     if at != format!("{}@{}", record.id.0, record.manifest.version) || !plain(path) {
         return None;
     }
-    let package = package.canonicalize().ok()?;
-    let real = package.join(path).canonicalize().ok()?;
+    let package = Root::open(&package.canonicalize().ok()?, false, Vec::new()).ok()?;
+    let opened = package.open_at(&RelPath::parse(path).ok()?, libc::O_RDONLY).ok()?;
     let declared = record.manifest.contributes.views.iter().any(|v| {
         let folder = v.page.rsplit_once('/').map_or("", |(dir, _)| dir);
         let inside = folder.is_empty() || path.starts_with(&format!("{folder}/"));
-        inside && package.join(folder).canonicalize().is_ok_and(|root| real.starts_with(root))
+        let root =
+            RelPath::parse(folder).ok().and_then(|f| package.open_at(&f, libc::O_RDONLY | libc::O_DIRECTORY).ok());
+        inside && root.is_some_and(|root| opened.real.names().starts_with(root.real.names()))
     });
-    (declared && real.is_file()).then(|| (real, path.to_string()))
+    let file = std::fs::File::from(opened.fd);
+    (declared && file.metadata().is_ok_and(|m| m.is_file())).then(|| (file, path.to_string()))
 }
 
 impl PageFiles {
@@ -117,13 +131,12 @@ impl PageFiles {
                 return None;
             }
             let asked = BlobRef { id: id.to_string(), size: 0, kind: String::new() };
-            let (mut file, blob) = self.blobs.open(&record.id, &asked)?;
-            let mut bytes = Vec::with_capacity(blob.size as usize);
-            std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
-            return Some(Got::Blob { bytes, kind: blob.kind });
+            let (file, blob) = self.blobs.open(&record.id, &asked)?;
+            return Some(Got::Blob { file, size: u64::from(blob.size), kind: blob.kind });
         }
-        let (real, path) = page_file(&record, &package, rest)?;
-        let bytes = std::fs::read(real).ok()?;
+        let (mut file, path) = page_file(&record, &package, rest)?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
         let paths = PagePaths {
             package: format!("/v/{ticket}/{}@{}/", record.id.0, record.manifest.version),
             blobs: format!("/v/{ticket}/blob"),
@@ -133,8 +146,19 @@ impl PageFiles {
 
     /// `POST /v/<ticket>/blob?type=<kind>`: a page's upload, kept for its plugin. A guest's ticket reads only.
     pub fn put(&self, ticket: &str, kind: &str, bytes: &[u8]) -> Result<BlobRef, PutRefused> {
+        self.put_from(ticket, kind, bytes.len() as u64, &mut &bytes[..])
+    }
+
+    /// `put` of `size` bytes read from `src` as they come, none held in memory (it blocks: off the async workers).
+    pub fn put_from(
+        &self,
+        ticket: &str,
+        kind: &str,
+        size: u64,
+        src: &mut dyn std::io::Read,
+    ) -> Result<BlobRef, PutRefused> {
         let record = self.putter(ticket)?;
-        self.blobs.put(&record.id, kind, bytes).map_err(PutRefused::Refused)
+        self.blobs.put_from(&record.id, kind, size, src).map_err(PutRefused::Refused)
     }
 
     /// Whether `ticket`'s page may put a blob now: what the upload route asks before it reads a byte of the body.

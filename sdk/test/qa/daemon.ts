@@ -3,7 +3,7 @@
 // typed client hides on purpose (the order of text and binary frames, event sequence numbers).
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -65,30 +65,65 @@ export async function startDaemon(options: Options = {}): Promise<Daemon> {
   const exited = new Promise<number | null>((r) =>
     proc.once('exit', (code) => {
       // A program its terminals started may still be writing there: a folder left behind is no failure.
-      for (const folder of [data, dir]) {
-        try {
-          rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
-        } catch {}
-      }
+      for (const folder of [data, dir]) removeTree(folder)
       r(code)
     }),
   )
-  const line = await new Promise<string>((resolve, reject) => {
-    createInterface({ input: proc.stdout! }).once('line', resolve)
-    proc.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening: ${stderr.join('\n')}`)))
+  // A start that stalls or fails is bounded and takes its daemon with it: a daemon left running keeps this test file's
+  // process alive, and the runner then waits for the file for good instead of reporting the failure.
+  let timer: NodeJS.Timeout | undefined
+  const stalled = new Promise<never>((_, reject) => {
+    const late = () => reject(new Error(`the daemon was not ready in ${START_MS} ms:\n${stderr.join('\n')}`))
+    timer = setTimeout(late, START_MS)
   })
-  const url = `ws://${line.slice('listening '.length)}/ws`
-  const owner = ownerToken(data)
-  // The setup's own connection is closed before any test runs, so no test sees an extra viewer.
-  const setup = await Client.connect(url, owner)
-  const projects = { p1: await addProject(setup, folders.p1), p2: await addProject(setup, folders.p2) }
-  const tokens = {
-    owner,
-    reader: await guestToken(setup, projects.p1),
-    strangerR: await guestToken(setup, projects.p2),
+  try {
+    const listening = new Promise<string>((resolve, reject) => {
+      createInterface({ input: proc.stdout! }).once('line', resolve)
+      proc.once('exit', (code) => reject(new Error(`daemon exited (${code}) before listening: ${stderr.join('\n')}`)))
+    })
+    // The loser of each race settles later, when the daemon is killed: not an unhandled rejection.
+    listening.catch(() => {})
+    const line = await Promise.race([stalled, listening])
+    const url = `ws://${line.slice('listening '.length)}/ws`
+    const owner = ownerToken(data)
+    const ready = async () => {
+      // The setup's own connection is closed before any test runs, so no test sees an extra viewer.
+      const setup = await Client.connect(url, owner)
+      try {
+        const projects = { p1: await addProject(setup, folders.p1), p2: await addProject(setup, folders.p2) }
+        const reader = await guestToken(setup, projects.p1)
+        const strangerR = await guestToken(setup, projects.p2)
+        return { projects, tokens: { owner, reader, strangerR } }
+      } finally {
+        setup.close()
+      }
+    }
+    const setUp = ready()
+    setUp.catch(() => {})
+    const { projects, tokens } = await Promise.race([stalled, setUp])
+    return { url, dir, data, proc, stderr, exited, stop: () => proc.stdin?.end(), tokens, projects, folders }
+  } catch (e) {
+    proc.kill('SIGKILL')
+    throw e
+  } finally {
+    clearTimeout(timer)
   }
-  setup.close()
-  return { url, dir, data, proc, stderr, exited, stop: () => proc.stdin?.end(), tokens, projects, folders }
+}
+
+/** How long a daemon may take to listen and answer the setup's calls. */
+const START_MS = 30_000
+
+/** Removes a folder the daemon wrote. A plugin host's runtime is installed read-only: the folders get their write bit
+ * back first, or the removal stops at them and leaves the data folder in /tmp. */
+function removeTree(folder: string): void {
+  const writable = (d: string) => {
+    chmodSync(d, 0o700)
+    for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) writable(join(d, e.name))
+  }
+  try {
+    writable(folder)
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
+  } catch {}
 }
 
 export async function until(what: string, ok: () => boolean, ms = 10_000): Promise<void> {

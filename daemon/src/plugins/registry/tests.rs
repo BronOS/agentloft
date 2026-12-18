@@ -196,6 +196,26 @@ fn uninstall_keeps_data_unless_asked() {
     assert!(dir.path().join("plugin.json").exists(), "a linked folder is never deleted");
 }
 
+/// A plugin's log ends with its uninstall when its data is kept, and goes with its data when that is deleted.
+#[test]
+fn an_uninstall_ends_or_removes_the_plugins_log() {
+    use crate::plugins::log::{PluginLog, Source};
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let logs = w.plugins.dirs().logs.clone();
+    let mut log = PluginLog::open(&logs, &id("dev.a.b")).unwrap();
+    log.write(crate::ports::Time(0), None, Source::Stderr, "hello");
+    drop(log);
+    std::fs::write(logs.join("dev.a.b.log.1"), "older\n").unwrap();
+    w.plugins.uninstall(&id("dev.a.b"), false).unwrap();
+    let text = std::fs::read_to_string(logs.join("dev.a.b.log")).unwrap();
+    assert!(text.lines().last().unwrap().ends_with("agentloft uninstalled"), "{text}");
+    link(&w, dir.path(), None);
+    w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
+    assert!(!logs.join("dev.a.b.log").exists() && !logs.join("dev.a.b.log.1").exists(), "its log went with its data");
+}
+
 /// Deleting the data fails half way (the secret store cannot be written): the plugin stays installed and listed,
 /// its secrets stay, and the uninstall can be tried again; nothing is left that a later install of the id could read.
 #[test]
@@ -256,7 +276,8 @@ fn a_revoked_commit_is_refused_at_stage_and_install() {
     let index = super::super::index::Index { revoked: vec![revoked], ..Default::default() };
     *w.plugins.index.lock().unwrap() =
         Some(IndexCache { index, commit: "i1".into(), url: "https://example.dev/i".into(), at: 0 });
-    let source = |commit: &str| PluginSource::Git {
+    let source = |commit: &str| PluginSource::Index {
+        id: "dev.a.b".into(),
         url: "https://example.dev/p".into(),
         tag: "v1".into(),
         commit: commit.into(),
@@ -274,6 +295,9 @@ fn a_revoked_commit_is_refused_at_stage_and_install() {
     assert!(w.plugins.install(install("c0ffee")).is_err(), "not at approval either");
     assert!(w.plugins.row(&id("dev.a.b")).is_none());
     assert!(w.plugins.judge_stage(&manifest, &source("beef")).is_ok(), "another commit is not revoked");
+    let elsewhere =
+        PluginSource::Git { url: "https://example.dev/fork".into(), tag: "v1".into(), commit: "c0ffee".into() };
+    assert!(w.plugins.judge_stage(&manifest, &elsewhere).is_ok(), "git from a repo the index does not name is not its");
 }
 
 /// A linked folder edited wider and then put back to what was approved is approved again: nothing waits.

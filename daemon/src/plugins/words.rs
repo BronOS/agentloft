@@ -63,7 +63,6 @@ pub struct Caps {
     /// Services used or collected.
     pub uses: Vec<String>,
     pub commands: Vec<String>,
-    pub guests_aware: bool,
     /// Whether it has any view (a page).
     pub views: bool,
 }
@@ -254,9 +253,6 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
             None,
         ));
     }
-    if caps.guests_aware {
-        out.push(line("guests".into(), Tone::Other, "users", vec![t("Can be shown to guests you invite")], None));
-    }
     for cmd in &caps.commands {
         out.push(line(
             format!("cmd:{cmd}"),
@@ -276,12 +272,14 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
 pub fn caps(m: &Manifest) -> Caps {
     let c = &m.capabilities;
     let services = m.contributes.services.as_ref();
-    let mut uses: Vec<String> = services.map(|s| s.uses.keys().cloned().collect()).unwrap_or_default();
-    for name in services.map(|s| s.collects.clone()).unwrap_or_default() {
-        if !uses.contains(&name) {
-            uses.push(name);
-        }
-    }
+    // Each name once, in the order first seen (a set, not a scan of the list for each name).
+    let mut seen = BTreeSet::new();
+    let uses: Vec<String> = services
+        .into_iter()
+        .flat_map(|s| s.uses.keys().chain(s.collects.iter()))
+        .filter(|name| seen.insert(name.as_str()))
+        .cloned()
+        .collect();
     Caps {
         run: c.run.clone(),
         files: c
@@ -295,7 +293,6 @@ pub fn caps(m: &Manifest) -> Caps {
         provides: services.map(|s| s.provides.keys().cloned().collect()).unwrap_or_default(),
         uses,
         commands: m.contributes.commands.iter().map(|c| c.name.clone()).collect(),
-        guests_aware: m.guests.as_ref().is_some_and(|g| g.aware),
         views: !m.contributes.views.is_empty(),
     }
 }
@@ -451,6 +448,11 @@ pub fn widening_lines(old: &Caps, new: &Caps) -> Vec<Line> {
             run_line(added(&new.run, &old.run))
         } else if let Some(root) = l.key.strip_prefix("read:") {
             (!had.contains(&l.key) && !had.contains(&format!("write:{root}"))).then_some(l)
+        } else if l.key == "net:$setting" || l.key == "run:$setting" {
+            // One line words every setting a host or a program comes from, but each is its own grant (a value saved
+            // there earlier joins at once): a setting not named before makes the line new again.
+            let (now, before) = if l.key == "net:$setting" { (&new.net, &old.net) } else { (&new.run, &old.run) };
+            now.iter().any(|r| setting(r) && !before.contains(r)).then_some(l)
         } else {
             (l.key != "none" && !had.contains(&l.key)).then_some(l)
         };
@@ -526,7 +528,6 @@ mod tests {
             provides: s(&["reviewer"]),
             uses: s(&["editor"]),
             commands: s(&["review"]),
-            guests_aware: true,
             views: true,
         }
     }
@@ -554,7 +555,6 @@ mod tests {
                 "Other Offer files for you to download",
                 "Other Share data with plugins that use `reviewer`",
                 "Other Read what other plugins provide as `editor`",
-                "Other Can be shown to guests you invite",
                 "Other Add the command `aloft review`; your agents can run it",
             ]
         );
@@ -654,7 +654,6 @@ mod tests {
             files: vec![Files { root: "$project".into(), write: true, also: vec![] }],
             net: s(&["api.github.com", "uploads.github.com"]),
             protocol: r(&["notify", "links.open"]),
-            guests_aware: true,
             ..old.clone()
         };
         assert_eq!(
@@ -664,7 +663,6 @@ mod tests {
                 "Write new Read and change files in this project",
                 "Net new Connect to `uploads.github.com`",
                 "Other new Open links in your browser when you click",
-                "Other new Can be shown to guests you invite",
             ]
         );
         assert_eq!(
@@ -743,5 +741,27 @@ mod scope_tests {
         assert!(said.contains("every project"), "{said}");
         assert!(widening(&at("app"), &at("project")).is_empty(), "narrower is no widening");
         assert!(widening(&at("app"), &at("app")).is_empty());
+    }
+
+    fn with(caps: serde_json::Value) -> Manifest {
+        serde_json::from_value(serde_json::json!({
+            "api": 2, "id": "dev.a.b", "name": "B", "version": "1.0.0", "sdk": "^1.0", "scope": "app", "main": "main.ts",
+            "capabilities": caps
+        }))
+        .unwrap()
+    }
+
+    /// One more setting a host or a program comes from is one more grant (a value saved there earlier joins Deno's
+    /// flags at once), though the line that words them is the same: the update asks.
+    #[test]
+    fn another_setting_reference_is_a_widening() {
+        let one = with(serde_json::json!({ "net": ["$setting:host1"], "run": ["$setting:lsp"] }));
+        let two_hosts =
+            with(serde_json::json!({ "net": ["$setting:host1", "$setting:host2"], "run": ["$setting:lsp"] }));
+        let two_runs = with(serde_json::json!({ "net": ["$setting:host1"], "run": ["$setting:lsp", "$setting:fmt"] }));
+        assert!(!widening(&one, &two_hosts).is_empty(), "a second host setting");
+        assert!(!widening(&one, &two_runs).is_empty(), "a second program setting");
+        assert!(widening(&two_hosts, &one).is_empty(), "one fewer is no widening");
+        assert!(widening(&one, &one).is_empty());
     }
 }

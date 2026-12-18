@@ -102,7 +102,12 @@ pub fn register(r: &mut Router<State>) {
         if key.project.as_ref().is_some_and(|mine| mine != &project) {
             return Err(refuse("another project's terminal"));
         }
-        if !s.plugins.registry.record(&key.plugin).is_some_and(|r| r.on.contains(&project)) {
+        // The live grant (as the router judged it): the projects it is on in that still exist.
+        let on = match s.model.grant(&caller.identity) {
+            Some(crate::access::Grant::Plugin(p)) => p.on.contains(&project),
+            _ => false,
+        };
+        if !on {
             return Err(refuse("the plugin is not on in that project"));
         }
         // Inside a grant, through the fence a child's `cwd` passes (D86), and in the terminal's own project.

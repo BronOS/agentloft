@@ -305,7 +305,24 @@ fn admit<M: Method, S: Lookup>(
     let grant = state.grant(&caller.identity).map(|g| g.caused_by(cause.as_ref()));
     let resolved = state.resolve(&target);
     match (&grant, &resolved) {
-        (Some(grant), Some(r)) if allows(grant, M::CAPABILITY, r) => Ok((target, cause)),
+        (Some(grant), Some(r)) if allows(grant, M::CAPABILITY, r) => {
+            // A guest's act stays in the guest's project (S41), whatever else the backend's own grant reaches. Past
+            // the grant check, so it tells the caller nothing about what exists.
+            let there = match r {
+                crate::access::Resolved::Project(p) | crate::access::Resolved::Terminal { project: p, .. } => Some(p),
+                crate::access::Resolved::View { project, .. } => project.as_ref(),
+                crate::access::Resolved::None | crate::access::Resolved::Plugin(_) => None,
+            };
+            if let (Some(from), Some(p)) = (cause.as_ref().filter(|f| f.is_guest()), there)
+                && from.project.as_ref() != Some(p)
+            {
+                crate::audit::refused(caller.connection, &caller.identity, M::NAME, M::CAPABILITY, &target, true);
+                return Err(
+                    wire(ErrorCode::Refused, "a guest's act stays in the guest's project").because("otherProject")
+                );
+            }
+            Ok((target, cause))
+        }
         _ => refuse(resolved.is_some()),
     }
 }
@@ -1169,5 +1186,38 @@ mod tests {
         // Reading is not narrowed.
         let read = json!({"root": root, "path": "x"});
         assert!(!refused("host.files.read", &read, 5));
+    }
+
+    /// S41: a call a guest's act caused stays in the guest's project. A backend on in two projects, answering a guest
+    /// of p1, is refused (`otherProject`) a target in p2, though its own grant reaches p2. The same call for the
+    /// owner passes, and so does the guest's own project.
+    #[tokio::test]
+    async fn a_guest_cause_stays_in_the_guests_project() {
+        use agentloft_protocol::{CallFrom, CallId, FromPrincipal, GuestAccess};
+        let hosts = Arc::new(crate::plugins::fake::RecordingHosts::default());
+        let rights = crate::access::Rights { files_read: true, ..Default::default() };
+        let record = crate::plugins::record::test_record("a", PluginScope::App, &["p1", "p2"], rights);
+        let f = crate::state::fake_with_plugins(&["p1", "p2"], vec![record], hosts.clone());
+        let key = crate::plugins::ports::HostKey { plugin: PluginId("a".into()), project: None };
+        let from = |principal| CallFrom {
+            principal,
+            client: Some(1),
+            project: Some(ProjectId("p1".into())),
+            chain: vec![],
+            guest: None,
+        };
+        hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
+        hosts.pend(key, CallId(6), from(FromPrincipal::Owner));
+        let r = crate::router();
+        let c = caller(&f.state, app("a"));
+        let read = |project: &str, call: u32| {
+            let params = json!({"root": {"kind": "project", "project": project}, "path": "x"});
+            r.handle(&f.state, &c, "host.files.read", params, Ask { cause: Some(call), timeout_ms: None }).answer
+        };
+        let Answer::Now(Err(e)) = read("p2", 5) else { panic!("refused") };
+        assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("otherProject")), "{e:?}");
+        let passes = |a: Answer| !matches!(a, Answer::Now(Err(ref e)) if e.code == ErrorCode::Refused);
+        assert!(passes(read("p1", 5)), "the guest's own project");
+        assert!(passes(read("p2", 6)), "the owner's act reaches p2");
     }
 }

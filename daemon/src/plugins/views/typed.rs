@@ -20,8 +20,9 @@ pub fn may_use(record: &PluginRecord, kind: &str) -> bool {
         return false;
     }
     let c = &record.manifest.contributes;
-    if owner == record.id.0 {
-        return c.overlay_types.iter().any(|t| t.name == name);
+    // An owner with a '.' is a plugin id, never a service (service names have none): only that plugin's own (S19).
+    if owner == record.id.0 || owner.contains('.') {
+        return owner == record.id.0 && c.overlay_types.iter().any(|t| t.name == name);
     }
     c.services.as_ref().is_some_and(|s| {
         s.provides.contains_key(owner) || s.uses.contains_key(owner) || s.collects.iter().any(|n| n == owner)
@@ -102,6 +103,16 @@ mod tests {
             "a service it does not"
         );
         assert_eq!(open(&plugin("dev.a", "nope"), "nope", json!({})).unwrap_err().code, ErrorCode::Refused);
+    }
+
+    /// S19: an owner shaped like a plugin id is only that plugin, even for a manifest that names it as a service.
+    #[test]
+    fn a_plugin_ids_type_is_never_a_services() {
+        let mut r = plugin("dev.a", "dev.b/item");
+        let mut m = serde_json::to_value(&*r.manifest).unwrap();
+        m["contributes"]["services"] = json!({ "uses": { "dev.b": "^1.0" } });
+        r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+        assert!(!may_use(&r, "dev.b/item"), "dev.b's own type");
     }
 
     #[test]

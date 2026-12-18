@@ -18,7 +18,7 @@ import { createActions, projectWindow, type ActionDeps, type Actions } from './a
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
-import { PluginNoticeList, PluginNotices, runEffect, type Reveal } from '../plugins/notices.tsx'
+import { noticeHere, PluginNoticeList, PluginNotices, runEffect, type Reveal } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
@@ -309,7 +309,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       off()
       off = () => {}
       if (!c) return
-      const a = c.on('notice.show', (d) => notices.show(names().get(d.plugin) ?? d.plugin, d.text, d.level))
+      const a = c.on('notice.show', (d) => {
+        if (noticeHere(d, pluginWin.current.project?.id ?? null)) notices.show(names().get(d.plugin) ?? d.plugin, d.text, d.level)
+      })
       const b = c.on('client.effect', (d) => void runEffect(d, names(), notices, reveal))
       // A view this window marked not saved is being closed: the person answers here.
       const q = c.on('view.askClose', (d) => askDialog({ kind: 'closeView', placement: d.placement, ask: d.ask }))

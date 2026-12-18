@@ -148,6 +148,16 @@ describe('approving a staged plugin', () => {
     expect(o.closed()).toBe(1)
   })
 
+  it('being shown to guests is said on its own line, not as something it asks to do', () => {
+    open(staged({ guestAware: true }))
+    const asks = screen.getByText('It asks to').closest('.al-field')!
+    expect(asks.textContent).not.toMatch(/guest/i)
+    expect(screen.getByText('Its views can be shown to guests you invite, in a project where you turn that on.')).toBeTruthy()
+    cleanup()
+    open(staged())
+    expect(screen.queryByText(/shown to guests/)).toBeNull()
+  })
+
   it('a linked folder says it runs that folder’s code as you', () => {
     open(staged({ source: { kind: 'linked', path: '~/code/aloft-todo' } }))
     expect(screen.getByRole('heading', { name: 'Add Reviewer from a folder?' })).toBeTruthy()
