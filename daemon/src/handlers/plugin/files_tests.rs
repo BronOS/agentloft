@@ -170,6 +170,7 @@ pub(crate) struct Rig {
     pub router: Router<State>,
     pub dir: tempfile::TempDir,
     pub folders: Arc<Folders>,
+    pub plugin: &'static str,
     pub streams: Arc<MemStreams>,
     pub hosts: Arc<RunningHosts>,
 }
@@ -196,6 +197,17 @@ pub(crate) fn rig_full(
     rights: Rights,
     more: impl FnOnce(&mut crate::plugins::Hub) + Send + 'static,
 ) -> Rig {
+    rig_as("a", knobs, rights, more)
+}
+
+/// As [`rig_full`], the backend being `plugin` in `p1`: a test that fills the process's per-backend counters runs
+/// as its own backend, so no other test meets them.
+pub(crate) fn rig_as(
+    plugin: &'static str,
+    knobs: crate::plugins::knobs::Knobs,
+    rights: Rights,
+    more: impl FnOnce(&mut crate::plugins::Hub) + Send + 'static,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("project")).unwrap();
     std::fs::create_dir_all(dir.path().join("notes")).unwrap();
@@ -208,8 +220,8 @@ pub(crate) fn rig_full(
         .lock()
         .unwrap()
         .insert("notes".into(), Granted { path: real("notes"), write: false, also: vec![] });
-    let record = crate::plugins::record::test_record("a", PluginScope::Project, &["p1"], rights);
-    folders.records.lock().unwrap().insert("a".into(), Arc::new(record.clone()));
+    let record = crate::plugins::record::test_record(plugin, PluginScope::Project, &["p1"], rights);
+    folders.records.lock().unwrap().insert(plugin.into(), Arc::new(record.clone()));
     let streams = Arc::new(MemStreams::default());
     let hosts = Arc::new(RunningHosts::default());
     let data = real("data");
@@ -229,7 +241,7 @@ pub(crate) fn rig_full(
     fake.mem.set_plugin(Arc::new(record));
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { state: fake.state, router, dir, folders, streams, hosts }
+    Rig { state: fake.state, router, dir, folders, streams, hosts, plugin }
 }
 
 pub(crate) fn rig() -> Rig {
@@ -238,12 +250,12 @@ pub(crate) fn rig() -> Rig {
 
 impl Rig {
     pub fn caller(&self) -> Caller {
-        let who = crate::state::plugin("a", Some("p1"));
+        let who = crate::state::plugin(self.plugin, Some("p1"));
         Caller::new(who.clone(), ConnectionId(7), Outbox::new(who, self.state.clone(), Limits::default()))
     }
 
     pub fn key(&self) -> HostKey {
-        HostKey { plugin: PluginId("a".into()), project: Some(ProjectId("p1".into())) }
+        HostKey { plugin: PluginId(self.plugin.into()), project: Some(ProjectId("p1".into())) }
     }
 
     /// A call as the backend makes it, for its own work or for a pending call's cause.
@@ -666,4 +678,39 @@ async fn a_sign_in_leaves_no_token_in_the_clear_on_disk() {
     };
     let kept = crate::plugins::ports::SecretStore::get(&*store, &key).unwrap().expect("the grant is in the store");
     assert!(kept.contains("RT-SECRET"));
+}
+
+/// A backend's file caps: the 17th call in flight is `limited/busy` and the 129th watched folder `limited`, each
+/// passing again once one ends; a listing pages at 1,000, and a page above that is refused.
+#[tokio::test]
+async fn files_caps() {
+    let r = rig_as("caps", Default::default(), rights(), |_| {});
+    let key = slot_key(&r.key());
+    let root = json!({"kind": "project", "project": "p1"});
+    std::fs::write(r.path("project/f"), "x").unwrap();
+    let read = || r.call("host.files.read", json!({"root": root, "path": "f"}));
+
+    let running: Vec<_> = (0..FILES_IN_FLIGHT).map(|_| IN_FLIGHT.try_take(&key).expect("a slot")).collect();
+    let err = read().await.unwrap_err();
+    assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Limited, Some("busy")), "{err:?}");
+    drop(running);
+    read().await.unwrap();
+
+    let watch = || r.call("host.files.watch", json!({"root": root, "path": ""}));
+    let watching: Vec<_> =
+        (0..crate::plugins::watch::WATCH_MAX).map(|_| WATCHES.try_take(&key).expect("a slot")).collect();
+    let err = watch().await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Limited, "{err:?}");
+    drop(watching);
+    watch().await.unwrap();
+
+    for i in 0..1_001 {
+        std::fs::write(r.path(&format!("project/n{i:04}")), "").unwrap();
+    }
+    let page = r.call("host.files.list", json!({"root": root, "path": ""})).await.unwrap();
+    assert_eq!(page["entries"].as_array().unwrap().len(), 1_000);
+    assert!(page["next"].is_string(), "a next page");
+    let above = r.call("host.files.list", json!({"root": root, "path": "", "limit": 1_001})).await;
+    let err = above.expect_err("a page above 1,000 is refused");
+    assert_ne!(err.code, ErrorCode::Failed, "a cap's own refusal: {err:?}");
 }
