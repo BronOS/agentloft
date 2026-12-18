@@ -357,6 +357,16 @@ export default definePlugin({
         }
         return { ok: false, error: { code: 'badParams', message: `storage ${op}?` } }
       },
+      async 'local-storage'(a) {
+        // Deno's own Web Storage, beside the SDK's: what a plugin keeps there is its data too.
+        const [op, value] = a
+        try {
+          if (op === 'set') localStorage.setItem('probe', value ?? '')
+          return { ok: true, value: localStorage.getItem('probe') }
+        } catch (e) {
+          return { ok: false, error: { code: 'failed', message: String(e) } }
+        }
+      },
       async secret(a) {
         const [op, key, value] = a
         try {
