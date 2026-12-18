@@ -573,6 +573,46 @@ async fn a_lagging_follower_reads_the_backends_state() {
     );
 }
 
+/// Row 24, the actions half: a lag over a whole crash and restart reads "ready" again, but of another run (its pid
+/// and `since`): the state the old run set is cleared, as a crash seen would have.
+#[tokio::test]
+async fn a_lag_over_a_whole_restart_clears_the_old_runs_state() {
+    let w = world();
+    terminal(&w, &w.p);
+    let (tx, rx) = tokio::sync::broadcast::channel(1);
+    w.actions.follow_hosts(rx);
+    let run = |since: &str, pid| agentloft_protocol::HostStatus {
+        project: None,
+        state: agentloft_protocol::HostState::Ready,
+        pid: Some(pid),
+        since: since.into(),
+        restarts: 0,
+        holds: vec![],
+        last_exit: None,
+    };
+    let busy = |w: &World| {
+        w.actions.infos().into_iter().find(|i| i.action == "hover").unwrap().targets[0].state.busy == Some(true)
+    };
+    let yield_all = || async {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tx.send(agentloft_protocol::HostChangedData { plugin: plugin("a"), host: run("2026-12-18T10:00:00Z", 10) })
+        .unwrap();
+    yield_all().await;
+    update(&w, "hover", None, ActionState { busy: Some(true), ..Default::default() }).unwrap();
+    assert!(busy(&w));
+    // It crashed and came back while the follower lagged: all it reads is "ready", of a new run.
+    w.hosts.statuses.lock().unwrap().insert(plugin("a"), vec![run("2026-12-18T10:05:00Z", 11)]);
+    for _ in 0..3 {
+        let other = run("2026-12-18T10:00:00Z", 99);
+        tx.send(agentloft_protocol::HostChangedData { plugin: plugin("b"), host: other }).unwrap();
+    }
+    yield_all().await;
+    assert!(!busy(&w), "the old run's state is cleared");
+}
+
 #[test]
 fn a_project_backend_takes_only_its_own_state() {
     let w = world();

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use agentloft_protocol::{
     ActionChanged, ActionDecl, ActionInfo, ActionPlace, ActionPressParams, ActionState, ActionTarget, ActionTargetKind,
-    ActionTargetState, CallFrom, CallPayload, ErrorCode, HostActionsUpdateParams, HostChangedData, HostState, PluginId,
+    ActionTargetState, CallFrom, CallPayload, ErrorCode, HostActionsUpdateParams, HostChangedData, PluginId,
     PluginScope, ProjectId, WireError, reason,
 };
 use futures_util::FutureExt;
@@ -174,6 +174,8 @@ type Key = (PluginId, String);
 #[derive(Default)]
 struct Inner {
     sets: HashMap<Key, Set>,
+    /// Each backend as last told: a run that ended unseen (a lag over a restart) is told apart from the one seen.
+    seen: HashMap<HostKey, crate::plugins::views::Seen>,
     /// What clients were last told, by action (the snapshot reads it fresh; events say what changed).
     sent: BTreeMap<Key, ActionInfo>,
 }
@@ -273,16 +275,28 @@ impl Live {
         }
     }
 
-    /// Clears the state of every backend that is not running now: what a follower that lagged missed.
+    /// Every backend's state as it is now, as if just told: what a follower that lagged missed.
     fn resync_hosts(&self) {
-        let plugins: std::collections::BTreeSet<PluginId> =
-            self.inner.lock().expect("actions lock").sets.keys().map(|(p, _)| p.clone()).collect();
-        for plugin in plugins {
-            for host in self.hosts.status(&plugin) {
-                if !matches!(host.state, HostState::Starting | HostState::Ready) {
-                    self.ended(&HostKey { plugin: plugin.clone(), project: host.project });
-                }
+        for record in self.records.plugins() {
+            for host in self.hosts.status(&record.id) {
+                self.host_told(&record.id, &host);
             }
+        }
+    }
+
+    /// A backend's state: the state its run set is cleared when the run ended, seen or not (row 24).
+    fn host_told(&self, plugin: &PluginId, host: &agentloft_protocol::HostStatus) {
+        let key = HostKey { plugin: plugin.clone(), project: host.project.clone() };
+        let now = crate::plugins::views::Seen::of(host);
+        let ended = {
+            let mut inner = self.inner.lock().expect("actions lock");
+            let missed = inner.seen.get(&key).is_some_and(|before| before.ended_unseen(&now));
+            let ended = missed || !now.running();
+            inner.seen.insert(key.clone(), now);
+            ended
+        };
+        if ended {
+            self.ended(&key);
         }
     }
 
@@ -302,11 +316,8 @@ impl Live {
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
-                if matches!(change.host.state, HostState::Starting | HostState::Ready) {
-                    continue;
-                }
                 let Some(me) = me.upgrade() else { return };
-                me.ended(&HostKey { plugin: change.plugin, project: change.host.project });
+                me.host_told(&change.plugin, &change.host);
             }
         });
     }

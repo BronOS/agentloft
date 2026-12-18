@@ -22,7 +22,7 @@ use agentloft_protocol::{
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
-use super::{OpenRate, Spot, host_at};
+use super::{OpenRate, Seen, Spot, host_at};
 use crate::access::{Identity, Resolved};
 use crate::plugins::instances::{Instance, Instances, Link};
 use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Subs, Views};
@@ -85,31 +85,12 @@ struct Inner {
     crashed: HashSet<HostKey>,
     /// The number of the last `view.connect` attempt.
     last_link: u64,
+    /// Each connect on its way, by instance: its attempt, and its end for a message to wait on.
+    linking: HashMap<InstanceId, (u64, Linked)>,
 }
 
-/// A backend as last told: its state, when it got there, and its process.
-struct Seen {
-    state: HostState,
-    since: String,
-    pid: Option<u32>,
-}
-
-impl Seen {
-    fn running(&self) -> bool {
-        matches!(self.state, HostState::Starting | HostState::Ready)
-    }
-
-    /// Whether `now`, running, is another run than this one, also running: its end and start were missed (a follower
-    /// that lagged over a whole restart, row 24). A run's pid holds while it lives, and its `since` holds within a
-    /// state; a ready run never starts again.
-    fn ended_unseen(&self, now: &Seen) -> bool {
-        self.running()
-            && now.running()
-            && ((self.pid.is_some() && now.pid.is_some() && self.pid != now.pid)
-                || (self.state == now.state && self.since != now.since)
-                || (self.state == HostState::Ready && now.state == HostState::Starting))
-    }
-}
+/// A connect's end, for any number of waiters.
+type Linked = futures_util::future::Shared<BoxFuture<'static, ()>>;
 
 /// A placement's handle. Sub ids start again on each run, so a handle is good only on the run that took it.
 struct Handle {
@@ -311,7 +292,7 @@ impl Live {
         let current = self.hosts.subs(&key);
         let replay = {
             let mut inner = self.inner();
-            let now = Seen { state, since: change.host.since.clone(), pid: change.host.pid };
+            let now = Seen::of(&change.host);
             let missed = inner.hosts.get(&key).is_some_and(|before| before.ended_unseen(&now));
             let before = inner.hosts.insert(key.clone(), now);
             let was_running = before.as_ref().is_some_and(Seen::running);
@@ -358,15 +339,35 @@ impl Live {
     /// The page holds the backend either way, so "Start again" starts a backend a page waits for. A backend not ready
     /// drops notifications, so once the connect is answered what changed meanwhile follows: a page gone is
     /// disconnected, one shown or hidden is told so. A failed connect is tried again by the next run that is ready.
-    fn connect(&self, key: &HostKey, instance: InstanceId) {
-        if let Some(linking) = self.linking(key, instance) {
-            tokio::spawn(linking);
-        }
+    fn connect(&self, key: &HostKey, instance: InstanceId) -> Option<Linked> {
+        let (attempt, work) = self.linking(key, instance)?;
+        let (done, ended) = tokio::sync::oneshot::channel::<()>();
+        let ended: Linked = futures_util::FutureExt::shared(Box::pin(async move {
+            let _ = ended.await;
+        }) as BoxFuture<'static, ()>);
+        self.inner().linking.insert(instance, (attempt, ended.clone()));
+        let me = self.clone();
+        // Its own task: a caller that waits on it and is cancelled never takes the connect with it (should 3).
+        tokio::spawn(async move {
+            work.await;
+            let mut inner = me.inner();
+            if inner.linking.get(&instance).is_some_and(|(a, _)| *a == attempt) {
+                inner.linking.remove(&instance);
+            }
+            drop(inner);
+            drop(done);
+        });
+        Some(ended)
+    }
+
+    /// The connect on its way for `instance`, if any.
+    fn connecting(&self, instance: InstanceId) -> Option<Linked> {
+        self.inner().linking.get(&instance).map(|(_, ended)| ended.clone())
     }
 
     /// [`connect`](Self::connect)'s work, as a future the caller runs: `None` when a connect is already on its way or
     /// failed at once.
-    fn linking(&self, key: &HostKey, instance: InstanceId) -> Option<BoxFuture<'static, ()>> {
+    fn linking(&self, key: &HostKey, instance: InstanceId) -> Option<(u64, BoxFuture<'static, ()>)> {
         let found = {
             let mut inner = self.inner();
             inner.last_link += 1;
@@ -391,40 +392,43 @@ impl Live {
         let params = if guest { None } else { r.params.clone() };
         let what = CallPayload::ViewConnect { instance, placement, view: r.view.clone(), host, params, shown };
         let (me, key) = (self.clone(), key.clone());
-        Some(Box::pin(async move {
-            let answered =
-                me.hosts.call(key.clone(), what, Some(from), Instant::now() + CONNECT_DEADLINE).await.is_ok();
-            let unheld = me.inner().instances.by_id(instance).is_some_and(|i| i.hold.is_none());
-            let guard = if unheld { me.hosts.hold(&key, HoldKind::View(instance)).ok() } else { None };
-            // Kept by the instance while it lives; dropped (released) here, outside the lock, when it ended meanwhile.
-            let (now, unused) = {
-                let mut inner = me.inner();
-                match inner.instances.by_id(instance) {
-                    None => (Some(None), guard),
-                    Some(i) => {
-                        let unused = if i.hold.is_none() {
-                            i.hold = guard;
-                            None
-                        } else {
-                            guard
-                        };
-                        // A run that ended meanwhile reset the link: the next ready run connects it.
-                        let mine = i.link == Link::Connecting(attempt);
-                        if mine {
-                            i.link = if answered { Link::Connected } else { Link::None };
+        Some((
+            attempt,
+            Box::pin(async move {
+                let answered =
+                    me.hosts.call(key.clone(), what, Some(from), Instant::now() + CONNECT_DEADLINE).await.is_ok();
+                let unheld = me.inner().instances.by_id(instance).is_some_and(|i| i.hold.is_none());
+                let guard = if unheld { me.hosts.hold(&key, HoldKind::View(instance)).ok() } else { None };
+                // Kept by the instance while it lives; dropped (released) here, outside the lock, when it ended meanwhile.
+                let (now, unused) = {
+                    let mut inner = me.inner();
+                    match inner.instances.by_id(instance) {
+                        None => (Some(None), guard),
+                        Some(i) => {
+                            let unused = if i.hold.is_none() {
+                                i.hold = guard;
+                                None
+                            } else {
+                                guard
+                            };
+                            // A run that ended meanwhile reset the link: the next ready run connects it.
+                            let mine = i.link == Link::Connecting(attempt);
+                            if mine {
+                                i.link = if answered { Link::Connected } else { Link::None };
+                            }
+                            ((mine && answered).then_some(Some(i.shown)), unused)
                         }
-                        ((mine && answered).then_some(Some(i.shown)), unused)
                     }
+                };
+                drop(unused);
+                match now {
+                    Some(None) if answered => me.hosts.notify(&key, CallPayload::ViewDisconnect { instance }, None),
+                    Some(Some(true)) if !shown => me.hosts.notify(&key, CallPayload::ViewShown { instance }, None),
+                    Some(Some(false)) if shown => me.hosts.notify(&key, CallPayload::ViewHidden { instance }, None),
+                    _ => {}
                 }
-            };
-            drop(unused);
-            match now {
-                Some(None) if answered => me.hosts.notify(&key, CallPayload::ViewDisconnect { instance }, None),
-                Some(Some(true)) if !shown => me.hosts.notify(&key, CallPayload::ViewShown { instance }, None),
-                Some(Some(false)) if shown => me.hosts.notify(&key, CallPayload::ViewHidden { instance }, None),
-                _ => {}
-            }
-        }))
+            }),
+        ))
     }
 
     fn link_failed(&self, instance: InstanceId, attempt: u64) {
@@ -1003,8 +1007,13 @@ impl Views for Live {
         let deadline = if p.req.is_some() { deadline } else { deadline.min(Instant::now() + MESSAGE_DEADLINE) };
         let what = CallPayload::ViewMessage { instance: p.instance, data: p.data, gesture: p.gesture, req: p.req };
         // A run that does not know the page yet is told it first (should 6): the message would start a cold
-        // backend, and reach it before the connect its ready sends.
-        let linking = if known == Link::None { self.linking(&key, p.instance) } else { None };
+        // backend, and reach it before the connect its ready sends. A connect on its way is waited for too. The
+        // connect runs in its own task, so a cancelled message leaves it running (should 3).
+        let linking = match known {
+            Link::Connected => None,
+            Link::None => self.connect(&key, p.instance),
+            Link::Connecting(_) => self.connecting(p.instance),
+        };
         let hosts = self.hosts.clone();
         async move {
             if let Some(linking) = linking {
