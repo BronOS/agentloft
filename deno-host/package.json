@@ -1,0 +1,5 @@
+{
+  "name": "@agentloft/deno-host",
+  "private": true,
+  "type": "module"
+}
