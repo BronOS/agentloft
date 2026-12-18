@@ -1039,7 +1039,7 @@ mod tests {
         assert_eq!(r.dispatch(&s, &c, "view.attach", json!({"placement": 99})).unwrap_err().code, ErrorCode::Refused);
         let status = |p: &str| json!({"plugin": p});
         assert_eq!(r.dispatch(&s, &c, "plugin.status", status("nope")).unwrap_err().code, ErrorCode::Refused);
-        assert_eq!(r.dispatch(&s, &c, "plugin.status", status("a")).unwrap_err().code, ErrorCode::Unavailable);
+        assert!(r.dispatch(&s, &c, "plugin.status", status("a")).is_ok());
     }
 
     /// A request's after-work runs on its own answer: a sync call's runs when that call is answered, whatever
