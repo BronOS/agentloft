@@ -102,12 +102,21 @@ pub fn targets_in(record: &PluginRecord, decl: &ActionDecl, project: &ProjectId,
     out
 }
 
-/// A backend's settings for one action: on every target (per project, or none: everywhere), and per target with the
-/// project of the backend that set it (none: the app's backend).
+/// A backend's settings for one action: on every target (per project, or none: everywhere), and per target in one
+/// project (a typed overlay's data can be the same in two) with the project of the backend that set it (none: the
+/// app's backend).
 #[derive(Debug, Clone, Default)]
 struct Set {
     all: BTreeMap<Option<ProjectId>, ActionState>,
-    per: Vec<(ActionTarget, Option<ProjectId>, ActionState)>,
+    per: Vec<PerTarget>,
+}
+
+#[derive(Debug, Clone)]
+struct PerTarget {
+    target: ActionTarget,
+    at: ProjectId,
+    by: Option<ProjectId>,
+    state: ActionState,
 }
 
 /// `over`'s fields where it sets one, else `under`'s.
@@ -134,7 +143,7 @@ impl Set {
             }
             Some(project) => {
                 self.all.remove(&Some(project.clone()));
-                self.per.retain(|(_, by, _)| by.as_ref() != Some(project));
+                self.per.retain(|t| t.by.as_ref() != Some(project));
             }
         }
         before != (self.all.len(), self.per.len())
@@ -146,8 +155,8 @@ impl Set {
         let empty = ActionState::default();
         let mut s =
             merged(self.all.get(&None).unwrap_or(&empty), self.all.get(&Some(project.clone())).unwrap_or(&empty));
-        if let Some((_, _, own)) = self.per.iter().find(|(t, _, _)| t == target) {
-            s = merged(&s, own);
+        if let Some(own) = self.per.iter().find(|t| &t.target == target && &t.at == project) {
+            s = merged(&s, &own.state);
         }
         s.label = s.label.filter(|l| !l.is_empty());
         s.badge = s.badge.filter(|b| !b.is_empty());
@@ -320,7 +329,11 @@ impl Live {
                 let mut targets = Vec::new();
                 for project in &record.on {
                     for target in targets_in(&record, decl, project, &w) {
-                        targets.push(ActionTargetState { state: set.on(project, &target), target });
+                        targets.push(ActionTargetState {
+                            state: set.on(project, &target),
+                            target,
+                            project: Some(project.clone()),
+                        });
                     }
                 }
                 let info = ActionInfo {
@@ -347,7 +360,9 @@ impl Live {
             let now = self.world_infos(&inner.sets);
             for (key, set) in inner.sets.iter_mut() {
                 let live = now.get(key).map(|(i, _)| &i.targets);
-                set.per.retain(|(t, _, _)| live.is_some_and(|ts| ts.iter().any(|x| &x.target == t)));
+                set.per.retain(|t| {
+                    live.is_some_and(|ts| ts.iter().any(|x| x.target == t.target && x.project.as_ref() == Some(&t.at)))
+                });
             }
             inner.sets.retain(|key, _| now.contains_key(key));
             let gone: Vec<Key> = inner.sent.keys().filter(|k| !now.contains_key(*k)).cloned().collect();
@@ -382,7 +397,7 @@ impl Live {
         let set = inner.sets.get(&key).unwrap_or(&empty);
         targets_in(record, decl, project, &w)
             .into_iter()
-            .map(|target| ActionTargetState { state: set.on(project, &target), target })
+            .map(|target| ActionTargetState { state: set.on(project, &target), target, project: Some(project.clone()) })
             .collect()
     }
 
@@ -459,15 +474,27 @@ impl Actions for Live {
             let key = (record.id.clone(), decl.id.clone());
             match p.target {
                 Some(target) => {
-                    if !projects.iter().any(|pr| self.shown_in(&record, &decl, pr).iter().any(|t| t.target == target)) {
+                    let at: Vec<ProjectId> = projects
+                        .iter()
+                        .filter(|pr| self.shown_in(&record, &decl, pr).iter().any(|t| t.target == target))
+                        .cloned()
+                        .collect();
+                    if at.is_empty() {
                         return Err(refused("the action does not show on that target"));
                     }
                     let mut inner = self.inner.lock().expect("actions lock");
                     let set = inner.sets.entry(key).or_default();
-                    match set.per.iter_mut().find(|(t, _, _)| *t == target) {
-                        // A target is one project's: the one backend that serves it set it before.
-                        Some((_, _, s)) => *s = merged(s, &state),
-                        None => set.per.push((target, by.project.clone(), state)),
+                    for at in at {
+                        match set.per.iter_mut().find(|t| t.target == target && t.at == at) {
+                            // A target in a project is that project's: the one backend that serves it set it before.
+                            Some(t) => t.state = merged(&t.state, &state),
+                            None => set.per.push(PerTarget {
+                                target: target.clone(),
+                                at,
+                                by: by.project.clone(),
+                                state: state.clone(),
+                            }),
+                        }
                     }
                 }
                 None => {

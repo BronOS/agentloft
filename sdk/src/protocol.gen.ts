@@ -904,7 +904,12 @@ export type ActionState = { hidden?: boolean, disabled?: boolean, pressed?: bool
  */
 label?: string, badge?: string, };
 
-export type ActionTargetState = { target: ActionTarget, hidden?: boolean, disabled?: boolean, pressed?: boolean, busy?: boolean, 
+export type ActionTargetState = { target: ActionTarget, 
+/**
+ * The project the target is in: a typed overlay's data can be the same in two projects, with its own state in
+ * each.
+ */
+project?: ProjectId, hidden?: boolean, disabled?: boolean, pressed?: boolean, busy?: boolean, 
 /**
  * Replaces the manifest's label (plain text, capped).
  */
