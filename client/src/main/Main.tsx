@@ -3,13 +3,13 @@
 // The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
-import type { ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
+import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
-import { panes, topOf } from '@agentloft/sdk/layout.ts'
+import { panes, topOf, topOfView } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { HereContext, useApp, WinContext, type Ask, type Here, type Win } from '../context.ts'
-import { listen, setWhere } from '../keys.ts'
+import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
+import { listen, setWhere, type PluginKeyRun } from '../keys.ts'
 import { navigate } from '../router.ts'
 import { focus } from '../terminal/focus.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
@@ -17,14 +17,19 @@ import { toast, Toasts } from '../ui/toast.tsx'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
+import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
+import { PluginNoticeList, PluginNotices, runEffect, type Reveal } from '../plugins/notices.tsx'
+import { coreRows, pluginRows } from '../plugins/Palette.tsx'
+import { Hosts } from '../plugins/frames.ts'
+import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
-import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
-import { panelCommands, Panels } from './Panels.tsx'
+import { openEntryByKey, overlayCommands, Overlays, showFromMark } from './Overlays.tsx'
+import { panelCommands, Panels, showDocked } from './Panels.tsx'
 import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
-import { guestSelection, selection, successorOf } from './tabs.ts'
+import { guestSelection, selection, successorOf, viewName } from './tabs.ts'
 
-const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] }
+const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
 const notice = (text: string, opts?: { error?: boolean }) => toast(text, opts ?? {})
 
@@ -52,11 +57,11 @@ function viewOf(first: Layout, start: number | null, restore?: Restore): { view:
   }
 }
 
-export function Main({ route }: { route: { project?: string; terminal?: number } }) {
+export function Main({ route }: { route: { project?: string; terminal?: number; view?: number } }) {
   const app = useApp()
   const { session, model, guest } = app
   // A guest sees the one project shared with it, whether or not the host has it open.
-  const { project, tab } = guest ? guestSelection(model, route.terminal) : selection(model, route)
+  const { project, tab } = guest ? guestSelection(model, route.terminal, route.view) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
   // A panel shows once the person opened it, or when it holds programs and this device did not hide it last time.
@@ -75,16 +80,20 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   const go = (p: string | undefined, terminal?: number) => {
     navigate(guest ? { page: 'guest', ...(terminal === undefined ? {} : { terminal }) } : { page: 'main', ...(p ? { project: p } : {}), ...(terminal === undefined ? {} : { terminal }) })
   }
+  /** Shows a plugin view's tab: the address names it, as it names a terminal's. */
+  const goView = (p: string, view: number) => navigate(guest ? { page: 'guest', view } : { page: 'main', project: p, view })
 
   /** A tab this page just opened and switched to, and the tab the person was on: if the new tab closes by itself
    * before the person goes anywhere else (a command that exits at once), the view goes back there. */
   const cameFrom = useRef<{ opened: number; from: number } | null>(null)
 
   /** A tab picked by a person (the tab list, the finder): shown, with the keys going to it. */
-  const pick = (projectId: string, terminal: number) => {
+  const pick = (projectId: string, leaf: Leaf) => {
     cameFrom.current = null
-    go(projectId, terminal)
-    focusTerminal(terminal)
+    if (typeof leaf === 'number') {
+      go(projectId, leaf)
+      focusTerminal(leaf)
+    } else goView(projectId, leaf.view)
   }
 
   /** The layout now and the one before, so a terminal just gone from it still has a place to give way from. */
@@ -96,7 +105,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   }, [layout])
   /** What takes a terminal's place in the tab row: its group's or split's next member, else the previous, else the
    * next tab, else the previous (the view's own rule, so the address follows what the view shows). */
-  const placeOf = (terminal: number): number | null => {
+  const placeOf = (terminal: number): Leaf | null => {
     const { now: l, was } = seen.current
     return successorOf(topOf(l, terminal) ? l : was, terminal, shownNow.current)
   }
@@ -202,14 +211,25 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     shownNow.current = viewed.view.shown
     return viewed.view.onChange(() => (shownNow.current = viewed.view.shown))
   }, [viewed])
+  const routeView = tab ? undefined : route.view
   useEffect(() => {
     if (tab) viewed.view.show(tab.terminal)
-  }, [viewed, tab])
+    else if (routeView !== undefined) viewed.view.showView(routeView)
+  }, [viewed, tab, routeView])
 
 
   const handlers = useRef<CommandHandlers>(NONE)
   const byKey = useRef<(entry: string) => void>(() => {})
-  useEffect(() => listen(() => handlers.current, (entry) => byKey.current(entry)), [])
+  const byPluginKey = useRef<PluginKeyRun>(() => {})
+  useEffect(
+    () =>
+      listen(
+        () => handlers.current,
+        (entry) => byKey.current(entry),
+        (p) => byPluginKey.current(p),
+      ),
+    [],
+  )
   useEffect(() => setWhere({ project: project?.id ?? null }), [project?.id])
 
   // The key a browser's column of the table has not: ⌃Tab opens the switcher there too.
@@ -230,16 +250,86 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
   }, [project, tab, guest])
 
   const byId = useMemo(() => new Map(tabs.map((t) => [t.terminal, t])), [tabs])
+  const views = useMemo(
+    () => new Map(Object.values(model.views).flatMap((v) => (v.project === projectId ? [[v.placement, v] as const] : []))),
+    [model.views, projectId],
+  )
   const win: Win = {
     project,
     layout,
     tabs: byId,
+    views,
     view: viewed.view,
     guest,
     panels,
     actions,
     ask: (d: Ask) => askDialog(d),
     notice,
+  }
+  // A plugin's notices and effects in this window (none for a guest). The handlers read the window as it is now.
+  const notices = useMemo(() => new PluginNotices(), [])
+  const pluginWin = useRef({ model, project, pick, byId, layout, actions })
+  useEffect(() => {
+    pluginWin.current = { model, project, pick, byId, layout, actions }
+  })
+  useEffect(() => {
+    if (guest) return
+    const names = () => new Map((pluginWin.current.model.plugins ?? []).map((p) => [p.id, p.name]))
+    const reveal: Reveal = {
+      name: (t) => {
+        const { project: p, byId: ts, model: m } = pluginWin.current
+        if (!p) return null
+        if ('terminal' in t) return ts.get(t.terminal)?.title ?? null
+        const v = m.views[t.placement]
+        return v?.project === p.id ? viewName(v, t.placement) : null
+      },
+      show: (t, keys) => {
+        const { project: p, byId: ts, pick: choose, layout: l, actions: a } = pluginWin.current
+        if (!p) return
+        if ('terminal' in t) {
+          if (ts.has(t.terminal)) choose(p.id, t.terminal)
+          return
+        }
+        const at = t.placement
+        const side = (['left', 'right', 'bottom'] as const).find((z) => l[z].some((d) => 'placement' in d && d.placement === at))
+        if (topOfView(l, at)) choose(p.id, { view: at })
+        else if (side) {
+          a.panel(side, true)
+          showDocked(`v${at}`)
+        } else {
+          const top = l.overlays.at(-1)
+          if (!top || !('placement' in top) || top.placement !== at) return
+          showFromMark()
+        }
+        if (keys) focusPage(at)
+      },
+    }
+    let off = () => {}
+    const watch = (c: typeof session.client) => {
+      off()
+      off = () => {}
+      if (!c) return
+      const a = c.on('notice.show', (d) => notices.show(names().get(d.plugin) ?? d.plugin, d.text, d.level))
+      const b = c.on('client.effect', (d) => void runEffect(d, names(), notices, reveal))
+      // A view this window marked not saved is being closed: the person answers here.
+      const q = c.on('view.askClose', (d) => askDialog({ kind: 'closeView', placement: d.placement, ask: d.ask }))
+      off = () => {
+        a()
+        b()
+        q()
+      }
+    }
+    watch(session.client)
+    const stop = session.onClient(watch)
+    return () => {
+      off()
+      stop()
+    }
+  }, [session, guest, notices])
+
+  // A plugin's palette row: a press in this project; a refusal is a notice.
+  const pressAction = (s: Shown) => {
+    if (project) session.call('action.press', pressParams(project.id, s)).catch((e: unknown) => notice(`${s.pluginName}: ${why(e)}`, { error: true }))
   }
   // The app's keys, from the command table; only those the window has act yet, the rest go on to the terminal.
   useEffect(() => {
@@ -250,21 +340,50 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       // Last: over an overlay without the keys, the move-focus keys give it the keys.
       ...overlayCommands(win),
     }
+    // The palette lists what the window can do now; a guest has no palette.
+    if (!guest)
+      handlers.current.palette = () =>
+        askDialog({ kind: 'palette', rows: [...coreRows(handlers.current), ...pluginRows(model, project?.id ?? null, viewed.view.focused, pressAction)] })
     byKey.current = (entry) => openEntryByKey(win, entry, model.settings?.newTabMenu ?? [])
+    // ⌘.: the focused terminal's plugin buttons, as a menu.
+    if (!guest)
+      handlers.current.pluginButtons = () => {
+        const t = viewed.view.focused
+        if (t === null) notice('Focus a terminal first: this lists the buttons plugins put on it')
+        else askDialog({ kind: 'pluginButtons', terminal: t })
+      }
+    // A plugin's key presses its palette action here, as its palette row would; one it has not listed here says so.
+    byPluginKey.current = (k) => {
+      if (guest || !project) return
+      const s = paletteActions(model.actions, model.plugins, project.id, viewed.view.focused).find((x) => x.plugin === k.plugin && x.action === k.action)
+      if (!s) return notice(`${model.plugins?.find((p) => p.id === k.plugin)?.name ?? k.plugin}: nothing to do here`)
+      if (s.disabled) return notice(`${s.pluginName}: ${s.label} is not available now`)
+      pressAction(s)
+    }
   })
   const here: Here = { tab, fresh, pick }
+  // One set of places for frames per page; a guest's frames are its tab row's views only.
+  const [hosts] = useState(() => new Hosts())
+  const windowViews = useMemo(() => windowPlacements(layout, guest), [layout, guest])
 
   return (
     <WinContext.Provider value={win}>
       <HereContext.Provider value={here}>
-        <div className="window" data-guest={guest ? '' : undefined}>
-          <Bar />
-          <Centre />
-          <Panels />
-          <Overlays />
-          <DialogHost />
-          <Toasts />
-        </div>
+        <HostsContext.Provider value={hosts}>
+          <div className="window" data-guest={guest ? '' : undefined}>
+            <Bar />
+            <Centre />
+            <Panels />
+            {/* The window's plugin frames, over their hosts' places: the tab row's views, and for the owner the panels'. */}
+            <ViewLayer placements={windowViews} />
+            <Overlays />
+            <DialogHost />
+            <div className="toast-stack">
+              <PluginNoticeList notices={notices} />
+              <Toasts />
+            </div>
+          </div>
+        </HostsContext.Provider>
       </HereContext.Provider>
     </WinContext.Provider>
   )
@@ -299,4 +418,6 @@ const NONE: CommandHandlers = {
   overlays: null,
   settings: null,
   openProject: null,
+  palette: null,
+  pluginButtons: null,
 }

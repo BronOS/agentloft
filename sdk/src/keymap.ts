@@ -35,9 +35,11 @@ export interface Where {
   overlay: 'none' | 'keyless' | 'keys'
   /** The project this window shows; an entry of another project has no key here. */
   project?: string | null
+  /** The keys the person gave plugins' palette actions (Settings › Keyboard). A plugin brings no key of its own. */
+  plugins?: readonly { plugin: string; action: string; shortcut: Shortcut }[]
 }
 
-export type Hit = { kind: 'command'; id: CommandId } | { kind: 'entry'; entry: EntryId }
+export type Hit = { kind: 'command'; id: CommandId } | { kind: 'entry'; entry: EntryId } | { kind: 'plugin'; plugin: string; action: string }
 
 type Key = Pick<KeyboardEvent, 'code' | 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'repeat'> & {
   getModifierState?: KeyboardEvent['getModifierState']
@@ -104,6 +106,22 @@ function coreKeys(id: CommandId, preset: Preset, mac: boolean, desktop: boolean)
   return chords.filter((x): x is string => x !== null).map(parse)
 }
 
+/** Every chord the app takes in a window like this one: its commands' (a terminal's own excepted) and the New tab
+ * menu's entries'. A plugin page forwards these to the app instead of using them. */
+export function appKeys(w: Where): Shortcut[] {
+  const out = COMMAND_IDS.filter((id) => !isTerminalCommand(id)).flatMap((id) => coreKeys(id, w.preset, w.mac, w.desktop))
+  for (const e of w.entries) {
+    const c = chord(e.shortcut, w.preset)
+    if (c) out.push(c)
+  }
+  return out
+}
+
+/** The same keys pressed: one code, the same modifiers. */
+export function sameKeys(a: Shortcut, b: Shortcut): boolean {
+  return a.code === b.code && a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift && a.meta === b.meta
+}
+
 /**
  * The keys an entry's shortcut is under a preset: its ⌘ becomes the preset's main key; Ctrl, Alt and Shift stay.
  * `null`: it would be Ctrl+C, D or Z, which always reach the program.
@@ -155,6 +173,12 @@ export function resolve(e: Key, w: Where): Hit | null {
     if (!visible(x.scope, w.project)) continue
     const k = chord(x.shortcut, w.preset)
     if (k && same(k, ev)) return x.entry === QUICK ? { kind: 'command', id: 'overlays' } : { kind: 'entry', entry: x.entry }
+  }
+  // A plugin's key, last: core's keys and the menu's entries win it. Over an overlay the program keeps it.
+  if (w.overlay !== 'none') return null
+  for (const x of w.plugins ?? []) {
+    const k = chord(x.shortcut, w.preset)
+    if (k && same(k, ev)) return { kind: 'plugin', plugin: x.plugin, action: x.action }
   }
   return null
 }
@@ -304,6 +328,7 @@ export const TAKEN: Record<Preset, string[]> = {
     'Ctrl+KeyO',
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Ctrl+Digit${n}`),
     'Ctrl+Comma',
+    'Ctrl+Period',
     'Ctrl+Equal',
     'Ctrl+Minus',
     'Ctrl+Digit0',

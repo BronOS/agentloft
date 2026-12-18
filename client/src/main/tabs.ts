@@ -1,8 +1,7 @@
 // What the main window shows of tabs: their status mark, their label, and which one a route selects.
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalItem as Item, TerminalLayout as Layout, TerminalTop as Top } from '@agentloft/sdk/layout.ts'
+import type { Item, Layout, Leaf, ProjectInfo, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import type { Model } from '../session/model.ts'
 import type { StatusName } from '../ui/kit.tsx'
@@ -28,11 +27,13 @@ export function openProjects(m: Model): ProjectInfo[] {
 /** The project and tab a route names, falling back to the first open project and its first tab. */
 export function selection(
   m: Model,
-  route: { project?: string; terminal?: number },
+  route: { project?: string; terminal?: number; view?: number },
 ): { project: ProjectInfo | null; tab: TabInfo | null } {
   const open = openProjects(m)
   const project = m.projects.find((p) => p.id === route.project && p.open) ?? open[0] ?? null
   if (!project) return { project: null, tab: null }
+  // A plugin view on show: no terminal is.
+  if (route.view !== undefined && m.views[route.view]?.project === project.id) return { project, tab: null }
   const tabs = m.tabs[project.id] ?? []
   const tab = tabs.find((t) => t.terminal === route.terminal) ?? tabs[0] ?? null
   return { project, tab }
@@ -48,9 +49,10 @@ export function shortPath(folder: string | null): string {
   return folder.replace(/^\/(Users|home)\/[^/]+/, '~')
 }
 
-export function guestSelection(m: Model, terminal: number | undefined): { project: ProjectInfo | null; tab: TabInfo | null } {
+export function guestSelection(m: Model, terminal: number | undefined, view?: number): { project: ProjectInfo | null; tab: TabInfo | null } {
   const project = m.projects[0] ?? null
   if (!project) return { project: null, tab: null }
+  if (view !== undefined && m.views[view] !== undefined) return { project, tab: null }
   const tabs = m.tabs[project.id] ?? []
   return { project, tab: tabs.find((t) => t.terminal === terminal) ?? tabs[0] ?? null }
 }
@@ -77,32 +79,51 @@ export function label(tab: TabInfo): string {
   return tab.title
 }
 
+/** The plugin views a window knows, by placement. */
+export type Views = ReadonlyMap<number, ViewInfo>
+const NO_VIEWS: Views = new Map()
+
+/** A plugin view's name in core's chrome: its title, after the plugin that made it. */
+export function viewName(v: ViewInfo | undefined, placement: number): string {
+  return v ? v.title || v.pluginName : `View ${placement}`
+}
+
 /** A pane's, split's or group's name: its own, else a group's first member's, else a split's panes joined. */
-export function itemName(i: Top | Item, tabs: ReadonlyMap<number, TabInfo>): string {
+export function itemName(i: Top | Item, tabs: ReadonlyMap<number, TabInfo>, views: Views = NO_VIEWS): string {
   if (i.kind === 'pane') {
     const t = tabs.get(i.terminal)
     return t ? label(t) : `Terminal ${i.terminal}`
   }
+  if (i.kind === 'view') return viewName(views.get(i.placement), i.placement)
   if (i.name) return i.name
-  if (i.kind === 'group') return i.members[0] ? itemName(i.members[0], tabs) : 'Group'
-  return panes(i)
-    .map((t) => itemName({ kind: 'pane', terminal: t }, tabs))
+  if (i.kind === 'group') return i.members[0] ? itemName(i.members[0], tabs, views) : 'Group'
+  return leaves(i)
+    .map((l) => itemName(leafItem(l), tabs, views))
     .join(' + ')
+}
+
+/** A terminal's pane or a view's place, as a layout item. */
+export const leafItem = (l: Leaf): Item => (typeof l === 'number' ? { kind: 'pane', terminal: l } : { kind: 'view', placement: l.view })
+
+/** The terminals' panes and views' places of a tab or member, in order (depth first). */
+export function leaves(i: Top | Item): Leaf[] {
+  if (i.kind === 'pane') return [i.terminal]
+  if (i.kind === 'view') return [{ view: i.placement }]
+  return (i.kind === 'split' ? i.children : i.members).flatMap(leaves)
 }
 
 /** The member a group or split is on in this view: a group's shown one, a split's member holding the chosen pane. */
 export function currentMember(top: Top, view: Pick<ClientView, 'shown' | 'focused'>): Item | null {
-  if (top.kind === 'pane') return null
-  const kids: Item[] = top.kind === 'group' ? top.members : top.children
-  if (top.kind === 'group') return kids.find((m) => keyOf(m) === view.shown[top.id]) ?? kids[0] ?? null
-  const all = panes(top)
+  if (top.kind === 'pane' || top.kind === 'view') return null
+  if (top.kind === 'group') return top.members.find((m) => keyOf(m) === view.shown[top.id]) ?? top.members[0] ?? null
+  const all = leaves(top)
   const pane = view.focused !== null && all.includes(view.focused) ? view.focused : all[0]
-  return pane === undefined ? null : { kind: 'pane', terminal: pane }
+  return pane === undefined ? null : leafItem(pane)
 }
 
 export interface RowItem {
   key: string
-  kind: 'tab' | 'split' | 'group'
+  kind: 'tab' | 'view' | 'split' | 'group'
   text: string
   /** " · dev-1": a group showing another member than its first. */
   also?: string
@@ -115,34 +136,36 @@ export interface RowItem {
 /** One tab of the tab row as the window draws it: its name, how many it holds, and who out of sight needs the person. */
 export function rowItem(
   top: Top,
-  w: { tabs: ReadonlyMap<number, TabInfo>; view: Pick<ClientView, 'selected' | 'shown' | 'focused'> },
+  w: { tabs: ReadonlyMap<number, TabInfo>; views?: Views; view: Pick<ClientView, 'selected' | 'shown' | 'focused'> },
   needs: (tab: TabInfo) => boolean = needsYou,
 ): RowItem {
   const key = keyOf(top)
-  const text = itemName(top, w.tabs)
+  const text = itemName(top, w.tabs, w.views)
+  if (top.kind === 'view') return { key, kind: 'view', text, count: 1, needs: [] }
   const named = (ts: number[]) => ts.flatMap((t) => w.tabs.get(t) ?? []).filter(needs).map(label)
   if (top.kind === 'pane') return { key, kind: 'tab', text, count: 1, needs: [] }
   if (top.kind === 'split') {
     const all = panes(top)
     // A split on show has every pane in sight; one behind another tab has none.
-    return { key, kind: 'split', text, count: all.length, needs: w.view.selected === key ? [] : named(all) }
+    return { key, kind: 'split', text, count: leaves(top).length, needs: w.view.selected === key ? [] : named(all) }
   }
   const cur = currentMember(top, w.view)
   const first = top.members[0]
-  const also = cur && first && keyOf(cur) !== keyOf(first) ? ` · ${itemName(cur, w.tabs)}` : undefined
+  const also = cur && first && keyOf(cur) !== keyOf(first) ? ` · ${itemName(cur, w.tabs, w.views)}` : undefined
   const hidden = top.members.filter((m) => m !== cur).flatMap((m) => panes(m))
   return { key, kind: 'group', text, ...(also ? { also } : {}), count: top.members.length, needs: named(hidden) }
 }
 
 /** The pane a tab or member draws first in this view: down through the members it shows. */
-export function drawnPane(t: Top | Item, shown: Readonly<Record<string, string>>): number {
+export function drawnPane(t: Top | Item, shown: Readonly<Record<string, string>>): Leaf {
   if (t.kind === 'pane') return t.terminal
+  if (t.kind === 'view') return { view: t.placement }
   const kids: Item[] = t.kind === 'group' ? t.members : t.children
   return drawnPane(kids.find((c) => keyOf(c) === shown[t.id]) ?? kids[0]!, shown)
 }
 
 /** The pane a tab is about: the chosen one when it is in the tab, else the one it draws first. */
-export function focusedPane(t: Top, view: Pick<ClientView, 'shown' | 'focused'>): number {
+export function focusedPane(t: Top, view: Pick<ClientView, 'shown' | 'focused'>): Leaf {
   return view.focused !== null && panes(t).includes(view.focused) ? view.focused : drawnPane(t, view.shown)
 }
 
@@ -150,16 +173,16 @@ export function focusedPane(t: Top, view: Pick<ClientView, 'shown' | 'focused'>)
  * What takes a terminal's place when it goes, in layout `l` as it was: in a group or split, its next member, else the
  * previous one; a plain tab, the next tab, else the previous. Null when nothing is left, or it was not in the tab row.
  */
-export function successorOf(l: Layout, terminal: number, shown: Readonly<Record<string, string>>): number | null {
+export function successorOf(l: Layout, terminal: number, shown: Readonly<Record<string, string>>): Leaf | null {
   const at = l.main.findIndex((t) => panes(t).includes(terminal))
   const top = l.main[at]
   if (!top) return null
-  if (top.kind !== 'pane') {
-    const kids: Item[] = top.kind === 'group' ? top.members : top.children.flatMap((c) => panes(c).map((p) => ({ kind: 'pane' as const, terminal: p })))
+  if (top.kind === 'group' || top.kind === 'split') {
+    const kids: Item[] = top.kind === 'group' ? top.members : leaves(top).map(leafItem)
     const i = kids.findIndex((k) => panes(k).includes(terminal))
     const self = kids[i]!
     // A member that is a split keeps its other panes.
-    const rest = panes(self).filter((p) => p !== terminal)
+    const rest = leaves(self).filter((p) => p !== terminal)
     if (rest.length) return rest[0]!
     const next = kids[i + 1] ?? kids[i - 1]
     if (next) return drawnPane(next, shown)

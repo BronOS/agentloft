@@ -6,14 +6,16 @@ import { readCredential, type KeyStore, type Role } from './store.ts'
 export type Route =
   | { page: 'open' }
   | { page: 'join' }
-  | { page: 'main'; project?: string; terminal?: number }
-  | { page: 'settings'; section?: string }
-  | { page: 'guest'; terminal?: number }
+  /** `terminal` or `view` (a plugin view's placement): the tab on show. */
+  | { page: 'main'; project?: string; terminal?: number; view?: number }
+  /** `sub`: a page inside a section: `plugins/discover`, or the plugin a `plugin/<id>` page shows. */
+  | { page: 'settings'; section?: string; sub?: string }
+  | { page: 'guest'; terminal?: number; view?: number }
 
-const TERMINAL = /^[1-9][0-9]{0,9}$/
+const ID = /^[1-9][0-9]{0,9}$/
 
-function terminalId(s: string | undefined): number | undefined {
-  if (s === undefined || !TERMINAL.test(s)) return undefined
+function idOf(s: string | undefined): number | undefined {
+  if (s === undefined || !ID.test(s)) return undefined
   const n = Number(s)
   return n <= 0xffff_ffff ? n : undefined
 }
@@ -29,16 +31,19 @@ export function parseRoute(pathname: string): Route {
     case 'join':
       return { page: 'join' }
     case 'settings':
-      return rest[0] ? { page: 'settings', section: rest[0] } : { page: 'settings' }
+      if (!rest[0]) return { page: 'settings' }
+      return rest[1] ? { page: 'settings', section: rest[0], sub: rest[1] } : { page: 'settings', section: rest[0] }
     case 'guest': {
-      const terminal = rest[0] === 't' ? terminalId(rest[1]) : undefined
-      return terminal === undefined ? { page: 'guest' } : { page: 'guest', terminal }
+      const n = idOf(rest[1])
+      if (n === undefined) return { page: 'guest' }
+      return rest[0] === 't' ? { page: 'guest', terminal: n } : rest[0] === 'v' ? { page: 'guest', view: n } : { page: 'guest' }
     }
     case 'p': {
       const [project, t, id] = rest
       if (!project) return { page: 'main' }
-      const terminal = t === 't' ? terminalId(id) : undefined
-      return terminal === undefined ? { page: 'main', project } : { page: 'main', project, terminal }
+      const n = idOf(id)
+      if (n === undefined) return { page: 'main', project }
+      return t === 't' ? { page: 'main', project, terminal: n } : t === 'v' ? { page: 'main', project, view: n } : { page: 'main', project }
     }
     default:
       return { page: 'main' }
@@ -52,14 +57,17 @@ export function routePath(route: Route): string {
     case 'join':
       return '/join'
     case 'settings':
-      return route.section ? `/settings/${encodeURIComponent(route.section)}` : '/settings'
+      if (!route.section) return '/settings'
+      return route.sub
+        ? `/settings/${encodeURIComponent(route.section)}/${encodeURIComponent(route.sub)}`
+        : `/settings/${encodeURIComponent(route.section)}`
     case 'guest':
-      return route.terminal === undefined ? '/guest' : `/guest/t/${route.terminal}`
-    case 'main':
+      return route.terminal !== undefined ? `/guest/t/${route.terminal}` : route.view !== undefined ? `/guest/v/${route.view}` : '/guest'
+    case 'main': {
       if (!route.project) return '/'
-      return route.terminal === undefined
-        ? `/p/${encodeURIComponent(route.project)}`
-        : `/p/${encodeURIComponent(route.project)}/t/${route.terminal}`
+      const p = `/p/${encodeURIComponent(route.project)}`
+      return route.terminal !== undefined ? `${p}/t/${route.terminal}` : route.view !== undefined ? `${p}/v/${route.view}` : p
+    }
   }
 }
 

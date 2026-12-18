@@ -1,7 +1,8 @@
 // The app's windows: one factory, the only `new BrowserWindow` in the source. Every window is sandboxed, isolated and
 // has no Node; it stays on its own origin (the confirmed daemon, or the first-run page's private scheme) and opens no
-// other window. No frame inside it loads content of its own (it would share the page's origin and reach the bridge
-// through `parent`). A link goes to the system only through the bridge's `openLink`, after a click.
+// other window. No frame inside it loads content of the window's own origin (it would reach the bridge through
+// `parent`): a frame shows only a plugin page, sandboxed and so opaque, and cannot navigate away from it. A link goes to
+// the system only through the bridge's `openLink`, after a click.
 
 import electron from 'electron'
 import type { BrowserWindow, Rectangle, WebContents, WebPreferences } from 'electron'
@@ -47,11 +48,28 @@ export function mayShow(url: string, o: WindowKind): boolean {
   return !/^\/(open|join)(\/|$)/.test(path)
 }
 
-/** A subframe may stay blank and nothing more: a page of the daemon's would be same-origin with the window's page, and
- * so could call `parent.agentloft` (an inline `srcdoc` loads with no navigation to refuse; the preload covers it).
- * Plugin views, a later step, come from another origin, sandboxed. The parameter is the window, for when that changes. */
-export function frameMayShow(url: string, _o: WindowKind): boolean {
-  return url === 'about:blank'
+/** A plugin page's address on the daemon: `/v/<ticket>/<plugin>@<version>/<file>`. The client frames it sandboxed
+ * (`allow-scripts` only), so its origin is opaque, and the daemon serves it with a CSP that starts `sandbox`. */
+export function isViewUrl(url: string, o: WindowKind): boolean {
+  if (o.kind !== 'project') return false
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return false
+  }
+  return u.origin === `http://localhost:${o.port}` && /^\/v\/[^/.][^/]*\/[^/@.][^/@]*@[^/.][^/]*\/[^.]/.test(u.pathname)
+}
+
+/** What a frame inside a window may show. Blank; a plugin page of the daemon's (opaque in its sandbox, so it cannot
+ * reach `parent.agentloft`); and inside a plugin page only, an inline `srcdoc` document (a mail's original), which
+ * inherits the page's sandbox. A page of the daemon's own would share the window's origin: never. Every other address
+ * is refused, so a plugin page cannot navigate itself away and carry what it shows with it. `parent`: the address of
+ * the frame that holds this one (the window's page for a top-level frame). */
+export function frameMayShow(url: string, o: WindowKind, parent: string | null = null): boolean {
+  if (url === 'about:blank') return true
+  if (url === 'about:srcdoc') return parent !== null && isViewUrl(parent, o)
+  return isViewUrl(url, o)
 }
 
 /** Whether a request may leave the app: a page or a WebSocket only to the confirmed daemon, and to nothing while
@@ -84,7 +102,7 @@ export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: W
   wc.on('will-navigate', stay)
   wc.on('will-redirect', stay)
   wc.on('will-frame-navigate', (e) => {
-    if (e.isMainFrame ? !mayShow(e.url, o) : !frameMayShow(e.url, o)) e.preventDefault()
+    if (e.isMainFrame ? !mayShow(e.url, o) : !frameMayShow(e.url, o, e.frame?.parent?.url ?? null)) e.preventDefault()
   })
   wc.on('will-attach-webview', (e) => e.preventDefault())
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
