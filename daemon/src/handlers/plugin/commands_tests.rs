@@ -258,3 +258,20 @@ async fn the_list_names_each_command_with_its_plugin() {
     let guest = r.start(&r.caller(crate::state::guest(1), 3), "command.list", json!({})).await.unwrap();
     assert_eq!(guest.unwrap_err().code, ErrorCode::Refused);
 }
+
+/// An app plugin's program runs a command only in a project its own plugin is on in (the project it names, or its
+/// cwd's): it never reaches another project's commands and data through another plugin.
+#[tokio::test(start_paused = true)]
+async fn a_plugins_program_runs_commands_only_where_its_plugin_is_on() {
+    let r = rig();
+    // Another app plugin, on only in p2.
+    r.fake.mem.set_plugin(Arc::new(test_record("dev.example.other", PluginScope::App, &["p2"], Default::default())));
+    let other = Identity::PluginChild { id: PluginId("dev.example.other".into()), project: None, child: ChildId(7) };
+    for p in [params("greet", "/", Some("p1")), params("greet", "/home/x", None)] {
+        let err = r.run(other.clone(), p).await.unwrap_err();
+        assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("notOn")), "{err:?}");
+    }
+    assert!(r.seen.lock().unwrap().started.is_empty(), "nothing ran");
+    let own = Identity::PluginChild { id: PluginId(APP.into()), project: None, child: ChildId(8) };
+    r.run(own, params("greet", "/", Some("p1"))).await.unwrap();
+}
