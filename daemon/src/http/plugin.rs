@@ -46,8 +46,8 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
         return empty(StatusCode::NOT_FOUND);
     };
     let origin = front_door::canonical_origin(front.port());
-    // A slot per read, across every page, held until its body is sent (V1).
-    let slot = match take_read(&front.reads) {
+    // A slot per read, across every page and within its ticket's share, held until its body is sent (V1, P1).
+    let slot = match front.reads.take(&ticket) {
         Ok(slot) => slot,
         Err(busy) => return busy,
     };
@@ -63,12 +63,13 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
                 (header::CONTENT_SECURITY_POLICY, csp),
                 (header::CONTENT_LENGTH, HeaderValue::from(size)),
             ];
-            (headers, streamed(file, slot)).into_response()
+            (headers, streamed(file, size, slot)).into_response()
         }
         Some(Got::Blob { file, size, kind }) => match HeaderValue::from_str(&kind) {
             Ok(kind) => {
                 let length = HeaderValue::from(size);
-                ([(header::CONTENT_TYPE, kind), (header::CONTENT_LENGTH, length)], streamed(file, slot)).into_response()
+                ([(header::CONTENT_TYPE, kind), (header::CONTENT_LENGTH, length)], streamed(file, size, slot))
+                    .into_response()
             }
             Err(_) => empty(StatusCode::NOT_FOUND),
         },
@@ -78,29 +79,92 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
 
 /// The `/v/` reads (page files and blobs) sent at once, across every page: past it one is told to wait.
 pub(super) const READS_AT_ONCE: usize = 32;
+/// A ticket's share of them (P1): slow reads on one ticket, a guest's say, never starve every other page.
+pub(super) const READS_PER_TICKET: usize = 8;
+/// A read's time to be sent: this, and more for a bigger file (`READ_MIN_RATE`).
+const READ_BASE: std::time::Duration = std::time::Duration::from_secs(30);
+/// The slowest a read may go, in bytes a second, before it gives its slot back.
+const READ_MIN_RATE: u64 = 64 * 1024;
 
-/// A slot for one `/v/` read, or the answer that there is none free now.
-fn take_read(reads: &std::sync::Arc<tokio::sync::Semaphore>) -> Result<tokio::sync::OwnedSemaphorePermit, Response> {
-    reads.clone().try_acquire_owned().map_err(|_| {
-        let mut busy =
-            agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::Limited, "too many reads at once");
-        busy.retry_ms = Some(1000);
-        refused(busy)
-    })
+/// How long a read of `size` bytes may hold its slot.
+fn read_deadline(size: u64) -> std::time::Duration {
+    READ_BASE + std::time::Duration::from_secs(size / READ_MIN_RATE)
+}
+
+/// The `/v/` reads' slots: the cap across every page, and each ticket's share of it.
+pub(super) struct Reads {
+    all: std::sync::Arc<tokio::sync::Semaphore>,
+    by_ticket: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
+}
+
+/// One read's slot: in the cap, and in its ticket's share. Given back when dropped.
+pub(super) struct ReadSlot {
+    _all: tokio::sync::OwnedSemaphorePermit,
+    _mine: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl Reads {
+    pub(super) fn new() -> Reads {
+        Reads { all: std::sync::Arc::new(tokio::sync::Semaphore::new(READS_AT_ONCE)), by_ticket: Default::default() }
+    }
+
+    /// A slot for one read on `ticket`, or the answer that there is none free now.
+    pub(super) fn take(&self, ticket: &str) -> Result<ReadSlot, Response> {
+        let busy = || {
+            let mut busy =
+                agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::Limited, "too many reads at once");
+            busy.retry_ms = Some(1000);
+            refused(busy)
+        };
+        let mine = {
+            let mut by_ticket = self.by_ticket.lock().expect("reads lock");
+            // Shares no read holds are forgotten: the map holds the tickets reading now.
+            by_ticket.retain(|_, s| s.available_permits() < READS_PER_TICKET);
+            let share = by_ticket
+                .entry(ticket.to_string())
+                .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(READS_PER_TICKET)));
+            share.clone().try_acquire_owned().map_err(|_| busy())?
+        };
+        let all = self.all.clone().try_acquire_owned().map_err(|_| busy())?;
+        Ok(ReadSlot { _all: all, _mine: mine })
+    }
+
+    #[cfg(test)]
+    fn free(&self) -> usize {
+        self.all.available_permits()
+    }
 }
 
 /// A file's bytes as a body, read a chunk at a time as it is sent (V1, S15): a page file or a blob is never held
-/// whole. `slot` is held until the body ends or is dropped.
-fn streamed(file: std::fs::File, slot: tokio::sync::OwnedSemaphorePermit) -> Body {
-    let chunks = futures_util::stream::unfold((tokio::fs::File::from_std(file), slot), |(mut f, slot)| async move {
+/// whole. `slot` is held until the body ends or is dropped, or until the read's deadline (P1): a client too slow to
+/// take it gives the slot back then, even while it reads nothing, and the body ends there.
+fn streamed(file: std::fs::File, size: u64, slot: ReadSlot) -> Body {
+    let deadline = tokio::time::Instant::now() + read_deadline(size);
+    let held = std::sync::Arc::new(std::sync::Mutex::new(Some(slot)));
+    let (done, ended) = tokio::sync::oneshot::channel::<()>();
+    let timer = held.clone();
+    tokio::spawn(async move {
+        tokio::select! {
+            () = tokio::time::sleep_until(deadline) => {}
+            _ = ended => {}
+        }
+        timer.lock().expect("read slot").take();
+    });
+    let state = Some((tokio::fs::File::from_std(file), held, done));
+    let chunks = futures_util::stream::unfold(state, move |state| async move {
+        let (mut f, held, done) = state?;
+        if tokio::time::Instant::now() >= deadline {
+            held.lock().expect("read slot").take();
+            return Some((Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the read took too long")), None));
+        }
         let mut buf = vec![0u8; 64 * 1024];
         match tokio::io::AsyncReadExt::read(&mut f, &mut buf).await {
             Ok(0) => None,
             Ok(n) => {
                 buf.truncate(n);
-                Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), (f, slot)))
+                Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), Some((f, held, done))))
             }
-            Err(e) => Some((Err(e), (f, slot))),
+            Err(e) => Some((Err(e), None)),
         }
     });
     Body::from_stream(chunks)
@@ -400,21 +464,58 @@ mod tests {
     /// not only until the handler returns.
     #[tokio::test]
     async fn reads_at_once_are_capped_for_as_long_as_their_bodies() {
-        let reads = std::sync::Arc::new(tokio::sync::Semaphore::new(READS_AT_ONCE));
-        let held: Vec<_> = (0..READS_AT_ONCE - 1).map(|_| take_read(&reads).ok().unwrap()).collect();
+        let reads = Reads::new();
+        let tickets: Vec<String> = (0..READS_AT_ONCE).map(|i| format!("t{i}")).collect();
+        let held: Vec<_> = tickets[1..].iter().map(|t| reads.take(t).ok().unwrap()).collect();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("big.bin");
         let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(&path, &bytes).unwrap();
-        let slot = take_read(&reads).ok().unwrap();
-        let Err(busy) = take_read(&reads) else { panic!("over the cap") };
+        let slot = reads.take(&tickets[0]).ok().unwrap();
+        let Err(busy) = reads.take("another") else { panic!("over the cap") };
         assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
         drop(held);
-        let body = streamed(std::fs::File::open(&path).unwrap(), slot);
-        assert_eq!(reads.available_permits(), READS_AT_ONCE - 1, "held while the body is unread");
+        let body = streamed(std::fs::File::open(&path).unwrap(), bytes.len() as u64, slot);
+        assert_eq!(reads.free(), READS_AT_ONCE - 1, "held while the body is unread");
         let read = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         assert_eq!(read.as_ref(), bytes.as_slice(), "the whole file, chunk by chunk");
-        assert_eq!(reads.available_permits(), READS_AT_ONCE, "freed with the body");
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(reads.free(), READS_AT_ONCE, "freed with the body");
+    }
+
+    /// P1: one ticket (a guest's, say) holds at most its share of the reads, so slow reads on it never starve every
+    /// other page.
+    #[test]
+    fn one_ticket_holds_only_its_share_of_the_reads() {
+        let reads = Reads::new();
+        let mine: Vec<_> = (0..READS_PER_TICKET).map(|_| reads.take("slow").ok().unwrap()).collect();
+        let Err(busy) = reads.take("slow") else { panic!("past its share") };
+        assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(reads.take("other").is_ok(), "another page still reads");
+        drop(mine);
+        assert!(reads.take("slow").is_ok(), "its share frees with its reads");
+    }
+
+    /// P1: a read that is not sent by its deadline (a base, and more for a bigger file) gives its slot back, even
+    /// while the client reads nothing; its body ends there.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_read_gives_its_slot_back_at_its_deadline() {
+        let reads = Reads::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("page.js");
+        std::fs::write(&path, vec![b'x'; 300_000]).unwrap();
+        let body = streamed(std::fs::File::open(&path).unwrap(), 300_000, reads.take("slow").ok().unwrap());
+        tokio::time::sleep(read_deadline(300_000) - std::time::Duration::from_secs(1)).await;
+        assert_eq!(reads.free(), READS_AT_ONCE - 1, "held before its deadline");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(reads.free(), READS_AT_ONCE, "given back at its deadline, the body unread");
+        assert!(axum::body::to_bytes(body, usize::MAX).await.is_err(), "the body ends there");
+        assert!(read_deadline(8 << 20) > read_deadline(1000), "a bigger file gets longer");
     }
 
     /// Uploads read at once are capped across every page: past the cap one is told to wait.
