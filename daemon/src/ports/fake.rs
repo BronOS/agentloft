@@ -690,7 +690,8 @@ impl Layouts for MemModel {
             let kept = m.layouts.get(project).cloned().unwrap_or_default();
             (kept.rev, kept.layout)
         };
-        let after = layouts::apply(&before, &change).map_err(LayoutError::Refused)?;
+        // The test model keeps no placements: a view has no hosts.
+        let after = layouts::apply(&before, &change, &|_| None).map_err(LayoutError::Refused)?;
         if after == before {
             return Ok(rev);
         }
