@@ -121,7 +121,7 @@ async fn no_secret_or_credential_is_written_or_sent_anywhere_else() {
 /// carries only the access token. The owner's client is the person's browser here: it follows the page the effect
 /// opens.
 #[tokio::test]
-#[ignore = "needs a running plugin backend"]
+#[ignore = "needs the Effects port: the page opens in the owner's client"]
 async fn an_oauth_sign_in_leaves_no_refresh_token_anywhere() {
     use axum::routing::post;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -144,10 +144,17 @@ async fn an_oauth_sign_in_leaves_no_refresh_token_anywhere() {
     let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
     let plugin = plugins::reach_plugin(
         &folder.0.join("oauth-plugin"),
-        json!({"net": ["provider.test"], "oauth": ["provider.test"]}),
+        json!({"net": ["provider.test", "plain.test"], "oauth": ["provider.test", "plain.test"]}),
     );
     let approved = plugins::link_and_approve(&d, &plugin, Some(&project)).await;
     assert!(approved.get("result").is_some(), "{approved}");
+
+    // Plain http to a host the manifest lists but no test knob names is the daemon's to refuse (the SDK leaves the scheme
+    // to it): refused before any page opens.
+    let plain = json!({"authUrl": "http://plain.test/auth", "tokenUrl": "http://plain.test/token", "clientId": "c1",
+        "scopes": []});
+    let refused = plugins::reach(&d, &project, "oauth.authorize", json!([plain])).await;
+    assert_eq!(refused["error"]["code"], "refused", "{refused}");
 
     // The command runs for the asker, so the page opens in the asker's client: follow it as a browser would.
     let provider = json!({"authUrl": "http://provider.test/auth", "tokenUrl": "http://provider.test/token",

@@ -1,13 +1,282 @@
-//! Programs a backend starts from its run list. Not built yet: every method answers `unavailable`.
+//! A plugin's programs (`ctx.processes`): `spawn` with byte streams, `exec` to the end with its output capped,
+//! `kill` (the program's whole tree) and `which`. A program runs only from the plugin's approved run list: a name is
+//! found on the login shell's PATH, an absolute entry as it is, and neither inside a project, the plugin's data or a
+//! writable grant. Its environment is an allowlist plus its child token (`AGENTLOFT_TOKEN`: `aloft` inside it acts as
+//! that plugin's child), its `cwd` a folder of a grant (the plugin's data folder by default). A live program holds its
+//! backend up; the backend's end kills it. A guest's cause starts none: the router refuses it (`process.spawn`).
 
-use agentloft_protocol::{HostProcessesExec, HostProcessesKill, HostProcessesSpawn, HostProcessesWhich};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use crate::router::Router;
+use agentloft_protocol::{
+    ChildId, Empty, ErrorCode, FileRoot, HostProcessesExec, HostProcessesExecParams, HostProcessesExecResult,
+    HostProcessesKill, HostProcessesSpawn, HostProcessesSpawnParams, HostProcessesSpawnResult, HostProcessesWhich,
+    HostProcessesWhichResult, KillSignal, ProjectId, RootPath, SubId, WireError, reason,
+};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use futures_util::FutureExt;
+use tokio::io::AsyncWriteExt;
+
+use super::files::host_of;
+use crate::access::Identity;
+use crate::plugins::ports::{HoldGuard, HoldKind, HostKey};
+use crate::plugins::procs::children::{EXEC_MAX, Program};
+use crate::plugins::procs::env::{BaseEnv, absolute, child_env, entries, which};
+use crate::plugins::record::PluginRecord;
+use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
-    super::stub::<HostProcessesSpawn>(r);
-    super::stub::<HostProcessesExec>(r);
-    super::stub::<HostProcessesKill>(r);
-    super::stub::<HostProcessesWhich>(r);
+    r.add_later::<HostProcessesSpawn>(Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move { spawn(&s, &call, p).await.map_err(HandlerError) }.boxed()
+    });
+    r.add_later::<HostProcessesExec>(Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move { exec(&s, &call, p).await.map_err(HandlerError) }.boxed()
+    });
+    r.add::<HostProcessesKill>(|s, c, p| {
+        let key = host_of(&c.identity).map_err(HandlerError)?;
+        let (children, _) = s.plugins.work.programs().map_err(HandlerError)?;
+        children.kill(&key, p.child, p.signal.unwrap_or(KillSignal::Term)).map_err(HandlerError)?;
+        Ok(Empty {})
+    });
+    r.add_later::<HostProcessesWhich>(Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move {
+            let key = host_of(&call.identity).map_err(HandlerError)?;
+            let record = record_of(&s, &key).map_err(HandlerError)?;
+            let base = s.plugins.work.base_env().await;
+            let fenced = fenced(&s, &record);
+            let path = match resolve(&record, &p.name, base, &fenced) {
+                Ok(path) => Some(path.to_string_lossy().into_owned()),
+                Err(e) if e.reason.as_deref() == Some("notFound") => None,
+                Err(e) => return Err(HandlerError(e)),
+            };
+            Ok(HostProcessesWhichResult { path })
+        }
+        .boxed()
+    });
 }
+
+fn refused(message: &str) -> WireError {
+    WireError::new(ErrorCode::Refused, message)
+}
+
+fn record_of(s: &State, key: &HostKey) -> Result<Arc<PluginRecord>, WireError> {
+    s.plugins.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))
+}
+
+/// Where no program may run from: every project's folder, and the plugin's data folders (it writes there).
+fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
+    let registry = &s.plugins.registry;
+    let mut out: Vec<PathBuf> = s
+        .model
+        .snapshot(s.live_status().as_ref(), &mut || 0)
+        .projects
+        .iter()
+        .filter_map(|p| s.model.project(&p.id))
+        .map(|p| p.folder)
+        .collect();
+    out.extend(registry.data_dir(&record.id, None));
+    out.extend(record.on.iter().filter_map(|p| registry.data_dir(&record.id, Some(p))));
+    out
+}
+
+/// The program `name` (`argv[0]`) names, if the run list has it: a name on the login PATH, an absolute entry as it is.
+/// `$setting:` entries are not run yet.
+fn resolve(record: &PluginRecord, name: &str, base: &BaseEnv, fenced: &[PathBuf]) -> Result<PathBuf, WireError> {
+    let listed = record.manifest.capabilities.run.iter().any(|e| !e.starts_with("$setting:") && e == name);
+    if !listed {
+        return Err(refused("the program is not on the plugin's run list").because("notListed"));
+    }
+    let found = if Path::new(name).is_absolute() {
+        absolute(Path::new(name), fenced)
+    } else {
+        which(name, &entries(&base.path, fenced), fenced)
+    };
+    found.ok_or_else(|| refused("the program is not found where it may run from").because("notFound"))
+}
+
+/// The folder a `cwd` names, through the fence; none: the backend's data folder.
+fn cwd_of(s: &State, key: &HostKey, project: Option<&ProjectId>, cwd: Option<&RootPath>) -> Result<PathBuf, WireError> {
+    let registry = &s.plugins.registry;
+    let Some(cwd) = cwd else {
+        let data = registry.data_dir(&key.plugin, key.project.as_ref()).ok_or_else(|| refused("no data folder"))?;
+        std::fs::create_dir_all(&data)
+            .map_err(|e| WireError::new(ErrorCode::Failed, format!("the data folder: {e}")))?;
+        return Ok(data);
+    };
+    let granted = match &cwd.root {
+        FileRoot::Project { project: named } => {
+            let p = named.as_ref().or(project).or(key.project.as_ref()).ok_or_else(|| {
+                WireError::new(ErrorCode::BadParams, "an app plugin names the project").because("noProject")
+            })?;
+            registry.project_root(&key.plugin, p)
+        }
+        FileRoot::Setting { key: setting, project: named } => {
+            registry.setting_root(&key.plugin, named.as_ref().or(project).or(key.project.as_ref()), setting)
+        }
+    };
+    let granted = granted.ok_or_else(|| refused("no folder is granted there").because("noRoot"))?;
+    s.plugins.fence.dir(&granted, Path::new(&cwd.path))
+}
+
+/// What a start needs, checked: the backend, the program, its folder, the plugin's variables.
+struct Ready {
+    key: HostKey,
+    program: Program,
+    data: PathBuf,
+    env: BTreeMap<String, String>,
+}
+
+async fn ready(
+    s: &Arc<State>,
+    call: &Call,
+    argv: &[String],
+    cwd: Option<&RootPath>,
+    env: Option<BTreeMap<String, String>>,
+    project: Option<&ProjectId>,
+) -> Result<Ready, WireError> {
+    let key = host_of(&call.identity)?;
+    let record = record_of(s, &key)?;
+    let name = argv.first().ok_or_else(|| WireError::new(ErrorCode::BadParams, "argv names the program"))?;
+    let base = s.plugins.work.base_env().await;
+    let path = resolve(&record, name, base, &fenced(s, &record))?;
+    let cwd = cwd_of(s, &key, project, cwd)?;
+    let data =
+        s.plugins.registry.data_dir(&key.plugin, key.project.as_ref()).ok_or_else(|| refused("no data folder"))?;
+    let program = Program { path, args: argv[1..].to_vec(), cwd, env: Vec::new(), stdin: false };
+    Ok(Ready { key, program, data, env: env.unwrap_or_default() })
+}
+
+fn child_identity(key: &HostKey, child: ChildId) -> Identity {
+    Identity::PluginChild { id: key.plugin.clone(), project: key.project.clone(), child }
+}
+
+/// The program's whole environment, its token minted for it.
+fn env_for(
+    s: &State,
+    base: &BaseEnv,
+    r: &Ready,
+    child: ChildId,
+) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, WireError> {
+    let (_, tokens) = s.plugins.work.programs()?;
+    let token =
+        tokens.mint_for(child_identity(&r.key, child), child.0).map_err(|e| WireError::new(ErrorCode::Failed, e))?;
+    child_env(base, &r.env, &token, &r.data).map_err(|e| WireError::new(ErrorCode::BadParams, e.to_string()))
+}
+
+async fn spawn(
+    s: &Arc<State>,
+    call: &Call,
+    p: HostProcessesSpawnParams,
+) -> Result<HostProcessesSpawnResult, WireError> {
+    let (children, tokens) = s.plugins.work.programs()?;
+    let (children, tokens) = (children.clone(), tokens.clone());
+    let mut r = ready(s, call, &p.argv, p.cwd.as_ref(), p.env, p.project.as_ref()).await?;
+    r.program.stdin = p.stdin.is_some();
+    let base = s.plugins.work.base_env().await;
+    let started = children.spawn_with(&r.key, &r.program, |child| env_for(s, base, &r, child))?;
+    let (key, child) = (r.key.clone(), started.child);
+    // From here a failure kills it.
+    let kill = |e: WireError| {
+        let _ = children.kill(&key, child, KillSignal::Kill);
+        tokens.forget_for(&child_identity(&key, child), child.0);
+        e
+    };
+    let hosts = s.plugins.hosts.clone();
+    let hold: HoldGuard = hosts.hold(&key, HoldKind::Process(child)).map_err(kill)?;
+    let subs = hosts.subs(&key).ok_or_else(|| {
+        kill(WireError::new(ErrorCode::Unavailable, "the backend is not running").because(reason::BACKEND_DOWN))
+    })?;
+    let streams = &s.plugins.streams;
+    let (out_id, mut out) = streams.send(&key).map_err(kill)?;
+    let (err_id, mut err) = streams.send(&key).map_err(kill)?;
+    let input = match p.stdin {
+        Some(id) => Some(streams.receive(&key, id).map_err(kill)?),
+        None => None,
+    };
+    let crate::plugins::procs::children::Started { stdin, mut stdout, mut stderr, mut exit, .. } = started;
+    let (sub_tx, sub_rx) = tokio::sync::oneshot::channel::<SubId>();
+    let (k2, c2, t2) = (key.clone(), children.clone(), tokens.clone());
+    tokio::spawn(async move {
+        let feed = async {
+            if let (Some(mut from), Some(mut to)) = (input, stdin) {
+                let _ = tokio::io::copy(&mut from, &mut to).await;
+                let _ = to.shutdown().await;
+            }
+        };
+        let pump_out = async {
+            let _ = tokio::io::copy(&mut stdout, &mut out).await;
+            let _ = out.shutdown().await;
+        };
+        let pump_err = async {
+            let _ = tokio::io::copy(&mut stderr, &mut err).await;
+            let _ = err.shutdown().await;
+        };
+        tokio::join!(feed, pump_out, pump_err);
+        let ended = exit.wait_for(Option::is_some).await.ok().and_then(|e| *e).unwrap_or_default();
+        t2.forget_for(&child_identity(&k2, child), child.0);
+        if let Ok(sub) = sub_rx.await {
+            let signal = ended.signal.map(crate::plugins::supervisor::signal_name);
+            hosts.signal(&k2, sub, serde_json::json!({ "code": ended.code, "signal": signal }));
+            if let Some(subs) = hosts.subs(&k2) {
+                subs.remove(sub);
+            }
+        }
+        drop(hold);
+        drop(c2);
+    });
+    // The exit's subscription: removed when the backend ends, which kills the program.
+    let (k3, c3) = (key.clone(), children.clone());
+    let sub = subs.add(move || {
+        let _ = c3.kill(&k3, child, KillSignal::Kill);
+    });
+    let sub = sub.ok_or_else(|| kill(WireError::new(ErrorCode::Failed, "no more subscriptions for this backend")))?;
+    call.after_response(move || {
+        let _ = sub_tx.send(sub);
+    });
+    Ok(HostProcessesSpawnResult { child, stdout: out_id, stderr: err_id, sub })
+}
+
+async fn exec(s: &Arc<State>, call: &Call, p: HostProcessesExecParams) -> Result<HostProcessesExecResult, WireError> {
+    let (children, tokens) = s.plugins.work.programs()?;
+    let (children, tokens) = (children.clone(), tokens.clone());
+    let input = match &p.input {
+        Some(text) => STANDARD.decode(text).map_err(|_| WireError::new(ErrorCode::BadParams, "input is base64"))?,
+        None => Vec::new(),
+    };
+    let max = p.max_output_bytes.map_or(EXEC_MAX, |n| n as usize);
+    if max > EXEC_MAX {
+        return Err(WireError::new(ErrorCode::BadParams, format!("maxOutputBytes is at most {EXEC_MAX}")));
+    }
+    let r = ready(s, call, &p.argv, p.cwd.as_ref(), p.env, p.project.as_ref()).await?;
+    let base = s.plugins.work.base_env().await;
+    // A running program holds its backend up; its token goes with it.
+    let held: Mutex<Option<(ChildId, Option<HoldGuard>)>> = Mutex::new(None);
+    let output = children
+        .exec_with(&r.key, &r.program, input, max, |child| {
+            let hold = s.plugins.hosts.hold(&r.key, HoldKind::Process(child)).ok();
+            *held.lock().expect("held lock") = Some((child, hold));
+            env_for(s, base, &r, child)
+        })
+        .await;
+    if let Some((child, _)) = held.lock().expect("held lock").take() {
+        tokens.forget_for(&child_identity(&r.key, child), child.0);
+    }
+    let out = output?;
+    Ok(HostProcessesExecResult {
+        code: out.exit.code,
+        signal: out.exit.signal.map(crate::plugins::supervisor::signal_name),
+        stdout: STANDARD.encode(&out.stdout),
+        stderr: STANDARD.encode(&out.stderr),
+        truncated: out.truncated,
+    })
+}
+
+#[cfg(test)]
+#[path = "processes_tests.rs"]
+mod tests;
