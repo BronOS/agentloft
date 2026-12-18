@@ -50,7 +50,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     // Off stops first and waits (up to the stop grace): the backend's stop hook still holds the plugin's grants, so
     // what its deactivate saves is kept. Only then is the plugin recorded off.
-    r.add_later::<PluginEnable>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+    r.add_later::<PluginEnable>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
         async move {
             let m = manager(&s).map_err(HandlerError)?;
@@ -154,7 +154,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         }
         .boxed()
     });
-    r.add_later::<PluginStage>(Limit::fixed(STAGE_SECS), |s, call, p| {
+    r.add_later::<PluginStage>(Limit::taking(STAGE_SECS), |s, call, p| {
         let s = s.clone();
         async move { stage_source(&s, &call.identity, p.source).await.map_err(HandlerError) }.boxed()
     });
@@ -177,7 +177,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     let l = links.clone();
     r.add::<PluginApprove>(move |s, caller, p| approve(&l, s, caller, p));
-    r.add_later::<PluginIndexList>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+    r.add_later::<PluginIndexList>(Limit::taking(STAGE_SECS), |s, _call, p| {
         let s = s.clone();
         async move { index_list(&s, p.refresh == Some(true)).await.map_err(HandlerError) }.boxed()
     });

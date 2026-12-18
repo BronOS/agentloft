@@ -41,9 +41,11 @@ impl Limit {
     /// Every deferred method's unless it says otherwise: 10 s, at most 60 s.
     pub const DEFAULT: Limit = Limit { default: Duration::from_secs(10), max: Duration::from_secs(60) };
 
-    /// A method that takes a fixed, longer time (signing in, fetching a package): `default` is also its most.
-    pub const fn fixed(secs: u64) -> Limit {
-        Limit { default: Duration::from_secs(secs), max: Duration::from_secs(secs) }
+    /// A method that takes longer (signing in, fetching a package): `secs` when a call asks for nothing, and a call
+    /// may ask for up to the 60 s of [`Limit::DEFAULT`], or `secs` when that is longer.
+    pub const fn taking(secs: u64) -> Limit {
+        let most = if secs > 60 { secs } else { 60 };
+        Limit { default: Duration::from_secs(secs), max: Duration::from_secs(most) }
     }
 
     /// The time a call gets: its `timeoutMs` if it gave one, which may not pass the most.
@@ -436,6 +438,20 @@ mod tests {
     use super::*;
     use crate::outbox::Limits;
     use crate::state::{State, fake_state, guest, owner};
+
+    /// A method that takes longer gets its time by default, and a call may still ask for up to the 60 s every
+    /// deferred method allows (or the method's own, when longer).
+    #[test]
+    fn a_longer_methods_time_is_its_default_not_a_cap_under_60_s() {
+        let ask = |ms| Ask { cause: None, timeout_ms: ms };
+        let fetch = Limit::taking(30);
+        assert_eq!(fetch.of(ask(None)).unwrap(), Duration::from_secs(30));
+        assert_eq!(fetch.of(ask(Some(45_000))).unwrap(), Duration::from_secs(45), "up to 60 s");
+        assert!(fetch.of(ask(Some(60_001))).is_err());
+        let sign_in = Limit::taking(300);
+        assert_eq!(sign_in.of(ask(Some(300_000))).unwrap(), Duration::from_secs(300));
+        assert!(sign_in.of(ask(Some(300_001))).is_err());
+    }
     use crate::terminal::fake::FakeScript;
     use agentloft_protocol::{
         ChildId, DeviceId, Empty, GuestId, Launch, Ping, PingResult, PluginId, ProjectId, ProjectInfo, ProjectUpdate,

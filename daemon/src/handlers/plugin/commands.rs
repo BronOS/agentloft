@@ -24,7 +24,7 @@ use crate::router::{Call, ConnectionId, HandlerError, Limit, Router};
 use crate::state::State;
 
 /// A command's time, start to answer.
-pub const COMMAND_LIMIT: Limit = Limit::fixed(30);
+pub const COMMAND_LIMIT: Limit = Limit::taking(30);
 /// Runs of one plugin's commands at once.
 pub const COMMANDS_AT_ONCE: usize = 4;
 /// The most of stdin, stdout or stderr, in bytes.
