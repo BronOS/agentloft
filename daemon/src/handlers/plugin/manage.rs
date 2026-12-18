@@ -212,6 +212,13 @@ fn stage_error(e: StageError) -> WireError {
     }
 }
 
+/// Whether `who` may act on a folder on this machine (link one, approve its change): the trusted device and the
+/// local shell, as `plugin.link`'s grant says.
+fn may_link(s: &State, who: &Identity) -> bool {
+    let link = agentloft_protocol::Capability::PluginLink;
+    s.model.grant(who).is_some_and(|g| crate::access::allows(&g, link, &crate::access::Resolved::None))
+}
+
 /// Whose stages a caller reaches: its own, but the local shell (this computer's person, the desktop app's main
 /// process, which shows the system dialog for a window's install: ADR 0023) reaches any owner device's.
 fn reach(who: &Identity) -> Option<&Identity> {
@@ -305,6 +312,14 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
             let row = row.ok_or_else(|| WireError::new(ErrorCode::BadParams, "no such plugin is installed"))?;
             match row.source {
                 PluginSource::Linked { .. } => {
+                    // A folder on this machine: only where a folder may be linked (the trusted device, the local
+                    // shell), as at its install.
+                    if !may_link(s, owner) {
+                        return Err(WireError::new(
+                            ErrorCode::Refused,
+                            "a linked folder's change is approved on this computer's own device or with aloft",
+                        ));
+                    }
                     let (mm, id) = (m.clone(), plugin.clone());
                     let reloaded = blocking(move || mm.reload_linked(&id)).await?;
                     if reloaded == Reloaded::Current {
@@ -437,7 +452,22 @@ async fn approve(
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
             m.install(*install).map_err(HandlerError)?
         }
-        Approving::Pending { plugin, hash } => m.approve_pending(&plugin, &hash).map_err(HandlerError)?,
+        Approving::Pending { plugin, hash } => {
+            // What is approved is the folder as it is now, not the change read at the stage.
+            let now_hash = match m.row(&plugin).map(|r| r.source) {
+                Some(PluginSource::Linked { path }) => {
+                    read_manifest(std::path::Path::new(&path), plugin.0.starts_with("agentloft.")).map(|(_, h)| h).ok()
+                }
+                _ => None,
+            };
+            if now_hash.as_deref() != Some(hash.as_str()) {
+                return Err(HandlerError(WireError::new(
+                    ErrorCode::Refused,
+                    "the manifest changed since it was staged: stage it again",
+                )));
+            }
+            m.approve_pending(&plugin, &hash).map_err(HandlerError)?
+        }
     };
     if was.is_some() {
         // A backend a call started while the stop ran runs the old code: it ends too. The old version's placements
