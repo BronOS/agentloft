@@ -741,6 +741,63 @@ async fn a_message_from_a_page_its_run_does_not_know_is_sent_after_its_connect()
     assert_eq!(calls(&w).len(), before + 3);
 }
 
+/// Should 6 (cold tab): a message sent while the page's connect is still on its way waits for that connect, so it
+/// never reaches the backend before the page does.
+#[tokio::test]
+async fn a_message_waits_for_the_connect_on_its_way() {
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let before = calls(&w).len();
+    // Attached: its connect is spawned but has not run yet.
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    let p = agentloft_protocol::ViewPostParams {
+        placement,
+        instance: mine.instance,
+        data: serde_json::json!({"hi": 1}),
+        gesture: false,
+        req: None,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    w.views.post(ConnectionId(1), p, deadline).await.unwrap();
+    let after: Vec<CallPayload> = calls(&w).into_iter().skip(before).collect();
+    assert!(
+        matches!(after.as_slice(), [CallPayload::ViewConnect { .. }, CallPayload::ViewMessage { .. }]),
+        "{after:?}"
+    );
+}
+
+/// Should 3: a message whose call is cancelled does not take its page's connect with it: the connect runs on its own,
+/// so the page is not left "connecting" for the run.
+#[tokio::test]
+async fn a_cancelled_message_leaves_its_connect_running() {
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.hosts.reply("view.connect", Err(agentloft_protocol::WireError::new(ErrorCode::Unavailable, "down")));
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    settle().await;
+    w.hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    let connects = |w: &World| {
+        calls(w)
+            .iter()
+            .filter(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == mine.instance))
+            .count()
+    };
+    assert_eq!(connects(&w), 1);
+    let p = agentloft_protocol::ViewPostParams {
+        placement,
+        instance: mine.instance,
+        data: serde_json::json!({"hi": 1}),
+        gesture: false,
+        req: None,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    drop(w.views.post(ConnectionId(1), p, deadline));
+    settle().await;
+    assert_eq!(connects(&w), 2, "the connect ran though its message was cancelled");
+}
+
 #[tokio::test]
 async fn a_post_reaches_the_backend_with_its_pages_from() {
     let w = world();
