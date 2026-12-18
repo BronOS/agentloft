@@ -242,20 +242,47 @@ fn the_outside_read_follows_cores_rule_on_the_real_path() {
     symlink(home.join(".ssh/id"), w.base.join("innocent")).unwrap();
     symlink(data.join("local-token"), w.base.join("token")).unwrap();
     let env = OutsideEnv { home: Some(&home), data_dir: &data, fold_case: false };
-    let (mut f, real) = open_outside(&home.join("notes.txt"), &env).unwrap();
+    let (mut f, real) = open_outside(&home.join("notes.txt"), &[env]).unwrap();
     let mut s = String::new();
     f.read_to_string(&mut s).unwrap();
     assert_eq!((s.as_str(), real), ("notes", home.join("notes.txt")));
     for refused in [home.join(".ssh/id"), w.base.join("innocent"), w.base.join("token"), data.join("local-token")] {
-        assert_eq!(open_outside(&refused, &env).unwrap_err(), Refusal::Outside, "{refused:?}");
+        assert_eq!(open_outside(&refused, &[env]).unwrap_err(), Refusal::Outside, "{refused:?}");
     }
-    assert_eq!(open_outside(Path::new("relative"), &env).unwrap_err(), Refusal::BadPath);
-    assert_eq!(open_outside(&home, &env).unwrap_err(), Refusal::NotFile);
+    assert_eq!(open_outside(Path::new("relative"), &[env]).unwrap_err(), Refusal::BadPath);
+    assert_eq!(open_outside(&home, &[env]).unwrap_err(), Refusal::NotFile);
     // A pipe answers at once (opened without blocking), refused as not a file.
     let fifo = CString::new(w.base.join("fifo").as_os_str().as_bytes()).unwrap();
     // SAFETY: a valid C string.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-    assert_eq!(open_outside(&w.base.join("fifo"), &env).unwrap_err(), Refusal::NotFile);
+    assert_eq!(open_outside(&w.base.join("fifo"), &[env]).unwrap_err(), Refusal::NotFile);
+}
+
+/// A home behind a link (`/home` → `/var/home`) and a linked data folder: refused under the resolved names too, since
+/// the real path of what was opened is spelled the resolved way.
+#[test]
+fn the_outside_read_refuses_the_home_and_data_folder_by_either_name() {
+    let w = World::new();
+    let real_home = w.base.join("var/home/me");
+    fs::create_dir_all(real_home.join(".ssh")).unwrap();
+    fs::write(real_home.join(".ssh/id_ed25519"), "KEY").unwrap();
+    fs::write(real_home.join("notes.txt"), "notes").unwrap();
+    symlink(w.base.join("var/home"), w.base.join("home")).unwrap();
+    let real_data = w.base.join("srv/agentloft");
+    fs::create_dir_all(&real_data).unwrap();
+    fs::write(real_data.join("local-token"), "TOKEN").unwrap();
+    symlink(&real_data, w.base.join("data")).unwrap();
+    let roots = OutsideRoots::new(Some(w.base.join("home/me")), w.base.join("data"));
+    let envs = roots.envs(false);
+    let base = w.base.canonicalize().unwrap();
+    for spelled in [w.base.join("home/me"), base.join("var/home/me")] {
+        assert!(open_outside(&spelled.join("notes.txt"), &envs).is_ok(), "{spelled:?}");
+        let key = spelled.join(".ssh/id_ed25519");
+        assert_eq!(open_outside(&key, &envs).unwrap_err(), Refusal::Outside, "{key:?}");
+    }
+    for token in [w.base.join("data/local-token"), base.join("srv/agentloft/local-token")] {
+        assert_eq!(open_outside(&token, &envs).unwrap_err(), Refusal::Outside, "{token:?}");
+    }
 }
 
 // ---- the property ----
@@ -440,7 +467,7 @@ fn outside_is_never_written() {
     let data = w.base.join("data");
     fs::create_dir(&data).unwrap();
     let env = OutsideEnv { home: Some(&home), data_dir: &data, fold_case: false };
-    let (mut f, _) = open_outside(&home.join("notes.txt"), &env).unwrap();
+    let (mut f, _) = open_outside(&home.join("notes.txt"), &[env]).unwrap();
     assert!(f.write_all(b"changed").is_err(), "opened for reading only");
     assert_eq!(fs::read(home.join("notes.txt")).unwrap(), b"notes");
 }
