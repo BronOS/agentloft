@@ -632,8 +632,13 @@ async fn a_ping_flood_queues_pongs_only_up_to_the_cap() {
     // The connection loop takes what the link hands on.
     let drain = tokio::spawn(async move { while rx.next().await.is_some() {} });
     let ping = Frame::Ping.encode();
-    let flood = ping.repeat(2 * CONTROL_MAX / ping.len());
-    tokio::time::timeout(LIMIT, to_daemon.write_all(&flood)).await.expect("the pings are read").unwrap();
+    // Just past the cap's worth of pongs: enough to test it, light enough for a debug build under a full run.
+    let flood = ping.repeat((CONTROL_MAX + (64 << 10)) / ping.len());
+    // A deadline against a hang only (the flood is heavy for a debug build): nothing here is timed.
+    tokio::time::timeout(Duration::from_secs(60), to_daemon.write_all(&flood))
+        .await
+        .expect("the pings are read")
+        .unwrap();
     assert!(streams.out.queued() <= CONTROL_MAX + ping.len(), "{} bytes of pongs queued", streams.out.queued());
     drain.abort();
 }
@@ -834,4 +839,42 @@ async fn a_queue_full_for_a_stall_ends_the_link_at_the_next_reader_frame() {
     let mut ended = daemon.ended.clone();
     let why = tokio::time::timeout(LIMIT, ended.wait_for(|e| e.is_some())).await.expect("ended").unwrap().clone();
     assert_eq!(why, Some(Ended::Broken(LinkError::NotReading)));
+}
+
+/// The review's repro: the host's stdin is a 64 KiB pipe it does not read for 300 ms while large answers queue past
+/// CONTROL_MAX, then one Credit for its own upload. The link stays up, and the host reads every answer.
+#[tokio::test]
+async fn a_host_busy_for_a_moment_with_answers_queued_survives_its_upload_credit() {
+    use futures_util::SinkExt;
+    let (_to_daemon, daemon_reads) = tokio::io::duplex(1024);
+    let (daemon_writes, mut host_reads) = tokio::io::duplex(64 << 10);
+    let mut daemon = wire(daemon_reads, daemon_writes, Side::Daemon);
+    let answer = "x".repeat(1 << 20);
+    let credit = Frame::Credit { stream: 2, bytes: 65536 };
+    // Every byte the host should read: the answers' frames, then the credit's.
+    let mut expect = credit.encode().len();
+    // Answers until the queue is past CONTROL_MAX with the writer already stuck on the one before (a moment between
+    // sends lets it take its frame; the sink lets each in while the queue is at or below the cap).
+    while daemon.streams.out.queued() <= CONTROL_MAX {
+        tokio::time::timeout(LIMIT, daemon.tx.send(Message::text(answer.clone()))).await.expect("room").unwrap();
+        expect += Frame::Json(answer.clone()).encode().len();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let queued = daemon.streams.out.queued();
+    assert!(queued > CONTROL_MAX, "{queued} still queued after 300 ms not read");
+    assert!(daemon.streams.out.control(&credit), "the credit is queued");
+    let reading = tokio::spawn(async move {
+        use tokio::io::AsyncReadExt as _;
+        let mut buf = vec![0u8; 1 << 16];
+        let mut n = 0;
+        while n < expect {
+            let got = host_reads.read(&mut buf).await.unwrap();
+            assert!(got > 0, "the link ended after {n} of {expect} bytes");
+            n += got;
+        }
+        host_reads
+    });
+    let _host_reads = tokio::time::timeout(LIMIT, reading).await.expect("read it all").unwrap();
+    assert_eq!(*daemon.ended.borrow(), None, "the link is still up");
 }
