@@ -86,7 +86,7 @@ impl crate::plugins::ports::Effects for SeenEffects {
         Ok(())
     }
 
-    fn gesture(&self, connection: ConnectionId) {
+    fn gesture(&self, connection: ConnectionId, _: &PluginId) {
         self.0.lock().unwrap().push(format!("gesture {}", connection.0));
     }
 }

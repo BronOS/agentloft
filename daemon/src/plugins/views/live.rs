@@ -853,7 +853,7 @@ impl Views for Live {
         }
         self.with_mine(connection, p.placement, p.instance, |_| ())?;
         if p.gesture {
-            self.effects.gesture(connection);
+            self.effects.gesture(connection, &plugin);
         }
         let effect = match &p.act {
             ViewAct::Open { url } => Effect::Open { url: url.clone() },
@@ -881,7 +881,7 @@ impl Views for Live {
             Err(e) => return std::future::ready(Err(e)).boxed(),
         };
         if p.gesture {
-            self.effects.gesture(connection);
+            self.effects.gesture(connection, &key.plugin);
         }
         // A plain message waits at most 10 s for the handler; a request, the page's own deadline (S26).
         let deadline = if p.req.is_some() { deadline } else { deadline.min(Instant::now() + MESSAGE_DEADLINE) };
