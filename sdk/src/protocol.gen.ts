@@ -904,7 +904,12 @@ export type ActionState = { hidden?: boolean, disabled?: boolean, pressed?: bool
  */
 label?: string, badge?: string, };
 
-export type ActionTargetState = { target: ActionTarget, hidden?: boolean, disabled?: boolean, pressed?: boolean, busy?: boolean, 
+export type ActionTargetState = { target: ActionTarget, 
+/**
+ * The project the target is in: a typed overlay's data can be the same in two projects, with its own state in
+ * each.
+ */
+project?: ProjectId, hidden?: boolean, disabled?: boolean, pressed?: boolean, busy?: boolean, 
 /**
  * Replaces the manifest's label (plain text, capped).
  */
@@ -2023,6 +2028,8 @@ export type Events = {
   "view.message": ViewMessageData;
   /** Ask this client whether to close a view it marks changed. Requires `view.use`. */
   "view.askClose": ViewAskCloseData;
+  /** A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. Requires `view.use`. */
+  "view.askEnded": ViewAskCloseData;
   /** Do something in this client for a plugin (a link, the clipboard, focus). Requires `connected`. */
   "client.effect": ClientEffectData;
   /** A plugin's notice, in this client. Requires `connected`. */

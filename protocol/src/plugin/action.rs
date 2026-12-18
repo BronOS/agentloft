@@ -54,6 +54,11 @@ pub struct ActionState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ActionTargetState {
     pub target: ActionTarget,
+    /// The project the target is in: a typed overlay's data can be the same in two projects, with its own state in
+    /// each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
     #[serde(flatten)]
     pub state: ActionState,
 }

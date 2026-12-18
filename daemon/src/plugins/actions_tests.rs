@@ -417,6 +417,64 @@ fn an_action_sees_the_daemons_opener() {
     assert_eq!(calls[0].what, CallPayload::Action { action: "edit".into(), target: typed });
 }
 
+/// Row 34: a typed overlay's target is its data, which two projects can share: the state a backend sets on it is
+/// that project's, each target says its project, and stopping one project's backend leaves the other's.
+#[test]
+fn an_overlays_state_is_its_projects() {
+    let w = world();
+    let ed = serde_json::json!({ "views": [
+        { "id": "file", "page": "f/index.html", "hosts": ["overlay"], "title": "F", "overlayType": "file" }
+    ] });
+    install_with(&w.d, "ed", &[&w.p, &w.q], ed);
+    let edit = serde_json::json!({ "actions": [
+        { "id": "edit", "label": "Edit", "place": "overlayToolbar", "overlayType": "file" }
+    ] });
+    install_with(&w.d, "a", &[&w.p, &w.q], edit);
+    let data =
+        agentloft_protocol::OverlayData { kind: "file".into(), data: serde_json::json!({ "path": "src/main.rs" }) };
+    for project in [&w.p, &w.q] {
+        w.d.open_placement(NewPlacement {
+            project: project.clone(),
+            plugin: plugin("ed"),
+            view: "file".into(),
+            key: None,
+            params: None,
+            title: None,
+            hosts: vec![ViewHost::Overlay],
+            spot: Spot::Overlay { size: None, by: plugin("ed") },
+            overlay: Some(data.clone()),
+        })
+        .unwrap();
+    }
+    w.actions.refresh();
+    let target = ActionTarget::Overlay(data);
+    let set = |by: &ProjectId, badge: &str| {
+        let key = HostKey { plugin: plugin("a"), project: Some(by.clone()) };
+        let p = HostActionsUpdateParams {
+            action: "edit".into(),
+            target: Some(target.clone()),
+            state: ActionState { badge: Some(badge.into()), ..Default::default() },
+            project: None,
+        };
+        w.actions.update(&key, p).unwrap();
+    };
+    let badges = || -> Vec<(Option<ProjectId>, Option<String>)> {
+        let info = w.actions.infos().into_iter().find(|i| i.action == "edit").unwrap();
+        let mut b: Vec<_> = info.targets.iter().map(|t| (t.project.clone(), t.state.badge.clone())).collect();
+        b.sort();
+        b
+    };
+    let mut want = vec![(Some(w.p.clone()), Some("A".to_string())), (Some(w.q.clone()), None)];
+    want.sort();
+    set(&w.p, "A");
+    assert_eq!(badges(), want, "p's backend set p's overlay only");
+    set(&w.q, "B");
+    w.actions.ended(&HostKey { plugin: plugin("a"), project: Some(w.p.clone()) });
+    let mut want = vec![(Some(w.p.clone()), None), (Some(w.q.clone()), Some("B".to_string()))];
+    want.sort();
+    assert_eq!(badges(), want, "p's stop leaves q's state");
+}
+
 /// D83: a backend that stops or crashes takes the state it set with it, back to the manifest's.
 #[test]
 fn a_stopped_backend_leaves_no_busy_button() {

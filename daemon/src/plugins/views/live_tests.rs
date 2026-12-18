@@ -188,6 +188,38 @@ fn view_overlay_caps() {
     assert!(w.views.open(&key(), open(&w, ViewHost::Overlay, None)).is_ok(), "a minute later");
 }
 
+/// Row 32 / S24: tabs, zones and slots are capped like overlays: a plugin keeps at most [`PLACEMENTS_PER_HOST`] open
+/// in one project and place, and opens at most [`PLACEMENTS_PER_MINUTE`] a minute; refused at once. A keyed open
+/// of a placement already there counts for neither.
+#[test]
+fn a_plugins_tabs_are_capped() {
+    use super::super::{PLACEMENTS_PER_HOST, PLACEMENTS_PER_MINUTE};
+    let w = world();
+    let mut tabs = Vec::new();
+    for n in 0..PLACEMENTS_PER_HOST {
+        let k = (n == 0).then_some("k");
+        tabs.push(w.views.open(&key(), open(&w, ViewHost::Tab, k)).unwrap().placement);
+    }
+    let full = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap_err();
+    assert_eq!(full.refusal, Some(LayoutRefusal::Full { cap: PLACEMENTS_PER_HOST as u32 }));
+    assert!(w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).is_ok(), "already there");
+    for t in tabs {
+        w.views.close(t, "person").unwrap();
+    }
+    for _ in PLACEMENTS_PER_HOST..PLACEMENTS_PER_MINUTE {
+        w.views
+            .open(&key(), open(&w, ViewHost::Zone, None))
+            .map(|o| w.views.close(o.placement, "person"))
+            .unwrap()
+            .unwrap();
+    }
+    let fast = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap_err();
+    assert_eq!(fast.code, ErrorCode::Limited);
+    assert!(fast.retry_ms.is_some());
+    *w.clock.0.lock().unwrap() = Time(1_060_000);
+    assert!(w.views.open(&key(), open(&w, ViewHost::Tab, None)).is_ok(), "a minute later");
+}
+
 #[test]
 fn a_key_opens_once() {
     let w = world();
@@ -716,6 +748,44 @@ async fn close_waits_for_the_dirty_answer() {
         .unwrap();
     let e = waiting.await.unwrap().unwrap_err();
     assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("dirty")));
+}
+
+/// D100: a close question's end reaches the windows asked, however it ends: answered (by any of them), timed out or
+/// cancelled. Nobody else hears it.
+#[tokio::test(start_paused = true)]
+async fn a_close_questions_end_reaches_the_windows_asked() {
+    let (w, placement, [one, two, three], _) = dirty_world();
+    let ended = |o: &crate::outbox::Outbox| -> Vec<u64> {
+        o.queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+            .filter(|e| e["topic"] == "view.askEnded")
+            .map(|e| {
+                assert_eq!(e["data"]["placement"], serde_json::json!(placement));
+                e["data"]["ask"].as_u64().unwrap()
+            })
+            .collect()
+    };
+    let soon = || std::time::Instant::now() + std::time::Duration::from_secs(30);
+    // Answered.
+    let waiting = tokio::spawn(w.views.ask_close(placement, soon()));
+    settle().await;
+    let ask = u32::try_from(*asked(&one).last().unwrap()).unwrap();
+    w.views
+        .answer_close(ConnectionId(1), &agentloft_protocol::ViewAnswerCloseParams { placement, ask, close: false })
+        .unwrap();
+    let _ = waiting.await;
+    assert_eq!(ended(&one), vec![u64::from(ask)]);
+    // Cancelled.
+    let waiting = w.views.ask_close(placement, soon());
+    let cancelled = u32::try_from(*asked(&one).last().unwrap()).unwrap();
+    drop(waiting);
+    assert_eq!(ended(&one), vec![u64::from(ask), u64::from(cancelled)]);
+    // Timed out.
+    let e = w.views.ask_close(placement, std::time::Instant::now() + std::time::Duration::from_secs(1)).await;
+    assert!(e.is_err());
+    assert_eq!(ended(&one).len(), 3);
+    assert!(ended(&two).is_empty() && ended(&three).is_empty(), "only the windows asked");
 }
 
 /// A close question whose call ended (cancelled, or its connection gone) is dropped with it: nobody answers it.

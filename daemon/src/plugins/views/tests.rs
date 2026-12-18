@@ -3,7 +3,7 @@ use agentloft_protocol::{
     Zone,
 };
 
-use super::{OVERLAYS_PER_MINUTE, OverlayRate, Spot, move_in, open_in};
+use super::{OVERLAYS_PER_MINUTE, OpenRate, Spot, move_in, open_in};
 use crate::layout::{self, Place};
 use crate::ports::Time;
 
@@ -89,18 +89,18 @@ fn view_overlay_caps() {
     );
 
     // 10 opened a minute per plugin, wherever they open.
-    let mut rate = OverlayRate::default();
+    let mut rate = OpenRate::default();
     for ms in 0..OVERLAYS_PER_MINUTE as i64 {
-        assert_eq!(rate.take(&plugin("a"), Time(1_000 + ms)), Ok(()));
+        assert_eq!(rate.take(&plugin("a"), Time(1_000 + ms), OVERLAYS_PER_MINUTE), Ok(()));
     }
-    assert_eq!(rate.take(&plugin("a"), Time(1_009)), Err(59_991));
-    assert_eq!(rate.take(&plugin("b"), Time(1_009)), Ok(()));
+    assert_eq!(rate.take(&plugin("a"), Time(1_009), OVERLAYS_PER_MINUTE), Err(59_991));
+    assert_eq!(rate.take(&plugin("b"), Time(1_009), OVERLAYS_PER_MINUTE), Ok(()));
     // A minute after the first, one more.
-    assert_eq!(rate.take(&plugin("a"), Time(61_000)), Ok(()));
-    assert_eq!(rate.take(&plugin("a"), Time(61_000)), Err(1));
+    assert_eq!(rate.take(&plugin("a"), Time(61_000), OVERLAYS_PER_MINUTE), Ok(()));
+    assert_eq!(rate.take(&plugin("a"), Time(61_000), OVERLAYS_PER_MINUTE), Err(1));
     // One refused by the layout after it was counted is given back.
     rate.give_back(&plugin("a"));
-    assert_eq!(rate.take(&plugin("a"), Time(61_000)), Ok(()));
+    assert_eq!(rate.take(&plugin("a"), Time(61_000), OVERLAYS_PER_MINUTE), Ok(()));
 }
 
 #[test]
