@@ -457,6 +457,11 @@ pub trait Model: Send + Sync {
     fn layout_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         tokio::sync::watch::channel(0).1
     }
+    /// Ticks after every `layout.changed` and `terminal.changed` (a tab's title or state). A model without one never
+    /// ticks.
+    fn terminal_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        tokio::sync::watch::channel(0).1
+    }
 }
 
 /// Terminal records. Each write commits, updates memory, then emits, under the emit mutex.

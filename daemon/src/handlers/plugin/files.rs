@@ -337,4 +337,4 @@ pub(super) mod b64 {
 
 #[cfg(test)]
 #[path = "files_tests.rs"]
-mod tests;
+pub(crate) mod tests;
