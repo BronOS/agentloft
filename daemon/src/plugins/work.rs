@@ -8,44 +8,75 @@ use agentloft_protocol::{PluginId, WireError};
 
 use super::hub::Deps;
 use super::ports::{Hosts, PluginRecords, Registry, not_built};
+use super::procs::children::Children;
+use super::procs::env::{BaseEnv, LOGIN_SHELL_WAIT, login_path};
 use super::record::PluginRecord;
+use crate::auth::AgentTokens;
 
 pub struct Work {
     /// The data folder; none in the stand-in.
     data: Option<PathBuf>,
     records: Option<Arc<dyn PluginRecords>>,
     timers: Option<Arc<timers::Timers>>,
+    children: Option<Arc<Children>>,
+    /// The run tokens a program's `AGENTLOFT_TOKEN` comes from; none: no program starts.
+    tokens: Option<Arc<AgentTokens>>,
+    /// What every program's environment starts from, read once (the login shell's PATH).
+    base: tokio::sync::OnceCell<BaseEnv>,
 }
 
 pub mod timers;
 
 impl Work {
     /// The daemon's.
-    pub fn build(deps: &Deps, registry: Arc<dyn Registry>, hosts: Arc<dyn Hosts>) -> Arc<Work> {
+    pub fn build(
+        deps: &Deps,
+        registry: Arc<dyn Registry>,
+        hosts: Arc<dyn Hosts>,
+        children: Option<Arc<Children>>,
+    ) -> Arc<Work> {
         let timers =
             timers::Timers::new(deps.store.clone(), deps.clock.clone(), registry, hosts, deps.knobs.timer_min_seconds);
         // The kept timers run for the daemon's life (a hub built outside a runtime, in a test, runs none).
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(timers.clone().run());
         }
-        Arc::new(Work { data: Some(deps.data.clone()), records: Some(deps.records.clone()), timers: Some(timers) })
+        Arc::new(Work {
+            data: Some(deps.data.clone()),
+            records: Some(deps.records.clone()),
+            timers: Some(timers),
+            children,
+            tokens: None,
+            base: tokio::sync::OnceCell::new(),
+        })
     }
 
     /// The stand-in: no data folder, no plugins.
     pub fn none() -> Work {
-        Work { data: None, records: None, timers: None }
+        Work::empty()
+    }
+
+    fn empty() -> Work {
+        Work {
+            data: None,
+            records: None,
+            timers: None,
+            children: None,
+            tokens: None,
+            base: tokio::sync::OnceCell::new(),
+        }
     }
 
     /// A test's: this data folder and these records.
     #[cfg(test)]
     pub fn at(data: PathBuf, records: Arc<dyn PluginRecords>) -> Work {
-        Work { data: Some(data), records: Some(records), timers: None }
+        Work { data: Some(data), records: Some(records), ..Work::empty() }
     }
 
     /// A test's: these kept timers (not running: the test runs them).
     #[cfg(test)]
     pub fn with_timers(timers: Arc<timers::Timers>) -> Work {
-        Work { data: None, records: None, timers: Some(timers) }
+        Work { timers: Some(timers), ..Work::empty() }
     }
 
     /// The last `lines` lines of a plugin's log, oldest first; none when it has no log.
@@ -61,6 +92,45 @@ impl Work {
     /// The kept timers; the stand-in has none.
     pub fn timers(&self) -> Result<&Arc<timers::Timers>, WireError> {
         self.timers.as_ref().ok_or_else(not_built)
+    }
+
+    /// A test's: these programs and tokens, and this base environment.
+    #[cfg(test)]
+    pub fn with_children(children: Arc<Children>, tokens: Arc<AgentTokens>, base: BaseEnv) -> Work {
+        Work {
+            children: Some(children),
+            tokens: Some(tokens),
+            base: tokio::sync::OnceCell::new_with(Some(base)),
+            ..Work::empty()
+        }
+    }
+
+    /// The programs and the tokens they get; refused while either is missing (a program without its token would
+    /// reach the socket as the local shell).
+    pub fn programs(&self) -> Result<(&Arc<Children>, &Arc<AgentTokens>), WireError> {
+        match (&self.children, &self.tokens) {
+            (Some(c), Some(t)) => Ok((c, t)),
+            _ => Err(not_built()),
+        }
+    }
+
+    /// What every program's environment starts from: the daemon's passed variables and the login shell's PATH (the
+    /// daemon's own when the shell fails), read once.
+    pub async fn base_env(&self) -> &BaseEnv {
+        self.base
+            .get_or_init(|| async {
+                tokio::task::spawn_blocking(|| {
+                    let vars: Vec<_> = std::env::vars_os().collect();
+                    let own_path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+                    let probe = BaseEnv::new(vars.clone(), own_path.clone());
+                    let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/sh"), PathBuf::from);
+                    let path = login_path(&shell, &probe.passed, LOGIN_SHELL_WAIT).unwrap_or(own_path);
+                    BaseEnv::new(vars, path)
+                })
+                .await
+                .unwrap_or_else(|_| BaseEnv::new(Vec::new(), "/usr/bin:/bin".into()))
+            })
+            .await
     }
 
     /// Every installed plugin's record.

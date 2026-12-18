@@ -194,6 +194,17 @@ pub fn which(name: &str, entries: &[PathBuf], fenced: &[PathBuf]) -> Option<Path
     None
 }
 
+/// An absolute run entry as it may run: its real path, an executable file, not inside `fenced`.
+pub fn absolute(path: &Path, fenced: &[PathBuf]) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let real = std::fs::canonicalize(path).ok()?;
+    let meta = std::fs::metadata(&real).ok()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0 && !inside(&real, fenced) && !inside(path, fenced))
+        .then_some(real)
+}
+
 /// Whether `path` is one of `folders` or inside one, compared both as given and by real path.
 fn inside(path: &Path, folders: &[PathBuf]) -> bool {
     let real = std::fs::canonicalize(path).ok();
