@@ -51,10 +51,11 @@ export const ENTRIES: IndexEntry[] = [
 ]
 
 export const FIELDS: Field[] = [
-  { key: 'base', label: 'Base branch', kind: 'choice', choices: ['main', 'develop'], perProject: true },
-  { key: 'unread', label: 'Show unread only', kind: 'bool', perProject: false },
-  { key: 'token', label: 'API token', kind: 'secret', perProject: false },
-  { key: 'ls', label: 'Language server', help: 'Found on your login shell’s PATH.', kind: 'program', perProject: false },
+  { key: 'base', label: 'Base branch', type: 'choice', choices: ['main', 'develop'], perProject: true },
+  { key: 'unread', label: 'Show unread only', type: 'boolean', perProject: false },
+  { key: 'token', label: 'API token', type: 'secret', perProject: false },
+  { key: 'ls', label: 'Language server', help: 'Found on your login shell’s PATH.', type: 'program', perProject: false },
+  { key: 'args', label: 'Extra arguments', type: 'argv', perProject: false },
 ]
 
 export type Call = [string, ...unknown[]]

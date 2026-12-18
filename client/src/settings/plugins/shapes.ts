@@ -85,18 +85,25 @@ export interface IndexEntry {
   icon?: string
 }
 
-/** One setting a plugin declares. `folder`, `program` and `host` widen what it may do: saving one is a grant. */
+/** One setting a plugin declares, from the manifest's closed list of types. `folder`, `program` and `host` widen what
+ * it may do: saving one is a grant. `argv` and `list` are lists of strings. */
 export interface Field {
   key: string
   label: string
   help?: string
-  kind: 'text' | 'number' | 'bool' | 'choice' | 'secret' | 'folder' | 'program' | 'host'
+  type: 'string' | 'integer' | 'number' | 'boolean' | 'choice' | 'secret' | 'folder' | 'program' | 'host' | 'argv' | 'list'
+  /** `choice` only. */
   choices?: string[]
+  /** `folder` only: what the plugin may do there. */
+  access?: 'read' | 'write'
   perProject: boolean
   default?: unknown
+  /** The saved value; a secret's is never sent, only whether one is `set`. */
+  value?: unknown
+  set?: boolean
 }
 
-export const GRANT_KINDS: ReadonlySet<Field['kind']> = new Set(['folder', 'program', 'host'])
+export const GRANT_TYPES: ReadonlySet<Field['type']> = new Set(['folder', 'program', 'host'])
 
 export type Approval = string | null
 

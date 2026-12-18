@@ -1,6 +1,6 @@
-// A plugin's settings, drawn from the fields it declares (a closed list of kinds). A per-project field says whether
-// this project has its own value. A folder, a program or a server widens what the plugin may do: such a row does not
-// save as one types; its Save asks first (the grant dialog).
+// A plugin's settings, drawn from the fields it declares (the manifest's closed list of types). A per-project field
+// says whether this project has its own value. A folder, a program or a server widens what the plugin may do: such a
+// row does not save as one types; its Save asks first (the grant dialog). A list (`argv`, `list`) is one item a line.
 
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
@@ -9,11 +9,27 @@ import { Notice } from '../../ui/kit.tsx'
 import { toast } from '../../ui/toast.tsx'
 import { Group, Row, Switch } from '../parts.tsx'
 import { GrantDialog } from './Grant.tsx'
-import { GRANT_KINDS, type Field, type PluginApi } from './shapes.ts'
+import { GRANT_TYPES, type Field, type PluginApi } from './shapes.ts'
 
-type Loaded = { fields: Field[]; all: Record<string, unknown>; here: Record<string, unknown> | null; secretsSet: string[] }
+type Values = Record<string, unknown>
+type Loaded = { fields: Field[]; all: Values; here: Values | null; secretsSet: string[] }
 
-const text = (v: unknown) => (v === undefined || v === null ? '' : String(v))
+const LISTS: ReadonlySet<Field['type']> = new Set(['argv', 'list'])
+const text = (v: unknown) => (v === undefined || v === null ? '' : Array.isArray(v) ? v.join('\n') : String(v))
+
+/** The saved values: on each field when the daemon puts them there, else in the values map. */
+function valuesOf(r: { fields: Field[]; values?: Values }): Values {
+  const out: Values = { ...r.values }
+  for (const f of r.fields) if (f.value !== undefined) out[f.key] = f.value
+  return out
+}
+
+/** A typed draft as the field's value: a number, or a list of its non-empty lines. */
+function parsed(f: Field, draft: string): unknown {
+  if (f.type === 'integer' || f.type === 'number') return Number(draft)
+  if (LISTS.has(f.type)) return draft.split('\n').map((x) => x.trim()).filter(Boolean)
+  return draft
+}
 
 export function Fields({ plugin, pluginName, project, api }: { plugin: string; pluginName: string; project: { id: ProjectId; name: string } | null; api: PluginApi }): ReactNode {
   const [s, setS] = useState<Loaded | null>(null)
@@ -22,7 +38,13 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
   const load = useCallback(
     () =>
       Promise.all([api.settingsGet(plugin), project ? api.settingsGet(plugin, project.id) : null]).then(
-        ([all, here]) => setS({ fields: all.fields, all: all.values, here: here?.values ?? null, secretsSet: all.secretsSet }),
+        ([all, here]) =>
+          setS({
+            fields: all.fields,
+            all: valuesOf(all),
+            here: here ? valuesOf(here) : null,
+            secretsSet: [...all.secretsSet, ...all.fields.filter((f) => f.type === 'secret' && f.set).map((f) => f.key)],
+          }),
         (e: unknown) => setError(why(e)),
       ),
     [api, plugin, project],
@@ -64,7 +86,7 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
                   <button
                     type="button"
                     className="al-ghost"
-                    onClick={() => void save(f.key, f.kind === 'choice' ? (f.choices?.find((c) => c !== s.all[f.key]) ?? s.all[f.key]) : s.all[f.key], project.id)}
+                    onClick={() => void save(f.key, f.type === 'choice' ? (f.choices?.find((c) => c !== s.all[f.key]) ?? s.all[f.key]) : s.all[f.key], project.id)}
                   >
                     {`Set for ${project.name} only`}
                   </button>
@@ -81,7 +103,7 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
               value={value}
               secretSet={s.secretsSet.includes(f.key)}
               onSave={(v) => {
-                if (GRANT_KINDS.has(f.kind)) setGrant({ key: f.key, value: text(v), ...(where ? { project: where } : {}) })
+                if (GRANT_TYPES.has(f.type)) setGrant({ key: f.key, value: text(v), ...(where ? { project: where } : {}) })
                 else void save(f.key, v, where)
               }}
             />
@@ -111,8 +133,8 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
 /** One field's control. A switch and a choice save at once; typed values wait for Enter, leaving the field, or Save. */
 function Control({ id, field: f, value, secretSet, onSave }: { id: string; field: Field; value: unknown; secretSet: boolean; onSave: (v: unknown) => void }): ReactNode {
   const [draft, setDraft] = useState<string | null>(null)
-  if (f.kind === 'bool') return <Switch id={id} checked={value === true} onChange={(e) => onSave(e.target.checked)} />
-  if (f.kind === 'choice')
+  if (f.type === 'boolean') return <Switch id={id} checked={value === true} onChange={(e) => onSave(e.target.checked)} />
+  if (f.type === 'choice')
     return (
       <select id={id} value={text(value)} onChange={(e) => onSave(e.target.value)}>
         {(f.choices ?? []).map((c) => (
@@ -122,28 +144,40 @@ function Control({ id, field: f, value, secretSet, onSave }: { id: string; field
         ))}
       </select>
     )
-  const grant = GRANT_KINDS.has(f.kind)
-  const shown = draft ?? (f.kind === 'secret' ? '' : text(value))
-  const changed = draft !== null && draft !== (f.kind === 'secret' ? '' : text(value))
+  const grant = GRANT_TYPES.has(f.type)
+  const secret = f.type === 'secret'
+  const saved = secret ? '' : text(value)
+  const shown = draft ?? saved
+  const changed = draft !== null && draft !== saved
   const commit = () => {
     if (!changed) return
-    onSave(f.kind === 'number' ? Number(draft) : draft)
+    onSave(parsed(f, draft))
     setDraft(null)
+  }
+  // A grant and a secret save only by their button; anything else when the field is left (a list: one item a line).
+  const button = grant || secret
+  const common = {
+    id,
+    value: shown,
+    autoComplete: 'off',
+    className: grant || LISTS.has(f.type) ? 'mono' : undefined,
+    onBlur: button ? undefined : commit,
   }
   return (
     <span className="pending">
-      <input
-        id={id}
-        type={f.kind === 'secret' ? 'password' : f.kind === 'number' ? 'number' : 'text'}
-        className={grant ? 'mono' : undefined}
-        placeholder={f.kind === 'secret' && secretSet ? 'Saved' : undefined}
-        autoComplete="off"
-        value={shown}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && commit()}
-        onBlur={grant || f.kind === 'secret' ? undefined : commit}
-      />
-      {(grant || f.kind === 'secret') && changed ? (
+      {LISTS.has(f.type) ? (
+        <textarea {...common} rows={Math.min(6, Math.max(2, shown.split('\n').length))} onChange={(e) => setDraft(e.target.value)} />
+      ) : (
+        <input
+          {...common}
+          type={secret ? 'password' : f.type === 'integer' || f.type === 'number' ? 'number' : 'text'}
+          step={f.type === 'integer' ? 1 : undefined}
+          placeholder={secret && secretSet ? 'Saved' : undefined}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && commit()}
+        />
+      )}
+      {button && changed ? (
         <button type="button" className="al-small" onClick={commit}>
           {grant ? 'Save…' : 'Save'}
         </button>

@@ -139,10 +139,40 @@ describe('a plugin’s page', () => {
     expect(screen.getByRole('heading', { name: 'Let Reviewer use rust-analyzer?' })).toBeTruthy()
   })
 
+  it('a list is one item a line, saved when the field is left', async () => {
+    const f = fakeApi()
+    render(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    await settle()
+    const args = screen.getByLabelText('Extra arguments') as HTMLTextAreaElement
+    fireEvent.change(args, { target: { value: '--fast\n\n --quiet ' } })
+    fireEvent.blur(args)
+    await settle()
+    expect(f.calls).toContainEqual(['settingsSet', 'reviewer', 'args', ['--fast', '--quiet'], undefined])
+  })
+
+  it('a saved value on the field itself is the one drawn; a secret shows only that it is set', async () => {
+    const f = fakeApi({
+      settingsGet: async () => ({
+        fields: [
+          { key: 'port', label: 'Port', type: 'integer', perProject: false, value: 8080 },
+          { key: 'token', label: 'API token', type: 'secret', perProject: false, set: true },
+        ],
+        values: {},
+        secretsSet: [],
+      }),
+    })
+    render(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    await settle()
+    expect((screen.getByLabelText('Port') as HTMLInputElement).value).toBe('8080')
+    const token = screen.getByLabelText('API token') as HTMLInputElement
+    expect(token.value).toBe('')
+    expect(token.placeholder).toBe('Saved')
+  })
+
   it('a per-project value can go back to the all-projects one', async () => {
     const f = fakeApi({
       settingsGet: async (_p, where) => ({
-        fields: [{ key: 'base', label: 'Base branch', kind: 'choice', choices: ['main', 'develop'], perProject: true }],
+        fields: [{ key: 'base', label: 'Base branch', type: 'choice', choices: ['main', 'develop'], perProject: true }],
         values: { base: where ? 'develop' : 'main' },
         secretsSet: [],
       }),
