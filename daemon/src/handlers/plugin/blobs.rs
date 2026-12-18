@@ -57,7 +57,7 @@ async fn send_file(
     file: std::fs::File,
     size: u64,
 ) -> Result<agentloft_protocol::StreamId, WireError> {
-    let (id, mut sink) = s.plugins.streams.send(key)?;
+    let (id, mut sink) = s.plugins.streams.send_answer(key)?;
     let mut src = tokio::fs::File::from_std(file).take(size);
     tokio::spawn(async move {
         let _ = tokio::io::copy(&mut src, &mut sink).await;

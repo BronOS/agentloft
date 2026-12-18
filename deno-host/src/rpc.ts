@@ -248,8 +248,12 @@ export class Rpc {
     });
   }
 
-  /** Called with each `signal { sub, data }` for `sub`, first with those that came before it, in order. */
-  onSignal(sub: number, cb: (data: unknown) => void): Disposable {
+  /** Called with each `signal { sub, data }` for `sub`, first with those that came before it, in order. A listener runs
+   * for the cause it was registered under: once that call has been answered, its ctx calls are work left behind
+   * (refused for a guest's call, the plugin's own for any other: D96, D98). */
+  onSignal(sub: number, listener: (data: unknown) => void): Disposable {
+    const cause = currentCause();
+    const cb = cause ? (data: unknown) => runFor(cause, () => listener(data)) : listener;
     let set = this.#signals.get(sub);
     if (!set) this.#signals.set(sub, set = new Set());
     set.add(cb);

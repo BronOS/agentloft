@@ -31,6 +31,9 @@ use tokio_tungstenite::tungstenite::Message;
 pub const MAX_JSON: usize = 4 * 1024 * 1024;
 /// The most data one bytes frame carries.
 pub const MAX_CHUNK: usize = 256 * 1024;
+/// The longest a stream that answers a call may take to be read, from its opening: the longest any call may wait
+/// (60 s), and as long again to read what it answered.
+pub const ANSWER_DRAIN: Duration = Duration::from_secs(120);
 /// The longest a sink waits for the receiver's room before it aborts the stream (a reader that never reads).
 pub const STALL: Duration = Duration::from_secs(60);
 /// Bytes a stream may have in flight before the receiver hands credit back.
@@ -1063,10 +1066,12 @@ impl Links {
     }
 }
 
-impl super::ports::Streams for Links {
-    fn send(
+impl Links {
+    /// A new sink to `key`'s backend, drained by `until` when it has one.
+    fn open_sink(
         &self,
         key: &super::ports::HostKey,
+        until: Option<tokio::time::Instant>,
     ) -> Result<(agentloft_protocol::StreamId, super::ports::ByteSink), agentloft_protocol::WireError> {
         let sink = self.of(key)?.open().ok_or_else(|| {
             let mut e = agentloft_protocol::WireError::new(
@@ -1076,8 +1081,28 @@ impl super::ports::Streams for Links {
             e.retry_ms = Some(1000);
             e
         })?;
+        let sink = match until {
+            Some(deadline) => sink.until(deadline),
+            None => sink,
+        };
         let id = agentloft_protocol::StreamId(sink.id());
         Ok((id, Box::pin(SinkWriter::new(sink))))
+    }
+}
+
+impl super::ports::Streams for Links {
+    fn send(
+        &self,
+        key: &super::ports::HostKey,
+    ) -> Result<(agentloft_protocol::StreamId, super::ports::ByteSink), agentloft_protocol::WireError> {
+        self.open_sink(key, None)
+    }
+
+    fn send_answer(
+        &self,
+        key: &super::ports::HostKey,
+    ) -> Result<(agentloft_protocol::StreamId, super::ports::ByteSink), agentloft_protocol::WireError> {
+        self.open_sink(key, Some(tokio::time::Instant::now() + ANSWER_DRAIN))
     }
 
     fn receive(

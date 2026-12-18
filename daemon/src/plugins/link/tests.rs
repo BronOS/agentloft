@@ -699,3 +699,37 @@ async fn a_host_that_reads_nothing_while_it_floods_ends_its_link() {
     let sent = tokio::time::timeout(Duration::from_secs(60), flood).await.expect("the reader stopped").unwrap();
     assert!(sent < 1_000_000, "the daemon stopped reading the flood");
 }
+
+/// A stream that answers a call is aborted once ANSWER_DRAIN has passed since it opened, even for a host that hands
+/// back a little credit just inside STALL each time: the daemon never holds an answer's bytes for as long as the host
+/// likes.
+#[tokio::test(start_paused = true)]
+async fn an_answer_read_too_slowly_is_aborted_after_its_drain_time() {
+    use super::super::ports::Streams as _;
+    let (daemon, host) = wired_pair();
+    let links = Links::default();
+    let key = host_key();
+    links.add(&key, daemon.streams.clone());
+    let start = tokio::time::Instant::now();
+    let (id, mut writer) = links.send_answer(&key).unwrap();
+    let writing = tokio::spawn(async move {
+        let wrote = writer.write_all(&vec![7u8; 16 << 20]).await;
+        (wrote, start.elapsed())
+    });
+    let mut source = host.streams.take(id.0).unwrap();
+    let mut last = None;
+    // One chunk read every 50 s: never 60 s without room.
+    while let Some(item) = source.next().await {
+        let aborted = item.is_err();
+        last = Some(item.map(|_| ()));
+        if aborted || start.elapsed() > ANSWER_DRAIN * 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(50)).await;
+    }
+    // The host reads the abort after the bytes already in flight.
+    assert_eq!(last, Some(Err(Aborted)), "the host reads the abort");
+    let (wrote, at) = writing.await.unwrap();
+    assert!(wrote.is_err(), "the writer stopped");
+    assert!(at <= ANSWER_DRAIN + Duration::from_secs(1), "the daemon let go at {at:?}");
+}

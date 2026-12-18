@@ -309,16 +309,19 @@ Deno.test("a call held until open is dropped on its abort, and skipped once its 
 });
 
 /** A handler that answers at once and leaves work behind (a timer): what that work's calls do, and what it sees. */
-async function leftBehind(principal: Record<string, unknown>, guest?: string) {
+async function leftBehind(principal: Record<string, unknown>, guest?: string, via: "timer" | "signal" = "timer") {
   const f = fake();
   let call: Promise<unknown> | undefined;
   let seen: unknown = "unset";
+  const later = () => {
+    seen = f.rpc.current();
+    call = f.rpc.call("host.notify", { text: "later" });
+    call.catch(() => {});
+  };
   f.rpc.handle("action", () => {
-    setTimeout(() => {
-      seen = f.rpc.current();
-      call = f.rpc.call("host.notify", { text: "later" });
-      call.catch(() => {});
-    }, 5);
+    // A timer, or a watch's listener that fires after the handler answered.
+    if (via === "timer") setTimeout(later, 5);
+    else f.rpc.onSignal(7, later);
     return {};
   });
   f.rpc.open();
@@ -328,18 +331,30 @@ async function leftBehind(principal: Record<string, unknown>, guest?: string) {
     seq: 1,
     data: { call: 42, kind: "action", from: { principal, ...(guest ? { guest } : {}) }, deadline: 10_000, payload: {} },
   }));
+  if (via === "signal") {
+    // Once the handler has answered.
+    await until(() => f.sent.some((s) => s.method === "host.reply"));
+    f.rpc.receive(JSON.stringify({
+      type: "event",
+      topic: "plugin.call",
+      seq: 2,
+      data: { call: 43, kind: "signal", payload: { sub: 7, data: {} } },
+    }));
+  }
   await until(() => call !== undefined);
   return { f, call: call!, seen };
 }
 
 Deno.test("work left behind by a guest's call is refused here: the guest's call has ended (D98)", async () => {
   for (
-    const [principal, guest] of [[{ kind: "guest", access: "write" }, undefined], [
-      { kind: "plugin", plugin: "x" },
-      "read",
-    ]] as const
+    const [principal, guest, via] of [
+      [{ kind: "guest", access: "write" }, undefined, "timer"],
+      [{ kind: "plugin", plugin: "x" }, "read", "timer"],
+      // A watch's listener registered by the guest's call, firing after it answered.
+      [{ kind: "guest", access: "read" }, undefined, "signal"],
+    ] as const
   ) {
-    const { f, call, seen } = await leftBehind(principal, guest);
+    const { f, call, seen } = await leftBehind(principal, guest, via);
     const e = await assertRejects(() => call, AgentloftError);
     assertEquals([(e as AgentloftError).code, (e as AgentloftError).reason], ["cancelled", "callEnded"]);
     assertEquals((e as AgentloftError).message, "the guest's call has ended");
@@ -349,8 +364,10 @@ Deno.test("work left behind by a guest's call is refused here: the guest's call 
 });
 
 Deno.test("work left behind by an owner's call acts as the plugin, with no origin (D96)", async () => {
-  const { f, seen } = await leftBehind({ kind: "owner" });
-  const sent = f.sent.find((s) => s.method === "host.notify")!;
-  assertEquals(sent.for, undefined);
-  assertEquals(seen, null, "ctx.origin() is null there");
+  for (const via of ["timer", "signal"] as const) {
+    const { f, seen } = await leftBehind({ kind: "owner" }, undefined, via);
+    const sent = f.sent.find((s) => s.method === "host.notify")!;
+    assertEquals(sent.for, undefined, via);
+    assertEquals(seen, null, "ctx.origin() is null there");
+  }
 });
