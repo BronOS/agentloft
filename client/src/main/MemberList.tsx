@@ -30,7 +30,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
   const group = top.kind === 'group'
   const members: Item[] = group ? top.members : leaves(top).map(leafItem)
   const cur = currentMember(top, view)
-  const name = itemName(top, tabs)
+  const name = itemName(top, tabs, views)
   const choose = (m: Item) => {
     if (!project) return
     // A split member of a group comes back with the pane chosen in it before.
@@ -82,7 +82,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
         </button>
       )}
     >
-      <div className="al-menu-cap">{blockCaption(top, tabs)}</div>
+      <div className="al-menu-cap">{blockCaption(top, tabs, views)}</div>
       {members.map((m) => {
         const on = cur !== null && keyOf(m) === keyOf(cur)
         const w = words(m, tabs)
@@ -151,7 +151,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
           {cur ? (
             <MenuItem onSelect={ungroupCur}>
               <Icon name="ungroup" />
-              <span className="al-lbl">Ungroup {itemName(cur, tabs)}</span>
+              <span className="al-lbl">Ungroup {itemName(cur, tabs, views)}</span>
             </MenuItem>
           ) : null}
           <BlockItems top={top} />

@@ -81,7 +81,6 @@ export function label(tab: TabInfo): string {
 
 /** The plugin views a window knows, by placement. */
 export type Views = ReadonlyMap<number, ViewInfo>
-const NO_VIEWS: Views = new Map()
 
 /** A plugin view's name in core's chrome: its title, after the plugin that made it. */
 export function viewName(v: ViewInfo | undefined, placement: number): string {
@@ -89,7 +88,7 @@ export function viewName(v: ViewInfo | undefined, placement: number): string {
 }
 
 /** A pane's, split's or group's name: its own, else a group's first member's, else a split's panes joined. */
-export function itemName(i: Top | Item, tabs: ReadonlyMap<number, TabInfo>, views: Views = NO_VIEWS): string {
+export function itemName(i: Top | Item, tabs: ReadonlyMap<number, TabInfo>, views: Views): string {
   if (i.kind === 'pane') {
     const t = tabs.get(i.terminal)
     return t ? label(t) : `Terminal ${i.terminal}`
@@ -136,7 +135,7 @@ export interface RowItem {
 /** One tab of the tab row as the window draws it: its name, how many it holds, and who out of sight needs the person. */
 export function rowItem(
   top: Top,
-  w: { tabs: ReadonlyMap<number, TabInfo>; views?: Views; view: Pick<ClientView, 'selected' | 'shown' | 'focused'> },
+  w: { tabs: ReadonlyMap<number, TabInfo>; views: Views; view: Pick<ClientView, 'selected' | 'shown' | 'focused'> },
   needs: (tab: TabInfo) => boolean = needsYou,
 ): RowItem {
   const key = keyOf(top)
