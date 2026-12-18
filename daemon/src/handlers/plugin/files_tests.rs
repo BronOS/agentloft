@@ -545,6 +545,36 @@ async fn a_blob_put_is_refused_before_its_bytes_are_read() {
     assert_eq!(code(full), (ErrorCode::Limited, Some("full".into())));
 }
 
+/// A stream the daemon sends (a file read, a blob get) that the backend does not drain is aborted once its call's
+/// deadline and the grace have passed: a backend handing credit back a byte at a time holds nothing for longer.
+#[tokio::test(start_paused = true)]
+async fn a_stream_the_backend_never_drains_is_aborted_after_the_grace() {
+    let r = rig();
+    let size = 2usize << 20;
+    std::fs::write(r.path("project/big.bin"), vec![7u8; size]).unwrap();
+    let plugin = PluginId(r.plugin.into());
+    let blob = r.state.plugins.blobs.put(&plugin, "image/png", &vec![7u8; size]).unwrap();
+    let read = json!({"root": project(), "path": "big.bin"});
+    let calls = [("host.files.read", read), ("host.blobs.get", json!({"ref": blob}))];
+    for (method, params) in calls {
+        let got = r.call_timed(method, params, 1000).await.unwrap();
+        let id = got["stream"].as_u64().expect("a stream") as u32;
+        let mut far = r.streams.sent.lock().unwrap().remove(&id).unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(1) + STREAM_GRACE + std::time::Duration::from_secs(1)).await;
+        let mut out = Vec::new();
+        far.read_to_end(&mut out).await.unwrap();
+        assert!(out.len() < size, "{method}: aborted, never sent whole ({} bytes)", out.len());
+    }
+    // A fetch's body, kept in memory, the same.
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+    let (_, id) = super::answer_vec(&r.state, &r.key(), vec![7u8; size], until).await.unwrap();
+    let mut far = r.streams.sent.lock().unwrap().remove(&id.expect("a stream").0).unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1) + STREAM_GRACE + std::time::Duration::from_secs(1)).await;
+    let mut out = Vec::new();
+    far.read_to_end(&mut out).await.unwrap();
+    assert!(out.len() < size, "a body: aborted, never sent whole ({} bytes)", out.len());
+}
+
 /// A stream that stalls fails the put at the call's deadline: the blocking thread is not held past it.
 #[tokio::test]
 async fn a_stalled_blob_stream_ends_at_the_deadline() {

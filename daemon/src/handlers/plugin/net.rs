@@ -30,7 +30,7 @@ pub fn register(r: &mut Router<State>) {
             let client = client(&s);
             let response =
                 fetch_public(&client, &p.url, p.max_bytes.map(u64::from)).await.map_err(|r| HandlerError(r.wire()))?;
-            let (bytes, stream) = answer_vec(&s, &key, response.body).await.map_err(HandlerError)?;
+            let (bytes, stream) = answer_vec(&s, &key, response.body, call.deadline).await.map_err(HandlerError)?;
             Ok(HostNetFetchPublicResult { status: response.status, kind: response.kind, bytes, stream })
         }
         .boxed()
