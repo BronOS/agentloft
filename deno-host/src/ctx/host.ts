@@ -6,6 +6,7 @@ import { AgentloftError, type ErrorCode } from '../../../sdk/src/plugin/errors.t
 import type { CallOptions, Json, Registration } from '../../../sdk/src/plugin/base.ts'
 import type { PluginInfo, ProjectInfo } from '../../../sdk/src/plugin/ctx.ts'
 import type { From, ProjectId } from '../../../sdk/src/plugin/from.ts'
+import type { From as WireFrom, HostReadyResult } from '../../../sdk/src/plugin.gen.ts'
 
 /** The runtime core, as rpc.ts offers it. */
 export interface Rpc {
@@ -17,8 +18,8 @@ export interface Rpc {
    * The one handler of a `plugin.call` kind. Its `From` is the async context of everything it awaits; its signal
    * aborts on `abort` and at the call's deadline. What it returns is the reply; what it throws, the error.
    */
-  handle(kind: string, handler: (payload: unknown, from: From, signal: AbortSignal) => unknown): Disposable
-  current(): From | null
+  handle(kind: string, handler: (payload: unknown, from: WireFrom | undefined, signal: AbortSignal) => unknown): Disposable
+  current(): WireFrom | null
   readonly streams: {
     read(id: number): ReadableStream<Uint8Array>
     /** A new stream to the daemon, by an id of the host's own, which the call it belongs to names. */
@@ -27,7 +28,11 @@ export interface Rpc {
 }
 
 /** What the host knows at start: `host.ready`'s answer, the manifest's command names included. */
-export interface HostInfo {
+/** `host.ready`'s answer, as the runtime core passes it (the commands may be left out). */
+export type HostInfo = Omit<HostReadyResult, 'commands'> & { readonly commands?: readonly string[] }
+
+/** The same, with the ids branded: they are the daemon's. */
+export interface KnownInfo {
   readonly plugin: Omit<PluginInfo, 'sdk'>
   readonly project?: ProjectInfo
   /** The manifest's commands (in `host.ready`'s answer); a name off it is refused before the daemon is asked. */
@@ -60,16 +65,31 @@ export function bad(message: string): AgentloftError {
   return new AgentloftError('badParams', message)
 }
 
+/** The `From` of a call made for someone. Only the daemon's own calls (a timer, a stop) come without one, so a call
+ * that hands a `From` to the plugin and has none is refused before it reaches the plugin. */
+/** The wire's `From` as the plugin sees it: the ids are the daemon's, so the brands are only a type. */
+export function branded(from: WireFrom): From
+export function branded(from: WireFrom | undefined): From | undefined
+export function branded(from: WireFrom | null): From | null
+export function branded(from: WireFrom | null | undefined): From | null | undefined {
+  return from as From | null | undefined
+}
+
+export function needFrom(from: From | undefined, kind: string): From {
+  if (from === undefined) throw new AgentloftError('failed', `a ${kind} call came without who asked`, { reason: 'noFrom' })
+  return from
+}
+
 /** Everything a namespace needs: the core, what is known, and the list of what to release at stop. */
 export class Host {
   readonly rpc: Rpc
-  readonly info: HostInfo
+  readonly info: KnownInfo
   #live = new Set<() => void>()
   #stopped = false
 
   constructor(rpc: Rpc, info: HostInfo) {
     this.rpc = rpc
-    this.info = info
+    this.info = info as KnownInfo
   }
 
   /** A call with the options checked: a deadline above its limit is refused here, as the daemon would. */
@@ -294,7 +314,7 @@ export async function watchState<T>(
 /** Routes the `plugin.call`s of one kind to handlers by a key of the payload (an action's name, a service's, …). */
 export class Router {
   readonly host: Host
-  #kinds = new Map<string, Map<string, (payload: Record<string, unknown>, from: From, signal: AbortSignal) => unknown>>()
+  #kinds = new Map<string, Map<string, (payload: Record<string, unknown>, from: From | undefined, signal: AbortSignal) => unknown>>()
   #bound: Disposable[] = []
 
   constructor(host: Host) {
@@ -306,7 +326,7 @@ export class Router {
     kind: string,
     field: string,
     key: string,
-    fn: (payload: Record<string, unknown>, from: From, signal: AbortSignal) => unknown,
+    fn: (payload: Record<string, unknown>, from: From | undefined, signal: AbortSignal) => unknown,
   ): Registration {
     let table = this.#kinds.get(kind)
     if (table === undefined) {
@@ -318,7 +338,7 @@ export class Router {
           const p = (payload ?? {}) as Record<string, unknown>
           const handler = t.get(String(p[field]))
           if (handler === undefined) throw new AgentloftError('unavailable', `no handler for ${kind} "${String(p[field])}"`, { reason: 'noHandler' })
-          return handler(p, from, sig)
+          return handler(p, branded(from), sig)
         }),
       )
     }
@@ -329,8 +349,8 @@ export class Router {
   }
 
   /** One handler for a whole kind (view lifecycle calls, which every view shares). */
-  all(kind: string, fn: (payload: Record<string, unknown>, from: From, signal: AbortSignal) => unknown): void {
-    this.#bound.push(this.host.rpc.handle(kind, (payload, from, sig) => fn((payload ?? {}) as Record<string, unknown>, from, sig)))
+  all(kind: string, fn: (payload: Record<string, unknown>, from: From | undefined, signal: AbortSignal) => unknown): void {
+    this.#bound.push(this.host.rpc.handle(kind, (payload, from, sig) => fn((payload ?? {}) as Record<string, unknown>, branded(from), sig)))
   }
 
   release(): void {

@@ -5,7 +5,7 @@
 import type { Ctx, Log } from '../../../sdk/src/plugin/ctx.ts'
 import type { Json } from '../../../sdk/src/plugin/base.ts'
 import { AgentloftError } from '../../../sdk/src/plugin/errors.ts'
-import { Host, type HostInfo, type Rpc, Router } from './host.ts'
+import { branded, Host, type HostInfo, type Rpc, Router } from './host.ts'
 import { actions } from './actions.ts'
 import { blobs } from './blobs.ts'
 import { commands } from './commands.ts'
@@ -67,12 +67,12 @@ function log(): Log {
 export function createContext(rpc: Rpc, info: HostInfo): Context {
   const host = new Host(rpc, info)
   const router = new Router(host)
-  const plugin = { ...info.plugin, sdk: SDK_VERSION }
+  const plugin = { ...host.info.plugin, sdk: SDK_VERSION }
   const ctx: Ctx = Object.freeze({
     plugin,
-    ...(info.project === undefined ? {} : { project: info.project }),
+    ...(host.info.project === undefined ? {} : { project: host.info.project }),
     log: log(),
-    origin: () => rpc.current(),
+    origin: () => branded(rpc.current()),
     notify: notify(host),
     lifecycle: lifecycle(host),
     storage: storage(host),

@@ -1,7 +1,7 @@
 import type { CommandCall, CommandResult, Commands } from '../../../sdk/src/plugin/ctx.ts'
 import type { Registration } from '../../../sdk/src/plugin/base.ts'
 import { AgentloftError } from '../../../sdk/src/plugin/errors.ts'
-import { type Host, type Router, bad, decode, encode, utf8 } from './host.ts'
+import { type Host, type Router, bad, decode, encode, needFrom, utf8 } from './host.ts'
 
 /** 1 MiB each way. */
 export const MAX_COMMAND_OUTPUT = 1024 * 1024
@@ -22,7 +22,7 @@ export function commands(host: Host, router: Router): Commands {
           argv: (p['argv'] as string[] | undefined) ?? [],
           stdin: typeof p['stdin'] === 'string' ? decode(p['stdin']) : null,
           cwd: String(p['cwd'] ?? ''),
-          from,
+          from: needFrom(from, 'command'),
           signal,
         }
         const r = (await handler(call)) ?? {}
