@@ -552,6 +552,32 @@ async fn a_stalled_file_write_ends_at_the_deadline() {
     assert_eq!(std::fs::read_to_string(r.path("project/x.txt")).unwrap(), "before");
 }
 
+/// A grant that covers agentloft's data folder (a project or a folder setting at `~`, say) never hands it out: no read,
+/// list, watch or write beneath it, while the rest of the grant works.
+#[tokio::test]
+async fn a_grant_holding_the_data_folder_never_reaches_it() {
+    let r = rig();
+    let all = std::fs::canonicalize(r.dir.path()).unwrap();
+    r.folders.settings.lock().unwrap().insert("all".into(), Granted { path: all, write: true, also: vec![] });
+    std::fs::write(r.path("data/local-token"), "TOKEN").unwrap();
+    std::fs::write(r.path("project/ok.md"), "fine").unwrap();
+    let root = json!({"kind": "setting", "key": "all"});
+    let ok = r.call("host.files.read", json!({"root": root, "path": "project/ok.md"})).await;
+    assert!(ok.is_ok(), "the rest of the grant works: {ok:?}");
+    for (method, params) in [
+        ("host.files.read", json!({"root": root, "path": "data/local-token"})),
+        ("host.files.list", json!({"root": root, "path": "data"})),
+        ("host.files.watch", json!({"root": root, "path": "data"})),
+        ("host.files.write", json!({"root": root, "path": "data/planted", "bytes": ""})),
+        ("host.files.remove", json!({"root": root, "path": "data/local-token"})),
+        ("host.files.rename", json!({"root": root, "from": "data", "to": "moved"})),
+    ] {
+        assert_eq!(code(r.call(method, params).await), (ErrorCode::Refused, Some("outside".into())), "{method}");
+    }
+    assert_eq!(std::fs::read_to_string(r.path("data/local-token")).unwrap(), "TOKEN");
+    assert!(!r.path("data/planted").exists());
+}
+
 #[tokio::test]
 async fn an_outside_read_follows_cores_rule() {
     let r = rig();

@@ -302,6 +302,9 @@ pub enum Open {
 
 /// Every file a plugin reaches, opened under its grant and never outside it.
 pub trait Fence: Send + Sync {
+    /// A grant's folder, opened: every lookup beneath it goes through the fence, and agentloft's data folder (and the
+    /// system trees) beneath it is refused.
+    fn root(&self, root: &Granted) -> Result<super::fence::Root, WireError>;
     fn open(&self, root: &Granted, rel: &Path, how: Open) -> Result<OwnedFd, WireError>;
     /// A folder under the grant, as a path for a child's working folder.
     fn dir(&self, root: &Granted, rel: &Path) -> Result<PathBuf, WireError>;

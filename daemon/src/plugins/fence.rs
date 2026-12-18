@@ -91,6 +91,15 @@ impl OutsideRoots {
         OutsideRoots { real_home: home.as_deref().map(real), real_data: real(&data), home, data }
     }
 
+    /// The data folder as spelled and as resolved (the fence refuses both beneath every grant).
+    pub fn data_spellings(&self) -> Vec<PathBuf> {
+        let mut out = vec![self.data.clone()];
+        if self.real_data != self.data {
+            out.push(self.real_data.clone());
+        }
+        out
+    }
+
     /// The rule's two views: as spelled, and as resolved.
     pub fn envs(&self, fold_case: bool) -> [OutsideEnv<'_>; 2] {
         [
@@ -101,13 +110,18 @@ impl OutsideRoots {
 }
 
 impl super::ports::Fence for FencePort {
+    fn root(&self, g: &super::ports::Granted) -> Result<Root, agentloft_protocol::WireError> {
+        let data = self.outside_roots().data_spellings();
+        granted(g).and_then(|root| root.never(data)).map_err(Refusal::wire)
+    }
+
     fn open(
         &self,
         root: &super::ports::Granted,
         rel: &Path,
         how: super::ports::Open,
     ) -> Result<OwnedFd, agentloft_protocol::WireError> {
-        let root = granted(root).map_err(Refusal::wire)?;
+        let root = self.root(root)?;
         let rel = rel_of(rel).map_err(Refusal::wire)?;
         match how {
             super::ports::Open::Read => Ok(super::files::read(&root, &rel, FILE_MAX).map_err(Refusal::wire)?.0.into()),
@@ -122,7 +136,7 @@ impl super::ports::Fence for FencePort {
         root: &super::ports::Granted,
         rel: &Path,
     ) -> Result<std::path::PathBuf, agentloft_protocol::WireError> {
-        let root = granted(root).map_err(Refusal::wire)?;
+        let root = self.root(root)?;
         root.dir(&rel_of(rel).map_err(Refusal::wire)?).map_err(Refusal::wire)
     }
 
@@ -371,6 +385,9 @@ pub struct Root {
     write: bool,
     also: Vec<RelPath>,
     how: How,
+    /// agentloft's data folder (as spelled and as resolved): never handed out beneath any grant, nor are the system
+    /// trees (`outside::never_granted`), whatever the grant covers.
+    never: Vec<PathBuf>,
 }
 
 impl Root {
@@ -397,7 +414,28 @@ impl Root {
         if how == How::Kernel {
             kernel::probe(dir.as_fd())?;
         }
-        Ok(Root { dir, real, write, also, how })
+        let root = Root { dir, real, write, also, how, never: Vec::new() };
+        root.refuse_never(&RelPath::root())?;
+        Ok(root)
+    }
+
+    /// The same root, refusing `data` (agentloft's data folder, its spellings) beneath it as well; the root itself in it
+    /// is refused.
+    pub fn never(mut self, data: Vec<PathBuf>) -> Result<Root, Refusal> {
+        self.never = data;
+        self.refuse_never(&RelPath::root())?;
+        Ok(self)
+    }
+
+    /// Refuses `real` (a real path beneath the root) when it is the data folder or a system tree, or beneath one.
+    pub fn refuse_never(&self, real: &RelPath) -> Result<(), Refusal> {
+        let mut path = self.real.clone();
+        path.extend(real.names());
+        let data: Vec<&Path> = self.never.iter().map(PathBuf::as_path).collect();
+        if outside::never_granted(&path, &data, cfg!(target_os = "macos")) {
+            return Err(Refusal::Outside);
+        }
+        Ok(())
     }
 
     /// The root's real path.
@@ -412,6 +450,12 @@ impl Root {
     /// Opens `rel` beneath the root with `flags` for its last name, following links that stay inside the root and
     /// refusing every way out. The answer says where the opened thing really is.
     pub fn open_at(&self, rel: &RelPath, flags: c_int) -> Result<Opened, Refusal> {
+        let opened = self.open_beneath(rel, flags)?;
+        self.refuse_never(&opened.real)?;
+        Ok(opened)
+    }
+
+    fn open_beneath(&self, rel: &RelPath, flags: c_int) -> Result<Opened, Refusal> {
         // `openat2` refuses any flag beside `O_PATH` but these few, so `O_NOCTTY` goes only with a real open.
         #[cfg(target_os = "linux")]
         let flags =
@@ -463,7 +507,7 @@ impl Root {
         if !may_write(real, &self.also) {
             return Err(Refusal::Denied);
         }
-        Ok(())
+        self.refuse_never(real)
     }
 
     /// The root's own descriptor, for the `*at` calls of an operation.

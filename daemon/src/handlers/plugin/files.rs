@@ -22,7 +22,7 @@ use crate::access::Identity;
 use crate::plugins::fence::{FILE_MAX, Refusal, RelPath, Root};
 use crate::plugins::fetch::Slots;
 use crate::plugins::ports::HostKey;
-use crate::plugins::{fence, files, watch};
+use crate::plugins::{files, watch};
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::State;
 
@@ -110,7 +110,7 @@ fn root_of(s: &State, key: &HostKey, root: &FileRoot) -> Result<Root, WireError>
     };
     let granted =
         granted.ok_or_else(|| WireError::new(ErrorCode::Refused, "no folder is granted there").because("noRoot"))?;
-    fence::granted(&granted).map_err(Refusal::wire)
+    s.plugins.fence.root(&granted)
 }
 
 fn rel(path: &str) -> Result<RelPath, WireError> {

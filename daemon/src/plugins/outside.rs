@@ -74,18 +74,27 @@ const ALLOWED_HIDDEN: [&str; 30] = [
     ".rustup/toolchains",
 ];
 
-/// Whether `path` is one the daemon never hands out.
-pub fn refused(path: &Path, env: &OutsideEnv) -> bool {
+/// Whether `path` is agentloft's data folder (one of `data`, or beneath it) or in one of the system trees: what no grant
+/// hands out either, whatever folder it covers (the fence asks it of the real path of everything it opens). A relative
+/// path, or a relative data folder, is refused (fails closed).
+pub fn never_granted(path: &Path, data: &[&Path], fold_case: bool) -> bool {
     let Some(p) = parts(path) else { return true };
-    let Some(data) = parts(env.data_dir) else { return true };
-    let fold = |v: &[String]| -> Vec<String> { v.iter().map(|s| folded(s, env.fold_case)).collect() };
+    let fold = |v: &[String]| -> Vec<String> { v.iter().map(|s| folded(s, fold_case)).collect() };
     let pf = fold(&p);
-    if starts_with(&pf, &fold(&data)) {
-        return true;
-    }
     if REFUSED_ROOTS.iter().any(|r| starts_with(&pf, &fold(&parts(Path::new(r)).unwrap_or_default()))) {
         return true;
     }
+    data.iter().any(|d| parts(d).is_none_or(|d| starts_with(&pf, &fold(&d))))
+}
+
+/// Whether `path` is one the daemon never hands out.
+pub fn refused(path: &Path, env: &OutsideEnv) -> bool {
+    if never_granted(path, &[env.data_dir], env.fold_case) {
+        return true;
+    }
+    let Some(p) = parts(path) else { return true };
+    let fold = |v: &[String]| -> Vec<String> { v.iter().map(|s| folded(s, env.fold_case)).collect() };
+    let pf = fold(&p);
     let Some(home) = env.home.and_then(parts) else { return false };
     let hf = fold(&home);
     if !starts_with(&pf, &hf) || pf.len() == hf.len() {
