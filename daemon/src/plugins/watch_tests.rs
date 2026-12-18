@@ -157,3 +157,18 @@ fn own_temp_names_are_exact() {
         assert!(!own_temp(name), "{name}");
     }
 }
+
+#[test]
+fn the_signals_on_the_wire() {
+    assert_eq!(Signal::Ready.wire(), serde_json::json!({"ready": true}));
+    assert_eq!(Signal::Gone.wire(), serde_json::json!({"gone": true}));
+    assert_eq!(Signal::Overflow.wire(), serde_json::json!({"overflow": true}));
+    let e = Signal::Events(vec![
+        Event { kind: Kind::Created, name: "a".into() },
+        Event { kind: Kind::Removed, name: "b".into() },
+    ]);
+    assert_eq!(
+        e.wire(),
+        serde_json::json!({"events": [{"kind": "created", "name": "a"}, {"kind": "removed", "name": "b"}]})
+    );
+}

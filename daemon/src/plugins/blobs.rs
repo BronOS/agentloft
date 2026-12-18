@@ -214,6 +214,20 @@ pub fn media_type(text: &str) -> Option<String> {
     (text.len() <= 127 && token(main) && token(sub)).then(|| text.to_ascii_lowercase())
 }
 
+impl BlobRefusal {
+    /// How a refusal reaches the plugin.
+    pub fn wire(self) -> agentloft_protocol::WireError {
+        use agentloft_protocol::ErrorCode as C;
+        let (code, reason, message) = match self {
+            BlobRefusal::BadType => (C::BadParams, "badType", "the type is not type/subtype"),
+            BlobRefusal::TooBig => (C::Refused, "tooBig", "not the declared size, or above 64 MiB"),
+            BlobRefusal::Full => (C::Limited, "full", "the plugin's blobs hold 256 MiB"),
+            BlobRefusal::Failed => (C::Failed, "failed", "the blob could not be kept"),
+        };
+        agentloft_protocol::WireError::new(code, message).because(reason)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

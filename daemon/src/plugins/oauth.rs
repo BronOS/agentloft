@@ -506,6 +506,50 @@ async fn answer(stream: &mut TcpStream, status: u16, text: &str) -> std::io::Res
     stream.shutdown().await
 }
 
+impl OAuthRefusal {
+    /// How a refusal reaches the plugin.
+    pub fn wire(self) -> agentloft_protocol::WireError {
+        use agentloft_protocol::ErrorCode as C;
+        let (code, message) = match self {
+            OAuthRefusal::NotAllowed => (C::Refused, "not a provider this plugin may use"),
+            OAuthRefusal::Denied => (C::Refused, "the person said no"),
+            OAuthRefusal::InvalidGrant => (C::Failed, "the provider no longer honours the grant: sign in again"),
+            OAuthRefusal::Timeout => (C::Timeout, "the sign-in was not finished in time"),
+            OAuthRefusal::Cancelled => (C::Cancelled, "the sign-in was given up"),
+            OAuthRefusal::Locked => (C::Unavailable, "the secret store is locked"),
+            OAuthRefusal::BadResponse => (C::Failed, "the provider's answer is not a usable token"),
+            OAuthRefusal::NoClient => (C::Unavailable, "no person's browser to sign in with"),
+            OAuthRefusal::Busy => (C::Limited, "another sign-in of this plugin is waiting"),
+            OAuthRefusal::NotFound => (C::Refused, "no such grant"),
+        };
+        agentloft_protocol::WireError::new(code, message).because(self.reason())
+    }
+}
+
+impl From<agentloft_protocol::OAuthProvider> for Provider {
+    fn from(p: agentloft_protocol::OAuthProvider) -> Provider {
+        Provider {
+            auth_url: p.auth_url,
+            token_url: p.token_url,
+            client_id: p.client_id,
+            client_secret: p.client_secret,
+            scopes: p.scopes,
+            params: p.params.unwrap_or_default().into_iter().collect(),
+        }
+    }
+}
+
+impl From<Authorized> for agentloft_protocol::OAuthToken {
+    fn from(a: Authorized) -> agentloft_protocol::OAuthToken {
+        agentloft_protocol::OAuthToken {
+            grant: agentloft_protocol::GrantId(a.grant),
+            access_token: a.access_token,
+            expires_at: a.expires_at,
+            granted_scopes: a.granted_scopes,
+        }
+    }
+}
+
 /// The listener's address of a redirect URI, for tests.
 #[cfg(test)]
 fn redirect_of(page: &Url) -> SocketAddr {

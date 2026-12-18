@@ -362,3 +362,23 @@ proptest! {
         prop_assert_eq!(fs::read_to_string(w.base.join("outside/secret")).unwrap(), "SECRET");
     }
 }
+
+#[test]
+fn every_refusal_reaches_the_plugin_as_a_code_and_its_word() {
+    use agentloft_protocol::ErrorCode as C;
+    for (r, code) in [
+        (Refusal::BadPath, C::BadParams),
+        (Refusal::Outside, C::Refused),
+        (Refusal::Denied, C::Refused),
+        (Refusal::ReadOnly, C::Refused),
+        (Refusal::TooBig, C::Refused),
+        (Refusal::NotFound, C::Failed),
+        (Refusal::Stale, C::Failed),
+        (Refusal::Platform, C::Unavailable),
+    ] {
+        let w = r.wire();
+        assert_eq!((w.code, w.reason.as_deref()), (code, Some(r.reason())), "{r:?}");
+    }
+    assert_eq!(Refusal::Platform.reason(), agentloft_protocol::reason::PLATFORM);
+    assert_eq!(Refusal::TooBig.reason(), agentloft_protocol::reason::TOO_BIG);
+}

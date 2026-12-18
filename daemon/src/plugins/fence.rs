@@ -30,6 +30,31 @@ mod kernel;
 #[path = "fence_macos.rs"]
 mod walk;
 
+/// How a refusal reaches the plugin: a code and the refusal's word as the reason. The message names no path (the call
+/// knows its own).
+impl Refusal {
+    pub fn wire(self) -> agentloft_protocol::WireError {
+        use agentloft_protocol::ErrorCode as C;
+        let (code, message) = match self {
+            Refusal::BadPath => (C::BadParams, "not a relative path beneath the folder"),
+            Refusal::Outside => (C::Refused, "outside the granted folder"),
+            Refusal::Denied => (C::Refused, "a name no plugin writes"),
+            Refusal::ReadOnly => (C::Refused, "the folder is granted for reading only"),
+            Refusal::TooBig => (C::Refused, "above the cap"),
+            Refusal::NotFound => (C::Failed, "no such file or folder"),
+            Refusal::NotFile => (C::Failed, "not a regular file"),
+            Refusal::NotDir => (C::Failed, "not a folder"),
+            Refusal::Exists => (C::Failed, "the name exists"),
+            Refusal::Loop => (C::Failed, "too many links"),
+            Refusal::Stale => (C::Failed, "the file changed since that revision"),
+            Refusal::NotEmpty => (C::Failed, "the folder is not empty"),
+            Refusal::Platform => (C::Unavailable, "this system lacks what the fence needs"),
+            Refusal::Failed => (C::Failed, "the file operation failed"),
+        };
+        agentloft_protocol::WireError::new(code, message).because(self.reason())
+    }
+}
+
 #[cfg(test)]
 #[path = "fence_tests.rs"]
 mod tests;

@@ -379,3 +379,27 @@ fn an_unlisted_authorization_host_is_refused() {
     let ported = Reach { oauth_hosts: vec!["login.example:8443".into()], ..both };
     assert_eq!(check(&p, &ported), Err(OAuthRefusal::NotAllowed), "a host entry with a port names that port only");
 }
+
+#[test]
+fn the_wire_provider_and_token() {
+    let wire: agentloft_protocol::OAuthProvider = serde_json::from_value(serde_json::json!({
+        "authUrl": "https://a.example/auth", "tokenUrl": "https://a.example/token", "clientId": "c",
+        "scopes": ["s"], "params": {"prompt": "consent", "access_type": "offline"}
+    }))
+    .unwrap();
+    let p = Provider::from(wire);
+    assert_eq!(
+        p.params,
+        [("access_type".to_string(), "offline".to_string()), ("prompt".to_string(), "consent".to_string())]
+    );
+    let t = agentloft_protocol::OAuthToken::from(Authorized {
+        grant: "g".into(),
+        access_token: "AT".into(),
+        expires_at: "t".into(),
+        granted_scopes: vec!["s".into()],
+    });
+    let json = serde_json::to_value(&t).unwrap();
+    assert_eq!(json, serde_json::json!({"grant": "g", "accessToken": "AT", "expiresAt": "t", "grantedScopes": ["s"]}));
+    assert_eq!(OAuthRefusal::NoClient.wire().reason.as_deref(), Some(agentloft_protocol::reason::NO_CLIENT));
+    assert_eq!(OAuthRefusal::Locked.wire().reason.as_deref(), Some(agentloft_protocol::reason::LOCKED));
+}

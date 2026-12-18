@@ -462,6 +462,52 @@ fn lock(root: &Root, real: &RelPath) -> parking_lot::MutexGuard<'static, ()> {
     STRIPES[h.finalize()[0] as usize % STRIPES.len()].lock()
 }
 
+impl From<Kind> for agentloft_protocol::FileKind {
+    fn from(k: Kind) -> agentloft_protocol::FileKind {
+        match k {
+            Kind::File => agentloft_protocol::FileKind::File,
+            Kind::Dir => agentloft_protocol::FileKind::Dir,
+            Kind::Link => agentloft_protocol::FileKind::Link,
+            Kind::Other => agentloft_protocol::FileKind::Other,
+        }
+    }
+}
+
+impl From<Stat> for agentloft_protocol::FileStat {
+    fn from(s: Stat) -> agentloft_protocol::FileStat {
+        let link = (s.link && s.kind != Kind::Link).then_some(true);
+        agentloft_protocol::FileStat { kind: s.kind.into(), size: s.size, mtime: s.mtime, revision: s.revision, link }
+    }
+}
+
+impl From<Listing> for agentloft_protocol::HostFilesListResult {
+    fn from(l: Listing) -> agentloft_protocol::HostFilesListResult {
+        let entries = l
+            .entries
+            .into_iter()
+            .map(|e| agentloft_protocol::FileEntry {
+                name: e.name,
+                kind: e.stat.kind.into(),
+                size: e.stat.size,
+                mtime: e.stat.mtime,
+                link: (e.stat.link && e.stat.kind != Kind::Link).then_some(true),
+            })
+            .collect();
+        agentloft_protocol::HostFilesListResult { entries, next: l.next, skipped: (l.skipped > 0).then_some(l.skipped) }
+    }
+}
+
+impl IfRevision {
+    /// The wire's `ifRevision`: absent is any, `null` absent, a string that revision.
+    pub fn from_wire(v: Option<Option<String>>) -> IfRevision {
+        match v {
+            None => IfRevision::Any,
+            Some(None) => IfRevision::Absent,
+            Some(Some(r)) => IfRevision::Is(r),
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "files_tests.rs"]
 mod tests;

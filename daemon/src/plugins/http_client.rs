@@ -298,6 +298,26 @@ pub fn form_body(form: &[(String, String)]) -> String {
     form.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&")
 }
 
+impl HttpRefusal {
+    /// How a refusal reaches the plugin.
+    pub fn wire(self) -> agentloft_protocol::WireError {
+        use agentloft_protocol::ErrorCode as C;
+        let (code, message) = match self {
+            HttpRefusal::BadUrl | HttpRefusal::Scheme | HttpRefusal::Credentials => {
+                (C::BadParams, "not a URL a plugin may fetch")
+            }
+            HttpRefusal::LocalName | HttpRefusal::NotPublic | HttpRefusal::Downgrade => {
+                (C::Refused, "not a public address")
+            }
+            HttpRefusal::Redirects => (C::Failed, "too many redirects"),
+            HttpRefusal::TooBig => (C::Refused, "above the cap"),
+            HttpRefusal::Timeout => (C::Timeout, "no answer in time"),
+            HttpRefusal::Failed => (C::Failed, "the request failed"),
+        };
+        agentloft_protocol::WireError::new(code, message).because(self.reason())
+    }
+}
+
 #[cfg(test)]
 #[path = "http_client_tests.rs"]
 mod tests;

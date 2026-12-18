@@ -330,6 +330,19 @@ mod macos {
     }
 }
 
+impl Signal {
+    /// The signal's data on the wire: `{ ready: true }`, `{ events: [{ kind, name }] }`, `{ overflow: true }` or
+    /// `{ gone: true }` (the last; the sub ends after it).
+    pub fn wire(&self) -> serde_json::Value {
+        match self {
+            Signal::Ready => serde_json::json!({ "ready": true }),
+            Signal::Events(events) => serde_json::json!({ "events": events }),
+            Signal::Overflow => serde_json::json!({ "overflow": true }),
+            Signal::Gone => serde_json::json!({ "gone": true }),
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod tests;
