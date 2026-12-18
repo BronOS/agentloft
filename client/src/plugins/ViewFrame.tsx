@@ -88,6 +88,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   const [ready, setReady] = useState(false)
   const [left, setLeft] = useState(false)
   const [ask, setAsk] = useState<Ask | null>(null)
+  // Why the daemon would not attach the view: shown with a way to try again.
+  const [failed, setFailed] = useState<string | null>(null)
   // The latest props for the channel's callbacks, which live as long as the instance.
   const props = useRef(p)
   useEffect(() => {
@@ -98,11 +100,16 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   useEffect(() => {
     let gone = false
     let mine: Attached | null = null
-    void props.current.attach().then((a) => {
-      if (gone) return a.detach()
-      mine = a
-      setAttached(a)
-    })
+    props.current.attach().then(
+      (a) => {
+        if (gone) return a.detach()
+        mine = a
+        setAttached(a)
+      },
+      (e: unknown) => {
+        if (!gone) setFailed(e instanceof Error ? e.message : String(e))
+      },
+    )
     return () => {
       gone = true
       mine?.detach()
@@ -223,6 +230,16 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     setAsk(null)
   }
 
+  if (failed !== null)
+    return (
+      <div className="vbody" data-view-state="failed">
+        <div className="vstrip">
+          <Notice tone="error" title={`${p.pluginName} could not open this view`} actions={[{ label: 'Try again', primary: true, onClick: p.reload }]}>
+            {failed}
+          </Notice>
+        </div>
+      </div>
+    )
   if (left)
     return (
       <div className="vbody" data-view-state="left">

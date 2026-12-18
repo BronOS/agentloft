@@ -14,19 +14,35 @@ export function tab(terminal: number, title: string, over: Partial<TabInfo> = {}
   return { terminal, project: 'p1', title, kind: 'shell', argv: null, run: 1, state: { kind: 'running' }, ...over }
 }
 
+/** A connected client in a test: its events never come. */
+const stub = () => ({ connection: 1, on: () => () => {} })
+
 export function renderInApp(
   ui: ReactNode,
-  opts: { tabs?: TabInfo[]; projects?: StateSnapshot['projects']; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; plugins?: StateSnapshot['plugins']; actions?: StateSnapshot['actions']; views?: StateSnapshot['views']; layouts?: StateSnapshot['layouts']; guest?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
+  opts: { tabs?: TabInfo[]; projects?: StateSnapshot['projects']; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; plugins?: StateSnapshot['plugins']; actions?: StateSnapshot['actions']; views?: StateSnapshot['views']; layouts?: StateSnapshot['layouts']; guest?: boolean; live?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
 ) {
   const calls: Call[] = []
+  // Offline unless `live`: a connected client is a stub whose events never come. `setClient` connects (or, with null,
+  // drops) the session as a reconnect would.
+  let client: unknown = opts.live ? stub() : null
+  const listeners = new Set<(c: unknown) => void>()
+  const setClient = (c: 'new' | null) => {
+    client = c === 'new' ? stub() : null
+    for (const l of listeners) l(client)
+  }
   const session = {
     role: opts.guest ? 'guest' : 'owner',
-    client: null,
+    get client() {
+      return client
+    },
     call: (method: keyof Methods, params: unknown) => {
       calls.push({ method, params })
       return Promise.resolve(opts.answer?.(method, params) ?? {})
     },
-    onClient: () => () => {},
+    onClient: (l: (c: unknown) => void) => {
+      listeners.add(l)
+      return () => void listeners.delete(l)
+    },
     subscribe: () => () => {},
     getView: () => ({ status: { kind: 'live' }, model: null, updated: false }),
   } as unknown as Session
@@ -34,5 +50,5 @@ export function renderInApp(
   const r = render(
     <App.Provider value={{ session, model, look: { theme: 'hearth', scheme: 'light' }, guest: opts.guest ?? false }}>{ui}</App.Provider>,
   )
-  return { ...r, calls, model }
+  return { ...r, calls, model, setClient }
 }

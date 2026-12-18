@@ -52,7 +52,7 @@ const LAYOUT: Layout = {
   slots: [8],
 }
 
-function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; answer?: (m: string, p: unknown) => unknown }) {
+function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; live?: boolean; answer?: (m: string, p: unknown) => unknown }) {
   const closed: number[] = []
   const win: Win = {
     project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
@@ -73,7 +73,7 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; ans
         <HostsContext.Provider value={hosts}>{ui}</HostsContext.Provider>
       </HereContext.Provider>
     </WinContext.Provider>,
-    { guest: opts.guest ?? false, views: opts.views, ...(opts.answer ? { answer: opts.answer as never } : {}) },
+    { guest: opts.guest ?? false, live: opts.live ?? true, views: opts.views, ...(opts.answer ? { answer: opts.answer as never } : {}) },
   )
   return { ...r, closed, hosts }
 }
@@ -176,6 +176,7 @@ describe('a slot in the bar', () => {
 describe('a plugin’s settings view', () => {
   it('is drawn under its rows with core’s heading, outside any project window, and attached', async () => {
     const { calls } = renderInApp(<SettingsView placement={9} />, {
+      live: true,
       views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })],
       answer: ((m: string) => (m === 'view.attach' ? { instance: 1, url: '/v/tk2/dev.x.review@1.0.0/views/rules/index.html', nonce: 'n2', from: { kind: 'person' } } : {})) as never,
     })
@@ -198,5 +199,51 @@ describe('the keys a view’s page keeps', () => {
     const keys = keysOf(view(5, { keys: ['Alt+Shift+KeyJ', fmt(app), 'Ctrl+Alt+KeyN'] }))
     expect(keys.declared).toEqual([free])
     expect(keysOf(view(5)).declared).toEqual([])
+  })
+})
+
+/** How many times a view was attached. */
+const attaches = (calls: { method: string }[]) => calls.filter((c) => c.method === 'view.attach').length
+
+describe('a page and the window’s connection', () => {
+  const ATTACH = { instance: 3, url: '/v/tk1/dev.x.review@1.0.0/views/review/index.html#al=n1.hearth.dark', nonce: 'n1', from: { kind: 'person' } }
+  const both = (
+    <>
+      <ViewHost placement={5} />
+      <ViewLayer placements={[5]} />
+    </>
+  )
+
+  it('is attached only once the window is connected, and afresh on each new connection', async () => {
+    const { calls, setClient } = inWindow(both, { views: [view(5)], live: false, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    await act(async () => {})
+    expect(attaches(calls)).toBe(0)
+    expect(screen.getByText('Connecting to agentloft…')).toBeTruthy()
+    await act(async () => setClient('new'))
+    expect(attaches(calls)).toBe(1)
+    expect(document.querySelector('.vframe[data-placement="5"] iframe')).not.toBeNull()
+    // The daemon went away and came back: the old instance is gone with its connection.
+    await act(async () => setClient(null))
+    expect(document.querySelector('.vframe[data-placement="5"] iframe')).toBeNull()
+    await act(async () => setClient('new'))
+    expect(attaches(calls)).toBe(2)
+  })
+
+  it('an attach the daemon refuses says why, and Try again attaches again', async () => {
+    let refuse = true
+    const { calls } = inWindow(both, {
+      views: [view(5)],
+      answer: (m) => {
+        if (m !== 'view.attach') return {}
+        if (refuse) throw Object.assign(new Error('refused'), { code: 'refused', reason: 'the plugin is off in this project' })
+        return ATTACH
+      },
+    })
+    await act(async () => {})
+    expect(screen.getByText('Reviewer could not open this view')).toBeTruthy()
+    refuse = false
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })))
+    expect(attaches(calls)).toBe(2)
+    expect(document.querySelector('.vframe[data-placement="5"] iframe')).not.toBeNull()
   })
 })
