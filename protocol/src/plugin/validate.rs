@@ -37,6 +37,10 @@ pub const API_1_WORDS: &str = "a cc-cockpit plugin: agentloft needs a rewrite";
 
 /// The largest `plugin.json` read.
 pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+/// The hosts a plugin may list in `capabilities.net`.
+pub const MAX_NET: usize = 64;
+/// The sign-in hosts a plugin may list in `capabilities.oauth`.
+pub const MAX_OAUTH: usize = 16;
 
 impl Manifest {
     /// Parses `plugin.json`: an API 1 manifest gets its own words before any shape is checked.
@@ -142,6 +146,12 @@ impl Manifest {
                 _ => err(at, format!("{entry} names no setting of type {}", names(kinds))),
             }
         };
+        if caps.net.len() > MAX_NET {
+            return err("capabilities.net", format!("at most {MAX_NET} hosts"));
+        }
+        if caps.oauth.len() > MAX_OAUTH {
+            return err("capabilities.oauth", format!("at most {MAX_OAUTH} hosts"));
+        }
         let mut seen = BTreeSet::new();
         for (i, n) in caps.net.iter().enumerate() {
             let at = format!("capabilities.net[{i}]");
@@ -194,12 +204,16 @@ impl Manifest {
             }
             used.note(&format!("capabilities.protocol[]={}", p.name()));
         }
+        let mut signs_in = BTreeSet::new();
         for (i, h) in caps.oauth.iter().enumerate() {
             let at = format!("capabilities.oauth[{i}]");
             if !host_port(h) || h.contains(':') {
                 return err(at, "a host name");
             }
-            if !caps.net.contains(h) {
+            if !signs_in.insert(h) {
+                return err(at, "listed twice");
+            }
+            if !seen.contains(h) {
                 return err(at, format!("{h} must also be in capabilities.net"));
             }
             used.note("capabilities.oauth");
@@ -281,17 +295,17 @@ impl Manifest {
         if let Some(services) = &c.services {
             used.note("contributes.services");
             for (name, v) in &services.provides {
-                if !name_like(name, 60) || !minor_version(v) {
+                if !service_name(name) || !minor_version(v) {
                     return err("contributes.services.provides", format!("{name}: a name and M.m"));
                 }
             }
             for (name, v) in &services.uses {
-                if !name_like(name, 60) || !v.strip_prefix('^').is_some_and(minor_version) {
+                if !service_name(name) || !v.strip_prefix('^').is_some_and(minor_version) {
                     return err("contributes.services.uses", format!("{name}: a name and ^M.m"));
                 }
             }
             for name in &services.collects {
-                if !name_like(name, 60) {
+                if !service_name(name) {
                     return err("contributes.services.collects", format!("{name}: a service name"));
                 }
             }
@@ -451,6 +465,11 @@ fn name_like(s: &str, max: usize) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_' || b == b'/')
 }
 
+/// A service's name: no '.' and no '/', so it never reads as a plugin id or as a type `<owner>/<name>` (S19).
+fn service_name(s: &str) -> bool {
+    name_like(s, 60) && !s.contains(['.', '/'])
+}
+
 fn command_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 32
@@ -458,23 +477,63 @@ fn command_name(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Text shown to a person: no control characters, within its length.
+/// Text shown to a person: no control or invisible characters, within its length.
 fn text(at: &str, s: &str, max: usize, required: bool) -> Result<(), ManifestError> {
     if required && s.trim().is_empty() {
         return err(at, "must not be empty");
     }
-    if s.chars().count() > max || s.chars().any(char::is_control) {
+    if s.chars().count() > max || s.chars().any(hidden) {
         return err(at, format!("plain text of at most {max} characters"));
     }
     Ok(())
 }
 
-/// A relative path inside the package: no `..`, no absolute path, no backslash, no NUL.
+/// A character a person cannot see where it is: a control, or an invisible format character (S20).
+fn hidden(c: char) -> bool {
+    c.is_control() || is_invisible(c)
+}
+
+/// The invisible format characters: the bidirectional controls that reorder what is drawn, the zero-width spaces and
+/// joiners, the fillers and the tag characters, and the line and paragraph separators. Shown text holds none.
+pub fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}'
+        | '\u{034F}'
+        | '\u{0600}'..='\u{0605}'
+        | '\u{061C}'
+        | '\u{06DD}'
+        | '\u{070F}'
+        | '\u{08E2}'
+        | '\u{115F}'..='\u{1160}'
+        | '\u{17B4}'..='\u{17B5}'
+        | '\u{180B}'..='\u{180F}'
+        | '\u{200B}'..='\u{200F}'
+        | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}'
+        | '\u{3164}'
+        | '\u{FEFF}'
+        | '\u{FFA0}'
+        | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{110BD}'
+        | '\u{110CD}'
+        | '\u{13430}'..='\u{1343F}'
+        | '\u{1BCA0}'..='\u{1BCA3}'
+        | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
+/// Whether `s` is a plain semver (`M.m.p`, an optional pre-release of letters, digits and dots).
+pub fn is_semver(s: &str) -> bool {
+    semver(s)
+}
+
+/// A relative path inside the package: no `..`, no absolute path, no backslash, no NUL, nothing hidden.
 fn package_path(p: &str) -> bool {
     !p.is_empty()
         && !p.starts_with('/')
         && !p.contains('\\')
-        && !p.contains('\0')
+        && !p.chars().any(hidden)
         && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
 }
 

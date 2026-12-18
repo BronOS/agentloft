@@ -65,31 +65,8 @@ fn is_break(c: char) -> bool {
 /// controls and marks, zero-width spaces and joiners, the word joiner and invisible operators, the byte order mark,
 /// interlinear annotation, and the tag characters.
 fn is_format(c: char) -> bool {
-    matches!(c,
-        '\u{00AD}'
-        | '\u{034F}'
-        | '\u{0600}'..='\u{0605}'
-        | '\u{061C}'
-        | '\u{06DD}'
-        | '\u{070F}'
-        | '\u{08E2}'
-        | '\u{115F}'..='\u{1160}'
-        | '\u{17B4}'..='\u{17B5}'
-        | '\u{180B}'..='\u{180F}'
-        | '\u{200B}'..='\u{200F}'
-        | '\u{202A}'..='\u{202E}'
-        | '\u{2060}'..='\u{206F}'
-        | '\u{3164}'
-        | '\u{FEFF}'
-        | '\u{FFA0}'
-        | '\u{FFF9}'..='\u{FFFB}'
-        | '\u{110BD}'
-        | '\u{110CD}'
-        | '\u{13430}'..='\u{1343F}'
-        | '\u{1BCA0}'..='\u{1BCA3}'
-        | '\u{1D173}'..='\u{1D17A}'
-        | '\u{E0000}'..='\u{E0FFF}'
-    )
+    // One list for the manifest's refusal and this cleaning (the protocol's).
+    agentloft_protocol::is_invisible(c)
 }
 
 /// Roughly the emoji: the pictographs, symbols and dingbats, and the emoji presentation selector.

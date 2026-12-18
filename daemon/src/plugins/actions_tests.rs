@@ -45,7 +45,7 @@ impl Effects for Gestures {
     ) -> Result<(), agentloft_protocol::WireError> {
         Ok(())
     }
-    fn gesture(&self, connection: ConnectionId) {
+    fn gesture(&self, connection: ConnectionId, _: &PluginId) {
         self.0.lock().unwrap().push(connection.0);
     }
 }
