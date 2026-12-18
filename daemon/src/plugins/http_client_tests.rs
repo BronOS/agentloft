@@ -245,3 +245,22 @@ async fn a_form_post_is_sent_encoded_and_not_redirected() {
     let r = Request { method: Method::PostForm(form), ..get(&format!("http://{at}/loop")) };
     assert_eq!(c.send(r).await.unwrap().status, 302, "a POST's redirect is answered, not followed");
 }
+
+/// A test daemon's `netNames` answers before any lookup, then the address is checked as any is: allowed, it reaches the
+/// server; not allowed, it is `notPublic`; and a local name stays refused even when named.
+#[tokio::test]
+async fn a_test_name_reaches_its_server_only_where_allowed() {
+    let (at, _) = server(routes).await;
+    let names = |n: &str| [((n.to_string(), 80), at)].into_iter().collect();
+    let lookup = Table::with(&[]);
+    let allowed = client(lookup.clone(), &[at]).with_names(names("provider.test"));
+    let r = allowed.send(get("http://provider.test/hello")).await.unwrap();
+    assert_eq!(r.body, b"hello");
+    assert_eq!(lookup.calls.load(Ordering::SeqCst), 0, "no lookup for a named server");
+    let other_port = allowed.send(get("http://provider.test:8080/hello")).await;
+    assert_eq!(other_port.unwrap_err(), HttpRefusal::Failed, "a name is for its own port only");
+    let not_allowed = client(Table::with(&[]), &[]).with_names(names("provider.test"));
+    assert_eq!(not_allowed.send(get("http://provider.test/hello")).await.unwrap_err(), HttpRefusal::NotPublic);
+    let local = client(Table::with(&[]), &[at]).with_names(names("localhost"));
+    assert_eq!(local.send(get("http://localhost/hello")).await.unwrap_err(), HttpRefusal::LocalName);
+}

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::knobs::Knobs;
 use super::ports::*;
-use crate::ports::{Clock, Model};
+use crate::ports::{Clock, Fanout, Model, Placements};
 use crate::store::Store;
 
 /// What the areas are built from.
@@ -23,6 +23,10 @@ pub struct Deps {
     pub store: Arc<Store>,
     /// The live projects and their folders.
     pub model: Arc<dyn Model>,
+    /// The view placements (the domain's).
+    pub placements: Arc<dyn Placements>,
+    /// Every connection, for the views' events.
+    pub fanout: Arc<dyn Fanout>,
     /// The daemon, set once it is built (after the hub): a backend's link is served by it. Empty: a start answers
     /// `unavailable`.
     pub daemon: Arc<std::sync::OnceLock<std::sync::Weak<crate::server::Daemon<crate::state::State>>>>,
@@ -42,22 +46,26 @@ pub struct Hub {
     pub secrets: Arc<dyn SecretStore>,
     pub clock: Arc<dyn Clock>,
     pub knobs: Arc<Knobs>,
+    /// The runtime's own work: logs, children, kept timers.
+    pub work: Arc<super::work::Work>,
 }
 
 impl Hub {
     /// The daemon's hub: each area's own build.
     pub fn real(deps: &Deps) -> Hub {
-        // The supervisor reads the registry; its links are the streams port's.
+        // The supervisor reads the registry; its links are the streams port's. The views talk to its backends.
         let registry = super::registry::build(deps);
         let links = Arc::new(super::link::Links::default());
+        let hosts = super::supervisor::build(deps, registry.clone(), links.clone());
         Hub {
-            hosts: super::supervisor::build(deps, registry.clone(), links.clone()),
+            views: super::views::build(deps, hosts.clone()),
+            work: super::work::Work::build(deps, registry.clone(), hosts.clone()),
+            hosts,
             registry,
             streams: links,
             fence: super::fence::build(deps),
             blobs: super::blobs::build(deps),
             effects: super::effects::build(deps),
-            views: super::views::build(deps),
             secrets: super::secret_store::build(deps),
             clock: deps.clock.clone(),
             knobs: deps.knobs.clone(),
@@ -78,6 +86,7 @@ impl Hub {
             secrets: no,
             clock: Arc::new(crate::ports::SystemClock),
             knobs: Arc::default(),
+            work: Arc::new(super::work::Work::none()),
         }
     }
 }

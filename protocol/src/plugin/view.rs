@@ -56,6 +56,10 @@ pub struct ViewInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub opener: Option<PluginId>,
+    /// The chords its page takes while it has focus (the manifest's `keys`): the client forwards only the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub keys: Vec<String>,
 }
 
 // ---- owner side: the view channel ------------------------------------------------------------------------------

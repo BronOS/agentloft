@@ -16,6 +16,10 @@ pub struct Knobs {
     pub timer_min_seconds: Option<u32>,
     /// Addresses `fetchPublic` and oauth treat as public and `https` (a local test server).
     pub net_allow: Option<Vec<std::net::SocketAddr>>,
+    /// Names a local test server answers to: `"name:port"` to the address connected to, answered before the system's
+    /// resolver. Only a scheme's own port (80, 443): a URL that names another port connects to that port. It widens
+    /// nothing: the address is still checked (`netAllow`), and a local name (`localhost`) is still refused.
+    pub net_names: Option<std::collections::BTreeMap<String, std::net::SocketAddr>>,
     /// The plugin index's address.
     pub index_url: Option<String>,
     /// The Deno to run (absolute).
@@ -30,11 +34,28 @@ pub struct Knobs {
 }
 
 impl Knobs {
+    /// `netNames` by lowercase name and port.
+    pub fn names(&self) -> std::collections::HashMap<(String, u16), std::net::SocketAddr> {
+        let entries = self.net_names.iter().flatten();
+        entries
+            .filter_map(|(key, at)| {
+                let (name, port) = key.rsplit_once(':')?;
+                Some(((name.to_ascii_lowercase(), port.parse().ok()?), *at))
+            })
+            .collect()
+    }
+
     /// Reads the flag's value: JSON, every field known; `denoPath` absolute.
     pub fn parse(json: &str) -> Result<Knobs, String> {
         let knobs: Knobs = serde_json::from_str(json).map_err(|e| format!("--plugin-test: {e}"))?;
         if knobs.deno_path.as_ref().is_some_and(|p| !p.is_absolute()) {
             return Err("--plugin-test: denoPath must be absolute".into());
+        }
+        for key in knobs.net_names.iter().flat_map(|n| n.keys()) {
+            match key.rsplit_once(':') {
+                Some((name, "80" | "443")) if !name.is_empty() && !name.contains(':') => {}
+                _ => return Err(format!("--plugin-test: netNames: {key} is not name:80 or name:443")),
+            }
         }
         Ok(knobs)
     }
@@ -47,11 +68,17 @@ mod tests {
     #[test]
     fn every_knob_reads_and_nothing_else() {
         let all = r#"{"idleMs":1,"backoffMs":[1,2,3],"stopGraceMs":1,"timerMinSeconds":1,"netAllow":["127.0.0.1:9"],
-            "indexUrl":"http://127.0.0.1:9/i","denoPath":"/x/deno","heapMb":64,"silenceMs":1,"pingMs":1,"readyMs":1}"#;
+            "indexUrl":"http://127.0.0.1:9/i","denoPath":"/x/deno","heapMb":64,"silenceMs":1,"pingMs":1,"readyMs":1,
+            "netNames":{"provider.test:443":"127.0.0.1:5000"}}"#;
         let k = Knobs::parse(all).unwrap();
         assert_eq!(k.backoff_ms, Some([1, 2, 3]));
         assert!(Knobs::parse(r#"{"idle":1}"#).is_err(), "an unknown knob");
         assert!(Knobs::parse(r#"{"denoPath":"deno"}"#).is_err(), "a relative Deno");
+        assert_eq!(k.names()[&("provider.test".into(), 443)], "127.0.0.1:5000".parse().unwrap());
+        for key in ["provider.test:8443", "provider.test", ":443", "[::1]:443"] {
+            let one = format!(r#"{{"netNames":{{"{key}":"127.0.0.1:5000"}}}}"#);
+            assert!(Knobs::parse(&one).is_err(), "{key}");
+        }
         assert_eq!(Knobs::parse("{}").unwrap(), Knobs::default());
     }
 }

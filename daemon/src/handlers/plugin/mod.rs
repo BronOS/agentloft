@@ -93,11 +93,9 @@ mod tests {
             crate::router::ConnectionId(1),
             crate::outbox::Outbox::new(crate::state::owner(), s.clone(), crate::outbox::Limits::default()),
         );
-        for (name, params) in [
-            ("plugin.list", serde_json::json!({})),
-            ("plugin.staged", serde_json::json!({"stage": "s1"})),
-            ("command.list", serde_json::json!({})),
-        ] {
+        for (name, params) in
+            [("plugin.list", serde_json::json!({})), ("plugin.staged", serde_json::json!({"stage": "s1"}))]
+        {
             let err = r.dispatch(&s, &c, name, params).unwrap_err();
             assert_eq!(err.code, ErrorCode::Unavailable, "{name}");
             assert_eq!(err.reason.as_deref(), Some(reason::NOT_BUILT), "{name}");

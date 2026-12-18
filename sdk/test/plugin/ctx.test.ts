@@ -219,6 +219,21 @@ describe('ctx', () => {
     assert.deepEqual(rpc.of('host.services.call')[0]!.params, { name: 'editor', method: 'open', args: { path: 'y' }, project: 'p1' })
   })
 
+  it('the_daemons_own_calls_come_without_from', T, async () => {
+    const { rpc, ctx } = setup()
+    const fired: string[] = []
+    await ctx.timers.every('sync', 300, (name) => void fired.push(name))
+    await rpc.invoke('timer', { name: 'sync' }, null).reply
+    assert.deepEqual(fired, ['sync'], 'a timer is the daemon calling on its own')
+
+    let ran = false
+    ctx.actions.on('go', () => void (ran = true))
+    await rejectsWith(rpc.invoke('action', { action: 'go' }, null).reply, 'failed')
+    ctx.services.provide<{ open(args: { path: string }): null }>('editor', { open: () => ((ran = true), null) })
+    await rejectsWith(rpc.invoke('service', { name: 'editor', method: 'open', args: { path: 'x' } }, null).reply, 'failed')
+    assert.equal(ran, false, 'a call made for someone never reaches the plugin without its From')
+  })
+
   it('views: instances, messages, requests and posts', T, async () => {
     const { rpc, ctx } = setup()
     const lists: number[] = []

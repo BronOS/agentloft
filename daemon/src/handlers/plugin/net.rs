@@ -47,5 +47,5 @@ fn limited(message: &str, reason: &str, retry_ms: u32) -> WireError {
 /// take the knob).
 pub(super) fn client(s: &State) -> Arc<HttpClient> {
     let allowed = s.plugins.knobs.net_allow.clone().unwrap_or_default().into_iter().collect();
-    Arc::new(HttpClient::new(Arc::new(SystemLookup), allowed))
+    Arc::new(HttpClient::new(Arc::new(SystemLookup), allowed).with_names(s.plugins.knobs.names()))
 }

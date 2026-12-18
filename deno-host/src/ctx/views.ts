@@ -3,7 +3,7 @@ import type { SendOutcome, SendTextRequest, ViewListOptions, ViewOpenOptions, Vi
 import type { From, InstanceId, PlacementId, ProjectId } from '../../../sdk/src/plugin/from.ts'
 import type { CloseHow, RevealOptions, ViewClosed, ViewHandle, ViewInstance } from '../../../sdk/src/plugin/handles.ts'
 import { AgentloftError } from '../../../sdk/src/plugin/errors.ts'
-import { type Host, type Router, bad, checkMessage, logError, outcome, toError } from './host.ts'
+import { type Host, type Router, bad, checkMessage, logError, needFrom, outcome, toError } from './host.ts'
 
 const HOSTS: readonly string[] = ['tab', 'zone', 'slot', 'overlay', 'settings']
 
@@ -59,7 +59,7 @@ export function views(host: Host, router: Router): Views {
       placement: p['placement'] as PlacementId,
       view: String(p['view']),
       host: p['host'] as ViewHost,
-      from,
+      from: needFrom(from, 'view.connect'),
       shown: p['shown'] !== false,
     }
     live.set(l.instance, l)
@@ -115,7 +115,7 @@ export function views(host: Host, router: Router): Views {
     const view = placementView.get(placement)
     const handler = view === undefined ? undefined : onSendText.get(view)
     if (handler === undefined) throw new AgentloftError('unavailable', 'this view sends no text', { reason: 'noHandler' })
-    const text = await handler({ id: String(p['id'] ?? ''), placement, from })
+    const text = await handler({ id: String(p['id'] ?? ''), placement, from: needFrom(from, 'sendText') })
     if (typeof text !== 'string') throw bad('onSendText answers a string')
     return { text }
   })

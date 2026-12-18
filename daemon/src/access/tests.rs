@@ -660,6 +660,7 @@ fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHos
         hosts: vec![place],
         overlay_type: None,
         opener: Some(pid("b")),
+        keys: Vec::new(),
     }
 }
 

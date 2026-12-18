@@ -18,6 +18,7 @@ pub mod presence;
 pub mod procs;
 pub mod services;
 pub mod supervisor;
+pub mod work;
 
 // Installs and data: the registry, staging, the index, packages, approval words, secrets, storage, settings.
 pub mod git;

@@ -1,7 +1,7 @@
 import type { CallOptions, Registration } from '../../../sdk/src/plugin/base.ts'
 import type { ActionTarget, ActionUpdate, Actions, ProjectOptions } from '../../../sdk/src/plugin/ctx.ts'
 import type { From } from '../../../sdk/src/plugin/from.ts'
-import { type Host, type Router, bad, watchState } from './host.ts'
+import { type Host, type Router, bad, needFrom, watchState } from './host.ts'
 
 const name = (n: unknown): string => {
   if (typeof n !== 'string' || n === '') throw bad('an action is named by its id in the manifest')
@@ -12,7 +12,7 @@ export function actions(host: Host, router: Router): Actions {
   return {
     on(action: string, handler: (target: ActionTarget, from: From) => void | Promise<void>): Registration {
       return router.on('action', 'action', name(action), async (p, from) => {
-        await handler(p['target'] as ActionTarget, from)
+        await handler(p['target'] as ActionTarget, needFrom(from, 'action'))
         return null
       })
     },
