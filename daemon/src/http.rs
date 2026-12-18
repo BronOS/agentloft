@@ -193,6 +193,8 @@ pub struct Front {
     pub views: Option<Arc<crate::plugins::page_files::PageFiles>>,
     /// The uploads (`POST /v/<ticket>/blob`) read at once, across every page.
     uploads: Arc<tokio::sync::Semaphore>,
+    /// How long an upload's body has to arrive once it is admitted.
+    body_deadline: std::time::Duration,
 }
 
 impl Front {
@@ -206,7 +208,14 @@ impl Front {
             redeeming: Arc::new(tokio::sync::Semaphore::new(MAX_REDEEMS_AT_ONCE)),
             views: None,
             uploads: Arc::new(tokio::sync::Semaphore::new(plugin::UPLOADS_AT_ONCE)),
+            body_deadline: plugin::BODY_DEADLINE,
         }
+    }
+
+    /// An upload's body gets `deadline` to arrive (tests shorten it).
+    pub fn with_body_deadline(mut self, deadline: std::time::Duration) -> Front {
+        self.body_deadline = deadline;
+        self
     }
 
     /// Serves the views' files under their tickets.

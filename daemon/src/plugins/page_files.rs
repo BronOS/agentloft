@@ -24,8 +24,17 @@ pub type GrantOf = Arc<dyn Fn(&Identity) -> Option<Grant> + Send + Sync>;
 /// What a `GET /v/<ticket>/…` serves.
 #[derive(Debug)]
 pub enum Got {
-    Page { bytes: Vec<u8>, path: String, paths: PagePaths },
-    Blob { bytes: Vec<u8>, kind: String },
+    Page {
+        bytes: Vec<u8>,
+        path: String,
+        paths: PagePaths,
+    },
+    /// A blob, opened: streamed to the page, never read whole into memory.
+    Blob {
+        file: std::fs::File,
+        size: u64,
+        kind: String,
+    },
 }
 
 /// Why a page's blob upload was not kept.
@@ -122,10 +131,8 @@ impl PageFiles {
                 return None;
             }
             let asked = BlobRef { id: id.to_string(), size: 0, kind: String::new() };
-            let (mut file, blob) = self.blobs.open(&record.id, &asked)?;
-            let mut bytes = Vec::with_capacity(blob.size as usize);
-            std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
-            return Some(Got::Blob { bytes, kind: blob.kind });
+            let (file, blob) = self.blobs.open(&record.id, &asked)?;
+            return Some(Got::Blob { file, size: u64::from(blob.size), kind: blob.kind });
         }
         let (mut file, path) = page_file(&record, &package, rest)?;
         let mut bytes = Vec::new();
@@ -139,8 +146,19 @@ impl PageFiles {
 
     /// `POST /v/<ticket>/blob?type=<kind>`: a page's upload, kept for its plugin. A guest's ticket reads only.
     pub fn put(&self, ticket: &str, kind: &str, bytes: &[u8]) -> Result<BlobRef, PutRefused> {
+        self.put_from(ticket, kind, bytes.len() as u64, &mut &bytes[..])
+    }
+
+    /// `put` of `size` bytes read from `src` as they come, none held in memory (it blocks: off the async workers).
+    pub fn put_from(
+        &self,
+        ticket: &str,
+        kind: &str,
+        size: u64,
+        src: &mut dyn std::io::Read,
+    ) -> Result<BlobRef, PutRefused> {
         let record = self.putter(ticket)?;
-        self.blobs.put(&record.id, kind, bytes).map_err(PutRefused::Refused)
+        self.blobs.put_from(&record.id, kind, size, src).map_err(PutRefused::Refused)
     }
 
     /// Whether `ticket`'s page may put a blob now: what the upload route asks before it reads a byte of the body.

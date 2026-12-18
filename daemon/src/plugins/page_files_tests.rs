@@ -230,8 +230,10 @@ fn a_blob_is_its_plugins_and_a_guest_ticket_cannot_post() {
     let mine = w.tickets.mint(&owner(), &pid("a"));
     let blob = w.files.put(&mine, "image/png", b"png bytes").unwrap();
     assert_eq!(blob.kind, "image/png");
-    let Some(Got::Blob { bytes, kind }) = w.files.get(&mine, &format!("blob/{}", blob.id)) else { panic!() };
-    assert_eq!((bytes.as_slice(), kind.as_str()), (&b"png bytes"[..], "image/png"));
+    let Some(Got::Blob { mut file, size, kind }) = w.files.get(&mine, &format!("blob/{}", blob.id)) else { panic!() };
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+    assert_eq!((bytes.as_slice(), size, kind.as_str()), (&b"png bytes"[..], 9, "image/png"));
     let theirs = w.tickets.mint(&owner(), &pid("b"));
     assert!(w.files.get(&theirs, &format!("blob/{}", blob.id)).is_none(), "another plugin's blob");
     assert!(w.files.get(&mine, "blob/../x").is_none());
