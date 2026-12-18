@@ -331,7 +331,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     let files = config.client_dir.clone().map_or(http::Files::Embedded, http::Files::Dir);
     let lookup = state.clone();
     let grant: plugins::page_files::GrantOf = Arc::new(move |who| access::Lookup::grant(&*lookup, who));
-    let views = plugins::page_files::PageFiles::over(&state.plugins, grant);
+    let views = plugins::page_files::PageFiles::over(&state.plugins, grant, &data);
     let front = Arc::new(http::Front::new(links, domains, clock, files).with_views(views));
     let app = http::app(daemon.clone(), front);
 

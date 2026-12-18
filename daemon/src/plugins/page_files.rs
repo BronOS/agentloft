@@ -48,6 +48,8 @@ pub struct PageFiles {
     pub grant: GrantOf,
     pub package: PackageOf,
     pub blobs: Arc<dyn Blobs>,
+    /// The data folder's spellings: refused beneath every package, as beneath every fenced root (n3).
+    pub never: Vec<PathBuf>,
 }
 
 /// Whether a grant may load a plugin's pages now: an owner while it is on in some project, a guest while it is one of
@@ -74,13 +76,26 @@ fn hex128(s: &str) -> bool {
 /// version in force, a plain path inside a folder some view's page is in, whose real path (links followed) stays inside
 /// that folder and inside the package (ADR 0028), and is a file. Opened beneath the package through the fence, so a
 /// link swapped in after the check leads nowhere (S22).
-pub fn page_file(record: &PluginRecord, package: &Path, rest: &str) -> Option<(std::fs::File, String)> {
+pub fn page_file(
+    record: &PluginRecord,
+    package: &Path,
+    rest: &str,
+    never: &[PathBuf],
+) -> Option<(std::fs::File, String)> {
     use crate::plugins::fence::{RelPath, Root};
     let (at, path) = rest.split_once('/')?;
     if at != format!("{}@{}", record.id.0, record.manifest.version) || !plain(path) {
         return None;
     }
-    let package = Root::open(&package.canonicalize().ok()?, false, Vec::new()).ok()?;
+    let real = package.canonicalize().ok()?;
+    let package = Root::open(&real, false, Vec::new()).ok()?;
+    // An installed package is a copy agentloft keeps in its own data folder, under its packages; any other package
+    // folder (a linked one) holds no part of the data folder, nor sits in it (n3).
+    let installed = never.iter().any(|data| {
+        let packages = agentloft_protocol::paths::plugin_dirs(data).packages;
+        real.starts_with(packages.canonicalize().unwrap_or(packages))
+    });
+    let package = if installed { package } else { package.never(never.to_vec()).ok()? };
     let opened = package.open_at(&RelPath::parse(path).ok()?, libc::O_RDONLY).ok()?;
     let declared = record.manifest.contributes.views.iter().any(|v| {
         let folder = v.page.rsplit_once('/').map_or("", |(dir, _)| dir);
@@ -95,13 +110,14 @@ pub fn page_file(record: &PluginRecord, package: &Path, rest: &str) -> Option<(s
 
 impl PageFiles {
     /// Over the daemon's hub; `grant` is the daemon's lookup.
-    pub fn over(hub: &crate::plugins::Hub, grant: GrantOf) -> PageFiles {
+    pub fn over(hub: &crate::plugins::Hub, grant: GrantOf, data: &Path) -> PageFiles {
         let (views, registry) = (hub.views.clone(), hub.registry.clone());
         PageFiles {
             holder: Arc::new(move |ticket| views.holder(ticket)),
             grant,
             package: Arc::new(move |id| Some((registry.record(id)?, registry.package_dir(id)?))),
             blobs: hub.blobs.clone(),
+            never: crate::plugins::fence::OutsideRoots::new(None, data.to_path_buf()).data_spellings(),
         }
     }
 
@@ -127,7 +143,7 @@ impl PageFiles {
             let (file, blob) = self.blobs.open(&record.id, &asked)?;
             return Some(Got::Blob { file, size: u64::from(blob.size), kind: blob.kind });
         }
-        let (file, path) = page_file(&record, &package, rest)?;
+        let (file, path) = page_file(&record, &package, rest, &self.never)?;
         let paths = PagePaths {
             package: format!("/v/{ticket}/{}@{}/", record.id.0, record.manifest.version),
             blobs: format!("/v/{ticket}/blob"),
