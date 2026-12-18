@@ -272,6 +272,19 @@ describe('a page and the window’s connection', () => {
     port.close()
   })
 
+  it('a view leaf before its ViewInfo (a guest’s closure grew): loading, no attach, no error; filled in when it comes', async () => {
+    const r = inWindow(both, { views: [], guest: true, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    await act(async () => {})
+    expect(attaches(r.calls)).toBe(0)
+    expect(document.querySelector('.vframe[data-placement="5"] [data-view-state="loading"]')).not.toBeNull()
+    expect(screen.queryByText(/could not open/)).toBeNull()
+    // The view's view.changed arrives a moment after the layout.
+    r.update((m) => ({ ...m, views: { ...m.views, 5: view(5) } }))
+    await act(async () => {})
+    expect(attaches(r.calls)).toBe(1)
+    expect(document.querySelector('.vframe[data-placement="5"] iframe')).not.toBeNull()
+  })
+
   it('an attach the daemon refuses says why, and Try again attaches again', async () => {
     let refuse = true
     const { calls } = inWindow(both, {

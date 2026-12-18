@@ -840,3 +840,34 @@ async fn instances_stay_mounted_across_a_restart() {
     assert_eq!(all[all.len() - 2..], ["restarting", "up"], "stopping, as before; then stopped on purpose: not a crash");
     assert_eq!(w.views.infos()[0].backend, agentloft_protocol::Backend::Up);
 }
+
+/// D90: when the closure grows, a connected guest is told each view it gains (its projection), so it can draw it.
+/// An owner, who had it all along, hears nothing new.
+#[tokio::test]
+async fn a_growth_tells_a_connected_guest_its_new_views() {
+    let w = world();
+    let ann = guest_of_all_tabs(&w);
+    mark(&w, false);
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let outbox = |who: Identity| crate::outbox::Outbox::new(who, Arc::new(Over(w.d.clone())), Default::default());
+    let (guest, owner) = (outbox(ann.clone()), outbox(Identity::LocalShell));
+    w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, owner.clone());
+    w.fanout.add_connection(ConnectionId(2), ann, guest.clone());
+    w.views.follow_gains(crate::ports::Model::closure_gains(&*w.d));
+    let changed = |o: &crate::outbox::Outbox| -> Vec<serde_json::Value> {
+        o.queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+            .filter(|e| e["topic"] == "view.changed")
+            .collect()
+    };
+    assert!(changed(&guest).is_empty());
+    mark(&w, true);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let seen = changed(&guest);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0]["data"]["view"]["placement"], placement.0);
+    assert!(changed(&owner).is_empty(), "the owner had it all along");
+}

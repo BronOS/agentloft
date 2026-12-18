@@ -276,6 +276,26 @@ impl Live {
         });
     }
 
+    /// Follows the guests' closure: each view it gains reaches the connected guests as `view.changed` (D90).
+    pub fn follow_gains(&self, mut gains: tokio::sync::broadcast::Receiver<crate::ports::ClosureGain>) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let me = self.clone();
+        rt.spawn(async move {
+            loop {
+                let gain = match gains.recv().await {
+                    Ok(gain) => gain,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                };
+                for id in gain.placements {
+                    if let Some(view) = me.placements.placement(id).and_then(|r| me.info(&r)) {
+                        broadcast::<crate::access::GuestViewChanged>(&*me.fanout, &ViewChangedData { view });
+                    }
+                }
+            }
+        });
+    }
+
     /// An instance started, ended, or was shown or hidden.
     fn tick(&self) {
         self.changes.send_modify(|n| *n = n.wrapping_add(1));

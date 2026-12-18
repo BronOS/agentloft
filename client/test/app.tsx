@@ -1,14 +1,25 @@
 // Renders a screen inside the app's context with a fake session that records calls.
 
 import type { Methods, StateSnapshot, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { render } from '@testing-library/react'
-import type { ReactNode } from 'react'
-import { App } from '../src/context.ts'
+import { act, render } from '@testing-library/react'
+import { useState, type ReactNode } from 'react'
+import { App, type AppContext } from '../src/context.ts'
 import { fromSnapshot } from '../src/session/model.ts'
+import type { Model } from '../src/session/model.ts'
 import type { Session } from '../src/session/session.ts'
 import { snapshot } from './daemon-stub.ts'
 
 export type Call = { method: keyof Methods; params: unknown }
+
+/** Until the host has drawn: nothing to change yet. */
+const unset = (_m: Model): void => {}
+
+/** The app's context, with a model a test may change as the daemon's events would. */
+function Host({ start, value, children, setter }: { start: Model; value: Omit<AppContext, 'model'>; children: ReactNode; setter: (set: (m: Model) => void) => void }) {
+  const [model, setModel] = useState(start)
+  setter(setModel)
+  return <App.Provider value={{ ...value, model }}>{children}</App.Provider>
+}
 
 export function tab(terminal: number, title: string, over: Partial<TabInfo> = {}): TabInfo {
   return { terminal, project: 'p1', title, kind: 'shell', argv: null, run: 1, state: { kind: 'running' }, ...over }
@@ -52,8 +63,13 @@ export function renderInApp(
     getView: () => ({ status: { kind: 'live' }, model: null, updated: false }),
   } as unknown as Session
   const model = fromSnapshot(snapshot({ tabs: opts.tabs ?? [], access: opts.access ?? null, settings: opts.settings ?? null, ...(opts.plugins !== undefined ? { plugins: opts.plugins } : {}), ...(opts.actions !== undefined ? { actions: opts.actions } : {}), ...(opts.views ? { views: opts.views } : {}), ...(opts.layouts ? { layouts: opts.layouts } : {}), ...(opts.projects ? { projects: opts.projects } : {}) }))
+  let setModel: (m: Model) => void = unset
   const r = render(
-    <App.Provider value={{ session, model, look: { theme: 'hearth', scheme: 'light' }, guest: opts.guest ?? false }}>{ui}</App.Provider>,
+    <Host start={model} value={{ session, look: { theme: 'hearth', scheme: 'light' }, guest: opts.guest ?? false }} setter={(s) => (setModel = s)}>
+      {ui}
+    </Host>,
   )
-  return { ...r, calls, model, setClient }
+  /** A new model, as an event would bring it. */
+  const update = (f: (m: Model) => Model) => act(() => setModel(f(model)))
+  return { ...r, calls, model, setClient, update }
 }

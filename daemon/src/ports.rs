@@ -467,6 +467,18 @@ pub trait Model: Send + Sync {
     fn terminal_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         tokio::sync::watch::channel(0).1
     }
+    /// Each growth of a project's guest closure, with that project's placements of the plugins it gained (D90). A
+    /// model without one never sends.
+    fn closure_gains(&self) -> tokio::sync::broadcast::Receiver<ClosureGain> {
+        tokio::sync::broadcast::channel(1).1
+    }
+}
+
+/// A project's guests may now see these placements (their plugins joined the closure).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureGain {
+    pub project: ProjectId,
+    pub placements: Vec<agentloft_protocol::PlacementId>,
 }
 
 /// Terminal records. Each write commits, updates memory, then emits, under the emit mutex.
