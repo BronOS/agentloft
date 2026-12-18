@@ -37,7 +37,12 @@ export function renderInApp(
     },
     call: (method: keyof Methods, params: unknown) => {
       calls.push({ method, params })
-      return Promise.resolve(opts.answer?.(method, params) ?? {})
+      // As the real session: a refusal is a rejected promise, never a throw.
+      try {
+        return Promise.resolve(opts.answer?.(method, params) ?? {})
+      } catch (e) {
+        return Promise.reject(e)
+      }
     },
     onClient: (l: (c: unknown) => void) => {
       listeners.add(l)
