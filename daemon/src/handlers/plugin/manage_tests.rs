@@ -592,3 +592,70 @@ async fn uninstall_and_update_stop_the_backend_first() {
     let stops = r.hosts.stops.lock().unwrap().clone();
     assert_eq!(stops[after], (id, StopReason::Uninstall, Some("Ok 1.0.1".into())), "stopped while still installed");
 }
+
+/// QA: what a project's guests see is recomputed by every kind of change to its inputs. That covers an install, a
+/// plugin marked visible, turned off and on, uninstalled, installed, updated to a manifest that needs another, and
+/// its project removed. Each step is checked against the closure computed afresh from the records.
+#[tokio::test]
+async fn every_kind_of_change_recomputes_what_guests_see() {
+    use crate::access::{Grant, Identity, Scope};
+    use crate::plugins::ports::PluginRecords as _;
+    use crate::ports::{AccessStore as _, Model as _, NewInvite, Time};
+    let r = rig(&[]);
+    let invite = NewInvite {
+        project: r.p1.clone(),
+        name: "Ann".into(),
+        scope: Scope::All,
+        hash: [1; 32],
+        expires: Time(i64::MAX),
+        by: Identity::LocalShell,
+    };
+    r.d.create_invite(invite).unwrap();
+    let ann = Identity::Guest { id: r.d.redeem_invite(&[1; 32], Time(1_000_000), [2; 32]).unwrap().id };
+    let sees = |step: &str| -> Vec<&'static str> {
+        let fresh = crate::plugins::record::guest_plugins(r.d.plugins().iter().map(|p| &**p), &r.p1);
+        let seen = match r.d.grant(&ann) {
+            Some(Grant::Guest { plugins, .. }) => plugins,
+            other => panic!("{step}: {other:?}"),
+        };
+        assert_eq!(seen, fresh, "{step}: recomputed");
+        ["dev.i.prov", "dev.i.user"].into_iter().filter(|id| seen.contains(&PluginId(id.to_string()))).collect()
+    };
+    let aware = |services: Value| json!({ "guests": { "aware": true }, "contributes": { "services": services } });
+    let provider = folder(&manifest("dev.i.prov", "1.0.0", aware(json!({ "provides": { "echo": "1.0" } }))));
+    let user = folder(&manifest("dev.i.user", "1.0.0", aware(json!({ "uses": { "echo": "^1.0" } }))));
+    for dir in [&provider, &user] {
+        approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    }
+    assert_eq!(sees("installed"), [] as [&str; 0]);
+    let (prov, user_id) = (PluginId("dev.i.prov".into()), PluginId("dev.i.user".into()));
+    r.plugins.visibility(&user_id, &r.p1, true).unwrap();
+    assert_eq!(sees("the user marked: held back by its provider"), [] as [&str; 0]);
+    r.plugins.visibility(&prov, &r.p1, true).unwrap();
+    assert_eq!(sees("both marked"), ["dev.i.prov", "dev.i.user"]);
+    r.call(&owner(), "plugin.enable", json!({ "plugin": prov, "project": r.p1, "on": false })).await.unwrap();
+    // Off in the project, it links to nothing there: nothing hidden holds the user back.
+    assert_eq!(sees("the provider off"), ["dev.i.user"]);
+    r.call(&owner(), "plugin.enable", json!({ "plugin": prov, "project": r.p1, "on": true })).await.unwrap();
+    // Off cleared its mark there: back on, it is unmarked and holds the user back until marked again.
+    assert_eq!(sees("the provider on again"), [] as [&str; 0]);
+    r.plugins.visibility(&prov, &r.p1, true).unwrap();
+    assert_eq!(sees("the provider marked again"), ["dev.i.prov", "dev.i.user"]);
+    r.call(&owner(), "plugin.uninstall", json!({ "plugin": prov, "deleteData": true })).await.unwrap();
+    assert_eq!(sees("the provider uninstalled"), ["dev.i.user"]);
+    let other = folder(&manifest("dev.i.log", "1.0.0", aware(json!({ "provides": { "log": "1.0" } }))));
+    approve(&r, &link(&r, other.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    assert_eq!(sees("an unmarked plugin it does not use"), ["dev.i.user"]);
+    write(user.path(), &manifest("dev.i.user", "1.1.0", aware(json!({ "uses": { "log": "^1.0" } }))));
+    let staged = r.call(&owner(), "plugin.stage", json!({ "source": { "kind": "update", "plugin": user_id } })).await;
+    approve(&r, &staged.unwrap(), json!({})).await.unwrap();
+    assert_eq!(sees("the user updated to use the unmarked one"), [] as [&str; 0]);
+    let mut router = crate::router::Router::default();
+    crate::projects::register(&mut router);
+    router.dispatch(&r.state, &r.caller(&owner()), "project.remove", json!({ "project": r.p1 })).unwrap();
+    let left = match r.d.grant(&ann) {
+        Some(Grant::Guest { plugins, .. }) => plugins,
+        _ => Default::default(),
+    };
+    assert!(left.is_empty(), "the project removed: its guests see nothing: {left:?}");
+}
