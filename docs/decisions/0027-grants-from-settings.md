@@ -19,8 +19,9 @@ that can change a setting widen it: a prompt-injected agent passing `--export ~/
   read of the daemon, never from the page (as ADR 0023 does for pairing and invites).
 - An agent or a guest setting it grants nothing.
 - A folder is reached through `ctx.files` like the project's (ADR 0026), so it needs no restart. A program is checked
-  when it is started. A host joins the allow list, which Deno fixes at start, so saving a host restarts the plugin's
-  host; loopback and private addresses stay denied whatever is typed.
+  when it is started: until an owner has saved one, the entry lists nothing and a start is refused. A host joins the
+  allow list, which Deno fixes at start, so saving a host restarts the plugin's host; loopback and private addresses
+  stay denied whatever is typed.
 - The install approval says so: "may reach folders, and run programs, that you choose in its settings".
 
 ## Alternatives
