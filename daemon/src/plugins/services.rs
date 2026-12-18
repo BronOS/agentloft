@@ -56,21 +56,31 @@ pub fn chain(cause: Option<&CallFrom>, me: &PluginId) -> Result<Vec<PluginId>, W
     Ok(chain)
 }
 
+/// The deepest a value read off the wire can be (serde_json's recursion limit).
+const DEPTH_MAX: usize = 128;
+
 /// Every blob ref in a value: an object of exactly `id`, `size` and `type`.
+///
+/// Walked by reference (a shaped object is read in place, never copied with what it holds) and no deeper than
+/// [`DEPTH_MAX`]: one that deep is the deepest the wire carries; a blob deeper is not found, so not shared.
 pub fn blobs_in(value: &Value) -> Vec<BlobRef> {
+    use serde::Deserialize as _;
     let mut found = Vec::new();
-    let mut stack = vec![value];
-    while let Some(v) = stack.pop() {
+    let mut stack = vec![(value, 0)];
+    while let Some((v, depth)) = stack.pop() {
+        if depth > DEPTH_MAX {
+            continue;
+        }
         match v {
             Value::Object(o) => {
                 let shaped = o.len() == 3 && ["id", "size", "type"].iter().all(|k| o.contains_key(*k));
-                if let (true, Ok(blob)) = (shaped, serde_json::from_value::<BlobRef>(v.clone())) {
+                if let (true, Ok(blob)) = (shaped, BlobRef::deserialize(v)) {
                     found.push(blob);
                 } else {
-                    stack.extend(o.values());
+                    stack.extend(o.values().map(|c| (c, depth + 1)));
                 }
             }
-            Value::Array(a) => stack.extend(a),
+            Value::Array(a) => stack.extend(a.iter().map(|c| (c, depth + 1))),
             _ => {}
         }
     }
@@ -141,5 +151,15 @@ mod tests {
         cause.chain.push(PluginId("dev.example.p7".into()));
         assert_eq!(chain(Some(&cause), &me).unwrap_err().reason.as_deref(), Some("chain"));
         assert_eq!(chain(None, &me).unwrap(), vec![me]);
+    }
+
+    /// Past serde's depth (128, the deepest a value read off the wire can be) nothing is walked: a value built
+    /// deeper (inside the daemon) costs no more than one that deep.
+    #[test]
+    fn the_walk_stops_at_serdes_depth() {
+        let blob = json!({"id": "b1", "size": 1, "type": "t"});
+        let nest = |depth: usize| (0..depth).fold(blob.clone(), |v, _| json!([v]));
+        assert_eq!(blobs_in(&nest(super::DEPTH_MAX - 1)).len(), 1, "within the depth");
+        assert!(blobs_in(&nest(super::DEPTH_MAX + 10)).is_empty(), "past it");
     }
 }
