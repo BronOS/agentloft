@@ -4,6 +4,7 @@
 // daemon check every message again; the page checks only to fail early with a clear error.
 
 import { AgentloftError } from '../../src/plugin/errors.ts'
+import type { From } from '../../src/plugin.gen.ts'
 import type { BlobRef, Json, Registration, ViewHost } from '../../src/plugin/base.ts'
 import { blobUrl, putBlob, type Fetch } from './blobs.ts'
 import { toError, type WireError } from './errors.ts'
@@ -57,7 +58,8 @@ interface Init {
   readonly side?: string
   readonly width: number
   readonly height: number
-  readonly from: PageFrom
+  /** The daemon's `From` from `view.attach`, as the window passes it on; the page shows it as a `PageFrom`. */
+  readonly from: From
   readonly params?: Json
   readonly theme: ViewTheme
   readonly keys: Keys
@@ -336,7 +338,7 @@ export function createView(env: Env): View {
       return need(init ?? undefined, 'params').params
     },
     get from() {
-      return need(init ?? undefined, 'from').from
+      return pageFrom(need(init ?? undefined, 'from').from)
     },
     get theme() {
       return need(theme, 'theme')
@@ -447,4 +449,12 @@ export function createView(env: Env): View {
 
   if (seen !== null) env.parent.postMessage({ type: 'al-ready', nonce: seen.nonce }, '*')
   return view
+}
+
+/** The person a page is open for: the owner, or a guest with the access the guest was given. A principal that is not
+ * a person (the daemon never attaches a page for one) gets the narrowest access. */
+function pageFrom(from: From): PageFrom {
+  const p = from.principal
+  const access = p.kind === 'owner' ? 'owner' : p.kind === 'guest' ? p.access : 'read'
+  return { access, client: from.client ?? 0 }
 }

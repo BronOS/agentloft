@@ -16,7 +16,8 @@ export const INIT = {
   host: 'tab',
   width: 640,
   height: 480,
-  from: { access: 'owner', client: 7 },
+  // What the window passes on: the daemon's `From` from `view.attach`.
+  from: { principal: { kind: 'owner' }, client: 7, project: 'p_one' },
   params: { file: 'a.txt' },
   theme: THEME,
   keys: {

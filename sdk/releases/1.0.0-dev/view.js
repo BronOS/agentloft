@@ -362,7 +362,7 @@ function createView(env) {
       return need(init ?? void 0, "params").params;
     },
     get from() {
-      return need(init ?? void 0, "from").from;
+      return pageFrom(need(init ?? void 0, "from").from);
     },
     get theme() {
       return need(theme, "theme");
@@ -474,6 +474,11 @@ function createView(env) {
   };
   if (seen !== null) env.parent.postMessage({ type: "al-ready", nonce: seen.nonce }, "*");
   return view2;
+}
+function pageFrom(from) {
+  const p = from.principal;
+  const access = p.kind === "owner" ? "owner" : p.kind === "guest" ? p.access : "read";
+  return { access, client: from.client ?? 0 };
 }
 
 // view/src/index.ts
