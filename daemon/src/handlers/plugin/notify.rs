@@ -1,5 +1,5 @@
 //! `host.notify`: a short notice in the owner's clients, from a plugin (`notice.show`, which only an owner's
-//! connection receives). Six a minute per plugin; the text is cleaned like any label (no controls, no bidi or
+//! connection receives), or in one of them when the call names its `client`. Six a minute per plugin; the text is cleaned like any label (no controls, no bidi or
 //! zero-width characters) and cut at 300 characters.
 
 use std::collections::{HashMap, VecDeque};
@@ -25,7 +25,17 @@ pub fn register(r: &mut Router<State>) {
         }
         let data =
             NoticeShowData { plugin: key.plugin, text, level: p.level.unwrap_or(NoticeLevel::Info), placement: None };
-        crate::ports::broadcast::<NoticeShow>(s.fanout.as_ref(), &data);
+        match p.client {
+            // One window: that connection only, when it is an owner's and still open; nowhere else.
+            Some(client) => {
+                s.fanout.to(crate::router::ConnectionId(client), &mut |who, outbox| {
+                    if matches!(who, crate::access::Identity::Owner { .. }) {
+                        outbox.send_event::<NoticeShow>(&data);
+                    }
+                });
+            }
+            None => crate::ports::broadcast::<NoticeShow>(s.fanout.as_ref(), &data),
+        }
         Ok(Empty {})
     });
 }
