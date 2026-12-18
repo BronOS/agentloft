@@ -9,7 +9,7 @@ import type {
 import type { From, InstanceId, PlacementId, ProjectId } from "../../../sdk/src/plugin/from.ts";
 import type { CloseHow, RevealOptions, ViewClosed, ViewHandle, ViewInstance } from "../../../sdk/src/plugin/handles.ts";
 import { AgentloftError } from "../../../sdk/src/plugin/errors.ts";
-import type { From as WireFrom } from "../../../sdk/src/plugin.gen.ts";
+import type { ViewInstanceInfo } from "../../../sdk/src/plugin.gen.ts";
 import { bad, branded, checkMessage, type Host, needFrom, outcome, type Router, toError, watchState } from "./host.ts";
 
 const HOSTS: readonly string[] = ["tab", "zone", "slot", "overlay", "settings"];
@@ -17,9 +17,6 @@ const HOSTS: readonly string[] = ["tab", "zone", "slot", "overlay", "settings"];
 type Placed = { placement: PlacementId; view: string; host: ViewHost; project?: ProjectId; key?: string; sub?: number };
 
 type Live = { instance: InstanceId; placement: PlacementId; view: string; from: From; shown: boolean };
-
-/** One page as `host.views.watch` lists it (the wire's ViewInstanceInfo; twin.ts holds ViewInstance to it). */
-type ViewInstanceInfo = { placement: number; instance: number; view: string; from: WireFrom; shown: boolean };
 
 type MessageHandler = (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>;
 
