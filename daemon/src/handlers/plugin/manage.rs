@@ -658,7 +658,11 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow) -> Option<PluginInfo
         hosts,
         permissions: crate::plugins::words::permissions(manifest),
         grants,
-        settings_view: s.plugins.views.settings_view(&row.id),
+        // plugin.list names no project: a project plugin's settings view is per project, so it is absent here.
+        settings_view: match manifest.scope {
+            PluginScope::App => s.plugins.views.settings_view(&row.id, None),
+            PluginScope::Project => None,
+        },
         setup,
         data: Some(data),
     })

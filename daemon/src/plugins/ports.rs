@@ -343,8 +343,9 @@ pub trait Views: Send + Sync {
     fn disconnected(&self, connection: ConnectionId);
     /// Every placement as clients draw it (the owner's snapshot; each connection projects it).
     fn infos(&self) -> Vec<ViewInfo>;
-    /// The plugin's standing settings view, when its manifest has one hosted in settings.
-    fn settings_view(&self, _plugin: &PluginId) -> Option<PlacementId> {
+    /// The plugin's standing settings view, when its manifest has one hosted in settings: an app plugin's with no
+    /// project, a project plugin's in `project`.
+    fn settings_view(&self, _plugin: &PluginId, _project: Option<&ProjectId>) -> Option<PlacementId> {
         None
     }
 }
