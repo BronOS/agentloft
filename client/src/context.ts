@@ -27,8 +27,42 @@ export function useApp(): AppContext {
 
 /** A refusal or failure as a sentence for the person. */
 export function why(e: unknown): string {
-  if (e instanceof Error) return e.message.replace(/^\w+: /, '')
-  return String(e)
+  return plain(e instanceof Error ? e.message.replace(/^\w+: /, '') : String(e), MAX_WHY)
+}
+
+/** The most characters a failure's words are shown with: a plugin's error may be megabytes. */
+const MAX_WHY = 300
+/** The most marks drawn on one letter: past it they only pile up over other lines. */
+const MAX_MARKS = 4
+const PICTOGRAPH = /\p{Extended_Pictographic}/u
+
+/** `text` as plain words on one line, as the daemon cleans a label: control and invisible format characters (terminal
+ * escapes, bidirectional controls, zero-width and tag characters) go, white space runs become one space, marks past
+ * four on a letter go; every script and emoji stays, an emoji's joiner included. Cut to `max` characters with "…". */
+export function plain(text: string, max: number): string {
+  const cs = Array.from(text)
+  const out: string[] = []
+  let space = false
+  let marks = 0
+  for (let i = 0; i < cs.length && out.length <= max; i++) {
+    const c = cs[i]!
+    if (c === '\u200D') {
+      if (PICTOGRAPH.test(cs[i - 1] ?? '') && PICTOGRAPH.test(cs[i + 1] ?? '')) out.push(c)
+      continue
+    }
+    if (/\s/u.test(c)) {
+      space = out.length > 0
+      continue
+    }
+    if (/[\p{Cc}\p{Cf}]/u.test(c)) continue
+    if (/\p{M}/u.test(c)) {
+      if (++marks > MAX_MARKS) continue
+    } else marks = 0
+    if (space) out.push(' ')
+    space = false
+    out.push(c)
+  }
+  return out.length > max ? `${out.slice(0, max - 1).join('')}…` : out.join('')
 }
 
 /** A dialog of the window's own, asked for by any part of it; one is open at a time. */
