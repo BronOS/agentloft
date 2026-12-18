@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import { programName, successorOf } from './tabs.ts'
 
 describe('programName', () => {

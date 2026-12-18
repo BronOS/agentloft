@@ -5,7 +5,7 @@
 
 import { neighbour, panes, topOf, type Side } from '@agentloft/sdk/layout.ts'
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
-import type { Item, Split } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalItem as Item, TerminalSplit as Split } from '@agentloft/sdk/layout.ts'
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { navigate } from '../router.ts'

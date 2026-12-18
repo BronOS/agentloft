@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    Axis, Docked, EntryId, Group, Item, Layout, LayoutItem, LayoutRefusal, MoveTo, NodeId, Opener, Overlay, Side,
-    Split, TerminalId, Top, Zone,
+    Axis, Docked, EntryId, Group, Item, Layout, LayoutItem, LayoutRefusal, Leaf, MoveTo, NodeId, Opener, Overlay,
+    PlacementId, PluginId, Side, Split, TerminalId, Top, Zone,
 };
 use proptest::prelude::*;
 
@@ -14,6 +14,43 @@ fn t(n: u32) -> TerminalId {
 
 fn term(n: u32) -> LayoutItem {
     LayoutItem::Terminal { terminal: t(n) }
+}
+
+fn v(n: u32) -> PlacementId {
+    PlacementId(n)
+}
+
+fn vleaf(n: u32) -> Leaf {
+    Leaf::View { view: v(n) }
+}
+
+fn view(n: u32) -> LayoutItem {
+    LayoutItem::View { placement: v(n) }
+}
+
+fn vpane(n: u32) -> Item {
+    Item::View { placement: v(n) }
+}
+
+fn vtop(n: u32) -> Top {
+    Top::View { placement: v(n) }
+}
+
+fn vdocked(n: u32) -> Docked {
+    Docked::View { placement: v(n) }
+}
+
+fn plugin(name: &str) -> Opener {
+    Opener::Plugin { plugin: PluginId(name.into()) }
+}
+
+fn voverlay(n: u32, opener: Opener) -> Overlay {
+    Overlay { shows: vdocked(n), size: None, opener }
+}
+
+/// No placement exists.
+fn no_views() -> BTreeSet<PlacementId> {
+    BTreeSet::new()
 }
 
 fn node(id: &str) -> LayoutItem {
@@ -45,7 +82,7 @@ fn into(target: LayoutItem) -> MoveTo {
 }
 
 fn beside(n: u32, side: Side) -> MoveTo {
-    MoveTo::Beside { pane: t(n), side }
+    MoveTo::Beside { pane: t(n).into(), side }
 }
 
 fn dock(zone: Zone) -> MoveTo {
@@ -53,11 +90,11 @@ fn dock(zone: Zone) -> MoveTo {
 }
 
 fn docked(n: u32) -> Docked {
-    Docked { terminal: t(n), entry: None }
+    Docked::terminal(t(n))
 }
 
 fn overlay(n: u32, opener: Opener) -> Overlay {
-    Overlay { terminal: t(n), entry: None, size: None, opener }
+    Overlay { shows: docked(n), size: None, opener }
 }
 
 /// A mint that counts: "m1", "m2", …
@@ -73,15 +110,20 @@ fn mv(l: &Layout, item: &LayoutItem, to: &MoveTo) -> Result<Layout, LayoutRefusa
     move_item(l, item, to, &mut counter())
 }
 
-/// Everything that makes a layout valid, for the live terminals `live`. `Err` says what is wrong.
-fn valid(l: &Layout, live: &BTreeSet<TerminalId>) -> Result<(), String> {
-    let all = terminals(l);
-    let set: BTreeSet<TerminalId> = all.iter().copied().collect();
-    if set.len() != all.len() {
-        return Err(format!("a terminal placed twice: {all:?}"));
+/// Everything that makes a layout valid, for the live terminals `live` and the placements that exist `views` (each
+/// view placed at most once, none foreign). `Err` says what is wrong.
+fn valid(l: &Layout, live: &BTreeSet<TerminalId>, views: &BTreeSet<PlacementId>) -> Result<(), String> {
+    let all = leaves(l);
+    if all.iter().collect::<BTreeSet<_>>().len() != all.len() {
+        return Err(format!("a leaf placed twice: {all:?}"));
     }
+    let set: BTreeSet<TerminalId> = terminals(l).into_iter().collect();
     if &set != live {
         return Err(format!("placed {set:?}, live {live:?}"));
+    }
+    let placed: BTreeSet<PlacementId> = placements(l).into_iter().collect();
+    if !placed.is_subset(views) {
+        return Err(format!("views {placed:?}, existing {views:?}"));
     }
     if normalize(l.clone()) != *l {
         return Err("not normalized".into());
@@ -106,7 +148,7 @@ fn valid(l: &Layout, live: &BTreeSet<TerminalId>) -> Result<(), String> {
     }
     for top in &l.main {
         match top {
-            Top::Pane { .. } => {}
+            Top::Pane { .. } | Top::View { .. } => {}
             Top::Split(s) => item(&Item::Split(s.clone()), None, &mut ids)?,
             Top::Group(g) => {
                 if g.members.len() < 2 {
@@ -146,7 +188,9 @@ fn raw_intents(max: usize) -> impl Strategy<Value = Vec<Raw>> {
 struct World {
     l: Layout,
     live: BTreeSet<TerminalId>,
+    views: BTreeSet<PlacementId>,
     next_terminal: u32,
+    next_view: u32,
     minted: u32,
     ever: BTreeSet<NodeId>,
     refused: u32,
@@ -157,16 +201,25 @@ impl World {
         World {
             l: Layout::default(),
             live: BTreeSet::new(),
+            views: BTreeSet::new(),
             next_terminal: 1,
+            next_view: 1,
             minted: 0,
             ever: BTreeSet::new(),
             refused: 0,
         }
     }
 
-    fn pick_terminal(&self, k: u8) -> TerminalId {
-        let all = terminals(&self.l);
-        if k == 255 || all.is_empty() { t(9999) } else { all[k as usize % all.len()] }
+    /// A terminal or a view of the layout, or one that is not there.
+    fn pick_leaf(&self, k: u8) -> Leaf {
+        let all = leaves(&self.l);
+        if k == 255 || all.is_empty() {
+            Leaf::Terminal(t(9999))
+        } else if k == 253 {
+            vleaf(9999)
+        } else {
+            all[k as usize % all.len()]
+        }
     }
 
     fn pick_item(&self, k: u8) -> LayoutItem {
@@ -176,7 +229,7 @@ impl World {
         } else if k == 254 {
             node("never")
         } else {
-            LayoutItem::Terminal { terminal: self.pick_terminal(k) }
+            LayoutItem::from(self.pick_leaf(k))
         }
     }
 
@@ -185,11 +238,11 @@ impl World {
         let maybe = |k: u8| (k % 2 == 1).then(|| self.pick_item(k / 2));
         match kind % 4 {
             0 => MoveTo::Tab { before: maybe(a) },
-            1 => MoveTo::Beside { pane: self.pick_terminal(a), side },
+            1 => MoveTo::Beside { pane: self.pick_leaf(a), side },
             2 => MoveTo::Into { target: self.pick_item(a), before: maybe(b) },
             _ => MoveTo::Dock {
                 zone: [Zone::Left, Zone::Right, Zone::Bottom][b as usize % 3],
-                before: (a % 2 == 1).then(|| self.pick_terminal(a / 2)),
+                before: (a % 2 == 1).then(|| self.pick_leaf(a / 2)),
             },
         }
     }
@@ -206,25 +259,51 @@ impl World {
             id
         };
         let mut live = self.live.clone();
-        let result = match op % 9 {
+        let mut views = self.views.clone();
+        let result = match op % 11 {
             0 | 1 => {
                 let new = t(self.next_terminal);
                 self.next_terminal += 1;
                 live.insert(new);
                 let entry = (d % 2 == 1).then(|| EntryId(format!("e{}", d % 4)));
-                insert(&self.l, Docked { terminal: new, entry }, &self.pick_to(b, c, d), &mut mint)
+                insert(&self.l, Docked::Terminal { terminal: new, entry }, &self.pick_to(b, c, d), &mut mint)
+            }
+            9 => {
+                let new = v(self.next_view);
+                self.next_view += 1;
+                views.insert(new);
+                insert(&self.l, Docked::View { placement: new }, &self.pick_to(b, c, d), &mut mint)
+            }
+            10 => {
+                let new = v(self.next_view);
+                self.next_view += 1;
+                views.insert(new);
+                if a % 2 == 0 {
+                    let before = match self.pick_leaf(b) {
+                        Leaf::View { view } if c % 2 == 1 => Some(view),
+                        _ => None,
+                    };
+                    put_slot(&self.l, new, before)
+                } else {
+                    let opener = match b % 3 {
+                        0 => Opener::Client { connection: u32::from(c) },
+                        _ => plugin(["p", "q", "r"][usize::from(c % 3)]),
+                    };
+                    push_overlay(&self.l, Overlay { shows: Docked::View { placement: new }, size: None, opener })
+                }
             }
             2 => {
                 let new = t(self.next_terminal);
                 self.next_terminal += 1;
                 live.insert(new);
-                let opener = match a % 3 {
+                let opener = match a % 4 {
                     0 => Opener::Shell,
                     1 => Opener::Client { connection: u32::from(b) },
-                    _ => Opener::Agent { terminal: self.pick_terminal(b) },
+                    2 => plugin(["p", "q", "r"][usize::from(b % 3)]),
+                    _ => Opener::Agent { terminal: self.pick_leaf(b).terminal().unwrap_or(t(9999)) },
                 };
                 let size = (c % 2 == 1).then_some(40 + d % 61);
-                push_overlay(&self.l, Overlay { terminal: new, entry: None, size, opener })
+                push_overlay(&self.l, Overlay { shows: docked(new.0), size, opener })
             }
             3 | 4 => move_item(&self.l, &self.pick_item(a), &self.pick_to(b, c, d), &mut mint),
             5 => match self.pick_item(a) {
@@ -233,25 +312,30 @@ impl World {
                     &node,
                     (b % 3 != 0).then(|| format!("name {c}\n\u{202E}{}", "x".repeat(d as usize))),
                 ),
-                LayoutItem::Terminal { .. } => rename(&self.l, &NodeId("never".into()), None),
+                LayoutItem::Terminal { .. } | LayoutItem::View { .. } => rename(&self.l, &NodeId("never".into()), None),
             },
             6 => match self.pick_item(a) {
                 LayoutItem::Node { node } => dissolve(&self.l, &node),
-                LayoutItem::Terminal { .. } => dissolve(&self.l, &NodeId("never".into())),
+                LayoutItem::Terminal { .. } | LayoutItem::View { .. } => dissolve(&self.l, &NodeId("never".into())),
             },
-            7 => raise(&self.l, self.pick_terminal(a)),
+            7 => raise(&self.l, self.pick_leaf(a)),
             _ => {
-                let gone = self.pick_terminal(a);
-                live.remove(&gone);
+                let gone = self.pick_leaf(a);
+                match gone {
+                    Leaf::Terminal(t) => live.remove(&t),
+                    Leaf::View { view } => views.remove(&view),
+                };
                 Ok(remove(&self.l, gone))
             }
         };
         self.minted = count;
         match &result {
             Ok(new) => {
-                if let Err(why) = valid(new, &live) {
+                if let Err(why) = valid(new, &live, &views) {
                     panic!("{why}\nintent {:?}\nbefore {old:#?}\nafter {new:#?}", (op, a, b, c, d));
                 }
+                let placed: BTreeSet<PlacementId> = placements(new).into_iter().collect();
+                assert_eq!(placed, views, "every view placed");
                 let before = node_ids(&old);
                 for id in node_ids(new) {
                     if !before.contains(&id) {
@@ -262,6 +346,7 @@ impl World {
                 self.ever.extend(node_ids(new));
                 self.l = new.clone();
                 self.live = live;
+                self.views = views;
             }
             Err(_) => self.refused += 1,
         }
@@ -290,6 +375,7 @@ fn random_intents_reach_every_shape() {
         (seed >> 24) as u8
     };
     let (mut groups, mut split_members, mut docked, mut left, mut overlays, mut depth) = (0, 0, 0, 0, 0, 0);
+    let (mut main_views, mut docked_views, mut overlay_views, mut slots, mut plugin_overlays) = (0, 0, 0, 0, 0);
     let mut refusals = BTreeSet::new();
     for _ in 0..40 {
         let mut w = World::new();
@@ -308,11 +394,28 @@ fn random_intents_reach_every_shape() {
             docked += w.l.right.len() + w.l.bottom.len();
             left += w.l.left.len();
             overlays += w.l.overlays.len();
+            let mut main = Vec::new();
+            w.l.main.iter().for_each(|t| top_leaves(t, &mut main));
+            main_views += main.iter().filter(|l| matches!(l, Leaf::View { .. })).count();
+            docked_views +=
+                w.l.left
+                    .iter()
+                    .chain(&w.l.right)
+                    .chain(&w.l.bottom)
+                    .filter(|d| d.entry().is_none() && matches!(d, Docked::View { .. }))
+                    .count();
+            overlay_views += w.l.overlays.iter().filter(|o| matches!(o.shows, Docked::View { .. })).count();
+            plugin_overlays += w.l.overlays.iter().filter(|o| matches!(o.opener, Opener::Plugin { .. })).count();
+            slots += w.l.slots.len();
         }
     }
     assert!(
         groups > 0 && split_members > 0 && docked > 0 && left > 0 && overlays > 0,
         "{groups} {split_members} {docked} {left} {overlays}"
+    );
+    assert!(
+        main_views > 0 && docked_views > 0 && overlay_views > 0 && slots > 0 && plugin_overlays > 0,
+        "{main_views} {docked_views} {overlay_views} {slots} {plugin_overlays}"
     );
     assert!(depth >= 3, "deepest {depth}");
     for kind in ["Gone", "Full", "Nested", "NoHost"] {
@@ -328,7 +431,7 @@ proptest! {
     #[test]
     fn random_intents_keep_the_invariants(raw in raw_intents(200)) {
         let w = built(&raw);
-        prop_assert!(valid(&w.l, &w.live).is_ok());
+        prop_assert!(valid(&w.l, &w.live, &w.views).is_ok());
     }
 
     /// A refused intent changes nothing, and the same intent on the same layout is refused the same way.
@@ -342,7 +445,9 @@ proptest! {
             if let Err(why) = result {
                 prop_assert_eq!(&w.l, &before);
                 prop_assert_eq!(&w.live, &live);
-                let mut again = World { l: old, live, next_terminal: w.next_terminal - u32::from(r.0 % 9 <= 2), minted: w.minted, ever: w.ever.clone(), refused: 0 };
+                let views = w.views.clone();
+                let new_view = u32::from(matches!(r.0 % 11, 9 | 10));
+                let mut again = World { l: old, live, views, next_terminal: w.next_terminal - u32::from(r.0 % 11 <= 2), next_view: w.next_view - new_view, minted: w.minted, ever: w.ever.clone(), refused: 0 };
                 let (_, second) = again.apply(r);
                 prop_assert_eq!(second, Err(why));
             }
@@ -354,25 +459,29 @@ proptest! {
     fn a_layout_survives_its_document(raw in raw_intents(150)) {
         let w = built(&raw);
         let live = terminals(&w.l);
-        let (back, moved) = repair(&doc(&w.l), &live, &mut counter());
+        let (back, moved) = repair(&doc(&w.l), &live, &w.views, &mut counter());
         prop_assert_eq!(back, w.l);
         prop_assert!(moved.is_empty());
     }
 
-    /// `only` keeps exactly the main area's panes that pass, in order, normalized; nothing of the panels or stack.
+    /// `only` keeps exactly the main area's leaves that pass, in order, normalized; nothing of the panels, the stack
+    /// or the slots.
     #[test]
     fn only_keeps_nothing_hidden(raw in raw_intents(150), keep in proptest::collection::btree_set(1u32..60, 0..30)) {
         let w = built(&raw);
-        let keep: BTreeSet<TerminalId> = keep.into_iter().map(TerminalId).collect();
-        let seen = only(&w.l, &|t| keep.contains(&t));
+        let pass = |leaf: Leaf| match leaf {
+            Leaf::Terminal(t) => keep.contains(&t.0),
+            Leaf::View { view } => keep.contains(&(view.0 + 1)),
+        };
+        let seen = only(&w.l, &pass);
         let mut main = Vec::new();
         for top in &w.l.main {
             top_leaves(top, &mut main);
         }
-        let expected: Vec<TerminalId> = main.into_iter().filter(|t| keep.contains(t)).collect();
-        prop_assert_eq!(terminals(&seen), expected.clone());
-        let expected: BTreeSet<TerminalId> = expected.into_iter().collect();
-        prop_assert!(valid(&seen, &expected).is_ok(), "{:?}", valid(&seen, &expected));
+        let expected: Vec<Leaf> = main.into_iter().filter(|l| pass(*l)).collect();
+        prop_assert_eq!(leaves(&seen), expected.clone());
+        let terms: BTreeSet<TerminalId> = expected.iter().filter_map(|l| l.terminal()).collect();
+        prop_assert!(valid(&seen, &terms, &w.views).is_ok(), "{:?}", valid(&seen, &terms, &w.views));
     }
 
     /// Any bytes give a valid layout: nothing twice, nothing foreign, every live terminal somewhere, within caps.
@@ -380,19 +489,24 @@ proptest! {
     fn any_bytes_repair_to_a_valid_layout(bytes in ".{0,300}", live in proptest::collection::btree_set(0u32..12, 0..12)) {
         let live: BTreeSet<TerminalId> = live.into_iter().map(TerminalId).collect();
         let order: Vec<TerminalId> = live.iter().copied().collect();
-        let (l, moved) = repair(&bytes, &order, &mut counter());
-        prop_assert!(valid(&l, &live).is_ok(), "{:?}", valid(&l, &live));
-        prop_assert!(moved.iter().all(|t| l.bottom.iter().any(|d| d.terminal == *t)));
+        let (l, moved) = repair(&bytes, &order, &no_views(), &mut counter());
+        prop_assert!(valid(&l, &live, &no_views()).is_ok(), "{:?}", valid(&l, &live, &no_views()));
+        prop_assert!(moved.iter().all(|t| l.bottom.iter().any(|d| d.leaf() == Leaf::Terminal(*t))));
     }
 
     /// The same for any document that parses but breaks the rules: foreign and repeated terminals and ids, one-member
     /// and nested nodes, deep and full tabs, the left panel, wild sizes, too many overlays.
     #[test]
-    fn any_document_repairs_to_a_valid_layout(l in any_layout(), live in proptest::collection::btree_set(0u32..12, 0..12)) {
+    fn any_document_repairs_to_a_valid_layout(
+        l in any_layout(),
+        live in proptest::collection::btree_set(0u32..12, 0..12),
+        views in proptest::collection::btree_set(0u32..6, 0..6),
+    ) {
         let live: BTreeSet<TerminalId> = live.into_iter().map(TerminalId).collect();
+        let views: BTreeSet<PlacementId> = views.into_iter().map(PlacementId).collect();
         let order: Vec<TerminalId> = live.iter().copied().collect();
-        let (out, moved) = repair(&doc(&l), &order, &mut counter());
-        prop_assert!(valid(&out, &live).is_ok(), "{:?}\nfrom {:#?}\nto {:#?}", valid(&out, &live), l, out);
+        let (out, moved) = repair(&doc(&l), &order, &views, &mut counter());
+        prop_assert!(valid(&out, &live, &views).is_ok(), "{:?}\nfrom {:#?}\nto {:#?}", valid(&out, &live, &views), l, out);
         let placed: BTreeSet<TerminalId> = terminals(&l).into_iter().filter(|t| live.contains(t)).collect();
         for t in &live {
             if !placed.contains(t) {
@@ -403,7 +517,10 @@ proptest! {
 }
 
 fn any_item() -> impl Strategy<Value = Item> {
-    let leaf = (0u32..14).prop_map(|n| Item::Pane { terminal: TerminalId(n) });
+    let leaf = prop_oneof![
+        3 => (0u32..14).prop_map(|n| Item::Pane { terminal: TerminalId(n) }),
+        1 => (0u32..6).prop_map(|n| Item::View { placement: PlacementId(n) }),
+    ];
     leaf.prop_recursive(6, 40, 5, |inner| {
         (
             prop_oneof![Just("a"), Just("b"), Just("c"), Just("")],
@@ -435,18 +552,21 @@ fn any_top() -> impl Strategy<Value = Top> {
 }
 
 fn any_docked() -> impl Strategy<Value = Docked> {
-    (0u32..14, proptest::option::of("[a-c]"))
-        .prop_map(|(n, e)| Docked { terminal: TerminalId(n), entry: e.map(EntryId) })
+    prop_oneof![
+        3 => (0u32..14, proptest::option::of("[a-c]"))
+            .prop_map(|(n, e)| Docked::Terminal { terminal: TerminalId(n), entry: e.map(EntryId) }),
+        1 => (0u32..6).prop_map(|n| Docked::View { placement: PlacementId(n) }),
+    ]
 }
 
 fn any_layout() -> impl Strategy<Value = Layout> {
-    let overlay = (0u32..14, any::<Option<u8>>(), 0u8..3, 0u32..4).prop_map(|(n, size, who, by)| Overlay {
-        terminal: TerminalId(n),
-        entry: None,
+    let overlay = (any_docked(), any::<Option<u8>>(), 0u8..4, 0u32..4).prop_map(|(shows, size, who, by)| Overlay {
+        shows,
         size,
         opener: match who {
             0 => Opener::Shell,
             1 => Opener::Client { connection: by },
+            2 => Opener::Plugin { plugin: PluginId(format!("p{by}")) },
             _ => Opener::Agent { terminal: TerminalId(by) },
         },
     });
@@ -456,8 +576,16 @@ fn any_layout() -> impl Strategy<Value = Layout> {
         proptest::collection::vec(any_docked(), 0..4),
         proptest::collection::vec(any_docked(), 0..4),
         proptest::collection::vec(overlay, 0..12),
+        proptest::collection::vec((0u32..6).prop_map(PlacementId), 0..4),
     )
-        .prop_map(|(main, left, right, bottom, overlays)| Layout { main, left, right, bottom, overlays })
+        .prop_map(|(main, left, right, bottom, overlays, slots)| Layout {
+            main,
+            left,
+            right,
+            bottom,
+            overlays,
+            slots,
+        })
 }
 
 // ── Named cases ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -603,7 +731,7 @@ fn the_left_panel_docks_like_the_right() {
     let out = mv(&l, &term(1), &dock(Zone::Left)).unwrap();
     assert_eq!((&out.main, &out.left), (&vec![top(2), top(3)], &vec![docked(1)]));
     // Before a tab of the panel, and an opened terminal straight into it.
-    let out = mv(&out, &term(2), &MoveTo::Dock { zone: Zone::Left, before: Some(t(1)) }).unwrap();
+    let out = mv(&out, &term(2), &MoveTo::Dock { zone: Zone::Left, before: Some(t(1).into()) }).unwrap();
     assert_eq!(out.left, vec![docked(2), docked(1)]);
     let out = insert(&out, docked(4), &dock(Zone::Left), &mut counter()).unwrap();
     assert_eq!(out.left, vec![docked(2), docked(1), docked(4)]);
@@ -622,11 +750,11 @@ fn the_left_panel_docks_like_the_right() {
 fn a_stored_left_panel_is_restored_in_place() {
     let l = Layout {
         main: vec![top(1)],
-        left: vec![Docked { terminal: t(2), entry: Some(EntryId("files".into())) }, docked(3)],
+        left: vec![Docked::Terminal { terminal: t(2), entry: Some(EntryId("files".into())) }, docked(3)],
         right: vec![docked(4)],
         ..Layout::default()
     };
-    let (out, moved) = repair(&doc(&l), &[t(1), t(2), t(3), t(4)], &mut counter());
+    let (out, moved) = repair(&doc(&l), &[t(1), t(2), t(3), t(4)], &no_views(), &mut counter());
     assert_eq!((out, moved), (l, vec![]));
 }
 
@@ -743,7 +871,7 @@ fn a_gone_anchor_refuses_a_move_and_appends_an_open() {
         into(term(9)),
         into(node("nope")),
         MoveTo::Tab { before: Some(term(9)) },
-        MoveTo::Dock { zone: Zone::Bottom, before: Some(t(9)) },
+        MoveTo::Dock { zone: Zone::Bottom, before: Some(t(9).into()) },
     ] {
         assert_eq!(mv(&l, &term(1), &to), Err(LayoutRefusal::Gone), "{to:?}");
         let out = insert(&l, docked(4), &to, &mut counter()).unwrap();
@@ -764,7 +892,7 @@ fn an_entry_lives_only_in_a_panel_or_the_stack() {
     let e = EntryId("logs".into());
     let l = insert(
         &Layout::default(),
-        Docked { terminal: t(1), entry: Some(e.clone()) },
+        Docked::Terminal { terminal: t(1), entry: Some(e.clone()) },
         &dock(Zone::Bottom),
         &mut counter(),
     )
@@ -777,12 +905,12 @@ fn an_entry_lives_only_in_a_panel_or_the_stack() {
     let back = mv(&out, &term(1), &dock(Zone::Bottom)).unwrap();
     assert_eq!(running_entry(&back, &e), None, "and stays one");
     let tab_open =
-        insert(&Layout::default(), Docked { terminal: t(2), entry: Some(e.clone()) }, &tab(), &mut counter()).unwrap();
+        insert(&Layout::default(), Docked::Terminal { terminal: t(2), entry: Some(e.clone()) }, &tab(), &mut counter())
+            .unwrap();
     assert_eq!(running_entry(&tab_open, &e), None);
     let mut with_overlay = Layout::default();
     with_overlay.overlays.push(Overlay {
-        terminal: t(3),
-        entry: Some(e.clone()),
+        shows: Docked::Terminal { terminal: t(3), entry: Some(e.clone()) },
         size: Some(80),
         opener: Opener::Shell,
     });
@@ -810,13 +938,116 @@ fn places_and_order() {
 #[test]
 fn a_broken_document_puts_every_terminal_in_the_bottom_panel() {
     for bytes in ["", "not json", r#"{"v":2,"layout":{"main":[],"left":[],"right":[],"bottom":[],"overlays":[]}}"#] {
-        let (l, moved) = repair(bytes, &[t(2), t(1)], &mut counter());
+        let (l, moved) = repair(bytes, &[t(2), t(1)], &no_views(), &mut counter());
         assert_eq!(l.bottom, vec![docked(2), docked(1)], "{bytes:?}");
         assert_eq!(moved, vec![t(2), t(1)]);
     }
     // A pane of a terminal that is gone is dropped; one with no place is moved and named.
     let stored = Layout { main: vec![group("g", vec![pane(1), pane(9)]), top(2)], ..Layout::default() };
-    let (l, moved) = repair(&doc(&stored), &[t(1), t(2), t(3)], &mut counter());
+    let (l, moved) = repair(&doc(&stored), &[t(1), t(2), t(3)], &no_views(), &mut counter());
     assert_eq!(l.main, vec![top(1), top(2)]);
     assert_eq!((l.bottom, moved), (vec![docked(3)], vec![t(3)]));
+}
+
+/// A document stored before views (every kind of place, an entry, a size and each opener) reads unchanged and is
+/// written back byte for byte: the leaf is untagged and `slots` defaults to empty, so the version stays 1.
+#[test]
+fn a_3_2_document_still_parses() {
+    let stored = r#"{"layout":{"bottom":[{"terminal":5}],"left":[{"entry":"files","terminal":3}],"main":[{"kind":"pane","terminal":1},{"id":"g","kind":"group","members":[{"kind":"pane","terminal":2},{"axis":"row","children":[{"kind":"pane","terminal":6},{"kind":"pane","terminal":7}],"id":"s","kind":"split","name":"Pair"}]}],"overlays":[{"entry":"logs","opener":{"kind":"shell"},"size":80,"terminal":8},{"opener":{"kind":"agent","terminal":1},"terminal":9},{"opener":{"connection":4,"kind":"client"},"terminal":10}],"right":[{"terminal":4}]},"v":1}"#;
+    let live: Vec<TerminalId> = (1..=10).map(t).collect();
+    let (l, moved) = repair(stored, &live, &no_views(), &mut counter());
+    assert!(moved.is_empty(), "{moved:?}");
+    assert_eq!(l.left, vec![Docked::Terminal { terminal: t(3), entry: Some(EntryId("files".into())) }]);
+    assert_eq!(
+        l.overlays[0],
+        Overlay {
+            shows: Docked::Terminal { terminal: t(8), entry: Some(EntryId("logs".into())) },
+            size: Some(80),
+            opener: Opener::Shell
+        }
+    );
+    assert!(l.slots.is_empty());
+    let back: serde_json::Value = serde_json::from_str(&doc(&l)).unwrap();
+    let mut want: serde_json::Value = serde_json::from_str(stored).unwrap();
+    want["layout"]["slots"] = serde_json::json!([]);
+    assert_eq!(back, want, "the same document, with an empty slots list");
+}
+
+/// A view leaf whose placement is gone is dropped wherever it was, and is never reported as moved: its placement
+/// decides where a view goes, not the repair.
+#[test]
+fn repair_drops_orphan_views() {
+    let stored = Layout {
+        main: vec![
+            group("g", vec![vpane(1), pane(1)]),
+            vtop(2),
+            Top::Split(split("s", Axis::Row, vec![vpane(3), pane(2)])),
+        ],
+        left: vec![vdocked(4)],
+        bottom: vec![vdocked(5)],
+        overlays: vec![voverlay(6, plugin("p")), voverlay(7, Opener::Shell)],
+        slots: vec![v(8), v(9), v(8)],
+        ..Layout::default()
+    };
+    let views: BTreeSet<PlacementId> = [2, 4, 7, 8].map(v).into();
+    let (l, moved) = repair(&doc(&stored), &[t(1), t(2)], &views, &mut counter());
+    assert!(moved.is_empty());
+    assert_eq!(l.main, vec![top(1), vtop(2), top(2)]);
+    assert_eq!((l.left, l.bottom), (vec![vdocked(4)], vec![]));
+    assert_eq!(l.overlays, vec![voverlay(7, Opener::Shell)]);
+    assert_eq!(l.slots, vec![v(8)], "once, and only what exists");
+    // No placement at all: every view goes, the terminals stay.
+    let (l, _) = repair(&doc(&stored), &[t(1), t(2)], &no_views(), &mut counter());
+    assert_eq!(placements(&l), vec![]);
+    assert_eq!(terminals(&l), vec![t(1), t(2)]);
+}
+
+/// A view sits in every place a terminal does, moves between them as one, and the slots hold views only.
+#[test]
+fn a_view_is_a_leaf_like_a_pane() {
+    let l = Layout { main: vec![top(1), vtop(1)], ..Layout::default() };
+    let out = mv(&l, &view(1), &beside(1, Side::Right)).unwrap();
+    assert_eq!(out.main, vec![Top::Split(split("m1", Axis::Row, vec![pane(1), vpane(1)]))]);
+    let out = mv(&out, &term(1), &MoveTo::Beside { pane: vleaf(1), side: Side::Down }).unwrap();
+    assert_eq!(out.main, vec![Top::Split(split("m1", Axis::Column, vec![vpane(1), pane(1)]))], "beside a view");
+    let out = mv(&out, &view(1), &dock(Zone::Left)).unwrap();
+    assert_eq!((out.main.clone(), out.left.clone()), (vec![top(1)], vec![vdocked(1)]));
+    assert_eq!(place_of(&out, vleaf(1)), Some(Place::Panel));
+    let out = put_slot(&out, v(1), None).unwrap();
+    assert_eq!((out.left.clone(), out.slots.clone()), (vec![], vec![v(1)]));
+    assert_eq!(place_of(&out, vleaf(1)), Some(Place::Slot));
+    let out = put_slot(&out, v(2), Some(v(1))).unwrap();
+    assert_eq!(out.slots, vec![v(2), v(1)]);
+    // A slot is no anchor for the main area; out of a slot to a tab.
+    assert_eq!(mv(&out, &term(1), &MoveTo::Beside { pane: vleaf(2), side: Side::Left }), Err(LayoutRefusal::NoHost));
+    let out = mv(&out, &view(2), &tab()).unwrap();
+    assert_eq!((out.main, out.slots), (vec![top(1), vtop(2)], vec![v(1)]));
+    // Into the stack, raised and removed like a terminal.
+    let l = push_overlay(&Layout::default(), voverlay(1, plugin("p"))).unwrap();
+    let l = push_overlay(&l, overlay(2, Opener::Shell)).unwrap();
+    assert_eq!(raise(&l, vleaf(1)).unwrap().overlays, vec![overlay(2, Opener::Shell), voverlay(1, plugin("p"))]);
+    assert_eq!(remove(&l, vleaf(1)).overlays, vec![overlay(2, Opener::Shell)]);
+    // A view never runs a menu entry, wherever it is.
+    assert_eq!(Docked::of(vleaf(1), Some(EntryId("e".into()))), vdocked(1));
+}
+
+/// One plugin opens at most three overlays at once; plugins count toward the six places agents have, so the person
+/// always keeps two of the eight.
+#[test]
+fn plugins_and_agents_share_six() {
+    let full = |cap| Err(LayoutRefusal::Full { cap });
+    let l = Layout { overlays: (1..=3).map(|n| voverlay(n, plugin("p"))).collect(), ..Layout::default() };
+    assert_eq!(push_overlay(&l, voverlay(4, plugin("p"))), full(MAX_PLUGIN_OVERLAYS));
+    let l = push_overlay(&l, voverlay(4, plugin("q"))).expect("another plugin's count is its own");
+    let agent = || Opener::Agent { terminal: t(1) };
+    let l = push_overlay(&l, overlay(5, agent())).unwrap();
+    let l = push_overlay(&l, overlay(6, agent())).unwrap();
+    assert_eq!(
+        push_overlay(&l, voverlay(7, plugin("r"))),
+        full(MAX_AGENTS_OVERLAYS),
+        "six taken by plugins and agents"
+    );
+    assert_eq!(push_overlay(&l, overlay(7, Opener::Agent { terminal: t(2) })), full(MAX_AGENTS_OVERLAYS));
+    let l = push_overlay(&l, overlay(7, Opener::Shell)).expect("a person's, past the six");
+    assert!(push_overlay(&l, voverlay(8, Opener::Client { connection: 1 })).is_ok(), "a view a person opened");
 }

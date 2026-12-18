@@ -1,4 +1,5 @@
-import type { Layout, Settings } from '@agentloft/sdk/protocol.gen.ts'
+import type { Settings } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import type { Bridge } from '@agentloft/sdk/bridge.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'

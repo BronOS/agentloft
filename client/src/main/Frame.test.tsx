@@ -1,4 +1,5 @@
-import type { Layout, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WinContext, type Win } from '../context.ts'

@@ -1,7 +1,8 @@
 // What the main window shows of tabs: their status mark, their label, and which one a route selects.
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { Item, Layout, ProjectInfo, TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
+import type { ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalItem as Item, TerminalLayout as Layout, TerminalTop as Top } from '@agentloft/sdk/layout.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import type { Model } from '../session/model.ts'
 import type { StatusName } from '../ui/kit.tsx'

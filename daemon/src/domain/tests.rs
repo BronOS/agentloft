@@ -387,7 +387,7 @@ fn a_layout_survives_a_reopen() {
         let d = SqlDomains::open(data.path(), clock()).unwrap();
         p = d.add(folder(&root, "a")).unwrap().id;
         let [a, b, c, e, f] = [(); 5].map(|_| shell(&d, &p));
-        d.change(&p, moved(b, MoveTo::Beside { pane: a, side: Side::Right })).unwrap();
+        d.change(&p, moved(b, MoveTo::Beside { pane: a.into(), side: Side::Right })).unwrap();
         d.change(
             &p,
             moved(c, MoveTo::Into { target: agentloft_protocol::LayoutItem::Terminal { terminal: a }, before: None }),
@@ -439,7 +439,7 @@ fn a_broken_layout_loads_into_the_bottom_panel() {
     let d = SqlDomains::open(data.path(), clock()).unwrap();
     let l = layout_of(&d, &p);
     assert_eq!(l.layout.main, vec![Top::Pane { terminal: ids[0] }], "the gone pane is dropped");
-    let bottom = |ts: &[TerminalId]| ts.iter().map(|&terminal| Docked { terminal, entry: None }).collect::<Vec<_>>();
+    let bottom = |ts: &[TerminalId]| ts.iter().map(|&terminal| Docked::terminal(terminal)).collect::<Vec<_>>();
     assert_eq!(l.layout.bottom, bottom(&ids[1..]), "a terminal with no place goes to the bottom panel");
     assert_eq!(l.repaired, ids[1..].to_vec(), "and is named");
     let lq = layout_of(&d, &q);

@@ -1,5 +1,6 @@
 import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
-import type { Layout, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import { createView } from '@agentloft/sdk/view.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { useSyncExternalStore, type ReactNode } from 'react'
