@@ -9,7 +9,7 @@
 //! plugin may use is what the store holds, never what a manifest or a value says.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{Access, Field, FieldType};
@@ -112,9 +112,14 @@ pub fn field<'a>(fields: &'a [Field], key: &str) -> Result<&'a Field, SettingErr
     fields.iter().find(|f| f.key == key).ok_or(SettingError::NoField)
 }
 
-/// Checks `value` against `field` and answers it as stored (a folder as its real path when it exists). `null` is
-/// never a value: it clears, and the caller handles it.
+/// Checks `value` against `field` and answers it as stored (a folder as its real path when it exists, `~/` expanded
+/// to the daemon's home first). `null` is never a value: it clears, and the caller handles it.
 pub fn check(field: &Field, value: &Value) -> Result<Value, SettingError> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    check_in(field, value, home.as_deref())
+}
+
+fn check_in(field: &Field, value: &Value, home: Option<&Path>) -> Result<Value, SettingError> {
     let label = &field.label;
     match field.kind {
         FieldType::String => {
@@ -155,7 +160,7 @@ pub fn check(field: &Field, value: &Value) -> Result<Value, SettingError> {
         },
         FieldType::Folder => {
             let Some(s) = value.as_str() else { return bad(format!("{label} takes a folder")) };
-            folder(s, field.must_exist.unwrap_or(false))
+            folder(s, field.must_exist.unwrap_or(false), home)
                 .map(Value::String)
                 .or_else(|why| bad(format!("{label}: {why}")))
         }
@@ -204,7 +209,7 @@ pub fn check(field: &Field, value: &Value) -> Result<Value, SettingError> {
                         SettingError::BadValue(format!("{label} has no field {}", crate::label::clean(k)))
                     })?;
                     if !v.is_null() {
-                        checked.insert(k.clone(), check(f, v)?);
+                        checked.insert(k.clone(), check_in(f, v, home)?);
                     }
                 }
                 out.push(Value::Object(checked));
@@ -214,11 +219,25 @@ pub fn check(field: &Field, value: &Value) -> Result<Value, SettingError> {
     }
 }
 
-/// An absolute folder, without `.` or `..`; its real path when it exists; refused when it must and does not.
-fn folder(s: &str, must_exist: bool) -> Result<String, &'static str> {
+/// An absolute folder, or one under `~/` (`~` is the daemon's home, expanded here as "Open a project" does, so the
+/// fence sees the full path), without `.` or `..`; its real path when it exists; refused when it must and does not.
+fn folder(s: &str, must_exist: bool, home: Option<&Path>) -> Result<String, &'static str> {
+    if s.chars().any(char::is_control) {
+        return Err("a folder is a full path, or ~/…");
+    }
+    let expanded;
+    let s = if s == "~" || s.starts_with("~/") {
+        let home = home.and_then(Path::to_str).ok_or("there is no home folder to expand ~ in")?;
+        expanded = format!("{home}{}", &s[1..]);
+        expanded.as_str()
+    } else if s.starts_with('~') {
+        return Err("only ~/ is expanded, not another person's ~");
+    } else {
+        s
+    };
     let path = Path::new(s);
-    if !path.is_absolute() || s.chars().any(char::is_control) {
-        return Err("a folder is an absolute path");
+    if !path.is_absolute() {
+        return Err("a folder is a full path, or ~/…");
     }
     if path.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
         return Err("a folder's path has no . or ..");
@@ -650,6 +669,34 @@ mod tests {
         assert_eq!(s.values("a.b", &f, Some("p1")).unwrap()["name"], "app", "the project uses the app's again");
         s.set("a.b", &f, None, "name", None).unwrap();
         assert_eq!(Settings::new(st).values("a.b", &f, Some("p1")).unwrap()["name"], "x", "and after a restart");
+    }
+
+    #[test]
+    fn a_folder_under_tilde_is_its_full_path_in_the_home_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let real = home.path().canonicalize().unwrap();
+        std::fs::create_dir(real.join("exports")).unwrap();
+        let f = fields();
+        let exports = field(&f, "exports").unwrap();
+        let at = |v: &str| check_in(exports, &json!(v), Some(&real));
+        let full = |rel: &str| json!(real.join(rel).to_str().unwrap().trim_end_matches('/'));
+        assert_eq!(at("~/exports"), Ok(full("exports")), "expanded, then made real");
+        assert_eq!(at("~/exports/"), Ok(full("exports")));
+        assert_eq!(at("~"), Ok(full("")), "the home folder itself");
+        assert_eq!(at("~/later"), Ok(full("later")), "a folder made later, expanded too");
+        let repos = field(&f, "repos").unwrap();
+        let listed = check_in(repos, &json!([{ "dir": "~/exports" }]), Some(&real)).unwrap();
+        assert_eq!(listed[0]["dir"], full("exports"), "inside a list too");
+
+        let refused = |v: &str, home: Option<&Path>| match check_in(exports, &json!(v), home) {
+            Err(SettingError::BadValue(why)) => why,
+            other => panic!("{v}: {other:?}"),
+        };
+        assert_eq!(refused("exports", Some(&real)), "Exports: a folder is a full path, or ~/…");
+        assert_eq!(refused("~root/x", Some(&real)), "Exports: only ~/ is expanded, not another person's ~");
+        assert_eq!(refused("~/../etc", Some(&real)), "Exports: a folder's path has no . or ..");
+        assert_eq!(refused("~/x", None), "Exports: there is no home folder to expand ~ in");
+        assert_eq!(refused("~/a\nb", Some(&real)), "Exports: a folder is a full path, or ~/…");
     }
 
     #[test]
