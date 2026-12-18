@@ -383,3 +383,46 @@ fn a_shrink_reaches_a_connected_guest() {
     mark(false);
     assert_eq!(events(&guest).len(), told);
 }
+
+/// The same when a guest-visible plugin is removed: the connected guest's window drops its view at once.
+#[test]
+fn a_removed_plugin_leaves_a_connected_guests_window() {
+    use crate::access::{Identity, Scope};
+    use crate::domain::tests::{events, outbox, wired};
+    use crate::ports::{AccessStore, NewInvite, Time};
+    let root = tempfile::tempdir().unwrap();
+    let d = Arc::new(SqlDomains::memory(clock()).unwrap());
+    let (fanout, owner) = wired(&d);
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    install(&d, &[&p], &["tab"]);
+    let mut r = (*d.plugin(&PluginId("a".into())).unwrap()).clone();
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["guests"] = serde_json::json!({ "aware": true });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    r.guests.insert(p.clone());
+    d.set_plugin(Arc::new(r));
+    let tab = opened(d.open_placement(new(&p, None, Spot::Tab)));
+    let invite = NewInvite {
+        project: p.clone(),
+        name: "Ann".into(),
+        scope: Scope::All,
+        hash: [1; 32],
+        expires: Time(i64::MAX),
+        by: Identity::LocalShell,
+    };
+    d.create_invite(invite).unwrap();
+    let ann = Identity::Guest { id: d.redeem_invite(&[1; 32], Time(1_000_000), [2; 32]).unwrap().id };
+    let guest = outbox(&d, ann.clone());
+    fanout.add(ann, guest.clone());
+    d.send_layout(&p);
+    let (told, owner_told) = (events(&guest).len(), events(&owner).len());
+    d.remove_plugin(&PluginId("a".into()));
+    let after: Vec<_> = events(&guest).into_iter().skip(told).collect();
+    let removed: Vec<_> = after.iter().filter(|e| e.1 == "view.removed").collect();
+    assert_eq!(removed.len(), 1, "{after:?}");
+    assert_eq!(removed[0].2["placement"], tab.0);
+    let layout = after.iter().find(|e| e.1 == "layout.changed").expect("its new layout");
+    assert!(!layout.2["layout"]["main"].to_string().contains("placement"), "{layout:?}");
+    let owners: Vec<_> = events(&owner).into_iter().skip(owner_told).collect();
+    assert!(owners.iter().all(|e| e.1 != "view.removed"), "the owner's removal is the views runtime's: {owners:?}");
+}
