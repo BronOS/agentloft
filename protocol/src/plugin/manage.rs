@@ -109,6 +109,10 @@ pub struct Staged {
     pub installed: Option<InstalledVersion>,
     /// An older version than the installed one: approving needs `downgrade: true`.
     pub downgrade: bool,
+    /// Its views can be shown to guests you invite, in a project where you turn that on: said apart from the
+    /// permissions, which are what it asks for.
+    #[serde(default)]
+    pub guest_aware: bool,
     /// Data kept from an earlier install from another source: approving needs `oldData`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -172,9 +176,14 @@ pub struct SetupInfo {
 
 /// What a plugin keeps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct DataInfo {
     pub bytes: f64,
+    /// Every secret it keeps: its secret settings, what it asked to keep, and its sign-ins.
     pub secrets: u32,
+    /// Of those, its sign-ins.
+    #[serde(default)]
+    pub sign_ins: u32,
 }
 
 /// An installed plugin, for the owner.
