@@ -35,9 +35,14 @@ pub const MAX_PLUGIN_DATA: usize = agentloft_protocol::MAX_PLUGIN_MESSAGE;
 /// The one size check every handler that takes plugin data runs: above the cap the call is `limited`, reason
 /// `tooBig` (bigger goes by blob or stream); nothing is ever cut.
 pub fn within_message_cap(data: &serde_json::Value) -> Result<(), WireError> {
-    let mut counter = Counter(0);
+    within_cap(data, MAX_PLUGIN_DATA)
+}
+
+/// [`within_message_cap`] with another cap (a command's answer carries its output, 1 MiB each way, as base64).
+pub fn within_cap(data: &serde_json::Value, max: usize) -> Result<(), WireError> {
+    let mut counter = Counter { n: 0, max };
     // Serializing into a counter: nothing is allocated for the size.
-    let fits = serde_json::to_writer(&mut counter, data).is_ok() && counter.0 <= MAX_PLUGIN_DATA;
+    let fits = serde_json::to_writer(&mut counter, data).is_ok() && counter.n <= max;
     if fits {
         Ok(())
     } else {
@@ -46,12 +51,15 @@ pub fn within_message_cap(data: &serde_json::Value) -> Result<(), WireError> {
 }
 
 /// Counts bytes; refuses past the cap, so a huge value stops early.
-struct Counter(usize);
+struct Counter {
+    n: usize,
+    max: usize,
+}
 
 impl std::io::Write for Counter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 += buf.len();
-        if self.0 > MAX_PLUGIN_DATA {
+        self.n += buf.len();
+        if self.n > self.max {
             return Err(std::io::Error::other("above the cap"));
         }
         Ok(buf.len())

@@ -7,7 +7,6 @@ use agentloft_protocol::{
 };
 
 use super::files::host_of;
-use crate::plugins::ports::within_message_cap;
 use crate::router::{HandlerError, Router};
 use crate::state::State;
 
@@ -30,10 +29,8 @@ pub fn register(r: &mut Router<State>) {
         let key = host_of(&c.identity).map_err(HandlerError)?;
         let answer = match (p.result, p.error) {
             (_, Some(e)) => Err(from_plugin(e)),
-            (Some(v), None) => {
-                within_message_cap(&v).map_err(HandlerError)?;
-                Ok(v)
-            }
+            // The supervisor checks its size against the call's own cap, and answers the call when it is too big.
+            (Some(v), None) => Ok(v),
             (None, None) => Ok(serde_json::Value::Null),
         };
         s.plugins.hosts.reply(&key, p.call, answer).map_err(HandlerError)?;

@@ -1,7 +1,7 @@
 // The bench's own plugin, also the runtime tests' probe: `aloft bench <verb> [arg]` runs one verb in its backend and
 // prints `{"ok": true, "value": ...}` or `{"ok": false, "error": "..."}`.
 //
-// Verbs: `from` prints who ran the command; `echo <text>`; `exec <argv | {argv, cwd} as JSON>` runs a program of its `run` list; `log <text>` writes a line to stderr (the plugin's log); `busy <ms>` reads and writes its store in a loop for that long; `exit <code>` ends the backend (a crash); `spawn <{argv, stdin?} as JSON>`
+// Verbs: `from` prints who ran the command; `echo <text>`; `big <n>` answers n bytes; `exec <argv | {argv, cwd} as JSON>` runs a program of its `run` list; `log <text>` writes a line to stderr (the plugin's log); `busy <ms>` reads and writes its store in a loop for that long; `exit <code>` ends the backend (a crash); `spawn <{argv, stdin?} as JSON>`
 // spawns a program and answers its status and stdout once it exits (a piped stdin is kept open); and the reaches a backend
 // must never have: `env <name>`, `dlopen <path>`, `import <specifier>`, `read <path>`, `unix <path>`,
 // `tcp <host:port>`.
@@ -15,6 +15,7 @@ export default definePlugin({
     const store = ctx.storage.project()
     const verbs: Record<string, Verb> = {
       echo: async (arg) => arg,
+      big: async (arg) => 'a'.repeat(Number(arg)),
       exit: (arg) => Deno.exit(Number(arg)),
       log: async (arg) => {
         console.error(arg)

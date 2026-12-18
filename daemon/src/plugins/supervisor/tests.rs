@@ -469,3 +469,18 @@ async fn a_dropped_restart_still_restarts() {
     until(&r, HostState::Ready).await;
     assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
 }
+
+/// An answer above the cap answers its call `limited` (`tooBig`) at once: the caller never waits for the deadline.
+#[tokio::test(start_paused = true)]
+async fn a_too_big_answer_answers_the_call() {
+    let big = "a".repeat(crate::plugins::ports::MAX_PLUGIN_DATA + 1);
+    let r = rig(Script::on(move |_, c| match &c.what {
+        CallPayload::Action { .. } => Act::Reply(Ok(json!(big))),
+        _ => Act::Reply(Ok(json!({}))),
+    }));
+    let t = tokio::time::Instant::now();
+    let err = r.sup.call(r.key.clone(), action(), None, Instant::now() + Duration::from_secs(30)).await.unwrap_err();
+    assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Limited, Some(reason::TOO_BIG)), "{err:?}");
+    assert!(t.elapsed() < Duration::from_secs(30), "answered before the deadline");
+    assert!(r.sup.status(&r.key.plugin)[0].holds.is_empty(), "nothing left pending");
+}

@@ -349,3 +349,13 @@ async fn a_spawned_programs_status_settles_when_it_exits() {
     let piped = verb(&d, &project, "spawn", &json!({"argv": argv, "stdin": "pipe"}).to_string()).await;
     assert_eq!(piped["value"], json!({"status": {"code": 3, "signal": null}, "stdout": "hi\n"}), "{piped}");
 }
+
+/// A command's output is capped at 1 MiB of its bytes, not of the base64 that carries them: 900 KB comes back whole.
+#[tokio::test]
+async fn a_commands_output_up_to_its_cap_comes_back() {
+    let folder = Folder::new("rt-big");
+    let d = plugins::start(&folder.0, json!({}));
+    let project = with_bench_plugin(&d, &folder.0.join("work")).await;
+    let answer = verb(&d, &project, "big", "900000").await;
+    assert_eq!(answer["value"].as_str().map(str::len), Some(900_000), "{}", answer["ok"]);
+}

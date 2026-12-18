@@ -128,6 +128,18 @@ fn refused(why: &str) -> WireError {
 struct Pending {
     from: Option<CallFrom>,
     answer: oneshot::Sender<Result<serde_json::Value, WireError>>,
+    /// The most its answer may be, serialized.
+    max: usize,
+}
+
+/// A command's answer carries its stdout and stderr (1 MiB each) as base64; any other answer is a plugin message.
+const COMMAND_ANSWER_MAX: usize = 2 * (1usize << 20).div_ceil(3) * 4 + 64 * 1024;
+
+fn answer_max(what: &CallPayload) -> usize {
+    match what {
+        CallPayload::Command { .. } => COMMAND_ANSWER_MAX,
+        _ => super::ports::MAX_PLUGIN_DATA,
+    }
 }
 
 #[derive(Default)]
@@ -510,6 +522,7 @@ impl Supervisor {
         let call = self.mint_call();
         let (tx, rx) = oneshot::channel();
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let max = answer_max(&what);
         let data = PluginCallData {
             plugin: host.key.plugin.clone(),
             call: CallId(call),
@@ -522,7 +535,7 @@ impl Supervisor {
             if inner.state() != HostState::Ready {
                 return Err(backend_down("the backend is not running"));
             }
-            inner.pending.insert(call, Pending { from, answer: tx });
+            inner.pending.insert(call, Pending { from, answer: tx, max });
             inner.idle_epoch += 1;
         }
         // Past its deadline, or given up by its caller (cancelled, its connection closed: this future is dropped), the
@@ -634,7 +647,7 @@ impl Supervisor {
     fn stop_call(&self, host: &Arc<Host>, why: StopReason, deadline: Instant) -> BoxFuture<'static, ()> {
         let call = self.mint_call();
         let (tx, rx) = oneshot::channel();
-        host.lock().pending.insert(call, Pending { from: None, answer: tx });
+        host.lock().pending.insert(call, Pending { from: None, answer: tx, max: super::ports::MAX_PLUGIN_DATA });
         let data = PluginCallData {
             plugin: host.key.plugin.clone(),
             call: CallId(call),
@@ -961,6 +974,13 @@ impl Hosts for Supervisor {
             p
         };
         let p = pending.ok_or_else(|| refused("no such call pending"))?;
+        // Too big: the call is answered with the refusal, never left to wait for its deadline.
+        if let Ok(v) = &answer
+            && let Err(e) = super::ports::within_cap(v, p.max)
+        {
+            let _ = p.answer.send(Err(e.clone()));
+            return Err(e);
+        }
         let _ = p.answer.send(answer);
         Ok(())
     }
