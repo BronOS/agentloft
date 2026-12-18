@@ -305,7 +305,7 @@ async fn a_project_plugin_calls_an_app_plugin_service() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_view_outlives_its_backend_restart() {
+async fn a_view_outlives_its_backend_crash() {
     let w = World::new(1).await;
     w.link(PROVIDER).await;
     w.link(RUNTIME).await;
@@ -319,13 +319,20 @@ async fn a_view_outlives_its_backend_restart() {
     };
     let pid = w.host(RUNTIME, Some(0)).await.unwrap()["pid"].clone();
 
+    // No window shows the view, so nothing holds the host: after the crash it stays down until something needs it.
     ok(&w.probe(&["crash"]).await);
-    w.until_host(RUNTIME, Some(0), "the restart", |h| state(h) == "ready" && h.is_some_and(|h| h["pid"] != pid)).await;
+    w.until_host(RUNTIME, Some(0), "the crash", |h| state(h) != "ready" || h.is_some_and(|h| h["pid"] != pid)).await;
+    // The placement is the daemon's: it outlives the backend.
+    let views = w.views().await;
+    assert!(views.iter().any(|v| v["placement"] == placement), "the view went with its backend: {views:?}");
+
+    // The next command starts a new backend, which finds the view among its placements, by its key.
+    let listed = w.probe(&["list-views"]).await;
+    let host = w.host(RUNTIME, Some(0)).await.unwrap();
+    assert!(state(Some(&host)) == "ready" && host["pid"] != pid, "{host}");
     let views = w.views().await;
     let view = views.iter().find(|v| v["placement"] == placement).unwrap_or_else(|| panic!("the view went: {views:?}"));
     assert_eq!(view["backend"], "up", "{view}");
-    // And the new backend finds it among its placements, by its key.
-    let listed = w.probe(&["list-views"]).await;
     let mine = ok(&listed)["views"].as_array().expect("views").iter().find(|v| v["placement"] == placement).cloned();
     assert_eq!(mine.unwrap_or_else(|| panic!("not listed: {listed}"))["key"], "keep", "{listed}");
 }
@@ -337,8 +344,11 @@ async fn run_and_fences() {
     w.link(RUNTIME).await;
     let folder = &w.projects[0].1;
     std::fs::write(folder.join("inside.txt"), "inside").unwrap();
-    std::fs::write(w.dir.0.join("x"), "outside").unwrap();
-    std::fs::write(w.dir.0.join("secret.txt"), "never").unwrap();
+    // Contents no message could hold by chance: a refusal says "outside", and must never say these.
+    const OUTSIDE: &str = "bytes-of-x-7f3a";
+    const BEHIND_LINK: &str = "bytes-behind-link-9c2e";
+    std::fs::write(w.dir.0.join("x"), OUTSIDE).unwrap();
+    std::fs::write(w.dir.0.join("secret.txt"), BEHIND_LINK).unwrap();
     std::os::unix::fs::symlink(w.dir.0.join("secret.txt"), folder.join("link-out")).unwrap();
 
     // On the run list: runs, as the person, in the project.
@@ -357,7 +367,7 @@ async fn run_and_fences() {
     for path in ["../x", "link-out"] {
         let out = w.probe(&["read", path]).await;
         refused(&out, path);
-        assert!(!out.to_string().contains("outside") && !out.to_string().contains("never"), "{out}");
+        assert!(!out.to_string().contains(OUTSIDE) && !out.to_string().contains(BEHIND_LINK), "{out}");
     }
     // Deno's own sandbox: no file outside its package, no socket to this machine.
     let hosts = w.probe(&["deno-read", "/etc/hosts"]).await;
