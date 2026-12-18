@@ -47,7 +47,7 @@ export function SourceLine({ source }: { source: PluginSource }): ReactNode {
 /** What the system's dialog is asked to allow, in the desktop app; null: no system dialog here. */
 export type Confirm = ((what: { kind: 'install'; stage: string; manifestHash: string }) => Promise<string | null>) | null
 
-const systemConfirm: Confirm = bridge ? (what) => bridge!.confirmWiden(what as never).catch(() => null) : null
+const systemConfirm: Confirm = bridge ? (what) => bridge!.confirmWiden(what).catch(() => null) : null
 
 export function ApproveDialog({
   staged,

@@ -2,7 +2,7 @@
 // when saving it, in the daemon's words (asked before anything is saved), and again on every change.
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
-import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import type { Approve, JsonValue, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useState, type ReactNode } from 'react'
 import { why } from '../../context.ts'
 import { Dialog } from '../../ui/dialog.tsx'
@@ -10,15 +10,16 @@ import { Notice } from '../../ui/kit.tsx'
 import { ArmedButton, PermList } from './Permissions.tsx'
 import type { Permission, PluginApi } from './shapes.ts'
 
-export type GrantConfirm = ((what: { kind: 'settingsGrant'; plugin: string; project?: ProjectId; key: string; value: string }) => Promise<string | null>) | null
+export type GrantConfirm = ((what: Extract<Approve, { kind: 'settingsGrant' }>) => Promise<string | null>) | null
 
-const systemConfirm: GrantConfirm = bridge ? (what) => bridge!.confirmWiden(what as never).catch(() => null) : null
+const systemConfirm: GrantConfirm = bridge ? (what) => bridge!.confirmWiden(what).catch(() => null) : null
 
 export function GrantDialog({
   plugin,
   pluginName,
   field,
   value,
+  shown,
   project,
   api,
   onDone,
@@ -28,7 +29,9 @@ export function GrantDialog({
   plugin: string
   pluginName: string
   field: string
-  value: string
+  value: JsonValue
+  /** The value as the person reads it (a path, a program, a server). */
+  shown: string
   project?: ProjectId
   api: PluginApi
   onDone: () => void
@@ -67,7 +70,7 @@ export function GrantDialog({
     <Dialog
       open
       onClose={onClose}
-      title={`Let ${pluginName} use ${value}?`}
+      title={`Let ${pluginName} use ${shown}?`}
       width={480}
       foot={
         <>

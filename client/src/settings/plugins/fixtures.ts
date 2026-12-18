@@ -14,7 +14,7 @@ const GIT = { kind: 'git' as const, url: 'https://github.com/example-ops/aloft-r
 export function staged(over: Partial<Staged> = {}): Staged {
   return {
     stage: 'st1',
-    plugin: { id: 'reviewer', name: 'Reviewer', version: '0.8.0', author: 'example-ops', icon: 'eye' },
+    plugin: { id: 'reviewer', name: 'Reviewer', version: '0.8.0', author: 'example-ops', icon: 'search' },
     source: GIT,
     manifestHash: 'h1',
     permissions: PERMS,
@@ -29,7 +29,7 @@ export function plugin(over: Partial<PluginInfo> = {}): PluginInfo {
     name: 'Reviewer',
     version: '0.8.0',
     author: 'example-ops',
-    icon: 'eye',
+    icon: 'search',
     description: 'Reviews the branch’s diff in a tab.',
     scope: 'project',
     source: GIT,
@@ -46,15 +46,15 @@ export function plugin(over: Partial<PluginInfo> = {}): PluginInfo {
 }
 
 export const ENTRIES: IndexEntry[] = [
-  { id: 'notes', name: 'Field notes', description: 'Notes beside your terminals.', repo: 'https://github.com/x/notes', tag: 'v1.0.0', version: '1.0.0', sdk: '^1.0', author: 'x', icon: 'note' },
-  { id: 'mail', name: 'Mail', description: 'Your inbox in a panel.', repo: 'https://github.com/x/mail', tag: 'v2.1.0', version: '2.1.0', sdk: '^1.0', author: 'x', icon: 'mail' },
+  { id: 'notes', name: 'Field notes', description: 'Notes beside your terminals.', repo: 'https://github.com/x/notes', tag: 'v1.0.0', version: '1.0.0', sdk: '^1.0', author: 'x', icon: 'pen' },
+  { id: 'mail', name: 'Mail', description: 'Your inbox in a panel.', repo: 'https://github.com/x/mail', tag: 'v2.1.0', version: '2.1.0', sdk: '^1.0', author: 'x', icon: 'info' },
 ]
 
 export const FIELDS: Field[] = [
-  { key: 'base', label: 'Base branch', type: 'choice', choices: ['main', 'develop'], perProject: true },
+  { key: 'base', label: 'Base branch', type: 'choice', options: [{ id: 'main', label: 'main' }, { id: 'develop', label: 'develop' }], perProject: true },
   { key: 'unread', label: 'Show unread only', type: 'boolean', perProject: false },
   { key: 'token', label: 'API token', type: 'secret', perProject: false },
-  { key: 'ls', label: 'Language server', help: 'Found on your login shell’s PATH.', type: 'program', perProject: false },
+  { key: 'ls', label: 'Language server', description: 'Found on your login shell’s PATH.', type: 'program', perProject: false },
   { key: 'args', label: 'Extra arguments', type: 'argv', perProject: false },
 ]
 
@@ -83,7 +83,7 @@ export function fakeApi(over: Partial<PluginApi> = {}): { api: PluginApi; calls:
     log: async () => ['12:00:01 start (pid 4711)', '12:00:01 ready in 21 ms'],
     settingsGet: async () => ({ fields: FIELDS, values: { base: 'main', unread: true, ls: 'gopls' }, secretsSet: [] }),
     settingsSet: async () => {},
-    grantPreview: async (_p, _k, v) => ({ key: 'run', tone: 'run', text: ['Run ', { code: v }, ' as you, outside the sandbox'] }),
+    grantPreview: async (_p, _k, v) => ({ key: 'run', tone: 'run', text: ['Run ', { code: String(v) }, ' as you, outside the sandbox'] }),
     grant: async () => {},
     setup: async () => {},
     check: async () => ({ ok: true, message: 'It works.' }),

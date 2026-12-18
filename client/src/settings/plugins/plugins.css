@@ -97,3 +97,7 @@ label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .perm-card { padding: 8px; }
 .perm-card .al-help { margin: 6px 8px 2px; }
 .log-card { overflow: hidden; }
+.list-edit { display: grid; gap: 6px; justify-items: start; }
+.list-edit table { border-collapse: collapse; }
+.list-edit th { text-align: left; font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-subtle); padding: 0 6px 4px 0; }
+.list-edit td { padding: 2px 6px 2px 0; }

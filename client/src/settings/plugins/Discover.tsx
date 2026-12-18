@@ -47,7 +47,7 @@ export function Discover({ plugins, env }: { plugins: readonly PluginInfo[]; env
         <p className="idx">
           <Icon name="git" />
           From the index at <code>{index.source.replace(/^https:\/\//, '')}</code>
-          {`, checked ${new Date(index.fetched).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`}
+          {index.fetched ? `, checked ${new Date(index.fetched).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.` : ', not fetched yet.'}
         </p>
       ) : null}
       {error ? (

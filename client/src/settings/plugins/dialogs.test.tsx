@@ -64,6 +64,7 @@ describe('a setting that grants', () => {
           pluginName="Editor"
           field="ls"
           value="gopls"
+          shown="gopls"
           api={f.api}
           onDone={() => void done++}
           onClose={() => {}}

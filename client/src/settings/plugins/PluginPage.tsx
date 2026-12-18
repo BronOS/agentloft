@@ -21,22 +21,22 @@ export type VisibilityConfirm = ((what: { kind: 'visibility'; plugin: string; pr
 
 const fail = (e: unknown) => toast(`Not changed: ${why(e)}`, { error: true })
 
-const systemConfirm: VisibilityConfirm = bridge ? (what) => bridge!.confirmWiden(what as never).catch(() => null) : null
+const systemConfirm: VisibilityConfirm = bridge ? (what) => bridge!.confirmWiden(what).catch(() => null) : null
 
 /** The setup steps: each the plugin's own words and button; then "it works", checked by the plugin. */
 function Setup({ p, env }: { p: PluginInfo; env: FlowEnv }): ReactNode {
   const steps = p.setup ?? []
-  const [done, setDone] = useState<number[]>([])
+  const [done, setDone] = useState<string[]>([])
   const [check, setCheck] = useState<{ ok: boolean; message: string } | null>(null)
   if (steps.length === 0) return null
   const project = env.project?.id
-  const all = done.length === steps.length
+  const all = steps.every((s) => done.includes(s.id))
   return (
     <div className="steps">
       {steps.map((s, i) => {
-        const ok = done.includes(i)
+        const ok = done.includes(s.id)
         return (
-          <div key={i} className={`step${ok ? ' done' : ''}`}>
+          <div key={s.id} className={`step${ok ? ' done' : ''}`}>
             <span className="n">{ok ? <Icon name="check" /> : i + 1}</span>
             <div className="b">
               <b>{s.title}</b>
@@ -47,8 +47,8 @@ function Setup({ p, env }: { p: PluginInfo; env: FlowEnv }): ReactNode {
                 type="button"
                 className="al-primary"
                 onClick={() =>
-                  env.api.setup(p.id, i, project).then(
-                    () => setDone((d) => [...d, i]),
+                  env.api.setup(p.id, s.id, project).then(
+                    () => setDone((d) => [...d, s.id]),
                     (e: unknown) => toast(`${s.button}: ${why(e)}`, { error: true }),
                   )
                 }
@@ -109,7 +109,7 @@ export function PluginPage({
       fail(e)
     }
   }
-  const grants = p.grants.map((g) => g.value)
+  const grants = p.grants.map((g) => (typeof g.value === 'string' ? g.value : JSON.stringify(g.value)))
   return (
     <>
       <Head

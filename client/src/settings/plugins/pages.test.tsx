@@ -100,8 +100,8 @@ describe('Discover', () => {
 
 describe('a plugin’s page', () => {
   const setup = [
-    { title: 'Connect an account', text: 'It signs in through your browser.', button: 'Connect…' },
-    { title: 'Pick a calendar', text: 'Which one it shows.', button: 'Pick…' },
+    { id: 'connect', title: 'Connect an account', text: 'It signs in through your browser.', button: 'Connect…' },
+    { id: 'pick', title: 'Pick a calendar', text: 'Which one it shows.', button: 'Pick…' },
   ]
 
   it('a_setup_button_calls_plugin_setup, and no_sign_in_dialog_is_drawn: the plugin signs in itself', async () => {
@@ -112,7 +112,7 @@ describe('a plugin’s page', () => {
     expect(check.disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Connect…' }))
     await settle()
-    expect(f.calls).toContainEqual(['setup', 'reviewer', 0, 'p1'])
+    expect(f.calls).toContainEqual(['setup', 'reviewer', 'connect', 'p1'])
     expect(document.querySelector('dialog[open]')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Pick…' }))
     await settle()
@@ -150,15 +150,16 @@ describe('a plugin’s page', () => {
     expect(f.calls).toContainEqual(['settingsSet', 'reviewer', 'args', ['--fast', '--quiet'], undefined])
   })
 
-  it('a saved value on the field itself is the one drawn; a secret shows only that it is set', async () => {
+  it('a secret shows only that it is set; a list is rows of its own fields', async () => {
     const f = fakeApi({
       settingsGet: async () => ({
         fields: [
-          { key: 'port', label: 'Port', type: 'integer', perProject: false, value: 8080 },
-          { key: 'token', label: 'API token', type: 'secret', perProject: false, set: true },
+          { key: 'port', label: 'Port', type: 'integer', perProject: false },
+          { key: 'token', label: 'API token', type: 'secret', perProject: false },
+          { key: 'repos', label: 'Repositories', type: 'list', perProject: false, of: [{ key: 'name', label: 'Name', type: 'string', perProject: false }, { key: 'watch', label: 'Watch', type: 'boolean', perProject: false }] },
         ],
-        values: {},
-        secretsSet: [],
+        values: { port: 8080, repos: [{ name: 'api', watch: true }] },
+        secretsSet: ['token'],
       }),
     })
     render(<PluginPage p={plugin()} env={envOf(f.api)} />)
@@ -167,12 +168,16 @@ describe('a plugin’s page', () => {
     const token = screen.getByLabelText('API token') as HTMLInputElement
     expect(token.value).toBe('')
     expect(token.placeholder).toBe('Saved')
+    expect((screen.getByRole('textbox', { name: 'Name, row 1' }) as HTMLInputElement).value).toBe('api')
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await settle()
+    expect(f.calls).toContainEqual(['settingsSet', 'reviewer', 'repos', [{ name: 'api', watch: true }, { name: '', watch: false }], undefined])
   })
 
   it('a per-project value can go back to the all-projects one', async () => {
     const f = fakeApi({
       settingsGet: async (_p, where) => ({
-        fields: [{ key: 'base', label: 'Base branch', type: 'choice', choices: ['main', 'develop'], perProject: true }],
+        fields: [{ key: 'base', label: 'Base branch', type: 'choice', options: [{ id: 'main', label: 'main' }, { id: 'develop', label: 'develop' }], perProject: true }],
         values: { base: where ? 'develop' : 'main' },
         secretsSet: [],
       }),
