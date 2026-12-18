@@ -51,7 +51,9 @@ describe('Installed', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     const item = screen.getByRole('menuitem', { name: /From a folder on this computer/, hidden: true }) as HTMLButtonElement
     expect(item.disabled).toBe(true)
-    expect(item.textContent).toContain('Only on this Mac, by its owner')
+    // Where it can be done, in words true on any computer.
+    expect(item.textContent).toContain('In the desktop app, or aloft plugin link')
+    expect(item.textContent).not.toMatch(/Mac/)
     cleanup()
     render(<Installed plugins={[]} env={envOf(f.api)} trusted />)
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))

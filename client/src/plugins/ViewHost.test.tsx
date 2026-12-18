@@ -10,7 +10,7 @@ import type { Actions } from '../main/actions.ts'
 import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, CloseUnsaved, HostsContext, keysOf, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, CloseUnsaved, HostsContext, keysOf, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -188,6 +188,32 @@ describe('a plugin’s settings view', () => {
     expect(document.querySelector('.vframe[data-placement="9"] iframe')?.getAttribute('src')).toMatch(/^\/v\/tk2\/.*#al=n2\./)
   })
 
+  it('sizes to the height its page says its content has, within bounds', async () => {
+    renderInApp(<SettingsView placement={9} />, {
+      live: true,
+      views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })],
+      answer: ((m: string) => (m === 'view.attach' ? { instance: 1, url: '/v/tk2/dev.x.review@1.0.0/views/rules/index.html', nonce: 'n2', from: { kind: 'person' } } : {})) as never,
+    })
+    await act(async () => {})
+    const place = document.querySelector<HTMLElement>('.al-set-card.sv .vplace')!
+    // Until the page says, the stylesheet's height.
+    expect(place.style.height).toBe('')
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="9"] iframe')!, 'n2')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'height', px: 420 })
+    await settle()
+    expect(place.style.height).toBe('420px')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'height', px: 9000 })
+    await settle()
+    expect(place.style.height).toBe(`${SETTINGS_VIEW_MAX}px`)
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'height', px: 3 })
+    await settle()
+    expect(place.style.height).toBe(`${SETTINGS_VIEW_MIN}px`)
+    port.close()
+  })
+
   it('keeps the space before the next group: its frame layer is inside its own group', () => {
     renderInApp(
       <>
@@ -212,6 +238,9 @@ describe('the keys a view’s page keeps', () => {
     expect(keysOf(view(5)).declared).toEqual([])
   })
 })
+
+/** Lets what a page posted on its port arrive. */
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
 /** Gives the frame a page window and says ready from it: the port the page gets. */
 async function pagePort(f: HTMLIFrameElement, nonce: string): Promise<MessagePort> {

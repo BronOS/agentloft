@@ -64,6 +64,11 @@ export type FromPage =
   | { t: 'key'; chord: Shortcut }
   | { t: 'dirty'; dirty: boolean }
   | { t: 'act'; id: number; act: Act }
+  /** Its content's height in CSS pixels: a settings view's card follows it. */
+  | { t: 'height'; px: number }
+
+/** The most a page may say its content's height is; the host keeps its own bounds within it. */
+export const MAX_HEIGHT = 100_000
 
 /** The most text a page may ask to copy (the message cap). */
 export const MAX_COPY = 1024 * 1024
@@ -99,6 +104,8 @@ export function readPage(x: unknown): FromPage | null {
     }
     case 'dirty':
       return typeof x.dirty === 'boolean' ? { t: 'dirty', dirty: x.dirty } : null
+    case 'height':
+      return typeof x.px === 'number' && Number.isInteger(x.px) && x.px > 0 && x.px <= MAX_HEIGHT ? { t: 'height', px: x.px } : null
     case 'act': {
       if (!wireId(x.id) || !isObj(x.act)) return null
       const a = x.act

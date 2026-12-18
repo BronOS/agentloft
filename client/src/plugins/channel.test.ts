@@ -150,6 +150,9 @@ describe('what a page sends', () => {
     expect(readPage({ t: 'act', id: -1, act: { kind: 'open', url: 'https://a' } })).toBeNull()
     expect(readPage({ t: 'key', chord: { code: 'KeyP', ctrl: 1 } })).toBeNull()
     expect(readPage({ t: 'dirty', dirty: 'yes' })).toBeNull()
+    // Its content's height, in whole CSS pixels.
+    expect(readPage({ t: 'height', px: 240 })).toEqual({ t: 'height', px: 240 })
+    for (const px of [0, -1, 1.5, '240', 100_001, Number.NaN]) expect(readPage({ t: 'height', px }), String(px)).toBeNull()
     expect(readPage('msg')).toBeNull()
     expect(readPage({ t: 'act', id: 2, act: { kind: 'copy', text: 'x'.repeat(1024 * 1024 + 1) } })).toBeNull()
     expect(readPage({ t: 'key', chord: { code: 'KeyP', ctrl: true, alt: false, shift: true, meta: false, extra: 1 } })).toEqual({

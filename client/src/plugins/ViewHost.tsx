@@ -26,7 +26,7 @@ import { fontFamily } from '../terminal/fonts.ts'
 export const HostsContext = createContext<Hosts>(new Hosts())
 
 /** The place a host keeps for a view's page: the frame layer draws the page over it. */
-export function ViewPlace({ placement }: { placement: PlacementId }): ReactNode {
+export function ViewPlace({ placement, height }: { placement: PlacementId; height?: number }): ReactNode {
   const hosts = useContext(HostsContext)
   const off = useRef<(() => void) | null>(null)
   const ref = useCallback(
@@ -36,7 +36,7 @@ export function ViewPlace({ placement }: { placement: PlacementId }): ReactNode 
     },
     [hosts, placement],
   )
-  return <div className="vplace" ref={ref} />
+  return <div className="vplace" ref={ref} style={height === undefined ? undefined : { height }} />
 }
 
 /** What a view's state adds to its header when it is not up. */
@@ -220,9 +220,11 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const live = useSyncExternalStore((changed) => session.onClient(changed), () => session.client)
   // In a project's window, or on a settings page (no layout there; its notices are the page's toasts).
   const win = useContext(WinContext)
+  const hosts = useContext(HostsContext)
   const layout = win?.layout
   const notice = win?.notice ?? toast
   const v = model.views[placement]
+  const host = hostKind(v, placement, layout)
   const termFont = model.settings?.termFont ?? 'Menlo'
   const termSize = model.settings?.termSize ?? 13
   // As a CSS family list with the terminal's fallbacks: a bare name this computer lacks would leave the page serif.
@@ -328,13 +330,15 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       pluginName={v?.pluginName ?? 'A plugin'}
       title={v?.title || (v?.pluginName ?? '')}
       backend={v?.backend ?? 'up'}
-      host={{ ...hostKind(v, placement, layout), ...size }}
+      host={{ ...host, ...size }}
       theme={theme}
       keys={keys}
       blob={attached ? blobBase(attached.url) : ''}
       attach={attach}
       {...(onEscape ? { onEscape } : {})}
       onChord={(c) => void forwardedChord(c)}
+      // Only a settings view sizes to its page; anywhere else the place decides.
+      {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
       handle={(h) => {
         page.current = h
@@ -344,11 +348,19 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   )
 }
 
+/** A settings view's card: as tall as its page says its content is, within these; past the most, the page scrolls. */
+export const SETTINGS_VIEW_MIN = 48
+export const SETTINGS_VIEW_MAX = 800
+
 /** A plugin's standing settings view, on its settings page under its rows: core's heading names it, the page is
  * drawn in core's card by a layer of its own. */
 export function SettingsView({ placement }: { placement: PlacementId }): ReactNode {
   const { model } = useApp()
   const [hosts] = useState(() => new Hosts())
+  const said = useSyncExternalStore(
+    (l) => hosts.subscribe(l),
+    () => hosts.height(placement),
+  )
   const v = model.views[placement]
   const name = v?.title || 'Its own settings'
   return (
@@ -361,7 +373,7 @@ export function SettingsView({ placement }: { placement: PlacementId }): ReactNo
           </div>
         </div>
         <div className="al-set-card sv" data-plugin={v?.plugin}>
-          <ViewPlace placement={placement} />
+          <ViewPlace placement={placement} {...(said === null ? {} : { height: Math.min(SETTINGS_VIEW_MAX, Math.max(SETTINGS_VIEW_MIN, said)) })} />
         </div>
         {/* Inside the group (the layer is fixed), so the next group keeps its space after this one. */}
         <ViewLayer placements={[placement]} />

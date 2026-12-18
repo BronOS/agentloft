@@ -455,11 +455,7 @@ export function Overlays(): ReactNode {
                   </span>
                 )}
                 {views.get(topView)?.overlayType ? <ActionGroups place="overlayToolbar" target={{ overlay: views.get(topView)!.overlayType! }} /> : null}
-                {key ? (
-                  <span className="k" title="Hides every overlay; they keep running">
-                    {key} hides
-                  </span>
-                ) : null}
+                {/* No "<key> hides" here: that is the quick terminal's key, a terminal overlay's hint. */}
               </>
             }
           />
