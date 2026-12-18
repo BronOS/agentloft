@@ -301,6 +301,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
             store: domains.plugin_store(),
             model: domains.clone(),
             daemon: late.clone(),
+            port: loopback.port,
         }),
     };
     let state = Arc::new(State::new(spawner, ports));

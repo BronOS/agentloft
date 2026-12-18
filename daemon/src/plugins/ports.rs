@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use agentloft_protocol::{
-    BlobRef, CallFrom, CallId, CallPayload, ChildId, Effect, ErrorCode, HoldId, HostStatus, InstanceId, PluginId,
-    ProjectId, SecretState, StopReason, StreamId, SubId, WireError, reason,
+    BlobRef, CallFrom, CallId, CallPayload, ChildId, Effect, ErrorCode, HoldId, HostReadyResult, HostStatus,
+    InstanceId, PluginId, ProjectId, SecretState, StopReason, StreamId, SubId, WireError, reason,
 };
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
@@ -227,6 +227,30 @@ pub trait Hosts: Send + Sync {
     fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()>;
     /// A running backend's subscriptions.
     fn subs(&self, key: &HostKey) -> Option<Arc<Subs>>;
+
+    // What the backend's own link calls (`host.*`). A stand-in that has no backends refuses.
+
+    /// `host.ready` arrived on this backend's link: what it is answered with.
+    fn ready(&self, _key: &HostKey) -> Result<HostReadyResult, WireError> {
+        Err(not_built())
+    }
+    /// `host.reply`: the answer to a call still pending; `refused` for one that is not.
+    fn reply(
+        &self,
+        _key: &HostKey,
+        _call: CallId,
+        _answer: Result<serde_json::Value, WireError>,
+    ) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    /// `host.hold`: an explicit hold, kept until `host.release` or the backend ends (8 a backend: `limited`).
+    fn hold_asked(&self, _key: &HostKey, _reason: String) -> Result<HoldId, WireError> {
+        Err(not_built())
+    }
+    /// `host.release`.
+    fn release(&self, _key: &HostKey, _hold: HoldId) -> Result<(), WireError> {
+        Err(not_built())
+    }
 }
 
 // ---- bytes ------------------------------------------------------------------------------------------------------

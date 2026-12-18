@@ -502,90 +502,6 @@ impl Supervisor {
         was
     }
 
-    // ---- what the backend's link calls ------------------------------------------------------------------------
-
-    /// `host.ready`: the backend is up; its answer says who it is (the handler adds a project host's project).
-    pub fn ready(&self, key: &HostKey) -> Result<HostReadyResult, WireError> {
-        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
-        let record = self.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))?;
-        let data_dir =
-            self.registry.data_dir(&key.plugin, key.project.as_ref()).ok_or_else(|| refused("no data folder"))?;
-        {
-            let mut inner = host.lock();
-            if inner.state() != HostState::Starting {
-                return Err(refused("host.ready comes once, first"));
-            }
-            self.set_state(&host, &mut inner, HostState::Ready);
-            self.maybe_idle(&host, &mut inner);
-        }
-        Ok(HostReadyResult {
-            plugin: HostPlugin {
-                id: key.plugin.clone(),
-                version: record.manifest.version.clone(),
-                data_dir: data_dir.to_string_lossy().into_owned(),
-            },
-            project: None,
-            commands: record.manifest.contributes.commands.iter().map(|c| c.name.clone()).collect(),
-        })
-    }
-
-    /// `host.reply`: the answer to a pending call.
-    pub fn reply(
-        &self,
-        key: &HostKey,
-        call: CallId,
-        answer: Result<serde_json::Value, WireError>,
-    ) -> Result<(), WireError> {
-        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
-        let pending = {
-            let mut inner = host.lock();
-            let p = inner.pending.remove(&call.0);
-            if p.is_some() {
-                inner.idle_epoch += 1;
-                self.maybe_idle(&host, &mut inner);
-            }
-            p
-        };
-        let p = pending.ok_or_else(|| refused("no such call pending"))?;
-        let _ = p.answer.send(answer);
-        Ok(())
-    }
-
-    /// `host.hold`: an explicit hold until `host.release` or the backend's end.
-    pub fn hold_asked(&self, key: &HostKey, why: String) -> Result<HoldId, WireError> {
-        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
-        let mut inner = host.lock();
-        if !inner.running() {
-            return Err(backend_down("the backend is not running"));
-        }
-        let asked = inner.holds.values().filter(|(k, _)| matches!(k, HoldKind::Asked(_))).count();
-        if asked >= MAX_ASKED_HOLDS {
-            let mut e = WireError::new(ErrorCode::Limited, format!("at most {MAX_ASKED_HOLDS} holds"));
-            e.retry_ms = None;
-            return Err(e);
-        }
-        inner.next_hold += 1;
-        let id = inner.next_hold;
-        let hold = HoldId(u32::try_from(id).unwrap_or(u32::MAX));
-        inner.holds.insert(id, (HoldKind::Asked(hold), Some(why)));
-        inner.idle_epoch += 1;
-        Ok(hold)
-    }
-
-    /// `host.release`.
-    pub fn release(&self, key: &HostKey, hold: HoldId) -> Result<(), WireError> {
-        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
-        let mut inner = host.lock();
-        let before = inner.holds.len();
-        inner.holds.retain(|_, (k, _)| *k != HoldKind::Asked(hold));
-        if inner.holds.len() == before {
-            return Err(refused("no such hold"));
-        }
-        inner.idle_epoch += 1;
-        self.maybe_idle(&host, &mut inner);
-        Ok(())
-    }
-
     // ---- stopping ----------------------------------------------------------------------------------------------
 
     /// Stops one backend: its `stop` call within the grace, then the link closed, TERM, the short grace, KILL.
@@ -832,6 +748,88 @@ impl Hosts for Supervisor {
         .boxed()
     }
 
+    /// `host.ready`: the backend is up; its answer says who it is (the handler adds a project host's project).
+    fn ready(&self, key: &HostKey) -> Result<HostReadyResult, WireError> {
+        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let record = self.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))?;
+        let data_dir =
+            self.registry.data_dir(&key.plugin, key.project.as_ref()).ok_or_else(|| refused("no data folder"))?;
+        {
+            let mut inner = host.lock();
+            if inner.state() != HostState::Starting {
+                return Err(refused("host.ready comes once, first"));
+            }
+            self.set_state(&host, &mut inner, HostState::Ready);
+            self.maybe_idle(&host, &mut inner);
+        }
+        Ok(HostReadyResult {
+            plugin: HostPlugin {
+                id: key.plugin.clone(),
+                version: record.manifest.version.clone(),
+                data_dir: data_dir.to_string_lossy().into_owned(),
+            },
+            project: None,
+            commands: record.manifest.contributes.commands.iter().map(|c| c.name.clone()).collect(),
+        })
+    }
+
+    /// `host.reply`: the answer to a pending call.
+    fn reply(
+        &self,
+        key: &HostKey,
+        call: CallId,
+        answer: Result<serde_json::Value, WireError>,
+    ) -> Result<(), WireError> {
+        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let pending = {
+            let mut inner = host.lock();
+            let p = inner.pending.remove(&call.0);
+            if p.is_some() {
+                inner.idle_epoch += 1;
+                self.maybe_idle(&host, &mut inner);
+            }
+            p
+        };
+        let p = pending.ok_or_else(|| refused("no such call pending"))?;
+        let _ = p.answer.send(answer);
+        Ok(())
+    }
+
+    /// `host.hold`: an explicit hold until `host.release` or the backend's end.
+    fn hold_asked(&self, key: &HostKey, why: String) -> Result<HoldId, WireError> {
+        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let mut inner = host.lock();
+        if !inner.running() {
+            return Err(backend_down("the backend is not running"));
+        }
+        let asked = inner.holds.values().filter(|(k, _)| matches!(k, HoldKind::Asked(_))).count();
+        if asked >= MAX_ASKED_HOLDS {
+            let mut e = WireError::new(ErrorCode::Limited, format!("at most {MAX_ASKED_HOLDS} holds"));
+            e.retry_ms = None;
+            return Err(e);
+        }
+        inner.next_hold += 1;
+        let id = inner.next_hold;
+        let hold = HoldId(u32::try_from(id).unwrap_or(u32::MAX));
+        inner.holds.insert(id, (HoldKind::Asked(hold), Some(why)));
+        inner.idle_epoch += 1;
+        Ok(hold)
+    }
+
+    /// `host.release`.
+    fn release(&self, key: &HostKey, hold: HoldId) -> Result<(), WireError> {
+        let host = self.existing(key).ok_or_else(|| refused("no such backend"))?;
+        let mut inner = host.lock();
+        let before = inner.holds.len();
+        inner.holds.retain(|_, (k, _)| *k != HoldKind::Asked(hold));
+        if inner.holds.len() == before {
+            return Err(refused("no such hold"));
+        }
+        inner.idle_epoch += 1;
+        self.maybe_idle(&host, &mut inner);
+        Ok(())
+    }
+
     fn subs(&self, key: &HostKey) -> Option<Arc<Subs>> {
         let host = self.existing(key)?;
         let inner = host.lock();
@@ -839,13 +837,9 @@ impl Hosts for Supervisor {
     }
 }
 
-/// The daemon's hosts. Not in the hub yet (it needs the registry the hub builds beside it): the port refuses.
-pub fn build(_: &Deps) -> Arc<dyn Hosts> {
-    Arc::new(super::fake::NotBuilt)
-}
-
-/// The daemon's supervisor: hosts in the pinned Deno, their links served by the daemon.
-pub fn real(deps: &Deps, registry: Arc<dyn Registry>, links: Arc<super::link::Links>, port: u16) -> Arc<Supervisor> {
+/// The daemon's hosts: backends in the pinned Deno, their links served by the daemon, their streams in `links`.
+pub fn build(deps: &Deps, registry: Arc<dyn Registry>, links: Arc<super::link::Links>) -> Arc<dyn Hosts> {
+    let port = deps.port;
     let mut launch =
         super::deno::launch::DenoLaunch::new(deps.data.clone(), registry.clone(), deps.clock.clone(), port);
     launch.deno_path = deps.knobs.deno_path.clone();
