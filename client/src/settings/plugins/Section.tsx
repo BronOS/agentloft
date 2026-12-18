@@ -83,6 +83,7 @@ export function PluginSettings({ id, from }: { id: string; from: ProjectInfo | n
       p={p}
       env={env}
       stopped={failed(hosts.get(p.id))}
+      plugins={model.plugins ?? []}
       {...(view === undefined ? {} : { settingsView: <SettingsView key={view} placement={view} /> })}
     />
   )
