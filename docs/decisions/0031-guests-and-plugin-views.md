@@ -32,7 +32,9 @@ Step 3.2 shows a guest the main area only: zones, slots and overlays are refused
   plugins are linked when one uses or collects a service the other provides, and every provider on in the project
   counts, not only the picked one, so a provider pick never widens what a guest sees either (coarser than the picks
   ADR 0015 named, failing closed). A whole linked group is seen, or none of it. When the closure shrinks, the guest's
-  views are closed and their ticket dies before the next message (ADR 0028).
+  views are closed and their ticket dies before the next message (ADR 0028). When it grows, connected guests get the
+  gained views with the new layout. A plugin marked visible that the closure still hides says so to the owner, naming
+  the plugins that hold it back.
 - **Always, for a guest:** a projection never carries a view's `params` (the backend tells the page what it needs on
   connect); no actions; no links and no clipboard; a guest's cause cannot spawn, send to an agent, write a file,
   sign in, open a terminal or offer a transfer (ADR 0024). The
