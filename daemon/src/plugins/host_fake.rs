@@ -64,6 +64,8 @@ impl Script {
 pub struct FakeLaunch {
     pub script: Mutex<Script>,
     pub starts: Mutex<Vec<HostKey>>,
+    /// The daemon's log lines, in order.
+    pub notes: Mutex<Vec<String>>,
 }
 
 struct FakeProcess {
@@ -91,6 +93,10 @@ impl Process for FakeProcess {
 }
 
 impl Launch for FakeLaunch {
+    fn note(&self, _: &HostKey, text: &str) {
+        self.notes.lock().expect("notes").push(text.to_string());
+    }
+
     fn launch(&self, key: &HostKey) -> Result<Launched, WireError> {
         self.starts.lock().expect("starts").push(key.clone());
         let script = self.script.lock().expect("script").clone();

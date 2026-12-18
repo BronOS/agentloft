@@ -94,6 +94,10 @@ pub struct Launched {
 /// Starts a backend's process.
 pub trait Launch: Send + Sync {
     fn launch(&self, key: &HostKey) -> Result<Launched, WireError>;
+    /// A line of the daemon's own about `key`'s backend (started, stopped, crashed) for its plugin's log.
+    fn note(&self, key: &HostKey, text: &str) {
+        let _ = (key, text);
+    }
 }
 
 /// How a backend's link reaches the daemon.
@@ -256,6 +260,11 @@ impl Supervisor {
 
     /// Starts the backend if it is absent; refused when it failed or cannot start.
     fn start(&self, host: &Arc<Host>) -> Result<(), WireError> {
+        self.start_as(host, "started")
+    }
+
+    /// [`Supervisor::start`], its log line saying `word` (`started`, `restarted`).
+    fn start_as(&self, host: &Arc<Host>, word: &str) -> Result<(), WireError> {
         let mut inner = host.lock();
         match inner.state() {
             HostState::Starting | HostState::Ready => return Ok(()),
@@ -272,13 +281,18 @@ impl Supervisor {
         if !on {
             return Err(refused("the plugin is not on there"));
         }
-        self.registry.reload_linked(&key.plugin)?;
-        let launched = self.launch.launch(key)?;
+        let launched = self.registry.reload_linked(&key.plugin).and_then(|_| self.launch.launch(key));
+        let launched = launched.inspect_err(|e| self.launch.note(key, &format!("did not start: {}", e.message)))?;
         let link = super::link::wire(launched.input, launched.output, super::link::Side::Daemon);
         let ended = link.ended.clone();
         if let Err(e) = self.wire.serve(key, link) {
             launched.process.signal(true);
+            self.launch.note(key, &format!("did not start: {}", e.message));
             return Err(e);
+        }
+        match launched.pid {
+            Some(pid) => self.launch.note(key, &format!("{word} (pid {pid})")),
+            None => self.launch.note(key, word),
         }
         inner.run += 1;
         inner.pid = launched.pid;
@@ -348,6 +362,7 @@ impl Supervisor {
         if inner.run != run || inner.state() == HostState::Stopping || !inner.running() {
             return;
         }
+        let crashed = format!("crashed: {why} ({})", exit_text(exit));
         self.end_run(&host.key, &mut inner, exit, why);
         let now = tokio::time::Instant::now();
         inner.crashes.push_back(now);
@@ -355,13 +370,23 @@ impl Supervisor {
             inner.crashes.pop_front();
         }
         if inner.crashes.len() > MAX_CRASHES {
+            let failed = format!(
+                "{crashed}; failed: {} crashes within 5 minutes, restart it from its page",
+                inner.crashes.len()
+            );
+            self.launch.note(&host.key, &failed);
             self.set_state(host, &mut inner, HostState::Failed);
             return;
         }
         self.set_state(host, &mut inner, HostState::Absent);
-        if !inner.holds.is_empty() && !inner.restart_scheduled {
+        if inner.holds.is_empty() {
+            self.launch.note(&host.key, &format!("{crashed}; it starts again when next needed"));
+        } else if inner.restart_scheduled {
+            self.launch.note(&host.key, &crashed);
+        } else {
             inner.restart_scheduled = true;
             let wait = self.timings.backoff[(inner.crashes.len() - 1).min(2)];
+            self.launch.note(&host.key, &format!("{crashed}; it restarts in {}", wait_text(wait)));
             let (me, host) = (self.me.clone(), host.clone());
             let run = inner.run;
             tokio::spawn(async move {
@@ -375,7 +400,7 @@ impl Supervisor {
                     }
                     inner.restarts += 1;
                 }
-                let _ = me.start(&host);
+                let _ = me.start_as(&host, "restarted after a crash");
             });
         }
     }
@@ -568,6 +593,7 @@ impl Supervisor {
         let mut inner = host.lock();
         if inner.run == run {
             self.end_run(&host.key, &mut inner, exit, format!("stopped: {}", stop_word(why)));
+            self.launch.note(&host.key, &format!("stopped: {} ({})", stop_text(why), exit_text(exit)));
             self.set_state(&host, &mut inner, HostState::Absent);
         }
     }
@@ -619,6 +645,31 @@ fn why_text(why: &Why) -> String {
         Why::Link(Ended::Eof) => "its output ended".into(),
         Why::NoReady => "no host.ready in time".into(),
     }
+}
+
+/// Why a backend was stopped, as its log says it.
+fn stop_text(why: StopReason) -> &'static str {
+    match why {
+        StopReason::Idle => "idle",
+        StopReason::Disabled => "turned off",
+        StopReason::Update => "updated",
+        StopReason::Uninstall => "uninstalled",
+        StopReason::Restart => "restart",
+        StopReason::DaemonStop => "agentloft is stopping",
+    }
+}
+
+/// How a process ended, as a log line says it.
+fn exit_text(exit: Exit) -> String {
+    match (exit.code, exit.signal) {
+        (Some(code), _) => format!("exit code {code}"),
+        (None, Some(sig)) => format!("signal {}", signal_name(sig)),
+        (None, None) => "no exit status".into(),
+    }
+}
+
+fn wait_text(wait: Duration) -> String {
+    if wait.as_millis().is_multiple_of(1000) { format!("{} s", wait.as_secs()) } else { format!("{} ms", wait.as_millis()) }
 }
 
 fn stop_word(why: StopReason) -> &'static str {
@@ -779,13 +830,14 @@ impl Hosts for Supervisor {
                     // A restart asked for by the person clears a failure and its count.
                     if inner.state() == HostState::Failed {
                         inner.state = Some(HostState::Absent);
+                        me.launch.note(&host.key, "restart asked: the failure is cleared");
                     }
                     inner.crashes.clear();
                     !inner.holds.is_empty()
                 };
                 if held {
                     host.lock().restarts += 1;
-                    let _ = me.start(&host);
+                    let _ = me.start_as(&host, "restarted");
                 }
             }
         }
