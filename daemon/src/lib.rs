@@ -25,6 +25,10 @@ pub mod http;
 pub mod label;
 pub mod layout;
 pub mod outbox;
+// Until the plugin skeleton lands with its own `plugins/mod.rs`: the runtime's pure parts, built and tested here.
+pub mod plugins {
+    pub mod deno;
+}
 pub mod ports;
 pub mod projects;
 pub mod restore;
