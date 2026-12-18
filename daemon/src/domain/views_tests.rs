@@ -1,0 +1,209 @@
+//! Placements in the domain: the row and the leaf are one write, a key opens once, the loader repairs both ways, and a
+//! view moves only between its hosts.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use agentloft_protocol::{
+    LayoutItem, LayoutRefusal, MoveTo, PlacementId, PluginId, PluginScope, ProjectId, Target, Top, ViewHost, Zone,
+};
+
+use super::super::SqlDomains;
+use super::super::tests::clock;
+use crate::access::{Place, Resolved};
+use crate::layout;
+use crate::plugins::ports::PluginRecords;
+use crate::plugins::record::test_record;
+use crate::plugins::views::Spot;
+use crate::ports::{
+    DomainError, LayoutChange, LayoutError, Layouts, Model, NewPlacement, Opened, PlacementChange, Placements, Projects,
+};
+
+fn folder(root: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
+    let path = root.path().join(name);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+/// Plugin "a" installed (its row) and known (its record), with a view "v" for `hosts`, on in `on`.
+fn install(d: &SqlDomains, on: &[&ProjectId], hosts: &[&str]) {
+    d.store()
+        .write(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO plugins (id, version, source_json, first_source, manifest_json, manifest_hash,
+                     grants_json, state)
+                 VALUES ('a', '1.0.0', '{}', '{}', '{}', 'h', '{}', 'ok')",
+                [],
+            )
+        })
+        .unwrap();
+    let on: Vec<&str> = on.iter().map(|p| p.0.as_str()).collect();
+    let mut r = test_record("a", PluginScope::App, &on, Default::default());
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] =
+        serde_json::json!({ "views": [{ "id": "v", "page": "views/v/index.html", "hosts": hosts, "title": "V" }] });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    d.set_plugin(Arc::new(r));
+}
+
+fn new(project: &ProjectId, key: Option<&str>, spot: Spot) -> NewPlacement {
+    NewPlacement {
+        project: project.clone(),
+        plugin: PluginId("a".into()),
+        view: "v".into(),
+        key: key.map(String::from),
+        params: Some(serde_json::json!({ "file": "notes.md" })),
+        title: Some("Notes".into()),
+        hosts: vec![ViewHost::Tab, ViewHost::Zone, ViewHost::Overlay],
+        spot,
+    }
+}
+
+fn opened(o: Result<Opened, LayoutError>) -> PlacementId {
+    match o.unwrap() {
+        Opened::New(id) => id,
+        Opened::Existing(id) => panic!("expected a new placement, got {id:?}"),
+    }
+}
+
+#[test]
+fn a_key_opens_once() {
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    install(&d, &[&p], &["tab"]);
+    let first = opened(d.open_placement(new(&p, Some("k"), Spot::Tab)));
+    assert_eq!(d.open_placement(new(&p, Some("k"), Spot::Tab)).unwrap(), Opened::Existing(first));
+    let other = opened(d.open_placement(new(&p, Some("j"), Spot::Tab)));
+    let unkeyed = opened(d.open_placement(new(&p, None, Spot::Tab)));
+    let again = opened(d.open_placement(new(&p, None, Spot::Tab)));
+    assert_eq!(BTreeSet::from([first, other, unkeyed, again]).len(), 4);
+    assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![first, other, unkeyed, again]);
+    // The same key in another project is another placement.
+    let q = d.add(folder(&root, "b")).unwrap().id;
+    assert!(matches!(d.open_placement(new(&q, Some("k"), Spot::Tab)).unwrap(), Opened::New(id) if id != first));
+}
+
+#[test]
+fn a_placement_and_its_leaf_survive_a_reopen() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (p, id, before);
+    {
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        p = d.add(folder(&root, "a")).unwrap().id;
+        install(&d, &[&p], &["zone"]);
+        id = opened(d.open_placement(new(&p, Some("k"), Spot::Zone(Zone::Left))));
+        let change = PlacementChange { meta: Some("3 files".into()), badge: Some("2".into()), ..Default::default() };
+        d.set_placement(id, change).unwrap();
+        before = d.layout(&p).unwrap().1;
+    }
+    let d = SqlDomains::open(data.path(), clock()).unwrap();
+    assert_eq!(d.layout(&p).unwrap().1, before);
+    let r = d.placement(id).unwrap();
+    assert_eq!((r.title.as_deref(), r.meta.as_deref(), r.key.as_deref()), (Some("Notes"), Some("3 files"), Some("k")));
+    assert_eq!(r.params, Some(serde_json::json!({ "file": "notes.md" })));
+    assert_eq!(r.badge, None, "a badge is memory only");
+    // Ids are never reused, across a restart too.
+    install(&d, &[&p], &["zone"]);
+    d.close_placement(id).unwrap();
+    assert!(opened(d.open_placement(new(&p, None, Spot::Zone(Zone::Left)))) > id);
+}
+
+#[test]
+fn the_loader_drops_a_leaf_with_no_row_and_a_row_with_no_leaf() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (p, kept, rowless, leafless);
+    {
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        p = d.add(folder(&root, "a")).unwrap().id;
+        install(&d, &[&p], &["tab"]);
+        kept = opened(d.open_placement(new(&p, None, Spot::Tab)));
+        rowless = opened(d.open_placement(new(&p, None, Spot::Tab)));
+        leafless = opened(d.open_placement(new(&p, None, Spot::Tab)));
+        let doc = layout::doc(&layout::remove(&d.layout(&p).unwrap().1, leafless));
+        d.store()
+            .write(|tx| {
+                tx.execute("DELETE FROM views WHERE placement = ?1", [rowless.0])?;
+                tx.execute("UPDATE layouts SET doc_json = ?1 WHERE project_id = ?2", [doc, p.0.clone()])
+            })
+            .unwrap();
+    }
+    let d = SqlDomains::open(data.path(), clock()).unwrap();
+    assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![kept]);
+    assert!(d.placement(rowless).is_none() && d.placement(leafless).is_none());
+    let rows: u32 = d.store().read(|c| c.query_row("SELECT count(*) FROM views", [], |r| r.get(0))).unwrap();
+    assert_eq!(rows, 1, "the row with no leaf is deleted");
+}
+
+#[test]
+fn a_layout_move_keeps_a_view_in_its_hosts() {
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    install(&d, &[&p], &["tab"]);
+    let id = opened(d.open_placement(new(&p, None, Spot::Tab)));
+    let to_panel = |id| LayoutChange::Move {
+        item: LayoutItem::View { placement: id },
+        to: MoveTo::Dock { zone: Zone::Bottom, before: None },
+    };
+    assert!(matches!(d.change(&p, to_panel(id)), Err(LayoutError::Refused(LayoutRefusal::NoHost))));
+    assert_eq!(d.layout(&p).unwrap().1.main, vec![Top::View { placement: id }], "a refusal changes nothing");
+    // An update that lists zones lets it go there.
+    install(&d, &[&p], &["tab", "zone"]);
+    d.change(&p, to_panel(id)).unwrap();
+    assert_eq!(layout::place_of(&d.layout(&p).unwrap().1, id), Some(Place::Panel));
+}
+
+#[test]
+fn a_placement_resolves_while_its_plugin_is_installed() {
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    install(&d, &[&p], &["overlay"]);
+    let id = opened(d.open_placement(new(&p, None, Spot::Overlay { size: None, by: PluginId("a".into()) })));
+    let want =
+        Resolved::View { placement: id, plugin: PluginId("a".into()), project: Some(p.clone()), place: Place::Overlay };
+    assert_eq!(d.resolve(&Target::View(id)), Some(want));
+    assert_eq!(d.resolve(&Target::View(PlacementId(id.0 + 1))), None, "an unknown placement");
+    let items = vec![LayoutItem::View { placement: id }];
+    assert!(d.resolve(&Target::Layout { project: p.clone(), items: items.clone() }).is_some());
+    let q = d.add(folder(&root, "b")).unwrap().id;
+    assert!(d.resolve(&Target::Layout { project: q, items }).is_none(), "another project's placement");
+    d.remove_plugin(&PluginId("a".into()));
+    assert_eq!(d.resolve(&Target::View(id)), None, "an uninstalled plugin's placement");
+}
+
+#[test]
+fn closing_a_plugins_placements_keeps_the_projects_named() {
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    let q = d.add(folder(&root, "b")).unwrap().id;
+    install(&d, &[&p, &q], &["tab"]);
+    let in_p = opened(d.open_placement(new(&p, None, Spot::Tab)));
+    let in_q = opened(d.open_placement(new(&q, None, Spot::Tab)));
+    let closed = d.close_plugin(&PluginId("a".into()), &BTreeSet::from([p.clone()]));
+    assert_eq!(closed.iter().map(|r| r.id).collect::<Vec<_>>(), vec![in_q]);
+    assert!(layout::placements(&d.layout(&q).unwrap().1).is_empty());
+    assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![in_p]);
+    let closed = d.close_plugin(&PluginId("a".into()), &BTreeSet::new());
+    assert_eq!(closed.iter().map(|r| r.id).collect::<Vec<_>>(), vec![in_p]);
+    assert!(d.placements_of(&PluginId("a".into())).is_empty());
+    assert!(matches!(d.close_placement(in_p), Err(DomainError::NotFound)));
+}
+
+#[test]
+fn a_view_opens_only_in_a_live_project_and_a_listed_host() {
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    install(&d, &[&p], &["tab"]);
+    let mut slot = new(&p, None, Spot::Slot);
+    slot.hosts = vec![ViewHost::Tab];
+    assert!(matches!(d.open_placement(slot), Err(LayoutError::Refused(LayoutRefusal::NoHost))));
+    assert!(d.placements_of(&PluginId("a".into())).is_empty(), "a refusal writes nothing");
+    let gone = ProjectId("p_gone".into());
+    assert!(matches!(d.open_placement(new(&gone, None, Spot::Tab)), Err(LayoutError::Domain(DomainError::NotFound))));
+}

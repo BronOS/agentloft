@@ -12,6 +12,7 @@ pub mod plugins;
 mod projects;
 pub(crate) mod settings;
 mod terminals;
+mod views;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -23,7 +24,7 @@ use agentloft_protocol::{
     ScopeKind, Settings, StateSnapshot, Target, TerminalChanged, TerminalId,
 };
 
-use crate::access::{Grant, Identity, Resolved, Scope, Visible};
+use crate::access::{Grant, Identity, Place, Resolved, Scope, Visible};
 use crate::ports::tab_info;
 use crate::ports::{
     Clock, DeviceRecord, DomainError, Fanout, GuestRecord, InviteRecord, Launch, LiveStatus, Model, ProjectRecord,
@@ -196,6 +197,10 @@ pub(crate) struct Mem {
     plugins: BTreeMap<agentloft_protocol::PluginId, Arc<crate::plugins::record::PluginRecord>>,
     /// The plugins each project's guests may see, recomputed when a record changes, never inside `grant`.
     guest_plugins: HashMap<ProjectId, BTreeSet<agentloft_protocol::PluginId>>,
+    /// The view placements, by id.
+    views: BTreeMap<agentloft_protocol::PlacementId, crate::ports::PlacementRecord>,
+    /// The next placement id (the store's `next_placement_id`); past `u32::MAX` there are none left.
+    next_placement: u64,
 }
 
 impl Mem {
@@ -322,10 +327,11 @@ impl SqlDomains {
                 [now.0 - INVITE_RETENTION_MS],
             )
         })?;
-        let (mem, repaired) = store.read(load)?;
+        let (mem, repaired, orphans) = store.read(load)?;
         // Written back at once: the next start reads a valid document, and does not tell the repair again.
-        if !repaired.is_empty() {
+        if !repaired.is_empty() || !orphans.is_empty() {
             store.write(|tx| {
+                views::delete(tx, &orphans)?;
                 repaired
                     .iter()
                     .try_for_each(|p| layouts::save(tx, p, &mem.layouts.get(p).cloned().unwrap_or_default().layout))
@@ -415,7 +421,11 @@ impl SqlDomains {
 
 /// Reads every live row into memory, each project's layout repaired against its terminals. Also answers the projects
 /// whose stored document is not the one loaded, to be written back.
-fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
+fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<agentloft_protocol::PlacementId>)> {
+    let next_placement = c
+        .query_row("SELECT value FROM meta WHERE key = 'next_placement_id'", [], |r| r.get::<_, String>(0))?
+        .parse()
+        .unwrap_or(u64::from(u32::MAX) + 1);
     let next_terminal = c
         .query_row("SELECT value FROM meta WHERE key = 'next_terminal_id'", [], |r| r.get::<_, String>(0))?
         .parse()
@@ -438,6 +448,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
         online: BTreeSet::new(),
         plugins: BTreeMap::new(),
         guest_plugins: HashMap::new(),
+        views: views::load(c)?,
+        next_placement,
     };
 
     let mut stmt = c.prepare("SELECT id, name, folder, color, open FROM projects ORDER BY position, created_at")?;
@@ -500,9 +512,9 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
     for p in &m.projects {
         let live: Vec<TerminalId> = m.terminals.iter().filter(|t| t.project == p.id).map(|t| t.id).collect();
         let stored = docs.get(&p.id.0).map(String::as_str);
-        // No placement is kept yet, so a stored view leaf has nothing to show and is dropped.
-        let (layout, repaired) =
-            crate::layout::repair(stored.unwrap_or(""), &live, &Default::default(), &mut layouts::new_node);
+        // A view leaf stays only for a placement with a row in this project.
+        let placed = views::of_project(&m.views, &p.id);
+        let (layout, repaired) = crate::layout::repair(stored.unwrap_or(""), &live, &placed, &mut layouts::new_node);
         if !repaired.is_empty() {
             eprintln!("store: project {}: {} terminal(s) placed in the bottom panel", p.id.0, repaired.len());
         }
@@ -607,7 +619,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
             InviteRecord { id: id.clone(), project: ProjectId(project), name, scope, expires: Time(expires), by };
         m.invites.insert(id, invite);
     }
-    Ok((m, rewrite))
+    let orphans = views::orphans(&m);
+    for id in &orphans {
+        m.views.remove(id);
+    }
+    Ok((m, rewrite, orphans))
 }
 
 impl crate::plugins::ports::PluginRecords for SqlDomains {
@@ -677,14 +693,25 @@ impl Model for SqlDomains {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
-                    // No placement records yet: a view names nothing (fail closed).
-                    LayoutItem::View { .. } => false,
+                    LayoutItem::View { placement } => {
+                        m.views.get(placement).is_some_and(|r| r.project.as_ref() == Some(project))
+                    }
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
             Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
-            // No placement records yet: nothing resolves (fail closed).
-            Target::View(_) => None,
+            // A placement resolves while its plugin is installed and its project (if any) is live.
+            Target::View(id) => {
+                let r = m.views.get(id).filter(|r| m.plugins.contains_key(&r.plugin))?;
+                let place = match &r.project {
+                    Some(p) => {
+                        m.project(p)?;
+                        m.layouts.get(p).and_then(|k| crate::layout::place_of(&k.layout, *id)).unwrap_or(Place::Nowhere)
+                    }
+                    None => Place::Nowhere,
+                };
+                Some(Resolved::View { placement: *id, plugin: r.plugin.clone(), project: r.project.clone(), place })
+            }
         }
     }
 

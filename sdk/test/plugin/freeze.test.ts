@@ -86,9 +86,10 @@ describe('the freeze', () => {
     )
   })
 
-  it('the ctx library, its wire twin check and its tests type-check under the pinned Deno', { timeout: 60_000 }, () => {
-    // tsc cannot check deno-host (no package.json makes it ESM there); the Deno that runs it can.
-    const files = [join(SDK, '../deno-host/src/ctx/index.ts'), join(SDK, '../deno-host/src/ctx/twin.ts'), join(SDK, 'test/plugin/ctx.test.ts')]
+  it('the ctx library, its wire twin check, its fit to the host core and its tests type-check under the pinned Deno', { timeout: 60_000 }, () => {
+    // deno-host runs under Deno, so the Deno that runs it checks it.
+    const ctxDir = join(SDK, '../deno-host/src/ctx')
+    const files = [join(ctxDir, 'index.ts'), join(ctxDir, 'twin.ts'), join(ctxDir, 'fits.ts'), join(SDK, 'test/plugin/ctx.test.ts')]
     try {
       execFileSync(denoPath(), ['check', '--no-config', '--quiet', ...files], {
         stdio: 'pipe',

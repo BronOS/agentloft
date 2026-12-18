@@ -551,6 +551,16 @@ impl Settings {
         Ok(by_key.into_iter().flat_map(|(k, gs)| gs.iter().map(move |g| (k.to_string(), g.clone()))).collect())
     }
 
+    /// The value saved for `key`: the project's own on a `perProject` field, else the one for every project. Never
+    /// a default.
+    pub fn saved(&self, plugin: &str, field: &Field, project: Option<&str>) -> Result<Option<Value>, SettingError> {
+        let loaded = self.load(plugin)?;
+        let own = project
+            .filter(|_| field.per_project)
+            .and_then(|p| loaded.values.get(&(Scope::Project(p.to_string()), field.key.clone())));
+        Ok(own.or_else(|| loaded.values.get(&(Scope::App, field.key.clone()))).cloned())
+    }
+
     /// Every saved grant of a plugin, with its scope and key (for `PluginInfo.grants`).
     pub fn all_granted(&self, plugin: &str) -> Result<Vec<(Scope, String, Grant)>, SettingError> {
         let loaded = self.load(plugin)?;

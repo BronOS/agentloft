@@ -11,7 +11,7 @@ import type {
   UntypedService,
   UseOptions,
 } from '../../../sdk/src/plugin/services.ts'
-import { type Host, type Router, bad, watchState } from './host.ts'
+import { type Host, type Router, bad, needFrom, watchState } from './host.ts'
 
 const name = (n: unknown): string => {
   if (typeof n !== 'string' || n === '') throw bad('a service name is a non-empty string')
@@ -28,7 +28,7 @@ export function services(host: Host, router: Router): Services {
         const method = String(p['method'])
         const fn = Object.hasOwn(table, method) ? table[method] : undefined
         if (typeof fn !== 'function') throw bad(`the service ${n} has no method "${method}"`)
-        return (fn as (args: unknown, from: From) => unknown).call(impl, p['args'] ?? null, from)
+        return (fn as (args: unknown, from: From) => unknown).call(impl, p['args'] ?? null, needFrom(from, 'service'))
       })
     },
     use<S = UntypedService>(n: string, options?: UseOptions): ServiceClient<S> {
@@ -62,7 +62,8 @@ export function services(host: Host, router: Router): Services {
       let entry = listeners.get(key)
       if (entry === undefined) {
         const set = new Set<Listener>()
-        const route = router.on('serviceEvent', 'name', key, async (p, from) => {
+        const route = router.on('serviceEvent', 'name', key, async (p, given) => {
+          const from = needFrom(given, 'serviceEvent')
           for (const fn of [...set]) await fn(String(p['event']), (p['data'] ?? null) as Json, from)
           return null
         })

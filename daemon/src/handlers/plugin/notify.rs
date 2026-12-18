@@ -1,19 +1,33 @@
-//! `host.notify`: a short notice in the owner's clients, from a plugin. It goes to the owner's client that caused the
-//! call when there is one, else to every owner client, and into the plugin's log. Six a minute per plugin; the text is
-//! cleaned like any label (no controls, no bidi or zero-width characters) and cut at 300 characters.
+//! `host.notify`: a short notice in the owner's clients, from a plugin (`notice.show`, which only an owner's
+//! connection receives). Six a minute per plugin; the text is cleaned like any label (no controls, no bidi or
+//! zero-width characters) and cut at 300 characters.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use agentloft_protocol::HostNotify;
+use agentloft_protocol::{Empty, ErrorCode, HostNotify, NoticeLevel, NoticeShow, NoticeShowData, WireError};
 
-use crate::router::Router;
+use super::files::host_of;
+use crate::router::{HandlerError, Router};
 use crate::state::State;
 
-/// The handler waits for the hub (the owner's clients and the plugin log); until then `host.notify` answers
-/// `unavailable`.
+static GATE: LazyLock<Mutex<Gate>> = LazyLock::new(Mutex::default);
+
 pub fn register(r: &mut Router<State>) {
-    super::stub::<HostNotify>(r);
+    r.add::<HostNotify>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        let text = text(&p.text).ok_or_else(|| HandlerError::bad_params("a notice has some text"))?;
+        if !GATE.lock().expect("notify gate").allow(&key.plugin.0, Instant::now()) {
+            let mut e = WireError::new(ErrorCode::Limited, format!("{PER_MINUTE} notices a minute"));
+            e.retry_ms = Some(10_000);
+            return Err(HandlerError(e));
+        }
+        let data =
+            NoticeShowData { plugin: key.plugin, text, level: p.level.unwrap_or(NoticeLevel::Info), placement: None };
+        crate::ports::broadcast::<NoticeShow>(s.fanout.as_ref(), &data);
+        Ok(Empty {})
+    });
 }
 
 /// Notices a plugin may show in [`WINDOW`].

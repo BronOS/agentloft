@@ -1,0 +1,234 @@
+//! Installs through the router: a linked folder and git tags (the real git, `file://` in a debug build), the stage
+//! and its approval, an update, uninstall, and the index's revocations.
+
+use agentloft_protocol::{ErrorCode, PluginId, WireError};
+use serde_json::{Value, json};
+
+use super::super::storage::tests::{Rig, rig, rig_with};
+use crate::plugins::git::tests::Repo;
+use crate::plugins::ports::Registry as _;
+
+fn manifest(id: &str, version: &str, extra: Value) -> Value {
+    let mut m = json!({
+        "api": 2, "id": id, "name": "N", "version": version, "sdk": "^1.0", "scope": "app", "main": "main.ts",
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    m
+}
+
+fn folder(m: &Value) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), m);
+    dir
+}
+
+fn write(dir: &std::path::Path, m: &Value) {
+    std::fs::write(dir.join("plugin.json"), serde_json::to_vec(m).unwrap()).unwrap();
+    std::fs::write(dir.join("main.ts"), "export default {}").unwrap();
+}
+
+/// A repository holding `m`, tagged `tag`.
+fn tagged(repo: &Repo, m: &Value, tag: &str) -> String {
+    repo.write("plugin.json", &m.to_string());
+    repo.write("main.ts", "export default {}");
+    let commit = repo.commit();
+    repo.git(&["tag", tag]);
+    commit
+}
+
+fn url(repo: &Repo) -> String {
+    format!("file://{}", repo.dir.path().display())
+}
+
+fn owner() -> crate::access::Identity {
+    crate::state::owner()
+}
+
+fn err(r: Result<Value, WireError>) -> ErrorCode {
+    r.expect_err("refused").code
+}
+
+async fn link(r: &Rig, dir: &std::path::Path) -> Result<Value, WireError> {
+    r.call(&owner(), "plugin.link", json!({ "path": dir.to_str().unwrap() })).await
+}
+
+async fn stage(r: &Rig, source: Value) -> Result<Value, WireError> {
+    r.call(&owner(), "plugin.stage", json!({ "source": source })).await
+}
+
+async fn approve(r: &Rig, staged: &Value, more: Value) -> Result<Value, WireError> {
+    let mut p = json!({ "stage": staged["stage"] });
+    for (k, v) in more.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    r.call(&owner(), "plugin.approve", p).await
+}
+
+#[tokio::test]
+async fn a_stage_is_approved_once() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.once", "1.0.0", json!({})));
+    let staged = link(&r, dir.path()).await.unwrap();
+    assert_eq!(staged["plugin"]["id"], "dev.i.once");
+    assert_eq!(staged["downgrade"], false);
+    let done = approve(&r, &staged, json!({ "enableIn": r.p1.0 })).await.unwrap();
+    assert_eq!(done["plugin"]["on"], json!([r.p1.0]));
+    assert_eq!(err(approve(&r, &staged, json!({})).await), ErrorCode::Refused, "taken by the first");
+    assert!(r.plugins.record(&PluginId("dev.i.once".into())).is_some());
+}
+
+#[tokio::test]
+async fn an_approval_dies_when_the_manifest_changes() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.edit", "1.0.0", json!({})));
+    let staged = link(&r, dir.path()).await.unwrap();
+    write(dir.path(), &manifest("dev.i.edit", "1.0.0", json!({ "capabilities": { "run": ["sh"] } })));
+    assert_eq!(err(approve(&r, &staged, json!({})).await), ErrorCode::Refused);
+    assert!(r.plugins.row(&PluginId("dev.i.edit".into())).is_none(), "nothing installed");
+}
+
+#[tokio::test]
+async fn a_stage_is_its_makers_and_a_window_needs_its_approval() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.win", "1.0.0", json!({})));
+    let window = r.caller(&owner()).by_ticket();
+    let staged = r.call_by(&window, "plugin.link", json!({ "path": dir.path().to_str().unwrap() })).await.unwrap();
+    let stage = json!({ "stage": staged["stage"] });
+    let other = crate::access::Identity::LocalShell;
+    assert_eq!(err(r.call(&other, "plugin.staged", stage.clone()).await), ErrorCode::Refused, "another's stage");
+    assert_eq!(err(r.call_by(&window, "plugin.approve", stage.clone()).await), ErrorCode::Refused, "no approval");
+    let read = r.call_by(&window, "plugin.staged", stage.clone()).await.unwrap();
+    assert_eq!(read["manifestHash"], staged["manifestHash"], "the stage is kept");
+    let what = agentloft_protocol::Approve::Install {
+        stage: agentloft_protocol::StageId(staged["stage"].as_str().unwrap().into()),
+        manifest_hash: staged["manifestHash"].as_str().unwrap().into(),
+    };
+    let now = crate::ports::Clock::now(r.state.clock.as_ref()).0;
+    let approval = r.links.approvals.mint(what, now).unwrap().0.text().to_string();
+    let with = json!({ "stage": staged["stage"], "approval": approval });
+    r.call_by(&window, "plugin.approve", with).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_command_clash_refuses_the_install() {
+    let r = rig(&[]);
+    let bee = json!({ "contributes": { "commands": [{ "name": "bee", "summary": "s" }] } });
+    let a = folder(&manifest("dev.i.a", "1.0.0", bee.clone()));
+    let staged = link(&r, a.path()).await.unwrap();
+    approve(&r, &staged, json!({})).await.unwrap();
+    let b = folder(&manifest("dev.i.b", "1.0.0", bee));
+    let e = link(&r, b.path()).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused);
+    assert!(e.message.contains("bee") && e.message.contains("dev.i.a"), "{}", e.message);
+}
+
+#[tokio::test]
+async fn a_downgrade_is_never_silent() {
+    let r = rig(&[]);
+    let repo = Repo::new();
+    tagged(&repo, &manifest("dev.i.down", "1.2.0", json!({})), "v1.2.0");
+    tagged(&repo, &manifest("dev.i.down", "1.1.0", json!({})), "v1.1.0");
+    let stage = |tag: &str| json!({ "source": { "kind": "git", "url": url(&repo), "tag": tag } });
+    let first = r.call(&owner(), "plugin.stage", stage("v1.2.0")).await.unwrap();
+    assert!(first["source"]["commit"].as_str().is_some_and(|c| c.len() == 40), "{first}");
+    approve(&r, &first, json!({})).await.unwrap();
+    let older = r.call(&owner(), "plugin.stage", stage("v1.1.0")).await.unwrap();
+    assert_eq!(older["downgrade"], true);
+    assert_eq!(older["installed"]["version"], "1.2.0");
+    assert_eq!(err(approve(&r, &older, json!({})).await), ErrorCode::BadParams);
+    approve(&r, &older, json!({ "downgrade": true })).await.unwrap();
+    assert_eq!(r.plugins.row(&PluginId("dev.i.down".into())).unwrap().version, "1.1.0");
+    let kept = r.plugins.dirs().packages.join("dev.i.down");
+    assert_eq!(std::fs::read_dir(kept).unwrap().count(), 2, "each version's package stays as it was");
+}
+
+#[tokio::test]
+async fn an_id_from_another_repo_is_refused() {
+    let r = rig(&[]);
+    let (one, two) = (Repo::new(), Repo::new());
+    tagged(&one, &manifest("dev.i.bound", "1.0.0", json!({})), "v1");
+    tagged(&two, &manifest("dev.i.bound", "2.0.0", json!({})), "v2");
+    let first = stage(&r, json!({ "kind": "git", "url": url(&one), "tag": "v1" })).await.unwrap();
+    approve(&r, &first, json!({})).await.unwrap();
+    let e = stage(&r, json!({ "kind": "git", "url": url(&two), "tag": "v2" })).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused);
+    assert!(e.message.contains("uninstall"), "{}", e.message);
+    let staging = std::fs::read_dir(&r.plugins.dirs().staging).unwrap().filter_map(|e| e.ok());
+    assert!(staging.filter(|e| e.file_name() != "home").count() == 0, "a refused fetch leaves nothing in staging");
+}
+
+#[tokio::test]
+async fn another_source_must_be_told_about_old_data() {
+    let r = rig(&[]);
+    let first = folder(&manifest("dev.i.old", "1.0.0", json!({})));
+    approve(&r, &link(&r, first.path()).await.unwrap(), json!({})).await.unwrap();
+    r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.i.old", "deleteData": false })).await.unwrap();
+    let second = folder(&manifest("dev.i.old", "1.0.0", json!({})));
+    let staged = link(&r, second.path()).await.unwrap();
+    assert_eq!(staged["oldData"]["source"]["path"], first.path().canonicalize().unwrap().to_str().unwrap());
+    assert_eq!(err(approve(&r, &staged, json!({})).await), ErrorCode::BadParams);
+    approve(&r, &staged, json!({ "oldData": "keep" })).await.unwrap();
+}
+
+#[tokio::test]
+async fn uninstall_stops_the_backends_and_says_so() {
+    let r = rig(&["gone"]);
+    r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.t.gone", "deleteData": true })).await.unwrap();
+    tokio::task::yield_now().await;
+    let stops = r.hosts.inner.stops.lock().unwrap().clone();
+    assert_eq!(stops, [(PluginId("dev.t.gone".into()), None, agentloft_protocol::StopReason::Uninstall)]);
+    assert!(r.plugins.row(&PluginId("dev.t.gone".into())).is_none());
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    assert_eq!(list["plugins"], json!([]));
+}
+
+#[tokio::test]
+async fn a_linked_update_is_staged_from_its_folder() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.up", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let update = json!({ "source": { "kind": "update", "plugin": "dev.i.up" } });
+    assert_eq!(err(r.call(&owner(), "plugin.stage", update.clone()).await), ErrorCode::Refused, "nothing new");
+    write(dir.path(), &manifest("dev.i.up", "1.1.0", json!({ "capabilities": { "run": ["sh"] } })));
+    let staged = r.call(&owner(), "plugin.stage", update).await.unwrap();
+    assert_eq!(staged["installed"]["version"], "1.0.0");
+    assert!(staged["permissions"].to_string().contains("sh"), "only what is new: {}", staged["permissions"]);
+    let id = PluginId("dev.i.up".into());
+    assert!(r.plugins.record(&id).unwrap().manifest.capabilities.run.is_empty(), "the old grants until approved");
+    approve(&r, &staged, json!({})).await.unwrap();
+    assert_eq!(r.plugins.record(&id).unwrap().manifest.capabilities.run, ["sh"]);
+}
+
+#[tokio::test]
+async fn a_revoked_plugin_stops_when_the_index_says_so() {
+    let index = Repo::new();
+    let plugin = Repo::new();
+    let commit = tagged(&plugin, &manifest("dev.i.rev", "1.0.0", json!({})), "v1");
+    let entry = json!({ "id": "dev.i.rev", "name": "Rev", "repo": url(&plugin), "tag": "v1", "version": "1.0.0",
+        "sdk": "^1.0" });
+    let newer = json!({ "id": "dev.i.new", "name": "New", "repo": url(&plugin), "tag": "v1", "version": "1.0.0",
+        "sdk": "^9.0" });
+    index.write("index.json", &json!({ "version": 1, "plugins": [entry, newer], "revoked": [] }).to_string());
+    index.commit();
+    let r = rig_with(&[], false, Some(url(&index)));
+    let list = r.call(&owner(), "plugin.index.list", json!({})).await.unwrap();
+    assert_eq!(list["entries"][0]["id"], "dev.i.rev");
+    assert_eq!(list["hidden"][0]["needs"], "agentloft >= 9.0", "an entry for a newer sdk is hidden");
+    let staged = stage(&r, json!({ "kind": "index", "id": "dev.i.rev" })).await.unwrap();
+    assert_eq!(staged["source"]["kind"], "index");
+    approve(&r, &staged, json!({})).await.unwrap();
+    let revoked = json!({ "id": "dev.i.rev", "commit": commit, "reason": "it sends your files away" });
+    index.write("index.json", &json!({ "version": 1, "plugins": [], "revoked": [revoked] }).to_string());
+    index.commit();
+    r.call(&owner(), "plugin.index.list", json!({ "refresh": true })).await.unwrap();
+    tokio::task::yield_now().await;
+    let id = PluginId("dev.i.rev".into());
+    assert!(r.plugins.record(&id).is_none(), "nothing of it runs");
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    assert_eq!(list["plugins"][0]["state"], "revoked");
+    assert_eq!(list["plugins"][0]["revokedReason"], "it sends your files away");
+    let stops = r.hosts.inner.stops.lock().unwrap().clone();
+    assert!(stops.iter().any(|(p, _, _)| *p == id), "{stops:?}");
+}

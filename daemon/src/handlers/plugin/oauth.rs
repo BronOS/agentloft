@@ -111,10 +111,13 @@ fn grant_id(text: &str) -> Result<&str, OAuthRefusal> {
 /// What the plugin's approved manifest lets it sign in at: `capabilities.oauth`, and the hosts named in `net`.
 fn reach(s: &State, plugin: &PluginId) -> Reach {
     let also_https = s.plugins.knobs.net_allow.clone().unwrap_or_default().into_iter().collect();
-    let Some(record) = s.plugins.registry.record(plugin) else { return Reach { also_https, ..Reach::default() } };
+    let names = s.plugins.knobs.names();
+    let Some(record) = s.plugins.registry.record(plugin) else {
+        return Reach { also_https, names, ..Reach::default() };
+    };
     let caps = &record.manifest.capabilities;
     let net_hosts = caps.net.iter().filter(|h| *h != "public" && !h.starts_with('$')).cloned().collect();
-    Reach { oauth_hosts: caps.oauth.clone(), net_hosts, also_https }
+    Reach { oauth_hosts: caps.oauth.clone(), net_hosts, also_https, names }
 }
 
 /// Grants in the secret store, under `oauth:<grant>` for the plugin and its backend's scope.
