@@ -153,6 +153,16 @@ async function bFollows(t: TestContext, label: string): Promise<void> {
   assert.deepEqual(follower.copy(), want, label)
 }
 
+/** Ends every terminal of a world once its checks are done, and waits for B to follow: one daemon serves the whole file,
+ * and macOS has a few hundred ptys in all, shared with the files that run beside this one. */
+async function done(t: TestContext, w: World, label: string): Promise<void> {
+  const tabs = (await a.call('state.sync', {})).tabs.filter((x) => x.project === w.project)
+  for (const x of tabs) await a.call('terminal.close', { terminal: x.terminal })
+  // A close's answer may come before the tab is gone (no order between an answer and its events): B's events say when.
+  await follower.until(t, `${label}: its tabs closed`, () => ![...follower.tabs.values()].some((x) => x.project === w.project))
+  await bFollows(t, `${label}, closed`)
+}
+
 /** B has seen the project at `rev`. */
 const bAt = (t: TestContext, project: ProjectId, rev: number) =>
   follower.until(t, `${project} at rev ${rev}`, () => follower.rev(project) === rev)
@@ -181,6 +191,7 @@ describe('the layout API through the public client', () => {
         await c.refused.run(a, w).catch(() => {})
         await bFollows(t, `${label}, then refused`)
       }
+      await done(t, w, label)
     }
   })
 
@@ -202,6 +213,7 @@ describe('the layout API through the public client', () => {
       if (why) kinds.add(why)
       assert.equal((await w.layout()).rev, rev, `${label}: rev`)
       await nothingSent(t, w, rev, label)
+      await done(t, w, label)
     }
     // Every kind a client can meet on purpose; `gone` is only a race, tested in Rust.
     assert.deepEqual([...kinds].sort(), ['full', 'nested', 'noHost'])
@@ -215,6 +227,7 @@ describe('the layout API through the public client', () => {
       assert.equal(answer.rev, rev, `${n.name}: the answer is the current rev`)
       assert.equal((await w.layout()).rev, rev, `${n.name}: rev`)
       await nothingSent(t, w, rev, n.name)
+      await done(t, w, n.name)
     }
   })
 
