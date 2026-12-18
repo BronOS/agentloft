@@ -306,6 +306,8 @@ pub struct SqlDomains {
     emit: Mutex<()>,
     wired: OnceLock<Wired>,
     clock: Arc<dyn Clock>,
+    /// Ticks after each project event (the plugins' projects watch follows it).
+    project_seq: tokio::sync::watch::Sender<u64>,
 }
 
 impl SqlDomains {
@@ -343,6 +345,7 @@ impl SqlDomains {
             emit: Mutex::new(()),
             wired: OnceLock::new(),
             clock,
+            project_seq: tokio::sync::watch::channel(0).0,
         })
     }
 
@@ -747,6 +750,10 @@ impl Model for SqlDomains {
 
     fn terminal_records(&self) -> Vec<TerminalRecord> {
         self.read().terminals.clone()
+    }
+
+    fn project_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.project_seq.subscribe()
     }
 }
 
