@@ -7,6 +7,7 @@
   "exports": {
     "./client.ts": "./src/client.ts",
     "./protocol.gen.ts": "./src/protocol.gen.ts",
+    "./plugin.gen.ts": "./src/plugin.gen.ts",
     "./view.ts": "./src/view.ts",
     "./layout.ts": "./src/layout.ts",
     "./commands.ts": "./src/commands.ts",

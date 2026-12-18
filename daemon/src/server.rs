@@ -14,16 +14,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agentloft_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WireError, close};
+use futures_util::future::{AbortHandle, Abortable, Aborted};
+use futures_util::stream::FuturesUnordered;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use crate::access::{Identity, Lookup, principal_kind};
+use crate::access::{Grant, Identity, Lookup, principal_kind};
 use crate::auth::{Credentials, SignInBy, Transport};
 use crate::outbox::{Limits, Outbox};
 use crate::ports::{AccessStore, Clock, Fanout};
-use crate::router::{Caller, ConnectionId, Router};
+use crate::router::{Afters, Answer, Ask, Caller, ConnectionId, MAX_IN_FLIGHT, Router};
 
 /// A client gets this long to say `hello` (every wait is bounded, foundations §6).
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
@@ -39,13 +41,21 @@ const RETRY_CONNECTION_MS: u32 = 5_000;
 /// cannot multiply its outboxes and buckets.
 pub fn max_connections(who: &Identity) -> u32 {
     match who {
-        Identity::Guest { .. } | Identity::Agent { .. } => 8,
+        Identity::Guest { .. } | Identity::Agent { .. } | Identity::PluginChild { .. } => 8,
         Identity::Owner { .. } | Identity::LocalShell => 32,
+        // One link per backend: a second is someone else.
+        Identity::Plugin { .. } => 1,
     }
 }
-/// The largest message a client may send: `terminal.input` at its most (every byte a control character, escaped to six in
-/// JSON) and the envelope around it. A larger frame or message is refused before it is buffered, hello included.
-pub const MAX_CLIENT_MESSAGE: usize = 6 * crate::handlers::terminal::MAX_INPUT + 4 * 1024;
+/// The largest message a client may send over TCP: a plugin message (1 MiB of `data`) and its envelope, which also
+/// holds `terminal.input` at its most (every byte a control character, escaped to six in JSON). A larger frame or
+/// message is refused before it is buffered, hello included.
+pub const MAX_CLIENT_MESSAGE: usize = 1024 * 1024 + 64 * 1024;
+/// On the local socket: `command.run`'s 1 MiB of stdin, as base64, and its envelope.
+pub const MAX_SOCKET_MESSAGE: usize = 1536 * 1024;
+
+const _: () = assert!(MAX_CLIENT_MESSAGE >= 6 * crate::handlers::terminal::MAX_INPUT + 4 * 1024);
+const _: () = assert!(MAX_CLIENT_MESSAGE >= agentloft_protocol::MAX_PLUGIN_MESSAGE + 64 * 1024);
 
 /// After the close frame, how long the connection keeps reading for the client's answering close.
 const CLOSE_LINGER: Duration = Duration::from_secs(5);
@@ -58,6 +68,11 @@ pub const SILENCE: Duration = Duration::from_secs(25);
 /// before hello it is already the largest request's size (not the library's 64 MiB).
 pub fn ws_config() -> WebSocketConfig {
     WebSocketConfig::default().max_message_size(Some(MAX_CLIENT_MESSAGE)).max_frame_size(Some(MAX_CLIENT_MESSAGE))
+}
+
+/// The local socket's limits: [`MAX_SOCKET_MESSAGE`].
+pub fn ws_socket_config() -> WebSocketConfig {
+    WebSocketConfig::default().max_message_size(Some(MAX_SOCKET_MESSAGE)).max_frame_size(Some(MAX_SOCKET_MESSAGE))
 }
 
 /// What the server tells the state about connections.
@@ -129,7 +144,7 @@ struct Presence(Mutex<HashMap<Identity, u32>>);
 fn has_presence(who: &Identity) -> bool {
     match who {
         Identity::Owner { .. } | Identity::Guest { .. } => true,
-        Identity::LocalShell | Identity::Agent { .. } => false,
+        Identity::LocalShell | Identity::Agent { .. } | Identity::Plugin { .. } | Identity::PluginChild { .. } => false,
     }
 }
 
@@ -371,7 +386,7 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
             let Some(waiting) = daemon.before_hello(Transport::Socket) else { return };
             let accepted = tokio::time::timeout(
                 HELLO_DEADLINE,
-                tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())),
+                tokio_tungstenite::accept_async_with_config(stream, Some(ws_socket_config())),
             )
             .await;
             let Ok(Ok(ws)) = accepted else { return };
@@ -410,6 +425,22 @@ fn frame(msg: &ServerMessage) -> Message {
 fn error(id: Option<u32>, code: ErrorCode, message: impl Into<String>) -> ServerMessage {
     ServerMessage::Error { id, error: WireError::new(code, message) }
 }
+
+fn answer(id: u32, result: Result<serde_json::Value, WireError>) -> ServerMessage {
+    match result {
+        Ok(result) => ServerMessage::Response { id, result },
+        Err(error) => ServerMessage::Error { id: Some(id), error },
+    }
+}
+
+/// What woke the connection's loop: a frame (or the stream's end), or a deferred call's answer.
+enum Step<M> {
+    Read(Option<M>),
+    Answered((u32, Result<serde_json::Value, WireError>, Afters)),
+}
+
+/// How long a caller with too many calls waiting is told to wait.
+const RETRY_WAITING_MS: u32 = 1_000;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -461,6 +492,38 @@ where
             return Ok(tx.close().await?);
         }
     };
+    let port = match transport {
+        Transport::Socket => daemon.port,
+        Transport::Tcp => None,
+    };
+    serve_known(Known { who, by, grant, token: Some(token), port }, tx, rx, daemon).await
+}
+
+/// A connection whose caller is known before its first frame: signed in by a `hello`, or a plugin's backend on the
+/// link the daemon started it with.
+pub struct Known {
+    pub who: Identity,
+    pub by: SignInBy,
+    pub grant: Grant,
+    /// The run token it signed in with (an agent's or a plugin program's): its connection ends with that run.
+    pub token: Option<String>,
+    /// The port told in `welcome` (the local socket's callers only).
+    pub port: Option<u16>,
+}
+
+/// One connection from its welcome to its end, over any stream of WebSocket messages: the per-identity cap, the
+/// welcome, the requests (deferred ones beside the rest), pings and the close. A plugin's link takes its byte frames
+/// out before they reach here.
+pub async fn serve_known<S, Si, St, E>(known: Known, tx: Si, mut rx: St, daemon: &Daemon<S>) -> Result<(), BoxError>
+where
+    S: Lookup + Connections + 'static,
+    Si: Sink<Message> + Unpin + Send + 'static,
+    Si::Error: std::fmt::Display + std::error::Error + Send + Sync + 'static,
+    St: Stream<Item = Result<Message, E>> + Unpin,
+    E: std::fmt::Display,
+{
+    let Known { who, by, grant, token, port } = known;
+    let mut tx = tx;
     let Some(admitted) = daemon.per_identity.admit(&who) else {
         crate::audit::too_many_connections(&who);
         let mut e = WireError::new(ErrorCode::Limited, "too many connections with this credential");
@@ -489,10 +552,7 @@ where
         principal: principal_kind(&who, &grant),
         connection: id.0,
         client: crate::http::client_build().to_string(),
-        port: match transport {
-            Transport::Socket => daemon.port,
-            Transport::Tcp => None,
-        },
+        port,
     };
     let _ = outbox.send_text(&welcome);
     // Before any event can reach it (a guest's tab list as of now counts as sent).
@@ -505,7 +565,9 @@ where
     }
     // An agent's connection lives as long as the run whose token signed it in: recorded with that run, or closed now
     // if the run ended since the token was checked.
-    if matches!(who, Identity::Agent { .. }) && !daemon.credentials.agents.join(&token, &outbox) {
+    if matches!(who, Identity::Agent { .. } | Identity::PluginChild { .. })
+        && !token.as_deref().is_some_and(|t| daemon.credentials.agents.join(t, &outbox))
+    {
         outbox.close(CloseCode::from(close::ACCESS_REMOVED), "its run ended");
     }
     drop(token);
@@ -520,15 +582,19 @@ where
 
     let mut heard = tokio::time::Instant::now();
     let mut ping = tokio::time::interval_at(heard + PING_EVERY, PING_EVERY);
+    // Deferred answers, awaited here beside the reads: a call that waits never holds up the next request or a ping,
+    // and the connection's end drops them.
+    let mut waiting = FuturesUnordered::new();
     // A connection closed before its writer started ends at the first turn: `closed()` is ready.
     loop {
-        let msg = tokio::select! {
+        let step = tokio::select! {
             // A closed outbox ends the loop before another request is read: no call runs after the close.
             biased;
             () = outbox.closed() => break,
+            Some(done) = waiting.next(), if !waiting.is_empty() => Step::Answered(done),
             msg = rx.next() => {
                 heard = tokio::time::Instant::now();
-                msg
+                Step::Read(msg)
             }
             _ = ping.tick() => {
                 outbox.send_ping();
@@ -539,38 +605,70 @@ where
                 break;
             }
         };
-        let Some(msg) = msg else { break };
-        let reply = match msg {
-            Ok(Message::Text(text)) => match serde_json::from_str::<ClientMessage>(text.as_str()) {
-                Ok(ClientMessage::Request { id, method, params }) => {
-                    match daemon.router.dispatch(&daemon.state, &caller, &method, params) {
-                        Ok(result) => ServerMessage::Response { id, result },
-                        Err(error) => ServerMessage::Error { id: Some(id), error },
+        let (reply, after) = match step {
+            Step::Answered((request, result, after)) => {
+                caller.answered(request);
+                (answer(request, result), after)
+            }
+            Step::Read(None) => break,
+            Step::Read(Some(msg)) => match msg {
+                Ok(Message::Text(text)) => match serde_json::from_str::<ClientMessage>(text.as_str()) {
+                    Ok(ClientMessage::Request { id: request, method, params, cause, timeout_ms }) => {
+                        let ask = Ask { cause, timeout_ms };
+                        let handled = daemon.router.handle(&daemon.state, &caller, &method, params, ask);
+                        match handled.answer {
+                            Answer::Now(result) => (answer(request, result), handled.after),
+                            Answer::Later { .. } if caller.in_flight() >= MAX_IN_FLIGHT => {
+                                let mut e = WireError::new(ErrorCode::Limited, "too many calls waiting");
+                                e.retry_ms = Some(RETRY_WAITING_MS);
+                                (ServerMessage::Error { id: Some(request), error: e }, Vec::new())
+                            }
+                            Answer::Later { deadline, future } => {
+                                let (handle, registration) = AbortHandle::new_pair();
+                                caller.waiting(request, handle);
+                                waiting.push(async move {
+                                    let ended = tokio::time::timeout_at(deadline, Abortable::new(future, registration));
+                                    let (result, after) = match ended.await {
+                                        Ok(Ok(done)) => done,
+                                        Ok(Err(Aborted)) => {
+                                            (Err(WireError::new(ErrorCode::Cancelled, "cancelled")), Vec::new())
+                                        }
+                                        Err(_) => {
+                                            (Err(WireError::new(ErrorCode::Timeout, "no answer in time")), Vec::new())
+                                        }
+                                    };
+                                    (request, result, after)
+                                });
+                                continue;
+                            }
+                        }
                     }
+                    Ok(ClientMessage::Hello { .. }) => {
+                        (error(None, ErrorCode::NotHello, "already said hello"), Vec::new())
+                    }
+                    Err(e) => (error(None, ErrorCode::BadMessage, e.to_string()), Vec::new()),
+                },
+                // Clients never send binary (terminal bytes go server to client only): close, as v1's gateway did.
+                Ok(Message::Binary(_)) => {
+                    outbox.close(CloseCode::Unsupported, "clients never send binary frames");
+                    break;
                 }
-                Ok(ClientMessage::Hello { .. }) => error(None, ErrorCode::NotHello, "already said hello"),
-                Err(e) => error(None, ErrorCode::BadMessage, e.to_string()),
+                Ok(Message::Close(_)) => break,
+                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
+                Err(e) => {
+                    eprintln!("connection {}: {e}", id.0);
+                    break;
+                }
             },
-            // Clients never send binary (terminal bytes go server to client only): close, as v1's gateway did.
-            Ok(Message::Binary(_)) => {
-                outbox.close(CloseCode::Unsupported, "clients never send binary frames");
-                break;
-            }
-            Ok(Message::Close(_)) => break,
-            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
-            Err(e) => {
-                eprintln!("connection {}: {e}", id.0);
-                break;
-            }
         };
-        // Work a handler left for after its response (an attach's snapshot frame) runs only when the request
+        // Work a handler left for after its response (an attach's snapshot frame) runs only when its own request
         // succeeded and its response is queued; an error reply drops it.
         let succeeded = matches!(reply, ServerMessage::Response { .. });
         let queued = outbox.send_text(&reply).is_ok();
         if queued && succeeded {
-            caller.run_after_response();
-        } else {
-            caller.drop_after_response();
+            for f in after {
+                f();
+            }
         }
         if !queued {
             break;

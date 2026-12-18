@@ -134,19 +134,23 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "access.revokeInvite" => json!({"invite": "i1"}),
         "access.removeGuest" => json!({"guest": "g1"}),
         "access.removeDevice" => json!({"device": "d1"}),
-        other => panic!("no params for {other}: add them here"),
+        other => agentloft_protocol::plugin::examples::example_params(other)
+            .unwrap_or_else(|| panic!("no params for {other}: add them here")),
     }
 }
 
-/// Over the whole method list: everything but liveness is refused, its own project's and terminal's included where
-/// the method is not one of its rights.
+/// Over the whole method list: everything but liveness and the plugin commands is refused, its own project's and
+/// terminal's included where the method is not one of its rights.
 #[tokio::test]
 async fn every_other_method_refuses_an_agent() {
     let w = world().await;
     let mut ag = agent(&w).await;
     for m in agentloft_protocol::all_methods() {
         let answer = ag.call(m.name, aimed_elsewhere(&w, m.name)).await;
-        if m.capability == agentloft_protocol::Capability::Connected {
+        if matches!(
+            m.capability,
+            agentloft_protocol::Capability::Connected | agentloft_protocol::Capability::CommandRun
+        ) {
             assert!(!refused(&answer), "{}: {answer}", m.name);
         } else {
             assert!(refused(&answer), "{}: {answer}", m.name);

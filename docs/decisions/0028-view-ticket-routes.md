@@ -1,7 +1,7 @@
-# 0028. A plugin's page is served under a ticket; `/v/` and `/sdk/` are the two routes any origin may read
+# 0028. A plugin's page is served under a ticket; `/v/`, `/sdk/` and `/theme/` are the routes any origin may read
 
-Status: accepted (2026-12-17, Step 3.3 design; decisions D18, D20, D28). Refines ADR 0020: one more way a route is
-authenticated, and one more static route.
+Status: accepted (2026-12-17, Step 3.3 design). Refines ADR 0020: one more way a
+route is authenticated, and one more static route.
 
 ## Context
 ADR 0020 gave every HTTP route one of three classes: `Static` (the client's files, before any principal), `Redeem`
@@ -23,19 +23,27 @@ today (`Cross-Origin-Resource-Policy: same-origin` everywhere).
 - **Files** come only from the view folders the manifest declares, by real path inside the package, no dotfiles. The
   routes: the page files of one plugin version, a blob by id (GET), and a blob upload from the page (POST, the caps
   of `ctx.blobs`).
-- **`/sdk/<version>/…` is `Static`:** the released SDK files, immutable, the same bytes for everyone (ADR 0029).
-- **Headers.** `/v/` and `/sdk/` are the only routes with `Access-Control-Allow-Origin: *` and CORP `cross-origin`;
-  the ticket gates `/v/`, and `/sdk/` holds nothing private. Both carry a CSP that begins `sandbox allow-scripts`, so
-  a page opened as a top-level URL is still opaque. `/v/` is `no-store` and never redirects.
+- **A ticket route checks the Host and takes any Origin.** An opaque page sends `Origin: null`, so the front door's
+  exact-Origin rule cannot apply to `/v/`; the ticket is the gate. Only the daemon's canonical Host is served, and an
+  alias is refused, never redirected. The upload is a plain POST of the bytes that needs no preflight, and there is
+  no OPTIONS route. A guest's ticket may not upload.
+- **`/sdk/…` is `Static`:** the released SDK files, the same bytes for everyone (ADR 0029). `/sdk/<M.m.p>/…` is
+  immutable; `/sdk/<major>/…`, which pages import, serves the newest kept release of that major and is revalidated
+  on each load (`no-cache`, an ETag).
+- **Headers.** `/v/`, `/sdk/` and `/theme/` are the only routes with `Access-Control-Allow-Origin: *` and CORP
+  `cross-origin`: the ticket gates `/v/`, and `/sdk/` and `/theme/` hold nothing private. `/theme/` is the client's
+  own stylesheet and fonts, which a view links; nothing else about that route changes. `/v/` and `/sdk/` carry
+  a CSP that begins `sandbox allow-scripts`, so a page opened as a top-level URL is still opaque. `/v/` is `no-store`
+  and never redirects.
 - **The page's CSP** names explicit origins and paths, never `'self'`: `default-src 'none'`; scripts from that plugin
   version's path and the SDK; styles from the same plus `'unsafe-inline'` and `/theme/`; images, media and fonts
-  from the same plus `data:`, `blob:` and the ticket's blob path, fonts also from `/theme/` (D28: the theme's
+  from the same plus `data:`, `blob:` and the ticket's blob path, fonts also from `/theme/` (the theme's
   stylesheet and fonts are the client's static files); `connect-src` only the ticket's blob path; `worker-src blob:`;
   no forms, no `<base>`; `frame-ancestors` the daemon's own origin.
 - **The channel is not HTTP.** A page talks to its backend over a `MessagePort` the client hands over once, checked
   by the frame it came from and a nonce, never by `event.origin`. Those messages are methods through the router, under
   the client's own connection.
-- **Known limit (D18).** A page can send what its backend gave it anywhere by navigating itself; a CSP cannot stop
+- **Known limit.** A page can send what its backend gave it anywhere by navigating itself; a CSP cannot stop
   that in a browser. The desktop app blocks a plugin frame's navigation. So `net` fences the backend only, and the
   install words of a plugin with views say its page can send what it shows to the internet.
 

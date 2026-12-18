@@ -10,6 +10,91 @@ use crate::methods::{all_events, all_methods, ts_declarations};
 /// Where the generated files live, relative to the workspace root.
 pub const TS_PATH: &str = "sdk/src/protocol.gen.ts";
 pub const TABLE_PATH: &str = "protocol/capabilities.md";
+pub const PLUGIN_TS_PATH: &str = "sdk/src/plugin.gen.ts";
+pub const SINCE_PATH: &str = "sdk/plugin-api/since.json";
+
+/// The methods a plugin's backend may call over its link (the router's structural rule says the same).
+pub fn is_plugin_method(name: &str) -> bool {
+    name.starts_with("host.") || name == "system.ping"
+}
+
+/// The methods `aloft` may call inside a program a plugin started.
+pub fn is_plugin_child_method(name: &str) -> bool {
+    matches!(name, "command.run" | "command.abort" | "command.list" | "system.ping")
+}
+
+/// The capitalised words a TS text uses as names, outside comments.
+fn referenced(ts: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    for line in ts.lines().map(str::trim_start) {
+        if line.starts_with("//") || line.starts_with("/**") || line.starts_with('*') {
+            continue;
+        }
+        let code = line.split("/**").next().unwrap_or(line);
+        // String literals ("TERM") are values, not names: every odd piece between quotes is one.
+        for piece in code.split('"').step_by(2) {
+            words.extend(
+                piece
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .filter(|w| w.starts_with(|c: char| c.is_ascii_uppercase())),
+            );
+        }
+    }
+    words
+}
+
+/// The plugin backend's TS module: the host methods by name, `plugin.call`'s data, the manifest, and every type
+/// those use, so it stands alone (a plugin imports nothing of the client protocol).
+pub fn plugin_typescript() -> String {
+    let cfg = ts_rs::Config::new();
+    let decls = ts_declarations(&cfg);
+    let methods: Vec<_> = all_methods().into_iter().filter(|m| is_plugin_method(m.name)).collect();
+    let mut want: std::collections::BTreeSet<String> =
+        ["PluginCallData", "Manifest", "AgentloftError", "PluginErrorCode", "CallPayload"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+    for m in &methods {
+        want.insert(m.params_ts.clone());
+        want.insert(m.result_ts.clone());
+    }
+    loop {
+        let before = want.len();
+        for (name, decl) in &decls {
+            if want.contains(name) {
+                let more: Vec<String> = referenced(decl).into_iter().map(String::from).collect();
+                want.extend(more);
+            }
+        }
+        if want.len() == before {
+            break;
+        }
+    }
+    let mut out = String::from(
+        "// Generated from the Rust protocol types by `cargo run -p agentloft-protocol --bin gen`.\n\
+         // Do not edit: change protocol/src and regenerate. A plugin's backend speaks this over its link.\n\n",
+    );
+    writeln!(out, "export const PROTOCOL_VERSION = {};", crate::PROTOCOL_VERSION).unwrap();
+    writeln!(out, "/** The largest `data` a view message carries, serialised. */").unwrap();
+    writeln!(out, "export const MAX_PLUGIN_MESSAGE = {};\n", crate::plugin::MAX_PLUGIN_MESSAGE).unwrap();
+    for (name, decl) in &decls {
+        if want.contains(name) {
+            writeln!(out, "export {decl}\n").unwrap();
+        }
+    }
+    out.push_str("export type HostMethods = {\n");
+    for m in &methods {
+        writeln!(out, "  /** {} */", m.doc).unwrap();
+        writeln!(out, "  \"{}\": {{ params: {}; result: {} }};", m.name, m.params_ts, m.result_ts).unwrap();
+    }
+    out.push_str("};\n\nexport type HostEvents = {\n");
+    for e in all_events().into_iter().filter(|e| e.topic == "plugin.call") {
+        writeln!(out, "  /** {} */", e.doc).unwrap();
+        writeln!(out, "  \"{}\": {};", e.topic, e.data_ts).unwrap();
+    }
+    out.push_str("};\n");
+    out
+}
 
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("protocol/ has a parent").to_path_buf()
@@ -86,10 +171,26 @@ pub fn capability_table() -> String {
     out
 }
 
-/// Writes both files under `root`.
+/// Every generated file, by its path from the workspace root.
+pub fn generated() -> Vec<(&'static str, String)> {
+    vec![
+        (TS_PATH, typescript()),
+        (TABLE_PATH, capability_table()),
+        (PLUGIN_TS_PATH, plugin_typescript()),
+        (SINCE_PATH, crate::plugin::since::since_json()),
+    ]
+}
+
+/// Writes every generated file under `root`.
 pub fn write_all(root: &Path) -> std::io::Result<()> {
-    std::fs::write(root.join(TS_PATH), typescript())?;
-    std::fs::write(root.join(TABLE_PATH), capability_table())
+    for (rel, text) in generated() {
+        let path = root.join(rel);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, text)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -109,6 +210,22 @@ mod tests {
     }
 
     #[test]
+    fn committed_plugin_types_are_current() {
+        assert!(
+            committed(PLUGIN_TS_PATH) == plugin_typescript(),
+            "{PLUGIN_TS_PATH} is stale: run `cargo run -p agentloft-protocol --bin gen` and commit it"
+        );
+    }
+
+    #[test]
+    fn committed_since_table_is_current() {
+        assert!(
+            committed(SINCE_PATH) == crate::plugin::since::since_json(),
+            "{SINCE_PATH} is stale: run `cargo run -p agentloft-protocol --bin gen` and commit it"
+        );
+    }
+
+    #[test]
     fn committed_capability_table_is_current() {
         assert!(
             committed(TABLE_PATH) == capability_table(),
@@ -121,6 +238,7 @@ mod tests {
     #[test]
     fn no_64_bit_integers_on_the_wire() {
         assert!(!typescript().contains("bigint"), "a protocol type uses a 64-bit integer");
+        assert!(!plugin_typescript().contains("bigint"), "a plugin type uses a 64-bit integer");
     }
 
     #[test]
@@ -137,31 +255,38 @@ mod tests {
     /// name, so a type missing from the registry's `types` would leave the module failing to typecheck.
     #[test]
     fn every_referenced_type_is_declared() {
-        let ts = typescript();
-        let declared: Vec<&str> = ts
-            .lines()
-            .filter_map(|l| l.strip_prefix("export type "))
-            .filter_map(|l| l.split([' ', '<']).next())
-            .collect();
-        let code: String = ts
-            .lines()
-            .map(str::trim_start)
-            .filter(|l| !l.starts_with("//") && !l.starts_with("/**") && !l.starts_with('*'))
-            .collect();
-        for word in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+        for (path, ts) in [(TS_PATH, typescript()), (PLUGIN_TS_PATH, plugin_typescript())] {
+            let declared: Vec<&str> = ts
+                .lines()
+                .filter_map(|l| l.strip_prefix("export type "))
+                .filter_map(|l| l.split([' ', '<']).next())
+                .collect();
             let builtin = [
                 "Record",
                 "Array",
                 "PROTOCOL_VERSION",
+                "MAX_PLUGIN_MESSAGE",
                 "CLOSE_ACCESS_REMOVED",
                 "CLOSE_DAEMON_EXITING",
                 "CLOSE_DAEMON_STOPPED",
                 "WebSocket",
-            ]
-            .contains(&word);
-            if word.starts_with(|c: char| c.is_ascii_uppercase()) && !builtin {
-                assert!(declared.contains(&word), "the TS module uses `{word}` but never declares it");
+            ];
+            for word in referenced(&ts) {
+                assert!(
+                    declared.contains(&word) || builtin.contains(&word),
+                    "{path} uses `{word}` but never declares it"
+                );
             }
+        }
+    }
+
+    /// The plugin module's methods are the ones the router lets a plugin call, and none of the client's.
+    #[test]
+    fn the_plugin_module_has_only_host_methods() {
+        let ts = plugin_typescript();
+        for m in all_methods() {
+            let listed = ts.contains(&format!("  \"{}\": {{ params", m.name));
+            assert_eq!(listed, is_plugin_method(m.name), "{}", m.name);
         }
     }
 
