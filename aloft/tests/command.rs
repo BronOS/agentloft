@@ -111,7 +111,6 @@ async fn a_plugin_cannot_shadow_a_core_command() {
 }
 
 #[tokio::test]
-#[ignore = "needs the daemon's command.list"]
 async fn a_name_no_plugin_has_falls_to_usage() {
     let w = World::new().await;
     let (mut out, mut err) = (Vec::new(), Vec::new());
