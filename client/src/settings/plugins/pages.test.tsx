@@ -203,6 +203,13 @@ describe('a plugin’s page', () => {
     expect(screen.getByRole('heading', { name: 'Let Reviewer use rust-analyzer?' })).toBeTruthy()
   })
 
+  it('a folder says what it takes: a full path, or one under the home folder', async () => {
+    const f = fakeApi({ settingsGet: async () => ({ fields: [{ key: 'repo', label: 'Repository', type: 'folder', perProject: false, value: '' }] }) })
+    render(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    await settle()
+    expect((screen.getByLabelText('Repository') as HTMLInputElement).placeholder).toBe('a full path, or ~/…')
+  })
+
   it('an argv is one item a line, and saving it is a grant, asked first', async () => {
     const f = fakeApi()
     render(<PluginPage p={plugin()} env={envOf(f.api)} />)
