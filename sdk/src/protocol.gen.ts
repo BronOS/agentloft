@@ -1021,7 +1021,11 @@ click: boolean, };
 
 export type NoticeLevel = "info" | "warn" | "error";
 
-export type NoticeShowData = { plugin: PluginId, text: string, level: NoticeLevel, placement?: PlacementId, };
+export type NoticeShowData = { plugin: PluginId, text: string, level: NoticeLevel, placement?: PlacementId, 
+/**
+ * The project the notice is about: a client shows it only in that project's windows. None: every window.
+ */
+project?: ProjectId, };
 
 export type Focus = "take" | "mark" | "none";
 

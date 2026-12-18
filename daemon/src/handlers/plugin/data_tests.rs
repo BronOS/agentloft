@@ -582,6 +582,27 @@ async fn a_notice_for_one_window_goes_to_it_only() {
     assert_eq!((notices(&one), notices(&two)), (2, 1), "no client: every window");
 }
 
+/// A notice for one project names it, so a client shows it only in that project's windows.
+#[tokio::test]
+async fn a_notice_for_a_project_names_it() {
+    use crate::router::ConnectionId;
+    let r = rig(&["noticep"]);
+    let host = r.host("noticep", &r.p1);
+    let o = crate::outbox::Outbox::new(owner_id(), r.state.clone(), Default::default());
+    r.fanout.add_connection(ConnectionId(1), owner_id(), o.clone());
+    r.call(&host, "host.notify", json!({ "text": "here", "project": r.p1.0 })).await.unwrap();
+    r.call(&host, "host.notify", json!({ "text": "app" })).await.unwrap();
+    let shown: Vec<serde_json::Value> = o
+        .queued_text()
+        .iter()
+        .filter(|t| t.contains("notice.show"))
+        .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap()["data"].clone())
+        .collect();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(shown[0]["project"], json!(r.p1.0), "{shown:?}");
+    assert!(shown[1].get("project").is_none(), "no project: none named: {shown:?}");
+}
+
 fn owner_id() -> Identity {
     crate::state::owner()
 }
