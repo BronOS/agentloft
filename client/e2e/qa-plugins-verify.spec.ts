@@ -1,16 +1,18 @@
-// QA for the plugin screens, beyond the goals: they pass axe as the rest of the client does (both schemes), and the
-// uninstall dialog's "Also delete its data and sign-ins" really takes the plugin's secret with it (D13).
+// QA for the plugin screens, beyond the goals: they pass axe as the rest of the client does (both schemes); the
+// uninstall dialog's "Also delete its data and sign-ins" really takes the plugin's secret with it (D13); a view hidden
+// from a guest does not hide its tab group's name (D59).
 
 import AxeBuilder from '@axe-core/playwright'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { Client } from '@agentloft/sdk/client.ts'
-import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import type { Group, ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { expect, test, type Page } from '@playwright/test'
 import type { Daemon } from './fixture.ts'
-import { freshProject } from './goals/layout-helpers.ts'
+import { freshProject, guestClient } from './goals/layout-helpers.ts'
 import {
   copyPlugin,
   gitPlugin,
+  HIDDEN,
   indexRepo,
   installTestPlugins,
   linkAndApprove,
@@ -21,6 +23,7 @@ import {
   showProject,
   signInTrusted,
   untilReady,
+  wholeLayout,
 } from './goals/plugin-helpers.ts'
 
 
@@ -144,4 +147,35 @@ test('"Also delete its data and sign-ins" takes the secret with the plugin', asy
   // The same plugin again, from the same folder: no secret is left for it to find.
   await linkAndApprove(daemon, copyPlugin(daemon, 'test.runtime'), [harbor])
   expect((await probeOk(owner, harbor, ['setting', 'token'])).set).toBe(false)
+})
+
+test('a view hidden from a guest of all tabs keeps its group\'s name; a guest of some tabs sees no name (D59)', async () => {
+  const p = await freshProject(daemon, owner, 'reef', 2)
+  const [t1, t2] = p.tabs as [TerminalId, TerminalId]
+  await linkAndApprove(daemon, copyPlugin(daemon, 'test.hidden'), [p.project])
+  await owner.call('layout.move', { project: p.project, item: { kind: 'terminal', terminal: t2 }, to: { kind: 'into', target: { kind: 'terminal', terminal: t1 } } })
+  const group = (await wholeLayout(owner, p.project)).main.find((t) => t.kind === 'group') as ({ kind: 'group' } & Group) | undefined
+  expect(group, 'the group of t1 and t2').toBeTruthy()
+  await owner.call('layout.rename', { project: p.project, node: group!.id, name: 'Pair of tabs' })
+  const named = async (scope: 'all' | 'only') => {
+    const guest = await guestClient(daemon, await daemon.invite({ project: p.project, name: 'Wire', scope, tabs: scope === 'only' ? [t1] : [] }))
+    const text = JSON.stringify(await guest.call('state.sync', {}))
+    guest.close()
+    return { name: text.includes('Pair of tabs'), hidden: text.includes(HIDDEN) }
+  }
+  expect(await named('all'), 'before the view joins').toEqual({ name: true, hidden: false })
+
+  // The hidden plugin's view joins the group.
+  const before = new Set((await owner.call('state.sync', {})).views?.map((v) => v.placement))
+  await probeOk(owner, p.project, ['open-view', 'tab', 'reef-hidden'], { name: 'probe-hidden' })
+  let placement: number | undefined
+  await expect
+    .poll(async () => (placement = (await owner.call('state.sync', {})).views?.find((v) => v.plugin === HIDDEN && !before.has(v.placement))?.placement))
+    .toBeTruthy()
+  await owner.call('layout.move', { project: p.project, item: { kind: 'view', placement: placement! }, to: { kind: 'into', target: { kind: 'terminal', terminal: t1 } } })
+  const joined = (await wholeLayout(owner, p.project)).main.find((t) => t.kind === 'group') as { kind: 'group' } & Group
+  expect(joined.members).toContainEqual({ kind: 'view', placement })
+
+  expect(await named('all'), 'after the hidden view joins').toEqual({ name: true, hidden: false })
+  expect(await named('only'), 'a guest of some tabs').toEqual({ name: false, hidden: false })
 })
