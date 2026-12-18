@@ -722,6 +722,16 @@ impl Visible for ViewMessage {
     }
 }
 
+/// A close question's end goes to the owners' windows asked; a guest is never asked.
+impl Visible for agentloft_protocol::ViewAskEnded {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
+            Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
 impl Visible for ViewAskClose {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {

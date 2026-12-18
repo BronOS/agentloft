@@ -2028,6 +2028,8 @@ export type Events = {
   "view.message": ViewMessageData;
   /** Ask this client whether to close a view it marks changed. Requires `view.use`. */
   "view.askClose": ViewAskCloseData;
+  /** A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. Requires `view.use`. */
+  "view.askEnded": ViewAskCloseData;
   /** Do something in this client for a plugin (a link, the clipboard, focus). Requires `connected`. */
   "client.effect": ClientEffectData;
   /** A plugin's notice, in this client. Requires `connected`. */

@@ -153,6 +153,7 @@ A connection receives an event only if its principal holds the capability on the
 | `view.removed` | `view.use` | A placement was closed. |
 | `view.message` | `view.use` | A backend's message to one instance of its view. |
 | `view.askClose` | `view.use` | Ask this client whether to close a view it marks changed. |
+| `view.askEnded` | `view.use` | A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. |
 | `client.effect` | `connected` | Do something in this client for a plugin (a link, the clipboard, focus). |
 | `notice.show` | `connected` | A plugin's notice, in this client. |
 | `plugin.changed` | `plugin.read` | A plugin was installed or changed. |

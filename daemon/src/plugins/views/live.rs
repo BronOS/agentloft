@@ -94,14 +94,23 @@ struct Handle {
 }
 
 /// A close question while its call waits: dropped with the call, it takes the question away.
+/// Its end reaches the windows asked (D100).
 struct PendingAsk {
     inner: Arc<Mutex<Inner>>,
+    fanout: Arc<dyn Fanout>,
     ask: u32,
 }
 
 impl Drop for PendingAsk {
     fn drop(&mut self) {
-        self.inner.lock().expect("views lock").asks.remove(&self.ask);
+        let gone = self.inner.lock().expect("views lock").asks.remove(&self.ask);
+        let Some(gone) = gone else { return };
+        let data = ViewAskCloseData { placement: gone.placement, ask: self.ask };
+        for connection in gone.asked {
+            self.fanout.to(connection, &mut |_, outbox| {
+                outbox.send_event::<agentloft_protocol::ViewAskEnded>(&data);
+            });
+        }
     }
 }
 
@@ -935,7 +944,7 @@ impl Views for Live {
             });
         }
         // The question goes with the call, answered, timed out or dropped (cancelled, its connection gone).
-        let pending = PendingAsk { inner: self.inner.clone(), ask };
+        let pending = PendingAsk { inner: self.inner.clone(), fanout: self.fanout.clone(), ask };
         async move {
             let answer = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), rx).await;
             drop(pending);
