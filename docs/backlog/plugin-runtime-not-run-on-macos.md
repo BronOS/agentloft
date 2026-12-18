@@ -3,10 +3,10 @@ worth: yes
 where: .github/workflows/ci.yml, docs/spikes/step-3.3-deno.md
 added: 2026-12-17
 ---
-# the plugin runtime's macOS paths were compiled, not run
+# the plugin runtime's macOS paths are not run where it is built
 
-Step 3.3 was built on Linux. Three parts behave differently on macOS and were only compiled there (`cargo check` for
-the macOS target), never run:
+Step 3.3 is built on Linux. Three parts behave differently on macOS, and the build machine can at most compile them
+(`cargo check` for the macOS target), not run them:
 
 - the file fence: on macOS it is the daemon's own walk, one component at a time on held descriptors, where Linux asks
   the kernel to resolve beneath the folder (ADR 0026);
