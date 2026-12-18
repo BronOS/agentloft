@@ -229,6 +229,13 @@ impl PluginLog {
         Ok(PluginLog { path, file: Some(file), size, rotate_at })
     }
 
+    /// Whether the open file is still the one at the log's path: not when the plugin's data (and its log) was
+    /// deleted, or the file replaced, since it was opened.
+    pub fn is_current(&self) -> bool {
+        let (Some(file), Ok(at)) = (self.file.as_ref(), std::fs::symlink_metadata(&self.path)) else { return false };
+        file.metadata().is_ok_and(|open| open.dev() == at.dev() && open.ino() == at.ino())
+    }
+
     /// Writes one line. A failure is dropped: a plugin's log never stops its host.
     pub fn write(&mut self, at: Time, host: Option<&str>, source: Source, text: &str) {
         let line = format!("{} {} {} {}\n", at.rfc3339(), host.unwrap_or("app"), source.name(), clean(text));

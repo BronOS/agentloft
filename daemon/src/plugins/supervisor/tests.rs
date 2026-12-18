@@ -202,6 +202,21 @@ async fn the_fourth_crash_in_five_minutes_is_failed() {
     until(&r, HostState::Ready).await;
 }
 
+/// A restart after a crash that is refused (the plugin being turned off, no longer on) is no crash: the retries end,
+/// and the backend is not pushed to failed.
+#[tokio::test(start_paused = true)]
+async fn a_refused_restart_is_no_crash() {
+    let r = crashing();
+    let _view = held(&r).await;
+    let _off = r.sup.turning_off(&r.key.plugin, None);
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Absent).await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(state(&r), HostState::Absent, "not failed");
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 1, "never started again while refused");
+    assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 1, "one try, then no more");
+}
+
 #[tokio::test(start_paused = true)]
 async fn crashes_older_than_five_minutes_do_not_count() {
     let r = crashing();
@@ -627,6 +642,29 @@ async fn a_page_holds_a_failed_backend_so_start_again_starts_it() {
     drop(page);
 }
 
+/// A stop that panics midway still ends: the backend is absent (its process killed), not stuck stopping, and the
+/// next call starts it again.
+#[tokio::test(start_paused = true)]
+async fn a_stop_that_panics_still_ends() {
+    let registry = Arc::new(OneRecord::app("dev.example.t", "/pkg".into(), "/data/app".into()));
+    let launch = Arc::new(FakeLaunch::default());
+    let wire = Arc::new(DirectWire::default());
+    let timings = Timings::from_knobs(&Default::default());
+    let sup =
+        Supervisor::new(registry.clone(), launch.clone(), wire.clone(), Arc::new(crate::ports::SystemClock), timings);
+    let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    let r = Rig { sup, launch, registry, key: HostKey { plugin: PluginId("dev.example.t".into()), project: None } };
+    r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
+    wire.panic_on_close.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(60), r.sup.stop(&r.key.plugin, None, StopReason::Restart))
+        .await
+        .expect("the stop ends");
+    assert_eq!(state(&r), HostState::Absent, "not stuck stopping");
+    wire.panic_on_close.store(false, std::sync::atomic::Ordering::SeqCst);
+    r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.expect("started again");
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+}
+
 /// An update, a turn-off or an uninstall ends a failure: the new code (or the next install) starts afresh.
 #[tokio::test(start_paused = true)]
 async fn an_update_or_an_uninstall_clears_a_failure() {
@@ -644,6 +682,10 @@ async fn an_update_or_an_uninstall_clears_a_failure() {
     }
     let r = crashing();
     failed(&r).await;
+    // The stop before the removal is recorded (the stop hook saves what it keeps) forgets nothing yet.
+    r.sup.stop(&r.key.plugin, None, StopReason::Uninstall).await;
+    assert_eq!(r.sup.status(&r.key.plugin).len(), 1, "still known until the removal is recorded");
+    r.registry.gone.store(true, std::sync::atomic::Ordering::SeqCst);
     r.sup.stop(&r.key.plugin, None, StopReason::Uninstall).await;
     assert!(r.sup.status(&r.key.plugin).is_empty(), "an uninstalled plugin's backend is forgotten");
 }

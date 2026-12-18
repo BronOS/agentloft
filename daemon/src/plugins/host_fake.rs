@@ -227,6 +227,8 @@ impl Launch for FakeLaunch {
 pub struct DirectWire {
     pub supervisor: OnceLock<Weak<Supervisor>>,
     links: Mutex<HashMap<HostKey, mpsc::UnboundedSender<Message>>>,
+    /// Set: closing a link panics (a stop that panics midway).
+    pub panic_on_close: std::sync::atomic::AtomicBool,
 }
 
 impl Wire for DirectWire {
@@ -286,6 +288,7 @@ impl Wire for DirectWire {
     }
 
     fn close(&self, key: &HostKey) {
+        assert!(!self.panic_on_close.load(std::sync::atomic::Ordering::SeqCst), "a close that panics");
         if let Some(out) = self.links.lock().expect("links").remove(key) {
             let _ = out.send(Message::Close(Some(CloseFrame { code: CloseCode::from(4403), reason: "stop".into() })));
         }
@@ -316,6 +319,8 @@ mod testing {
         /// Runs inside each re-read of the linked folder.
         #[allow(clippy::type_complexity)]
         pub on_reload: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+        /// Set once the plugin is recorded removed: no record from then on.
+        pub gone: std::sync::atomic::AtomicBool,
     }
 
     impl OneRecord {
@@ -331,13 +336,14 @@ mod testing {
                 data,
                 reloads: AtomicU32::new(0),
                 on_reload: Default::default(),
+                gone: Default::default(),
             }
         }
     }
 
     impl Registry for OneRecord {
         fn record(&self, id: &PluginId) -> Option<Arc<PluginRecord>> {
-            (id == &self.record.id).then(|| self.record.clone())
+            (id == &self.record.id && !self.gone.load(Ordering::SeqCst)).then(|| self.record.clone())
         }
         fn on_in(&self, _: &ProjectId) -> Vec<PluginId> {
             vec![self.record.id.clone()]

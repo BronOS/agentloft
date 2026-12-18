@@ -733,3 +733,51 @@ async fn an_answer_read_too_slowly_is_aborted_after_its_drain_time() {
     assert!(wrote.is_err(), "the writer stopped");
     assert!(at <= ANSWER_DRAIN + Duration::from_secs(1), "the daemon let go at {at:?}");
 }
+
+/// Messages read but not taken yet are bounded in bytes, not only in count: a host writing big JSON while the
+/// connection takes nothing is stopped after QUEUED_BYTES, not 64 messages of up to 4 MiB.
+#[tokio::test(start_paused = true)]
+async fn messages_waiting_for_the_connection_are_bounded_in_bytes() {
+    let (mut host_writes, daemon_reads) = tokio::io::duplex(64 * 1024);
+    let (daemon_writes, _host_stdin) = tokio::io::duplex(64 * 1024);
+    let _w = wire(daemon_reads, daemon_writes, Side::Daemon);
+    let written = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let w2 = written.clone();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt as _;
+        let frame = Frame::Json(format!(r#"{{"x":"{}"}}"#, "y".repeat(1 << 20))).encode();
+        for _ in 0..64 {
+            if host_writes.write_all(&frame).await.is_err() {
+                return;
+            }
+            w2.fetch_add(frame.len(), std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    // Paused time: this ends once the writer and the reader both wait.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let n = written.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(n <= QUEUED_BYTES + MAX_JSON + (1 << 20), "{n} bytes taken while nothing was read");
+}
+
+/// A stop's close passes a full control queue: the link ends at once and the writer stops, even blocked on a pipe
+/// nobody reads, so the host reads the end of its stdin and runs its own exit instead of waiting to be killed.
+#[tokio::test]
+async fn a_close_passes_a_full_queue() {
+    use futures_util::SinkExt;
+    let (_to_daemon, daemon_reads) = tokio::io::duplex(1024);
+    let (daemon_writes, _host_reads) = tokio::io::duplex(1024);
+    let mut daemon = wire(daemon_reads, daemon_writes, Side::Daemon);
+    let text = "x".repeat(64 * 1024);
+    for _ in 0..200 {
+        if tokio::time::timeout(Duration::from_millis(100), daemon.tx.send(Message::text(text.clone()))).await.is_err()
+        {
+            break;
+        }
+    }
+    assert!(daemon.streams.out.full(), "the queue is full");
+    daemon.streams.out.close_now();
+    let mut ended = daemon.ended.clone();
+    let why =
+        tokio::time::timeout(LIMIT, ended.wait_for(|e| e.is_some())).await.expect("ended at once").unwrap().clone();
+    assert_eq!(why, Some(Ended::Closed(Some(4403))));
+}

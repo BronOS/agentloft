@@ -153,6 +153,23 @@ fn the_host_library_is_written_read_only_and_rewritten_when_it_differs() {
     make_writable(dir.path()).unwrap();
 }
 
+/// A plugin's log deleted with its data (an uninstall that deletes it) is opened again at the next start: a new
+/// install never logs into the deleted file.
+#[test]
+fn a_log_deleted_with_the_plugins_data_is_opened_again() {
+    use crate::plugins::log::Source;
+    let s = setup(MAIN);
+    let registry = Arc::new(OneRecord::app(PLUGIN, s.package.clone(), s.data.join("plugins/data")));
+    let launch = DenoLaunch::new(s.data.clone(), registry, Arc::new(crate::ports::SystemClock), 1);
+    let id = PluginId(PLUGIN.into());
+    let logs = agentloft_protocol::paths::plugin_dirs(&s.data).logs;
+    launch.log(&id).unwrap().lock().unwrap().write(crate::ports::Time(0), None, Source::Stderr, "first");
+    std::fs::remove_dir_all(&logs).unwrap();
+    launch.log(&id).unwrap().lock().unwrap().write(crate::ports::Time(0), None, Source::Stderr, "second");
+    let text = std::fs::read_to_string(logs.join(format!("{PLUGIN}.log"))).expect("a log at its path");
+    assert!(text.contains("second") && !text.contains("first"), "{text}");
+}
+
 #[test]
 fn deno_dir_is_outside_every_grant() {
     let s = setup(MAIN);
