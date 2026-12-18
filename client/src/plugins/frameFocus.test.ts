@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { giveFrameFocus, guardFrameFocus } from './frameFocus.ts'
+import { giveFrameFocus, guardFrameFocus, onFrameGrab } from './frameFocus.ts'
 
 let off: (() => void) | null = null
 let term: HTMLTextAreaElement
@@ -33,6 +33,20 @@ describe('focus entering a plugin’s frame', () => {
     term.focus()
     pageTakesFocus()
     expect(document.activeElement).toBe(term)
+  })
+
+  it('a grab it took back is told to whoever pauses that page; a move the person made is not', { timeout: 2000 }, () => {
+    const grabbed: HTMLIFrameElement[] = []
+    const stop = onFrameGrab((f) => void grabbed.push(f))
+    over(term)
+    term.focus()
+    pageTakesFocus()
+    expect(grabbed).toEqual([frame])
+    term.focus()
+    over(frame)
+    pageTakesFocus()
+    expect(grabbed).toEqual([frame])
+    stop()
   })
 
   it('takes it back again each time the page takes it, the window not blurring again', { timeout: 2000 }, () => {

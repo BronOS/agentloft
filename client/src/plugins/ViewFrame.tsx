@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
+import { onFrameGrab } from './frameFocus.ts'
 import { openChannel, type Act, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
@@ -35,7 +36,7 @@ export interface FrameHandle {
 }
 
 export type BackendState = 'up' | 'restarting' | 'stopped'
-export type ViewState = 'loading' | 'ready' | 'restarting' | 'stopped' | 'left'
+export type ViewState = 'loading' | 'ready' | 'restarting' | 'stopped' | 'left' | 'paused'
 
 /** How long core waits for a page to answer Esc before it closes the overlay. */
 export const ESC_WAIT_MS = 200
@@ -89,6 +90,15 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   const [src, setSrc] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [left, setLeft] = useState(false)
+  // The page took the keyboard without the person's click, and the window took it back. Once may be a page focusing
+  // its own field as it loads; twice, it is unloaded until the person shows it again.
+  const [paused, setPaused] = useState(false)
+  useEffect(() => {
+    let grabs = 0
+    return onFrameGrab((f) => {
+      if (f === frame.current && ++grabs >= 2) setPaused(true)
+    })
+  }, [])
   // Why the daemon would not attach the view: shown with a way to try again.
   const [failed, setFailed] = useState<string | null>(null)
   // The latest props for the channel's callbacks, which live as long as the instance.
@@ -250,6 +260,22 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           <Notice tone="error" title={`${p.pluginName} could not open this view`} actions={[{ label: 'Try again', primary: true, onClick: p.reload }]}>
             {failed}
           </Notice>
+        </div>
+      </div>
+    )
+  if (paused)
+    return (
+      <div className="vbody" data-view-state="paused">
+        <div className="vleft">
+          <div className="al-empty">
+            <Icon name="warn" />
+            <b>{`${p.pluginName}’s page was paused`}</b>
+            <span>It took the keyboard without your click, so agentloft gave the keys back to where you were and paused it.</span>
+            <button type="button" className="al-small al-primary" onClick={p.reload}>
+              <Icon name="refresh" />
+              Show it again
+            </button>
+          </div>
         </div>
       </div>
     )
