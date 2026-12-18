@@ -9,7 +9,7 @@ import type {
 import type { From, InstanceId, PlacementId, ProjectId } from "../../../sdk/src/plugin/from.ts";
 import type { CloseHow, RevealOptions, ViewClosed, ViewHandle, ViewInstance } from "../../../sdk/src/plugin/handles.ts";
 import { AgentloftError } from "../../../sdk/src/plugin/errors.ts";
-import type { ViewInstanceInfo } from "../../../sdk/src/plugin.gen.ts";
+import type { PlacementInfo, ViewInstanceInfo } from "../../../sdk/src/plugin.gen.ts";
 import { bad, branded, checkMessage, type Host, needFrom, outcome, type Router, toError, watchState } from "./host.ts";
 
 const HOSTS: readonly string[] = ["tab", "zone", "slot", "overlay", "settings"];
@@ -190,11 +190,21 @@ export function views(host: Host, router: Router): Views {
       return handle(options.key === undefined ? placed : { ...placed, key: options.key });
     },
     async list(options?: ViewListOptions): Promise<ViewHandle[]> {
-      const r = await host.call<{ placements: Placed[] }>("host.views.list", {
+      const r = await host.call<{ placements: PlacementInfo[] }>("host.views.list", {
         view: options?.view,
         project: options?.project,
       }, options);
-      return r.placements.map((p) => handle({ ...p, project: p.project ?? host.project(options?.project) }));
+      // Each placement carries the sub its close is signalled on (absent only when the backend is not running).
+      return r.placements.map((p) =>
+        handle({
+          placement: p.placement as PlacementId,
+          view: p.view,
+          host: p.host as ViewHost,
+          project: (p.project ?? host.project(options?.project)) as ProjectId,
+          ...(p.key === undefined ? {} : { key: p.key }),
+          ...(p.sub === undefined ? {} : { sub: p.sub }),
+        })
+      );
     },
     onMessage(view: string, handler: MessageHandler): Registration {
       if (onMessage.has(view)) throw bad(`the view ${view} has a message handler already: dispose it first`);
