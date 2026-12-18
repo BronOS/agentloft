@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { createContext } from '../../../deno-host/src/ctx/index.ts'
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import type { FileEvent, StoreEvent } from '../../src/plugin/ctx.ts'
+import type { ViewInstance } from '../../src/plugin/handles.ts'
 import type { PluginId, ProjectId } from '../../src/plugin/from.ts'
 import { FakeRpc, GUEST, OWNER } from './fake-rpc.ts'
 
@@ -238,8 +239,6 @@ describe('ctx', () => {
 
   it('views: instances, messages, requests and posts', T, async () => {
     const { rpc, ctx } = setup()
-    const lists: number[] = []
-    await ctx.views.watch('board', (all) => void lists.push(all.length))
     await rpc.invoke('view.connect', { instance: 11, placement: 1, view: 'board', host: 'tab' }).reply
     await rpc.invoke('view.connect', { instance: 12, placement: 1, view: 'board', host: 'tab' }, GUEST).reply
     ctx.views.onMessage('board', async (message, instance) => {
@@ -251,7 +250,6 @@ describe('ctx', () => {
     assert.equal(await rpc.invoke('view.message', { instance: 11, data: 'hi' }).reply, null)
     assert.deepEqual(rpc.of('host.views.post')[1]!.params, { placement: 1, instance: 11, data: { echo: 'hi' } })
     await rpc.invoke('view.disconnect', { instance: 12 }).reply
-    assert.deepEqual(lists, [0, 1, 2, 1])
 
     let inst!: Parameters<Parameters<typeof ctx.views.onMessage>[1]>[1]
     ctx.views.onMessage('other', (_m, i) => void (inst = i))
@@ -274,6 +272,31 @@ describe('ctx', () => {
     }, "a request's error goes back to the page")
   })
 
+
+  it('views.watch is the daemon list: who, shown, and a post to one page', T, async () => {
+    const { rpc, ctx } = setup()
+    const vsub = rpc.sub()
+    rpc.answer('host.views.watch', { sub: vsub })
+    const lists: (readonly ViewInstance[])[] = []
+    await ctx.views.watch('board', (all) => void lists.push(all))
+    assert.deepEqual(rpc.of('host.views.watch')[0]!.params, { view: 'board' })
+    rpc.signal(vsub, {
+      snapshot: [
+        { placement: 1, instance: 11, view: 'board', from: OWNER, shown: true },
+        { placement: 1, instance: 12, view: 'board', from: GUEST, shown: false },
+      ],
+    })
+    assert.equal(lists.length, 1, 'the snapshot first')
+    const [a, b] = lists[0]!
+    assert.deepEqual([a!.instance, a!.placement, a!.view, a!.from.principal.kind, a!.shown], [11, 1, 'board', 'owner', true])
+    assert.deepEqual([b!.instance, b!.from.principal.kind, b!.shown], [12, 'guest', false])
+    assert.equal('host' in a!, false, 'where a page sits is its placement\'s (ViewHandle.host): it moves')
+    await b!.post({ hi: 1 })
+    assert.deepEqual(rpc.of('host.views.post').at(-1)!.params, { placement: 1, instance: 12, data: { hi: 1 } })
+    await rejectsWith(b!.post({ $x: 1 }), 'badParams')
+    rpc.signal(vsub, { snapshot: [] })
+    assert.deepEqual(lists.map((l) => l.length), [2, 0], 'the whole list again on each change')
+  })
   it('services and files read the answer, not the envelope', T, async () => {
     const { rpc, ctx } = setup()
     rpc.answer('host.services.available', { provider: { plugin: 'dev.example.viewer', version: '1.0' } })

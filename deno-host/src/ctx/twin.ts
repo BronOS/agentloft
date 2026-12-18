@@ -4,6 +4,8 @@
 
 import type * as W from "../../../sdk/src/plugin.gen.ts";
 import type * as P from "../../../sdk/src/plugin/index.ts";
+// Types the backend reads in a signal, which the plugin wire's file does not list.
+import type * as X from "../../../sdk/src/protocol.gen.ts";
 
 /** A type with its brands and readonly marks taken off, and the SDK's `Json` as the wire's, to compare with the wire's. */
 type Plain<T> = [T] extends [P.Json] ? ([P.Json] extends [T] ? W.JsonValue : Brandless<T>) : Brandless<T>;
@@ -28,6 +30,7 @@ export const stopReason: Same<P.StopReason, W.StopReason> = true;
 export const viewHost: Same<P.ViewHost, W.ViewHost> = true;
 export const actionTarget: Same<Plain<P.ActionTarget>, Plain<W.ActionTarget>> = true;
 export const blobRef: Same<Plain<P.BlobRef>, W.BlobRef> = true;
+export const viewInstance: Same<Plain<Omit<P.ViewInstance, "post">>, X.ViewInstanceInfo> = true;
 export const fileKind: Same<P.FileKind, W.FileKind> = true;
 export const fileEntry: Same<Plain<P.FileEntry>, W.FileEntry> = true;
 export const fileStat: Same<Plain<P.FileStat>, W.FileStat> = true;
