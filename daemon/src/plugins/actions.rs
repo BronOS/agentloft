@@ -42,14 +42,15 @@ pub fn place_kinds(place: ActionPlace) -> &'static [ActionTargetKind] {
     }
 }
 
-/// What exists now, as the targets are read from it.
+/// What exists now, as the targets are read from it: every terminal, every plugin's placements.
 pub struct World<'a> {
     pub terminals: &'a [TerminalRecord],
-    pub placements: &'a dyn Fn(&PluginId) -> Vec<PlacementRecord>,
+    pub placements: &'a [PlacementRecord],
 }
 
 /// The targets one action shows on in one project (state not applied): every terminal of the project, the plugin's own
-/// views there (of the declared view only, when it names one), the project itself; typed overlays are not placed yet.
+/// views there (of the declared view only, when it names one), the project itself, and the typed overlays of the
+/// action's `overlayType` that any plugin opened there (a type the action's plugin may use; none without a type).
 pub fn targets_in(record: &PluginRecord, decl: &ActionDecl, project: &ProjectId, w: &World) -> Vec<ActionTarget> {
     if !record.on.contains(project) {
         return Vec::new();
@@ -66,9 +67,10 @@ pub fn targets_in(record: &PluginRecord, decl: &ActionDecl, project: &ProjectId,
                 out.extend(w.terminals.iter().filter(|t| &t.project == project).map(|t| ActionTarget::Terminal(t.id)))
             }
             ActionTargetKind::View => {
-                let mut own: Vec<_> = (w.placements)(&record.id)
-                    .into_iter()
-                    .filter(|p| !p.settings && p.project.as_ref() == Some(project))
+                let mut own: Vec<_> = w
+                    .placements
+                    .iter()
+                    .filter(|p| p.plugin == record.id && !p.settings && p.project.as_ref() == Some(project))
                     .filter(|p| decl.view.as_ref().is_none_or(|v| *v == p.view))
                     .map(|p| p.id)
                     .collect();
@@ -76,7 +78,25 @@ pub fn targets_in(record: &PluginRecord, decl: &ActionDecl, project: &ProjectId,
                 out.extend(own.into_iter().map(ActionTarget::View));
             }
             ActionTargetKind::Project => out.push(ActionTarget::Project(project.clone())),
-            ActionTargetKind::Overlay => {}
+            ActionTargetKind::Overlay => {
+                let Some(kind) = decl.overlay_type.as_deref().filter(|k| super::views::typed::may_use(record, k))
+                else {
+                    continue;
+                };
+                let mut typed: Vec<_> = w
+                    .placements
+                    .iter()
+                    .filter(|p| p.project.as_ref() == Some(project))
+                    .filter_map(|p| p.overlay.as_ref().filter(|o| o.kind == kind).map(|o| (p.id, o.clone())))
+                    .collect();
+                typed.sort_by_key(|(id, _)| *id);
+                for (_, data) in typed {
+                    let target = ActionTarget::Overlay(data);
+                    if !out.contains(&target) {
+                        out.push(target);
+                    }
+                }
+            }
         }
     }
     out
@@ -211,9 +231,14 @@ impl Live {
         });
     }
 
+    /// Every terminal and every plugin's placements, now.
+    fn now(&self) -> (Vec<TerminalRecord>, Vec<PlacementRecord>) {
+        let placements = self.records.plugins().iter().flat_map(|r| self.placements.placements_of(&r.id)).collect();
+        (self.model.terminal_records(), placements)
+    }
+
     fn world_infos(&self, sets: &HashMap<Key, Set>) -> BTreeMap<Key, (ActionInfo, Vec<ProjectId>)> {
-        let terminals = self.model.terminal_records();
-        let placements = |id: &PluginId| self.placements.placements_of(id);
+        let (terminals, placements) = self.now();
         let w = World { terminals: &terminals, placements: &placements };
         let mut out = BTreeMap::new();
         for record in self.records.plugins() {
@@ -278,8 +303,7 @@ impl Live {
 
     /// One action's targets in a project, each with its state now.
     fn shown_in(&self, record: &PluginRecord, decl: &ActionDecl, project: &ProjectId) -> Vec<ActionTargetState> {
-        let terminals = self.model.terminal_records();
-        let placements = |id: &PluginId| self.placements.placements_of(id);
+        let (terminals, placements) = self.now();
         let w = World { terminals: &terminals, placements: &placements };
         let key = (record.id.clone(), decl.id.clone());
         let inner = self.inner.lock().expect("actions lock");

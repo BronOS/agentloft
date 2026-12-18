@@ -162,7 +162,7 @@ impl Live {
             backend,
             dirty,
             hosts: decl.hosts.clone(),
-            overlay_type: None,
+            overlay_type: r.overlay.clone(),
             opener: None,
             keys: decl.keys.clone(),
         })
@@ -307,6 +307,9 @@ impl Views for Live {
             ViewHost::Settings => return Err(bad("a settings view is on the plugin's settings page")),
         };
         let title = p.title.as_deref().map(|t| words(t, MAX_TITLE, "a title")).transpose()?;
+        if let Some(typed) = &p.overlay {
+            super::typed::check_open(&record, decl, p.host, typed)?;
+        }
         let overlay = matches!(spot, Spot::Overlay { .. });
         if overlay {
             let now = self.clock.now();
@@ -325,6 +328,7 @@ impl Views for Live {
             title,
             hosts: decl.hosts.clone(),
             spot,
+            overlay: p.overlay,
         };
         let opened = self.placements.open_placement(new);
         if overlay && !matches!(opened, Ok(Opened::New(_))) {

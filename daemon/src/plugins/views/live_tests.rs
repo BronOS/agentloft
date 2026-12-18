@@ -356,3 +356,30 @@ async fn dirty_is_any_clients_mark() {
     w.views.disconnected(ConnectionId(1));
     assert!(!w.views.infos()[0].dirty, "its mark goes with the connection");
 }
+
+#[test]
+fn a_typed_overlay_keeps_the_daemons_data() {
+    let w = world();
+    let mut r = test_record("a", PluginScope::App, &[w.p.0.as_str()], Default::default());
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = serde_json::json!({ "views": [
+        { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "overlay"], "title": "V", "overlayType": "file" }
+    ] });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    w.d.set_plugin(Arc::new(r));
+    let data = agentloft_protocol::OverlayData { kind: "file".into(), data: serde_json::json!({ "path": "a.md" }) };
+    let typed = |host, data: &agentloft_protocol::OverlayData| HostViewsOpenParams {
+        overlay: Some(data.clone()),
+        params: None,
+        ..open(&w, host, None)
+    };
+    let wrong = agentloft_protocol::OverlayData { kind: "file".into(), data: serde_json::json!({ "path": 1 }) };
+    for _ in 0..12 {
+        let e = w.views.open(&key(), typed(ViewHost::Overlay, &wrong)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::BadParams, "a refusal takes no turn of the overlay rate");
+    }
+    assert_eq!(w.views.open(&key(), typed(ViewHost::Tab, &data)).unwrap_err().code, ErrorCode::BadParams);
+    let opened = w.views.open(&key(), typed(ViewHost::Overlay, &data)).unwrap();
+    let info = w.views.infos().into_iter().find(|i| i.placement == opened.placement).unwrap();
+    assert_eq!(info.overlay_type, Some(data));
+}

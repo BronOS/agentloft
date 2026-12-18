@@ -513,6 +513,8 @@ pub struct PlacementRecord {
     pub badge: Option<String>,
     /// A plugin's standing settings placement (S77): memory only, no row and no leaf, owner-only.
     pub settings: bool,
+    /// A typed overlay's type and data, as the daemon checked them when it opened (never what a page says).
+    pub overlay: Option<agentloft_protocol::OverlayData>,
 }
 
 /// A new placement in a project's layout.
@@ -527,6 +529,8 @@ pub struct NewPlacement {
     /// The hosts the view's manifest lists.
     pub hosts: Vec<ViewHost>,
     pub spot: crate::plugins::views::Spot,
+    /// A typed overlay's type and data, already checked.
+    pub overlay: Option<agentloft_protocol::OverlayData>,
 }
 
 /// What opening a placement did.
