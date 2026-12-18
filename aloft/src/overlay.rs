@@ -245,7 +245,7 @@ async fn request(ws: &mut Ws, method: &str, params: Value) -> Result<(Value, Vec
 
 /// The open project whose folder holds `path`, the deepest; folders and the path compared as the file system resolves
 /// them.
-fn holding(projects: &Value, path: &Path) -> Option<String> {
+pub(crate) fn holding(projects: &Value, path: &Path) -> Option<String> {
     let real = |p: &Path| p.canonicalize().or_else(|_| std::path::absolute(p)).unwrap_or_else(|_| p.to_path_buf());
     let path = real(path);
     projects

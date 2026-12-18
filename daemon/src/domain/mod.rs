@@ -8,6 +8,7 @@
 
 mod access;
 pub(crate) mod layouts;
+pub mod plugins;
 mod projects;
 pub(crate) mod settings;
 mod terminals;
@@ -295,7 +296,7 @@ struct Wired {
 
 /// The domain over the store. One per daemon: `open` holds the data folder's lock.
 pub struct SqlDomains {
-    store: Store,
+    store: Arc<Store>,
     mem: RwLock<Mem>,
     emit: Mutex<()>,
     wired: OnceLock<Wired>,
@@ -330,7 +331,13 @@ impl SqlDomains {
                     .try_for_each(|p| layouts::save(tx, p, &mem.layouts.get(p).cloned().unwrap_or_default().layout))
             })?;
         }
-        Ok(SqlDomains { store, mem: RwLock::new(mem), emit: Mutex::new(()), wired: OnceLock::new(), clock })
+        Ok(SqlDomains {
+            store: Arc::new(store),
+            mem: RwLock::new(mem),
+            emit: Mutex::new(()),
+            wired: OnceLock::new(),
+            clock,
+        })
     }
 
     /// Where events go and where tab states come from. Set once, before the daemon listens (a second call panics);

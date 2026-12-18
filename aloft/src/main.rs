@@ -4,7 +4,9 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft overlay [--size 40-100] [--title <t>] [--project <path>] [--wait [--button id=Label]...] -- <argv...>
        aloft overlay [...] --agent <id> [--model <m>] [--effort <e>]
        aloft overlay close <terminal>
-       aloft service install [--daemon <path>] | uninstall | status";
+       aloft service install [--daemon <path>] | uninstall | status
+       aloft plugin link|install|list|status|log|restart|enable|disable|uninstall ... (aloft plugin for more)
+       aloft <command> [args...]   a plugin's own command";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -17,7 +19,38 @@ async fn main() {
             std::process::exit(code);
         }
         Some("service") => service(&args[1..]),
+        Some("plugin") => plugin(&args[1..]).await,
+        Some(name) if !aloft::CORE_COMMANDS.contains(&name) => command(name, &args[1..]).await,
         _ => fail(USAGE),
+    }
+}
+
+async fn plugin(args: &[String]) {
+    let cmd = aloft::plugin::parse(args).unwrap_or_else(|usage| {
+        eprintln!("{usage}");
+        std::process::exit(2)
+    });
+    let (socket, token) = daemon();
+    let mut out = std::io::stdout();
+    if let Err(e) = aloft::plugin::execute(cmd, &socket, &token, &mut out, &mut aloft::plugin::Terminal).await {
+        fail(&e);
+    }
+}
+
+/// A plugin's command; usage when no plugin has one by that name.
+async fn command(name: &str, args: &[String]) {
+    if !aloft::command::is_command_name(name) {
+        fail(USAGE);
+    }
+    let (socket, token) = daemon();
+    let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+    match aloft::command::fall_through(&socket, &token, name, args, &mut out, &mut err).await {
+        Ok(Some(code)) => std::process::exit(code),
+        Ok(None) => fail(USAGE),
+        Err(e) => {
+            eprintln!("{USAGE}");
+            fail(&e);
+        }
     }
 }
 

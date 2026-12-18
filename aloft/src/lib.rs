@@ -15,8 +15,15 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
+pub mod base64;
+pub mod command;
 pub mod overlay;
+pub mod plugin;
 pub mod service;
+
+/// The names `aloft` keeps for itself: no plugin command may take one. One list, in the protocol crate, which the
+/// manifest's check reads too.
+pub use agentloft_protocol::CORE_COMMANDS;
 
 /// Every wait on the daemon is bounded.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
@@ -147,9 +154,14 @@ fn describe(answer: &Value) -> String {
 
 /// One request; its result, or the daemon's error in words.
 pub async fn call(ws: &mut Ws, method: &str, params: Value) -> Result<Value, String> {
+    call_with(ws, method, params, ANSWER_WAIT).await
+}
+
+/// One request that may take longer than most (a method with its own limit): its result, or the daemon's error.
+pub async fn call_with(ws: &mut Ws, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
     send(ws, &json!({"type": "request", "id": 1, "method": method, "params": params})).await?;
     loop {
-        let answer = next(ws, Some(ANSWER_WAIT)).await?;
+        let answer = next(ws, Some(wait)).await?;
         if answer["id"] != 1 {
             continue;
         }
@@ -190,9 +202,24 @@ mod tests {
             ("lib.rs", include_str!("lib.rs")),
             ("main.rs", include_str!("main.rs")),
             ("overlay.rs", include_str!("overlay.rs")),
+            ("plugin.rs", include_str!("plugin.rs")),
+            ("command.rs", include_str!("command.rs")),
+            ("base64.rs", include_str!("base64.rs")),
         ];
         for (file, text) in files {
             assert!(!text.contains(spawn), "{file} starts a process");
+        }
+    }
+
+    /// Every word `aloft` answers itself is a reserved command, so a plugin's command can never shadow one.
+    #[test]
+    fn aloft_arms_are_core_commands() {
+        let main = include_str!("main.rs");
+        let arms: Vec<&str> =
+            main.split("Some(\"").skip(1).filter_map(|rest| rest.split_once("\")").map(|(word, _)| word)).collect();
+        assert!(arms.contains(&"open") && arms.contains(&"plugin"), "{arms:?}");
+        for arm in arms {
+            assert!(super::CORE_COMMANDS.contains(&arm), "{arm} is answered by aloft but not reserved");
         }
     }
 }
