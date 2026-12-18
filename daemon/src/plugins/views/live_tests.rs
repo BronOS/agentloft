@@ -357,6 +357,33 @@ async fn a_page_attached_to_a_failed_backend_connects_when_one_is_ready() {
     assert_eq!(w.hosts.held.lock().unwrap().len(), 1, "one hold");
 }
 
+/// The backends' changes come on a bounded channel: a follower that lags missed some, so it reads every backend's
+/// state instead. A lost `ready` still connects the page that waits for it.
+#[tokio::test]
+async fn a_lagging_follower_reads_the_backends_state() {
+    use agentloft_protocol::{HostChangedData, HostState};
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.hosts.reply("view.connect", Err(agentloft_protocol::WireError::new(ErrorCode::Unavailable, "failed")));
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    settle().await;
+    w.hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    let (tx, rx) = tokio::sync::broadcast::channel(1);
+    w.views.follow_hosts(rx);
+    // Its ready is lost behind another plugin's change.
+    w.hosts.statuses.lock().unwrap().insert(PluginId("a".into()), vec![host_status(HostState::Ready, 0)]);
+    tx.send(HostChangedData { plugin: PluginId("a".into()), host: host_status(HostState::Ready, 0) }).unwrap();
+    tx.send(HostChangedData { plugin: PluginId("other".into()), host: host_status(HostState::Ready, 0) }).unwrap();
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let connects = calls(&w)
+        .iter()
+        .filter(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == mine.instance))
+        .count();
+    assert_eq!(connects, 2, "connected after the lag");
+}
+
 /// A placement's handle belongs to the run that took it: sub ids start again at 1 on each run, so a new run's watch
 /// can have the old handle's id. A re-take by key after a restart gets a handle of the new run, and a close signals
 /// only the run that holds the handle; the new run's watch stays open.

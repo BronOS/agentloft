@@ -211,12 +211,25 @@ impl Live {
             loop {
                 let change = match changes.recv().await {
                     Ok(change) => change,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    // Some changes were missed: every backend's state now stands for them.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        me.resync_hosts();
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
                 me.host_changed(&change);
             }
         });
+    }
+
+    /// Each backend's state as it is now, as if just told: what a follower that lagged missed.
+    fn resync_hosts(&self) {
+        for record in self.records.plugins() {
+            for host in self.hosts.status(&record.id) {
+                self.host_changed(&HostChangedData { plugin: record.id.clone(), host });
+            }
+        }
     }
 
     fn host_changed(&self, change: &HostChangedData) {

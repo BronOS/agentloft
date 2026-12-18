@@ -215,6 +215,8 @@ pub struct RecordingHosts {
     pub cold: AtomicBool,
     /// The backends each hold was taken on.
     pub held: Mutex<Vec<HostKey>>,
+    /// What `status` answers, by plugin (none: no backends).
+    pub statuses: Mutex<HashMap<PluginId, Vec<HostStatus>>>,
 }
 
 /// A call's kind, as the wire names it (`view.connect`, `command`, …).
@@ -282,8 +284,8 @@ impl Hosts for RecordingHosts {
         self.held.lock().expect("held").push(key.clone());
         Ok(HoldGuard::new(|| {}))
     }
-    fn status(&self, _: &PluginId) -> Vec<HostStatus> {
-        Vec::new()
+    fn status(&self, plugin: &PluginId) -> Vec<HostStatus> {
+        self.statuses.lock().expect("statuses").get(plugin).cloned().unwrap_or_default()
     }
     fn changes(&self) -> broadcast::Receiver<agentloft_protocol::HostChangedData> {
         broadcast::channel(1).1

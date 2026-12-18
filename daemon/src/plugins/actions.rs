@@ -264,6 +264,19 @@ impl Live {
         }
     }
 
+    /// Clears the state of every backend that is not running now: what a follower that lagged missed.
+    fn resync_hosts(&self) {
+        let plugins: std::collections::BTreeSet<PluginId> =
+            self.inner.lock().expect("actions lock").sets.keys().map(|(p, _)| p.clone()).collect();
+        for plugin in plugins {
+            for host in self.hosts.status(&plugin) {
+                if !matches!(host.state, HostState::Starting | HostState::Ready) {
+                    self.ended(&HostKey { plugin: plugin.clone(), project: host.project });
+                }
+            }
+        }
+    }
+
     /// Clears a backend's state when it stops, crashes or is gone (D83), while the runtime lives.
     pub fn follow_hosts(self: &Arc<Self>, mut changes: tokio::sync::broadcast::Receiver<HostChangedData>) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
@@ -272,7 +285,12 @@ impl Live {
             loop {
                 let change = match changes.recv().await {
                     Ok(change) => change,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    // Some changes were missed: every backend's state now stands for them.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let Some(me) = me.upgrade() else { return };
+                        me.resync_hosts();
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
                 if matches!(change.host.state, HostState::Starting | HostState::Ready) {
