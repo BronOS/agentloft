@@ -111,6 +111,7 @@ impl Projects for SqlDomains {
             record
         };
         self.send::<ProjectChanged>(&record.info());
+        self.project_seq.send_modify(|n| *n += 1);
         Ok(record)
     }
 
@@ -142,6 +143,7 @@ impl Projects for SqlDomains {
             p
         };
         self.send::<ProjectChanged>(&record.info());
+        self.project_seq.send_modify(|n| *n += 1);
         Ok(record)
     }
 
@@ -198,6 +200,7 @@ impl Projects for SqlDomains {
             menu_changed
         };
         self.send::<ProjectRemoved>(&ProjectRemovedData { project: id.clone() });
+        self.project_seq.send_modify(|n| *n += 1);
         self.send_access();
         if menu_changed {
             let s = self.read().settings.clone();
@@ -321,6 +324,20 @@ mod tests {
         assert_eq!(after.projects[0].name, "Renamed");
         assert_eq!((after.projects[0].color, after.projects[0].open), (ProjectColor::Red, false));
         assert_eq!(after.projects[1].color, ProjectColor::ALL[1], "the next colour not in use");
+    }
+
+    #[test]
+    fn each_project_event_ticks_the_project_changes() {
+        let d = domains();
+        let changes = d.project_changes();
+        let folder = tempfile::tempdir().unwrap();
+        let p = d.add(folder.path().to_path_buf()).unwrap();
+        assert_eq!(*changes.borrow(), 1, "added");
+        d.update(&p.id, ProjectChange { name: Some("x".into()), color: None, open: Some(false) }).unwrap();
+        assert_eq!(*changes.borrow(), 2, "renamed and closed");
+        d.retire(&p.id).unwrap();
+        d.remove(&p.id).unwrap();
+        assert_eq!(*changes.borrow(), 3, "removed");
     }
 
     #[test]

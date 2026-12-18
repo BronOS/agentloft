@@ -75,6 +75,7 @@ fn rig() -> Rig {
             s2.lock().unwrap().events.push((key.clone(), event.clone()));
             Act::Reply(Ok(json!({})))
         }
+        CallPayload::Action { action, .. } if action == "wait" => Act::Ignore,
         _ => Act::Reply(Ok(json!({}))),
     });
     let wire = Arc::new(DirectWire::default());
@@ -295,4 +296,42 @@ async fn an_event_reaches_running_users_and_starts_none() {
     r.call(cal, "host.services.emit", to).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(r.seen.lock().unwrap().events.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_guest_cause_holds_down_a_service_chain() {
+    let r = rig();
+    // A guest's act is pending at inbox.
+    let guest = CallFrom {
+        principal: FromPrincipal::Guest { access: agentloft_protocol::GuestAccess::Read },
+        client: Some(7),
+        project: Some(ProjectId("p1".into())),
+        chain: Vec::new(),
+        guest: None,
+    };
+    let (sup, k) = (r.sup.clone(), key(INBOX, Some("p1")));
+    let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
+    tokio::spawn(async move { sup.call(k, what, Some(guest), Instant::now() + Duration::from_secs(60)).await });
+    let mut cause = None;
+    for _ in 0..10_000 {
+        cause = (1..20).find(|n| r.sup.pending(&key(INBOX, Some("p1")), agentloft_protocol::CallId(*n)).is_some());
+        if cause.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let cause = cause.expect("the guest's call is pending");
+    // Made for it, inbox's service call reaches the provider with the guest's access and client; the principal is
+    // still inbox, and the provider's backend is narrowed as for the guest.
+    let params = json!({"name": "calendar", "method": "today", "args": {}});
+    r.start(inbox(), "host.services.call", params.clone(), Some(cause)).await.unwrap().unwrap();
+    let from = r.seen.lock().unwrap().calls[0].1.clone().unwrap();
+    assert_eq!(from.principal, FromPrincipal::Plugin { plugin: PluginId(INBOX.into()) });
+    assert_eq!((from.guest, from.client), (Some(agentloft_protocol::GuestAccess::Read), Some(7)));
+    assert_eq!(crate::access::Cause::of(&from), crate::access::Cause::Guest);
+    // Inbox's own call carries none of it.
+    r.call(inbox(), "host.services.call", params).await.unwrap();
+    let own = r.seen.lock().unwrap().calls[1].1.clone().unwrap();
+    assert_eq!((own.guest, own.client), (None, None));
+    assert_eq!(crate::access::Cause::of(&own), crate::access::Cause::Plugin);
 }

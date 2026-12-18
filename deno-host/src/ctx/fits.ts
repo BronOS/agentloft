@@ -3,7 +3,7 @@
 // factory the core calls (its Rpc and host.ready's answer).
 // Nothing imports it at run time; the SDK's tests type-check it with the pinned Deno.
 
-import type { CreateContext } from '../main.ts'
-import { createContext } from './index.ts'
+import type { CreateContext } from "../main.ts";
+import { createContext } from "./index.ts";
 
-export const fits: CreateContext = createContext
+export const fits: CreateContext = createContext;

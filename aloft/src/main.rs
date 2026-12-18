@@ -47,10 +47,7 @@ async fn command(name: &str, args: &[String]) {
     match aloft::command::fall_through(&socket, &token, name, args, &mut out, &mut err).await {
         Ok(Some(code)) => std::process::exit(code),
         Ok(None) => fail(USAGE),
-        Err(e) => {
-            eprintln!("{USAGE}");
-            fail(&e);
-        }
+        Err(e) => fail(&e),
     }
 }
 

@@ -50,7 +50,8 @@ pub fn register(r: &mut Router<State>) {
             let record = record_of(&s, &key).map_err(HandlerError)?;
             let base = s.plugins.work.base_env().await;
             let fenced = fenced(&s, &record);
-            let path = match resolve(&record, &p.name, base, &fenced) {
+            let granted = setting_programs(&s, &key, None);
+            let path = match resolve(&record, &granted, &p.name, base, &fenced) {
                 Ok(path) => Some(path.to_string_lossy().into_owned()),
                 Err(e) if e.reason.as_deref() == Some("notFound") => None,
                 Err(e) => return Err(HandlerError(e)),
@@ -85,10 +86,34 @@ fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
     out
 }
 
+/// The programs a plugin's `program` and `argv` settings grant in `project` (its own value, else the app's), by key:
+/// what the owner saved with `plugin.settings.grant`. None while the registry has no manager.
+fn setting_programs(s: &State, key: &HostKey, project: Option<&ProjectId>) -> Vec<(String, String)> {
+    let Some(manager) = s.plugins.registry.manager() else { return Vec::new() };
+    let project = project.or(key.project.as_ref()).map(|p| p.0.as_str());
+    manager
+        .settings
+        .granted(&key.plugin.0, project)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, g)| g.kind == crate::plugins::settings::GrantKind::Program)
+        .map(|(k, g)| (k, g.value))
+        .collect()
+}
+
 /// The program `name` (`argv[0]`) names, if the run list has it: a name on the login PATH, an absolute entry as it is.
-/// `$setting:` entries are not run yet.
-fn resolve(record: &PluginRecord, name: &str, base: &BaseEnv, fenced: &[PathBuf]) -> Result<PathBuf, WireError> {
-    let listed = record.manifest.capabilities.run.iter().any(|e| !e.starts_with("$setting:") && e == name);
+/// A `$setting:<key>` entry covers the programs that key's saved value grants (`granted`: key and program).
+fn resolve(
+    record: &PluginRecord,
+    granted: &[(String, String)],
+    name: &str,
+    base: &BaseEnv,
+    fenced: &[PathBuf],
+) -> Result<PathBuf, WireError> {
+    let listed = record.manifest.capabilities.run.iter().any(|e| match e.strip_prefix("$setting:") {
+        Some(key) => granted.iter().any(|(k, program)| k == key && program == name),
+        None => e == name,
+    });
     if !listed {
         return Err(refused("the program is not on the plugin's run list").because("notListed"));
     }
@@ -144,7 +169,8 @@ async fn ready(
     let record = record_of(s, &key)?;
     let name = argv.first().ok_or_else(|| WireError::new(ErrorCode::BadParams, "argv names the program"))?;
     let base = s.plugins.work.base_env().await;
-    let path = resolve(&record, name, base, &fenced(s, &record))?;
+    let granted = setting_programs(s, &key, project);
+    let path = resolve(&record, &granted, name, base, &fenced(s, &record))?;
     let cwd = cwd_of(s, &key, project, cwd)?;
     let data =
         s.plugins.registry.data_dir(&key.plugin, key.project.as_ref()).ok_or_else(|| refused("no data folder"))?;

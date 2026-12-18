@@ -43,6 +43,8 @@ pub(crate) struct Folders {
     pub project: Mutex<HashMap<String, Granted>>,
     pub settings: Mutex<HashMap<String, Granted>>,
     pub records: Mutex<HashMap<String, Arc<crate::plugins::record::PluginRecord>>>,
+    /// Hosts an owner saved in the plugin's `$setting:` host fields.
+    pub saved_hosts: Mutex<Vec<String>>,
 }
 
 impl Registry for Folders {
@@ -75,6 +77,14 @@ impl Registry for Folders {
     }
     fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         Registry::changes(&NotBuilt)
+    }
+    fn net_hosts(&self, id: &PluginId, _: Option<&ProjectId>) -> Vec<String> {
+        let net = self.record(id).map(|r| r.manifest.capabilities.net.clone()).unwrap_or_default();
+        let mut hosts = crate::plugins::ports::literal_hosts(&net);
+        if net.iter().any(|h| h.starts_with("$setting:")) {
+            hosts.extend(self.saved_hosts.lock().unwrap().iter().cloned());
+        }
+        hosts
     }
 }
 
@@ -170,6 +180,7 @@ pub(crate) struct Rig {
     pub router: Router<State>,
     pub dir: tempfile::TempDir,
     pub folders: Arc<Folders>,
+    pub plugin: &'static str,
     pub streams: Arc<MemStreams>,
     pub hosts: Arc<RunningHosts>,
 }
@@ -196,6 +207,17 @@ pub(crate) fn rig_full(
     rights: Rights,
     more: impl FnOnce(&mut crate::plugins::Hub) + Send + 'static,
 ) -> Rig {
+    rig_as("a", knobs, rights, more)
+}
+
+/// As [`rig_full`], the backend being `plugin` in `p1`: a test that fills the process's per-backend counters runs
+/// as its own backend, so no other test meets them.
+pub(crate) fn rig_as(
+    plugin: &'static str,
+    knobs: crate::plugins::knobs::Knobs,
+    rights: Rights,
+    more: impl FnOnce(&mut crate::plugins::Hub) + Send + 'static,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("project")).unwrap();
     std::fs::create_dir_all(dir.path().join("notes")).unwrap();
@@ -208,8 +230,8 @@ pub(crate) fn rig_full(
         .lock()
         .unwrap()
         .insert("notes".into(), Granted { path: real("notes"), write: false, also: vec![] });
-    let record = crate::plugins::record::test_record("a", PluginScope::Project, &["p1"], rights);
-    folders.records.lock().unwrap().insert("a".into(), Arc::new(record.clone()));
+    let record = crate::plugins::record::test_record(plugin, PluginScope::Project, &["p1"], rights);
+    folders.records.lock().unwrap().insert(plugin.into(), Arc::new(record.clone()));
     let streams = Arc::new(MemStreams::default());
     let hosts = Arc::new(RunningHosts::default());
     let data = real("data");
@@ -229,7 +251,7 @@ pub(crate) fn rig_full(
     fake.mem.set_plugin(Arc::new(record));
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { state: fake.state, router, dir, folders, streams, hosts }
+    Rig { state: fake.state, router, dir, folders, streams, hosts, plugin }
 }
 
 pub(crate) fn rig() -> Rig {
@@ -238,12 +260,12 @@ pub(crate) fn rig() -> Rig {
 
 impl Rig {
     pub fn caller(&self) -> Caller {
-        let who = crate::state::plugin("a", Some("p1"));
+        let who = crate::state::plugin(self.plugin, Some("p1"));
         Caller::new(who.clone(), ConnectionId(7), Outbox::new(who, self.state.clone(), Limits::default()))
     }
 
     pub fn key(&self) -> HostKey {
-        HostKey { plugin: PluginId("a".into()), project: Some(ProjectId("p1".into())) }
+        HostKey { plugin: PluginId(self.plugin.into()), project: Some(ProjectId("p1".into())) }
     }
 
     /// A call as the backend makes it, for its own work or for a pending call's cause.
@@ -318,6 +340,7 @@ async fn a_guest_cause_cannot_write_or_sign_in() {
         client: Some(3),
         project: None,
         chain: vec![],
+        guest: None,
     };
     r.hosts.inner.pend(r.key(), CallId(41), guest);
     let read = r.call_for("host.files.read", json!({"root": project(), "path": "a.md"}), Some(41)).await;
@@ -610,7 +633,8 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     let alone = r.call("host.oauth.authorize", json!({"provider": provider})).await;
     assert_eq!(code(alone), (ErrorCode::Unavailable, Some("noClient".into())), "no owner's act behind it");
 
-    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+    let owner =
+        CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![], guest: None };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
     assert_eq!(token["accessToken"], "ACCESS-TOKEN-1");
@@ -631,6 +655,30 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     assert_eq!(code(gone), (ErrorCode::Refused, Some("notFound".into())));
 }
 
+/// A provider host the plugin's `net` grant holds only through a saved `$setting:` host is in reach once an owner
+/// saved it, and not before.
+#[tokio::test]
+async fn a_saved_host_is_in_the_sign_in_reach() {
+    let (r, provider, _browser, _turn) = signing_rig(Arc::new(MemSecrets::default())).await;
+    let at =
+        provider["tokenUrl"].as_str().unwrap().trim_start_matches("http://").trim_end_matches("/token").to_string();
+    let mut record = (*r.folders.records.lock().unwrap()["a"]).clone();
+    let mut manifest = (*record.manifest).clone();
+    manifest.capabilities.net = vec!["$setting:server".into()];
+    record.manifest = Arc::new(manifest);
+    r.folders.records.lock().unwrap().insert("a".into(), Arc::new(record));
+    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+
+    r.hosts.inner.pend(r.key(), CallId(5), owner.clone());
+    let before = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await;
+    assert_eq!(code(before), (ErrorCode::Refused, Some("notAllowed".into())), "nothing saved yet");
+
+    r.folders.saved_hosts.lock().unwrap().push(at);
+    r.hosts.inner.pend(r.key(), CallId(6), owner);
+    let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(6)).await.unwrap();
+    assert_eq!(token["accessToken"], "ACCESS-TOKEN-1");
+}
+
 /// The daemon's own secret store: after a sign-in and a refresh, no file in the data folder holds the refresh token,
 /// the client secret or an access token in the clear (they are sealed), and the store's port still reads them back.
 #[tokio::test]
@@ -638,7 +686,8 @@ async fn a_sign_in_leaves_no_token_in_the_clear_on_disk() {
     let data = tempfile::tempdir().unwrap();
     let store = crate::plugins::secret_store::shared(data.path());
     let (r, provider, _browser, _turn) = signing_rig(store.clone()).await;
-    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+    let owner =
+        CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![], guest: None };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
     let fresh = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await.unwrap();
@@ -666,4 +715,39 @@ async fn a_sign_in_leaves_no_token_in_the_clear_on_disk() {
     };
     let kept = crate::plugins::ports::SecretStore::get(&*store, &key).unwrap().expect("the grant is in the store");
     assert!(kept.contains("RT-SECRET"));
+}
+
+/// A backend's file caps: the 17th call in flight is `limited/busy` and the 129th watched folder `limited`, each
+/// passing again once one ends; a listing pages at 1,000, and a page above that is refused.
+#[tokio::test]
+async fn files_caps() {
+    let r = rig_as("caps", Default::default(), rights(), |_| {});
+    let key = slot_key(&r.key());
+    let root = json!({"kind": "project", "project": "p1"});
+    std::fs::write(r.path("project/f"), "x").unwrap();
+    let read = || r.call("host.files.read", json!({"root": root, "path": "f"}));
+
+    let running: Vec<_> = (0..FILES_IN_FLIGHT).map(|_| IN_FLIGHT.try_take(&key).expect("a slot")).collect();
+    let err = read().await.unwrap_err();
+    assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Limited, Some("busy")), "{err:?}");
+    drop(running);
+    read().await.unwrap();
+
+    let watch = || r.call("host.files.watch", json!({"root": root, "path": ""}));
+    let watching: Vec<_> =
+        (0..crate::plugins::watch::WATCH_MAX).map(|_| WATCHES.try_take(&key).expect("a slot")).collect();
+    let err = watch().await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Limited, "{err:?}");
+    drop(watching);
+    watch().await.unwrap();
+
+    for i in 0..1_001 {
+        std::fs::write(r.path(&format!("project/n{i:04}")), "").unwrap();
+    }
+    let page = r.call("host.files.list", json!({"root": root, "path": ""})).await.unwrap();
+    assert_eq!(page["entries"].as_array().unwrap().len(), 1_000);
+    assert!(page["next"].is_string(), "a next page");
+    let above = r.call("host.files.list", json!({"root": root, "path": "", "limit": 1_001})).await;
+    let err = above.expect_err("a page above 1,000 is refused");
+    assert_ne!(err.code, ErrorCode::Failed, "a cap's own refusal: {err:?}");
 }

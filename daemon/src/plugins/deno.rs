@@ -203,6 +203,11 @@ pub fn import_map(dirs: &Dirs) -> Result<String, Refusal> {
 
 /// A host as Deno's `--allow-net` takes it, lower-cased: a DNS name of letters, digits and hyphens with at least one
 /// dot and a last label that is not all digits (so never an address), and an optional port.
+/// Whether Deno's allow list takes `entry` as a host.
+pub(crate) fn host_ok(entry: &str) -> bool {
+    host(entry).is_ok()
+}
+
 fn host(entry: &str) -> Result<String, Refusal> {
     let bad = || Refusal::BadHost(entry.to_string());
     let (name, port) = match entry.rsplit_once(':') {

@@ -152,7 +152,7 @@ async fn every_other_method_refuses_an_agent() {
             agentloft_protocol::Capability::Connected | agentloft_protocol::Capability::CommandRun
         ) {
             // The grant lets it through; a command that does not exist is still refused as a missing target.
-            let missing_target = answer["error"]["message"] == "no such command";
+            let missing_target = answer["error"]["reason"] == "notFound";
             assert!(!refused(&answer) || missing_target, "{}: {answer}", m.name);
         } else {
             assert!(refused(&answer), "{}: {answer}", m.name);
