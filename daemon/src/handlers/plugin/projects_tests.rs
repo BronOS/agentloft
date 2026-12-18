@@ -2,14 +2,19 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agentloft_protocol as proto;
 use agentloft_protocol::{ActionTarget, CallPayload, PluginId, PluginScope, ProjectId, WireError};
 use serde_json::{Value, json};
 
 use crate::access::Identity;
 use crate::outbox::{Limits, Outbox};
 use crate::plugins::host_fake::{Act, DirectWire, FakeLaunch, ManyRecords, Script};
-use crate::plugins::ports::{HostKey, Hosts, PluginRecords as _, Views};
+use agentloft_protocol::{
+    HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo,
+    ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
+};
+
+use crate::plugins::fake::NotBuilt;
+use crate::plugins::ports::{Attacher, HostKey, Hosts, PluginRecords as _, Views};
 use crate::plugins::record::test_record;
 use crate::plugins::supervisor::{Supervisor, Timings};
 use crate::router::{Answer, Ask, Caller, ConnectionId, Router};
@@ -21,50 +26,43 @@ const PROJ: &str = "dev.example.proj";
 /// An owner client shows a view in these projects.
 struct Shown(BTreeSet<ProjectId>);
 
-/// Every other method is the stand-in's.
-const NO: crate::plugins::fake::NotBuilt = crate::plugins::fake::NotBuilt;
-
 impl Views for Shown {
     fn shown_projects(&self) -> BTreeSet<ProjectId> {
         self.0.clone()
     }
     fn removed(&self, _: &PluginId) {}
-    fn open(&self, by: &HostKey, p: proto::HostViewsOpenParams) -> Result<proto::HostViewsOpenResult, WireError> {
-        NO.open(by, p)
+    fn open(&self, k: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
+        NotBuilt.open(k, p)
     }
-    fn close(&self, placement: proto::PlacementId, how: &str) -> Result<(), WireError> {
-        NO.close(placement, how)
+    fn close(&self, p: PlacementId, how: &str) -> Result<(), WireError> {
+        NotBuilt.close(p, how)
     }
-    fn raise(&self, placement: proto::PlacementId) -> Result<(), WireError> {
-        NO.raise(placement)
+    fn raise(&self, p: PlacementId) -> Result<(), WireError> {
+        NotBuilt.raise(p)
     }
-    fn set(&self, p: proto::HostViewsSetParams) -> Result<(), WireError> {
-        NO.set(p)
+    fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
+        NotBuilt.set(p)
     }
-    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<proto::PlacementInfo> {
-        NO.list(plugin, view, project)
+    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+        NotBuilt.list(plugin, view, project)
     }
-    fn attach(
-        &self,
-        who: crate::plugins::ports::Attacher,
-        placement: proto::PlacementId,
-    ) -> Result<proto::ViewAttachResult, WireError> {
-        NO.attach(who, placement)
+    fn attach(&self, who: Attacher, p: PlacementId) -> Result<ViewAttachResult, WireError> {
+        NotBuilt.attach(who, p)
     }
-    fn detach(&self, c: ConnectionId, placement: proto::PlacementId, i: proto::InstanceId) -> Result<(), WireError> {
-        NO.detach(c, placement, i)
+    fn detach(&self, c: ConnectionId, p: PlacementId, i: InstanceId) -> Result<(), WireError> {
+        NotBuilt.detach(c, p, i)
     }
-    fn shown(&self, c: ConnectionId, p: &proto::ViewShownParams) -> Result<(), WireError> {
-        NO.shown(c, p)
+    fn shown(&self, c: ConnectionId, p: &ViewShownParams) -> Result<(), WireError> {
+        NotBuilt.shown(c, p)
     }
-    fn dirty(&self, c: ConnectionId, p: &proto::ViewDirtyParams) -> Result<(), WireError> {
-        NO.dirty(c, p)
+    fn dirty(&self, c: ConnectionId, p: &ViewDirtyParams) -> Result<(), WireError> {
+        NotBuilt.dirty(c, p)
     }
     fn disconnected(&self, c: ConnectionId) {
-        NO.disconnected(c)
+        NotBuilt.disconnected(c)
     }
-    fn infos(&self) -> Vec<proto::ViewInfo> {
-        NO.infos()
+    fn infos(&self) -> Vec<ViewInfo> {
+        NotBuilt.infos()
     }
 }
 
