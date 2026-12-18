@@ -75,8 +75,8 @@ export default definePlugin({
     hold.dispose()
 
     const watch = await ctx.storage.app.watch((event) => {
-      if (event.kind === 'snapshot') ctx.log.debug('keys', { n: event.entries.length })
-      else ctx.log.debug('changed', { key: event.key, gone: event.entry === undefined })
+      if (event.kind === 'snapshot') ctx.log.debug('keys', { n: event.keys.length })
+      else ctx.log.debug('changed', { key: event.key, gone: event.revision === undefined })
     }, { prefix: 'cache/' })
     using _ = watch
   },

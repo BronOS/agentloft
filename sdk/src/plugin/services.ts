@@ -21,7 +21,7 @@ export interface UntypedService {
 
 /** Which plugin answers a service in a project, and the contract version it provides. */
 export interface ServiceProvider {
-  readonly provider: PluginId
+  readonly plugin: PluginId
   readonly version: string
 }
 

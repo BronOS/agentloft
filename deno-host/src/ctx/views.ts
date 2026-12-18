@@ -3,11 +3,11 @@ import type { SendOutcome, SendTextRequest, ViewListOptions, ViewOpenOptions, Vi
 import type { From, InstanceId, PlacementId, ProjectId } from '../../../sdk/src/plugin/from.ts'
 import type { CloseHow, RevealOptions, ViewClosed, ViewHandle, ViewInstance } from '../../../sdk/src/plugin/handles.ts'
 import { AgentloftError } from '../../../sdk/src/plugin/errors.ts'
-import { type Host, type Router, bad, checkMessage, logError, outcome } from './host.ts'
+import { type Host, type Router, bad, checkMessage, logError, outcome, toError } from './host.ts'
 
 const HOSTS: readonly string[] = ['tab', 'zone', 'slot', 'overlay', 'settings']
 
-type Placed = { placement: PlacementId; view: string; host: ViewHost; project: ProjectId; key?: string; sub?: number }
+type Placed = { placement: PlacementId; view: string; host: ViewHost; project?: ProjectId; key?: string; sub?: number }
 
 type Live = { instance: InstanceId; placement: PlacementId; view: string; host: ViewHost; from: From; shown: boolean }
 
@@ -32,7 +32,7 @@ export function views(host: Host, router: Router): Views {
       },
       async post(message: Json, options?: CallOptions): Promise<void> {
         checkMessage(message)
-        await host.call('host.views.post', { instance: l.instance, data: message }, options)
+        await host.call('host.views.post', { placement: l.placement, instance: l.instance, data: message }, options)
       },
     }
   }
@@ -85,13 +85,30 @@ export function views(host: Host, router: Router): Views {
       return null
     })
   }
+  // A page's message. With `req` it is a request: the handler's answer (or its error) goes back to that page as a
+  // post with `re`; the call itself is answered with null either way.
   router.all('view.message', async (p) => {
     const l = live.get(p['instance'] as InstanceId)
     if (l === undefined) throw new AgentloftError('unavailable', 'that page is gone', { reason: 'gone' })
+    const req = typeof p['req'] === 'number' ? p['req'] : undefined
     const handler = onMessage.get(l.view)
-    if (handler === undefined) throw new AgentloftError('unavailable', `the view ${l.view} has no message handler`, { reason: 'noHandler' })
-    const answer = await handler((p['data'] ?? null) as Json, instanceOf(l))
-    return answer === undefined ? null : answer
+    let answer: { data: Json } | { error: { code: string; message: string; reason?: string } }
+    try {
+      if (handler === undefined) throw new AgentloftError('unavailable', `the view ${l.view} has no message handler`, { reason: 'noHandler' })
+      const data = await handler((p['data'] ?? null) as Json, instanceOf(l))
+      const out = data === undefined ? null : data
+      if (req !== undefined) checkMessage(out)
+      answer = { data: out }
+    } catch (e) {
+      if (req === undefined) throw e
+      const err = toError(e)
+      answer = { error: { code: err.code, message: err.message, ...(err.reason === undefined ? {} : { reason: err.reason }) } }
+    }
+    if (req !== undefined) {
+      const body = 'data' in answer ? { data: answer.data } : { data: null, error: answer.error }
+      await host.call('host.views.post', { placement: l.placement, instance: l.instance, ...body, re: req })
+    }
+    return null
   })
   router.all('sendText', async (p, from) => {
     const placement = p['placement'] as PlacementId
@@ -120,7 +137,7 @@ export function views(host: Host, router: Router): Views {
       placement: p.placement,
       view: p.view,
       host: p.host,
-      project: p.project,
+      project: p.project as ProjectId,
       closed,
       close: (options) => host.call<void>('host.views.close', { placement: p.placement }, options).then(() => {}),
       raise: (options) => host.call<void>('host.views.raise', { placement: p.placement }, options).then(() => {}),
@@ -129,8 +146,9 @@ export function views(host: Host, router: Router): Views {
         await host.call('host.views.reveal', { placement: p.placement, client: options.client }, options)
       },
       setTitle: (title, options) => set({ title }, options),
-      setBadge: (badge, options) => set({ badge }, options),
-      setMeta: (meta, options) => set({ meta }, options),
+      // Text on the wire; `""` clears.
+      setBadge: (badge, options) => set({ badge: badge === null ? '' : String(badge) }, options),
+      setMeta: (meta, options) => set({ meta: meta ?? '' }, options),
     }
     return p.key === undefined ? h : { ...h, key: p.key }
   }
@@ -153,6 +171,7 @@ export function views(host: Host, router: Router): Views {
           focus: options.focus,
           client: options.client ?? host.rpc.current()?.client,
           overlay: options.overlay,
+          size: options.size,
         },
         options,
       )
@@ -161,7 +180,7 @@ export function views(host: Host, router: Router): Views {
     },
     async list(options?: ViewListOptions): Promise<ViewHandle[]> {
       const r = await host.call<{ placements: Placed[] }>('host.views.list', { view: options?.view, project: options?.project }, options)
-      return r.placements.map(handle)
+      return r.placements.map((p) => handle({ ...p, project: p.project ?? host.project(options?.project) }))
     },
     onMessage(view: string, handler: MessageHandler): Registration {
       if (onMessage.has(view)) throw bad(`the view ${view} has a message handler already: dispose it first`)

@@ -81,7 +81,9 @@ describe('ctx', () => {
     assert.equal(v.key, 'main')
     assert.equal(rpc.of('host.views.open')[0]!.params['project'], 'p1', "a project-scoped plugin's own project")
     await v.setBadge(3)
-    assert.deepEqual(rpc.of('host.views.set')[0]!.params, { placement: 41, badge: 3 })
+    await v.setMeta(null)
+    assert.deepEqual(rpc.of('host.views.set')[0]!.params, { placement: 41, badge: '3' }, 'a badge is text on the wire')
+    assert.deepEqual(rpc.of('host.views.set')[1]!.params, { placement: 41, meta: '' }, 'null clears')
     rpc.signal(sub, { closed: { how: 'person' } })
     assert.deepEqual(await v.closed, { how: 'person' })
 
@@ -89,6 +91,7 @@ describe('ctx', () => {
     rpc.answer('host.terminals.open', { terminal: 5, sub: tsub })
     const t = await ctx.terminals.open({ launch: { argv: ['make'] }, cwd: { path: 'src' } })
     assert.deepEqual(rpc.of('host.terminals.open')[0]!.params['cwd'], { root: { kind: 'project', project: 'p1' }, path: 'src' })
+    assert.deepEqual(rpc.of('host.terminals.open')[0]!.params['launch'], { kind: 'command', argv: ['make'] })
     rpc.signal(tsub, { ended: { code: 2 } })
     assert.deepEqual(await t.ended, { code: 2 })
   })
@@ -97,14 +100,14 @@ describe('ctx', () => {
     const { rpc, ctx } = setup()
     const sub = rpc.sub()
     rpc.answer('host.storage.watch', { sub })
-    rpc.signal(sub, { snapshot: { entries: [{ key: 'a', value: 1, revision: 'r1' }] } }) // before the listener: held
+    rpc.signal(sub, { snapshot: { keys: [{ key: 'a', revision: 'r1' }] } }) // before the listener: held
     const seen: StoreEvent[] = []
     await ctx.storage.project().watch((e) => seen.push(e), { prefix: 'a' })
-    rpc.signal(sub, { change: { key: 'a', value: 2, revision: 'r2' } })
+    rpc.signal(sub, { change: { key: 'a', revision: 'r2' } })
     rpc.signal(sub, { change: { key: 'b' } })
     assert.deepEqual(seen, [
-      { kind: 'snapshot', entries: [{ key: 'a', value: 1, revision: 'r1' }] },
-      { kind: 'change', key: 'a', entry: { value: 2, revision: 'r2' } },
+      { kind: 'snapshot', keys: [{ key: 'a', revision: 'r1' }] },
+      { kind: 'change', key: 'a', revision: 'r2' },
       { kind: 'change', key: 'b' },
     ])
     assert.deepEqual(rpc.of('host.storage.watch')[0]!.params, { store: { scope: 'project', project: 'p1' }, prefix: 'a' })
@@ -219,9 +222,10 @@ describe('ctx', () => {
       if ((message as { q?: string }).q === 'who') return instance.from.principal.kind
       await instance.post({ echo: message })
     })
-    assert.equal(await rpc.invoke('view.message', { instance: 12, data: { q: 'who' } }).reply, 'guest')
+    assert.equal(await rpc.invoke('view.message', { instance: 12, data: { q: 'who' }, req: 5 }).reply, null)
+    assert.deepEqual(rpc.of('host.views.post')[0]!.params, { placement: 1, instance: 12, data: 'guest', re: 5 }, "a request's answer is a post with re")
     assert.equal(await rpc.invoke('view.message', { instance: 11, data: 'hi' }).reply, null)
-    assert.deepEqual(rpc.of('host.views.post')[0]!.params, { instance: 11, data: { echo: 'hi' } })
+    assert.deepEqual(rpc.of('host.views.post')[1]!.params, { placement: 1, instance: 11, data: { echo: 'hi' } })
     await rpc.invoke('view.disconnect', { instance: 12 }).reply
     assert.deepEqual(lists, [0, 1, 2, 1])
 
@@ -231,6 +235,33 @@ describe('ctx', () => {
     await rpc.invoke('view.message', { instance: 13, data: 1 }).reply
     await rejectsWith(inst.post({ $core: 1 }), 'badParams')
     await rejectsWith(inst.post('x'.repeat(1024 * 1024 + 1)), 'limited')
+
+    ctx.views.onMessage('failing', () => {
+      throw new AgentloftError('refused', 'not for guests', { reason: 'guest' })
+    })
+    await rpc.invoke('view.connect', { instance: 14, placement: 3, view: 'failing', host: 'tab' }).reply
+    await rpc.invoke('view.message', { instance: 14, data: 1, req: 9 }).reply
+    assert.deepEqual(rpc.of('host.views.post').at(-1)!.params, {
+      placement: 3,
+      instance: 14,
+      data: null,
+      error: { code: 'refused', message: 'not for guests', reason: 'guest' },
+      re: 9,
+    }, "a request's error goes back to the page")
+  })
+
+  it('services and files read the answer, not the envelope', T, async () => {
+    const { rpc, ctx } = setup()
+    rpc.answer('host.services.available', { provider: { plugin: 'dev.example.viewer', version: '1.0' } })
+    assert.deepEqual(await ctx.services.available('file-opener'), { plugin: 'dev.example.viewer', version: '1.0' })
+    rpc.answer('host.services.available', { provider: null })
+    assert.equal(await ctx.services.available('file-opener'), null)
+    rpc.answer('host.files.stat', { stat: null })
+    assert.equal(await ctx.files.stat('nope'), null)
+    rpc.answer('host.files.stat', { stat: { kind: 'file', size: 1, mtime: 't', revision: 'r' } })
+    assert.deepEqual(await ctx.files.stat('a'), { kind: 'file', size: 1, mtime: 't', revision: 'r' })
+    await ctx.actions.update('save', { badge: 2, busy: true })
+    assert.deepEqual(rpc.of('host.actions.update')[0]!.params, { action: 'save', state: { busy: true, badge: '2' } })
   })
 
   it('reserved_namespaces_are_unavailable', T, async () => {

@@ -51,7 +51,7 @@ describe('the freeze', () => {
       'a rename',
     )
     assert.match(
-      changed((a) => (a['plugin']!['ViewOpenOptions'].members.size = { kind: 'property', optional: false, readonly: true, type: 'number' })).join(),
+      changed((a) => (a['plugin']!['ViewOpenOptions'].members.width = { kind: 'property', optional: false, readonly: true, type: 'number' })).join(),
       /a new required member of a type plugins build/,
       'a new required option',
     )
@@ -73,7 +73,7 @@ describe('the freeze', () => {
     assert.match(changed((a) => (a['plugin']!['ErrorCode'].type += ' | "gone"')).join(), /ErrorCode/, 'a new error code (a closed union)')
     assert.deepEqual(
       changed((a) => {
-        a['plugin']!['ViewOpenOptions'].members.size = { kind: 'property', optional: true, readonly: true, type: 'number' }
+        a['plugin']!['ViewOpenOptions'].members.width = { kind: 'property', optional: true, readonly: true, type: 'number' }
         a['plugin']!['Ctx'].members.agentsNext = { kind: 'property', optional: false, readonly: true, type: 'Agents' }
         a['plugin']!['Brand'] = { kind: 'interface', typeParams: '', extends: [], input: false, members: {} }
         a['plugin']!['Views'].members.open.signatures[0].params.push({ text: 'x?: number', type: 'number', optional: true, rest: false })
@@ -86,9 +86,9 @@ describe('the freeze', () => {
     )
   })
 
-  it('the ctx library and its tests type-check under the pinned Deno', { timeout: 60_000 }, () => {
+  it('the ctx library, its wire twin check and its tests type-check under the pinned Deno', { timeout: 60_000 }, () => {
     // tsc cannot check deno-host (no package.json makes it ESM there); the Deno that runs it can.
-    const files = [join(SDK, '../deno-host/src/ctx/index.ts'), join(SDK, 'test/plugin/ctx.test.ts')]
+    const files = [join(SDK, '../deno-host/src/ctx/index.ts'), join(SDK, '../deno-host/src/ctx/twin.ts'), join(SDK, 'test/plugin/ctx.test.ts')]
     try {
       execFileSync(denoPath(), ['check', '--no-config', '--quiet', ...files], {
         stdio: 'pipe',

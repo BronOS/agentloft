@@ -1,5 +1,5 @@
 import type { CallOptions, Registration } from '../../../sdk/src/plugin/base.ts'
-import type { ActionTarget, ActionUpdate, Actions } from '../../../sdk/src/plugin/ctx.ts'
+import type { ActionTarget, ActionUpdate, Actions, ProjectOptions } from '../../../sdk/src/plugin/ctx.ts'
 import type { From } from '../../../sdk/src/plugin/from.ts'
 import { type Host, type Router, bad, watchState } from './host.ts'
 
@@ -16,9 +16,11 @@ export function actions(host: Host, router: Router): Actions {
         return null
       })
     },
-    async update(action: string, update: ActionUpdate, options?: CallOptions): Promise<void> {
-      const { target, ...state } = update ?? {}
-      await host.call('host.actions.update', { action: name(action), target, state }, options)
+    async update(action: string, update: ActionUpdate, options?: ProjectOptions): Promise<void> {
+      const { target, badge, ...rest } = update ?? {}
+      // The wire's badge is text, `""` to clear it.
+      const state = badge === undefined ? rest : { ...rest, badge: badge === null ? '' : String(badge) }
+      await host.call('host.actions.update', { action: name(action), target, state, project: options?.project }, options)
     },
     watch(action: string, handler: (targets: readonly ActionTarget[]) => void, options?: CallOptions): Promise<Registration> {
       const map = (s: unknown) => (Array.isArray(s) ? s : ((s as { targets?: ActionTarget[] }).targets ?? [])) as readonly ActionTarget[]

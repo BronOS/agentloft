@@ -17,7 +17,7 @@ export { WELL_KNOWN_SERVICES } from './well-known.ts'
  * Why the plugin is stopping.
  * @open
  */
-export type StopReason = 'idle' | 'disabled' | 'update' | 'uninstall' | 'daemonStop' | 'restart'
+export type StopReason = 'idle' | 'disabled' | 'update' | 'uninstall' | 'restart' | 'revoked' | 'daemonStop'
 
 /**
  * The answer of the "it works" check on the plugin's page.

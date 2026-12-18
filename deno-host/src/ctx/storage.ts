@@ -4,7 +4,8 @@ import type {
   Store,
   StoreEntry,
   StoreEvent,
-  StoreKeyed,
+  StoreDeleteOptions,
+  StoreKey,
   StoreKeys,
   StoreListOptions,
   StoreWatchOptions,
@@ -36,7 +37,7 @@ function store(host: Host, scope: Scope): Store {
       )
       return { revision: r.revision }
     },
-    async delete(k: string, options?: StoreWriteOptions): Promise<void> {
+    async delete(k: string, options?: StoreDeleteOptions): Promise<void> {
       await host.call('host.storage.delete', { store: scope, key: key(k), ifRevision: options?.ifRevision }, options)
     },
     async list(options?: StoreListOptions): Promise<StoreKeys> {
@@ -53,11 +54,11 @@ function store(host: Host, scope: Scope): Store {
         const s = signal(data)
         let event: StoreEvent | undefined
         if (s.snapshot !== undefined) {
-          const snap = s.snapshot as { entries?: readonly StoreKeyed[] } | readonly StoreKeyed[]
-          event = { kind: 'snapshot', entries: Array.isArray(snap) ? snap : ((snap as { entries?: readonly StoreKeyed[] }).entries ?? []) }
+          const snap = s.snapshot as { keys?: readonly StoreKey[] } | readonly StoreKey[]
+          event = { kind: 'snapshot', keys: Array.isArray(snap) ? snap : ((snap as { keys?: readonly StoreKey[] }).keys ?? []) }
         } else if (s.change !== undefined) {
-          const c = s.change as { key: string; value?: Json; revision?: Revision }
-          event = c.revision === undefined ? { kind: 'change', key: c.key } : { kind: 'change', key: c.key, entry: { value: c.value ?? null, revision: c.revision } }
+          const c = s.change as { key: string; revision?: Revision }
+          event = c.revision === undefined ? { kind: 'change', key: c.key } : { kind: 'change', key: c.key, revision: c.revision }
         }
         if (event === undefined) return
         try {

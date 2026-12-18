@@ -122,8 +122,8 @@
                   "rest": false
                 },
                 {
-                  "text": "options?: CallOptions",
-                  "type": "CallOptions",
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
                   "optional": true,
                   "rest": false
                 }
@@ -448,8 +448,8 @@
               "typeParams": "",
               "params": [
                 {
-                  "text": "signal?: string",
-                  "type": "string",
+                  "text": "signal?: KillSignal",
+                  "type": "KillSignal",
                   "optional": true,
                   "rest": false
                 },
@@ -821,12 +821,6 @@
         }
       }
     },
-    "DeviceId": {
-      "kind": "type",
-      "typeParams": "",
-      "type": "string & { readonly __brand: \"DeviceId\" }",
-      "open": false
-    },
     "Editor": {
       "kind": "interface",
       "typeParams": "",
@@ -1026,6 +1020,12 @@
           "readonly": true,
           "type": "FileKind"
         },
+        "link": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
         "mtime": {
           "kind": "property",
           "optional": false,
@@ -1100,6 +1100,12 @@
           "optional": true,
           "readonly": true,
           "type": "string"
+        },
+        "skipped": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
         }
       }
     },
@@ -1272,6 +1278,12 @@
           "optional": false,
           "readonly": true,
           "type": "FileKind"
+        },
+        "link": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
         },
         "mtime": {
           "kind": "property",
@@ -1557,12 +1569,6 @@
         }
       }
     },
-    "GuestId": {
-      "kind": "type",
-      "typeParams": "",
-      "type": "string & { readonly __brand: \"GuestId\" }",
-      "open": false
-    },
     "GuestPrincipal": {
       "kind": "interface",
       "typeParams": "",
@@ -1574,12 +1580,6 @@
           "optional": false,
           "readonly": true,
           "type": "\"read\" | \"write\""
-        },
-        "guest": {
-          "kind": "property",
-          "optional": false,
-          "readonly": true,
-          "type": "GuestId"
         },
         "kind": {
           "kind": "property",
@@ -1608,6 +1608,18 @@
         "{ readonly [key: string]: Json | undefined }"
       ],
       "open": false
+    },
+    "KillSignal": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"TERM\" | \"KILL\" | \"INT\" | \"HUP\"",
+      "union": [
+        "\"TERM\"",
+        "\"KILL\"",
+        "\"INT\"",
+        "\"HUP\""
+      ],
+      "open": true
     },
     "Lifecycle": {
       "kind": "interface",
@@ -2084,12 +2096,6 @@
       "extends": [],
       "input": false,
       "members": {
-        "device": {
-          "kind": "property",
-          "optional": false,
-          "readonly": true,
-          "type": "DeviceId"
-        },
         "kind": {
           "kind": "property",
           "optional": false,
@@ -2240,17 +2246,17 @@
       "extends": [],
       "input": false,
       "members": {
-        "id": {
-          "kind": "property",
-          "optional": false,
-          "readonly": true,
-          "type": "PluginId"
-        },
         "kind": {
           "kind": "property",
           "optional": false,
           "readonly": true,
           "type": "\"plugin\""
+        },
+        "plugin": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PluginId"
         }
       }
     },
@@ -2776,7 +2782,7 @@
       "extends": [],
       "input": false,
       "members": {
-        "provider": {
+        "plugin": {
           "kind": "property",
           "optional": false,
           "readonly": true,
@@ -3128,14 +3134,15 @@
     "StopReason": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"idle\" | \"disabled\" | \"update\" | \"uninstall\" | \"daemonStop\" | \"restart\"",
+      "type": "\"idle\" | \"disabled\" | \"update\" | \"uninstall\" | \"restart\" | \"revoked\" | \"daemonStop\"",
       "union": [
         "\"idle\"",
         "\"disabled\"",
         "\"update\"",
         "\"uninstall\"",
-        "\"daemonStop\"",
-        "\"restart\""
+        "\"restart\"",
+        "\"revoked\"",
+        "\"daemonStop\""
       ],
       "open": true
     },
@@ -3191,8 +3198,8 @@
                   "rest": false
                 },
                 {
-                  "text": "options?: StoreWriteOptions",
-                  "type": "StoreWriteOptions",
+                  "text": "options?: StoreDeleteOptions",
+                  "type": "StoreDeleteOptions",
                   "optional": true,
                   "rest": false
                 }
@@ -3305,12 +3312,6 @@
       "extends": [],
       "input": false,
       "members": {
-        "entry": {
-          "kind": "property",
-          "optional": true,
-          "readonly": true,
-          "type": "StoreEntry"
-        },
         "key": {
           "kind": "property",
           "optional": false,
@@ -3322,6 +3323,28 @@
           "optional": false,
           "readonly": true,
           "type": "\"change\""
+        },
+        "revision": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Revision"
+        }
+      }
+    },
+    "StoreDeleteOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "ifRevision": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Revision"
         }
       }
     },
@@ -3372,32 +3395,6 @@
           "optional": false,
           "readonly": true,
           "type": "Revision"
-        }
-      }
-    },
-    "StoreKeyed": {
-      "kind": "interface",
-      "typeParams": "",
-      "extends": [],
-      "input": false,
-      "members": {
-        "key": {
-          "kind": "property",
-          "optional": false,
-          "readonly": true,
-          "type": "string"
-        },
-        "revision": {
-          "kind": "property",
-          "optional": false,
-          "readonly": true,
-          "type": "Revision"
-        },
-        "value": {
-          "kind": "property",
-          "optional": false,
-          "readonly": true,
-          "type": "Json"
         }
       }
     },
@@ -3455,11 +3452,11 @@
       "extends": [],
       "input": false,
       "members": {
-        "entries": {
+        "keys": {
           "kind": "property",
           "optional": false,
           "readonly": true,
-          "type": "readonly StoreKeyed[]"
+          "type": "readonly StoreKey[]"
         },
         "kind": {
           "kind": "property",
@@ -3575,6 +3572,12 @@
       "extends": [],
       "input": false,
       "members": {
+        "mine": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
         "project": {
           "kind": "property",
           "optional": false,
@@ -3648,30 +3651,16 @@
       }
     },
     "TerminalPlace": {
-      "kind": "interface",
+      "kind": "type",
       "typeParams": "",
-      "extends": [],
-      "input": true,
-      "members": {
-        "beside": {
-          "kind": "property",
-          "optional": true,
-          "readonly": true,
-          "type": "TerminalId"
-        },
-        "host": {
-          "kind": "property",
-          "optional": true,
-          "readonly": true,
-          "type": "\"tab\" | \"overlay\""
-        },
-        "into": {
-          "kind": "property",
-          "optional": true,
-          "readonly": true,
-          "type": "TerminalId"
-        }
-      }
+      "type": "{ readonly kind: \"tab\" } | { readonly kind: \"beside\"; readonly terminal: TerminalId } | { readonly kind: \"into\"; readonly terminal: TerminalId } | { readonly kind: \"overlay\"; readonly size?: number }",
+      "union": [
+        "{ readonly kind: \"tab\" }",
+        "{ readonly kind: \"beside\"; readonly terminal: TerminalId }",
+        "{ readonly kind: \"into\"; readonly terminal: TerminalId }",
+        "{ readonly kind: \"overlay\"; readonly size?: number }"
+      ],
+      "open": true
     },
     "TerminalTarget": {
       "kind": "interface",
@@ -3823,8 +3812,8 @@
                   "rest": false
                 },
                 {
-                  "text": "options?: CallOptions",
-                  "type": "CallOptions",
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
                   "optional": true,
                   "rest": false
                 }
@@ -3859,8 +3848,8 @@
                   "rest": false
                 },
                 {
-                  "text": "options?: CallOptions",
-                  "type": "CallOptions",
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
                   "optional": true,
                   "rest": false
                 }
@@ -3914,12 +3903,6 @@
           "optional": false,
           "readonly": true,
           "type": "Json"
-        },
-        "opener": {
-          "kind": "property",
-          "optional": true,
-          "readonly": true,
-          "type": "PluginId"
         },
         "type": {
           "kind": "property",
@@ -4291,6 +4274,12 @@
           "optional": true,
           "readonly": true,
           "type": "Json"
+        },
+        "size": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
         },
         "title": {
           "kind": "property",

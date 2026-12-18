@@ -123,10 +123,11 @@ export interface Store {
   get(key: string, options?: CallOptions): Promise<StoreEntry | null>
   /** `ifRevision`: write only if the stored revision is this one; `null`: only if the key does not exist. */
   set(key: string, value: Json, options?: StoreWriteOptions): Promise<StoreWritten>
-  delete(key: string, options?: StoreWriteOptions): Promise<void>
+  /** `ifRevision`: delete only if the stored revision is this one. */
+  delete(key: string, options?: StoreDeleteOptions): Promise<void>
   /** Keys in order, a page at a time: pass `next` back as `after`. */
   list(options?: StoreListOptions): Promise<StoreKeys>
-  /** The entries under a prefix, then each change. */
+  /** The keys under a prefix with their revisions (never values: `get` the ones you need), then each change. */
   watch(handler: (event: StoreEvent) => void, options?: StoreWatchOptions): Promise<Registration>
 }
 
@@ -141,6 +142,10 @@ export interface StoreWritten {
 
 export interface StoreWriteOptions extends CallOptions {
   readonly ifRevision?: Revision | null
+}
+
+export interface StoreDeleteOptions extends CallOptions {
+  readonly ifRevision?: Revision
 }
 
 export interface StoreListOptions extends CallOptions {
@@ -169,20 +174,14 @@ export type StoreEvent = StoreSnapshot | StoreChange
 
 export interface StoreSnapshot {
   readonly kind: 'snapshot'
-  readonly entries: readonly StoreKeyed[]
-}
-
-export interface StoreKeyed {
-  readonly key: string
-  readonly value: Json
-  readonly revision: Revision
+  readonly keys: readonly StoreKey[]
 }
 
 export interface StoreChange {
   readonly kind: 'change'
   readonly key: string
-  /** Absent when the key was deleted. */
-  readonly entry?: StoreEntry
+  /** The new revision; absent when the key was deleted. */
+  readonly revision?: Revision
 }
 
 // secrets
@@ -310,6 +309,8 @@ export interface ViewOpenOptions extends ProjectOptions {
   readonly client?: ClientId
   /** For an overlay: its type and data (core's `file`, a service's type, or this plugin's `<id>/<name>`). */
   readonly overlay?: ViewOverlay
+  /** An overlay's size, in percent of the window. */
+  readonly size?: number
 }
 
 /**
@@ -381,11 +382,10 @@ export interface OverlayTarget {
   readonly overlay: TypedOverlay
 }
 
-/** A typed overlay, with the data and opener the daemon recorded (never what a page claims). */
+/** A typed overlay, with the data the daemon recorded (never what a page claims). */
 export interface TypedOverlay {
   readonly type: string
   readonly data: Json
-  readonly opener?: PluginId
 }
 
 export interface ProjectTarget {
@@ -417,7 +417,7 @@ export interface ActionUpdate extends ActionState {
 export interface Actions {
   /** A press of the button. The page never sees it. A press counts as the person's click. */
   on(action: string, handler: (target: ActionTarget, from: From) => void | Promise<void>): Registration
-  update(action: string, update: ActionUpdate, options?: CallOptions): Promise<void>
+  update(action: string, update: ActionUpdate, options?: ProjectOptions): Promise<void>
   /** The targets the button shows on now, then again on every change (hide it per target, e.g. on a binary file). */
   watch(action: string, handler: (targets: readonly ActionTarget[]) => void, options?: CallOptions): Promise<Registration>
 }
@@ -433,14 +433,15 @@ export interface TerminalCommand {
 }
 
 /**
- * Where a new terminal goes: a tab (beside one, or into a group), or an overlay.
- * @input
+ * Where a new terminal goes: a tab of its own, a tab beside a terminal or in its group, or an overlay (its size in
+ * percent of the window).
+ * @open
  */
-export interface TerminalPlace {
-  readonly beside?: TerminalId
-  readonly into?: TerminalId
-  readonly host?: 'tab' | 'overlay'
-}
+export type TerminalPlace =
+  | { readonly kind: 'tab' }
+  | { readonly kind: 'beside'; readonly terminal: TerminalId }
+  | { readonly kind: 'into'; readonly terminal: TerminalId }
+  | { readonly kind: 'overlay'; readonly size?: number }
 
 export interface TerminalOpenOptions extends ProjectOptions {
   /** A program, or the person's shell. What runs in it runs as the person. */
@@ -459,6 +460,8 @@ export interface TerminalInfo {
   readonly project: ProjectId
   readonly title: string
   readonly running: boolean
+  /** This plugin opened it. */
+  readonly mine: boolean
 }
 
 export interface Terminals {
@@ -538,8 +541,8 @@ export interface Timers {
    * Runs `handler` every `seconds` (60 or more), even when the plugin is not running: the daemon starts it. Call it
    * in `activate` each time; the same name replaces the last. At most 16.
    */
-  every(name: string, seconds: number, handler: (name: string) => void | Promise<void>, options?: CallOptions): Promise<void>
-  cancel(name: string, options?: CallOptions): Promise<void>
+  every(name: string, seconds: number, handler: (name: string) => void | Promise<void>, options?: ProjectOptions): Promise<void>
+  cancel(name: string, options?: ProjectOptions): Promise<void>
 }
 
 // transfers
@@ -628,10 +631,13 @@ export type FileKind = 'file' | 'dir' | 'link' | 'other'
 
 export interface FileEntry {
   readonly name: string
+  /** A link's is its target's. */
   readonly kind: FileKind
   readonly size: number
   /** ISO 8601. */
   readonly mtime: string
+  /** A link that stays inside the folder. */
+  readonly link?: boolean
 }
 
 export interface FileStat {
@@ -639,11 +645,14 @@ export interface FileStat {
   readonly size: number
   readonly mtime: string
   readonly revision: Revision
+  readonly link?: boolean
 }
 
 export interface FileList {
   readonly entries: readonly FileEntry[]
   readonly next?: string
+  /** Names that are not UTF-8, left out. */
+  readonly skipped?: number
 }
 
 /**

@@ -61,9 +61,15 @@ export interface Child {
   readonly stderr: ReadableStream<Uint8Array>
   /** Settles when it exits. Never rejects. */
   readonly status: Promise<ChildStatus>
-  /** Sends a signal (`SIGTERM` by default). */
-  kill(signal?: string, options?: CallOptions): Promise<void>
+  /** Signals the program and its group (`TERM` by default). */
+  kill(signal?: KillSignal, options?: CallOptions): Promise<void>
 }
+
+/**
+ * The signals a plugin may send its programs.
+ * @open
+ */
+export type KillSignal = 'TERM' | 'KILL' | 'INT' | 'HUP'
 
 export interface ChildStatus {
   readonly code: number | null

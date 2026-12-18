@@ -85,10 +85,11 @@ export function files(host: Host): Files {
     async list(p: string, options?: ListOptions): Promise<FileList> {
       const root = wireRoot(host, options?.root, options?.project)
       const r = await host.call<FileList>('host.files.list', { root, path: path(p), after: options?.after, limit: options?.limit }, options)
-      return r.next === undefined ? { entries: r.entries } : { entries: r.entries, next: r.next }
+      return { entries: r.entries, ...(r.next === undefined ? {} : { next: r.next }), ...(r.skipped === undefined ? {} : { skipped: r.skipped }) }
     },
-    stat(p: string, options?: FileOptions): Promise<FileStat | null> {
-      return host.call('host.files.stat', { root: wireRoot(host, options?.root, options?.project), path: path(p) }, options)
+    async stat(p: string, options?: FileOptions): Promise<FileStat | null> {
+      const r = await host.call<{ stat: FileStat | null }>('host.files.stat', { root: wireRoot(host, options?.root, options?.project), path: path(p) }, options)
+      return r.stat ?? null
     },
     async watch(p: string, handler: (event: FileEvent) => void, options?: FileOptions): Promise<Registration> {
       const root = wireRoot(host, options?.root, options?.project)

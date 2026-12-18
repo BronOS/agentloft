@@ -14,11 +14,12 @@ export function terminals(host: Host): Terminals {
       if (launch !== 'shell' && !(Array.isArray(launch?.argv) && launch.argv.length > 0)) {
         throw bad('launch is "shell" or { argv: [program, ...args] }')
       }
+      const wireLaunch = launch === 'shell' ? { kind: 'shell' } : { kind: 'command', argv: [...launch.argv] }
       const r = await host.call<{ terminal: TerminalId; sub: number }>(
         'host.terminals.open',
         {
           project: host.project(options.project),
-          launch,
+          launch: wireLaunch,
           cwd: wirePlace(host, options.cwd, options.project),
           title: options.title,
           place: options.place,

@@ -49,8 +49,9 @@ export function services(host: Host, router: Router): Services {
         },
       })
     },
-    available(n: string, options?: ServiceOptions): Promise<ServiceProvider | null> {
-      return host.call('host.services.available', { name: name(n), project: options?.project }, options)
+    async available(n: string, options?: ServiceOptions): Promise<ServiceProvider | null> {
+      const r = await host.call<{ provider: ServiceProvider | null }>('host.services.available', { name: name(n), project: options?.project }, options)
+      return r.provider ?? null
     },
     async collect(n: string, options?: ServiceOptions): Promise<ServiceProvider[]> {
       const r = await host.call<{ providers: ServiceProvider[] }>('host.services.collect', { name: name(n), project: options?.project }, options)
@@ -83,7 +84,11 @@ export function services(host: Host, router: Router): Services {
       await host.call('host.services.emit', { name: name(n), event, data, to: options?.to, project: options?.project }, options)
     },
     watch(n: string, handler: (state: ServiceAvailability) => void, options?: ServiceOptions): Promise<Registration> {
-      const map = (s: unknown): ServiceAvailability => ({ available: ((s as { available?: ServiceProvider | null }).available ?? s ?? null) as ServiceProvider | null })
+      const map = (s: unknown): ServiceAvailability => {
+        const o = (s ?? null) as { provider?: ServiceProvider | null; plugin?: unknown } | null
+        if (o === null) return { available: null }
+        return { available: 'plugin' in o ? (o as ServiceProvider) : (o.provider ?? null) }
+      }
       return watchState(host, 'host.services.watch', { name: name(n), project: options?.project }, options, map, handler)
     },
   }

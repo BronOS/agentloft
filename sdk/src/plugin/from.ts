@@ -13,8 +13,6 @@ export type PlacementId = number & { readonly __brand: 'PlacementId' }
 export type InstanceId = number & { readonly __brand: 'InstanceId' }
 /** One connection of an app window or a browser tab. */
 export type ClientId = number & { readonly __brand: 'ClientId' }
-export type DeviceId = string & { readonly __brand: 'DeviceId' }
-export type GuestId = string & { readonly __brand: 'GuestId' }
 /** A revision of a stored value or a file: pass it back as `ifRevision` to write only over what you read. */
 export type Revision = string & { readonly __brand: 'Revision' }
 
@@ -27,13 +25,11 @@ export type Principal = OwnerPrincipal | GuestPrincipal | AgentPrincipal | Local
 /** The person, from one of their own devices. */
 export interface OwnerPrincipal {
   readonly kind: 'owner'
-  readonly device: DeviceId
 }
 
 /** A guest the person invited. Agentloft 3.3 has read guests only; a write guest may come later. */
 export interface GuestPrincipal {
   readonly kind: 'guest'
-  readonly guest: GuestId
   readonly access: 'read' | 'write'
 }
 
@@ -51,7 +47,7 @@ export interface LocalShellPrincipal {
 /** Another plugin: through a service, or a command its child ran. */
 export interface PluginPrincipal {
   readonly kind: 'plugin'
-  readonly id: PluginId
+  readonly plugin: PluginId
 }
 
 /** Every handler gets one: who asked, from which window, in which project. */
