@@ -65,7 +65,7 @@ export function PluginsPage({ sub, from }: { sub: string | undefined; from: Proj
   const hosts = useHosts(model.plugins)
   const { env, trusted } = useEnv(from)
   const stopped = useMemo(() => new Set(plugins.filter((p) => failed(hosts.get(p.id))).map((p) => p.id)), [plugins, hosts])
-  if (sub === 'discover') return <Discover plugins={plugins} env={env} />
+  if (sub === 'discover') return <Discover plugins={plugins} env={env} {...(model.settings ? { saved: model.settings.pluginIndex } : {})} />
   return <Installed plugins={plugins} env={env} trusted={trusted} stopped={stopped} />
 }
 

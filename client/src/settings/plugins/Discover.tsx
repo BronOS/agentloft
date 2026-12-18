@@ -37,7 +37,8 @@ function useIndex(api: PluginApi, round = 0): { index: Index | null; error: stri
   return { index, error }
 }
 
-export function Discover({ plugins, env }: { plugins: readonly PluginInfo[]; env: FlowEnv }): ReactNode {
+/** `saved`: the index address in the settings, which Change… starts from when no index was read to name one. */
+export function Discover({ plugins, env, saved = '' }: { plugins: readonly PluginInfo[]; env: FlowEnv; saved?: string }): ReactNode {
   const [round, setRound] = useState(0)
   const [changing, setChanging] = useState(false)
   const { index, error } = useIndex(env.api, round)
@@ -68,7 +69,7 @@ export function Discover({ plugins, env }: { plugins: readonly PluginInfo[]; env
       {changing ? (
         <IndexDialog
           api={env.api}
-          current={index?.source ?? ''}
+          current={index?.source ?? saved}
           onClose={() => setChanging(false)}
           onDone={() => {
             setChanging(false)

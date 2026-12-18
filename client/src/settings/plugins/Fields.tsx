@@ -185,7 +185,8 @@ function Control({ id, field: f, value, secretSet, onSave }: { id: string; field
           min={f.min}
           max={f.max}
           maxLength={f.maxLength}
-          placeholder={secret && secretSet ? 'Saved' : undefined}
+          // A folder may start at the home folder: the daemon expands ~/ before it checks the folder.
+          placeholder={secret && secretSet ? 'Saved' : f.type === 'folder' ? 'a full path, or ~/…' : undefined}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && commit()}
         />
