@@ -29,6 +29,10 @@ pub enum Act {
     Exit(i32),
     /// Writes a frame the link refuses.
     BadFrame,
+    /// Goes silent: nothing it writes reaches the daemon any more (pongs included), its output still open.
+    Freeze,
+    /// Silent as [`Act::Freeze`], but for this many seconds it writes a small byte frame every second.
+    Trickle(u32),
 }
 
 /// A scripted backend's answer to each call.
@@ -99,6 +103,8 @@ impl Launch for FakeLaunch {
         tokio::spawn(async move {
             // The host's own end of its pipes, raw, for a bad frame.
             let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+            // Frozen: only raw bytes still go out.
+            let (freeze, mut frozen) = watch::channel(false);
             let (host_reads, host_writes) = (host_stdin, host_stdout);
             let (writes_a, writes_b) = tokio::io::duplex(1 << 20);
             let mut host = wire(host_reads, writes_b, Side::Host);
@@ -114,6 +120,18 @@ impl Launch for FakeLaunch {
                             Ok(n) => if stdout.write_all(&buf[..n]).await.is_err() { break },
                         },
                         Some(raw) = raw_rx.recv() => if stdout.write_all(&raw).await.is_err() { break },
+                        Ok(()) = frozen.changed() => {
+                            let is = *frozen.borrow_and_update();
+                            if !is {
+                                continue;
+                            }
+                            while let Some(raw) = raw_rx.recv().await {
+                                if stdout.write_all(&raw).await.is_err() {
+                                    break;
+                                }
+                            }
+                            break;
+                        }
                     }
                 }
             });
@@ -162,6 +180,24 @@ impl Launch for FakeLaunch {
                     Act::Exit(code) => break Some(code),
                     Act::BadFrame => {
                         let _ = raw_tx.send(vec![0, 0, 0, 1, 9]);
+                    }
+                    Act::Freeze => {
+                        freeze.send_replace(true);
+                    }
+                    Act::Trickle(seconds) => {
+                        freeze.send_replace(true);
+                        let raw_tx = raw_tx.clone();
+                        tokio::spawn(async move {
+                            // A byte frame (kind 1) of stream 1, the host's first id: 4 bytes of length, the kind,
+                            // the stream, no flags, one byte.
+                            let frame = [0, 0, 0, 7, 1, 0, 0, 0, 1, 0, 7];
+                            for _ in 0..seconds {
+                                if raw_tx.send(frame.to_vec()).is_err() {
+                                    return;
+                                }
+                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                            }
+                        });
                     }
                 }
             };

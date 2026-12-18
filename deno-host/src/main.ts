@@ -104,11 +104,23 @@ if (import.meta.main) {
     console.error("main.ts needs the plugin's main as its argument");
     Deno.exit(2);
   }
+  // The host library itself failing to load is the end of the host, with a failing code: the rejection handler
+  // above would otherwise swallow it and the host would exit 0 with nothing done.
+  let createContext: CreateContext;
+  try {
+    createContext = await realContext();
+  } catch (e) {
+    console.error("the host library did not load:", e);
+    Deno.exit(1);
+  }
   await start({
     readable: Deno.stdin.readable,
     writable: Deno.stdout.writable,
     main,
-    createContext: await realContext(),
+    createContext,
     exit: (code) => Deno.exit(code),
+  }).catch((e) => {
+    console.error("the host failed:", e);
+    Deno.exit(1);
   });
 }

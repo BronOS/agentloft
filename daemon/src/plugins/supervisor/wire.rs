@@ -61,3 +61,6 @@ impl Wire for DaemonWire {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

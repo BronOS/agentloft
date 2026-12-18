@@ -13,6 +13,7 @@
 
 import { type Cause, currentCause, type From, runFor, runOwn } from "./context.ts";
 import type { Link } from "./link.ts";
+import { AgentloftError as SdkError } from "../../sdk/src/plugin/errors.ts";
 
 export type { From } from "./context.ts";
 
@@ -73,7 +74,9 @@ const REPLY_CODES = new Set(["refused", "badParams", "limited", "failed", "timeo
 
 /** A thrown value as a reply's error. */
 export function replyError(error: unknown): { code: string; message: string; reason?: string; retryMs?: number } {
-  if (!(error instanceof AgentloftError)) {
+  // What `ctx` and plugins throw is the SDK's class, not this file's: both are known, the SDK's by its mark (which
+  // holds across copies of its module).
+  if (!(error instanceof AgentloftError) && !SdkError.is(error)) {
     return { code: "failed", message: error instanceof Error ? error.message : String(error) };
   }
   const known = REPLY_CODES.has(error.code);
