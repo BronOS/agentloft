@@ -329,7 +329,11 @@ impl DenoLaunch {
 
     fn log(&self, plugin: &PluginId) -> Option<Arc<Mutex<PluginLog>>> {
         let mut logs = self.logs.lock().expect("logs lock");
-        if let Some(l) = logs.get(plugin) {
+        // Opened again when it was deleted meanwhile (an uninstall that deleted the plugin's data): a new install
+        // never logs into the deleted file.
+        if let Some(l) = logs.get(plugin)
+            && l.lock().expect("log lock").is_current()
+        {
             return Some(l.clone());
         }
         let dir = agentloft_protocol::paths::plugin_dirs(&self.data).logs;
