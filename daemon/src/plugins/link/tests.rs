@@ -635,3 +635,34 @@ async fn a_ping_flood_queues_pongs_only_up_to_the_cap() {
     assert!(streams.out.queued() <= CONTROL_MAX + ping.len(), "{} bytes of pongs queued", streams.out.queued());
     drain.abort();
 }
+
+/// A sink the receiver never drains is aborted: at its deadline when it has one (the call's), else after STALL with
+/// no room. Its bytes are dropped and the reader reads the abort.
+#[tokio::test(start_paused = true)]
+async fn a_sink_never_drained_is_aborted_by_its_deadline() {
+    let p = pair();
+    let start = tokio::time::Instant::now();
+    let mut sink = p.daemon.open().unwrap().until(start + Duration::from_secs(5));
+    let mut source = p.host.take(sink.id()).unwrap();
+    let sent = tokio::time::timeout(STALL * 2, sink.send(Bytes::from(vec![1u8; 300 * 1024]))).await;
+    assert_eq!(sent, Ok(Err(Aborted)), "aborted, not still waiting");
+    assert_eq!(start.elapsed(), Duration::from_secs(5), "at the deadline");
+    drop(sink);
+    let mut last = None;
+    tokio::time::timeout(LIMIT, async {
+        while let Some(item) = source.next().await {
+            last = Some(item);
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(last, Some(Err(Aborted)), "the reader reads the abort");
+    assert_eq!(p.daemon.open_counts(), (0, 0));
+    // With no deadline: after STALL without room.
+    let start = tokio::time::Instant::now();
+    let mut sink = p.daemon.open().unwrap();
+    let _held = p.host.take(sink.id()).unwrap();
+    let sent = tokio::time::timeout(STALL * 2, sink.send(Bytes::from(vec![1u8; 300 * 1024]))).await;
+    assert_eq!(sent, Ok(Err(Aborted)));
+    assert_eq!(start.elapsed(), STALL);
+}
