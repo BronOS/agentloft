@@ -248,3 +248,20 @@ fn shown_text_refuses_invisible_characters() {
     }
     assert!(check(with(full(), &["name"], json!("Éditeur 編集 ✏️"))).is_ok(), "any script stays");
 }
+
+/// S36: net and oauth are capped, an oauth host is listed once, and membership is a set lookup.
+#[test]
+fn net_and_oauth_are_capped_and_listed_once() {
+    let hosts = |n: usize| -> Vec<String> { (0..n).map(|i| format!("h{i}.example.dev")).collect() };
+    let v = with(full(), &["capabilities", "oauth"], json!(["accounts.example.dev", "accounts.example.dev"]));
+    assert!(check(v).is_err(), "oauth listed twice");
+    let v = with(full(), &["capabilities", "net"], json!(hosts(MAX_NET + 1)));
+    let v = with(v, &["capabilities", "oauth"], json!([]));
+    assert!(check(v).is_err(), "net over its cap");
+    let net = hosts(MAX_OAUTH + 1);
+    let v = with(full(), &["capabilities", "net"], json!(net.clone()));
+    assert!(check(with(v, &["capabilities", "oauth"], json!(net))).is_err(), "oauth over its cap");
+    let net = hosts(MAX_NET);
+    let v = with(full(), &["capabilities", "net"], json!(net.clone()));
+    assert!(check(with(v, &["capabilities", "oauth"], json!(net[..MAX_OAUTH].to_vec()))).is_ok(), "at the caps");
+}

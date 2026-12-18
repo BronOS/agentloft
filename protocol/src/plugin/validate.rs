@@ -37,6 +37,10 @@ pub const API_1_WORDS: &str = "a cc-cockpit plugin: agentloft needs a rewrite";
 
 /// The largest `plugin.json` read.
 pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+/// The hosts a plugin may list in `capabilities.net`.
+pub const MAX_NET: usize = 64;
+/// The sign-in hosts a plugin may list in `capabilities.oauth`.
+pub const MAX_OAUTH: usize = 16;
 
 impl Manifest {
     /// Parses `plugin.json`: an API 1 manifest gets its own words before any shape is checked.
@@ -142,6 +146,12 @@ impl Manifest {
                 _ => err(at, format!("{entry} names no setting of type {}", names(kinds))),
             }
         };
+        if caps.net.len() > MAX_NET {
+            return err("capabilities.net", format!("at most {MAX_NET} hosts"));
+        }
+        if caps.oauth.len() > MAX_OAUTH {
+            return err("capabilities.oauth", format!("at most {MAX_OAUTH} hosts"));
+        }
         let mut seen = BTreeSet::new();
         for (i, n) in caps.net.iter().enumerate() {
             let at = format!("capabilities.net[{i}]");
@@ -194,12 +204,16 @@ impl Manifest {
             }
             used.note(&format!("capabilities.protocol[]={}", p.name()));
         }
+        let mut signs_in = BTreeSet::new();
         for (i, h) in caps.oauth.iter().enumerate() {
             let at = format!("capabilities.oauth[{i}]");
             if !host_port(h) || h.contains(':') {
                 return err(at, "a host name");
             }
-            if !caps.net.contains(h) {
+            if !signs_in.insert(h) {
+                return err(at, "listed twice");
+            }
+            if !seen.contains(h) {
                 return err(at, format!("{h} must also be in capabilities.net"));
             }
             used.note("capabilities.oauth");
