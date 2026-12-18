@@ -531,10 +531,10 @@ async fn approve(
         }
     };
     if was.is_some() {
-        // A backend a call started while the stop ran runs the old code: it ends too. The old version's placements
-        // close (those the new one keeps are kept).
+        // A backend a call started while the stop ran runs the old code: it ends too. Every placement of the old
+        // version closes, in every project it is still on in: the new code's views start afresh.
         spawn(s.plugins.hosts.stop(&row.id, None, StopReason::Update));
-        s.plugins.views.removed(&row.id);
+        s.plugins.views.updated(&row.id);
     }
     crate::audit::plugin(
         Some(&call.identity),

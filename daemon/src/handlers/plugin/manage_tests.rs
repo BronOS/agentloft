@@ -436,6 +436,7 @@ struct SettingsViews {
     records: std::sync::OnceLock<std::sync::Arc<crate::plugins::registry::Plugins>>,
     removed: std::sync::Mutex<Vec<(PluginId, Vec<agentloft_protocol::ProjectId>)>>,
     projects_removed: std::sync::Mutex<Vec<agentloft_protocol::ProjectId>>,
+    updated: std::sync::Mutex<Vec<PluginId>>,
 }
 
 mod views {
@@ -461,6 +462,9 @@ mod views {
         }
         fn project_removed(&self, project: &ProjectId) {
             self.projects_removed.lock().unwrap().push(project.clone());
+        }
+        fn updated(&self, p: &PluginId) {
+            self.updated.lock().unwrap().push(p.clone());
         }
         fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
             Views::open(&NotBuilt, by, p)
@@ -695,6 +699,20 @@ async fn a_caller_gone_mid_revoke_still_gets_it_recorded() {
     assert!(r.hosts.off_held.lock().unwrap().iter().all(|held| *held), "a turn-off was held at every stop");
 }
 
+/// An update closes every placement of the plugin, in every project it is still on in (design: an update removes
+/// the plugin's placements), so the new code's views start afresh; a first install closes none.
+#[tokio::test]
+async fn an_update_closes_all_of_the_plugins_placements() {
+    let views = std::sync::Arc::new(SettingsViews::default());
+    let r = rig_full(&[], false, None, Some(views.clone()));
+    let dir = folder(&manifest("dev.i.upd", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    assert!(views.updated.lock().unwrap().is_empty(), "a first install closes nothing");
+    write(dir.path(), &manifest("dev.i.upd", "1.0.1", json!({ "capabilities": { "net": ["api.example.dev"] } })));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    assert_eq!(*views.updated.lock().unwrap(), [PluginId("dev.i.upd".into())]);
+}
+
 /// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
 /// see that hold it back; marking those shows it, and its row is sent again although only the other one changed.
 #[tokio::test]
@@ -861,7 +879,7 @@ async fn uninstall_and_update_stop_the_backend_first() {
     let stops = r.hosts.stops.lock().unwrap().clone();
     assert_eq!(stops[0], (id.clone(), StopReason::Update, Some("Ok 1.0.0".into())), "the old version stops first");
     let after = stops.len();
-    assert!(views.removed.lock().unwrap().iter().any(|(p, _)| p == &id), "the old version's placements close");
+    assert!(views.updated.lock().unwrap().contains(&id), "the old version's placements close");
     r.call(&owner(), "plugin.uninstall", json!({ "plugin": "dev.i.order", "deleteData": false })).await.unwrap();
     let stops = r.hosts.stops.lock().unwrap().clone();
     assert_eq!(stops[after], (id, StopReason::Uninstall, Some("Ok 1.0.1".into())), "stopped while still installed");
