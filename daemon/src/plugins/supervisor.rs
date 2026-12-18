@@ -475,19 +475,24 @@ impl Supervisor {
             inner.pending.insert(call, Pending { from, answer: tx });
             inner.idle_epoch += 1;
         }
+        // Past its deadline, or given up by its caller (cancelled, its connection closed: this future is dropped), the
+        // call is forgotten and the backend hears `abort`.
+        let mut give_up = GiveUp { sup: self, host: &host, call, armed: true };
         if !self.wire.send(&host.key, &data) {
+            give_up.armed = false;
             self.forget(&host, call);
             return Err(backend_down("the backend's link is closed"));
         }
         match tokio::time::timeout_at(deadline, rx).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err(backend_down("the backend ended")),
-            Err(_) => {
-                if self.forget(&host, call) {
-                    self.notify(&host.key, CallPayload::Abort { call: CallId(call) }, None);
-                }
-                Err(WireError::new(ErrorCode::Timeout, "no answer in time"))
+            Ok(Ok(answer)) => {
+                give_up.armed = false;
+                answer
             }
+            Ok(Err(_)) => {
+                give_up.armed = false;
+                Err(backend_down("the backend ended"))
+            }
+            Err(_) => Err(WireError::new(ErrorCode::Timeout, "no answer in time")),
         }
     }
 
@@ -834,6 +839,22 @@ impl Hosts for Supervisor {
         let host = self.existing(key)?;
         let inner = host.lock();
         inner.running().then(|| inner.subs.clone())
+    }
+}
+
+/// A call still pending when its future ends without an answer: forgotten, and its backend told `abort`.
+struct GiveUp<'a> {
+    sup: &'a Supervisor,
+    host: &'a Arc<Host>,
+    call: u32,
+    armed: bool,
+}
+
+impl Drop for GiveUp<'_> {
+    fn drop(&mut self) {
+        if self.armed && self.sup.forget(self.host, self.call) {
+            self.sup.notify(&self.host.key, CallPayload::Abort { call: CallId(self.call) }, None);
+        }
     }
 }
 
