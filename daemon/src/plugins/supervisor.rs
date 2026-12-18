@@ -460,10 +460,14 @@ impl Supervisor {
                     inner.restarts += 1;
                 }
                 if let Err(e) = me.start_fresh(&host, "restarted after a crash", true).await {
-                    // Not started (Deno gone, a broken linked manifest): a crash too, retried or failed.
                     let mut inner = host.lock();
                     inner.restart_scheduled = false;
-                    if inner.state() == HostState::Absent {
+                    if e.code == ErrorCode::Refused {
+                        // Refused (being turned off, no longer on): no crash, and no more tries; the next call
+                        // starts it, when it may.
+                        me.launch.note(&host.key, &format!("not restarted: {}", e.message));
+                    } else if inner.state() == HostState::Absent {
+                        // Not started (Deno gone, a broken linked manifest): a crash too, retried or failed.
                         me.crashed(&host, &mut inner, format!("did not restart: {}", e.message));
                     }
                 }

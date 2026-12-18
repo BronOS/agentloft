@@ -202,6 +202,21 @@ async fn the_fourth_crash_in_five_minutes_is_failed() {
     until(&r, HostState::Ready).await;
 }
 
+/// A restart after a crash that is refused (the plugin being turned off, no longer on) is no crash: the retries end,
+/// and the backend is not pushed to failed.
+#[tokio::test(start_paused = true)]
+async fn a_refused_restart_is_no_crash() {
+    let r = crashing();
+    let _view = held(&r).await;
+    let _off = r.sup.turning_off(&r.key.plugin, None);
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Absent).await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(state(&r), HostState::Absent, "not failed");
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 1, "never started again while refused");
+    assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 1, "one try, then no more");
+}
+
 #[tokio::test(start_paused = true)]
 async fn crashes_older_than_five_minutes_do_not_count() {
     let r = crashing();
