@@ -64,9 +64,13 @@ test('a stop closes the windows', async () => {
     await s.call('daemon.stop', {})
     expect(await exited(d)).toBe(0)
     if (process.platform !== 'darwin') await gone
-    const saved = JSON.parse(readFileSync(join(sb.data, 'desktop/windows.json'), 'utf8')) as { project: string | null }[]
-    expect(saved.map((w) => w.project).toSorted()).toEqual([null, p.id].toSorted())
+    // On macOS the app stays: its windows are saved as it closes them, which the test does not wait on otherwise.
+    const file = join(sb.data, 'desktop/windows.json')
+    const saved = () => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { project: string | null }[]).map((w) => w.project).toSorted() : null)
+    await expect.poll(saved).toEqual([null, p.id].toSorted())
     expect(existsSync(join(sb.data, 'run/aloft.sock')), 'nothing started it again').toBe(false)
+    // On macOS the app stays without windows, and would take the next launch as its own (one instance): it quits first.
+    if (process.platform === 'darwin') await app.close()
     // The next launch, with agentloft running again, brings the windows back.
     port = await freePort()
     d = await daemon(sb, port)

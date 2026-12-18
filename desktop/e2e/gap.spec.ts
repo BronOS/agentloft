@@ -42,8 +42,8 @@ test('nothing loads while the daemon is away, and the window comes back with it'
     await new Promise<void>((ok) => squat!.close(() => ok()))
     squat = null
     const shown = () => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL(), w.getTitle()]))
-    // The window shows the blocked load's empty page.
-    expect((await shown())[0]![1]).not.toBe('agentloft')
+    // The window shows the blocked load's empty page (its title follows a moment after the failed load).
+    await expect.poll(async () => (await shown())[0]![1]).not.toBe('agentloft')
     // The daemon is back on its port: main finds it, and the window loads again by itself.
     again = await daemon(r.sb, r.port)
     await expect.poll(shown, { timeout: 15_000 }).toEqual([[`http://localhost:${r.port}/`, 'agentloft']])

@@ -35,6 +35,16 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
   const [s, setS] = useState<Loaded | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [grant, setGrant] = useState<{ key: string; value: JsonValue; shown: string; project?: ProjectId } | null>(null)
+  // Fields set for this project only from this page: theirs at once, so what is typed next is saved there too, before
+  // the reload says so (and still when the value is the all-projects one).
+  const [mine, setMine] = useState<ReadonlySet<string>>(new Set())
+  const ownNow = (key: string, on: boolean) =>
+    setMine((m) => {
+      const next = new Set(m)
+      if (on) next.add(key)
+      else next.delete(key)
+      return next
+    })
   const load = useCallback(
     () =>
       Promise.all([api.settingsGet(plugin), project ? api.settingsGet(plugin, project.id) : null]).then(
@@ -61,7 +71,10 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
     <Group title="Settings">
       {s.fields.map((f) => {
         // A per-project field: this project's own value, when it differs from the all-projects one.
-        const own = project !== null && f.perProject && s.here !== null && s.here[f.key] !== undefined && !same(s.here[f.key], s.all[f.key])
+        const own =
+          project !== null &&
+          f.perProject &&
+          (mine.has(f.key) || (s.here !== null && s.here[f.key] !== undefined && !same(s.here[f.key], s.all[f.key])))
         const value = (own ? s.here![f.key] : s.all[f.key]) ?? f.default ?? null
         const where = own ? project.id : undefined
         const allValue = s.all[f.key] ?? f.default ?? null
@@ -71,7 +84,14 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
               {own ? (
                 <>
                   <span className="al-chip" data-tone="accent">{`${project.name} only`}</span>
-                  <button type="button" className="al-ghost" onClick={() => void save(f.key, null, project.id)}>
+                  <button
+                    type="button"
+                    className="al-ghost"
+                    onClick={() => {
+                      ownNow(f.key, false)
+                      void save(f.key, null, project.id)
+                    }}
+                  >
                     {`Use the all-projects value (${optionLabel(f, allValue)})`}
                   </button>
                 </>
@@ -81,7 +101,10 @@ export function Fields({ plugin, pluginName, project, api }: { plugin: string; p
                   <button
                     type="button"
                     className="al-ghost"
-                    onClick={() => void save(f.key, f.type === 'choice' ? (f.options?.find((o) => o.id !== allValue)?.id ?? allValue) : allValue, project.id)}
+                    onClick={() => {
+                      ownNow(f.key, true)
+                      void save(f.key, f.type === 'choice' ? (f.options?.find((o) => o.id !== allValue)?.id ?? allValue) : allValue, project.id)
+                    }}
                   >
                     {`Set for ${project.name} only`}
                   </button>

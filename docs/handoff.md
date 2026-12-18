@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-18)
+# Handoff: what is next (2026-12-18, after the Mac checks)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -29,25 +29,18 @@ three rounds) and QA's blind pass; the suites as QA counted them on the last com
 1342 passed and 1 ignored, sdk 225, client unit 405, Chromium e2e 207 (1 skipped), WebKit e2e 110 (2 skipped),
 desktop unit 57, desktop e2e 35 (1 skipped); bench idle 16.1 MB, echo p99 0.46 ms, flood ping p99 0.19 ms.
 
-## Next on the Mac: the checks Step 3.3 still owes
+## The Mac checks (done 2026-12-18)
 
-Step 3.3 is in main (2026-12-18), but nothing of it ran on macOS yet: the owner runs these on his Mac
-(`docs/backlog/plugin-runtime-not-run-on-macos.md`). Run the suites (`CLAUDE.md`, Commands; `scripts/fetch-deno`
-first), then look at what only a Mac has:
-
-- the file fence: `fence_macos.rs` and the walk that knows the data folder by identity (`Held`, `walk_up`,
-  `F_GETPATH`); opening `..` needs read permission on each folder above;
-- ending a plugin's programs: the macOS `kill_tree` (`proc_listchildpids`) was never compiled on the build machine;
-- the folder watch on FSEvents, and the other macOS paths of the reach code (`files`, `watch`, `fetch`);
-- Deno's net deny list on macOS (the spike measured Linux: `docs/spikes/step-3.3-deno.md`);
-- the memory watch of an install's `git`, which reads one process there
-  (`docs/backlog/git-memory-watch-on-macos-reads-only-the-leader.md`);
-- typing into a plugin page in the real desktop app: a press inside the frame is read by the app's main process;
-- one engine of the client e2e: `pnpm -C client exec playwright test --project=chromium`
-  (`pnpm -C client e2e -- --project=chromium` does not pass the flag on).
-
-Add what was measured to `docs/spikes/step-3.3-deno.md`. A difference is a refusal in the flags function or the
-fence, or its own backlog item.
+Step 3.3 ran on macOS for the first time (M2 Max, macOS 27.3). The suites on the Mac after the fixes: cargo 1336
+passed and 1 ignored (the Linux-only tests are inotify, `/proc` and the quick orphan), sdk 225 (1 todo), client unit
+406, Chromium e2e 207 of 208 (see `e2e-flaky-on-the-mac.md`), desktop unit 57, desktop e2e 34 (2 skipped); bench
+idle 17.0 MB, echo p99 0.16 ms, flood ping p99 0.10 ms. What was measured and what changed is the last section of
+`docs/spikes/step-3.3-deno.md`. In short: the held data folder is now checked by name on APFS (a removed folder kept
+its link count), the reaper shim walks and remembers the tree below it (it saw no child at all before), git's memory
+watch sums its whole group, `aloft <command>` finds a project from a folder named through a link, and a per-project
+setting saves where it says right after "Set for <project> only" (a race the Mac's timing showed). Deno refuses every
+denied address on the Mac as on Linux. Not tried: real key presses in a plugin page in the desktop app (its e2e
+clicks and fills a page's field).
 
 ## Next: Step 3.4, agents
 
@@ -77,7 +70,7 @@ Inputs from 3.3:
 Before plugins are offered to anyone:
 - `plugin-index-is-not-signed.md`, `tag-moved-and-update-banners-not-built.md`: the index and what an update tells
   the person. The default index, `github.com/BronOS/agentloft-plugins`, exists and lists no plugins yet.
-- `plugin-runtime-not-run-on-macos.md`, `git-memory-watch-on-macos-reads-only-the-leader.md`: the Mac.
+- `macos-reaper-misses-a-quick-orphan.md`: on a Mac a plugin's program can still leave a process behind.
 - `secrets-keychain-backend-and-migrate.md`: secrets are in a sealed file today.
 
 Before a later step:
@@ -96,6 +89,7 @@ Worth doing:
   features asked for.
 - `sdk-test-bins-left-in-tmp-when-killed.md`, `desktop-e2e-fixture-leaves-tmp-on-timeout.md`: tests that fill
   `/tmp`.
+- `e2e-flaky-on-the-mac.md`: two Chromium specs that fail now and then on the Mac.
 - `plugins-reach-ipv6-local-addresses.md`, `visible-key-checks-in-a-headless-compositor.md`.
 
 Later: `agent-glyph-per-agent.md`, `aloft-plugin-init.md`, `answer-before-events-about-its-target.md`,

@@ -360,7 +360,12 @@ fn a_listing_is_sorted_paged_and_shows_links_without_following_them_out() {
     symlink("a", w.at("in")).unwrap();
     symlink("../outside/secret", w.at("out")).unwrap();
     symlink("gone", w.at("dangling")).unwrap();
-    fs::write(w.base.join("root").join(OsStr::from_bytes(b"odd\xff")), "").unwrap();
+    // APFS refuses a name that is not UTF-8 (EILSEQ): there, nothing is left to skip.
+    let odd = match fs::write(w.base.join("root").join(OsStr::from_bytes(b"odd\xff")), "") {
+        Ok(()) => 1,
+        Err(e) if cfg!(target_os = "macos") && e.raw_os_error() == Some(libc::EILSEQ) => 0,
+        Err(e) => panic!("{e}"),
+    };
     let root = w.root(false);
     let page = list(&root, &RelPath::root(), None, 3).unwrap();
     let names: Vec<_> = page.entries.iter().map(|e| e.name.as_str()).collect();
@@ -372,7 +377,7 @@ fn a_listing_is_sorted_paged_and_shows_links_without_following_them_out() {
     assert_eq!(kinds["in"], (Kind::File, true));
     assert_eq!(kinds["out"], (Kind::Link, true));
     assert_eq!(kinds["dangling"], (Kind::Link, true));
-    assert_eq!((rest.next, rest.skipped), (None, 1));
+    assert_eq!((rest.next, rest.skipped), (None, odd));
     assert_eq!(list(&root, &RelPath::root(), None, 1001).unwrap_err(), Refusal::TooBig);
     assert_eq!(list(&root, &rel("a"), None, 10).unwrap_err(), Refusal::NotDir);
     assert_eq!(stat(&root, &rel("out")).unwrap().unwrap().kind, Kind::Link);

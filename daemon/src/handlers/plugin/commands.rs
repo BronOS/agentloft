@@ -191,14 +191,24 @@ fn caller(
 }
 
 /// The project whose folder holds `cwd`: the deepest one when folders nest.
+/// A folder named through a link (macOS: `/var` → `/private/var`) is looked up as it resolves too, since a project's
+/// folder is stored resolved; the caller names `cwd` itself either way, so this widens nothing.
 fn project_holding(s: &State, cwd: &Path) -> Option<ProjectId> {
-    let projects = s.model.snapshot(s.live_status().as_ref(), &mut || 0).projects;
-    projects
+    let projects: Vec<_> = s
+        .model
+        .snapshot(s.live_status().as_ref(), &mut || 0)
+        .projects
         .into_iter()
         .filter_map(|p| s.model.project(&p.id))
-        .filter(|p| cwd.starts_with(&p.folder))
-        .max_by_key(|p| p.folder.components().count())
-        .map(|p| p.id)
+        .collect();
+    let holding = |cwd: &Path| {
+        projects
+            .iter()
+            .filter(|p| cwd.starts_with(&p.folder))
+            .max_by_key(|p| p.folder.components().count())
+            .map(|p| p.id.clone())
+    };
+    holding(cwd).or_else(|| holding(&std::fs::canonicalize(cwd).ok()?))
 }
 
 fn refused(message: &str) -> WireError {

@@ -208,7 +208,12 @@ async fn a_hosts_stderr_goes_only_to_its_log() {
 #[tokio::test]
 async fn a_child_finds_the_daemons_socket() {
     // The data folder's own socket path is close to the 103-byte limit: anything under it would not fit.
-    let folder = Folder::new("rt-socket-with-a-long-data-folder-name");
+    // macOS spells `/tmp` as `/private/tmp`, 8 bytes more: a shorter name keeps it within the limit there.
+    let folder = Folder::new(if cfg!(target_os = "macos") {
+        "rt-socket-with-a-long-data-name"
+    } else {
+        "rt-socket-with-a-long-data-folder-name"
+    });
     let d = plugins::start(&folder.0, json!({}));
     let ours = d.data.join("run/aloft.sock").as_os_str().len();
     assert!((85..=103).contains(&ours), "the test's own socket path is {ours} bytes");
