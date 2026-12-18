@@ -30,6 +30,7 @@ pub mod outbox;
 pub mod plugins {
     pub mod deno;
     pub mod link;
+    pub mod log;
     pub mod procs;
 }
 pub mod ports;
