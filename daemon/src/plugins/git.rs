@@ -980,6 +980,50 @@ GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat"
         Instant::now() + Duration::from_secs(30)
     }
 
+    /// The install caps are what the design names: a minute, 50 MiB, 5,000 files.
+    #[test]
+    fn the_install_caps_are_a_minute_50_mib_and_5000_files() {
+        assert_eq!(INSTALL_LIMITS.time, Duration::from_secs(60));
+        assert_eq!(INSTALL_LIMITS.bytes, 50 * 1024 * 1024);
+        assert_eq!(INSTALL_LIMITS.files, 5_000);
+        assert_eq!(GitError::Timeout.to_string(), "git took longer than 60 s");
+    }
+
+    /// A git run past its deadline is killed with what it started (its helpers, git-remote-https): the whole group.
+    #[test]
+    fn a_run_past_its_deadline_is_killed_with_its_children() {
+        let (git, home) = real();
+        let pidfile = home.path().join("child");
+        let wrapper = home.path().join("git");
+        let text = format!("#!/bin/sh\nsleep 300 &\necho $! > '{}'\nwait\n", pidfile.display());
+        crate::plugins::procs::env::write_executable(&wrapper, &text);
+        let git = SystemGit { git: wrapper, ..git };
+        let repo = Repo::new();
+        let stage = tempfile::tempdir().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(300);
+        let got = git.fetch(&repo.url(), &Ref::Tag("v1".into()), stage.path(), deadline, INSTALL_LIMITS.bytes);
+        assert_eq!(got.map(|f| f.commit), Err(GitError::Timeout));
+        let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+        // Gone, or a zombie its new parent has not reaped yet: either way not running. Looked at up to 100 times.
+        let running = |pid: i32| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|s| s.rsplit_once(") ").map(|(_, rest)| !rest.starts_with('Z')))
+                .unwrap_or(false)
+        };
+        let mut looks = 0;
+        while running(pid) && looks < 100 {
+            std::thread::sleep(Duration::from_millis(20));
+            looks += 1;
+        }
+        let still = running(pid);
+        if still {
+            // SAFETY: the pid this test's own script started, read back from its file.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert!(!still, "the child git started outlived the timeout");
+    }
+
     /// Every link's target is read by one git run, not one each: a tag with many links costs a handful of runs.
     #[test]
     fn link_targets_are_read_in_one_run() {
