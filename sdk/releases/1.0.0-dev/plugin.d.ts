@@ -803,7 +803,7 @@ export interface FileList {
 }
 /**
  * First the folder's entries, then one event a change; `gone` when the folder was removed or moved away, after which
- * the watch has ended.
+ * the watch has ended. A snapshot may come again (the system dropped changes): it replaces what you had.
  * @open
  */
 export type FileEvent = FileSnapshot | FileChange | FileGone;

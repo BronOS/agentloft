@@ -129,6 +129,13 @@ describe('ctx', () => {
     assert.equal(events[0]!.kind, 'snapshot', 'the first event is the snapshot, even when a change came first')
     assert.deepEqual(events[0], { kind: 'snapshot', entries: [{ name: 'a.md', kind: 'file', size: 1, mtime: 't' }, { name: 'b.md', kind: 'file', size: 2, mtime: 't' }] })
     assert.equal(events[1]!.kind, 'change')
+    // Dropped changes: the folder is listed again and a fresh snapshot replaces the old one.
+    page = 1
+    rpc.signal(fsub, { overflow: true })
+    await tick()
+    await tick()
+    assert.deepEqual(events.at(-1), { kind: 'snapshot', entries: [{ name: 'b.md', kind: 'file', size: 2, mtime: 't' }] })
+    events.splice(2)
     const unwatched = rpc.of('host.unwatch').length
     rpc.signal(fsub, { gone: true })
     rpc.signal(fsub, { change: { name: 'late.md' } })

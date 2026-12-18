@@ -265,6 +265,7 @@ export interface Signal {
   readonly ended?: unknown
   readonly exit?: unknown
   readonly gone?: unknown
+  readonly overflow?: unknown
 }
 
 export const signal = (data: unknown): Signal => (data !== null && typeof data === 'object' ? (data as Signal) : {})

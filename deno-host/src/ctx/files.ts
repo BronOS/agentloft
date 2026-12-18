@@ -97,14 +97,46 @@ export function files(host: Host): Files {
       const { sub } = await host.call<{ sub: number }>('host.files.watch', { root, path: at }, options)
       // `{ ready }` first: the watch is in place, so a listing made now misses nothing. Changes that come while it
       // runs are held and given after the snapshot (one may repeat what the snapshot shows; a change is idempotent).
+      // `{ overflow }`: the system dropped changes; the folder is listed again and the plugin gets a fresh snapshot.
       let held: FileChange[] | null = []
       let pendingEnd: (() => void) | undefined
+      let listing = false
+      let again = false
       const deliver = (event: FileEvent) => {
         try {
           handler(event)
         } catch (e) {
           logError(e)
         }
+      }
+      const relist = (): void => {
+        if (held === null) held = []
+        if (listing) {
+          again = true
+          return
+        }
+        listing = true
+        listAll(root, at).then(
+          (entries) => {
+            listing = false
+            if (again) {
+              // Changes were dropped while this listing ran: it may be stale already.
+              again = false
+              held = []
+              return relist()
+            }
+            deliver({ kind: 'snapshot', entries })
+            for (const c of held ?? []) deliver(c)
+            held = null
+            pendingEnd?.()
+          },
+          (e) => {
+            listing = false
+            logError(e)
+            held = null
+            pendingEnd?.()
+          },
+        )
       }
       // The folder removed or moved away: `{ gone }`, after anything held, and the watch has ended.
       let gone = false
@@ -119,20 +151,8 @@ export function files(host: Host): Files {
           }
           if (held === null) end()
           else pendingEnd = end
-        } else if (s.ready !== undefined) {
-          listAll(root, at).then(
-            (entries) => {
-              deliver({ kind: 'snapshot', entries })
-              for (const c of held ?? []) deliver(c)
-              held = null
-              pendingEnd?.()
-            },
-            (e) => {
-              logError(e)
-              held = null
-              pendingEnd?.()
-            },
-          )
+        } else if (s.ready !== undefined || s.overflow !== undefined) {
+          relist()
         } else if (s.change !== undefined) {
           const c = s.change as { name: string; entry?: FileEntry }
           const event: FileChange = c.entry === undefined ? { kind: 'change', name: c.name } : { kind: 'change', name: c.name, entry: c.entry }
