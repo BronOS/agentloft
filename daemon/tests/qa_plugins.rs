@@ -313,6 +313,36 @@ async fn the_stop_hook_runs_on_uninstall() {
     assert_eq!(std::fs::read_to_string(&mark).unwrap().trim(), "uninstall");
 }
 
+/// A grant the owner clears stays cleared, even while another of the plugin's settings is saved from another window at
+/// the same moment: the other save must not publish the settings as they were before the clear.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cleared_grant_stays_cleared_beside_another_save() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let mut a = plugins::owner(&w.d).await;
+    let mut b = plugins::owner(&w.d).await;
+    let grant = |value: Value| json!({"plugin": RUNTIME, "key": "tool", "value": value});
+    let mut came_back = Vec::new();
+    for i in 0..20 {
+        let r = a.call("plugin.settings.grant", grant(json!("/bin/true"))).await;
+        assert!(r.get("result").is_some(), "{r}");
+        let other = json!({"plugin": RUNTIME, "key": "greeting", "value": format!("g{i}")});
+        let (cleared, saved) =
+            tokio::join!(a.call("plugin.settings.grant", grant(Value::Null)), b.call("plugin.settings.set", other));
+        assert!(cleared.get("result").is_some() && saved.get("result").is_some(), "{cleared} {saved}");
+        let got = a.call("plugin.settings.get", json!({"plugin": RUNTIME})).await;
+        let tool = got["result"]["fields"].as_array().unwrap().iter().find(|f| f["key"] == "tool").unwrap().clone();
+        if !tool["value"].is_null() {
+            came_back.push(i);
+        }
+    }
+    // What it means: the plugin may run the program the owner just removed.
+    let ran = w.probe(&["exec", "/bin/true"]).await;
+    assert!(came_back.is_empty(), "the cleared grant came back in rounds {came_back:?}; the last exec: {ran}");
+    assert_eq!(ran["ok"], false, "{ran}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_plugin_calls_an_app_plugin_service() {
     let w = World::new(2).await;
