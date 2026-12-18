@@ -23,7 +23,7 @@ use crate::state::State;
 pub(crate) struct Running {
     pub inner: RecordingHosts,
     pub subs: Arc<Subs>,
-    pub restarts: Mutex<Vec<PluginId>>,
+    pub restarts: Mutex<Vec<(PluginId, Option<ProjectId>)>>,
 }
 
 impl Running {
@@ -79,8 +79,17 @@ impl Hosts for Running {
         self.inner.stop(p, at, r)
     }
     fn restart(&self, p: &PluginId, r: StopReason) -> futures_util::future::BoxFuture<'static, ()> {
-        self.restarts.lock().unwrap().push(p.clone());
+        self.restarts.lock().unwrap().push((p.clone(), None));
         self.inner.restart(p, r)
+    }
+    fn restart_where(
+        &self,
+        p: &PluginId,
+        project: Option<&ProjectId>,
+        r: StopReason,
+    ) -> futures_util::future::BoxFuture<'static, ()> {
+        self.restarts.lock().unwrap().push((p.clone(), project.cloned()));
+        self.inner.restart_where(p, project, r)
     }
     fn stop_all(&self, by: std::time::Instant) -> futures_util::future::BoxFuture<'static, ()> {
         self.inner.stop_all(by)
@@ -430,7 +439,6 @@ async fn a_granting_setting_is_saved_only_through_grant() {
     let save = json!({ "plugin": "dev.t.grant", "key": "notes", "value": path });
     r.call(&owner, "plugin.settings.grant", save).await.unwrap();
     assert_eq!(r.plugins.setting_root(&plugin, Some(&r.p1), "notes").unwrap().path.to_str(), Some(path.as_str()));
-    assert!(r.hosts.restarts.lock().unwrap().is_empty(), "a folder needs no restart");
 }
 
 #[tokio::test]
@@ -440,10 +448,23 @@ async fn saving_a_host_restarts_the_host() {
     let save = json!({ "plugin": "dev.t.host", "key": "server", "value": "build.example.com" });
     r.call(&owner, "plugin.settings.grant", save).await.unwrap();
     tokio::task::yield_now().await;
-    assert_eq!(*r.hosts.restarts.lock().unwrap(), [PluginId("dev.t.host".into())]);
+    assert_eq!(*r.hosts.restarts.lock().unwrap(), [(PluginId("dev.t.host".into()), None)]);
     let clear = json!({ "plugin": "dev.t.host", "key": "server", "value": null });
     r.call(&owner, "plugin.settings.grant", clear).await.unwrap();
     assert_eq!(r.hosts.restarts.lock().unwrap().len(), 2, "taking a host away restarts it too");
+}
+
+/// Every grant reaches Deno's flags only at a start: a saved folder restarts the backends it serves at once.
+#[tokio::test]
+async fn a_granted_folder_restarts_the_backends() {
+    let r = rig(&["fold"]);
+    let folder = tempfile::tempdir().unwrap();
+    let save = json!({ "plugin": "dev.t.fold", "key": "notes", "value": folder.path().to_str().unwrap() });
+    r.call(&crate::state::owner(), "plugin.settings.grant", save).await.unwrap();
+    assert_eq!(*r.hosts.restarts.lock().unwrap(), [(PluginId("dev.t.fold".into()), None)]);
+    let preview = json!({ "plugin": "dev.t.fold", "key": "notes", "value": "/tmp", "preview": true });
+    r.call(&crate::state::owner(), "plugin.settings.grant", preview).await.unwrap();
+    assert_eq!(r.hosts.restarts.lock().unwrap().len(), 1, "a preview restarts nothing");
 }
 
 #[tokio::test]

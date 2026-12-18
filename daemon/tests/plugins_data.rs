@@ -68,3 +68,63 @@ async fn uninstall_keeps_data_unless_asked() {
     let got = settings(&mut ws).await;
     assert_eq!(field(&got, "token")["set"], false, "deleted when asked: {got}");
 }
+
+/// A host saved while the backend runs reaches it at once: the grant restarts the backend with the host in Deno's
+/// allow list, so its next fetch to that host passes Deno's permission check (refused as NotCapable before). The
+/// fetch itself still fails: a test has no host but this machine, and a backend never reaches loopback.
+#[tokio::test]
+async fn a_granted_host_reaches_the_running_backend() {
+    let folder = Folder::new("pl-host");
+    let m = manifest(
+        "dev.it.host",
+        "1.0.0",
+        json!({
+            "capabilities": {"net": ["$setting:server"]},
+            "contributes": {
+                "settings": {"fields": [{"key": "server", "type": "host", "label": "Server"}]},
+                "commands": [{"name": "get", "summary": "Fetches a URL."}]
+            }
+        }),
+    );
+    let dir = write_plugin(&folder.0.join("pl"), &m);
+    std::fs::write(
+        dir.join("main.ts"),
+        r#"import { definePlugin } from 'agentloft:plugin'
+export default definePlugin({
+  activate(ctx) {
+    ctx.commands.register('get', async ({ argv }) => {
+      try {
+        const r = await fetch(argv[0])
+        return { stdout: 'got ' + (await r.text()) }
+      } catch (e) {
+        return { stdout: 'refused ' + (e as Error).name + ': ' + (e as Error).message, code: 1 }
+      }
+    })
+  },
+})
+"#,
+    )
+    .unwrap();
+    let d = plugins::start(&folder.0, json!({}));
+    let mut ws = plugins::owner(&d).await;
+    let added = ws.call("project.add", json!({"folder": folder.0})).await;
+    let project = added["result"]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string();
+    let approved = plugins::link_and_approve(&d, &dir, Some(&project)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    // Deno's allow list takes names, never addresses.
+    let host = "grant.localhost:8080".to_string();
+    let url = format!("http://{host}/");
+    let stdout = |answer: &Value| {
+        use base64::Engine;
+        let s = answer["result"]["stdout"].as_str().unwrap_or_else(|| panic!("{answer}")).to_string();
+        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&s).unwrap_or(s.into_bytes())).unwrap()
+    };
+    let before = plugins::run_command(&d, &project, "get", &[&url]).await;
+    assert!(stdout(&before).starts_with("refused NotCapable"), "no host granted yet: {}", stdout(&before));
+    let grant = json!({"plugin": "dev.it.host", "key": "server", "value": host});
+    let granted = ws.call("plugin.settings.grant", grant).await;
+    assert!(granted.get("result").is_some(), "{granted}");
+    let after = plugins::run_command(&d, &project, "get", &[&url]).await;
+    let after = stdout(&after);
+    assert!(after.starts_with("refused") && !after.contains("NotCapable"), "the grant reached Deno's flags: {after}");
+}
