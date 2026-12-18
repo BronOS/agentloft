@@ -382,3 +382,49 @@ fn every_refusal_reaches_the_plugin_as_a_code_and_its_word() {
     assert_eq!(Refusal::Platform.reason(), agentloft_protocol::reason::PLATFORM);
     assert_eq!(Refusal::TooBig.reason(), agentloft_protocol::reason::TOO_BIG);
 }
+
+/// The kernel answers EAGAIN to a lookup that climbs with `..` while any rename happens anywhere on the system; a
+/// busy machine (an editor saving, a build) must not turn that into a refusal the walk would not give.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rename_storm_elsewhere_changes_no_answer() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(t.path().join("root/a/c")).unwrap();
+    std::os::unix::fs::symlink("a/../b", t.path().join("root/b")).unwrap();
+    std::fs::write(t.path().join("root/a/c/f"), "x").unwrap();
+    let storm_dir = t.path().join("storm");
+    std::fs::create_dir(&storm_dir).unwrap();
+    std::fs::write(storm_dir.join("x"), "").unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let storms: Vec<_> = (0..4)
+        .map(|i| {
+            let (stop, dir) = (stop.clone(), storm_dir.clone());
+            std::fs::write(dir.join(format!("s{i}")), "").unwrap();
+            std::thread::spawn(move || {
+                let (a, b) = (dir.join(format!("s{i}")), dir.join(format!("t{i}")));
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = std::fs::rename(&a, &b);
+                    let _ = std::fs::rename(&b, &a);
+                }
+            })
+        })
+        .collect();
+    let kernel = Root::open_with(&t.path().join("root"), false, vec![], How::Kernel).unwrap();
+    let walk = Root::open_with(&t.path().join("root"), false, vec![], How::Walk).unwrap();
+    let flags = libc::O_RDONLY | libc::O_NONBLOCK;
+    let answer = |root: &Root, p: &str| root.open_at(&RelPath::parse(p).unwrap(), flags).map(|o| o.real);
+    let mut differed = Vec::new();
+    for _ in 0..300 {
+        for p in ["b/b/b/a", "b/a/c/f", "b/b/a/c", "b/b/b/b/b/b/a/c/f"] {
+            let (k, w) = (answer(&kernel, p), answer(&walk, p));
+            if k != w {
+                differed.push((p, k, w));
+            }
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for s in storms {
+        s.join().unwrap();
+    }
+    assert!(differed.is_empty(), "{} answers differed, first: {:?}", differed.len(), differed.first());
+}

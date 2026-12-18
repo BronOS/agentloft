@@ -392,11 +392,17 @@ impl Root {
         let flags = flags | libc::O_CLOEXEC | libc::O_NOCTTY;
         match self.how {
             #[cfg(target_os = "linux")]
-            How::Kernel => {
-                let fd = kernel::open_beneath(self.dir.as_fd(), &rel.c_path(), flags)?;
-                let real = self.beneath(&fd_path(fd.as_fd()).map_err(|e| Refusal::from_io(&e))?)?;
-                Ok(Opened { fd, real })
-            }
+            How::Kernel => match kernel::open_beneath(self.dir.as_fd(), &rel.c_path(), flags)? {
+                Some(fd) => {
+                    let real = self.beneath(&fd_path(fd.as_fd()).map_err(|e| Refusal::from_io(&e))?)?;
+                    Ok(Opened { fd, real })
+                }
+                // A busy system kept the kernel's lookup from finishing: the walk gives the same answer.
+                None => {
+                    let (fd, names) = walk::open(self.dir.as_fd(), rel.names(), flags)?;
+                    Ok(Opened { fd, real: RelPath(names) })
+                }
+            },
             How::Walk => {
                 let (fd, names) = walk::open(self.dir.as_fd(), rel.names(), flags)?;
                 Ok(Opened { fd, real: RelPath(names) })

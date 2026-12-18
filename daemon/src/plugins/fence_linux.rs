@@ -32,15 +32,17 @@ fn openat2(dir: BorrowedFd, path: &CStr, flags: c_int) -> io::Result<OwnedFd> {
 }
 
 /// Opens `path` beneath `dir`. `EAGAIN` (a rename raced a lookup) and `EINTR` are retried.
-pub(super) fn open_beneath(dir: BorrowedFd, path: &CStr, flags: c_int) -> Result<OwnedFd, Refusal> {
+pub(super) fn open_beneath(dir: BorrowedFd, path: &CStr, flags: c_int) -> Result<Option<OwnedFd>, Refusal> {
     for _ in 0..64 {
         match openat2(dir, path, flags) {
-            Ok(fd) => return Ok(fd),
+            Ok(fd) => return Ok(Some(fd)),
             Err(e) if matches!(e.raw_os_error(), Some(libc::EAGAIN) | Some(libc::EINTR)) => continue,
             Err(e) => return Err(Refusal::from_io(&e)),
         }
     }
-    Err(Refusal::Failed)
+    // Every try raced a rename somewhere on the system (the kernel retries a `..` beneath a folder only that way):
+    // the caller asks the walk, which does not depend on renames elsewhere.
+    Ok(None)
 }
 
 /// Whether this kernel can open beneath a folder: an old kernel answers `ENOSYS`, a seccomp filter (a container, a

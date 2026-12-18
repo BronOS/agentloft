@@ -604,11 +604,12 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     assert_eq!(token["accessToken"], "AT-1");
     assert!(!token.to_string().contains("RT-SECRET"), "no refresh token reaches the backend: {token}");
     assert_eq!(browser.0.lock().unwrap()[0].0, ConnectionId(12), "the page opened in the owner's client");
-    let kept = secrets.0.lock().unwrap();
-    let (name, value) = kept.iter().map(|(k, v)| (k.name.clone(), v.clone())).next().unwrap();
+    let (name, value) = {
+        let kept = secrets.0.lock().unwrap();
+        kept.iter().map(|(k, v)| (k.name.clone(), v.clone())).next().unwrap()
+    };
     assert_eq!(name, format!("oauth:{}", token["grant"].as_str().unwrap()));
     assert!(value.contains("RT-SECRET") && value.contains("CS"));
-    drop(kept);
 
     let fresh = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await.unwrap();
     assert_eq!(fresh["accessToken"], "AT-2");
