@@ -535,10 +535,11 @@
     "CloseHow": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"person\" | \"plugin\" | \"stopped\" | \"sent\"",
+      "type": "\"person\" | \"plugin\" | \"project\" | \"stopped\" | \"sent\"",
       "union": [
         "\"person\"",
         "\"plugin\"",
+        "\"project\"",
         "\"stopped\"",
         "\"sent\""
       ],
@@ -3134,14 +3135,13 @@
     "StopReason": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"idle\" | \"disabled\" | \"update\" | \"uninstall\" | \"restart\" | \"revoked\" | \"daemonStop\"",
+      "type": "\"idle\" | \"disabled\" | \"update\" | \"uninstall\" | \"restart\" | \"daemonStop\"",
       "union": [
         "\"idle\"",
         "\"disabled\"",
         "\"update\"",
         "\"uninstall\"",
         "\"restart\"",
-        "\"revoked\"",
         "\"daemonStop\""
       ],
       "open": true

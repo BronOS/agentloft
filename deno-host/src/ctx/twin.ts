@@ -43,6 +43,9 @@ export const terminalPlace: Same<Plain<P.TerminalPlace>, W.TerminalPlace> = true
 export const projectState: Same<Plain<P.ProjectState>, W.ProjectSummary> = true
 export const terminalInfo: Same<Plain<P.TerminalInfo>, W.TerminalSummary> = true
 export const storeKey: Same<Plain<P.StoreKey>, W.StorageKey> = true
+export const oauthFailure: Same<P.OAuthFailure, W.OAuthReason> = true
+// The wire's words for a closed placement are a subset of the SDK's (which adds its own: stopped, sent).
+export const closeHow: Is<'person' | 'plugin' | 'project', P.CloseHow> = true
 
 // What a plugin passes must be something the wire takes.
 export const actionState: Is<Omit<Plain<P.ActionState>, 'badge'>, Omit<W.ActionState, 'badge'>> = true

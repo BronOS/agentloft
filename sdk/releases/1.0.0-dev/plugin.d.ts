@@ -125,10 +125,11 @@ export declare class AgentloftError extends Error {
 }
 
 /**
- * How a view's placement ended: the person closed it, the plugin did, the plugin stopped, or its text was sent.
+ * How a view's placement ended: the person closed it, the plugin did, its project was removed, the plugin stopped,
+ * or its text was sent.
  * @open
  */
-export type CloseHow = 'person' | 'plugin' | 'stopped' | 'sent';
+export type CloseHow = 'person' | 'plugin' | 'project' | 'stopped' | 'sent';
 export interface ViewClosed {
     readonly how: CloseHow;
 }
@@ -878,7 +879,7 @@ export interface Rooms {
  * Why the plugin is stopping.
  * @open
  */
-export type StopReason = 'idle' | 'disabled' | 'update' | 'uninstall' | 'restart' | 'revoked' | 'daemonStop';
+export type StopReason = 'idle' | 'disabled' | 'update' | 'uninstall' | 'restart' | 'daemonStop';
 /**
  * The answer of the "it works" check on the plugin's page.
  * @input

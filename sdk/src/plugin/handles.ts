@@ -6,10 +6,11 @@ import type { ClientId, From, InstanceId, PlacementId, ProjectId, TerminalId } f
 export type { BlobRef, CallOptions, Json, Registration, ViewHost } from './base.ts'
 
 /**
- * How a view's placement ended: the person closed it, the plugin did, the plugin stopped, or its text was sent.
+ * How a view's placement ended: the person closed it, the plugin did, its project was removed, the plugin stopped,
+ * or its text was sent.
  * @open
  */
-export type CloseHow = 'person' | 'plugin' | 'stopped' | 'sent'
+export type CloseHow = 'person' | 'plugin' | 'project' | 'stopped' | 'sent'
 
 export interface ViewClosed {
   readonly how: CloseHow
