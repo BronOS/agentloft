@@ -307,3 +307,50 @@ Deno.test("a call held until open is dropped on its abort, and skipped once its 
   await tick();
   assertEquals(ran, [1], "2 was past its deadline, 3 was aborted");
 });
+
+/** A handler that answers at once and leaves work behind (a timer): what that work's calls do, and what it sees. */
+async function leftBehind(principal: Record<string, unknown>, guest?: string) {
+  const f = fake();
+  let call: Promise<unknown> | undefined;
+  let seen: unknown = "unset";
+  f.rpc.handle("action", () => {
+    setTimeout(() => {
+      seen = f.rpc.current();
+      call = f.rpc.call("host.notify", { text: "later" });
+      call.catch(() => {});
+    }, 5);
+    return {};
+  });
+  f.rpc.open();
+  f.rpc.receive(JSON.stringify({
+    type: "event",
+    topic: "plugin.call",
+    seq: 1,
+    data: { call: 42, kind: "action", from: { principal, ...(guest ? { guest } : {}) }, deadline: 10_000, payload: {} },
+  }));
+  await until(() => call !== undefined);
+  return { f, call: call!, seen };
+}
+
+Deno.test("work left behind by a guest's call is refused here: the guest's call has ended (D98)", async () => {
+  for (
+    const [principal, guest] of [[{ kind: "guest", access: "write" }, undefined], [
+      { kind: "plugin", plugin: "x" },
+      "read",
+    ]] as const
+  ) {
+    const { f, call, seen } = await leftBehind(principal, guest);
+    const e = await assertRejects(() => call, AgentloftError);
+    assertEquals([(e as AgentloftError).code, (e as AgentloftError).reason], ["cancelled", "callEnded"]);
+    assertEquals((e as AgentloftError).message, "the guest's call has ended");
+    assertEquals(f.sent.filter((s) => s.method === "host.notify").length, 0, "nothing was sent");
+    assertEquals(seen, null);
+  }
+});
+
+Deno.test("work left behind by an owner's call acts as the plugin, with no origin (D96)", async () => {
+  const { f, seen } = await leftBehind({ kind: "owner" });
+  const sent = f.sent.find((s) => s.method === "host.notify")!;
+  assertEquals(sent.for, undefined);
+  assertEquals(seen, null, "ctx.origin() is null there");
+});

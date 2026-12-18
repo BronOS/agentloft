@@ -2,10 +2,11 @@
 // `ctx` namespaces (deno-host/src/ctx/) are built on:
 //
 //   call(method, params, { signal?, timeoutMs? })  a request; `for` is added from the running handler's cause,
-//                                                  while that handler runs; cancelled here once its signal aborted
+//                                                  while that handler runs; cancelled here once its signal aborted,
+//                                                  and from work left behind by a call a guest caused (D98)
 //   handle(kind, cb)                               the handler of a `plugin.call` kind
 //   onSignal(sub, cb)                              a watch's or a handle's events (`signal { sub, data }`)
-//   current()                                      the running handler's From, or null
+//   current()                                      the running handler's From, or null (also in work left behind)
 //   streams.read(id), streams.write()              bytes above the message cap
 //
 // Kinds the daemon does not wait on (no reply is sent): view.disconnect, view.shown, view.hidden, abort, signal.
@@ -13,7 +14,7 @@
 // handler's signal. Calls arrive only after `activate` has resolved: until then they wait here (an aborted one is
 // dropped, one past its deadline skipped).
 
-import { type Cause, currentCause, type From, runFor, runOwn } from "./context.ts";
+import { type Cause, currentCause, type From, guestCaused, runFor, runOwn } from "./context.ts";
 import type { Link } from "./link.ts";
 import { AgentloftError as SdkError } from "../../sdk/src/plugin/errors.ts";
 
@@ -192,12 +193,17 @@ export class Rpc {
     if (cause?.signal.aborted) {
       return Promise.reject(new AgentloftError("cancelled", "the call this work was for was aborted"));
     }
+    // Work left behind by a call a guest caused does nothing more: the plugin's own grants are never a guest's (D98).
+    const leftBehind = cause !== null && !this.#running.has(cause.call);
+    if (leftBehind && guestCaused(cause.from)) {
+      return Promise.reject(new AgentloftError("cancelled", "the guest's call has ended", { reason: "callEnded" }));
+    }
     const id = this.#next;
     this.#next = this.#next >= 0x7fffffff ? 1 : this.#next + 1;
     const request: Record<string, unknown> = { type: "request", id, method, params };
     // Work a handler started may outlive it (a timer, a promise, a listener): once the call is answered it is no
     // longer pending at the daemon, which would refuse a `for` naming it, so that work acts as the plugin itself.
-    if (cause && this.#running.has(cause.call)) request.for = cause.call;
+    if (cause && !leftBehind) request.for = cause.call;
     if (opts.timeoutMs !== undefined) request.timeoutMs = opts.timeoutMs;
     return new Promise<R>((resolve, reject) => {
       const onAbort = () => {
@@ -256,9 +262,10 @@ export class Rpc {
     });
   }
 
-  /** The running handler's From; null for the plugin's own work. */
+  /** The running handler's From; null for the plugin's own work, work a handler left behind included. */
   current(): From | null {
-    return currentCause()?.from ?? null;
+    const cause = currentCause();
+    return cause && this.#running.has(cause.call) ? cause.from ?? null : null;
   }
 
   #arrived(c: PluginCall): void {

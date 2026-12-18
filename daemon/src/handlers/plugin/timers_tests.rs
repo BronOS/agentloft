@@ -1,18 +1,22 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentloft_protocol::{CallPayload, ErrorCode, PluginScope, WireError};
+use agentloft_protocol::{
+    ActionTarget, CallFrom, CallPayload, ErrorCode, FromPrincipal, GuestAccess, PluginId, PluginScope, ProjectId,
+    WireError,
+};
 use serde_json::{Value, json};
 
 use crate::access::Identity;
 use crate::outbox::{Limits, Outbox};
 use crate::plugins::host_fake::{Act, DirectWire, FakeLaunch, ManyRecords, Script};
 use crate::plugins::ports::PluginRecords as _;
+use crate::plugins::ports::{HostKey, Hosts as _};
 use crate::plugins::record::test_record;
 use crate::plugins::supervisor::{Supervisor, Timings};
 use crate::plugins::work::timers::{TIMERS_PER_PLUGIN, Timers};
 use crate::ports::{Clock, Time};
-use crate::router::{Caller, ConnectionId, Router};
+use crate::router::{Answer, Ask, Caller, ConnectionId, Router};
 use crate::state::{Fake, State};
 
 const APP: &str = "dev.example.app";
@@ -31,6 +35,8 @@ struct Rig {
     router: Router<State>,
     timers: Arc<Timers>,
     fired: Arc<Mutex<Vec<String>>>,
+    /// The ids of the action calls the backend holds pending.
+    held: Arc<Mutex<Vec<u32>>>,
     wire: Arc<DirectWire>,
     sup: Arc<Supervisor>,
 }
@@ -56,11 +62,19 @@ fn rig_with(serving: bool) -> Rig {
     let fired = Arc::new(Mutex::new(Vec::new()));
     let f2 = fired.clone();
     let launch = Arc::new(FakeLaunch::default());
-    *launch.script.lock().unwrap() = Script::on(move |_, c| {
-        if let CallPayload::Timer { name } = &c.what {
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let h2 = held.clone();
+    *launch.script.lock().unwrap() = Script::on(move |_, c| match &c.what {
+        CallPayload::Timer { name } => {
             f2.lock().unwrap().push(name.clone());
+            Act::Reply(Ok(json!({})))
         }
-        Act::Reply(Ok(json!({})))
+        // An action stays pending: its call is the cause a test names.
+        CallPayload::Action { .. } => {
+            h2.lock().unwrap().push(c.call.0);
+            Act::Ignore
+        }
+        _ => Act::Reply(Ok(json!({}))),
     });
     let wire = Arc::new(DirectWire::default());
     let sup = Supervisor::new(
@@ -85,7 +99,7 @@ fn rig_with(serving: bool) -> Rig {
     fake.mem.set_plugin(Arc::new(record));
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { fake, router, timers, fired, wire: w2, sup: s2 }
+    Rig { fake, router, timers, fired, held, wire: w2, sup: s2 }
 }
 
 impl Rig {
@@ -96,9 +110,32 @@ impl Rig {
 
 impl Rig {
     fn call(&self, method: &str, params: Value) -> Result<Value, WireError> {
+        self.call_for(method, params, None)
+    }
+
+    fn call_for(&self, method: &str, params: Value, cause: Option<u32>) -> Result<Value, WireError> {
         let who = crate::state::plugin(APP, None);
         let c = Caller::new(who.clone(), ConnectionId(9), Outbox::new(who, self.fake.state.clone(), Limits::default()));
-        self.router.dispatch(&self.fake.state, &c, method, params)
+        match self.router.handle(&self.fake.state, &c, method, params, Ask { cause, timeout_ms: None }).answer {
+            Answer::Now(r) => r,
+            Answer::Later { .. } => panic!("{method} answers at once"),
+        }
+    }
+
+    /// A pending call from `from`: its id, for a cause.
+    async fn pending(&self, from: CallFrom) -> u32 {
+        let key = HostKey { plugin: PluginId(APP.into()), project: None };
+        let what = CallPayload::Action { action: "go".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
+        let call = self.sup.call(key, what, Some(from), std::time::Instant::now() + Duration::from_secs(600));
+        tokio::spawn(call);
+        let before = self.held.lock().unwrap().len();
+        for _ in 0..10_000 {
+            if self.held.lock().unwrap().len() > before {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        *self.held.lock().unwrap().last().expect("the action is pending")
     }
 }
 
@@ -171,4 +208,30 @@ async fn a_timer_whose_start_is_refused_fires_soon_after() {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     assert_eq!(*r.fired.lock().unwrap(), ["t"], "fired within a minute, not a period later");
+}
+
+/// A kept timer outlives the call that set it and fires as the plugin's own work: a guest's act may not keep one
+/// (D98); the owner's may.
+#[tokio::test(start_paused = true)]
+async fn a_guest_cause_keeps_no_timer() {
+    let r = rig();
+    let from = |principal, guest| CallFrom {
+        principal,
+        client: Some(1),
+        project: Some(ProjectId("p1".into())),
+        chain: vec![],
+        guest,
+    };
+    let params = json!({"name": "t", "seconds": 60});
+    let guest = r.pending(from(FromPrincipal::Guest { access: GuestAccess::Write }, None)).await;
+    let err = r.call_for("host.timers.every", params.clone(), Some(guest)).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused, "{err:?}");
+    let chained = r
+        .pending(from(FromPrincipal::Plugin { plugin: PluginId("dev.example.other".into()) }, Some(GuestAccess::Read)))
+        .await;
+    assert_eq!(r.call_for("host.timers.every", params.clone(), Some(chained)).unwrap_err().code, ErrorCode::Refused);
+    assert!(r.timers.all().is_empty());
+    let owner = r.pending(from(FromPrincipal::Owner, None)).await;
+    r.call_for("host.timers.every", params, Some(owner)).unwrap();
+    assert_eq!(r.timers.all().len(), 1);
 }
