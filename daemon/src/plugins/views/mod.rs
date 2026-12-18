@@ -162,3 +162,32 @@ impl OpenRate {
         }
     }
 }
+
+/// A backend as last told: its state, when it got there, and its process.
+pub(crate) struct Seen {
+    pub(crate) state: agentloft_protocol::HostState,
+    since: String,
+    pid: Option<u32>,
+}
+
+impl Seen {
+    pub(crate) fn of(status: &agentloft_protocol::HostStatus) -> Seen {
+        Seen { state: status.state, since: status.since.clone(), pid: status.pid }
+    }
+
+    pub(crate) fn running(&self) -> bool {
+        matches!(self.state, agentloft_protocol::HostState::Starting | agentloft_protocol::HostState::Ready)
+    }
+
+    /// Whether `now`, running, is another run than this one, also running: its end and start were missed (a follower
+    /// that lagged over a whole restart, row 24). A run's pid holds while it lives, and its `since` holds within a
+    /// state; a ready run never starts again.
+    pub(crate) fn ended_unseen(&self, now: &Seen) -> bool {
+        self.running()
+            && now.running()
+            && ((self.pid.is_some() && now.pid.is_some() && self.pid != now.pid)
+                || (self.state == now.state && self.since != now.since)
+                || (self.state == agentloft_protocol::HostState::Ready
+                    && now.state == agentloft_protocol::HostState::Starting))
+    }
+}

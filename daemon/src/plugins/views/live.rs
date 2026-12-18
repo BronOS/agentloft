@@ -22,7 +22,7 @@ use agentloft_protocol::{
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
-use super::{OpenRate, Spot, host_at};
+use super::{OpenRate, Seen, Spot, host_at};
 use crate::access::{Identity, Resolved};
 use crate::plugins::instances::{Instance, Instances, Link};
 use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Subs, Views};
@@ -85,30 +85,6 @@ struct Inner {
     crashed: HashSet<HostKey>,
     /// The number of the last `view.connect` attempt.
     last_link: u64,
-}
-
-/// A backend as last told: its state, when it got there, and its process.
-struct Seen {
-    state: HostState,
-    since: String,
-    pid: Option<u32>,
-}
-
-impl Seen {
-    fn running(&self) -> bool {
-        matches!(self.state, HostState::Starting | HostState::Ready)
-    }
-
-    /// Whether `now`, running, is another run than this one, also running: its end and start were missed (a follower
-    /// that lagged over a whole restart, row 24). A run's pid holds while it lives, and its `since` holds within a
-    /// state; a ready run never starts again.
-    fn ended_unseen(&self, now: &Seen) -> bool {
-        self.running()
-            && now.running()
-            && ((self.pid.is_some() && now.pid.is_some() && self.pid != now.pid)
-                || (self.state == now.state && self.since != now.since)
-                || (self.state == HostState::Ready && now.state == HostState::Starting))
-    }
 }
 
 /// A placement's handle. Sub ids start again on each run, so a handle is good only on the run that took it.
@@ -311,7 +287,7 @@ impl Live {
         let current = self.hosts.subs(&key);
         let replay = {
             let mut inner = self.inner();
-            let now = Seen { state, since: change.host.since.clone(), pid: change.host.pid };
+            let now = Seen::of(&change.host);
             let missed = inner.hosts.get(&key).is_some_and(|before| before.ended_unseen(&now));
             let before = inner.hosts.insert(key.clone(), now);
             let was_running = before.as_ref().is_some_and(Seen::running);
