@@ -230,7 +230,8 @@ async fn the_heap_cap_is_a_crash() {
 }
 
 /// A plugin as its author writes it, against the runtime the daemon writes: `definePlugin` and `AgentloftError` from
-/// `agentloft:plugin`, an action through `ctx.actions`. It gets to `host.ready` and answers.
+/// `agentloft:plugin`, an action through `ctx.actions`. It gets to `host.ready` and answers; the `AgentloftError` it
+/// throws reaches the caller with its code and reason.
 const MAIN_SDK: &str = "import { definePlugin, AgentloftError } from 'agentloft:plugin'
 
 export default definePlugin({
@@ -264,5 +265,7 @@ async fn a_plugin_on_the_sdk_starts_with_the_real_ctx() {
     let log = || crate::plugins::log::tail(&s.data.join(format!("plugins/logs/{PLUGIN}.log")), 50);
     went.expect("an answer in time").unwrap_or_else(|e| panic!("{e:?}: {:?}", log()));
     assert_eq!(sup.status(&key.plugin)[0].state, HostState::Ready, "{:?}", log());
+    let denied = sup.call(key.clone(), call("deny"), owner(), deadline()).await.unwrap_err();
+    assert_eq!((denied.code, denied.reason.as_deref()), (ErrorCode::Refused, Some("planned")), "{denied:?}");
     tokio::time::timeout(Duration::from_secs(30), sup.stop(&key.plugin, None, StopReason::Disabled)).await.unwrap();
 }

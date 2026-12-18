@@ -139,35 +139,21 @@ fn last_from(r: &Rig) -> CallFrom {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_command_finds_its_project_and_sees_who_called() {
+async fn a_command_finds_its_project() {
     let r = rig();
     // An owner connection names the project.
     let err = r.run(crate::state::owner(), params("greet", "/", None)).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::BadParams);
     let out = r.run(crate::state::owner(), params("greet", "/", Some("p1"))).await.unwrap();
     assert_eq!(STANDARD.decode(out["stdout"].as_str().unwrap()).unwrap(), b"hi there");
-    let from = last_from(&r);
-    assert_eq!(
-        (from.principal, from.client, from.project),
-        (FromPrincipal::Owner, Some(3), Some(ProjectId("p1".into())))
-    );
+    assert_eq!(last_from(&r).project, Some(ProjectId("p1".into())));
     // The local shell: the project whose folder holds cwd, the deepest one (`p2` here, where the plugin is off).
     r.run(Identity::LocalShell, params("greet", "/home/x", None)).await.unwrap();
-    let from = last_from(&r);
-    assert_eq!(
-        (from.principal, from.client, from.project),
-        (FromPrincipal::LocalShell, None, Some(ProjectId("p1".into())))
-    );
+    assert_eq!(last_from(&r).project, Some(ProjectId("p1".into())));
     let off = r.run(Identity::LocalShell, params("greet", "/srv/p2/sub", None)).await.unwrap_err();
     assert_eq!((off.code, off.reason.as_deref()), (ErrorCode::Refused, Some("notOn")));
     // `--project` wins over cwd.
     r.run(Identity::LocalShell, params("greet", "/srv/p2/sub", Some("p1"))).await.unwrap();
-    // A plugin's program (an app plugin's: no project of its own), attested as its plugin.
-    let child = Identity::PluginChild { id: PluginId(APP.into()), project: None, child: ChildId(4) };
-    r.run(child, params("greet", "/srv/p2", Some("p1"))).await.unwrap();
-    let from = last_from(&r);
-    assert_eq!(from.principal, FromPrincipal::Plugin { plugin: PluginId(APP.into()) });
-    assert_eq!(from.project, Some(ProjectId("p1".into())));
     // A relative cwd, an unknown command, a caller the command does not take.
     assert_eq!(r.run(Identity::LocalShell, params("greet", "rel", None)).await.unwrap_err().code, ErrorCode::BadParams);
     assert_eq!(r.run(Identity::LocalShell, params("nope", "/", None)).await.unwrap_err().code, ErrorCode::Refused);
@@ -178,6 +164,29 @@ async fn a_command_finds_its_project_and_sees_who_called() {
     // The plugin's backend itself runs no command.
     let backend = crate::state::plugin(APP, None);
     assert_eq!(r.run(backend, params("greet", "/", Some("p1"))).await.unwrap_err().code, ErrorCode::Refused);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_sees_who_called() {
+    let r = rig();
+    r.run(crate::state::owner(), params("greet", "/", Some("p1"))).await.unwrap();
+    let from = last_from(&r);
+    assert_eq!(
+        (from.principal, from.client, from.project),
+        (FromPrincipal::Owner, Some(3), Some(ProjectId("p1".into())))
+    );
+    r.run(Identity::LocalShell, params("greet", "/home/x", None)).await.unwrap();
+    let from = last_from(&r);
+    assert_eq!(
+        (from.principal, from.client, from.project),
+        (FromPrincipal::LocalShell, None, Some(ProjectId("p1".into())))
+    );
+    // A plugin's program (an app plugin's: no project of its own), attested as its plugin.
+    let child = Identity::PluginChild { id: PluginId(APP.into()), project: None, child: ChildId(4) };
+    r.run(child, params("greet", "/srv/p2", Some("p1"))).await.unwrap();
+    let from = last_from(&r);
+    assert_eq!(from.principal, FromPrincipal::Plugin { plugin: PluginId(APP.into()) });
+    assert_eq!(from.project, Some(ProjectId("p1".into())));
 }
 
 #[tokio::test(start_paused = true)]
