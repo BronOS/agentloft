@@ -256,6 +256,40 @@ fn roots_come_from_the_approved_grants() {
     assert!(!g.write);
 }
 
+/// A host an owner saves in a `host` field the manifest's `net` names (`$setting:<key>`) joins the net grant like a
+/// literal host: oauth's reach reads `net_hosts`, Deno's allow list `allow_net` (which leaves out a saved IP address,
+/// as Deno's list takes none). A host saved under a key `net` does not name grants nothing.
+#[test]
+fn a_saved_host_joins_the_net_grant() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let m = manifest(
+        "dev.a.b",
+        json!({
+            "capabilities": { "net": ["api.example.com", "$setting:server"] },
+            "contributes": { "settings": { "fields": [
+                { "key": "server", "type": "host", "label": "Server" },
+                { "key": "mirror", "type": "host", "label": "Mirror" }
+            ] } }
+        }),
+    );
+    let dir = folder(&m);
+    link(&w, dir.path(), Some(p1.clone()));
+    let key = crate::plugins::ports::HostKey { plugin: id("dev.a.b"), project: Some(p1.clone()) };
+    let allow = || crate::plugins::deno::launch::allow_net(&*w.plugins, &key);
+    assert_eq!(w.plugins.net_hosts(&id("dev.a.b"), Some(&p1)), ["api.example.com"], "nothing saved yet");
+    let fields = w.plugins.record(&id("dev.a.b")).unwrap().manifest.contributes.settings.clone().unwrap().fields;
+    w.plugins.settings.grant("dev.a.b", &fields, None, "mirror", Some(&json!("mirror.example.net"))).unwrap();
+    assert_eq!(w.plugins.net_hosts(&id("dev.a.b"), Some(&p1)), ["api.example.com"], "a key net does not name");
+    w.plugins.settings.grant("dev.a.b", &fields, None, "server", Some(&json!("git.example.org:8443"))).unwrap();
+    assert_eq!(w.plugins.net_hosts(&id("dev.a.b"), Some(&p1)), ["api.example.com", "git.example.org:8443"]);
+    assert_eq!(w.plugins.net_hosts(&id("dev.a.b"), None), ["api.example.com", "git.example.org:8443"]);
+    assert_eq!(allow(), ["api.example.com", "git.example.org:8443"]);
+    w.plugins.settings.grant("dev.a.b", &fields, None, "server", Some(&json!("93.184.216.34"))).unwrap();
+    assert_eq!(w.plugins.net_hosts(&id("dev.a.b"), Some(&p1)), ["api.example.com", "93.184.216.34"]);
+    assert_eq!(allow(), ["api.example.com"], "an address stays out of Deno's list, the start goes on");
+}
+
 #[test]
 fn a_service_goes_to_the_pick_or_the_first() {
     let w = World::new();

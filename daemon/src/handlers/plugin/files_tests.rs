@@ -43,6 +43,8 @@ pub(crate) struct Folders {
     pub project: Mutex<HashMap<String, Granted>>,
     pub settings: Mutex<HashMap<String, Granted>>,
     pub records: Mutex<HashMap<String, Arc<crate::plugins::record::PluginRecord>>>,
+    /// Hosts an owner saved in the plugin's `$setting:` host fields.
+    pub saved_hosts: Mutex<Vec<String>>,
 }
 
 impl Registry for Folders {
@@ -75,6 +77,14 @@ impl Registry for Folders {
     }
     fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         Registry::changes(&NotBuilt)
+    }
+    fn net_hosts(&self, id: &PluginId, _: Option<&ProjectId>) -> Vec<String> {
+        let net = self.record(id).map(|r| r.manifest.capabilities.net.clone()).unwrap_or_default();
+        let mut hosts = crate::plugins::ports::literal_hosts(&net);
+        if net.iter().any(|h| h.starts_with("$setting:")) {
+            hosts.extend(self.saved_hosts.lock().unwrap().iter().cloned());
+        }
+        hosts
     }
 }
 
@@ -641,6 +651,30 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     assert!(secrets.0.lock().unwrap().is_empty());
     let gone = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await;
     assert_eq!(code(gone), (ErrorCode::Refused, Some("notFound".into())));
+}
+
+/// A provider host the plugin's `net` grant holds only through a saved `$setting:` host is in reach once an owner
+/// saved it, and not before.
+#[tokio::test]
+async fn a_saved_host_is_in_the_sign_in_reach() {
+    let (r, provider, _browser, _turn) = signing_rig(Arc::new(MemSecrets::default())).await;
+    let at =
+        provider["tokenUrl"].as_str().unwrap().trim_start_matches("http://").trim_end_matches("/token").to_string();
+    let mut record = (*r.folders.records.lock().unwrap()["a"]).clone();
+    let mut manifest = (*record.manifest).clone();
+    manifest.capabilities.net = vec!["$setting:server".into()];
+    record.manifest = Arc::new(manifest);
+    r.folders.records.lock().unwrap().insert("a".into(), Arc::new(record));
+    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+
+    r.hosts.inner.pend(r.key(), CallId(5), owner.clone());
+    let before = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await;
+    assert_eq!(code(before), (ErrorCode::Refused, Some("notAllowed".into())), "nothing saved yet");
+
+    r.folders.saved_hosts.lock().unwrap().push(at);
+    r.hosts.inner.pend(r.key(), CallId(6), owner);
+    let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(6)).await.unwrap();
+    assert_eq!(token["accessToken"], "ACCESS-TOKEN-1");
 }
 
 /// The daemon's own secret store: after a sign-in and a refresh, no file in the data folder holds the refresh token,

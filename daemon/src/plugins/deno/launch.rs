@@ -363,7 +363,6 @@ impl Launch for DenoLaunch {
         let deno = self.pin.find(self.deno_path.as_deref(), PINS)?;
         let runtime = self.runtime()?;
         let dirs = self.dirs(key, runtime)?;
-        let record = self.registry.record(&key.plugin).ok_or_else(|| unavailable("no such plugin"))?;
         let failed = |what: &str, e: &dyn std::fmt::Display| unavailable(format!("{what}: {e}"));
         for d in &dirs.data {
             fs::DirBuilder::new().recursive(true).mode(0o700).create(d).map_err(|e| failed("the data folder", &e))?;
@@ -374,15 +373,7 @@ impl Launch for DenoLaunch {
             .create(&dirs.home)
             .map_err(|e| failed("the host's home", &e))?;
         write_host_dir(&dirs).map_err(|e| failed("the host's folder", &e))?;
-        // Host names only: "public" goes through the daemon's fetch, a setting's host is resolved elsewhere.
-        let hosts: Vec<String> = record
-            .manifest
-            .capabilities
-            .net
-            .iter()
-            .filter(|h| *h != "public" && !h.starts_with('$'))
-            .cloned()
-            .collect();
+        let hosts = allow_net(self.registry.as_ref(), key);
         let knobs = Knobs { heap_mb: self.heap_mb.unwrap_or(HEAP_MB), daemon_port: self.port };
         let flags = super::flags(&hosts, &dirs, knobs).map_err(|e| failed("the host's command line", &e))?;
         let tz = std::env::var("TZ").ok();
@@ -446,6 +437,21 @@ fn pump_stderr(mut from: impl Read, log: Option<Arc<Mutex<PluginLog>>>, clock: A
     if let Some(last) = lines.finish() {
         put(last);
     }
+}
+
+/// Deno's net allow list for a backend: the manifest's hosts, and the hosts saved in its `$setting:` host fields
+/// that Deno takes (a saved IP address, which a host field accepts and Deno's list does not, stays out rather than
+/// failing the start). `public` goes through the daemon's fetch.
+pub(crate) fn allow_net(registry: &dyn Registry, key: &HostKey) -> Vec<String> {
+    let literal = registry
+        .record(&key.plugin)
+        .map(|r| crate::plugins::ports::literal_hosts(&r.manifest.capabilities.net))
+        .unwrap_or_default();
+    registry
+        .net_hosts(&key.plugin, key.project.as_ref())
+        .into_iter()
+        .filter(|h| literal.contains(h) || super::host_ok(h))
+        .collect()
 }
 
 #[cfg(test)]
