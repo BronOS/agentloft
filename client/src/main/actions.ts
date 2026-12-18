@@ -162,6 +162,12 @@ export function refusalWords(e: unknown): string {
       return 'agentloft was updated: reload the page.'
     case 'failed':
       return e.refusal ? layoutWords(e.refusal) : sentence(why(e))
+    case 'timeout':
+      return 'No answer in time: try again.'
+    case 'cancelled':
+      return 'It was stopped before it finished.'
+    case 'unavailable':
+      return 'That is not available right now.'
   }
 }
 

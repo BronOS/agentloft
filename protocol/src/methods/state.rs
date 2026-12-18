@@ -10,7 +10,7 @@ use crate::capability::{Capability, Target};
 use crate::envelope::PrincipalKind;
 use crate::method::Method;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct StateSnapshot {
     /// This connection's event `seq` when the snapshot was taken: events at or below it are already in it.
     pub seq: u32,
@@ -26,6 +26,15 @@ pub struct StateSnapshot {
     pub access: Option<AccessInfo>,
     /// The owner's recently opened folders, newest first, at most 10; `null` for a guest. No event carries it.
     pub recent: Option<Vec<String>>,
+    /// The installed plugins; `null` for a caller who may not read them.
+    #[serde(default)]
+    pub plugins: Option<Vec<crate::plugin::PluginInfo>>,
+    /// The view placements the caller may see (never their params).
+    #[serde(default)]
+    pub views: Vec<crate::plugin::ViewInfo>,
+    /// Plugins' actions; `null` for a caller who gets none.
+    #[serde(default)]
+    pub actions: Option<Vec<crate::plugin::ActionInfo>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

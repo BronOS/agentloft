@@ -34,6 +34,9 @@ export function widenWords(what: Approve, project: ProjectSeen | null): { messag
         'terminals. Allow it only if you just chose “Pair a device”.',
     }
   }
+  // A plugin's install, a granting setting and guests' sight of a plugin get their own words with their dialogs;
+  // until then nothing is asked, so no approval is minted (fail closed).
+  if (what.kind !== 'invite') return null
   if (project === null) return null
   const name = clean(project.name)
   let watch: string
