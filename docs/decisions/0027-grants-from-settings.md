@@ -1,0 +1,35 @@
+# 0027. A folder, program or host chosen in a plugin's settings becomes a grant when the owner saves it
+
+Status: accepted (2026-12-17, Step 3.3 design; decisions D11, D21). Changes foundations §5's "approved at install".
+
+## Context
+Foundations had every capability approved at install. The paper ports found reach that cannot be known then: Team
+writes an export into a folder the person picks; the editor runs the language servers the person configures; a mail
+plugin fetches images through the person's own proxy. Declaring "any folder" or "any program" at install would make
+the approval meaningless, and letting the setting widen the plugin's reach by itself would let anything that can
+change a setting widen it: a prompt-injected agent passing `--export ~/.ssh`.
+
+## Decision
+- A manifest may name a setting as a capability: `files: $setting:<key>` for a `folder` field (read or write),
+  `run: $setting:<key>` for a `program` field or the first element of an `argv` field (list items included),
+  `net: $setting:<key>` for a `host` field.
+- The value becomes a grant **only when an owner saves it**, in core's own dialog, which names the folder, program or
+  host in plain words. It is an audited widening. A changed value drops the old grant and asks again. From a desktop
+  window the save goes through the system's dialog, as every widening does (ADR 0023).
+- An agent or a guest that sets such a setting grants nothing: the value is stored only by the owner's save.
+- A folder is reached through `ctx.files` like the project's (ADR 0026), so it needs no restart. A program is checked
+  when it is started. A host joins the allow list, which Deno fixes at start, so saving a host restarts the plugin's
+  host; loopback and private addresses stay denied whatever is typed (D21).
+- The install approval says so: "may reach folders, and run programs, that you choose in its settings".
+
+## Alternatives
+- **Everything at install** (foundations' rule; not chosen): the folder is the person's own and unknown to the
+  author.
+- **A setting widens by itself** (not chosen): whoever can write a setting can widen a fence.
+- **A pending value approved in a separate step** (not chosen): two states for one setting; saving in core's dialog
+  is the approval.
+
+## Consequences
+The stored approval of a plugin is its install grants plus the grants its settings hold; both feed the one function
+that decides what it may reach. The settings screen has a dialog that widens, with the rules of the install approval.
+Foundations §5, §2.

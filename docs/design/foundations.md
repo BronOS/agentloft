@@ -93,7 +93,8 @@ visible, since running agents use memory and tokens after a "quit".
 - **Owner device:** the local token file, or a paired remote device. One device is *trusted* (the local one at
   install).
 - **Guest:** invited into one project, read or write, with the plugins shown to them.
-- **Plugin:** id, scope (`app` or `project`), and the capabilities approved at install.
+- **Plugin:** a plugin's host, known by the pipes the daemon made for it, with no token (ADR 0024): id, the project
+  for a project-scoped one, and the capabilities the person approved (§5).
 - **Agent:** an `aloft` call from inside a terminal the daemon started, identified by that terminal's token. The agent
   is that terminal, not one run of it: the overlays it opened stay its own across Run again, and count against the same
   caps. An ended run can no longer act: its token signs nobody in, and its connections are closed.
@@ -102,7 +103,8 @@ visible, since running agents use memory and tokens after a "quit".
 **Child tokens (ADR 0011).** The daemon puts a token in the env of every child it spawns: a plugin's child (a
 process it runs, an Ask-style `claude -p`) acts as that plugin, with its grants and never more, and an agent's child
 acts as that agent. Only a token-less process reads as the local shell. This is not a boundary (same OS user, a
-process can drop its env); it keeps a prompt-injected process from reconfiguring access by accident.
+process can drop its env); it keeps a prompt-injected process from reconfiguring access by accident. The daemon tells
+a plugin's child from its host: the host's `ctx` calls are reachable only on its own pipes (ADR 0024).
 
 **No sign-in-less mode (ADR 0012).** The desktop app uses the token file; a local browser pairs through `aloft open` (a
 one-time link). No caller is anonymous.
@@ -112,11 +114,17 @@ one-time link). No caller is anonymous.
 - **Owner:** everything, but `access.widen` (new devices, sign-in modes, binding beyond loopback, widening a guest)
   only from the trusted device; other owner devices may only narrow (revoke, disconnect). A desktop window signs in
   as the trusted device but widens only after the system's own dialog in the app (ADR 0023). Approvals (links, trash,
-  offers), plugin tab toggles and guest invites may come from any owner device, a browser included (ADR 0010).
+  offers), plugin tab toggles and guest invites may come from any owner device, a browser included (ADR 0010). So
+  may the approval of a plugin from git or the index; a linked folder only from the trusted device or the local
+  shell (ADR 0030).
 - **Guest:** read or write within its project and the plugins shown to it. A guest never answers an approval with
   Allow (it may only Deny).
-- **Plugin:** what its manifest declared and the person approved (§5); the same list produces its Deno flags (OS
-  reach) and its protocol grants.
+- **Plugin:** what its manifest declared and the person approved (§5), read live on every call from the stored
+  approval, never from the manifest on disk; the same list produces its Deno flags, the daemon's file and fetch
+  fences and its protocol grants. Never `access.*`, installs, core settings or another plugin's data. A call a plugin
+  makes while answering someone carries that cause, and the daemon applies the cause's narrower rights (a guest's: no
+  spawn, no send to an agent, no link, no clipboard). The cause is cooperative: a hostile plugin can drop it and then
+  acts as itself, within its approved grants (ADR 0024).
 - **Agent:** its own terminal and project; never `access.*` or `plugin.install` (a prompt-injected agent must not
   reconfigure access or install code).
 
@@ -127,11 +135,15 @@ connection's single outgoing sink. The one table covers every transport (ADR 001
 messages to its plugin backend, and every HTTP route (the proxy, SDK bundles, plugin files, transfers), each declared
 in Rust and compile-checked; nothing is hand-checked. Unknown or missing means refuse. Each route declares how it is
 authenticated; the web client's static files, which carry no data, are the one class served before a principal, and
-a pairing link or invite is redeemed by its one-time secret in a POST body (ADR 0020).
+a pairing link or invite is redeemed by its one-time secret in a POST body (ADR 0020). SDK bundles are static too. A
+plugin's page files and blobs are served under a ticket per device or guest and plugin: a capability for those files,
+checked live, not a sign-in (ADR 0028).
 
 **Guest visibility of plugins** is a static closure (ADR 0015): a guest sees a plugin's views only when every plugin
 linked to it through services, in either direction (manifests and the project's provider picks), is visible to that
-guest. There is no run-time provenance; it is coarser than v1 and fails closed.
+guest. There is no run-time provenance; it is coarser than v1 and fails closed. A plugin must also declare itself
+guest-aware, or it is hidden from guests altogether, and a guest sees plugin views only as tabs in the main area
+(ADR 0031).
 
 **Review aid:** a generated method → capability table is committed with a snapshot test, so any change in who may do
 what shows in a diff. **Audit:** every widening of access and every refused call goes to `access.log`.
@@ -141,22 +153,27 @@ what shows in a diff. **Audit:** every widening of access and every refused call
 **Two primitives:**
 - **View:** a sandboxed document (HTML from the plugin's package) plus a message channel to its plugin backend,
   routed client ↔ daemon ↔ plugin host.
-- **Action:** declarative chrome with no document: id, icon, label and a *place* (tab menu, terminal hover, overlay
-  toolbar, command palette, tab switch). A click is an event to the plugin backend.
+- **Action:** declarative chrome with no document: id, icon, label and a *place* (tab menu, terminal hover, a view's
+  frame, overlay toolbar, command palette, tab switch). A click is an event to the plugin backend, never to a page.
 
 A view is placed in a **host**: a **zone** (left, right or bottom panel), a **slot** (a fixed-height area in the
 shell's chrome, such as the top-bar strip), a **tab** (a pane among terminals; splits and tab groups take it like any
-pane) or an **overlay** (the stack over the window; Esc pops it; a toolbar of actions). A view knows its host only
-through a `host` field and its size.
+pane) or an **overlay** (the stack over the window; a toolbar of actions; in a view overlay the page gets Esc first
+and, unhandled, Esc closes it, while a terminal overlay keeps Esc for its program: ADR 0025). A view may also be a
+page of its plugin's settings. A view knows its host only through a `host` field and its size, and can be moved
+between the hosts its manifest lists without a reload.
 
 **Instances:** every client view gets its own instance of a view. The backend sees each connection with
 `from: { principal, client }`; shared state lives in the backend.
 
-**Sandbox:** an iframe with an opaque origin (no `allow-same-origin`), the daemon's CSP, and a path token per device
-and plugin. The desktop app uses the same iframe; only the Browser's proxied pages use native child web views.
+**Sandbox:** an iframe with an opaque origin (no `allow-same-origin`), the daemon's CSP, and a ticket in the path
+per device or guest and plugin (ADR 0028). The desktop app uses the same iframe; only the Browser's proxied pages use
+native child web views. Known limit: a page can send what it shows anywhere by navigating itself; the desktop app
+blocks that, a browser cannot, and the install words say so.
 
 **SDK and theme:** the daemon serves versioned, immutable SDK bundles (`/sdk/<version>/…`), the component stylesheet
-and theme variables. A plugin pins the SDK version it was built for.
+and theme variables. A plugin's page gets the newest release of the major its `sdk` range names; minors only add,
+which a test holds (ADRs 0025, 0029).
 
 **Layout** is per project and owned by the daemon, the only writer of zones, tab order and the group tree (splits and
 tab groups). Clients send small intents naming ids. Per client view: selection, focus, zoom and pane sizes. Nothing
@@ -213,7 +230,8 @@ stripped; text starting with `/`, `!`, `#` or `&` refused; queued while busy; on
 **Send outcome (ADR 0016):** every send through the gate returns a handle that settles once: delivered, dropped
 (typed, closed, queue cleared) or refused. The caller, plugin or view, gets the event.
 
-**Guest-originated agent work (ADR 0011):** a guest-originated call cannot use `processes.spawn`; it can only start an
+**Guest-originated agent work (ADR 0011):** a guest-originated call (known by its cause, §2) cannot use
+`processes.spawn`; it can only start an
 agent through the adapter's isolated mode (the adapter builds the argv and checks every flag in `--help`), and the
 daemon refuses when the adapter has no isolated mode. The adapter also has `trusted(folder) -> bool`, read-only from
 the agent's own config (Claude's `hasTrustDialogAccepted`, Codex's `trust_level`) and re-read at each start; an
@@ -239,40 +257,69 @@ Claude). Nothing is written to `~/.claude` or `~/.codex`.
 Clean break from v1 (ADR 0001); bundled plugins use only the public API.
 
 **Manifest (`plugin.json`, API 2):** `id`, `version`, `sdk` (semver range), `scope` (`app` or `project`), `main` (a TS
-or JS entry for Deno), and:
-- `capabilities`: `net` (hosts), `files` (`$project`, `$data` or a declared folder, each read or write), `run`
-  (binaries), `protocol` (core rights such as `agents.send`, `rooms`, `notify`);
-- `contributes`: views, actions, `aloft` commands, skills, a settings schema (no regexes; secret fields; each setting
-  marks whether it may differ per project, default no), services
-  (`provides`, `uses`, `collects`), and `agent` for an adapter.
+or JS entry for Deno), `guests` (aware or not, default not), `setup` (steps and an "it works" check), and:
+- `capabilities`: `net` (hosts, or `public`), `files` (`$project` or `$data`, each read or write), `run` (programs),
+  each of which may also name a setting of the plugin (below); `protocol` (core rights such as `notify`,
+  `terminals.open`, `links.open`; `agents.*` and `rooms` come with their steps);
+- `contributes`: views, actions, `aloft` commands, skills, settings from a closed list of field types (no regexes;
+  secret fields; each setting marks whether it may differ per project, default no), services (versioned `provides`,
+  `uses`, `collects`), overlay types, and `agent` for an adapter.
+
+One Rust type reads it and refuses unknown fields; a field newer than the declared `sdk` is refused at install.
 
 **SDK range (ADR 0015):** the manifest's `sdk` range is checked at install, update and enable and refused with "needs
 agentloft >= X"; the marketplace hides entries the daemon cannot run. A page never loads half-broken.
 
 **Approval:** install shows the capabilities in plain words for the person to approve; an update that widens them
-asks again; a narrowing applies silently.
+asks again; a narrowing applies silently. The words are generated by the daemon from the capabilities, what runs as
+the person first (ADR 0030). A folder, program or host the person chooses in a plugin's settings becomes a grant when
+an owner saves it, in core's dialog, and is asked again on every change; an agent or a guest setting it grants
+nothing (ADR 0027).
 
-**Runtime (ADR 0003):** Deno, with the approved `net` and `files` as `--allow-net`, `--allow-read` and
-`--allow-write`. Deno never gets `--allow-run`: `ctx.processes.spawn(argv)` asks the daemon, which checks the binary
-against `run`, spawns argv-only, counts it (16 live children per plugin) and kills the process group on stop. Accepted:
-an allowed binary runs unsandboxed; npm packages with native addons do not run.
+**Runtime (ADRs 0003, 0026):** Deno, bundled with the daemon and pinned by version and checksum, never one from
+PATH. The package is all that runs: no remote or npm import, nothing fetched at start. Deno gets the approved hosts
+as its net allow list, always with loopback and the private ranges denied, and file access only to its package and
+its own data folder. Project files and folders from settings go through the daemon (`ctx.files`), which opens
+beneath the granted folder without following links, because Deno's own path grants follow a link out of a folder.
+"Any public host" is a fetch the daemon makes (`ctx.net.fetchPublic`). Deno never gets `--allow-run`:
+`ctx.processes.spawn(argv)` asks the daemon, which checks the program against `run`, spawns argv-only, counts it (16
+live children per host) and kills the process group on stop. Accepted: an allowed program runs unsandboxed; npm
+packages with native addons do not run.
+
+**The host link (ADR 0024):** a host talks to the daemon over its own stdin and stdout, in length-prefixed frames
+(JSON or bytes). Every `ctx` call is a protocol method through the one router (§2). The daemon calls a host with
+`plugin.call`, answered by `host.reply`; every handler gets a daemon-attested `From` (owner, guest, agent, local
+shell or plugin, with the client and the project).
 
 **Processes (ADR 0004):** `scope: "app"` plugins run as one process per machine, with the project passed per call;
-`scope: "project"` plugins run one process per open project, with file access fenced to that project's folder. Lazy
-start, idle stop (adapters stay up while their agents run).
+`scope: "project"` plugins run one process per open project, with its own data folder and child cap. The file fence
+is the daemon's, per call (ADR 0026), so an app-scoped plugin may also declare project files and names the project in
+each call. Lazy start (a view connecting, an action, a command, a service call, a kept timer); idle stop after 60 s
+without a hold (a connected view, a live child, a pending call, an explicit hold with a reason; adapters stay up
+while their agents run). A crashed host restarts with a backoff and its views stay mounted.
 
-**The `ctx` API:**
-- data: `storage` (key-value and a data folder), `secrets` (the install's secret store, §1), `settings`
-  (global value plus per-project override), `oauth` (sign-in helper);
+**The `ctx` API** (frozen at 1.0, with a test that fails any change that is not an addition: ADR 0025):
+- data: `storage` (key-value per app and per project, and a data folder), `secrets` (the install's secret store, §1),
+  `settings` (global value plus per-project override), `oauth` (run by the daemon, which keeps the refresh token),
+  `blobs` (anything above the 1 MiB message cap, for pages and services alike);
+- reach: `files` (the project's and the settings' folders, through the daemon), `net` (`fetchPublic`), `links`
+  (open a URL on the person's client);
 - between plugins: `services` (call and emit by name, plain data, the project's provider pick), routed through the
   daemon;
-- UI: `views` (connections, post, open in a host), `actions`, `notify`;
+- UI: `views` (instances, post, open in a host, a handle to the placed view), `actions`, `notify`;
 - work: `terminals` (open, beside or into a group, never focus-stealing), `agents` (open, status, send through the
-  gate), `rooms`, `processes`, `commands`, `transfers` (`offer(path)`, see §6);
-- context: `projects` (open and close events; the current call's project for app-scoped plugins).
+  gate), `rooms`, `processes`, `commands`, `timers` (kept by the daemon, which starts the host when one is due),
+  `transfers` (`offer(path)`, see §6);
+- context: `projects` (open, close and whether a client shows it; the current call's project for app-scoped
+  plugins), `lifecycle` (activate, deactivate, holds), `log`.
 
-**Install:** a git URL pinned to a tag with its commit checked, the static marketplace index, or a linked folder for
-development. `agentloft.*` ids are reserved for bundled plugins.
+Every call has a deadline and an abort signal, a cap refuses and never cuts, and errors carry one of a closed list of
+codes.
+
+**Install (ADR 0030):** a git URL pinned to a tag with its commit checked, the marketplace index (a JSON file in a
+git repo, untrusted: approval reads the fetched commit's manifest), or a linked folder for development. Two steps:
+stage, then approve, bound to the manifest's hash and the source. `agentloft.*` ids are reserved for bundled plugins.
+Uninstall keeps a plugin's data and sign-ins unless the person ticks otherwise.
 
 ## 6. State and protocol
 
@@ -303,13 +350,18 @@ WebSocket per client view:
   next snapshot (`state.sync` does);
 - binary frame `[terminal id, chunk number, bytes]`, terminal output only.
 
+A plugin host's link carries the same requests, responses and events over its pipes, plus byte frames with credit per
+stream for files, blobs and process streams (ADR 0024). That wire is not part of the plugin API: both ends ship with
+the daemon.
+
 Each connection's outgoing queue is capped: past it, terminal streams pause and resync; a single oversized message is
 dropped and logged.
 
 **Transfers (ADR 0014):** the daemon owns downloads and uploads to the person's device. It owns the routes `/d/<token>`
 and `/u/<token>` (declared in the permission table), the tokens, the temp-then-link writer, the name checks and the
 paste of uploaded paths into a terminal. Plugins ask through `ctx.transfers.offer(path)`; a drop on a terminal is the
-shell's. The desktop app on the daemon's own machine gets no download (Reveal in Finder); on a remote daemon it
+shell's (the call is in API 1.0 and answers `unavailable` until these routes are built: ADR 0025). The desktop app
+on the daemon's own machine gets no download (Reveal in Finder); on a remote daemon it
 downloads through the save gate for remote windows. The detailed token, writer and gate rules are decided in the Step
 3.1 and 3.6 designs from the rows of `docs/v1-invariants.md` section 6.
 
@@ -372,7 +424,8 @@ was cancelled twice for lack of a GitHub runner, never reaching our code.)
 1. Daemon core: store, permission layer (owner, devices, guests), terminals, WebSocket, a minimal web client with tabs.
 2. Layout and desktop: zones, splits and tab groups, project windows, the Electron shell, launchd and systemd services.
 3. Plugin runtime: Deno host, manifest and capabilities, views and actions, `ctx`, versioned SDK serving, installs.
-   The API freezes only after paper ports of Team, Inbox with Gmail, the editor with LSP, and the Reviewer.
+   The API freezes only after paper ports of Team, Inbox with Gmail, the editor with LSP, and the Reviewer (done
+   in the 3.3 design; the frozen API is ADR 0025).
 4. Agents: adapter API, Claude and Codex adapters, send gate, `aloft hook`, skills.
 5. Messaging and the Browser: rooms' core, the proxy Browser.
 6. Remote: sign-in modes, the SSH and direct picker, packaging (dmg, deb, AppImage).

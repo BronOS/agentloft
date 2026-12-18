@@ -1,6 +1,7 @@
 # 0003. Plugin runtime: Deno, sandboxed
 
-Status: accepted (2026-12-15, brainstorm)
+Status: accepted (2026-12-15, brainstorm). Refined by ADR 0026: Deno is bundled and pinned, and a plugin gets no
+Deno grant for project folders (Deno's path grants follow a link out); files go through the daemon.
 
 ## Context
 A Rust daemon and a Tauri desktop ship no JavaScript runtime, so one is bundled for plugin backends either way.

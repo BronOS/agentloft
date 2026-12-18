@@ -1,6 +1,7 @@
 # 0020. Static files are the one route class served before a principal
 
-Status: proposed (2026-12-15, Step 3.1 daemon core design). Refines ADR 0012.
+Status: proposed (2026-12-15, Step 3.1 daemon core design). Refines ADR 0012. Refined by ADR 0028: a fourth class,
+`Ticket`, for a plugin's page files and blobs, and `/sdk/` as a static route.
 
 ## Context
 ADR 0012 put every transport under one permission table: methods, events, a view's messages and every HTTP route,
