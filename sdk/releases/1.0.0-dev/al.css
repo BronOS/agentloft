@@ -1,0 +1,853 @@
+/* agentloft component stylesheet. The daemon serves this one file to the app and to every plugin view, so a plugin
+   looks like the app. Everything sits in @layer al: a page's own unlayered rules always win, no !important needed.
+   Colours come only from the theme variables (--al-*, system/themes.js). Sizes are fixed tokens, never themed.
+   Classes are al-*; bare button, input, select, textarea, dialog and a few others are styled too. */
+
+/* The app's own fonts (theme/fonts/, the OFL licences beside them): the same letters and terminal cells on every
+   computer. Inter for the interface, JetBrains Mono for terminals and code; Latin, Cyrillic and, in the mono font, box
+   drawing. block: text waits for its font rather than reflowing once it arrives. */
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: block;
+  src: url('/theme/fonts/InterVariable.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('/theme/fonts/JetBrainsMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url('/theme/fonts/JetBrainsMono-Bold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: italic;
+  font-weight: 400;
+  font-display: block;
+  src: url('/theme/fonts/JetBrainsMono-Italic.woff2') format('woff2');
+}
+
+@layer al {
+  /* hidden always hides, even on elements whose component rule sets display. */
+  [hidden]:not([hidden='until-found']) {
+    display: none !important;
+  }
+
+  :root {
+    /* Spacing: a 4 px scale. */
+    --al-space-1: 4px;
+    --al-space-2: 8px;
+    --al-space-3: 12px;
+    --al-space-4: 16px;
+    --al-space-5: 24px;
+    --al-space-6: 32px;
+    /* Radii. */
+    --al-radius-s: 5px;
+    --al-radius-m: 8px;
+    --al-radius-l: 10px;
+    /* Type: 13 px body; one step either way; 20 px page titles. */
+    --al-text-s: 11px;
+    --al-text-m: 13px;
+    --al-text-l: 15px;
+    --al-text-xl: 20px;
+    --al-font-ui: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    --al-font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
+    /* Sizes. */
+    --al-control-h: 28px;
+    --al-row-h: 32px;
+    --al-row-h-compact: 26px;
+    --al-bar-h: 38px;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  html {
+    accent-color: var(--al-accent);
+    scrollbar-color: color-mix(in srgb, var(--al-fg) 28%, transparent) transparent;
+  }
+  body {
+    margin: 0;
+    font: var(--al-text-m) / 1.4 var(--al-font-ui);
+    color: var(--al-fg);
+    background: var(--al-bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--al-accent) 32%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--al-focus);
+    outline-offset: 1px;
+  }
+  h1,
+  h2,
+  h3 {
+    margin: 0;
+    font-weight: 650;
+  }
+  a {
+    color: var(--al-accent);
+  }
+  .al-muted {
+    color: var(--al-fg-muted);
+  }
+  .al-subtle {
+    color: var(--al-fg-subtle);
+  }
+  .al-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  svg.al-i {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* ── Buttons. One .al-primary per view: the action the view is for. ── */
+  button,
+  .al-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: var(--al-control-h);
+    padding: 0 12px;
+    font: 500 var(--al-text-m) / 1 var(--al-font-ui);
+    color: var(--al-fg);
+    background: var(--al-surface-2);
+    border: 1px solid var(--al-border-strong);
+    border-radius: var(--al-radius-s);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: default;
+  }
+  button:hover:not(:disabled),
+  .al-btn:hover {
+    background: var(--al-surface-3);
+  }
+  button:disabled {
+    opacity: 0.5;
+  }
+  .al-primary {
+    color: var(--al-accent-fg);
+    background: var(--al-accent);
+    border-color: var(--al-accent);
+  }
+  .al-primary:hover:not(:disabled) {
+    background: var(--al-accent-hover);
+    border-color: var(--al-accent-hover);
+  }
+  .al-danger {
+    color: var(--al-status-exited);
+  }
+  .al-danger.al-primary {
+    color: #fff;
+    background: var(--al-status-exited);
+    border-color: var(--al-status-exited);
+  }
+  .al-ghost {
+    background: none;
+    border-color: transparent;
+    color: var(--al-fg-muted);
+  }
+  .al-ghost:hover:not(:disabled) {
+    color: var(--al-fg);
+    background: color-mix(in srgb, var(--al-fg) 7%, transparent);
+  }
+  .al-icon {
+    width: var(--al-control-h);
+    padding: 0;
+  }
+  .al-small {
+    height: 24px;
+    padding: 0 8px;
+    font-size: var(--al-text-s);
+  }
+  .al-small.al-icon {
+    width: 24px;
+  }
+
+  /* ── Inputs ── */
+  input:not([type='checkbox'], [type='radio'], [type='range']),
+  select,
+  textarea {
+    height: var(--al-control-h);
+    padding: 0 9px;
+    font: var(--al-text-m) / 1.3 var(--al-font-ui);
+    color: var(--al-fg);
+    background: var(--al-surface-1);
+    border: 1px solid var(--al-border-strong);
+    border-radius: var(--al-radius-s);
+    min-width: 0;
+  }
+  textarea {
+    height: auto;
+    padding: 7px 9px;
+    resize: vertical;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--al-fg-subtle);
+  }
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--al-focus);
+    outline-offset: -1px;
+    border-color: transparent;
+  }
+  input[aria-invalid='true'] {
+    border-color: var(--al-status-exited);
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+  }
+
+  /* Switch: <input type="checkbox" switch role="switch">. Drawn here in every engine so it looks the same in Safari
+     (native switch) and Chromium (none yet). On = accent; the knob moves, so state never rests on colour alone. */
+  input[type='checkbox'][switch] {
+    appearance: none;
+    position: relative;
+    flex: none;
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--al-fg) 24%, var(--al-bg));
+    border: 0;
+    transition: background 0.15s;
+  }
+  input[type='checkbox'][switch]::before {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+    transition: translate 0.15s;
+  }
+  input[type='checkbox'][switch]:checked {
+    background: var(--al-accent);
+  }
+  input[type='checkbox'][switch]:checked::before {
+    translate: 14px 0;
+  }
+  input[type='checkbox'][switch]:disabled {
+    opacity: 0.45;
+  }
+  input[type='checkbox'][switch]:focus-visible {
+    outline: 2px solid var(--al-focus);
+    outline-offset: 2px;
+  }
+
+  /* Field: a label above its control, help and error under it. */
+  .al-field {
+    display: grid;
+    gap: 5px;
+  }
+  .al-field > label,
+  .al-label {
+    font-weight: 600;
+  }
+  .al-help {
+    font-size: var(--al-text-s);
+    color: var(--al-fg-subtle);
+  }
+  .al-error {
+    font-size: var(--al-text-s);
+    color: var(--al-status-exited);
+  }
+
+  /* Segmented control: one of a few (a radio group). */
+  .al-seg {
+    display: inline-flex;
+    padding: 2px;
+    gap: 2px;
+    border: 0;
+    margin: 0;
+    border-radius: var(--al-radius-m);
+    background: color-mix(in srgb, var(--al-fg) 7%, transparent);
+  }
+  .al-seg label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: var(--al-radius-s);
+    color: var(--al-fg-muted);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .al-seg input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .al-seg label:has(input:checked) {
+    background: var(--al-surface-2);
+    color: var(--al-fg);
+    box-shadow: 0 0 0 1px var(--al-border-strong), 0 1px 2px var(--al-shadow);
+  }
+  .al-seg label:has(input:focus-visible) {
+    outline: 2px solid var(--al-focus);
+  }
+
+  /* ── Tabs (views inside a panel, dialog or page). The selected tab has an underline, not only a colour. ── */
+  .al-tabs {
+    display: flex;
+    gap: 2px;
+    border-bottom: 1px solid var(--al-border);
+  }
+  .al-tabs [role='tab'] {
+    position: relative;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--al-fg-muted);
+    font-weight: 500;
+  }
+  .al-tabs [role='tab']:hover {
+    color: var(--al-fg);
+    background: none;
+  }
+  .al-tabs [role='tab'][aria-selected='true'] {
+    color: var(--al-fg);
+  }
+  .al-tabs [role='tab'][aria-selected='true']::after {
+    content: '';
+    position: absolute;
+    inset: auto 8px -1px;
+    border-bottom: 2px solid var(--al-accent);
+  }
+
+  /* ── Lists: every list of items is rows. ── */
+  .al-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .al-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: var(--al-row-h);
+    padding: 6px 10px;
+    border-radius: var(--al-radius-s);
+    color: var(--al-fg);
+  }
+  .al-row:hover {
+    background: color-mix(in srgb, var(--al-fg) 5%, transparent);
+  }
+  .al-row[aria-selected='true'],
+  .al-row[aria-current='page'] {
+    background: var(--al-accent-soft);
+  }
+  .al-row-main {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 1px;
+  }
+  .al-row-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+  .al-row-meta {
+    font-size: var(--al-text-s);
+    color: var(--al-fg-subtle);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .al-row:is(:hover, [aria-selected='true']) .al-row-meta {
+    color: var(--al-fg-muted);
+  }
+  .al-row-actions {
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+  }
+  .al-row:is(:hover, :focus-within) .al-row-actions {
+    opacity: 1;
+  }
+
+  /* ── Menu (a popover="auto" anchored to its trigger) ── */
+  .al-menu {
+    min-width: 240px;
+    max-width: 360px;
+    padding: 5px;
+    margin: 0;
+    border: 1px solid var(--al-border-strong);
+    border-radius: var(--al-radius-m);
+    background: var(--al-bg-menu);
+    color: var(--al-fg);
+    box-shadow: 0 12px 32px var(--al-shadow), 0 2px 6px var(--al-shadow);
+  }
+  @supports (position-area: block-end) {
+    .al-menu[popover] {
+      inset: auto;
+      margin: 6px 0;
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+    .al-menu[popover][data-place='right'] {
+      margin: 0 8px;
+      position-area: inline-end span-block-end;
+      position-try-fallbacks: flip-inline, flip-block;
+    }
+    .al-menu[popover][data-place='end'] {
+      position-area: block-end span-inline-start;
+    }
+    .al-menu[popover][data-place='up'] {
+      position-area: block-start span-inline-end;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .al-menu[popover] {
+      opacity: 0;
+      translate: 0 -3px;
+      transition: opacity 0.12s, translate 0.12s, display 0.12s, overlay 0.12s;
+      transition-behavior: allow-discrete;
+    }
+    .al-menu[popover]:popover-open {
+      opacity: 1;
+      translate: 0 0;
+      @starting-style {
+        opacity: 0;
+        translate: 0 -3px;
+      }
+    }
+  }
+  .al-menu-cap {
+    padding: 7px 9px 4px;
+    font-size: var(--al-text-s);
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--al-fg-subtle);
+  }
+  .al-menu hr {
+    border: 0;
+    border-top: 1px solid var(--al-border);
+    margin: 5px 2px;
+  }
+  .al-mi {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 9px;
+    width: 100%;
+    height: 30px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: calc(var(--al-radius-m) - 3px);
+    background: none;
+    font-weight: 400;
+    text-align: left;
+  }
+  .al-mi:is(:hover, :focus) {
+    background: var(--al-accent-soft);
+    outline: none;
+  }
+  .al-mi:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--al-focus);
+  }
+  .al-mi .al-lbl {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .al-mi .al-hint {
+    margin-left: auto;
+    padding-left: 12px;
+    color: var(--al-fg-subtle);
+    font-size: var(--al-text-s);
+  }
+  .al-mi .al-key {
+    color: var(--al-fg-subtle);
+    font-size: var(--al-text-s);
+    min-width: 34px;
+    text-align: right;
+  }
+  .al-mi:is(:hover, :focus) :is(.al-hint, .al-key) {
+    color: var(--al-fg-muted);
+  }
+  .al-mi[aria-current='true'] {
+    font-weight: 600;
+  }
+  .al-mi[aria-checked='true']::after {
+    content: '✓' / '';
+    margin-left: auto;
+    color: var(--al-accent);
+  }
+  .al-mi.al-danger {
+    color: var(--al-status-exited);
+  }
+
+  /* ── Dialog: native <dialog>, opened with showModal(). Head, body, foot. ── */
+  dialog.al-dialog {
+    width: min(520px, calc(100vw - 32px));
+    max-height: min(80vh, 720px);
+    padding: 0;
+    border: 1px solid var(--al-border-strong);
+    border-radius: var(--al-radius-l);
+    background: var(--al-bg-menu);
+    color: var(--al-fg);
+    box-shadow: 0 24px 64px var(--al-shadow);
+    overscroll-behavior: contain;
+  }
+  dialog.al-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  dialog.al-dialog::backdrop {
+    background: rgb(0 0 0 / 0.38);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  .al-dialog-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 16px 18px 6px;
+  }
+  .al-dialog-head h1 {
+    font-size: var(--al-text-l);
+  }
+  .al-dialog-head .al-close {
+    margin-left: auto;
+  }
+  .al-dialog-body {
+    padding: 8px 18px 16px;
+    overflow: auto;
+    display: grid;
+    gap: 14px;
+  }
+  .al-dialog-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--al-border);
+  }
+  .al-dialog-foot .al-start {
+    margin-right: auto;
+  }
+
+  /* ── Badges, chips, keys ── */
+  .al-badge {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    font: 700 10.5px/1 var(--al-font-ui);
+    font-variant-numeric: tabular-nums;
+    color: var(--al-accent-fg);
+    background: var(--al-accent);
+  }
+  .al-badge.al-quiet {
+    color: var(--al-fg-muted);
+    background: var(--al-surface-3);
+  }
+  .al-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 11px;
+    font-size: var(--al-text-s);
+    font-weight: 500;
+    color: var(--al-fg-muted);
+    border: 1px solid var(--al-border-strong);
+    background: var(--al-surface-1);
+    white-space: nowrap;
+  }
+  .al-chip[data-tone='ok'] {
+    color: var(--al-fg);
+    border-color: color-mix(in srgb, var(--al-status-waiting) 55%, var(--al-border-strong));
+  }
+  .al-chip[data-tone='warn'] {
+    color: var(--al-fg);
+    border-color: color-mix(in srgb, var(--al-status-needs-you) 60%, var(--al-border-strong));
+  }
+  .al-chip[data-tone='accent'] {
+    color: var(--al-fg);
+    background: var(--al-accent-soft);
+    border-color: transparent;
+  }
+  kbd,
+  .al-kbd {
+    display: inline-block;
+    min-width: 20px;
+    padding: 1px 5px;
+    border: 1px solid var(--al-border-strong);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    font: 500 var(--al-text-s) / 1.4 var(--al-font-ui);
+    color: var(--al-fg-muted);
+    background: var(--al-surface-1);
+    text-align: center;
+  }
+
+  /* ── Status marks: shape and colour (findings: near shades are hard to tell apart).
+     ● waiting  ◌ busy (turning ring)  ▲ needs you  ■ exited  ┄ starting (dashed)  ○ unknown ── */
+  .al-st {
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .al-st[data-st='waiting'] {
+    background: var(--al-status-waiting);
+  }
+  .al-st[data-st='busy'] {
+    border: 2px solid var(--al-status-busy);
+    border-top-color: transparent;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .al-st[data-st='busy'] {
+      animation: al-spin 0.9s linear infinite;
+    }
+  }
+  @keyframes al-spin {
+    to {
+      rotate: 1turn;
+    }
+  }
+  .al-st[data-st='needs-you'] {
+    width: 10px;
+    height: 9px;
+    border-radius: 0;
+    background: var(--al-status-needs-you);
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  }
+  .al-st[data-st='exited'] {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--al-status-exited);
+  }
+  .al-st[data-st='starting'] {
+    border: 1.5px dashed var(--al-status-starting);
+  }
+  .al-st[data-st='unknown'] {
+    border: 1.5px solid var(--al-status-unknown);
+  }
+
+  /* Agent mark: the adapter's icon, a letter in the mock-ups. */
+  .al-am {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    font: 700 9.5px/1 var(--al-font-ui);
+    color: var(--al-fg-muted);
+    background: color-mix(in srgb, var(--al-fg) 9%, transparent);
+  }
+
+  /* ── Notice: every off, held, blocked or refused state says what, why, and the way out (findings §2).
+     Tones: info, warn (needs you), error (refused), off (turned off). ── */
+  .al-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--al-radius-m);
+    border: 1px solid var(--al-border-strong);
+    background: var(--al-surface-1);
+    border-left: 3px solid var(--tone, var(--al-fg-subtle));
+  }
+  .al-notice[data-tone='warn'] {
+    --tone: var(--al-status-needs-you);
+  }
+  .al-notice[data-tone='error'] {
+    --tone: var(--al-status-exited);
+  }
+  .al-notice[data-tone='info'] {
+    --tone: var(--al-status-busy);
+  }
+  .al-notice[data-tone='ok'] {
+    --tone: var(--al-status-waiting);
+  }
+  .al-notice > svg.al-i {
+    margin-top: 1px;
+    color: var(--tone, var(--al-fg-subtle));
+  }
+  .al-notice-text {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .al-notice-text b {
+    font-weight: 600;
+  }
+  .al-notice-text span {
+    color: var(--al-fg-muted);
+  }
+  .al-notice-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+
+  /* ── Settings page: groups of cards, one row per setting, label and help left, control right. ── */
+  .al-set-group + .al-set-group {
+    margin-top: 28px;
+  }
+  .al-set-head {
+    display: flex;
+    align-items: end;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .al-set-head h2 {
+    font-size: var(--al-text-m);
+  }
+  .al-set-head p {
+    margin: 2px 0 0;
+    color: var(--al-fg-subtle);
+    font-size: var(--al-text-s);
+  }
+  .al-set-card {
+    border: 1px solid var(--al-border);
+    border-radius: var(--al-radius-l);
+    background: var(--al-surface-1);
+  }
+  .al-set-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 52px;
+    padding: 10px 14px;
+  }
+  .al-set-row + .al-set-row {
+    border-top: 1px solid var(--al-border);
+  }
+  .al-set-text {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .al-set-text label,
+  .al-set-text .al-set-label {
+    font-weight: 500;
+  }
+  .al-set-text small {
+    color: var(--al-fg-subtle);
+    font-size: var(--al-text-s);
+  }
+  .al-set-control {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .al-set-control select,
+  .al-set-control input:not([type='checkbox']) {
+    width: 220px;
+  }
+
+  /* ── Card, empty state, toast ── */
+  .al-card {
+    border: 1px solid var(--al-border);
+    border-radius: var(--al-radius-l);
+    background: var(--al-surface-1);
+    padding: 14px;
+  }
+  .al-empty {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 32px 16px;
+    text-align: center;
+    color: var(--al-fg-muted);
+  }
+  .al-empty b {
+    color: var(--al-fg);
+  }
+  .al-toast {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--al-radius-m);
+    background: var(--al-bg-menu);
+    border: 1px solid var(--al-border-strong);
+    box-shadow: 0 12px 32px var(--al-shadow);
+  }
+
+  /* ── Terminal text (mock-ups only; the app draws terminals with xterm.js and the term-* palette) ── */
+  .al-term {
+    margin: 0;
+    padding: 10px 12px;
+    font: 12.5px/1.45 var(--al-font-mono);
+    color: var(--al-term-fg);
+    background: var(--al-term-bg);
+    white-space: pre;
+    overflow: hidden;
+  }
+  .al-term .dim {
+    color: var(--al-term-dim);
+  }
+  .al-term .user {
+    font-weight: 600;
+  }
+  .al-term :is(.ok, .add) {
+    color: var(--al-term-green);
+  }
+  .al-term :is(.err, .del) {
+    color: var(--al-term-red);
+  }
+  .al-term .busy {
+    color: var(--al-term-yellow);
+  }
+  .al-term .prompt {
+    color: var(--al-term-blue);
+  }
+  .al-cursor {
+    display: inline-block;
+    width: 7px;
+    height: 14px;
+    vertical-align: -2px;
+    background: var(--al-term-fg);
+  }
+}

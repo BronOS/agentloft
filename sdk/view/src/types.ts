@@ -1,0 +1,141 @@
+// The page module's public types: what `import { view } from "/sdk/1/view.js"` gives a plugin's page.
+
+import type { BlobRef, CallOptions, Json, Registration, ViewHost } from '../../src/plugin/base.ts'
+
+export type { BlobRef, CallOptions, Json, Registration, ViewHost }
+
+/** A key chord, by its place on the keyboard (`code`, e.g. `KeyD`) and its modifiers. */
+export interface Chord {
+  readonly code: string
+  readonly ctrl: boolean
+  readonly alt: boolean
+  readonly shift: boolean
+  readonly meta: boolean
+}
+
+/** Who looks at this page. */
+export interface PageFrom {
+  /** The person (`owner`) or a guest. A guest's page never gets `params`. */
+  readonly access: 'owner' | 'write' | 'read'
+  /** This window's connection. */
+  readonly client: number
+}
+
+export interface ViewSize {
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * Whether the plugin's backend is running. While it is `down` the page stays; posts are refused.
+ * @open
+ */
+export type BackendState = 'up' | 'down'
+
+/** The theme's colours, resolved (never `light-dark()`): the names of the `--al-*` variables `al.css` uses. */
+export interface ThemeColors {
+  readonly accent: string
+  readonly 'accent-fg': string
+  readonly 'accent-hover': string
+  readonly 'accent-soft': string
+  readonly bg: string
+  readonly 'bg-menu': string
+  readonly border: string
+  readonly 'border-strong': string
+  readonly fg: string
+  readonly 'fg-muted': string
+  readonly 'fg-subtle': string
+  readonly focus: string
+  readonly shadow: string
+  readonly 'status-busy': string
+  readonly 'status-exited': string
+  readonly 'status-needs-you': string
+  readonly 'status-starting': string
+  readonly 'status-unknown': string
+  readonly 'status-waiting': string
+  readonly 'surface-1': string
+  readonly 'surface-2': string
+  readonly 'surface-3': string
+  readonly 'term-bg': string
+  readonly 'term-blue': string
+  readonly 'term-dim': string
+  readonly 'term-fg': string
+  readonly 'term-green': string
+  readonly 'term-red': string
+  readonly 'term-yellow': string
+}
+
+/** The terminal's font, so a code view matches the person's terminals. */
+export interface MonoFont {
+  readonly family: string
+  /** CSS pixels. */
+  readonly size: number
+}
+
+export interface ViewTheme {
+  readonly name: string
+  readonly scheme: 'light' | 'dark'
+  readonly colors: ThemeColors
+  readonly mono: MonoFont
+}
+
+export interface RequestOptions extends CallOptions {}
+
+export interface SendToAgentOptions {
+  /** Without text, the backend's `onSendText` gives it. */
+  readonly text?: string
+}
+
+/**
+ * The page's side of its view. Read `host`, `size`, `params`, `from` and `theme` after `await view.ready`; posts
+ * made before it are queued (256 messages or 4 MiB, then refused).
+ */
+export interface View {
+  /** Resolves once the window has connected the page to its backend. */
+  readonly ready: Promise<void>
+  readonly host: ViewHost
+  readonly size: ViewSize
+  /** What the opener passed, for the person's windows only; `undefined` for a guest (the backend tells the page what it needs). */
+  readonly params: Json | undefined
+  readonly from: PageFrom
+  readonly theme: ViewTheme
+  readonly backend: BackendState
+  /** Sends a message to the backend's `onMessage`. At most 1 MiB; a top-level key starting with `$` is refused. */
+  post(message: Json): Promise<void>
+  /** Sends a message and waits for the backend handler's answer (10 s by default, 60 s at most). */
+  request(message: Json, options?: RequestOptions): Promise<Json>
+  /** Messages the backend posts to this page. Messages that came before the first handler are given to it. */
+  onMessage(handler: (message: Json) => void): Registration
+  /** The size changed, or the view moved to another host (`view.host` is already the new one). */
+  onResize(handler: (size: ViewSize) => void): Registration
+  onTheme(handler: (theme: ViewTheme) => void): Registration
+  /** The backend went down or came back. */
+  onBackend(handler: (state: BackendState) => void): Registration
+  /** The backend is back after it stopped: the page was not reloaded, its state is the page's own. */
+  onReconnect(handler: () => void): Registration
+  /** Unsaved work: closing the tab asks the person first. The page cannot stop the close. */
+  setDirty(dirty: boolean): void
+  /** The chords the manifest declares for this view, while it has focus. */
+  onKey(handler: (chord: Chord, event: KeyboardEvent) => void): Registration
+  /** Esc: return `true` when the page used it; otherwise an overlay closes. The newest handler is asked first. */
+  onEscape(handler: () => boolean | void): Registration
+  /** Opens an `http` or `https` page in the person's browser, in answer to their click (else they confirm it). */
+  openUrl(url: string): Promise<void>
+  /** Puts text on the clipboard, in answer to the person's click (else they confirm it). At most 1 MiB. */
+  copy(text: string): Promise<void>
+  /** A URL this page can load the blob from (an `<img>`, a `fetch`). */
+  blobUrl(ref: BlobRef): string
+  readonly blobs: PageBlobs
+  /** Sends text to an agent. Agents come in a later version: until then it rejects with `unavailable`. */
+  sendToAgent(options?: SendToAgentOptions): Promise<void>
+}
+
+export interface PageBlobs {
+  /** Uploads bytes (up to 64 MiB) for the backend to read with `ctx.blobs.get`. */
+  put(data: Blob | ArrayBuffer | Uint8Array, options: BlobPutOptions): Promise<BlobRef>
+}
+
+export interface BlobPutOptions {
+  readonly type: string
+}
+
