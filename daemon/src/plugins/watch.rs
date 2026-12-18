@@ -1,6 +1,7 @@
 //! `ctx.files.watch` (ADR 0025): one folder beneath a grant, not its subfolders. The folder is opened through the fence
 //! and the watch is set on that open folder, never on a name looked up again: on Linux `inotify` on
-//! `/proc/self/fd/N` (the magic link of the held folder; `IN_DONT_FOLLOW` would stop at the link and refuse), on macOS
+//! `/proc/self/fd/N` (the magic link of the held folder; `IN_DONT_FOLLOW` would stop at the link and refuse), one
+//! descriptor each on the daemon's one inotify instance (no instance or file descriptor per watch), on macOS
 //! FSEvents on the folder's real path, with every event checked against the held folder first.
 //!
 //! The first signal is `Ready`, once the watch is armed: the SDK lists after it, and since every later event names a
@@ -67,6 +68,8 @@ enum Raw {
 /// A running watch; dropping it stops it.
 pub struct Watch {
     tasks: Vec<JoinHandle<()>>,
+    #[cfg(target_os = "linux")]
+    _source: linux::Registered,
     /// Held by whatever the watch keeps open (the reader's task, the source's callback); gone once they are.
     #[cfg_attr(not(test), allow(dead_code))]
     held: std::sync::Weak<()>,
@@ -130,7 +133,7 @@ pub fn start(root: &Root, rel: &RelPath) -> Result<(Watch, mpsc::Receiver<Signal
     let source = macos::start(root, rel, sink)?;
     let batcher = tokio::spawn(batch(raw_rx, lost, tx));
     #[cfg(target_os = "linux")]
-    let watch = Watch { tasks: vec![batcher, source], held: weak };
+    let watch = Watch { tasks: vec![batcher], held: weak, _source: source };
     #[cfg(target_os = "macos")]
     let watch = Watch { tasks: vec![batcher], held: weak, _source: source };
     Ok((watch, rx))
@@ -200,12 +203,18 @@ async fn batch(mut raw: mpsc::Receiver<Raw>, lost: Arc<AtomicBool>, tx: mpsc::Se
 
 #[cfg(target_os = "linux")]
 mod linux {
+    //! The daemon's one inotify instance: every files watch is a watch descriptor on it, read by one thread of its own,
+    //! so watches cost the person no inotify instances or file descriptors (a system may allow only 128 instances per
+    //! user, for every program). The same folder watched twice shares its descriptor; the last watch dropped removes it.
+
+    use std::collections::{HashMap, HashSet};
     use std::ffi::{CString, OsStr};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
-    use tokio::io::unix::AsyncFd;
-    use tokio::task::JoinHandle;
+    use parking_lot::Mutex;
 
     use super::{Kind, Raw, RawSink};
     use crate::plugins::fence::{Refusal, RelPath, Root};
@@ -215,72 +224,134 @@ mod linux {
     const REMOVED: u32 = libc::IN_DELETE | libc::IN_MOVED_FROM;
     const GONE: u32 = libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_UNMOUNT | libc::IN_IGNORED;
 
-    pub(super) fn start(root: &Root, rel: &RelPath, sink: RawSink) -> Result<JoinHandle<()>, Refusal> {
-        let dir = root.open_at(rel, libc::O_PATH | libc::O_DIRECTORY)?.fd;
-        // SAFETY: inotify_init1 takes flags only and returns a new descriptor or -1.
-        let ino = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if ino < 0 {
-            return Err(Refusal::from_io(&std::io::Error::last_os_error()));
+    struct Shared {
+        ino: OwnedFd,
+        /// Each watch descriptor's watches, by id.
+        watches: Mutex<HashMap<i32, Vec<(u64, RawSink)>>>,
+        next: AtomicU64,
+    }
+
+    /// The instance, made (with its reader thread) at the first watch; `None` when the system refused it.
+    fn shared() -> Option<&'static Shared> {
+        static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
+        SHARED
+            .get_or_init(|| {
+                // SAFETY: inotify_init1 takes flags only and returns a new descriptor or -1.
+                let ino = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+                if ino < 0 {
+                    return None;
+                }
+                // SAFETY: just returned by the kernel, owned by nobody else.
+                let ino = unsafe { OwnedFd::from_raw_fd(ino) };
+                Some(Shared { ino, watches: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
+            })
+            .as_ref()
+            .inspect(|sh| {
+                static READER: OnceLock<()> = OnceLock::new();
+                READER.get_or_init(|| {
+                    let sh: &'static Shared = sh;
+                    let _ = std::thread::Builder::new().name("files-watch".into()).spawn(move || read(sh));
+                });
+            })
+    }
+
+    /// One watch's place on the instance; dropping it takes the watch off (and the descriptor, when it was the last).
+    pub(super) struct Registered {
+        wd: i32,
+        id: u64,
+    }
+
+    impl Drop for Registered {
+        fn drop(&mut self) {
+            let Some(sh) = shared() else { return };
+            let mut map = sh.watches.lock();
+            let Some(list) = map.get_mut(&self.wd) else { return };
+            list.retain(|(id, _)| *id != self.id);
+            if list.is_empty() {
+                map.remove(&self.wd);
+                // SAFETY: the instance is open; a descriptor the kernel already removed answers EINVAL, harmlessly.
+                unsafe { libc::inotify_rm_watch(sh.ino.as_raw_fd(), self.wd) };
+            }
         }
-        // SAFETY: `ino` was just returned by the kernel and is owned by nobody else.
-        let ino = unsafe { OwnedFd::from_raw_fd(ino) };
+    }
+
+    pub(super) fn start(root: &Root, rel: &RelPath, sink: RawSink) -> Result<Registered, Refusal> {
+        let sh = shared().ok_or(Refusal::Failed)?;
+        let dir = root.open_at(rel, libc::O_PATH | libc::O_DIRECTORY)?.fd;
         let path = CString::new(format!("/proc/self/fd/{}", dir.as_raw_fd())).map_err(|_| Refusal::Failed)?;
         let mask = CREATED | CHANGED | REMOVED | GONE | libc::IN_ONLYDIR | libc::IN_EXCL_UNLINK;
+        // Held while the descriptor is added, so the reader cannot see its first event before its watch is listed.
+        let mut map = sh.watches.lock();
         // SAFETY: both descriptors are open and `path` is NUL-terminated.
-        if unsafe { libc::inotify_add_watch(ino.as_raw_fd(), path.as_ptr(), mask) } < 0 {
+        let wd = unsafe { libc::inotify_add_watch(sh.ino.as_raw_fd(), path.as_ptr(), mask) };
+        if wd < 0 {
             return Err(Refusal::from_io(&std::io::Error::last_os_error()));
         }
-        // SAFETY: `ino` is an OwnedFd, open and moved into the AsyncFd: it stays the same descriptor until dropped.
-        let ino = unsafe { AsyncFd::register(ino) }.map_err(|_| Refusal::Failed)?;
+        let id = sh.next.fetch_add(1, Ordering::Relaxed);
+        map.entry(wd).or_default().push((id, sink));
         // The watch holds the folder's inode; holding the folder open as well would put off `IN_DELETE_SELF` until it
         // closed.
         drop(dir);
-        Ok(tokio::spawn(read(ino, sink)))
+        Ok(Registered { wd, id })
     }
 
-    /// Whether the inotify descriptor still holds its watch (`/proc/self/fdinfo` lists one `inotify wd:` line per
-    /// watch; the kernel removes it with the folder). Unknown counts as yes.
-    fn watching(ino: &OwnedFd) -> bool {
-        match std::fs::read_to_string(format!("/proc/self/fdinfo/{}", ino.as_raw_fd())) {
-            Ok(info) => info.lines().any(|l| l.starts_with("inotify wd:")),
-            Err(_) => true,
+    /// Tells a descriptor's watches their folder is gone (their sinks, dropped next, close their queues: `Gone` comes
+    /// either way). False, for `retain`.
+    fn gone(list: &[(u64, RawSink)]) -> bool {
+        for (_, sink) in list {
+            sink.push(Raw::Gone);
         }
+        false
     }
 
-    /// Reads the kernel's events until the folder is gone or the watch is dropped.
-    async fn read(ino: AsyncFd<OwnedFd>, sink: RawSink) {
+    /// The watch descriptors `/proc/self/fdinfo` lists for an inotify descriptor (`inotify wd:<hex> ...` lines).
+    pub(super) fn listed(fdinfo: &str) -> HashSet<i32> {
+        fdinfo
+            .lines()
+            .filter_map(|l| l.strip_prefix("inotify wd:"))
+            .filter_map(|rest| i32::from_str_radix(rest.split(' ').next().unwrap_or_default(), 16).ok())
+            .collect()
+    }
+
+    /// Reads the kernel's events for every watch, for the daemon's life. A watch whose folder is gone is taken off its
+    /// list, which ends it with `Gone` (its sink dropped closes its queue); a failed read ends every watch.
+    fn read(sh: &'static Shared) {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
-            let Ok(mut ready) = ino.readable().await else { return };
-            let n = match ready.try_io(|fd| {
-                // SAFETY: `buf` is valid for its length and the descriptor is open.
-                let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-                if n < 0 { Err(std::io::Error::last_os_error()) } else { Ok(n as usize) }
-            }) {
-                Ok(Ok(n)) => n,
-                Ok(Err(_)) => return,
-                Err(_would_block) => continue,
-            };
+            // SAFETY: `buf` is valid for its length and the descriptor is open for the daemon's life.
+            let n = unsafe { libc::read(sh.ino.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            if n < 0 {
+                if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                sh.watches.lock().clear();
+                return;
+            }
+            let n = n as usize;
+            let mut map = sh.watches.lock();
             let mut at = 0;
             while at + 16 <= n {
                 let word = |i: usize| u32::from_ne_bytes(buf[at + i..at + i + 4].try_into().unwrap_or_default());
-                let (mask, len) = (word(4), word(12) as usize);
+                let (wd, mask, len) = (word(0) as i32, word(4), word(12) as usize);
                 let end = (at + 16 + len).min(n);
-                let raw_name = &buf[at + 16..end];
-                let name = OsStr::from_bytes(raw_name.split(|&b| b == 0).next().unwrap_or_default());
+                let name = OsStr::from_bytes(buf[at + 16..end].split(|&b| b == 0).next().unwrap_or_default());
                 at = end;
                 if mask & libc::IN_Q_OVERFLOW != 0 {
-                    sink.push(Raw::Overflow);
-                    // The kernel dropped events, perhaps the folder's own `IN_DELETE_SELF`/`IN_IGNORED`: if the watch is
-                    // gone, nothing more will ever come, so say so now.
-                    if !watching(ino.get_ref()) {
-                        sink.push(Raw::Gone);
-                        return;
+                    for (_, sink) in map.values().flatten() {
+                        sink.push(Raw::Overflow);
+                    }
+                    // The kernel dropped events, perhaps a folder's own `IN_DELETE_SELF`/`IN_IGNORED`: a watch the kernel
+                    // no longer lists will never hear more, so it ends now.
+                    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", sh.ino.as_raw_fd()));
+                    if let Ok(info) = info {
+                        let live = listed(&info);
+                        map.retain(|wd, list| live.contains(wd) || gone(list));
                     }
                 } else if mask & GONE != 0 {
-                    sink.push(Raw::Gone);
-                    return;
-                } else if !name.is_empty() {
+                    map.remove(&wd).as_deref().map(gone);
+                } else if !name.is_empty()
+                    && let Some(list) = map.get(&wd)
+                {
                     let kind = if mask & CREATED != 0 {
                         Kind::Created
                     } else if mask & REMOVED != 0 {
@@ -288,7 +359,9 @@ mod linux {
                     } else {
                         Kind::Changed
                     };
-                    sink.name(kind, name);
+                    for (_, sink) in list {
+                        sink.name(kind, name);
+                    }
                 }
             }
         }
