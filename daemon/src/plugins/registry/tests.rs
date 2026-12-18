@@ -256,7 +256,8 @@ fn a_revoked_commit_is_refused_at_stage_and_install() {
     let index = super::super::index::Index { revoked: vec![revoked], ..Default::default() };
     *w.plugins.index.lock().unwrap() =
         Some(IndexCache { index, commit: "i1".into(), url: "https://example.dev/i".into(), at: 0 });
-    let source = |commit: &str| PluginSource::Git {
+    let source = |commit: &str| PluginSource::Index {
+        id: "dev.a.b".into(),
         url: "https://example.dev/p".into(),
         tag: "v1".into(),
         commit: commit.into(),
@@ -274,6 +275,9 @@ fn a_revoked_commit_is_refused_at_stage_and_install() {
     assert!(w.plugins.install(install("c0ffee")).is_err(), "not at approval either");
     assert!(w.plugins.row(&id("dev.a.b")).is_none());
     assert!(w.plugins.judge_stage(&manifest, &source("beef")).is_ok(), "another commit is not revoked");
+    let elsewhere =
+        PluginSource::Git { url: "https://example.dev/fork".into(), tag: "v1".into(), commit: "c0ffee".into() };
+    assert!(w.plugins.judge_stage(&manifest, &elsewhere).is_ok(), "git from a repo the index does not name is not its");
 }
 
 /// A linked folder edited wider and then put back to what was approved is approved again: nothing waits.

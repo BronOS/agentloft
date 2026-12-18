@@ -337,6 +337,32 @@ async fn a_revoked_plugin_stops_when_the_index_says_so() {
     assert!(stops.iter().any(|(p, _, _)| *p == id), "{stops:?}");
 }
 
+/// An index revokes only what was installed through it (or from its entry's repo): a linked folder, or a git install
+/// from another repo, that shares the id stays as approved (ADR 0030: a forged index cannot change what is approved).
+#[tokio::test]
+async fn a_revocation_reaches_only_what_came_from_that_entry() {
+    let index = Repo::new();
+    let other = Repo::new();
+    let commit = tagged(&other, &manifest("dev.i.git", "1.0.0", json!({})), "v1");
+    let revoked = json!([{ "id": "dev.i.mine", "reason": "bad" }, { "id": "dev.i.git", "reason": "bad" }]);
+    index.write("index.json", &json!({ "version": 1, "plugins": [], "revoked": [] }).to_string());
+    index.commit();
+    let r = rig_with(&[], false, Some(url(&index)));
+    let dir = folder(&manifest("dev.i.mine", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
+    let staged = stage(&r, json!({ "kind": "git", "url": url(&other), "tag": "v1" })).await.unwrap();
+    approve(&r, &staged, json!({})).await.unwrap();
+    index.write("index.json", &json!({ "version": 1, "plugins": [], "revoked": revoked }).to_string());
+    index.commit();
+    r.call(&owner(), "plugin.index.list", json!({ "refresh": true })).await.unwrap();
+    tokio::task::yield_now().await;
+    for id in ["dev.i.mine", "dev.i.git"] {
+        let row = r.plugins.row(&PluginId(id.into())).unwrap();
+        assert_eq!(row.state, crate::domain::plugins::RowState::Ok, "{id} was not installed through the index");
+    }
+    let _ = commit;
+}
+
 #[tokio::test]
 async fn the_index_address_is_the_setting_unless_a_test_names_one() {
     let r = rig(&[]);

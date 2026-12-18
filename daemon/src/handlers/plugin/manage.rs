@@ -625,7 +625,7 @@ async fn revoke_listed(s: &State, m: &Plugins, idx: &index::Index) {
         if matches!(row.state, RowState::Revoked | RowState::Removed) {
             continue;
         }
-        let Some(reason) = idx.revocation(&row.id.0, row.commit.as_deref()) else { continue };
+        let Some(reason) = idx.revokes(&row.id.0, &row.source) else { continue };
         let reason = reason.to_string();
         s.plugins.hosts.stop(&row.id, None, StopReason::Disabled).await;
         if m.revoke(&row.id, &reason).is_err() {

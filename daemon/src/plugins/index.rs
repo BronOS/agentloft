@@ -173,6 +173,24 @@ pub fn parse(bytes: &[u8], serves: &dyn Fn(&str) -> Verdict, allow_file: bool) -
 }
 
 impl Index {
+    /// Why an install of `id` from `source` is revoked, if it is. An index reaches only what came through it: an
+    /// install from its entries (any of its commits, or the one named), or from git at the repo its entry for `id`
+    /// names. A linked folder, or git from any other repo, is never its to revoke (ADR 0030).
+    pub fn revokes(&self, id: &str, source: &agentloft_protocol::PluginSource) -> Option<&str> {
+        use agentloft_protocol::PluginSource as S;
+        let commit = match source {
+            S::Linked { .. } => return None,
+            S::Index { commit, .. } => commit,
+            S::Git { url, commit, .. } => {
+                if !self.entries.iter().any(|e| e.id == id && e.repo == *url) {
+                    return None;
+                }
+                commit
+            }
+        };
+        self.revocation(id, Some(commit))
+    }
+
     /// Why `id` at `commit` is revoked, if it is.
     pub fn revocation(&self, id: &str, commit: Option<&str>) -> Option<&str> {
         self.revoked

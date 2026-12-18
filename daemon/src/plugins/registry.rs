@@ -354,12 +354,8 @@ impl Plugins {
     /// until the next fetch. A linked folder has no commit; only a revocation of the whole id reaches it, and the
     /// index speaks of its repositories, not of folders, so it is not checked.
     fn not_revoked(&self, id: &PluginId, source: &PluginSource) -> Result<(), WireError> {
-        let commit = match source {
-            PluginSource::Linked { .. } => return Ok(()),
-            PluginSource::Git { commit, .. } | PluginSource::Index { commit, .. } => commit,
-        };
         let cache = self.index.lock().expect("index");
-        match cache.as_ref().and_then(|c| c.index.revocation(&id.0, Some(commit))) {
+        match cache.as_ref().and_then(|c| c.index.revokes(&id.0, source)) {
             Some(reason) => Err(refused(format!("its index revoked this version: {}", crate::label::clean(reason)))),
             None => Ok(()),
         }
