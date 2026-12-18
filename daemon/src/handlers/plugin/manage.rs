@@ -804,54 +804,66 @@ pub(crate) async fn reread_linked(s: &State, plugin: &PluginId) -> Result<(), Wi
     reread.map(|_| ())
 }
 
-/// A project is being removed (called by `project.remove` while its layout is still there): its views close, no
-/// plugin is on in it or shown to its guests any more, and the backends that served it stop: a project plugin's
-/// there, an app plugin's when it is on nowhere else now. Nothing when the registry is not built.
-pub(crate) async fn project_removed(s: &Arc<State>, project: &ProjectId) {
+/// The backends a project's removal ends, stopping: a turn-off held for each until the plugins are taken off it.
+pub(crate) struct RemovalStops {
+    off: Vec<crate::plugins::ports::HoldGuard>,
+    stops: Vec<futures_util::future::BoxFuture<'static, ()>>,
+}
+
+impl RemovalStops {
+    /// Nothing to wait for: the removal can go on at once.
+    pub(crate) fn none(&self) -> bool {
+        self.stops.is_empty()
+    }
+
+    /// Waits for every stop (each up to its stop grace); the turn-offs stay held.
+    pub(crate) async fn wait(mut self) -> Self {
+        futures_util::future::join_all(std::mem::take(&mut self.stops)).await;
+        self
+    }
+}
+
+/// A project is about to be removed (called by `project.remove` before it is retired, so the project is all still
+/// there): its views close while its layout is there, and the backends that served it start stopping, a project
+/// plugin's there and an app plugin's when it is on nowhere else, with a turn-off held for each (D77's order: a stop
+/// hook still has the project, its files and storage). The caller waits for them, then retires the project and calls
+/// [`project_removed`]. Nothing when the registry is not built.
+pub(crate) fn project_removing(s: &State, project: &ProjectId) -> RemovalStops {
     s.plugins.views.project_removed(project);
-    let Ok(m) = manager(s) else { return };
-    // D77's order: the backends that served it stop first, and are waited for, while the plugins are still on there
-    // (a stop hook still has the project); a turn-off held from before the stop until they are taken off it.
-    let mut off = Vec::new();
-    let mut stops = Vec::new();
+    let mut ending = RemovalStops { off: Vec::new(), stops: Vec::new() };
+    let Ok(m) = manager(s) else { return ending };
     for row in m.installed().into_iter().filter(|row| row.on.contains(project)) {
         let scope = row.manifest.as_ref().map(|(mf, _)| mf.scope);
-        let ending = match scope {
-            Some(PluginScope::Project) => Some(Some(project)),
-            _ if row.on.len() == 1 => Some(None),
+        let at = match scope {
+            Some(PluginScope::Project) => Some(project),
+            _ if row.on.len() == 1 => None,
             // An app plugin still on elsewhere: its one backend restarts once the project is gone from its grants.
-            _ => None,
+            _ => continue,
         };
-        if let Some(at) = ending {
-            off.push(s.plugins.hosts.turning_off(&row.id, at));
-            stops.push(s.plugins.hosts.stop(&row.id, at, StopReason::Disabled));
-        }
+        ending.off.push(s.plugins.hosts.turning_off(&row.id, at));
+        ending.stops.push(s.plugins.hosts.stop(&row.id, at, StopReason::Disabled));
     }
-    let wait = !stops.is_empty();
-    let (s, project) = (s.clone(), project.clone());
-    let finish = async move {
-        futures_util::future::join_all(stops).await;
-        let was_on = match m.project_removed(&project) {
-            Ok(was_on) => was_on,
-            Err(e) => {
-                eprintln!("project.remove: taking the plugins off {}: {}", project.0, e.message);
-                return;
-            }
-        };
-        drop(off);
-        for (plugin, still_on) in was_on {
-            if still_on && let Some(left) = app_left_projects(&s, &m, &plugin) {
-                left.await;
-            }
-            changed_info(&s, &m, &plugin);
+    ending
+}
+
+/// The project is retired (nothing new lands in it) and its backends stopped: no plugin is on in it or shown to its
+/// guests any more, then the turn-offs are let go and an app plugin still on elsewhere restarts without it.
+pub(crate) fn project_removed(s: &State, project: &ProjectId, stopped: RemovalStops) {
+    let Ok(m) = manager(s) else { return };
+    let was_on = m.project_removed(project);
+    drop(stopped);
+    let was_on = match was_on {
+        Ok(was_on) => was_on,
+        Err(e) => {
+            eprintln!("project.remove: taking the plugins off {}: {}", project.0, e.message);
+            return;
         }
     };
-    // Its own task when there is a backend to wait for: a caller that goes away meanwhile does not leave the plugins
-    // stopped but still on there. With none, it is done at once, in the caller.
-    if wait {
-        let _ = tokio::spawn(finish).await;
-    } else {
-        finish.await;
+    for (plugin, still_on) in was_on {
+        if still_on && let Some(left) = app_left_projects(s, &m, &plugin) {
+            spawn(left);
+        }
+        changed_info(s, &m, &plugin);
     }
 }
 
