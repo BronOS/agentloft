@@ -18,9 +18,15 @@ pub fn register(r: &mut Router<State>) {
         let record = state.project_store.update(&p.project, change)?;
         Ok::<ProjectInfo, HandlerError>(record.info())
     });
-    r.add::<ProjectRemove>(|state: &State, _, p| {
-        remove(state, &p.project)?;
-        Ok(Empty {})
+    // Answered later: the plugins' backends that served it are stopped and waited for (up to their stop grace) before
+    // the project goes. With none to wait for it is done at once. A caller that goes away mid-wait leaves it retired
+    // (nothing new lands in it) and the plugins taken off it; removing it again finishes.
+    r.add_later::<ProjectRemove>(crate::router::Limit::taking(90), |state, _, p| {
+        let state = state.clone();
+        futures_util::FutureExt::boxed(async move {
+            remove(&state, &p.project).await?;
+            Ok(Empty {})
+        })
     });
 }
 
@@ -72,7 +78,7 @@ fn check(folder: &Path) -> Result<(), HandlerError> {
 /// `project.remove`, in its order: retire the project (from now on nothing new lands in it), end its guests and
 /// revoke its invites through the one revoke path, take its plugins off it (their views there close while its layout
 /// is there, the backends that served it stop), delete its rows, then kill its terminals.
-fn remove(state: &State, project: &ProjectId) -> Result<(), HandlerError> {
+async fn remove(state: &std::sync::Arc<State>, project: &ProjectId) -> Result<(), HandlerError> {
     state.project_store.retire(project)?;
     // Before the delete, which takes the guests out of memory: after it nothing would close their connections. So a
     // delete that fails leaves them ended, which fails closed.
@@ -81,10 +87,10 @@ fn remove(state: &State, project: &ProjectId) -> Result<(), HandlerError> {
         eprintln!("project.remove: ending the guests of {}: {e:?}", project.0);
     }
     // Before the delete too: a delete that fails leaves the plugins off there, which fails closed.
-    crate::handlers::plugin::manage::project_removed(state, project);
+    crate::handlers::plugin::manage::project_removed(state, project).await;
     state.project_store.remove(project)?;
     // Only once the delete is committed: a failed one leaves every tab as it was.
-    crate::ports::Terminals::close_project(state, project);
+    crate::ports::Terminals::close_project(state.as_ref(), project);
     Ok(())
 }
 
@@ -166,16 +172,16 @@ mod tests {
         assert_eq!(s.model.snapshot(&crate::domain::AllRunning, &mut || 0).projects.len(), 1);
     }
 
-    #[test]
-    fn remove_takes_the_project_and_its_tabs() {
-        let s = state();
+    #[tokio::test]
+    async fn remove_takes_the_project_and_its_tabs() {
+        let s = Arc::new(state());
         let root = tempfile::tempdir().unwrap();
         let p = add(&s, root.path().to_str().unwrap(), None).unwrap().id;
         s.records.create_tab(&p, crate::ports::Launch::Shell, None, &crate::access::Identity::LocalShell).unwrap();
-        remove(&s, &p).unwrap();
+        remove(&s, &p).await.unwrap();
         assert_eq!(s.model.project(&p), None);
         assert!(s.model.terminal_records().is_empty());
-        assert!(remove(&s, &p).is_err(), "a second remove finds nothing");
+        assert!(remove(&s, &p).await.is_err(), "a second remove finds nothing");
     }
 
     #[tokio::test]
@@ -202,13 +208,14 @@ mod tests {
             plugins: crate::plugins::Hub::fake(),
         };
         let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));
-        let s = State::new(Spawner { backend: Some(Arc::new(backend)), grid, env: Arc::new(Vec::new) }, ports);
+        let s =
+            Arc::new(State::new(Spawner { backend: Some(Arc::new(backend)), grid, env: Arc::new(Vec::new) }, ports));
         let root = tempfile::tempdir().unwrap();
         let p = add(&s, root.path().to_str().unwrap(), None).unwrap().id;
         let shell = crate::ports::Launch::Shell;
         let id = s.open(&p, shell, None, &crate::access::Identity::LocalShell, 80, 24).unwrap();
         assert!(s.terminal(id).is_some());
-        remove(&s, &p).unwrap();
+        remove(&s, &p).await.unwrap();
         assert!(s.terminal(id).is_none(), "out of the registry at once");
         assert_eq!(log.kills(), 1, "its program hung up");
         assert!(s.model.terminal_records().is_empty());

@@ -208,7 +208,7 @@ async fn an_app_plugin_leaving_one_project_restarts_its_backend() {
     r.call(&owner(), "plugin.enable", on(&r.p2, false)).await.unwrap();
     assert_eq!(restarts(), 1, "off in p2, still on in p1");
     r.call(&owner(), "plugin.enable", on(&r.p2, true)).await.unwrap();
-    super::project_removed(&r.state, &r.p2);
+    super::project_removed(&r.state, &r.p2).await;
     tokio::task::yield_now().await;
     assert_eq!(restarts(), 2, "p2 removed, still on in p1");
 }
@@ -547,9 +547,7 @@ async fn removing_a_project_takes_its_plugins_off_there() {
     let dir = folder(&manifest("dev.i.app", "1.0.0", json!({})));
     approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
     let (one, app) = (PluginId("dev.t.one".into()), PluginId("dev.i.app".into()));
-    let mut router = crate::router::Router::default();
-    crate::projects::register(&mut router);
-    router.dispatch(&r.state, &r.caller(&owner()), "project.remove", json!({ "project": r.p1 })).unwrap();
+    remove_project(&r, &r.p1).await;
     assert_eq!(r.plugins.record(&one).unwrap().on, [r.p2.clone()].into());
     assert!(r.plugins.record(&app).is_none_or(|a| a.on.is_empty()), "on nowhere now");
     settle().await;
@@ -699,6 +697,17 @@ async fn a_caller_gone_mid_revoke_still_gets_it_recorded() {
     assert!(r.hosts.off_held.lock().unwrap().iter().all(|held| *held), "a turn-off was held at every stop");
 }
 
+/// `project.remove` through the router, as the server calls it; it answers once the backends that served it stopped.
+async fn remove_project(r: &Rig, project: &agentloft_protocol::ProjectId) {
+    let mut router = crate::router::Router::default();
+    crate::projects::register(&mut router);
+    let ask = crate::router::Ask::default();
+    match router.handle(&r.state, &r.caller(&owner()), "project.remove", json!({ "project": project }), ask).answer {
+        crate::router::Answer::Now(out) => out.unwrap(),
+        crate::router::Answer::Later { future, .. } => future.await.0.unwrap(),
+    };
+}
+
 /// An update closes every placement of the plugin, in every project it is still on in (design: an update removes
 /// the plugin's placements), so the new code's views start afresh; a first install closes none.
 #[tokio::test]
@@ -711,6 +720,23 @@ async fn an_update_closes_all_of_the_plugins_placements() {
     write(dir.path(), &manifest("dev.i.upd", "1.0.1", json!({ "capabilities": { "net": ["api.example.dev"] } })));
     approve(&r, &link(&r, dir.path()).await.unwrap(), json!({})).await.unwrap();
     assert_eq!(*views.updated.lock().unwrap(), [PluginId("dev.i.upd".into())]);
+}
+
+/// Removing a project stops the backends that served it and waits for them before it takes the plugins off it
+/// (their stop hooks still have the project), with a turn-off held, then removes the project.
+#[tokio::test]
+async fn removing_a_project_stops_its_backends_before_taking_them_off_it() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.proj", "1.0.0", json!({ "scope": "project" })));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    let id = PluginId("dev.i.proj".into());
+    remove_project(&r, &r.p1).await;
+    let at_stop = r.hosts.on_at_stop.lock().unwrap().clone();
+    let first = at_stop.iter().find(|(p, _)| *p == id).expect("its backend was stopped");
+    assert!(first.1.contains(&r.p1), "stopped while still on there: {at_stop:?}");
+    assert!(r.plugins.row(&id).unwrap().on.is_empty(), "then taken off it");
+    assert!(r.state.model.project(&r.p1).is_none(), "and the project is gone");
+    assert!(r.hosts.off_held.lock().unwrap().iter().all(|held| *held), "a turn-off was held at every stop");
 }
 
 /// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
@@ -969,9 +995,7 @@ async fn every_kind_of_change_recomputes_what_guests_see() {
     let staged = r.call(&owner(), "plugin.stage", json!({ "source": { "kind": "update", "plugin": user_id } })).await;
     approve(&r, &staged.unwrap(), json!({})).await.unwrap();
     assert_eq!(sees("the user updated to use the unmarked one"), [] as [&str; 0]);
-    let mut router = crate::router::Router::default();
-    crate::projects::register(&mut router);
-    router.dispatch(&r.state, &r.caller(&owner()), "project.remove", json!({ "project": r.p1 })).unwrap();
+    remove_project(&r, &r.p1).await;
     let left = match r.d.grant(&ann) {
         Some(Grant::Guest { plugins, .. }) => plugins,
         _ => Default::default(),

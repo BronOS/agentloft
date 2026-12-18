@@ -1202,7 +1202,7 @@ mod tests {
             let state = state.clone();
             *self.step.lock().unwrap() = Some(Box::new(move || {
                 let c = Conn::new(&state, owner(), 9);
-                c.call(&crate::router(), &state, method, params).expect(method);
+                answered_at_once(&c, &state, method, params).expect(method);
             }));
         }
     }
@@ -1217,6 +1217,18 @@ mod tests {
         }
 
         fn forget(&self, _: TerminalId, _: u32) {}
+    }
+
+    /// Calls a method as the server does, one answered later too (`project.remove`): with nothing to wait for (no
+    /// plugin backend served the project) it is done on its first poll, so a step inside a sync hook can call it.
+    fn answered_at_once(c: &Conn, state: &Arc<State>, method: &str, params: Value) -> Result<Value, WireError> {
+        let ask = crate::router::Ask::default();
+        match crate::router().handle(state, &c.caller, method, params, ask).answer {
+            crate::router::Answer::Now(out) => out,
+            crate::router::Answer::Later { future, .. } => {
+                futures_util::FutureExt::now_or_never(future).expect("nothing to wait for").0
+            }
+        }
     }
 
     fn mid_start(script: FakeScript) -> (Fake, Arc<MidStart>) {
@@ -1372,7 +1384,7 @@ mod tests {
         let c = Conn::new(&f.state, Identity::LocalShell, 1);
         let running = open_in(&c, &r, &f, &p.0, json!({"kind": "shell"}));
         d.store().fail_commits(true);
-        let e = c.call(&r, &f.state, "project.remove", json!({"project": p.0})).unwrap_err();
+        let e = answered_at_once(&c, &f.state, "project.remove", json!({"project": p.0})).unwrap_err();
         assert_eq!(e.code, ErrorCode::Failed, "{}", e.message);
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert_eq!(f.log.kills(), 0, "nothing was killed");
@@ -1381,7 +1393,7 @@ mod tests {
         assert_eq!(f.state.live_status().status(stopped), (1, TabState::Stopped));
         assert!(f.state.model.project(&p).is_some(), "the project is back");
         d.store().fail_commits(false);
-        c.call(&r, &f.state, "project.remove", json!({"project": p.0})).unwrap();
+        answered_at_once(&c, &f.state, "project.remove", json!({"project": p.0})).unwrap();
         nothing_left(&f, running).await;
         assert_eq!(f.log.kills(), 1);
     }

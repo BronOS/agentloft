@@ -239,7 +239,7 @@ async fn every_domain_survives_a_reopen() {
     let clock = clock();
     let before = {
         let d = Arc::new(SqlDomains::open(data.path(), clock.clone()).unwrap());
-        let s = state(&d);
+        let s = Arc::new(state(&d));
         let router = crate::router();
         let caller = Caller::new(Identity::LocalShell, ConnectionId(1), outbox(&d, Identity::LocalShell));
         let call = |method: &str, params: Value| router.dispatch(&s, &caller, method, params).unwrap();
@@ -248,7 +248,13 @@ async fn every_domain_survives_a_reopen() {
         let gone = call("project.add", json!({ "folder": folder(&work, "gone") }));
         call("project.update", json!({ "project": a["id"], "name": "Alpha", "color": "red" }));
         call("project.update", json!({ "project": b["id"], "open": false }));
-        call("project.remove", json!({ "project": gone["id"] }));
+        // Answered later (it waits for the plugins' backends that served it); with none, done on its first poll.
+        let ask = crate::router::Ask::default();
+        let remove = json!({ "project": gone["id"] });
+        match router.handle(&s, &caller, "project.remove", remove, ask).answer {
+            crate::router::Answer::Later { future, .. } => future.await.0.unwrap(),
+            crate::router::Answer::Now(out) => out.unwrap(),
+        };
         call("settings.set", json!({ "key": "theme", "value": "sage" }));
         call("settings.set", json!({ "key": "termSize", "value": 15 }));
         call(
