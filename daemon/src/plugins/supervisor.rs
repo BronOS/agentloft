@@ -24,7 +24,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, oneshot, watch};
 
 use super::hub::Deps;
-use super::link::{Ended, Wired};
+use super::link::{Ended, LinkError, Wired};
 use super::ports::{HoldGuard, HoldKind, HostKey, Hosts, Registry, Subs};
 use crate::ports::Clock;
 
@@ -746,6 +746,7 @@ enum Why {
 fn why_text(why: &Why) -> String {
     match why {
         Why::Exited(_) => "exited".into(),
+        Why::Link(Ended::Broken(LinkError::NotReading)) => "it read nothing while its frames made answers wait".into(),
         Why::Link(Ended::Broken(e)) => format!("a bad frame: {e}"),
         Why::Link(Ended::Closed(_)) => "its link was closed".into(),
         Why::Link(Ended::Eof) => "its output ended".into(),
