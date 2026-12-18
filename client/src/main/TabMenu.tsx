@@ -92,12 +92,28 @@ export const DOCK_ICON = { bottom: 'panelB', right: 'panelR', left: 'panelL' } a
 
 // ── The items ──
 
-/** Split ›: a new shell beside the tab, or another tab brought beside it. */
+export /** A view's mark where a terminal has its status: the plugin's icon, or a status shape when it is not up. */
+function ViewMark({ placement }: { placement: number }) {
+  const { views } = useWin()
+  const v = views.get(placement)
+  if (v?.backend === 'restarting') return <Status st="busy" label="Its backend is restarting" />
+  if (v?.backend === 'stopped') return <Status st="exited" label="Its backend stopped" />
+  return (
+    <span className="vic">
+      <Icon name={v?.pluginIcon ?? 'puzzle'} />
+    </span>
+  )
+}
+
+/** Split ›: a new shell beside the tab, or another tab brought beside it, a plugin view's included. */
 function SplitItems({ terminal }: { terminal: number }) {
-  const { layout, tabs, actions } = useWin()
+  const { layout, tabs, views, actions } = useWin()
   const others = layout.main.flatMap((t) => (t.kind === 'pane' && t.terminal !== terminal ? (tabs.get(t.terminal) ?? []) : []))
+  const otherViews = layout.main.flatMap((t) => (t.kind === 'view' ? [t.placement] : []))
   const bring = (x: TabInfo, side: 'right' | 'down') =>
     void actions.move({ kind: 'terminal', terminal: x.terminal }, { kind: 'beside', pane: terminal, side })
+  const bringView = (placement: number, side: 'right' | 'down') =>
+    void actions.move({ kind: 'view', placement }, { kind: 'beside', pane: terminal, side })
   return (
     <>
       <MenuItem command="splitRight" onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'right' } })}>
@@ -108,7 +124,7 @@ function SplitItems({ terminal }: { terminal: number }) {
         <Icon name="plus" />
         <span className="al-lbl">New shell below</span>
       </MenuItem>
-      {others.length ? (
+      {others.length || otherViews.length ? (
         <>
           <hr />
           <div className="al-menu-cap">Bring a tab beside it</div>
@@ -122,6 +138,21 @@ function SplitItems({ terminal }: { terminal: number }) {
                   <Icon name="split" />
                 </MenuItem>
                 <MenuItem className="sb" aria-label={`${label(x)}, below`} title="Below" onSelect={() => bring(x, 'down')}>
+                  <Icon name="panelB" />
+                </MenuItem>
+              </div>
+            )
+          })}
+          {otherViews.map((p) => {
+            const name = viewName(views.get(p), p)
+            return (
+              <div className="srow" role="none" key={`v${p}`}>
+                <ViewMark placement={p} />
+                <span className="nm">{name}</span>
+                <MenuItem className="sb" aria-label={`${name}, to the right`} title="To the right" onSelect={() => bringView(p, 'right')}>
+                  <Icon name="split" />
+                </MenuItem>
+                <MenuItem className="sb" aria-label={`${name}, below`} title="Below" onSelect={() => bringView(p, 'down')}>
                   <Icon name="panelB" />
                 </MenuItem>
               </div>
