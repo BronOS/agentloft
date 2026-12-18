@@ -333,7 +333,7 @@ export type StorageChange = { key: string,
  */
 revision?: string, };
 
-export type FilesSignal = { "ready": boolean } | { "change": FileChange } | { "gone": boolean };
+export type FilesSignal = { "ready": boolean } | { "change": FileChange } | { "gone": boolean } | { "overflow": boolean };
 
 export type FileChange = { name: string, 
 /**
