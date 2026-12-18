@@ -453,6 +453,10 @@ pub trait Model: Send + Sync {
     fn terminal_records(&self) -> Vec<TerminalRecord>;
     /// Ticks after every project change the model announces (added, renamed, recoloured, opened, closed, removed).
     fn project_changes(&self) -> tokio::sync::watch::Receiver<u64>;
+    /// Ticks after every `layout.changed` (a terminal or a view placed, moved or gone). A model without one never ticks.
+    fn layout_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        tokio::sync::watch::channel(0).1
+    }
 }
 
 /// Terminal records. Each write commits, updates memory, then emits, under the emit mutex.

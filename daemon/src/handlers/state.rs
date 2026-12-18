@@ -17,6 +17,7 @@ pub fn register(r: &mut Router<State>) {
         let mut full = state.model.snapshot(live.as_ref(), &mut || caller.outbox.seq());
         // The placements as clients draw them (a `view.changed` after the seq says the same again).
         full.views = state.plugins.views.infos();
+        full.actions = Some(state.plugins.actions.infos());
         seed_tab_list(&grant, &full, &caller.outbox);
         let mut seen = view_snapshot(&grant, &full);
         seen.me = principal_kind(&caller.identity, &grant);

@@ -1,0 +1,341 @@
+//! The actions runtime over a real domain: which targets a button shows on, a backend's state, and a person's press.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use agentloft_protocol::{
+    ActionPressParams, ActionState, ActionTarget, CallFrom, CallPayload, ErrorCode, FromPrincipal,
+    HostActionsUpdateParams, Launch, PlacementId, PluginId, PluginScope, ProjectId, TerminalId, ViewHost,
+};
+
+use super::Live;
+use crate::access::Identity;
+use crate::domain::SqlDomains;
+use crate::outbox::Outbox;
+use crate::plugins::fake::RecordingHosts;
+use crate::plugins::ports::{Actions, Effects, HostKey, PluginRecords};
+use crate::plugins::record::test_record;
+use crate::plugins::views::Spot;
+use crate::ports::fake::FixedClock;
+use crate::ports::{Fanout, NewPlacement, NewTerminal, Placements, Projects, Records, Time};
+use crate::router::ConnectionId;
+
+/// Counts the events offered (one `each` per broadcast).
+#[derive(Default)]
+struct Offered(AtomicU32);
+
+impl Fanout for Offered {
+    fn each(&self, _f: &mut dyn FnMut(&Outbox)) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+    fn of(&self, _who: &Identity, _f: &mut dyn FnMut(&Outbox)) {}
+}
+
+/// The gestures seen, in order with the backend's calls.
+#[derive(Default)]
+struct Gestures(Mutex<Vec<u32>>);
+
+impl Effects for Gestures {
+    fn send(
+        &self,
+        _: ConnectionId,
+        _: agentloft_protocol::Effect,
+        _: &PluginId,
+    ) -> Result<(), agentloft_protocol::WireError> {
+        Ok(())
+    }
+    fn gesture(&self, connection: ConnectionId) {
+        self.0.lock().unwrap().push(connection.0);
+    }
+}
+
+struct World {
+    d: Arc<SqlDomains>,
+    hosts: Arc<RecordingHosts>,
+    fanout: Arc<Offered>,
+    gestures: Arc<Gestures>,
+    actions: Arc<Live>,
+    p: ProjectId,
+    q: ProjectId,
+    _root: tempfile::TempDir,
+}
+
+/// An app plugin on in `on`, with the views "v" and "w" and these actions.
+fn install(d: &SqlDomains, id: &str, on: &[&ProjectId], actions: serde_json::Value) {
+    d.store()
+        .write(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO plugins (id, version, source_json, first_source, manifest_json, manifest_hash,
+                     grants_json, state)
+                 VALUES (?1, '1.0.0', '{}', '{}', '{}', 'h', '{}', 'ok')",
+                [id],
+            )
+        })
+        .unwrap();
+    let on: Vec<&str> = on.iter().map(|p| p.0.as_str()).collect();
+    let mut r = test_record(id, PluginScope::App, &on, Default::default());
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = serde_json::json!({
+        "views": [
+            { "id": "v", "page": "views/v/index.html", "hosts": ["tab"], "title": "V" },
+            { "id": "w", "page": "views/w/index.html", "hosts": ["tab"], "title": "W" }
+        ],
+        "actions": actions,
+    });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    d.set_plugin(Arc::new(r));
+}
+
+fn world() -> World {
+    let root = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FixedClock(Mutex::new(Time(1_000_000))));
+    let d = Arc::new(SqlDomains::memory(clock).unwrap());
+    let mut ids = Vec::new();
+    for name in ["a", "b"] {
+        let folder = root.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        ids.push(d.add(folder).unwrap().id);
+    }
+    let (p, q) = (ids[0].clone(), ids[1].clone());
+    install(
+        &d,
+        "a",
+        &[&p],
+        serde_json::json!([
+            { "id": "hover", "label": "Hover", "place": "terminalHover" },
+            { "id": "frame", "label": "Frame", "place": "viewFrame", "view": "v" },
+            { "id": "pal", "label": "Pal", "place": "palette" },
+            { "id": "menu", "label": "Menu", "place": "tabMenu", "targets": ["view"] }
+        ]),
+    );
+    install(&d, "b", &[&p, &q], serde_json::json!([]));
+    let hosts = Arc::new(RecordingHosts::default());
+    hosts.reply("action", Ok(serde_json::Value::Null));
+    let fanout = Arc::new(Offered::default());
+    let gestures = Arc::new(Gestures::default());
+    let actions = Arc::new(Live::new(d.clone(), d.clone(), d.clone(), hosts.clone(), fanout.clone(), gestures.clone()));
+    World { d, hosts, fanout, gestures, actions, p, q, _root: root }
+}
+
+fn plugin(id: &str) -> PluginId {
+    PluginId(id.into())
+}
+
+fn terminal(w: &World, project: &ProjectId) -> TerminalId {
+    let created = w.d.create_terminal(NewTerminal::tab(project, Launch::Shell, None, &Identity::LocalShell)).unwrap();
+    let id = created.record().expect("a new tab").id;
+    w.d.opened(id);
+    id
+}
+
+fn placement(w: &World, by: &str, view: &str, project: &ProjectId) -> PlacementId {
+    let new = NewPlacement {
+        project: project.clone(),
+        plugin: plugin(by),
+        view: view.into(),
+        key: None,
+        params: None,
+        title: None,
+        hosts: vec![ViewHost::Tab],
+        spot: Spot::Tab,
+    };
+    match w.d.open_placement(new).unwrap() {
+        crate::ports::Opened::New(r) | crate::ports::Opened::Existing(r) => r,
+    }
+}
+
+fn targets(w: &World, action: &str) -> Vec<ActionTarget> {
+    w.actions.targets(&HostKey { plugin: plugin("a"), project: None }, action).unwrap()
+}
+
+fn owner_from(client: u32, project: &ProjectId) -> CallFrom {
+    CallFrom {
+        principal: FromPrincipal::Owner,
+        client: Some(client),
+        project: Some(project.clone()),
+        chain: Vec::new(),
+        guest: None,
+    }
+}
+
+fn press(
+    w: &World,
+    action: &str,
+    project: &ProjectId,
+    target: ActionTarget,
+) -> Result<(), agentloft_protocol::WireError> {
+    let p = ActionPressParams { project: project.clone(), plugin: plugin("a"), action: action.into(), target };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    futures_util::FutureExt::now_or_never(w.actions.press(ConnectionId(7), owner_from(7, project), p, deadline))
+        .expect("a scripted backend answers at once")
+}
+
+fn update(
+    w: &World,
+    action: &str,
+    target: Option<ActionTarget>,
+    state: ActionState,
+) -> Result<(), agentloft_protocol::WireError> {
+    let p = HostActionsUpdateParams { action: action.into(), target, state, project: None };
+    w.actions.update(&HostKey { plugin: plugin("a"), project: None }, p)
+}
+
+#[test]
+fn targets_follow_the_place() {
+    let w = world();
+    let (t1, t2) = (terminal(&w, &w.p), terminal(&w, &w.p));
+    let _elsewhere = terminal(&w, &w.q);
+    let (v, _w) = (placement(&w, "a", "v", &w.p), placement(&w, "a", "w", &w.p));
+    let theirs = placement(&w, "b", "v", &w.p);
+    assert_eq!(targets(&w, "hover"), vec![ActionTarget::Terminal(t1), ActionTarget::Terminal(t2)], "this project's");
+    assert_eq!(targets(&w, "frame"), vec![ActionTarget::View(v)], "its own view, of the declared one");
+    assert_eq!(targets(&w, "pal"), vec![ActionTarget::Project(w.p.clone())]);
+    let menu = targets(&w, "menu");
+    assert!(menu.iter().all(|t| matches!(t, ActionTarget::View(_))), "the manifest narrows the place: {menu:?}");
+    assert!(!menu.contains(&ActionTarget::View(theirs)), "never another plugin's view");
+    assert!(w.actions.targets(&HostKey { plugin: plugin("a"), project: None }, "nope").is_err());
+}
+
+#[test]
+fn a_press_of_a_hidden_button_is_refused() {
+    let w = world();
+    let t = terminal(&w, &w.p);
+    let target = ActionTarget::Terminal(t);
+    for state in [
+        ActionState { hidden: Some(true), ..Default::default() },
+        ActionState { disabled: Some(true), ..Default::default() },
+        ActionState { busy: Some(true), ..Default::default() },
+    ] {
+        let unset = ActionState { hidden: Some(false), disabled: Some(false), busy: Some(false), ..Default::default() };
+        update(&w, "hover", Some(target.clone()), state.clone()).unwrap();
+        let e = press(&w, "hover", &w.p, target.clone()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Refused, "{state:?}");
+        update(&w, "hover", Some(target.clone()), unset).unwrap();
+    }
+    // Hidden everywhere hides it on this target too; the target's own word wins.
+    update(&w, "hover", None, ActionState { hidden: Some(true), ..Default::default() }).unwrap();
+    assert!(press(&w, "hover", &w.p, target.clone()).is_ok(), "the target's own hidden: false");
+    let other = ActionTarget::Terminal(terminal(&w, &w.p));
+    w.actions.refresh();
+    assert!(press(&w, "hover", &w.p, other).is_err(), "hidden everywhere");
+    assert!(w.hosts.calls.lock().unwrap().len() == 1, "only the shown press reached the backend");
+    assert_eq!(*w.gestures.0.lock().unwrap(), vec![7], "a refused press is no gesture");
+}
+
+#[test]
+fn a_press_on_another_plugins_target_is_refused() {
+    let w = world();
+    let theirs = placement(&w, "b", "v", &w.p);
+    let mine = placement(&w, "a", "v", &w.p);
+    assert!(press(&w, "frame", &w.p, ActionTarget::View(theirs)).is_err(), "another plugin's view");
+    assert!(press(&w, "frame", &w.p, ActionTarget::View(placement(&w, "a", "w", &w.p))).is_err(), "another view");
+    let elsewhere = terminal(&w, &w.q);
+    assert!(press(&w, "hover", &w.p, ActionTarget::Terminal(elsewhere)).is_err(), "another project's terminal");
+    assert!(press(&w, "hover", &w.q, ActionTarget::Terminal(elsewhere)).is_err(), "a project the plugin is off in");
+    assert!(press(&w, "pal", &w.p, ActionTarget::Project(w.q.clone())).is_err(), "another project");
+    assert!(press(&w, "nope", &w.p, ActionTarget::Project(w.p.clone())).is_err(), "no such action");
+    assert!(w.hosts.calls.lock().unwrap().is_empty());
+    press(&w, "frame", &w.p, ActionTarget::View(mine)).unwrap();
+    let calls = w.hosts.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].key, HostKey { plugin: plugin("a"), project: None });
+    assert_eq!(calls[0].what, CallPayload::Action { action: "frame".into(), target: ActionTarget::View(mine) });
+    assert_eq!(calls[0].from, Some(owner_from(7, &w.p)), "with the person's From, to the backend only");
+}
+
+#[test]
+fn state_applies_everywhere_then_per_target() {
+    let w = world();
+    let (t1, t2) = (terminal(&w, &w.p), terminal(&w, &w.p));
+    update(&w, "hover", None, ActionState { label: Some("All".into()), ..Default::default() }).unwrap();
+    update(
+        &w,
+        "hover",
+        Some(ActionTarget::Terminal(t2)),
+        ActionState { badge: Some("3".into()), ..Default::default() },
+    )
+    .unwrap();
+    let info = w.actions.infos().into_iter().find(|i| i.action == "hover").unwrap();
+    let on = |t| info.targets.iter().find(|x| x.target == ActionTarget::Terminal(t)).unwrap().state.clone();
+    assert_eq!((on(t1).label.as_deref(), on(t1).badge.as_deref()), (Some("All"), None));
+    assert_eq!((on(t2).label.as_deref(), on(t2).badge.as_deref()), (Some("All"), Some("3")));
+    assert_eq!(info.label, "Hover", "the manifest's label stays the button's own");
+    let long = ActionState { label: Some("x".repeat(super::LABEL_MAX + 1)), ..Default::default() };
+    assert_eq!(update(&w, "hover", None, long).unwrap_err().code, ErrorCode::BadParams);
+    let gone = update(&w, "hover", Some(ActionTarget::Terminal(TerminalId(999))), ActionState::default());
+    assert_eq!(gone.unwrap_err().code, ErrorCode::Refused, "a target it does not show on");
+    let theirs =
+        HostActionsUpdateParams { action: "hover".into(), target: None, state: ActionState::default(), project: None };
+    assert!(w.actions.update(&HostKey { plugin: plugin("b"), project: None }, theirs).is_err(), "not b's action");
+    let there = HostActionsUpdateParams {
+        action: "hover".into(),
+        target: None,
+        state: ActionState::default(),
+        project: Some(w.q.clone()),
+    };
+    let e = w.actions.update(&HostKey { plugin: plugin("a"), project: Some(w.p.clone()) }, there).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused, "a project backend names only its own project");
+}
+
+#[test]
+fn each_change_is_one_event_and_a_tick() {
+    let w = world();
+    let mut ticks = w.actions.changes();
+    w.actions.refresh();
+    let first = w.fanout.0.load(Ordering::SeqCst);
+    assert_eq!(first, 4, "every action once");
+    w.actions.refresh();
+    assert_eq!(w.fanout.0.load(Ordering::SeqCst), first, "nothing changed, nothing sent");
+    assert!(ticks.has_changed().unwrap());
+    ticks.mark_unchanged();
+    terminal(&w, &w.p);
+    w.actions.refresh();
+    assert_eq!(w.fanout.0.load(Ordering::SeqCst), first + 1, "the hover action's targets changed");
+    assert!(ticks.has_changed().unwrap());
+    // A plugin turned off takes its actions: each is sent once more, with no targets.
+    w.d.remove_plugin(&plugin("a"));
+    w.actions.refresh();
+    assert_eq!(w.fanout.0.load(Ordering::SeqCst), first + 1 + 4);
+    assert!(w.actions.infos().is_empty());
+}
+
+#[tokio::test]
+async fn the_targets_follow_the_layout() {
+    let w = world();
+    let (tx, rx) = tokio::sync::watch::channel(0u64);
+    w.actions.follow(rx);
+    w.actions.refresh();
+    let mut ticks = w.actions.changes();
+    ticks.mark_unchanged();
+    let t = terminal(&w, &w.p);
+    tokio::time::timeout(Duration::from_secs(5), ticks.changed()).await.unwrap().unwrap();
+    assert!(targets(&w, "hover").contains(&ActionTarget::Terminal(t)));
+    drop(tx);
+}
+
+#[test]
+fn a_guest_snapshot_has_no_actions() {
+    let w = world();
+    let mut full = agentloft_protocol::StateSnapshot {
+        seq: 0,
+        me: agentloft_protocol::PrincipalKind::LocalShell,
+        projects: Vec::new(),
+        tabs: Vec::new(),
+        layouts: Vec::new(),
+        settings: None,
+        access: None,
+        recent: None,
+        plugins: None,
+        views: Vec::new(),
+        actions: None,
+    };
+    full.actions = Some(w.actions.infos());
+    assert!(!full.actions.as_ref().unwrap().is_empty());
+    let guest = crate::access::Grant::Guest {
+        project: w.p.clone(),
+        scope: crate::access::Scope::All,
+        plugins: [plugin("a")].into(),
+    };
+    assert_eq!(crate::access::view_snapshot(&guest, &full).actions, None);
+}
