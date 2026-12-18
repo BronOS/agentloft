@@ -1,14 +1,30 @@
 import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
+import { BarSlots } from './BarSlot.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, HostsContext, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, CloseUnsaved, HostsContext, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
 afterEach(cleanup)
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+  }
+  // A popover menu, as the browser opens it: shown while open.
+  HTMLElement.prototype.showPopover ??= function (this: HTMLElement) {
+    this.setAttribute('data-open', '')
+  }
+  HTMLElement.prototype.hidePopover ??= function (this: HTMLElement) {
+    this.removeAttribute('data-open')
+  }
+})
 
 const view = (placement: number, over: Partial<ViewInfo> = {}): ViewInfo => ({
   placement,
@@ -111,12 +127,40 @@ describe('a view in its host', () => {
 describe('which views a layer draws', () => {
   it('the_guest_view_draws_only_main_tab_views', () => {
     expect(windowPlacements(LAYOUT, true)).toEqual([5])
-    // The owner's window layer: the tab row's and the panels'; overlays are their dialog's, slots the bar's.
-    expect(windowPlacements(LAYOUT, false)).toEqual([5, 6])
+    // The owner's window layer: the tab row's, the panels' and the bar's slots; overlays are their dialog's.
+    expect(windowPlacements(LAYOUT, false)).toEqual([5, 6, 8])
   })
 
   it('a page’s blobs are beside its ticket', () => {
     expect(blobBase('/v/tk1/dev.x.review@1.0.0/views/review/index.html')).toBe('/v/tk1/blob')
     expect(blobBase('/elsewhere')).toBe('')
+  })
+})
+
+describe('closing a view that is not saved', () => {
+  it('asks in its plugin’s words: close without saving, or go back to it', () => {
+    const answers: boolean[] = []
+    inWindow(<CloseUnsaved asked={{ placement: 5 }} view={view(5, { dirty: true })} onAnswer={(c) => void answers.push(c)} />, { views: [view(5)] })
+    expect(screen.getByRole('dialog', { name: 'Close Review: webhook retries?' })).toBeTruthy()
+    expect(screen.getByText('Reviewer says Review: webhook retries has changes that are not saved. Closing the view loses them.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Go back to it' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close without saving' }))
+    expect(answers).toEqual([false, true])
+  })
+})
+
+describe('a slot in the bar', () => {
+  it('core’s button names the plugin and its menu hides the slot; the page’s place is kept for the layer', () => {
+    const { closed, hosts } = inWindow(<BarSlots />, { views: [view(8, { place: 'slot', hosts: ['slot'] })] })
+    const by = screen.getByRole('button', { name: 'Reviewer, in the bar' })
+    expect(hosts.get(8)).toBe(document.querySelector('.slot .vplace'))
+    fireEvent.click(by)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide from the bar' }))
+    expect(closed).toEqual([8])
+  })
+
+  it('a guest has no slots', () => {
+    inWindow(<BarSlots />, { views: [view(8)], guest: true })
+    expect(document.querySelector('.slot')).toBeNull()
   })
 })

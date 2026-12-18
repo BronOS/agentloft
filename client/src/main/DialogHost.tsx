@@ -8,6 +8,8 @@ import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
+import { CloseUnsaved, focusPage } from '../plugins/ViewHost.tsx'
+import { topOfView } from '@agentloft/sdk/layout.ts'
 import { Palette } from '../plugins/Palette.tsx'
 import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
@@ -34,8 +36,8 @@ const subscribe = (l: () => void) => {
 
 export function DialogHost() {
   const asked = useSyncExternalStore(subscribe, () => current)
-  const { model } = useApp()
-  const { project, tabs, guest, actions } = useWin()
+  const { model, session } = useApp()
+  const { project, tabs, guest, actions, layout } = useWin()
   const here = useHere()
   const [justOpened, setJustOpened] = useState<string[]>([])
   /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
@@ -52,6 +54,20 @@ export function DialogHost() {
       <Finder open={asked?.kind === 'find'} onClose={done} onPick={(h: Hit) => here.pick(h.project.id, h.tab.terminal)} />
       <Switcher open={asked?.kind === 'switcher'} onClose={done} />
       <Palette open={asked?.kind === 'palette'} onClose={done} rows={asked?.kind === 'palette' ? asked.rows : []} />
+      <CloseUnsaved
+        asked={asked?.kind === 'closeView' ? asked : null}
+        view={asked?.kind === 'closeView' ? model.views[asked.placement] : undefined}
+        onAnswer={(close) => {
+          if (asked?.kind !== 'closeView') return
+          void session.call('view.answerClose', { placement: asked.placement, ask: asked.ask, close }).catch(() => {})
+          done()
+          // Go back to it: shown (when it is a tab of the row), with the keys in its page.
+          if (!close) {
+            if (project && topOfView(layout, asked.placement)) here.pick(project.id, { view: asked.placement })
+            focusPage(asked.placement)
+          }
+        }}
+      />
       {asked?.kind === 'pluginButtons' ? (
         <PluginButtonsMenu terminal={asked.terminal} title={tabs.get(asked.terminal)?.title ?? 'this terminal'} onClose={done} />
       ) : null}

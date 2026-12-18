@@ -6,7 +6,7 @@ import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
 import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
-import { panes, topOf } from '@agentloft/sdk/layout.ts'
+import { panes, topOf, topOfView } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
 import { listen, setWhere, type PluginKeyRun } from '../keys.ts'
@@ -18,16 +18,16 @@ import { createActions, projectWindow, type ActionDeps, type Actions } from './a
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
-import { PluginNoticeList, PluginNotices, runEffect } from '../plugins/notices.tsx'
+import { PluginNoticeList, PluginNotices, runEffect, type Reveal } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
-import { HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
+import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
-import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
-import { panelCommands, Panels } from './Panels.tsx'
+import { openEntryByKey, overlayCommands, Overlays, showFromMark } from './Overlays.tsx'
+import { panelCommands, Panels, showDocked } from './Panels.tsx'
 import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
-import { guestSelection, selection, successorOf } from './tabs.ts'
+import { guestSelection, selection, successorOf, viewName } from './tabs.ts'
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
@@ -268,16 +268,41 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }
   // A plugin's notices and effects in this window (none for a guest). The handlers read the window as it is now.
   const notices = useMemo(() => new PluginNotices(), [])
-  const pluginWin = useRef({ model, project, pick, byId })
+  const pluginWin = useRef({ model, project, pick, byId, layout, actions })
   useEffect(() => {
-    pluginWin.current = { model, project, pick, byId }
+    pluginWin.current = { model, project, pick, byId, layout, actions }
   })
   useEffect(() => {
     if (guest) return
     const names = () => new Map((pluginWin.current.model.plugins ?? []).map((p) => [p.id, p.name]))
-    const reveal = (terminal: number) => {
-      const { project: p, byId: ts, pick: choose } = pluginWin.current
-      if (p && ts.has(terminal)) choose(p.id, terminal)
+    const reveal: Reveal = {
+      name: (t) => {
+        const { project: p, byId: ts, model: m } = pluginWin.current
+        if (!p) return null
+        if ('terminal' in t) return ts.get(t.terminal)?.title ?? null
+        const v = m.views[t.placement]
+        return v?.project === p.id ? viewName(v, t.placement) : null
+      },
+      show: (t, keys) => {
+        const { project: p, byId: ts, pick: choose, layout: l, actions: a } = pluginWin.current
+        if (!p) return
+        if ('terminal' in t) {
+          if (ts.has(t.terminal)) choose(p.id, t.terminal)
+          return
+        }
+        const at = t.placement
+        const side = (['left', 'right', 'bottom'] as const).find((z) => l[z].some((d) => 'placement' in d && d.placement === at))
+        if (topOfView(l, at)) choose(p.id, { view: at })
+        else if (side) {
+          a.panel(side, true)
+          showDocked(`v${at}`)
+        } else {
+          const top = l.overlays.at(-1)
+          if (!top || !('placement' in top) || top.placement !== at) return
+          showFromMark()
+        }
+        if (keys) focusPage(at)
+      },
     }
     let off = () => {}
     const watch = (c: typeof session.client) => {
@@ -286,9 +311,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       if (!c) return
       const a = c.on('notice.show', (d) => notices.show(names().get(d.plugin) ?? d.plugin, d.text, d.level))
       const b = c.on('client.effect', (d) => void runEffect(d, names(), notices, reveal))
+      // A view this window marked not saved is being closed: the person answers here.
+      const q = c.on('view.askClose', (d) => askDialog({ kind: 'closeView', placement: d.placement, ask: d.ask }))
       off = () => {
         a()
         b()
+        q()
       }
     }
     watch(session.client)

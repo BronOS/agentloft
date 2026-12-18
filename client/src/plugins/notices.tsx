@@ -2,7 +2,7 @@
 // for (`client.effect`): a link or a copy right after the person's press happens at once; without one it asks, with
 // one click of the person's own ("Reviewer wants to open example.com" [Open] [Not now]). Guests get none of it.
 
-import type { ClientEffectData, NoticeShowData } from '@agentloft/sdk/protocol.gen.ts'
+import type { ClientEffectData, NoticeShowData, RevealTarget } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { Icon } from '../ui/kit.tsx'
 import { linkShown, runAct, systemEffects, type EffectDeps } from './effects.ts'
@@ -12,7 +12,9 @@ import './plugins.css'
 /** How long a notice stays: a plain one, a warning or an error (read slower). An ask stays until it is answered. */
 export const NOTICE_MS = { info: 5000, warn: 8000, error: 10000 } as const
 
-type Ask = { act: Act; answer: (yes: boolean) => void }
+/** What a plugin asks to do without a click: an effect on the system, or showing one of this window's places. */
+type Asked = Act | { kind: 'show'; what: string }
+type Ask = { act: Asked; answer: (yes: boolean) => void }
 type Item = { id: number; plugin: string; text: string; level: NoticeShowData['level']; ask?: Ask }
 
 /** One window's plugin notices: a small store the hook and the list read. */
@@ -45,7 +47,7 @@ export class PluginNotices {
   }
 
   /** Asks the person about an effect; resolves with their answer (Not now, or a newer ask in its place, is no). */
-  ask(plugin: string, act: Act): Promise<boolean> {
+  ask(plugin: string, act: Asked): Promise<boolean> {
     return new Promise((resolve) => {
       const id = this.#next++
       // One ask per plugin at a time: a newer one replaces it, and the older counts as no.
@@ -59,12 +61,20 @@ export class PluginNotices {
   }
 }
 
-/** Runs a backend's effect in this client. `names`: plugin names by id; `reveal`: shows a terminal of this window. */
+/** Where a reveal or a focus goes: shows a terminal or a view of this window (`focus`: with the keys), and names it for
+ * the ask; null when it is not this window's to show. */
+export interface Reveal {
+  name(target: RevealTarget): string | null
+  show(target: RevealTarget, focus: boolean): void
+}
+
+/** Runs a backend's effect in this client. `names`: plugin names by id. A reveal or a focus right after the person's
+ * click happens at once; without one it asks first, as a link does. */
 export async function runEffect(
   e: ClientEffectData,
   names: ReadonlyMap<string, string>,
   notices: PluginNotices,
-  reveal: (terminal: number) => void,
+  reveal: Reveal,
   deps: EffectDeps = systemEffects,
 ): Promise<void> {
   const name = names.get(e.plugin) ?? e.plugin
@@ -74,11 +84,14 @@ export async function runEffect(
     await runAct(act, e.click, (a) => notices.ask(name, a), deps)
     return
   }
-  // A view to focus waits for the views' hosts; a terminal is shown in this window.
-  if (fx.kind === 'reveal' && 'terminal' in fx.target) reveal(fx.target.terminal)
+  const target: RevealTarget = fx.kind === 'focus' ? { placement: fx.placement } : fx.target
+  const what = reveal.name(target)
+  if (what === null) return
+  if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus')
 }
 
-function words(plugin: string, act: Act): { title: ReactNode; text: ReactNode; yes: string } {
+function words(plugin: string, act: Asked): { title: ReactNode; text: ReactNode; yes: string } {
+  if (act.kind === 'show') return { title: `${plugin} wants to show ${act.what}`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
   if (act.kind === 'open') {
     return {
       title: (
@@ -111,7 +124,7 @@ export function PluginNoticeList({ notices }: { notices: PluginNotices }): React
           const ask = n.ask
           return (
             <div key={n.id} className="al-toast pask">
-              <Icon name={ask.act.kind === 'open' ? 'external' : 'info'} />
+              <Icon name={ask.act.kind === 'open' ? 'external' : ask.act.kind === 'show' ? 'eye' : 'info'} />
               <div className="b">
                 <b>{w.title}</b>
                 <span>{w.text}</span>

@@ -38,6 +38,8 @@ export type Ask =
   | { kind: 'close'; terminals: number[] }
   | { kind: 'palette'; rows: readonly PaletteRow[] }
   | { kind: 'pluginButtons'; terminal: number }
+  /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */
+  | { kind: 'closeView'; placement: number; ask: number }
 
 /** One main window: what its parts read, and what they do through it. */
 export interface Win {

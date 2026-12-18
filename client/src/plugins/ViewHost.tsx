@@ -11,6 +11,7 @@ import { forwardedChord, where } from '../keys.ts'
 import { resolvedScheme } from '../look.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
+import { Dialog } from '../ui/dialog.tsx'
 import { Icon } from '../ui/kit.tsx'
 import { ActionGroups } from './ActionButtons.tsx'
 import type { HostSize, PageTheme } from './channel.ts'
@@ -131,10 +132,42 @@ function pageTheme(look: { theme: string; scheme: 'system' | 'light' | 'dark' },
   return { name: look.theme, scheme: resolvedScheme(look.scheme), colors, mono }
 }
 
-/** The views the window's own layer draws: the tab row's, and for the owner the panels'. A guest sees plugin views
- * only as tabs in the main area; overlays have their own layer, in their dialog. */
+/** The daemon asks this window about closing a view its page marked not saved: close it anyway, or go back to it. */
+export function CloseUnsaved({ asked, view, onAnswer }: { asked: { placement: PlacementId } | null; view: ViewInfo | undefined; onAnswer: (close: boolean) => void }): ReactNode {
+  const title = view?.title || view?.pluginName || 'this view'
+  return (
+    <Dialog
+      open={asked !== null}
+      onClose={() => onAnswer(false)}
+      title={`Close ${title}?`}
+      width={440}
+      foot={
+        <>
+          <button type="button" className="al-danger" style={{ marginRight: 'auto' }} onClick={() => onAnswer(true)}>
+            Close without saving
+          </button>
+          <button type="button" className="al-primary" data-autofocus onClick={() => onAnswer(false)}>
+            Go back to it
+          </button>
+        </>
+      }
+    >
+      <p style={{ margin: 0 }}>{`${view?.pluginName ?? 'Its plugin'} says ${title} has changes that are not saved. Closing the view loses them.`}</p>
+    </Dialog>
+  )
+}
+
+/** Gives a view's page the keys, once its frame is drawn (it may be drawn after the host that shows it). */
+export function focusPage(placement: PlacementId): void {
+  const page = () => document.querySelector<HTMLIFrameElement>(`.vframe[data-placement="${placement}"]:not([hidden]) iframe`)
+  requestAnimationFrame(() => requestAnimationFrame(() => page()?.focus()))
+}
+
+/** The views the window's own layer draws: the tab row's, and for the owner the panels' and the bar's slots. A guest
+ * sees plugin views only as tabs in the main area; overlays have their own layer, in their dialog. */
 export function windowPlacements(layout: Layout, guest: boolean): PlacementId[] {
-  return [...layout.main.flatMap(viewsOf), ...(guest ? [] : [...layout.left, ...layout.right, ...layout.bottom].flatMap(viewsOf))]
+  if (guest) return layout.main.flatMap(viewsOf)
+  return [...layout.main.flatMap(viewsOf), ...[...layout.left, ...layout.right, ...layout.bottom].flatMap(viewsOf), ...layout.slots]
 }
 
 /** Where a view's page reads and posts its blobs: beside its ticket's path (`/v/<ticket>/blob`). */

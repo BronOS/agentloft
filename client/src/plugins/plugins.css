@@ -42,7 +42,7 @@
 /* A window's toasts: the plugins' notices above core's own, one stack. */
 .toast-stack { position: fixed; left: 50%; bottom: 24px; translate: -50% 0; z-index: 50; display: grid; gap: 8px; justify-items: center; }
 .toast-stack > .toasts { position: static; translate: none; }
-.al-toast[data-tone='warn'] svg { color: var(--al-warn); }
+.al-toast[data-tone='warn'] svg { color: var(--al-status-needs-you); }
 .pask { align-items: flex-start; max-width: min(560px, calc(100vw - 32px)); }
 .pask .b { display: grid; gap: 2px; min-width: 0; }
 .pask .host { font-weight: 650; }
@@ -53,7 +53,7 @@
 .pane.view { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--al-bg); container-type: inline-size; }
 .vplace { flex: 1; min-height: 0; min-width: 0; }
 dialog.ovl .ob-body > .vplace { flex: 1; }
-.fh.vh { background: var(--al-bg-bar); color: var(--al-fg-muted); gap: 6px; }
+.fh.vh { background: var(--al-surface-1); color: var(--al-fg-muted); gap: 6px; }
 .split .pane.view.focus .fh.vh { color: var(--al-fg); }
 /* Who drew this: the plugin's icon and name, core's text, always first. */
 .vh .by { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--al-fg-subtle); font-weight: 500; }
@@ -71,3 +71,8 @@ dialog.ovl .ob-body > .vplace { flex: 1; }
 .vic svg.al-i { width: 13px; height: 13px; }
 /* The overlay's own frame layer, inside its dialog: over the overlay, under nothing but core's dialogs. */
 dialog.ovl > .frame-layer { z-index: 2; }
+/* The bar's slot: a plugin's one-line page, 28 px high, 190 px wide. */
+.slot { flex: none; display: flex; align-items: center; gap: 2px; height: 28px; }
+.slot > .vplace { width: 190px; height: 100%; border-radius: var(--al-radius-s); background: var(--al-surface-1); }
+.slot-by { display: grid; place-items: center; width: 20px; height: 28px; padding: 0; border: 0; background: none; color: var(--al-fg-subtle); }
+.slot-by:hover, .slot-by:focus-visible { color: var(--al-fg); }

@@ -41,6 +41,15 @@ export function panelCommands(w: Win): Pick<CommandHandlers, PanelCommand> {
   return { leftPanel: () => w.actions.panel('left'), bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
 }
 
+/** A panel tab to show, by its key (`v6`), asked for by something other than a click on it (a plugin's reveal). */
+const wanted = new EventTarget()
+/** Kept until a panel holding it takes it: the panel may open only after it is asked for. */
+let pendingTab: string | null = null
+export function showDocked(key: string): void {
+  pendingTab = key
+  wanted.dispatchEvent(new CustomEvent('show', { detail: key }))
+}
+
 /** A panel's tab: a docked terminal, or a plugin view. */
 type DockTab = { key: string; tab: TabInfo; view?: undefined } | { key: string; tab?: undefined; view: number }
 
@@ -152,6 +161,18 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
     setLastFocused(focused)
     if (focused !== null && programs.some((t) => t.tab?.terminal === focused)) setPick(`t${focused}`)
   }
+  const keys = programs.map((d) => d.key).join(',')
+  useEffect(() => {
+    const take = (key: string | null) => {
+      if (key === null || !keys.split(',').includes(key)) return
+      pendingTab = null
+      setPick(key)
+    }
+    take(pendingTab)
+    const on = (e: Event) => take((e as CustomEvent<string>).detail)
+    wanted.addEventListener('show', on)
+    return () => wanted.removeEventListener('show', on)
+  }, [keys])
   const sel = programs.find((t) => t.key === pick) ?? programs.find((t) => t.tab && t.tab.terminal === view.focused) ?? programs[0] ?? null
   const size = side === 'left' ? { width: `${at * 100}vw` } : side === 'right' ? { width: `${(1 - at) * 100}vw` } : { height: `calc(${1 - at} * (100dvh - var(--al-top, 0px)))` }
   const show = (d: DockTab) => {
