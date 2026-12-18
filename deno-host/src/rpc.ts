@@ -54,6 +54,15 @@ export const DEFAULT_TIMEOUT_MS = 10_000;
 export const MAX_TIMEOUT_MS = 60_000;
 /** The methods whose longest wait is another (the daemon's own limits match): `oauth.authorize` waits for a person. */
 const MAX_TIMEOUT_OF: Record<string, number> = { "host.oauth.authorize": 5 * 60_000 };
+/** Calls that only give back what the plugin itself holds (a hold, a watch, a program, a view, a terminal): they go
+ * out as the plugin's own, never refused for an aborted or ended cause, so clean-up never leaks (D96, D98). */
+const RELEASES = new Set([
+  "host.release",
+  "host.unwatch",
+  "host.processes.kill",
+  "host.views.close",
+  "host.terminals.close",
+]);
 
 /** Signals that arrive before their listener are kept this long, for at most this many subs and this many per sub. */
 export const HELD_MS = 10_000;
@@ -187,7 +196,7 @@ export class Rpc {
       return Promise.reject(new AgentloftError("badParams", `timeoutMs must be 1 to ${max}`));
     }
     if (opts.signal?.aborted) return Promise.reject(new AgentloftError("cancelled", "aborted before it was sent"));
-    const cause = currentCause();
+    const cause = RELEASES.has(method) ? null : currentCause();
     // A handler whose call was aborted (by its caller or its deadline) does no more for it, nor does its work left
     // behind (D96).
     if (cause?.signal.aborted) {
