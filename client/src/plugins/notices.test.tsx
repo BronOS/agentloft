@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EffectDeps } from './effects.ts'
-import { NOTICE_MS, PluginNoticeList, PluginNotices, runEffect, type Reveal } from './notices.tsx'
+import { NOTICE_MS, noticeHere, PluginNoticeList, PluginNotices, runEffect, type Reveal } from './notices.tsx'
 
 afterEach(() => {
   cleanup()
@@ -21,6 +21,15 @@ function deps() {
 }
 
 describe('a plugin’s notices', () => {
+  it('one for a project shows only in that project’s windows; one for none, in every window', { timeout: 2000 }, () => {
+    const n = { plugin: 'dev.x.review', text: 'Done', level: 'info' } as const
+    expect(noticeHere({ ...n, project: 'p1' }, 'p1')).toBe(true)
+    expect(noticeHere({ ...n, project: 'p1' }, 'p2')).toBe(false)
+    expect(noticeHere({ ...n, project: 'p1' }, null)).toBe(false)
+    expect(noticeHere(n, 'p2')).toBe(true)
+    expect(noticeHere(n, null)).toBe(true)
+  })
+
   it('shows one in the plugin’s name, and drops it after its time', () => {
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)
