@@ -132,7 +132,8 @@ struct Inner {
     since: i64,
     pid: Option<u32>,
     restarts: u32,
-    crashes: VecDeque<Instant>,
+    /// When the recent crashes were, on the tokio clock.
+    crashes: VecDeque<tokio::time::Instant>,
     last_exit: Option<LastExit>,
     /// The current run; a task of an older run changes nothing.
     run: u64,
@@ -339,7 +340,7 @@ impl Supervisor {
             return;
         }
         self.end_run(&mut inner, exit, why);
-        let now = Instant::now();
+        let now = tokio::time::Instant::now();
         inner.crashes.push_back(now);
         while inner.crashes.front().is_some_and(|t| now.duration_since(*t) > CRASH_WINDOW) {
             inner.crashes.pop_front();

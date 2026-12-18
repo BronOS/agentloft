@@ -127,33 +127,124 @@ async fn a_host_that_ignores_stop_is_killed() {
     assert_eq!(s.last_exit.as_ref().unwrap().signal.as_deref(), Some("KILL"));
 }
 
-#[tokio::test(start_paused = true)]
-async fn restart_waits_1_5_30_and_the_fourth_crash_in_five_minutes_is_failed() {
-    let r = rig(Script::on(|_, c| match c.what {
+fn crashing() -> Rig {
+    rig(Script::on(|_, c| match c.what {
         CallPayload::Action { .. } => Act::Exit(1),
         _ => Act::Reply(Ok(json!({}))),
-    }));
-    // Started by a check, then held by a view, so it comes back after each crash.
+    }))
+}
+
+/// Started by a check, then held by a view, so it comes back after each crash.
+async fn held(r: &Rig) -> HoldGuard {
     r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
-    let _view = r.sup.hold(&r.key, HoldKind::View(agentloft_protocol::InstanceId(1))).unwrap();
+    r.sup.hold(&r.key, HoldKind::View(agentloft_protocol::InstanceId(1))).unwrap()
+}
+
+/// One crash, then the wait until it is ready again, in whole seconds.
+async fn crash_and_wait(r: &Rig) -> u64 {
+    let err = r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap_err();
+    assert_eq!(err.reason.as_deref(), Some(reason::BACKEND_DOWN));
+    until(r, HostState::Absent).await;
+    let t = tokio::time::Instant::now();
+    until(r, HostState::Ready).await;
+    t.elapsed().as_secs()
+}
+
+#[tokio::test(start_paused = true)]
+async fn restart_waits_1_5_30() {
+    let r = crashing();
+    let _view = held(&r).await;
     let mut waits = Vec::new();
     for _ in 0..3 {
-        let err = r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap_err();
-        assert_eq!(err.reason.as_deref(), Some(reason::BACKEND_DOWN));
-        until(&r, HostState::Absent).await;
-        let t = tokio::time::Instant::now();
-        until(&r, HostState::Ready).await;
-        waits.push(t.elapsed().as_secs());
+        waits.push(crash_and_wait(&r).await);
     }
     assert_eq!(waits, [1, 5, 30]);
     assert_eq!(r.sup.status(&r.key.plugin)[0].restarts, 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fourth_crash_in_five_minutes_is_failed() {
+    let r = crashing();
+    let _view = held(&r).await;
+    for _ in 0..3 {
+        crash_and_wait(&r).await;
+    }
     let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
     until(&r, HostState::Failed).await;
     let err = r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::Unavailable);
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 4, "a failed plugin is not started again");
     // Restart from the plugin's page clears it.
     r.sup.restart(&r.key.plugin, StopReason::Restart).await;
     until(&r, HostState::Ready).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn crashes_older_than_five_minutes_do_not_count() {
+    let r = crashing();
+    let _view = held(&r).await;
+    for _ in 0..3 {
+        crash_and_wait(&r).await;
+    }
+    tokio::time::sleep(CRASH_WINDOW).await;
+    crash_and_wait(&r).await;
+    assert_eq!(state(&r), HostState::Ready);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_hold_a_crashed_host_waits_for_the_next_call() {
+    let r = crashing();
+    r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap_err();
+    until(&r, HostState::Absent).await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 1, "no restart with nothing held");
+    r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_hook_runs_inside_its_grace() {
+    let stops = Arc::new(Mutex::new(Vec::new()));
+    let seen = stops.clone();
+    let r = rig(Script::on(move |_, c| {
+        if let CallPayload::Stop { reason } = c.what {
+            seen.lock().unwrap().push((reason, c.deadline));
+        }
+        Act::Reply(Ok(json!({})))
+    }));
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    let t = tokio::time::Instant::now();
+    r.sup.stop(&r.key.plugin, None, StopReason::Update).await;
+    assert!(t.elapsed() < STOP_GRACE, "an answered stop does not wait out the grace");
+    let got = stops.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, StopReason::Update);
+    assert_eq!(got[0].1, Some(STOP_GRACE.as_millis() as u32), "the handler is told its grace");
+    assert_eq!(r.sup.status(&r.key.plugin)[0].last_exit.as_ref().unwrap().why, "stopped: update");
+}
+
+#[tokio::test(start_paused = true)]
+async fn lazy_start_on_each_trigger() {
+    // The five triggers: a view, an action, a command, a service call, a due timer.
+    let payloads = [
+        CallPayload::ViewConnect {
+            instance: agentloft_protocol::InstanceId(1),
+            placement: agentloft_protocol::PlacementId(1),
+            view: "v".into(),
+            host: agentloft_protocol::ViewHost::Zone,
+            params: None,
+        },
+        action(),
+        CallPayload::Command { run: 1, name: "c".into(), argv: vec![], stdin: None, cwd: "/".into() },
+        CallPayload::Service { name: "s".into(), method: "m".into(), args: json!({}) },
+        CallPayload::Timer { name: "t".into() },
+    ];
+    for what in payloads {
+        let r = rig(Script::default());
+        r.sup.call(r.key.clone(), what.clone(), None, soon()).await.unwrap();
+        assert_eq!(r.launch.starts.lock().unwrap().len(), 1, "{what:?} starts it");
+    }
 }
 
 #[tokio::test(start_paused = true)]

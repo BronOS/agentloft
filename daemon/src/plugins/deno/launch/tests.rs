@@ -62,11 +62,16 @@ fn setup(main: &str) -> Setup {
 }
 
 fn supervisor(s: &Setup, deno: Option<PathBuf>) -> (Arc<Supervisor>, HostKey) {
+    supervisor_with(s, deno, None)
+}
+
+fn supervisor_with(s: &Setup, deno: Option<PathBuf>, heap_mb: Option<u32>) -> (Arc<Supervisor>, HostKey) {
     let registry = Arc::new(OneRecord::app(PLUGIN, s.package.clone(), s.data.join("plugins/data")));
     let clock: Arc<dyn crate::ports::Clock> = Arc::new(crate::ports::SystemClock);
     let mut launch =
         DenoLaunch::new(s.data.clone(), registry.clone(), clock.clone(), 1).with_runtime(s.runtime.clone());
     launch.deno_path = deno;
+    launch.heap_mb = heap_mb;
     let wire = Arc::new(DirectWire::default());
     let sup =
         Supervisor::new(registry, Arc::new(launch), wire.clone(), clock, Timings::from_knobs(&Default::default()));
@@ -188,4 +193,33 @@ async fn a_real_host_answers_a_call_logs_its_stderr_and_stops_with_its_group() {
     assert!(!alive(pid), "the host is gone after its stop");
     let log = crate::plugins::log::tail(&s.data.join(format!("plugins/logs/{PLUGIN}.log")), 50);
     assert!(log.iter().any(|l| l.ends_with(" app stderr a line for the log")), "{log:?}");
+}
+
+const GREEDY: &str = "export default {
+  activate(ctx: { rpc: { handle(kind: string, cb: () => unknown): unknown } }) {
+    ctx.rpc.handle('action', () => {
+      const all: number[][] = [];
+      for (;;) all.push(new Array(1 << 16).fill(1));
+    });
+  },
+};
+";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_heap_cap_is_a_crash() {
+    let s = setup(GREEDY);
+    let (sup, key) = supervisor_with(&s, Some(pinned_deno()), Some(32));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let err = tokio::time::timeout(Duration::from_secs(90), sup.call(key.clone(), action(), None, deadline))
+        .await
+        .expect("an end in time")
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unavailable, "{err:?}");
+    let mut changes = sup.changes();
+    while sup.status(&key.plugin)[0].state != HostState::Absent {
+        tokio::time::timeout(Duration::from_secs(30), changes.recv()).await.expect("a change").ok();
+    }
+    let exit = sup.status(&key.plugin)[0].last_exit.clone().unwrap();
+    // V8 stops on its heap limit: the code 133 a shell shows is a TRAP signal here.
+    assert!(exit.code == Some(133) || exit.signal.as_deref() == Some("TRAP"), "{exit:?}");
 }
