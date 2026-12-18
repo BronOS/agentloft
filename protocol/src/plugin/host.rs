@@ -44,6 +44,8 @@ pub struct HostReadyResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project: Option<HostProject>,
+    /// The manifest's command names: a call for another is refused before it leaves.
+    pub commands: Vec<String>,
 }
 
 method!(HostReady, "host.ready", "The backend's first call: who it is and where.", PluginSelf, HostReadyParams => HostReadyResult, |_p| {
@@ -237,13 +239,6 @@ method!(HostServicesWatch, "host.services.watch", "Watch a service's availabilit
 
 // ---- processes ---------------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum StdinMode {
-    Pipe,
-    Null,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct HostProcessesSpawnParams {
     pub argv: Vec<String>,
@@ -253,7 +248,10 @@ pub struct HostProcessesSpawnParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub env: Option<BTreeMap<String, String>>,
-    pub stdin: StdinMode,
+    /// A stream the backend opened and writes; absent: no input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stdin: Option<StreamId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project: Option<ProjectId>,
@@ -262,9 +260,6 @@ pub struct HostProcessesSpawnParams {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct HostProcessesSpawnResult {
     pub child: ChildId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub stdin: Option<StreamId>,
     pub stdout: StreamId,
     pub stderr: StreamId,
     /// Its exit arrives on this.
