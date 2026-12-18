@@ -6,7 +6,7 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress'] as const
 export const FIRST_RUN_VERBS = ['start'] as const
 export type Verb = (typeof VERBS)[number]
 
@@ -107,6 +107,7 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'windows':
     case 'quit':
     case 'loginItem':
+    case 'lastPress':
       return args.length === 0 ? [] : null
     case 'confirmWiden': {
       const what = args.length === 1 ? approveOf(args[0]) : null

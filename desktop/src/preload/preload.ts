@@ -52,4 +52,5 @@ contextBridge.exposeInMainWorld('agentloft', {
   loginItem: () => call('loginItem'),
   setLoginItem: (on: unknown) => call('setLoginItem', on),
   chooseFolder: () => call('chooseFolder', navigator.userActivation.isActive),
+  lastPress: () => call('lastPress'),
 })

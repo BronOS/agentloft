@@ -4,7 +4,10 @@
 //
 // This window cannot see a press inside a frame, only that the pointer came over it. A pointer that came over a frame
 // and was followed by typing here is only resting there: a grab then is the page's. One left there before the person
-// next types still lets that page take the focus once.
+// next types still lets that page take the focus once. The desktop app reads the mouse itself (`pressedIn`), so there a
+// press inside the frame counts even where the window sees no pointer come over it.
+
+import type { Bridge } from '@agentloft/sdk/bridge.ts'
 
 const FRAME = '.vframe iframe'
 const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
@@ -27,8 +30,22 @@ export function giveFrameFocus(frame: HTMLIFrameElement): void {
   frame.focus()
 }
 
+export interface GuardOptions {
+  /** Where the window may see no pointer (the desktop app): whether the person pressed inside this frame a moment ago,
+   * by the app's own reading of the mouse. */
+  pressedIn?: (frame: HTMLIFrameElement) => Promise<boolean>
+}
+
+/** Whether the app's last press fell inside the frame's box. */
+export async function pressedIn(app: Pick<Bridge, 'lastPress'>, frame: HTMLIFrameElement): Promise<boolean> {
+  const p = await app.lastPress()
+  if (!p) return false
+  const r = frame.getBoundingClientRect()
+  return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
 /** Watch the focus entering plugin frames, until the returned function is called. */
-export function guardFrameFocus(doc: Document = document): () => void {
+export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}): () => void {
   const win = doc.defaultView!
   let over: EventTarget | null = null
   // The person typed here since the pointer came over `over`: it is resting there, not pressing.
@@ -72,6 +89,18 @@ export function guardFrameFocus(doc: Document = document): () => void {
       entered = a
       return
     }
+    if (o.pressedIn) {
+      void o.pressedIn(a).then(
+        (inside) => (inside ? void (entered = a) : takeBack(a)),
+        () => takeBack(a),
+      )
+      return
+    }
+    takeBack(a)
+  }
+  const takeBack = (a: HTMLIFrameElement) => {
+    // The focus moved on meanwhile (an answer from the app comes later): nothing to take back.
+    if (doc.activeElement !== a || a === entered) return
     // The frame holds the keys until this window takes them back: its element alone is not enough.
     a.blur()
     win.focus()

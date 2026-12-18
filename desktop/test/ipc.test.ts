@@ -104,6 +104,8 @@ test('arguments must have the exact shape', () => {
   assert.equal(argsOf('setLoginItem', ['true']), null)
   // The folder picker carries whether a click or a key is behind it, and nothing else.
   assert.deepEqual(argsOf('chooseFolder', [true]), [true])
+  assert.deepEqual(argsOf('lastPress', []), [])
+  assert.equal(argsOf('lastPress', [1]), null)
   assert.equal(argsOf('chooseFolder', []), null)
   assert.equal(argsOf('chooseFolder', ['/etc']), null)
   assert.deepEqual(argsOf('openLink', ['https://example.com/']), ['https://example.com/'])
