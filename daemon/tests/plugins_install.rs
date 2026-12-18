@@ -170,3 +170,27 @@ async fn a_revocation_in_the_index_stops_the_plugin() {
     let log = std::fs::read_to_string(d.data.join("access.log")).unwrap();
     assert!(log.contains("\"event\":\"plugin-revoked\""), "{log}");
 }
+
+/// Restart reads a linked plugin's folder again even when no backend runs: an edited manifest is taken (or waits for
+/// approval when it asks for more), and the owner's clients hear plugin.changed.
+#[tokio::test]
+async fn restart_reads_a_linked_folder_again() {
+    let folder = Folder::new("pl-reread");
+    let dir = write_plugin(&folder.0.join("pl"), &manifest("dev.it.reread", "1.0.0", json!({})));
+    let d = plugins::start(&folder.0, json!({}));
+    let approved = plugins::link_and_approve(&d, &dir, None).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let mut ws = plugins::owner(&d).await;
+    write_plugin(&dir, &manifest("dev.it.reread", "1.0.1", json!({})));
+    let restarted = ws.call("plugin.restart", json!({"plugin": "dev.it.reread"})).await;
+    assert!(restarted.get("result").is_some(), "{restarted}");
+    ws.drain(std::time::Duration::from_millis(200)).await;
+    let heard = ws.seen.iter().any(|f| f.contains("plugin.changed") && f.contains("1.0.1"));
+    assert!(heard, "no plugin.changed with the new version: {:?}", ws.seen);
+    let list = ws.call("plugin.list", json!({})).await;
+    assert_eq!(list["result"]["plugins"][0]["version"], "1.0.1", "{list}");
+    write_plugin(&dir, &manifest("dev.it.reread", "1.0.2", json!({"capabilities": {"run": ["sh"]}})));
+    ws.call("plugin.restart", json!({"plugin": "dev.it.reread"})).await;
+    let list = ws.call("plugin.list", json!({})).await;
+    assert_eq!(list["result"]["plugins"][0]["state"], "needsApproval", "a wider manifest waits: {list}");
+}
