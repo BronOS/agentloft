@@ -1,11 +1,12 @@
 //! View placements as the domain keeps them: one `views` row per placement (its plugin, its view, the dedupe key, the
-//! opener's params, the backend's title and meta) and its leaf in the project's layout, written in one transaction.
+//! opener's params, the backend's title and meta, a typed overlay's type and data) and its leaf in the project's
+//! layout, written in one transaction.
 //! The id comes from the store's counter (`meta.next_placement_id`), never reused. A badge is memory only. The loader
 //! drops a leaf with no row and a row with no leaf.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use agentloft_protocol::{Layout, PlacementId, PluginId, ProjectId, ViewHost};
+use agentloft_protocol::{Layout, OverlayData, PlacementId, PluginId, ProjectId, ViewHost};
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, layouts};
@@ -18,16 +19,18 @@ mod tests;
 
 /// Every readable row; one that cannot be read is left out with a line on stderr (its leaf goes at the repair).
 pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, PlacementRecord>> {
-    let mut stmt =
-        c.prepare("SELECT placement, project, plugin, view, key, params_json, title, meta_json FROM views")?;
-    type Row = (u32, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>);
+    let mut stmt = c.prepare(
+        "SELECT placement, project, plugin, view, key, params_json, title, meta_json, overlay_json FROM views",
+    )?;
+    type Row =
+        (u32, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
     let rows: Vec<Row> = stmt
         .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
         })?
         .collect::<Result<_, _>>()?;
     let mut out = BTreeMap::new();
-    for (id, project, plugin, view, key, params, title, meta) in rows {
+    for (id, project, plugin, view, key, params, title, meta, overlay) in rows {
         let params = match params.map(|p| serde_json::from_str(&p)).transpose() {
             Ok(p) => p,
             Err(_) => {
@@ -39,6 +42,13 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, Pla
             Ok(m) => m,
             Err(_) => {
                 eprintln!("store: placement {id} has an unreadable meta line; it is left out");
+                continue;
+            }
+        };
+        let overlay = match overlay.map(|o| serde_json::from_str::<OverlayData>(&o)).transpose() {
+            Ok(o) => o,
+            Err(_) => {
+                eprintln!("store: placement {id} has an unreadable overlay type; it is left out");
                 continue;
             }
         };
@@ -54,6 +64,7 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, Pla
             meta,
             badge: None,
             settings: false,
+            overlay,
         };
         out.insert(id, record);
     }
@@ -125,9 +136,11 @@ impl SqlDomains {
 
 impl Placements for SqlDomains {
     fn open_placement(&self, new: NewPlacement) -> Result<Opened, LayoutError> {
-        let NewPlacement { project, plugin, view, key, params, title, hosts, spot } = new;
+        let NewPlacement { project, plugin, view, key, params, title, hosts, spot, overlay } = new;
         let params_json =
             params.as_ref().map(serde_json::to_string).transpose().map_err(|e| DomainError::Invalid(e.to_string()))?;
+        let overlay_json =
+            overlay.as_ref().map(serde_json::to_string).transpose().map_err(|e| DomainError::Invalid(e.to_string()))?;
         let _emit = self.emitting();
         let (id, after) = {
             let m = self.read();
@@ -156,9 +169,9 @@ impl Placements for SqlDomains {
         let title = words(title);
         self.store.transact(|tx| {
             tx.execute(
-                "INSERT INTO views (placement, project, plugin, view, key, params_json, title)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id.0, project.0, plugin.0, view, key, params_json, title],
+                "INSERT INTO views (placement, project, plugin, view, key, params_json, title, overlay_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![id.0, project.0, plugin.0, view, key, params_json, title, overlay_json],
             )?;
             layouts::save(tx, &project, &after)?;
             tx.execute(
@@ -181,6 +194,7 @@ impl Placements for SqlDomains {
                 meta: None,
                 badge: None,
                 settings: false,
+                overlay,
             };
             m.views.insert(id, record);
             m.layouts.entry(project.clone()).or_default().layout = after;
@@ -286,6 +300,7 @@ impl Placements for SqlDomains {
             meta: None,
             badge: None,
             settings: true,
+            overlay: None,
         };
         m.views.insert(id, record);
         Ok(id)

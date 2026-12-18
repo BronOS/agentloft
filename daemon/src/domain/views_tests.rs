@@ -56,6 +56,7 @@ fn new(project: &ProjectId, key: Option<&str>, spot: Spot) -> NewPlacement {
         title: Some("Notes".into()),
         hosts: vec![ViewHost::Tab, ViewHost::Zone, ViewHost::Overlay],
         spot,
+        overlay: None,
     }
 }
 
@@ -84,6 +85,10 @@ fn a_key_opens_once() {
     assert!(matches!(d.open_placement(new(&q, Some("k"), Spot::Tab)).unwrap(), Opened::New(id) if id != first));
 }
 
+fn file_overlay() -> agentloft_protocol::OverlayData {
+    agentloft_protocol::OverlayData { kind: "file".into(), data: serde_json::json!({ "path": "notes.md" }) }
+}
+
 #[test]
 fn a_placement_and_its_leaf_survive_a_reopen() {
     let data = tempfile::tempdir().unwrap();
@@ -93,7 +98,8 @@ fn a_placement_and_its_leaf_survive_a_reopen() {
         let d = SqlDomains::open(data.path(), clock()).unwrap();
         p = d.add(folder(&root, "a")).unwrap().id;
         install(&d, &[&p], &["zone"]);
-        id = opened(d.open_placement(new(&p, Some("k"), Spot::Zone(Zone::Left))));
+        let typed = NewPlacement { overlay: Some(file_overlay()), ..new(&p, Some("k"), Spot::Zone(Zone::Left)) };
+        id = opened(d.open_placement(typed));
         let change = PlacementChange { meta: Some("3 files".into()), badge: Some("2".into()), ..Default::default() };
         d.set_placement(id, change).unwrap();
         before = d.layout(&p).unwrap().1;
@@ -104,6 +110,7 @@ fn a_placement_and_its_leaf_survive_a_reopen() {
     assert_eq!((r.title.as_deref(), r.meta.as_deref(), r.key.as_deref()), (Some("Notes"), Some("3 files"), Some("k")));
     assert_eq!(r.params, Some(serde_json::json!({ "file": "notes.md" })));
     assert_eq!(r.badge, None, "a badge is memory only");
+    assert_eq!(r.overlay, Some(file_overlay()), "a typed overlay stays typed (D81)");
     // Ids are never reused, across a restart too.
     install(&d, &[&p], &["zone"]);
     d.close_placement(id).unwrap();
