@@ -627,6 +627,29 @@ async fn failed(r: &Rig) {
     drop(view);
 }
 
+/// A stop that panics midway still ends: the backend is absent (its process killed), not stuck stopping, and the
+/// next call starts it again.
+#[tokio::test(start_paused = true)]
+async fn a_stop_that_panics_still_ends() {
+    let registry = Arc::new(OneRecord::app("dev.example.t", "/pkg".into(), "/data/app".into()));
+    let launch = Arc::new(FakeLaunch::default());
+    let wire = Arc::new(DirectWire::default());
+    let timings = Timings::from_knobs(&Default::default());
+    let sup =
+        Supervisor::new(registry.clone(), launch.clone(), wire.clone(), Arc::new(crate::ports::SystemClock), timings);
+    let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    let r = Rig { sup, launch, registry, key: HostKey { plugin: PluginId("dev.example.t".into()), project: None } };
+    r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
+    wire.panic_on_close.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(60), r.sup.stop(&r.key.plugin, None, StopReason::Restart))
+        .await
+        .expect("the stop ends");
+    assert_eq!(state(&r), HostState::Absent, "not stuck stopping");
+    wire.panic_on_close.store(false, std::sync::atomic::Ordering::SeqCst);
+    r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.expect("started again");
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+}
+
 /// An update, a turn-off or an uninstall ends a failure: the new code (or the next install) starts afresh.
 #[tokio::test(start_paused = true)]
 async fn an_update_or_an_uninstall_clears_a_failure() {

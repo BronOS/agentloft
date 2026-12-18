@@ -227,6 +227,8 @@ impl Launch for FakeLaunch {
 pub struct DirectWire {
     pub supervisor: OnceLock<Weak<Supervisor>>,
     links: Mutex<HashMap<HostKey, mpsc::UnboundedSender<Message>>>,
+    /// Set: closing a link panics (a stop that panics midway).
+    pub panic_on_close: std::sync::atomic::AtomicBool,
 }
 
 impl Wire for DirectWire {
@@ -286,6 +288,7 @@ impl Wire for DirectWire {
     }
 
     fn close(&self, key: &HostKey) {
+        assert!(!self.panic_on_close.load(std::sync::atomic::Ordering::SeqCst), "a close that panics");
         if let Some(out) = self.links.lock().expect("links").remove(key) {
             let _ = out.send(Message::Close(Some(CloseFrame { code: CloseCode::from(4403), reason: "stop".into() })));
         }

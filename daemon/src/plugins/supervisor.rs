@@ -649,7 +649,10 @@ impl Supervisor {
         let (me, task_host) = (self.me.clone(), host.clone());
         let task = tokio::spawn(async move {
             if let Some(me) = me.upgrade() {
+                let mut guard =
+                    StopGuard { sup: me.clone(), host: task_host.clone(), process: process.clone(), run, done: false };
                 me.stop_run(task_host, why, process, run, ready).await;
+                guard.done = true;
             }
         });
         let stopping = async move {
@@ -738,6 +741,36 @@ impl Supervisor {
             .filter(|h| &h.key.plugin == plugin && project.is_none_or(|p| h.key.project.as_ref() == Some(p)))
             .cloned()
             .collect()
+    }
+}
+
+/// Ends a stop that did not finish (its task panicked): `stopping` cleared, the process killed and the run ended,
+/// so the backend is absent and the next call starts it, never stuck stopping.
+struct StopGuard {
+    sup: Arc<Supervisor>,
+    host: Arc<Host>,
+    process: Option<Arc<dyn Process>>,
+    run: u64,
+    done: bool,
+}
+
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        if let Some(p) = &self.process {
+            p.signal(true);
+        }
+        // The panic may have held the host's lock: take it anyway, and lift the poison for later users.
+        let mut inner = self.host.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.host.inner.clear_poison();
+        inner.stopping = None;
+        if inner.run == self.run && inner.state() == HostState::Stopping {
+            self.sup.end_run(&self.host.key, &mut inner, Exit::default(), "the stop failed".into());
+            self.sup.launch.note(&self.host.key, "the stop failed; the backend was killed");
+            self.sup.set_state(&self.host, &mut inner, HostState::Absent);
+        }
     }
 }
 
