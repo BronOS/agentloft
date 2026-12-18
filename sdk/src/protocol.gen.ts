@@ -805,7 +805,7 @@ export type AgentloftError = { code: PluginErrorCode, message: string, reason?: 
  */
 retryMs?: number, };
 
-export type StopReason = "idle" | "disabled" | "update" | "uninstall" | "restart" | "revoked" | "daemonStop";
+export type StopReason = "idle" | "disabled" | "update" | "uninstall" | "restart" | "daemonStop";
 
 export type CallPayload = { "kind": "view.connect", "payload": { instance: InstanceId, placement: PlacementId, view: string, host: ViewHost, 
 /**
