@@ -1,7 +1,7 @@
 // The bench's own plugin, also the runtime tests' probe: `aloft bench <verb> [arg]` runs one verb in its backend and
 // prints `{"ok": true, "value": ...}` or `{"ok": false, "error": "..."}`.
 //
-// Verbs: `echo <text>`; `log <text>` writes a line to stderr (the plugin's log); `busy <ms>` reads and writes its store in a loop for that long; and the reaches a backend
+// Verbs: `echo <text>`; `exec <argv as JSON>` runs a program of its `run` list; `log <text>` writes a line to stderr (the plugin's log); `busy <ms>` reads and writes its store in a loop for that long; and the reaches a backend
 // must never have: `env <name>`, `dlopen <path>`, `import <specifier>`, `read <path>`, `unix <path>`,
 // `tcp <host:port>`.
 
@@ -27,6 +27,11 @@ export default definePlugin({
           rounds++
         }
         return rounds
+      },
+      exec: async (arg) => {
+        const done = await ctx.processes.exec(JSON.parse(arg))
+        const text = (b: Uint8Array) => new TextDecoder().decode(b)
+        return { code: done.code, stdout: text(done.stdout), stderr: text(done.stderr) }
       },
       env: async (arg) => Deno.env.get(arg),
       dlopen: async (arg) => Deno.dlopen(arg, {}),

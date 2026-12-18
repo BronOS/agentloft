@@ -129,7 +129,12 @@ fn rig() -> Rig {
     // The base PATH holds the project too: a name found only there never runs.
     let path = format!("{}:/usr/bin:/bin", project.display());
     let base = BaseEnv::new(vec![("HOME".into(), dir.path().into())], path.into());
-    let work = Arc::new(crate::plugins::work::Work::with_children(children, tokens.clone(), base));
+    let work = Arc::new(crate::plugins::work::Work::with_children(
+        dir.path().join("daemon-data"),
+        children,
+        tokens.clone(),
+        base,
+    ));
     let streams = Arc::new(MemStreams::default());
     let (r2, s3, st2) = (registry.clone(), sup.clone(), streams.clone());
     let fake = crate::state::fake_with(&[], crate::terminal::fake::FakeScript::default(), move |ports, _| {
