@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Puts the pinned Deno (runtime/deno.toml) at target/runtime/deno, where a development daemon finds it. Run once, like
+# `playwright install`; again after the pin changes. Both the download and the binary are checked against the pin;
+# a mismatch removes what was fetched and fails.
+#
+#   scripts/fetch-deno [--platform <triple>] [--out <file>]
+#
+# The platform defaults to this machine's; --out defaults to "${CARGO_TARGET_DIR:-<repo>/target}/runtime/deno".
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+pin="$repo/runtime/deno.toml"
+platform=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --platform) platform="${2:?--platform needs a triple}"; shift 2 ;;
+    --out) out="${2:?--out needs a file}"; shift 2 ;;
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "fetch-deno: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+
+if [ -z "$platform" ]; then
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) platform=x86_64-unknown-linux-gnu ;;
+    Linux-aarch64|Linux-arm64) platform=aarch64-unknown-linux-gnu ;;
+    Darwin-x86_64) platform=x86_64-apple-darwin ;;
+    Darwin-arm64) platform=aarch64-apple-darwin ;;
+    *) echo "fetch-deno: no pinned Deno for $(uname -s) $(uname -m)" >&2; exit 2 ;;
+  esac
+fi
+if [ -z "$out" ]; then
+  out="${CARGO_TARGET_DIR:-$repo/target}/runtime/deno"
+fi
+
+# One value from the pin file: the top-level `version`, or a key of the [platform] table.
+value() {
+  awk -v table="$1" -v key="$2" '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    /^\[/ { gsub(/[][[:space:]]/, ""); current = $0; next }
+    {
+      split($0, kv, "=")
+      k = kv[1]; gsub(/[[:space:]]/, "", k)
+      v = substr($0, index($0, "=") + 1); gsub(/^[[:space:]]*"|"[[:space:]]*$/, "", v)
+      if (current == table && k == key) { print v; exit }
+    }' "$pin"
+}
+
+version="$(value "" version)"
+zip_sum="$(value "$platform" zip)"
+deno_sum="$(value "$platform" deno)"
+if [ -z "$version" ] || [ -z "$zip_sum" ] || [ -z "$deno_sum" ]; then
+  echo "fetch-deno: $pin has no pin for $platform" >&2
+  exit 2
+fi
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+if [ -f "$out" ] && [ "$(sha256 "$out")" = "$deno_sum" ]; then
+  echo "fetch-deno: $out is Deno $version already"
+  exit 0
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+url="https://github.com/denoland/deno/releases/download/v$version/deno-$platform.zip"
+echo "fetch-deno: $url"
+curl --fail --location --silent --show-error --max-time 300 --output "$work/deno.zip" "$url"
+if [ "$(sha256 "$work/deno.zip")" != "$zip_sum" ]; then
+  echo "fetch-deno: the download's sha256 is not the pinned one; nothing installed" >&2
+  exit 1
+fi
+mkdir -p "$work/x"
+if command -v unzip >/dev/null; then
+  unzip -q "$work/deno.zip" deno -d "$work/x"
+else
+  python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("deno", sys.argv[2])' "$work/deno.zip" "$work/x"
+fi
+if [ "$(sha256 "$work/x/deno")" != "$deno_sum" ]; then
+  echo "fetch-deno: the binary's sha256 is not the pinned one; nothing installed" >&2
+  exit 1
+fi
+chmod 0755 "$work/x/deno"
+mkdir -p "$(dirname "$out")"
+mv -f "$work/x/deno" "$out"
+echo "fetch-deno: Deno $version at $out"
