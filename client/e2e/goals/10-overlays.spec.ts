@@ -9,6 +9,7 @@ import type { TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Page } from '@playwright/test'
 import { startDaemon, type Daemon } from '../fixture.ts'
 import { signIn } from '../pages.ts'
+import { keyLog } from '../keylog.ts'
 import { BIN, expect, test } from './helpers.ts'
 import {
   addEntries,
@@ -21,6 +22,8 @@ import {
   textOf,
   untilLayout,
 } from './layout-helpers.ts'
+
+keyLog(test)
 
 const KEY = 'Control+Backquote'
 

@@ -6,8 +6,11 @@ import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Locator, Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { expect, test } from './goals/helpers.ts'
+import { keyLog, watchKeys } from './keylog.ts'
 import { caret, freshProject, layoutOf, menu, pane, panes, tabRow, terminalsOf, topTab } from './goals/layout-helpers.ts'
 import { signIn } from './pages.ts'
+
+keyLog(test)
 
 let daemon: Daemon
 let owner: Client
@@ -168,6 +171,8 @@ test('the keys open a tab’s menu: Shift+F10 and the menu key', async ({ page }
 test('two windows share the layout, not the view', async ({ browser }) => {
   const s = await row('two-windows')
   const [ca, cb] = [await browser.newContext(), await browser.newContext()]
+  await watchKeys(ca)
+  await watchKeys(cb)
   const [a, b] = [await ca.newPage(), await cb.newPage()]
   for (const p of [a, b]) {
     await signIn(p, daemon)
