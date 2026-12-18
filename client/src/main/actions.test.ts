@@ -44,6 +44,9 @@ function model(guests: GuestInfo[]): Model {
     settings: null,
     access: { devices: [], guests, invites: [] },
     recent: [],
+    plugins: [],
+    views: {},
+    actions: [],
   }
 }
 

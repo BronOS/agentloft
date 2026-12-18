@@ -3,14 +3,17 @@
 
 import type {
   AccessInfo,
+  ActionInfo,
   Events,
   Layout,
+  PluginInfo,
   PrincipalKind,
   ProjectId,
   ProjectInfo,
   Settings,
   StateSnapshot,
   TabInfo,
+  ViewInfo,
 } from '@agentloft/sdk/protocol.gen.ts'
 
 export interface Model {
@@ -27,7 +30,15 @@ export interface Model {
   readonly access: AccessInfo | null
   /** Folders opened recently, newest first (the owner's only). */
   readonly recent: readonly string[]
+  /** The installed plugins (null: this principal may not read them, a guest). */
+  readonly plugins: readonly PluginInfo[] | null
+  /** Every open placement of a plugin's view this principal may see, by placement. */
+  readonly views: Readonly<Record<number, ViewInfo>>
+  /** The plugins' actions, with their targets' state. */
+  readonly actions: readonly ActionInfo[]
 }
+
+const sameAction = (a: ActionInfo, b: { plugin: string; action: string }) => a.plugin === b.plugin && a.action === b.action
 
 export function fromSnapshot(s: StateSnapshot): Model {
   const tabs: Record<ProjectId, TabInfo[]> = {}
@@ -48,6 +59,9 @@ export function fromSnapshot(s: StateSnapshot): Model {
     settings: s.settings,
     access: s.access,
     recent: s.recent ?? [],
+    plugins: s.plugins,
+    views: Object.fromEntries(s.views.map((v) => [v.placement, v])),
+    actions: s.actions ?? [],
   }
 }
 
@@ -83,13 +97,30 @@ export function apply(m: Model, c: Change): Model {
     case 'terminal.size':
     case 'frame.event':
       return m
-    // The plugins' events: drawn by the plugin pieces of the client, not this model.
-    case 'plugin.changed':
-    case 'plugin.removed':
-    case 'plugin.host':
-    case 'action.changed':
+    case 'plugin.changed': {
+      const p = c.data.plugin
+      const list = m.plugins ?? []
+      const at = list.findIndex((x) => x.id === p.id)
+      return { ...m, plugins: at < 0 ? [...list, p] : list.map((x, i) => (i === at ? p : x)) }
+    }
+    case 'plugin.removed': {
+      const id = c.data.plugin
+      return { ...m, plugins: m.plugins?.filter((x) => x.id !== id) ?? null, actions: m.actions.filter((a) => a.plugin !== id) }
+    }
+    case 'action.changed': {
+      const a = c.data
+      const at = m.actions.findIndex((x) => sameAction(x, a))
+      return { ...m, actions: at < 0 ? [...m.actions, a] : m.actions.map((x, i) => (i === at ? a : x)) }
+    }
     case 'view.changed':
-    case 'view.removed':
+      return { ...m, views: { ...m.views, [c.data.view.placement]: c.data.view } }
+    case 'view.removed': {
+      const { [c.data.placement]: _gone, ...views } = m.views
+      return { ...m, views }
+    }
+    // A backend's state, a message to one instance, a question, an effect, a notice: for the pieces that draw them,
+    // not the model.
+    case 'plugin.host':
     case 'view.message':
     case 'view.askClose':
     case 'client.effect':

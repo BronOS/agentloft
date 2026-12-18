@@ -79,7 +79,7 @@ export function App({ session }: { session: Session }) {
     <AppCtx.Provider value={ctx}>
       {view.updated ? <UpdatedBar /> : null}
       {route.page === 'settings' && !guest ? (
-        <Settings section={route.section} />
+        <Settings section={route.section} sub={route.sub} />
       ) : (
         <Main route={route.page === 'main' ? route : route.page === 'guest' && route.terminal !== undefined ? { terminal: route.terminal } : {}} />
       )}

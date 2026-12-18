@@ -101,3 +101,8 @@ label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .list-edit table { border-collapse: collapse; }
 .list-edit th { text-align: left; font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-subtle); padding: 0 6px 4px 0; }
 .list-edit td { padding: 2px 6px 2px 0; }
+.nav-cap { padding: 14px 10px 4px; font-size: var(--al-text-s); font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--al-fg-subtle); display: flex; }
+.nav-sep { border-top: 1px solid var(--al-border-strong); margin: 10px 8px 0; }
+.nav a .tail { margin-left: auto; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.nav a .off { margin-left: auto; font-size: var(--al-text-s); color: var(--al-fg-subtle); border: 1px dashed var(--al-border-strong); border-radius: 8px; padding: 0 6px; }
+.nav a .picon { width: 16px; height: 16px; background: none; }
