@@ -60,6 +60,8 @@ plugins, agent adapters, the Browser, remote access (later Step 3 runs). The UX 
   `@playwright/test`); then, after `pnpm -C client build` and `cargo build -p agentloft-daemon -p aloft`,
   `PW_TEST_CONNECT_WS_ENDPOINT=ws://127.0.0.1:39123/ pnpm -C client exec playwright test --project=webkit`; stop it
   with `podman stop pw-webkit`. The Chromium project sends a Windows user agent everywhere (`client/README.md`).
+- CI (`.github/workflows/ci.yml`) runs only when started by hand (`gh workflow run ci`): run the suites here and on
+  the Mac before work goes into main.
 - `pnpm -C desktop typecheck`, `pnpm -C desktop test`, `pnpm -C desktop e2e` (build the daemon and `aloft` first;
   on Linux the windows are drawn offscreen).
 - Try it: `cargo run -p agentloft-daemon --bin agentloft-daemon` (port 7433, the real data folder), then

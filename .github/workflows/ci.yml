@@ -1,11 +1,10 @@
-# Every layer on macOS and Linux from the first commit (foundations §7). First-party actions only, pinned to
-# commit SHAs; the job needs no token beyond reading the repo.
+# Every layer on macOS and Linux. Started by hand only (`gh workflow run ci`): for now the suites run locally, on
+# Linux and on a Mac, before work goes into main (Oleg, 2026-12-17); push runs come back with app signing.
+# First-party actions only, pinned to commit SHAs; the job needs no token beyond reading the repo.
 name: ci
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
