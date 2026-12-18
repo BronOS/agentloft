@@ -80,6 +80,20 @@ describe('a view frame', () => {
     expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('loading')
   })
 
+  it('a backend that restarts is down, then up, for the page: what view.js turns into onReconnect', async () => {
+    const v = await mount({ backend: 'up' })
+    const port = await handshake(v.iframe()!)
+    // Once ready, the page is told the backend's state as it is (up); then each change.
+    expect(await nextOn(port, 'state')).toEqual({ t: 'state', backend: 'up' })
+    const down = nextOn(port, 'state')
+    v.rerender(<ViewFrame {...v.props} backend="restarting" />)
+    expect(await down).toEqual({ t: 'state', backend: 'down' })
+    const up = nextOn(port, 'state')
+    v.rerender(<ViewFrame {...v.props} backend="up" />)
+    expect(await up).toEqual({ t: 'state', backend: 'up' })
+    port.close()
+  })
+
   it('a new look does not change the page’s address: it goes over the channel, and the page stays', async () => {
     const v = await mount()
     const port = await handshake(v.iframe()!)
@@ -137,6 +151,34 @@ describe('a view frame', () => {
     await send()
     expect(chords).toEqual([chord])
     ports[0]!.close()
+  })
+
+  it('a page’s effect goes to the daemon alone, which sends it back as client.effect: the frame runs none itself', async () => {
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const acted: unknown[] = []
+    const a = attached({ act: async (x, gesture) => void acted.push([x, gesture]) })
+    const v = await mount({}, a)
+    const port = await handshake(v.iframe()!)
+    const done = nextOn(port, 'done')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 4, act: { kind: 'open', url: 'https://example.com/' } })
+    expect(await act(async () => done)).toEqual({ t: 'done', id: 4 })
+    expect(acted).toEqual([[{ kind: 'open', url: 'https://example.com/' }, false]])
+    expect(opened).not.toHaveBeenCalled()
+    expect(screen.queryByText(/wants to open/)).toBeNull()
+    // The daemon's refusal is the page's answer.
+    v.unmount()
+    const r = attached({ act: async () => Promise.reject({ code: 'limited' }) })
+    const w = await mount({}, r)
+    const port2 = await handshake(w.iframe()!)
+    const refused = nextOn(port2, 'done')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port2.postMessage({ t: 'act', id: 5, act: { kind: 'copy', text: 'x' } })
+    expect(await act(async () => refused)).toEqual({ t: 'done', id: 5, error: { code: 'limited' } })
+    expect(opened).not.toHaveBeenCalled()
+    opened.mockRestore()
+    port.close()
+    port2.close()
   })
 
   it('a_page_message_presses_nothing: whatever a page sends, only its own instance hears it', async () => {
