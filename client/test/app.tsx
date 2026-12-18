@@ -16,7 +16,7 @@ export function tab(terminal: number, title: string, over: Partial<TabInfo> = {}
 
 export function renderInApp(
   ui: ReactNode,
-  opts: { tabs?: TabInfo[]; projects?: StateSnapshot['projects']; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; plugins?: StateSnapshot['plugins']; guest?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
+  opts: { tabs?: TabInfo[]; projects?: StateSnapshot['projects']; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; plugins?: StateSnapshot['plugins']; actions?: StateSnapshot['actions']; guest?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
 ) {
   const calls: Call[] = []
   const session = {
@@ -30,7 +30,7 @@ export function renderInApp(
     subscribe: () => () => {},
     getView: () => ({ status: { kind: 'live' }, model: null, updated: false }),
   } as unknown as Session
-  const model = fromSnapshot(snapshot({ tabs: opts.tabs ?? [], access: opts.access ?? null, settings: opts.settings ?? null, ...(opts.plugins !== undefined ? { plugins: opts.plugins } : {}), ...(opts.projects ? { projects: opts.projects } : {}) }))
+  const model = fromSnapshot(snapshot({ tabs: opts.tabs ?? [], access: opts.access ?? null, settings: opts.settings ?? null, ...(opts.plugins !== undefined ? { plugins: opts.plugins } : {}), ...(opts.actions !== undefined ? { actions: opts.actions } : {}), ...(opts.projects ? { projects: opts.projects } : {}) }))
   const r = render(
     <App.Provider value={{ session, model, look: { theme: 'hearth', scheme: 'light' }, guest: opts.guest ?? false }}>{ui}</App.Provider>,
   )

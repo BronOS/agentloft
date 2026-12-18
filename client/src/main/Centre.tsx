@@ -9,6 +9,7 @@ import type { Item, Split } from '@agentloft/sdk/protocol.gen.ts'
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { navigate } from '../router.ts'
+import { HoverButtons } from '../plugins/ActionButtons.tsx'
 import { focusTerminal, TerminalView } from '../terminal/TerminalView.tsx'
 import { ContextMenu, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { Notice, SecondsUntil } from '../ui/kit.tsx'
@@ -248,7 +249,14 @@ function Pane({
       {...(guest ? {} : { onClose: (t: typeof tab) => actions.close([t.terminal]) })}
     />
   )
-  if (lone) return <div className="cpane lone">{term}</div>
+  const buttons = guest ? null : <HoverButtons terminal={terminal} title={label(tab)} />
+  if (lone)
+    return (
+      <div className="cpane lone">
+        {term}
+        {buttons}
+      </div>
+    )
   const choose = () => {
     if (view.focused !== terminal && project) here.pick(project.id, terminal)
   }
@@ -272,6 +280,7 @@ function Pane({
       <Frame tab={tab}>
         <div className="pane-term">{term}</div>
       </Frame>
+      {buttons}
     </div>
   )
 }

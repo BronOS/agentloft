@@ -27,3 +27,14 @@
 .vload { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
 .vleft { flex: 1; display: grid; align-content: center; }
 .vleft .al-empty span { max-width: 46ch; }
+
+/* A plugin's buttons on a terminal: shown while the pointer is over it, hidden while one types. */
+.pbtns { position: absolute; display: flex; gap: 6px; z-index: 2; opacity: 0; translate: 0 4px; transition: opacity .12s, translate .12s; pointer-events: none; right: 12px; bottom: 10px; }
+.cpane:hover .pbtns, .pbtns:focus-within { opacity: 1; translate: 0; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .pbtns { transition: none; } }
+.pbtn { height: 28px; padding: 0 9px; gap: 6px; border-radius: 8px; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 4px 14px var(--al-shadow); font-size: var(--al-text-s); }
+.pgrp { display: inline-flex; gap: 4px; }
+/* The tab switcher's selected row: its plugin buttons beside it. */
+.swl li:has(> .pgrp) { display: flex; align-items: center; gap: 6px; }
+.swl li:has(> .pgrp) > button[role='option'] { flex: 1; min-width: 0; }
+.swl .pgrp { flex: none; padding-right: 4px; }

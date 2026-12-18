@@ -127,6 +127,29 @@ describe('a view frame', () => {
     ports[0]!.close()
   })
 
+  it('a_page_message_presses_nothing: whatever a page sends, only its own instance hears it', async () => {
+    let done: (() => void) | null = null
+    const v = await mount({ onDirty: () => done?.() })
+    const ports = [await handshake(v.iframe()!)]
+    const got = new Promise<void>((res) => (done = res))
+    // A page that tries every way to press a plugin's button, or core's.
+    for (const m of [
+      { t: 'press', plugin: 'dev.x.review', action: 'review', target: { terminal: 3 } },
+      { t: 'action', plugin: 'dev.x.review', action: 'review' },
+      { t: 'msg', data: { method: 'action.press', params: { plugin: 'dev.x.review', action: 'review' } } },
+      { t: 'act', id: 1, act: { kind: 'press', action: 'review' } },
+      { type: 'al-port', nonce: 'n0' },
+      { t: 'dirty', dirty: true },
+    ])
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      ports[0]!.postMessage(m)
+    await act(async () => got)
+    // The frame has no way to press: its whole reach is the instance's post, dirty and act (here: one message post,
+    // the dirty mark). An act it cannot read is dropped.
+    expect(v.calls).toEqual(['post', 'dirty'])
+    ports[0]!.close()
+  })
+
   it('esc_goes_to_the_page_first', async () => {
     let closed = 0
     let closing: (() => void) | null = null

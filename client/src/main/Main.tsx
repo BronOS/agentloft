@@ -7,7 +7,7 @@ import type { Layout, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.g
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
 import { panes, topOf } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { HereContext, useApp, WinContext, type Ask, type Here, type Win } from '../context.ts'
+import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
 import { listen, setWhere } from '../keys.ts'
 import { navigate } from '../router.ts'
 import { focus } from '../terminal/focus.ts'
@@ -16,7 +16,8 @@ import { toast, Toasts } from '../ui/toast.tsx'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
-import { coreRows } from '../plugins/Palette.tsx'
+import { pressParams, type Shown } from '../plugins/actions.ts'
+import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { askDialog, DialogHost } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays } from './Overlays.tsx'
 import { panelCommands, Panels } from './Panels.tsx'
@@ -241,6 +242,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
     ask: (d: Ask) => askDialog(d),
     notice,
   }
+  // A plugin's palette row: a press in this project; a refusal is a notice.
+  const pressAction = (s: Shown) => {
+    if (project) session.call('action.press', pressParams(project.id, s)).catch((e: unknown) => notice(`${s.pluginName}: ${why(e)}`, { error: true }))
+  }
   // The app's keys, from the command table; only those the window has act yet, the rest go on to the terminal.
   useEffect(() => {
     handlers.current = {
@@ -251,7 +256,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number }
       ...overlayCommands(win),
     }
     // The palette lists what the window can do now; a guest has no palette.
-    if (!guest) handlers.current.palette = () => askDialog({ kind: 'palette', rows: coreRows(handlers.current) })
+    if (!guest)
+      handlers.current.palette = () =>
+        askDialog({ kind: 'palette', rows: [...coreRows(handlers.current), ...pluginRows(model, project?.id ?? null, viewed.view.focused, pressAction)] })
     byKey.current = (entry) => openEntryByKey(win, entry, model.settings?.newTabMenu ?? [])
   })
   const here: Here = { tab, fresh, pick }

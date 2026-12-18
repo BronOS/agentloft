@@ -1,0 +1,106 @@
+// A plugin's buttons in core's places: the hover corner of a terminal, a tab's menu, the tab switcher's row. Each
+// group is named "From <plugin>"; each button carries `data-action` (`<plugin>/<action>`). Guests get none.
+
+import type { ActionPlace, ActionTarget } from '@agentloft/sdk/protocol.gen.ts'
+import { Fragment, type ReactNode } from 'react'
+import { useApp, useWin, why } from '../context.ts'
+import { Icon } from '../ui/kit.tsx'
+import { MenuItem } from '../ui/menu.tsx'
+import { actionHook, actionsAt, byPlugin, pressParams, type Shown } from './actions.ts'
+import './plugins.css'
+
+/** The actions a place shows for a target in this window; none for a guest. */
+export function usePluginActions(place: ActionPlace, target: ActionTarget | null): Shown[] {
+  const { model } = useApp()
+  const { guest } = useWin()
+  return guest || !target ? [] : actionsAt(model.actions, model.plugins, place, target)
+}
+
+/** Presses an action in this window's project; a refusal is a notice. */
+export function usePress(): (s: Shown) => void {
+  const { session } = useApp()
+  const { project, notice } = useWin()
+  return (s) => {
+    if (!project) return
+    session.call('action.press', pressParams(project.id, s)).catch((e: unknown) => notice(`${s.pluginName}: ${why(e)}`, { error: true }))
+  }
+}
+
+function Inner({ s }: { s: Shown }): ReactNode {
+  return (
+    <>
+      {s.icon ? <Icon name={s.icon} /> : null}
+      <span className="al-lbl">{s.label}</span>
+      {s.badge ? <span className="al-badge al-quiet">{s.badge}</span> : null}
+    </>
+  )
+}
+
+function common(s: Shown) {
+  return {
+    'data-action': actionHook(s),
+    disabled: s.disabled,
+    'aria-busy': s.busy || undefined,
+    'aria-pressed': s.pressed,
+    title: `${s.label} · added by ${s.pluginName}`,
+  }
+}
+
+/** The buttons a terminal shows while the pointer is over it (⌘. lists the same). */
+export function HoverButtons({ terminal, title }: { terminal: number; title: string }): ReactNode {
+  const shown = usePluginActions('terminalHover', { terminal })
+  const press = usePress()
+  if (shown.length === 0) return null
+  return (
+    <div className="pbtns" role="toolbar" aria-label={`Terminal actions for ${title}`}>
+      {shown.map((s) => (
+        <button key={actionHook(s)} type="button" className="pbtn" {...common(s)} onClick={() => press(s)}>
+          <Inner s={s} />
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** A menu's plugin items, each plugin under its own "From <plugin>" caption, after a rule. */
+export function PluginMenuItems({ place, target }: { place: ActionPlace; target: ActionTarget }): ReactNode {
+  const shown = usePluginActions(place, target)
+  const press = usePress()
+  return byPlugin(shown).map((g) => (
+    <Fragment key={g.plugin}>
+      <hr />
+      <div className="al-menu-cap">{`From ${g.pluginName}`}</div>
+      {g.actions.map((s) => (
+        <MenuItem key={actionHook(s)} {...common(s)} onSelect={() => press(s)}>
+          <Inner s={s} />
+        </MenuItem>
+      ))}
+    </Fragment>
+  ))
+}
+
+/** Small buttons in groups named "From <plugin>" (a frame's header, a toolbar, the switcher's row). */
+export function ActionGroups({ place, target, onPress }: { place: ActionPlace; target: ActionTarget; onPress?: () => void }): ReactNode {
+  const shown = usePluginActions(place, target)
+  const press = usePress()
+  return byPlugin(shown).map((g) => (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a group of buttons in a row; a fieldset is a form's
+    <span key={g.plugin} className="pgrp" role="group" aria-label={`From ${g.pluginName}`}>
+      {g.actions.map((s) => (
+        <button
+          key={actionHook(s)}
+          type="button"
+          className="ob al-small"
+          {...common(s)}
+          onClick={(e) => {
+            e.stopPropagation()
+            press(s)
+            onPress?.()
+          }}
+        >
+          <Inner s={s} />
+        </button>
+      ))}
+    </span>
+  ))
+}

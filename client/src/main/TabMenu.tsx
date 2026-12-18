@@ -9,6 +9,7 @@ import { useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark, Status } from '../ui/kit.tsx'
+import { PluginMenuItems } from '../plugins/ActionButtons.tsx'
 import { ContextMenu, MenuItem, SubMenu, type MenuAt } from '../ui/menu.tsx'
 import { refusalWords } from './actions.ts'
 import { CloseGroup, RenameNode } from './dialogs.tsx'
@@ -209,6 +210,7 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
         <Icon name="fit" />
         <span className="al-lbl">Fit to this screen</span>
       </MenuItem>
+      <PluginMenuItems place="tabMenu" target={{ terminal }} />
       <hr />
       <MenuItem danger command="closeTab" onSelect={() => actions.close([terminal])}>
         <Icon name="close" />

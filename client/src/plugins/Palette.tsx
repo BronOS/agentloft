@@ -3,13 +3,16 @@
 // selected row says so. Built on the tab finder's pattern: the field keeps the focus, the list is its popup.
 
 import { COMMAND_IDS, COMMANDS, isTerminalCommand, type CommandHandlers } from '@agentloft/sdk/commands.ts'
-import { keyOf } from '@agentloft/sdk/keymap.ts'
+import { keyOf, show } from '@agentloft/sdk/keymap.ts'
+import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type ReactNode } from 'react'
 import { where } from '../keys.ts'
 import { navigate } from '../router.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Icon } from '../ui/kit.tsx'
+import type { Model } from '../session/model.ts'
+import { actionHook, paletteActions, type Shown } from './actions.ts'
 import './plugins.css'
 
 /** One row: agentloft's own command, or a plugin's. */
@@ -29,6 +32,24 @@ export function coreRows(handlers: CommandHandlers): PaletteRow[] {
     if (isTerminalCommand(id) || id === 'palette') return []
     const run = handlers[id]
     return run ? [{ id, label: COMMANDS[id].label, key: keyOf(id, where()), run }] : []
+  })
+}
+
+/** The plugins' palette actions, after the window's own: "Plugin › label", with the key the person gave it. */
+export function pluginRows(model: Pick<Model, 'actions' | 'plugins' | 'settings'>, project: ProjectId | null, selected: number | null, press: (s: Shown) => void): PaletteRow[] {
+  if (project === null) return []
+  const keys = model.settings?.pluginKeys ?? []
+  return paletteActions(model.actions, model.plugins, project, selected).map((s) => {
+    const bound = keys.find((k) => k.plugin === s.plugin && k.action === s.action)
+    const off = s.busy ? 'busy' : s.disabled ? 'not now' : undefined
+    return {
+      id: `plugin:${actionHook(s)}`,
+      label: s.label,
+      key: bound ? show(bound.shortcut, where()) : null,
+      // A busy or disabled action is listed, marked, and not pressed.
+      run: off ? () => {} : () => press(s),
+      plugin: { name: s.pluginName, icon: s.icon, off },
+    }
   })
 }
 
