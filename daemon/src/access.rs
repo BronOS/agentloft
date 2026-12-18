@@ -77,7 +77,9 @@ pub enum Grant {
     LocalShell,
     /// A guest who watches one project, within its scope, and the plugins it may see there (its project's closure).
     /// Guests never type (read-only in 3.1).
-    Guest { project: ProjectId, scope: Scope, plugins: BTreeSet<PluginId> },
+    /// `views`: its project's placements of a plugin in `plugins` (the closure); the layout shows those in the main
+    /// area to a guest of every tab.
+    Guest { project: ProjectId, scope: Scope, plugins: BTreeSet<PluginId>, views: BTreeSet<PlacementId> },
     /// An agent in one terminal: in 3.1, liveness only. Never `access.*`.
     Agent { terminal: TerminalId, project: ProjectId },
     /// A plugin, from its stored record and approved grants.
@@ -405,7 +407,7 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
         // when it sees every tab (a view is not a tab its scope can list). Never an agent or a plugin.
         Capability::ViewUse => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell, R::View { .. } | R::Project(_)) => true,
-            (Grant::Guest { project: mine, scope, plugins }, R::View { plugin, project, place, .. }) => {
+            (Grant::Guest { project: mine, scope, plugins, .. }, R::View { plugin, project, place, .. }) => {
                 project.as_ref() == Some(mine)
                     && *place == Place::Main
                     && plugins.contains(plugin)
@@ -547,14 +549,14 @@ impl Visible for LayoutChanged {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
-            Grant::Guest { project, scope, .. } => (project == &data.project).then(|| {
+            Grant::Guest { project, scope, views, .. } => (project == &data.project).then(|| {
                 let full = ProjectLayout {
                     project: project.clone(),
                     rev: data.rev,
                     layout: data.layout.clone(),
                     repaired: Vec::new(),
                 };
-                let shown = guest_layout(&full, scope);
+                let shown = guest_layout(&full, scope, views);
                 let tabs = guest_tabs(&data.tabs, project, &shown);
                 LayoutChangedData { project: project.clone(), rev: 0, layout: shown.layout, tabs }
             }),
@@ -644,7 +646,7 @@ impl Visible for ViewChanged {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
-            Grant::Guest { project, scope, plugins } => guest_sees_view(&data.view, project, scope, plugins)
+            Grant::Guest { project, scope, plugins, .. } => guest_sees_view(&data.view, project, scope, plugins)
                 .then(|| agentloft_protocol::ViewChangedData { view: guest_view(&data.view) }),
             Grant::Agent { .. } | Grant::Plugin(_) => None,
         }
@@ -709,10 +711,10 @@ impl Visible for PluginCall {
 pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
     match who {
         Grant::Owner { .. } | Grant::LocalShell => full.clone(),
-        Grant::Guest { project, scope, plugins } => {
+        Grant::Guest { project, scope, plugins, views } => {
             // No layout for its project: no tabs (fail closed).
             let layouts: Vec<ProjectLayout> =
-                full.layouts.iter().filter(|l| &l.project == project).map(|l| guest_layout(l, scope)).collect();
+                full.layouts.iter().filter(|l| &l.project == project).map(|l| guest_layout(l, scope, views)).collect();
             let tabs = layouts.first().map(|shown| guest_tabs(&full.tabs, project, shown)).unwrap_or_default();
             StateSnapshot {
                 seq: full.seq,

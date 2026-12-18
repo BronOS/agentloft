@@ -324,6 +324,8 @@ impl Model for MemModel {
                     project: g.project.clone(),
                     scope: g.scope.clone(),
                     plugins: crate::plugins::record::guest_plugins(m.plugins.values().map(|r| &**r), &g.project),
+                    // The test model keeps no placements.
+                    views: Default::default(),
                 })
             }
             Identity::Agent { terminal } => m

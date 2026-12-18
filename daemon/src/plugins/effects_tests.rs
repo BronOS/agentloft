@@ -37,9 +37,12 @@ struct Everyone;
 impl Lookup for Everyone {
     fn grant(&self, who: &Identity) -> Option<Grant> {
         Some(match who {
-            Identity::Guest { .. } => {
-                Grant::Guest { project: ProjectId("p1".into()), scope: Scope::All, plugins: Default::default() }
-            }
+            Identity::Guest { .. } => Grant::Guest {
+                project: ProjectId("p1".into()),
+                scope: Scope::All,
+                plugins: Default::default(),
+                views: Default::default(),
+            },
             Identity::LocalShell => Grant::LocalShell,
             _ => Grant::Owner { trusted: true },
         })

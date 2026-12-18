@@ -263,3 +263,54 @@ fn a_view_split_and_back_stays_in_the_main_area() {
     let main = d.layout(&p).unwrap().1.main;
     assert_eq!(main, vec![Top::Pane { terminal: t1 }, Top::View { placement: id }]);
 }
+
+/// Goal 19: a guest of every tab sees, in its layout, the main-area view of a plugin in its closure; a guest of
+/// some tabs and a hidden plugin's view stay out.
+#[test]
+fn a_guests_layout_shows_the_views_its_grant_allows() {
+    use crate::access::{Grant, Identity, Scope, Visible};
+    use crate::ports::{AccessStore, NewInvite, Time};
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    let q = d.add(folder(&root, "b")).unwrap().id;
+    install(&d, &[&p, &q], &["tab", "zone"]);
+    let mut r = (*d.plugin(&PluginId("a".into())).unwrap()).clone();
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["guests"] = serde_json::json!({ "aware": true });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    r.guests.insert(p.clone());
+    d.set_plugin(Arc::new(r));
+    let tab = opened(d.open_placement(new(&p, None, Spot::Tab)));
+    let docked = opened(d.open_placement(new(&p, None, Spot::Zone(Zone::Right))));
+    opened(d.open_placement(new(&q, None, Spot::Tab)));
+    let guest = |hash: u8, scope: Scope| {
+        let invite = NewInvite {
+            project: p.clone(),
+            name: "Ann".into(),
+            scope,
+            hash: [hash; 32],
+            expires: Time(i64::MAX),
+            by: Identity::LocalShell,
+        };
+        d.create_invite(invite).unwrap();
+        let g = d.redeem_invite(&[hash; 32], Time(1_000_000), [hash + 100; 32]).unwrap();
+        Identity::Guest { id: g.id }
+    };
+    let ann = guest(1, Scope::All);
+    let all = d.grant(&ann).unwrap();
+    let Grant::Guest { views, .. } = &all else { unreachable!() };
+    assert_eq!(views, &BTreeSet::from([tab, docked]), "its grant: the plugin's placements in its own project");
+    let full = d.layout(&p).unwrap().1;
+    let event = agentloft_protocol::LayoutChangedData { project: p.clone(), rev: 3, layout: full, tabs: vec![] };
+    let seen = agentloft_protocol::LayoutChanged::view(&all, &event).unwrap();
+    assert_eq!(seen.layout.main, vec![Top::View { placement: tab }], "the main area's view only");
+    let some = d.grant(&guest(2, Scope::Only(BTreeSet::new()))).unwrap();
+    assert!(agentloft_protocol::LayoutChanged::view(&some, &event).unwrap().layout.main.is_empty());
+    // Hidden again: the plugin is no longer marked for the project.
+    let mut r = (*d.plugin(&PluginId("a".into())).unwrap()).clone();
+    r.guests.clear();
+    d.set_plugin(Arc::new(r));
+    let Grant::Guest { views, .. } = d.grant(&ann).unwrap() else { unreachable!() };
+    assert!(views.is_empty());
+}

@@ -515,11 +515,13 @@ mod tests {
                     project: ProjectId("p1".into()),
                     scope: Scope::All,
                     plugins: Default::default(),
+                    views: Default::default(),
                 }),
                 Identity::Guest { id } if id.0 == "g2" => Some(Grant::Guest {
                     project: ProjectId("p2".into()),
                     scope: Scope::All,
                     plugins: Default::default(),
+                    views: Default::default(),
                 }),
                 _ => None,
             }
@@ -553,6 +555,7 @@ mod tests {
                         project: ProjectId("p1".into()),
                         scope: Scope::Only([TerminalId(1)].into()),
                         plugins: Default::default(),
+                        views: Default::default(),
                     },
                     _ => Grant::Owner { trusted: true },
                 })
@@ -976,9 +979,12 @@ mod tests {
                         Grant::Agent { terminal: *terminal, project: ProjectId("p2".into()) }
                     }
                     Identity::Agent { terminal } => Grant::Agent { terminal: *terminal, project: p1 },
-                    Identity::Guest { .. } => {
-                        Grant::Guest { project: p1, scope: Scope::All, plugins: Default::default() }
-                    }
+                    Identity::Guest { .. } => Grant::Guest {
+                        project: p1,
+                        scope: Scope::All,
+                        plugins: Default::default(),
+                        views: Default::default(),
+                    },
                     Identity::Owner { .. }
                     | Identity::LocalShell
                     | Identity::Plugin { .. }

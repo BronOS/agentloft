@@ -357,6 +357,7 @@ fn a_guest_snapshot_has_no_actions() {
         project: w.p.clone(),
         scope: crate::access::Scope::All,
         plugins: [plugin("a")].into(),
+        views: Default::default(),
     };
     assert_eq!(crate::access::view_snapshot(&guest, &full).actions, None);
 }
