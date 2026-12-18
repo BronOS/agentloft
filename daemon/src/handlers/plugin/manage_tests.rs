@@ -208,7 +208,7 @@ async fn an_app_plugin_leaving_one_project_restarts_its_backend() {
     r.call(&owner(), "plugin.enable", on(&r.p2, false)).await.unwrap();
     assert_eq!(restarts(), 1, "off in p2, still on in p1");
     r.call(&owner(), "plugin.enable", on(&r.p2, true)).await.unwrap();
-    super::project_removed(&r.state, &r.p2).await;
+    remove_project(&r, &r.p2).await;
     tokio::task::yield_now().await;
     assert_eq!(restarts(), 2, "p2 removed, still on in p1");
 }
@@ -706,6 +706,33 @@ async fn remove_project(r: &Rig, project: &agentloft_protocol::ProjectId) {
         crate::router::Answer::Now(out) => out.unwrap(),
         crate::router::Answer::Later { future, .. } => future.await.0.unwrap(),
     };
+}
+
+/// A removal whose caller goes away while the backends stop still ends: the project is deleted, not left retired
+/// (hidden, its terminals running, its folder refused).
+#[tokio::test]
+async fn a_caller_gone_mid_project_removal_still_gets_it_removed() {
+    let r = rig(&[]);
+    let dir = folder(&manifest("dev.i.prj", "1.0.0", json!({ "scope": "project" })));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    let mut router = crate::router::Router::default();
+    crate::projects::register(&mut router);
+    let ask = crate::router::Ask::default();
+    let answer = router.handle(&r.state, &r.caller(&owner()), "project.remove", json!({ "project": r.p1 }), ask).answer;
+    let call = async move {
+        match answer {
+            crate::router::Answer::Now(out) => out,
+            crate::router::Answer::Later { future, .. } => future.await.0,
+        }
+    };
+    let rows = || {
+        let p = r.p1.0.clone();
+        r.d.store()
+            .read(|c| c.query_row("SELECT count(*) FROM projects WHERE id = ?1", [&p], |row| row.get::<_, i64>(0)))
+    };
+    assert_eq!(rows().unwrap(), 1);
+    let removed = dropped_mid_stop(&r, call, || rows().is_ok_and(|n| n == 0)).await;
+    assert!(removed, "the project's rows were deleted");
 }
 
 /// An update closes every placement of the plugin, in every project it is still on in (design: an update removes

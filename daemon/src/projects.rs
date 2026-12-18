@@ -19,8 +19,7 @@ pub fn register(r: &mut Router<State>) {
         Ok::<ProjectInfo, HandlerError>(record.info())
     });
     // Answered later: the plugins' backends that served it are stopped and waited for (up to their stop grace) before
-    // the project goes. With none to wait for it is done at once. A caller that goes away mid-wait leaves it retired
-    // (nothing new lands in it) and the plugins taken off it; removing it again finishes.
+    // the project goes. With none to wait for it is done at once.
     r.add_later::<ProjectRemove>(crate::router::Limit::taking(90), |state, _, p| {
         let state = state.clone();
         futures_util::FutureExt::boxed(async move {
@@ -75,10 +74,32 @@ fn check(folder: &Path) -> Result<(), HandlerError> {
     Ok(())
 }
 
-/// `project.remove`, in its order: retire the project (from now on nothing new lands in it), end its guests and
-/// revoke its invites through the one revoke path, take its plugins off it (their views there close while its layout
-/// is there, the backends that served it stop), delete its rows, then kill its terminals.
+/// `project.remove`, in its order: its plugins' backends there stop, and are waited for, while the project is all
+/// still there (a stop hook has its files and storage; a turn-off held keeps them from starting again); then the
+/// project is retired (from now on nothing new lands in it), its guests end and its invites go through the one revoke
+/// path, its plugins are taken off it, its rows are deleted, and its terminals are killed. With a backend to wait for,
+/// all of it from the stop on runs in its own task: a caller that goes away meanwhile leaves nothing half done.
 async fn remove(state: &std::sync::Arc<State>, project: &ProjectId) -> Result<(), HandlerError> {
+    if state.model.project(project).is_none() {
+        return Err(crate::ports::DomainError::NotFound.into());
+    }
+    let stopping = crate::handlers::plugin::manage::project_removing(state, project);
+    if stopping.none() {
+        return finish_removal(state, project, stopping);
+    }
+    let (state, project) = (state.clone(), project.clone());
+    let task = tokio::spawn(async move {
+        let stopped = stopping.wait().await;
+        finish_removal(&state, &project, stopped)
+    });
+    task.await.unwrap_or_else(|_| Err(HandlerError::failed("the removal stopped")))
+}
+
+fn finish_removal(
+    state: &State,
+    project: &ProjectId,
+    stopped: crate::handlers::plugin::manage::RemovalStops,
+) -> Result<(), HandlerError> {
     state.project_store.retire(project)?;
     // Before the delete, which takes the guests out of memory: after it nothing would close their connections. So a
     // delete that fails leaves them ended, which fails closed.
@@ -87,10 +108,10 @@ async fn remove(state: &std::sync::Arc<State>, project: &ProjectId) -> Result<()
         eprintln!("project.remove: ending the guests of {}: {e:?}", project.0);
     }
     // Before the delete too: a delete that fails leaves the plugins off there, which fails closed.
-    crate::handlers::plugin::manage::project_removed(state, project).await;
+    crate::handlers::plugin::manage::project_removed(state, project, stopped);
     state.project_store.remove(project)?;
     // Only once the delete is committed: a failed one leaves every tab as it was.
-    crate::ports::Terminals::close_project(state.as_ref(), project);
+    crate::ports::Terminals::close_project(state, project);
     Ok(())
 }
 

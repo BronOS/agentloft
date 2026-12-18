@@ -216,3 +216,56 @@ export default definePlugin({
     let log = plugins::plugin_log(&d, "dev.it.unin").await;
     assert_eq!(said(&after), "\"uninstall\"", "deactivate saved its reason; log: {log:?}");
 }
+
+/// Removing a project stops the backends that served it and waits, while the project is still there: the stop hook
+/// runs, with the project's grants (it saves to the project's storage), and only then does the project go.
+#[tokio::test]
+async fn removing_a_project_runs_the_stop_hook_with_the_project() {
+    let folder = Folder::new("pl-prm");
+    let m = manifest("dev.it.prm", "1.0.0", json!({"contributes": {"commands": [{"name": "where", "summary": "s"}]}}));
+    let dir = write_plugin(&folder.0.join("pl"), &m);
+    std::fs::write(
+        dir.join("main.ts"),
+        r#"import { definePlugin } from 'agentloft:plugin'
+let store: { set(k: string, v: unknown): Promise<unknown> }
+let dataDir = '.'
+export default definePlugin({
+  activate(ctx) {
+    store = ctx.storage.project()
+    dataDir = ctx.plugin.dataDir
+    ctx.commands.register('where', async () => ({ stdout: dataDir }))
+  },
+  async deactivate(reason) {
+    let saved = 'ok'
+    try {
+      await store.set('bye', reason)
+    } catch (_) {
+      saved = 'refused'
+    }
+    await Deno.writeTextFile(dataDir + '/stopped', reason + ' ' + saved)
+  },
+})
+"#,
+    )
+    .unwrap();
+    let d = plugins::start(&folder.0, json!({}));
+    let mut ws = plugins::owner(&d).await;
+    let work = folder.0.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let added = ws.call("project.add", json!({"folder": work})).await;
+    let project = added["result"]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string();
+    let approved = plugins::link_and_approve(&d, &dir, Some(&project)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let said = |answer: &Value| {
+        use base64::Engine;
+        let s = answer["result"]["stdout"].as_str().unwrap_or_else(|| panic!("{answer}")).to_string();
+        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&s).unwrap_or(s.into_bytes())).unwrap()
+    };
+    let data_dir = PathBuf::from(said(&plugins::run_command(&d, &project, "where", &[]).await));
+    let removed = ws.call("project.remove", json!({"project": project})).await;
+    assert!(removed.get("result").is_some(), "{removed}");
+    // Answered once the backend stopped: the hook's mark is there already.
+    let mark = std::fs::read_to_string(data_dir.join("stopped"));
+    let log = plugins::plugin_log(&d, "dev.it.prm").await;
+    assert_eq!(mark.ok().as_deref(), Some("disabled ok"), "the stop hook ran with the project; log: {log:?}");
+}

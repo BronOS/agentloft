@@ -313,7 +313,16 @@ fn fetch_into(
 
 /// Moves an approved package to its place under `packages/`, which is never changed after; the staging folder goes.
 /// A package already there (the same version and commit) is kept as it is.
+#[cfg(test)]
 pub fn keep_package(fetched: FetchedPackage, target: &Path) -> std::io::Result<PathBuf> {
+    place_package(&fetched, target)?;
+    std::fs::remove_dir_all(&fetched.stage)?;
+    Ok(target.to_path_buf())
+}
+
+/// [`keep_package`] without the stage's delete: the registry moves the stage out of the way under its lock and
+/// deletes it after.
+pub fn place_package(fetched: &FetchedPackage, target: &Path) -> std::io::Result<()> {
     if !target.exists() {
         if let Some(parent) = target.parent() {
             use std::os::unix::fs::DirBuilderExt;
@@ -321,8 +330,7 @@ pub fn keep_package(fetched: FetchedPackage, target: &Path) -> std::io::Result<P
         }
         std::fs::rename(&fetched.dir, target)?;
     }
-    std::fs::remove_dir_all(&fetched.stage)?;
-    Ok(target.to_path_buf())
+    Ok(())
 }
 
 // ---- judgments on a staged manifest (pure) ------------------------------------------------------------------------

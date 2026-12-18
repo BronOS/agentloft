@@ -131,6 +131,11 @@ pub struct Plugins {
     /// Held by each change of a row from its read to its write and publish, so two changes never write back each
     /// other's stale copy (a restart's re-read and an owner's "guests off").
     edits: Mutex<()>,
+    /// Folders moved into `plugins/trash` under `edits`, deleted once it is let go (`empty_trash`).
+    doomed: Mutex<Vec<PathBuf>>,
+    /// For each emptying of the trash with something in it: whether `edits` was free then.
+    #[cfg(test)]
+    pub(crate) emptied_unlocked: Mutex<Vec<bool>>,
     /// A linked plugin's edited manifest that widens, waiting for approval.
     pending: Mutex<HashMap<PluginId, (Arc<Manifest>, String)>>,
     picks: Mutex<Vec<Pick>>,
@@ -233,6 +238,9 @@ impl Plugins {
             secrets: super::secret_store::shared(&deps.data),
             rows: Mutex::new(loaded.into_iter().map(|r| (r.id.clone(), r)).collect()),
             edits: Mutex::new(()),
+            doomed: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            emptied_unlocked: Mutex::new(Vec::new()),
             pending: Mutex::new(HashMap::new()),
             picks: Mutex::new(picks),
             commands: Mutex::new(BTreeMap::new()),
@@ -246,6 +254,16 @@ impl Plugins {
         let ids: Vec<PluginId> = p.rows.lock().expect("rows").keys().cloned().collect();
         for id in ids {
             p.publish(&id);
+        }
+        // What a daemon that stopped mid-delete left in the trash goes, off the start's path.
+        let left: Vec<PathBuf> =
+            std::fs::read_dir(p.trash()).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+        if !left.is_empty() {
+            std::thread::spawn(move || {
+                for path in left {
+                    let _ = remove_sealed(&path);
+                }
+            });
         }
         Ok(p)
     }
@@ -415,6 +433,12 @@ impl Plugins {
 
     /// [`Self::install`] of a stage: refused when what it judged (`judged`) is no longer so.
     pub fn install_judged(&self, i: Install, judged: Option<&Judgment>) -> Result<PluginRow, WireError> {
+        let done = self.install_locked(i, judged);
+        self.empty_trash();
+        done
+    }
+
+    fn install_locked(&self, i: Install, judged: Option<&Judgment>) -> Result<PluginRow, WireError> {
         let id = i.manifest.id.clone();
         self.not_revoked(&id, &i.source)?;
         let _edit = self.edits.lock().expect("edits");
@@ -435,7 +459,8 @@ impl Plugins {
         if let Some(fetched) = i.package {
             let commit = commit.as_deref().unwrap_or_default();
             let target = self.dirs.packages.join(&id.0).join(format!("{}-{commit}", i.manifest.version));
-            super::install::keep_package(fetched, &target).map_err(failed)?;
+            super::install::place_package(&fetched, &target).map_err(failed)?;
+            self.bury(&fetched.stage);
         }
         let mut on = before.as_ref().filter(|r| r.state != RowState::Removed).map(|r| r.on.clone()).unwrap_or_default();
         let guests =
@@ -624,12 +649,17 @@ impl Plugins {
     /// Uninstalls: the package (not a linked folder), where it is on, guests, picks, settings and their grants go;
     /// its storage, data folder and secrets stay unless `delete_data`.
     pub fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), WireError> {
-        let _edit = self.edits.lock().expect("edits");
-        let row = self.installed_row(id)?;
-        // Whatever changed before a failure is told: nobody keeps a picture of a plugin that is half gone.
-        let done = self.uninstall_row(id, &row, delete_data);
-        self.publish(id);
-        self.drop_stages(id);
+        let done = {
+            let _edit = self.edits.lock().expect("edits");
+            let row = self.installed_row(id)?;
+            // Whatever changed before a failure is told: nobody keeps a picture of a plugin that is half gone.
+            let done = self.uninstall_row(id, &row, delete_data);
+            self.publish(id);
+            self.drop_stages(id);
+            done
+        };
+        // Its folders were moved out of the way under the lock; they are deleted with it let go.
+        self.empty_trash();
         done
     }
 
@@ -665,7 +695,7 @@ impl Plugins {
         self.picks.lock().expect("picks").retain(|(_, _, p)| p != id);
         self.pending.lock().expect("pending").remove(id);
         if !matches!(row.source, PluginSource::Linked { .. }) {
-            let _ = std::fs::remove_dir_all(self.dirs.packages.join(&id.0));
+            self.bury(&self.dirs.packages.join(&id.0));
         }
         Ok(())
     }
@@ -684,14 +714,12 @@ impl Plugins {
     /// storage goes with its rows, and the cache of it after them.
     fn drop_data_files(&self, id: &PluginId) -> Result<(), WireError> {
         self.secrets.delete_plugin(&id.0).map_err(super::secret_store::wire)?;
-        let _ = std::fs::remove_dir_all(self.dirs.data.join(&id.0));
+        self.bury(&self.dirs.data.join(&id.0));
         // Its backends' own folders hold what Deno keeps for it (its localStorage): the app's and every project's.
         let host = |name: &str| name == id.0 || name.strip_prefix(&id.0).is_some_and(|rest| rest.starts_with('@'));
         for entry in std::fs::read_dir(&self.dirs.hosts).into_iter().flatten().flatten() {
-            if entry.file_name().to_str().is_some_and(host)
-                && let Err(e) = remove_sealed(&entry.path())
-            {
-                eprintln!("plugin.uninstall: {} kept its backend's folder {}: {e}", id.0, entry.path().display());
+            if entry.file_name().to_str().is_some_and(host) {
+                self.bury(&entry.path());
             }
         }
         // Its log is its data too: the file and the one rotated before it.
@@ -725,6 +753,59 @@ fn provides(m: &Manifest, service: &str) -> bool {
 
 /// Removes a folder the daemon made read only (a backend's own folder): each folder gets its write bit back first, links
 /// never followed.
+impl Plugins {
+    /// `plugins/trash`: folders on their way out, beside the ones they came from (one file system, so a move is a
+    /// rename).
+    fn trash(&self) -> PathBuf {
+        self.dirs.staging.with_file_name("trash")
+    }
+
+    /// Takes `path` out of the way under the edit lock, a rename into the trash, so the delete itself runs once the
+    /// lock is let go ([`Self::empty_trash`]). One that cannot be moved is deleted here, as before.
+    fn bury(&self, path: &Path) {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        static BURIED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let Ok(meta) = std::fs::symlink_metadata(path) else { return };
+        if meta.is_dir() {
+            // A folder moved to another parent has its `..` rewritten: it must be writable itself (a backend's is
+            // sealed).
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+        }
+        let trash = self.trash();
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&trash);
+        let n = BURIED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let to = trash.join(format!("{when}-{n}-{name}"));
+        let gone = match std::fs::rename(path, &to) {
+            Ok(()) => {
+                self.doomed.lock().expect("doomed").push(to);
+                return;
+            }
+            Err(_) if meta.is_dir() => remove_sealed(path),
+            Err(_) => std::fs::remove_file(path),
+        };
+        if let Err(e) = gone {
+            eprintln!("plugins: {} stays: {e}", path.display());
+        }
+    }
+
+    /// Deletes what was moved into the trash; called with the edit lock let go.
+    fn empty_trash(&self) {
+        let doomed = std::mem::take(&mut *self.doomed.lock().expect("doomed"));
+        #[cfg(test)]
+        if !doomed.is_empty() {
+            let free = self.edits.try_lock().is_ok();
+            self.emptied_unlocked.lock().expect("emptied").push(free);
+        }
+        for path in doomed {
+            if let Err(e) = remove_sealed(&path) {
+                eprintln!("plugins: a removed folder stays in {}: {e}", path.display());
+            }
+        }
+    }
+}
+
 fn remove_sealed(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     /// How deep its folders are opened: what a backend writes there is its own, so a tree deeper than this (a plugin

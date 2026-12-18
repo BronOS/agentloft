@@ -583,3 +583,24 @@ fn a_sealed_folder_goes_and_one_too_deep_to_open_is_reported() {
     std::fs::set_permissions(&bottom, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::remove_dir_all(&deep).unwrap();
 }
+
+/// Deleting a plugin's data (an uninstall, or old data before another source installs the id) moves its folders out of
+/// the way under the edit lock and deletes them after the lock is let go: another change (turning a plugin on, a
+/// guest switch) never waits for a big delete.
+#[test]
+fn a_data_delete_happens_with_the_edit_lock_free() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let data = w.plugins.dirs().data.join("dev.a.b");
+    std::fs::create_dir_all(data.join("deep/er")).unwrap();
+    std::fs::write(data.join("deep/er/file"), "x").unwrap();
+    let host = w.plugins.dirs().hosts.join("dev.a.b@p_one");
+    std::fs::create_dir_all(host.join("deno")).unwrap();
+    w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
+    assert!(!data.exists() && !host.exists(), "its folders went");
+    let free = w.plugins.emptied_unlocked.lock().unwrap().clone();
+    assert!(!free.is_empty() && free.iter().all(|f| *f), "deleted with the lock free: {free:?}");
+    let trash = w.plugins.dirs().staging.with_file_name("trash");
+    assert_eq!(std::fs::read_dir(&trash).map(|d| d.count()).unwrap_or(0), 0, "nothing left in the trash");
+}
