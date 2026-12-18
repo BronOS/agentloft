@@ -3,12 +3,12 @@
 // from a guest does not hide its tab group's name (D59).
 
 import AxeBuilder from '@axe-core/playwright'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { Group, ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { expect, test, type Page } from '@playwright/test'
 import type { Daemon } from './fixture.ts'
-import { freshProject, guestClient } from './goals/layout-helpers.ts'
+import { freshProject, guestClient, open } from './goals/layout-helpers.ts'
 import {
   copyPlugin,
   gitPlugin,
@@ -130,6 +130,29 @@ for (const scheme of ['light', 'dark'] as const) {
     })
   })
 }
+
+test('a page that keeps taking the focus does not get the keys the owner types into a terminal', async ({ context, page }) => {
+  const typed = `${daemon.home}/harbor/typed.txt`
+  const argv = ['/bin/sh', '-c', `stty -echo; cat > ${typed}`]
+  const terminal = await open(owner, harbor, 'typing', { launch: { kind: 'command', argv } })
+  const zone = await openView(owner, harbor, 'zone', 'grabber', ['params={"grabFocus":true}'])
+  await signInTrusted(context, page, daemon)
+  await showProject(page, daemon, harbor)
+  await untilReady(page, zone)
+  const frame = page.locator(`[data-placement="${zone}"] iframe`).contentFrame()
+  await expect(frame.getByRole('textbox', { name: 'Grabbed keys' })).toBeAttached()
+
+  await page.getByRole('tab', { name: 'typing' }).click()
+  await page.locator('.xterm').first().click()
+  await page.waitForTimeout(300) // the page's timer runs every 100 ms: give it a few turns
+  await page.keyboard.type('typed-into-the-terminal', { delay: 30 })
+  await page.keyboard.press('Enter')
+
+  await expect(frame.getByRole('textbox', { name: 'Grabbed keys' })).toHaveValue('')
+  await expect.poll(() => (existsSync(typed) ? readFileSync(typed, 'utf8') : '')).toBe('typed-into-the-terminal\n')
+  await probeOk(owner, harbor, ['close-view', 'grabber'])
+  await owner.call('terminal.close', { terminal })
+})
 
 test('"Also delete its data and sign-ins" takes the secret with the plugin', async ({ context, page }) => {
   await owner.call('plugin.settings.set', { plugin: RUNTIME, key: 'token', value: 'qa-secret-1' })
