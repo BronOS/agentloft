@@ -100,6 +100,15 @@ impl OutsideRoots {
         out
     }
 
+    /// The one outside read, under both views; with no home to compare against (`HOME` unset or relative) every
+    /// outside read is refused: the home rules cannot be applied, so nothing is handed out (fails closed).
+    pub fn open(&self, path: &Path, fold_case: bool) -> Result<(File, PathBuf), Refusal> {
+        if self.home.is_none() {
+            return Err(Refusal::Outside);
+        }
+        open_outside(path, &self.envs(fold_case))
+    }
+
     /// The rule's two views: as spelled, and as resolved.
     pub fn envs(&self, fold_case: bool) -> [OutsideEnv<'_>; 2] {
         [
@@ -141,8 +150,7 @@ impl super::ports::Fence for FencePort {
     }
 
     fn outside(&self, path: &Path) -> Result<OwnedFd, agentloft_protocol::WireError> {
-        let envs = self.outside_roots().envs(cfg!(target_os = "macos"));
-        Ok(open_outside(path, &envs).map_err(Refusal::wire)?.0.into())
+        Ok(self.outside_roots().open(path, cfg!(target_os = "macos")).map_err(Refusal::wire)?.0.into())
     }
 }
 

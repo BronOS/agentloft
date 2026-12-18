@@ -320,6 +320,20 @@ fn the_outside_read_refuses_the_home_and_data_folder_by_either_name() {
     }
 }
 
+/// No home to compare against (`HOME` unset or relative): every outside read is refused, not handed out without the
+/// home rules.
+#[test]
+fn with_no_home_every_outside_read_is_refused() {
+    let w = World::new();
+    fs::write(w.base.join("notes.txt"), "notes").unwrap();
+    let data = w.base.join("data");
+    fs::create_dir(&data).unwrap();
+    let homeless = OutsideRoots::new(None, data.clone());
+    assert_eq!(homeless.open(&w.base.join("notes.txt"), false).err(), Some(Refusal::Outside));
+    let home = OutsideRoots::new(Some(w.base.clone()), data);
+    assert!(home.open(&w.base.join("notes.txt"), false).is_ok(), "with a home, the same file is read");
+}
+
 // ---- the property ----
 
 const NAMES: [&str; 5] = ["a", "b", "c", ".git", "GL"];
