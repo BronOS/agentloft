@@ -149,3 +149,21 @@ export default definePlugin({
     assert_eq!(ran.code, 0, "{}", String::from_utf8_lossy(&ran.stderr));
     assert_eq!(aloft::command::inert(&ran.stdout), "ok ]52;c;cHduZWQ=a b\n");
 }
+
+/// An error prints its one line and exits non-zero; usage is only for a usage mistake.
+#[test]
+fn an_error_is_one_line_without_usage() {
+    let folder = Folder::new();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_aloft"))
+        .arg("nosuch")
+        .env("AGENTLOFT_DATA_DIR", &folder.0)
+        .env_remove("AGENTLOFT_TOKEN")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(0), "{err}");
+    assert!(!err.contains("usage:"), "usage printed for an error: {err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    let usage = std::process::Command::new(env!("CARGO_BIN_EXE_aloft")).arg("Bad_Name").output().unwrap();
+    assert!(String::from_utf8_lossy(&usage.stderr).contains("usage:"), "a usage mistake still gets usage");
+}
