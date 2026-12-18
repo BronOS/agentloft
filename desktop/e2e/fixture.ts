@@ -56,9 +56,9 @@ export async function freePort(): Promise<number> {
   })
 }
 
-/** A daemon on the sandbox's data; it ends with the test (its stdin closes). */
-export async function daemon(sb: Sandbox, port: number): Promise<ChildProcess & { log(): string }> {
-  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin'], { env: sb.env, stdio: ['pipe', 'ignore', 'pipe'] })
+/** A daemon on the sandbox's data; it ends with the test (its stdin closes). `args` adds flags (`--plugin-test`). */
+export async function daemon(sb: Sandbox, port: number, args: string[] = []): Promise<ChildProcess & { log(): string }> {
+  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin', ...args], { env: sb.env, stdio: ['pipe', 'ignore', 'pipe'] })
   let err = ''
   child.stderr!.on('data', (b: Buffer) => (err += b.toString()))
   Object.assign(child, { log: () => err })
