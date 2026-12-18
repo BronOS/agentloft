@@ -30,6 +30,7 @@ pub fn build(
     hosts: Arc<dyn super::ports::Hosts>,
     effects: Arc<dyn super::ports::Effects>,
 ) -> Arc<dyn Views> {
+    let changes = hosts.changes();
     let live = live::Live::new(
         deps.placements.clone(),
         deps.records.clone(),
@@ -37,8 +38,11 @@ pub fn build(
         deps.model.clone(),
         deps.fanout.clone(),
         deps.clock.clone(),
-    );
-    Arc::new(live.with_effects(effects))
+    )
+    .with_effects(effects);
+    // A backend's restart reaches the windows (the page's onReconnect).
+    live.follow_hosts(changes);
+    Arc::new(live)
 }
 
 /// The host a place in the layout is, for a view; none for a leaf with no place.

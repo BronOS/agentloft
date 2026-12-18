@@ -13,11 +13,11 @@ use crate::handlers::overlay::SIZES;
 
 use agentloft_protocol::HostViewsPostParams;
 use agentloft_protocol::{
-    CallPayload, Effect, ErrorCode, HandleOutcome, HostState, HostViewsOpenParams, HostViewsOpenResult,
-    HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId, SubId, Target,
-    ViewAct, ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult, ViewChanged, ViewChangedData,
-    ViewDirtyParams, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewPostParams, ViewRemoved, ViewRemovedData,
-    ViewShownParams, WireError, Zone, reason,
+    CallPayload, Effect, ErrorCode, HandleOutcome, HostChangedData, HostState, HostStatus, HostViewsOpenParams,
+    HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId,
+    SubId, Target, ViewAct, ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult, ViewChanged,
+    ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewPostParams, ViewRemoved,
+    ViewRemovedData, ViewShownParams, WireError, Zone, reason,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -44,6 +44,7 @@ pub const MAX_META: usize = 120;
 /// The panel a zone view opens in when its manifest names none.
 pub const DEFAULT_ZONE: Zone = Zone::Right;
 
+#[derive(Clone)]
 pub struct Live {
     pub placements: Arc<dyn Placements>,
     pub records: Arc<dyn PluginRecords>,
@@ -112,6 +113,17 @@ fn words(raw: &str, max: usize, what: &str) -> Result<String, WireError> {
     Ok(clean)
 }
 
+/// What a window shows of a view's backend, from its host's state.
+fn backend_of(status: Option<&HostStatus>) -> agentloft_protocol::Backend {
+    match status {
+        Some(s) if s.state == HostState::Failed => agentloft_protocol::Backend::Stopped,
+        Some(s) if matches!(s.state, HostState::Starting | HostState::Stopping) && s.restarts > 0 => {
+            agentloft_protocol::Backend::Restarting
+        }
+        _ => agentloft_protocol::Backend::Up,
+    }
+}
+
 /// The backend a placement's view talks to: the app host, or its project's.
 fn host_key(record: &PluginRecord, project: Option<&ProjectId>) -> HostKey {
     let project = match record.scope() {
@@ -176,6 +188,35 @@ impl Live {
         }
     }
 
+    /// Follows the backends' state: each change reaches the windows as `view.changed` for every placement whose
+    /// backend it is, with the state the change carries (the page's onReconnect).
+    pub fn follow_hosts(&self, mut changes: tokio::sync::broadcast::Receiver<HostChangedData>) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let me = self.clone();
+        rt.spawn(async move {
+            loop {
+                let change = match changes.recv().await {
+                    Ok(change) => change,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                };
+                me.host_changed(&change);
+            }
+        });
+    }
+
+    fn host_changed(&self, change: &HostChangedData) {
+        let Some(record) = self.records.plugin(&change.plugin) else { return };
+        for r in self.placements.placements_of(&change.plugin) {
+            if host_key(&record, r.project.as_ref()).project != change.host.project {
+                continue;
+            }
+            if let Some(view) = self.info_as(&r, Some(&change.host)) {
+                broadcast::<ViewChanged>(&*self.fanout, &ViewChangedData { view });
+            }
+        }
+    }
+
     /// An instance started, ended, or was shown or hidden.
     fn tick(&self) {
         self.changes.send_modify(|n| *n = n.wrapping_add(1));
@@ -201,18 +242,17 @@ impl Live {
     }
 
     fn info(&self, r: &PlacementRecord) -> Option<ViewInfo> {
+        self.info_as(r, None)
+    }
+
+    /// [`Live::info`], with its backend's state as `known` says when given (a change being told), else as now.
+    fn info_as(&self, r: &PlacementRecord, known: Option<&HostStatus>) -> Option<ViewInfo> {
         let record = self.records.plugin(&r.plugin)?;
         let decl = record.manifest.contributes.views.iter().find(|d| d.id == r.view)?;
         let place = self.host_of(r)?;
         let key = host_key(&record, r.project.as_ref());
-        let status = self.hosts.status(&r.plugin).into_iter().find(|s| s.project == key.project);
-        let backend = match status {
-            Some(s) if s.state == HostState::Failed => agentloft_protocol::Backend::Stopped,
-            Some(s) if matches!(s.state, HostState::Starting | HostState::Stopping) && s.restarts > 0 => {
-                agentloft_protocol::Backend::Restarting
-            }
-            _ => agentloft_protocol::Backend::Up,
-        };
+        let now = || self.hosts.status(&r.plugin).into_iter().find(|s| s.project == key.project);
+        let backend = backend_of(known.cloned().or_else(now).as_ref());
         let dirty = !self.inner().instances.dirty(r.id).is_empty();
         Some(ViewInfo {
             placement: r.id,
