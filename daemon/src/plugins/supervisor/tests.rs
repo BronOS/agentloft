@@ -284,6 +284,66 @@ async fn a_call_ends_at_its_deadline_and_the_backend_hears_abort() {
     assert!(r.sup.pending(&r.key, aborted.lock().unwrap()[0]).is_none(), "no longer pending");
 }
 
+/// A call that arrives while an idle backend is stopping waits for the stop, then starts it again.
+#[tokio::test(start_paused = true)]
+async fn a_call_during_an_idle_stop_starts_the_backend_again() {
+    let stopping = Arc::new(Mutex::new(false));
+    let seen = stopping.clone();
+    let r = rig(Script::on(move |_, c| match c.what {
+        // The stop hook takes its whole grace.
+        CallPayload::Stop { .. } => {
+            *seen.lock().unwrap() = true;
+            Act::Ignore
+        }
+        _ => Act::Reply(Ok(json!({"ok": true}))),
+    }));
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    until(&r, HostState::Stopping).await;
+    assert!(*stopping.lock().unwrap());
+    let answer = r.sup.call(r.key.clone(), action(), None, Instant::now() + Duration::from_secs(30)).await.unwrap();
+    assert_eq!(answer, json!({"ok": true}));
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+    assert_eq!(state(&r), HostState::Ready);
+}
+
+/// A caller that gives up (its future dropped: cancelled, or its connection gone) leaves no pending call, and the
+/// backend hears `abort` for it.
+#[tokio::test(start_paused = true)]
+async fn a_call_given_up_is_aborted_at_the_backend() {
+    let (aborted, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let (seen, asked) = (aborted.clone(), calls.clone());
+    let r = rig(Script::on(move |_, c| match c.what {
+        CallPayload::Action { .. } => {
+            asked.lock().unwrap().push(c.call);
+            Act::Ignore
+        }
+        CallPayload::Abort { call } => {
+            seen.lock().unwrap().push(call);
+            Act::Ignore
+        }
+        _ => Act::Reply(Ok(json!({}))),
+    }));
+    let sup = r.sup.clone();
+    let key = r.key.clone();
+    let call = tokio::spawn(async move { sup.call(key, action(), None, soon()).await });
+    for _ in 0..1000 {
+        if !calls.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let id = calls.lock().unwrap()[0];
+    call.abort();
+    for _ in 0..1000 {
+        if !aborted.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(*aborted.lock().unwrap(), vec![id]);
+    assert!(r.sup.status(&r.key.plugin)[0].holds.iter().all(|h| h.kind != "call"), "no call holds it");
+}
+
 #[tokio::test(start_paused = true)]
 async fn hold_cap() {
     let r = rig(Script::default());
