@@ -86,7 +86,7 @@ async fn with_reach_plugin(d: &Daemon, folder: &std::path::Path, capabilities: V
 }
 
 /// A backend granted its project's folder reads and writes there, and nothing beside it: not by `..`, not through a
-/// link out, not the deny list, not the secrets outside under core's rule. Each refusal leaves the disk as it was.
+/// link out, not the deny list, not a file beside it without `files.outside`. Each refusal leaves the disk as it was.
 #[tokio::test]
 #[ignore = "needs a running plugin backend"]
 async fn a_backend_reaches_its_project_and_nothing_beside_it() {
@@ -100,35 +100,31 @@ async fn a_backend_reaches_its_project_and_nothing_beside_it() {
     std::fs::write(work.join(".git/config"), "[core]").unwrap();
     std::fs::write(beside.join("secret.txt"), "no").unwrap();
     std::os::unix::fs::symlink(&beside, work.join("out")).unwrap();
-    let project =
-        with_reach_plugin(&d, &work, json!({"files": [{"root": "$project", "access": "write"}], "protocol": []})).await;
-    let root = json!({"kind": "project", "project": project});
-    let call = |method: &'static str, params: Value| {
-        let (d, project) = (&d, project.clone());
-        async move { plugins::reach(d, &project, method, params).await }
-    };
+    let project = with_reach_plugin(&d, &work, json!({"files": [{"root": "$project", "access": "write"}]})).await;
 
-    let read = call("host.files.read", json!({"root": root, "path": "inside.txt"})).await;
-    assert_eq!(read["result"]["bytes"], "aGk=", "{read}");
-    let wrote = call("host.files.write", json!({"root": root, "path": "new.txt", "bytes": "aGk="})).await;
+    let read = plugins::reach(&d, &project, "files.read", json!(["inside.txt"])).await;
+    assert_eq!(read["result"]["bytes"]["utf8"], "hi", "{read}");
+    let wrote = plugins::reach(&d, &project, "files.write", json!(["new.txt", "hi"])).await;
     assert!(wrote.get("result").is_some(), "{wrote}");
     assert_eq!(std::fs::read(work.join("new.txt")).unwrap(), b"hi");
 
-    for (method, params) in [
-        ("host.files.read", json!({"root": root, "path": "../beside/secret.txt"})),
-        ("host.files.read", json!({"root": root, "path": "out/secret.txt"})),
-        ("host.files.read", json!({"root": root, "path": beside.join("secret.txt")})),
-        ("host.files.write", json!({"root": root, "path": "out/planted.txt", "bytes": "aGk="})),
-        ("host.files.write", json!({"root": root, "path": ".git/config", "bytes": "aGk="})),
-        ("host.files.rename", json!({"root": root, "from": "inside.txt", "to": "out/moved.txt"})),
-        ("host.files.remove", json!({"root": root, "path": "out"})),
-        ("host.files.readOutside", json!({"path": beside.join("secret.txt")})),
+    let secret = beside.join("secret.txt").display().to_string();
+    for (call, args) in [
+        ("files.read", json!(["../beside/secret.txt"])),
+        ("files.read", json!(["out/secret.txt"])),
+        ("files.read", json!([secret])),
+        ("files.write", json!(["out/planted.txt", "hi"])),
+        ("files.write", json!([".git/config", "hi"])),
+        ("files.rename", json!(["inside.txt", "out/moved.txt"])),
+        ("files.remove", json!(["out/secret.txt"])),
+        ("files.readOutside", json!([secret])),
     ] {
-        let answer = call(method, params.clone()).await;
-        assert!(answer.get("result").is_none(), "{method} {params} reached: {answer}");
-        assert!(answer["error"]["code"].is_string(), "{method} {params}: {answer}");
+        let answer = plugins::reach(&d, &project, call, args.clone()).await;
+        assert!(answer.get("result").is_none(), "{call} {args} reached: {answer}");
+        assert!(answer["error"]["code"].is_string(), "{call} {args}: {answer}");
     }
     assert!(!beside.join("planted.txt").exists() && !beside.join("moved.txt").exists());
+    assert!(beside.join("secret.txt").exists());
     assert_eq!(std::fs::read(work.join(".git/config")).unwrap(), b"[core]");
     assert!(work.join("inside.txt").exists() && work.join("out").is_symlink());
 }
@@ -148,7 +144,7 @@ async fn a_fetch_reaches_only_public_addresses() {
     let d = plugins::start(&folder.0, json!({}));
     let project = with_reach_plugin(&d, &folder.0, caps.clone()).await;
     for url in [format!("http://{at}/"), format!("http://localhost:{}/", at.port()), "http://[::1]:9/".into()] {
-        let answer = plugins::reach(&d, &project, "host.net.fetchPublic", json!({"url": url})).await;
+        let answer = plugins::reach(&d, &project, "net.fetchPublic", json!([url])).await;
         assert_eq!(answer["error"]["code"], "refused", "{url}: {answer}");
     }
     drop(d);
@@ -156,6 +152,7 @@ async fn a_fetch_reaches_only_public_addresses() {
     let folder = Folder::new("reach-fetch-allowed");
     let d = plugins::start(&folder.0, json!({"netAllow": [at.to_string()]}));
     let project = with_reach_plugin(&d, &folder.0, caps).await;
-    let answer = plugins::reach(&d, &project, "host.net.fetchPublic", json!({"url": format!("http://{at}/")})).await;
+    let answer = plugins::reach(&d, &project, "net.fetchPublic", json!([format!("http://{at}/")])).await;
     assert_eq!(answer["result"]["status"], 200, "{answer}");
+    assert_eq!(answer["result"]["bytes"]["utf8"], "public bytes", "{answer}");
 }

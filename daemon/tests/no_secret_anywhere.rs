@@ -150,7 +150,7 @@ async fn an_oauth_sign_in_leaves_no_refresh_token_anywhere() {
     // The command runs for the asker, so the page opens in the asker's client: follow it as a browser would.
     let provider = json!({"authUrl": format!("http://{at}/auth"), "tokenUrl": format!("http://{at}/token"),
         "clientId": "c1", "clientSecret": "CLIENT-SECRET-NOSECRET-2b", "scopes": ["mail"]});
-    let argv = ["host.oauth.authorize".to_string(), json!({"provider": provider}).to_string()];
+    let argv = ["oauth.authorize".to_string(), json!([provider]).to_string()];
     let run = json!({"type": "request", "id": 9000, "method": "command.run",
         "params": {"run": 1, "name": "reach", "argv": argv, "cwd": "/", "project": project}});
     futures_util::SinkExt::send(&mut asker.ws, tokio_tungstenite::tungstenite::Message::text(run.to_string()))
