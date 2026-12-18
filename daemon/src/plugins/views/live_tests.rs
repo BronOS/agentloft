@@ -628,6 +628,45 @@ fn post(
         .expect("a scripted backend answers at once")
 }
 
+/// Should 6: a page's message never reaches a run before the page does. A page whose backend does not know it yet
+/// (its connect failed, or its run ended) is connected first, then its message follows.
+#[tokio::test]
+async fn a_message_from_a_page_its_run_does_not_know_is_sent_after_its_connect() {
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    w.hosts.reply("view.connect", Err(agentloft_protocol::WireError::new(ErrorCode::Unavailable, "down")));
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    settle().await;
+    w.hosts.reply("view.connect", Ok(serde_json::Value::Null));
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let before = calls(&w).len();
+    let p = agentloft_protocol::ViewPostParams {
+        placement,
+        instance: mine.instance,
+        data: serde_json::json!({"hi": 1}),
+        gesture: false,
+        req: None,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    w.views.post(ConnectionId(1), p, deadline).await.unwrap();
+    let after: Vec<CallPayload> = calls(&w).into_iter().skip(before).collect();
+    assert!(
+        matches!(after.as_slice(), [CallPayload::ViewConnect { instance, .. }, CallPayload::ViewMessage { .. }] if *instance == mine.instance),
+        "{after:?}"
+    );
+    // Known now: the next message goes alone.
+    let p = agentloft_protocol::ViewPostParams {
+        placement,
+        instance: mine.instance,
+        data: serde_json::json!({"hi": 2}),
+        gesture: false,
+        req: None,
+    };
+    w.views.post(ConnectionId(1), p, deadline).await.unwrap();
+    assert!(matches!(calls(&w).last(), Some(CallPayload::ViewMessage { .. })));
+    assert_eq!(calls(&w).len(), before + 3);
+}
+
 #[tokio::test]
 async fn a_post_reaches_the_backend_with_its_pages_from() {
     let w = world();

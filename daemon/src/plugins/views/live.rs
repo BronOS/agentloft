@@ -354,6 +354,14 @@ impl Live {
     /// drops notifications, so once the connect is answered what changed meanwhile follows: a page gone is
     /// disconnected, one shown or hidden is told so. A failed connect is tried again by the next run that is ready.
     fn connect(&self, key: &HostKey, instance: InstanceId) {
+        if let Some(linking) = self.linking(key, instance) {
+            tokio::spawn(linking);
+        }
+    }
+
+    /// [`connect`](Self::connect)'s work, as a future the caller runs: `None` when a connect is already on its way or
+    /// failed at once.
+    fn linking(&self, key: &HostKey, instance: InstanceId) -> Option<BoxFuture<'static, ()>> {
         let found = {
             let mut inner = self.inner();
             inner.last_link += 1;
@@ -368,17 +376,17 @@ impl Live {
                 _ => None,
             }
         };
-        let Some((placement, from, shown, guest, attempt)) = found else { return };
+        let (placement, from, shown, guest, attempt) = found?;
         let r = self.placements.placement(placement);
         let host = r.as_ref().and_then(|r| self.host_of(r));
         let (Some(r), Some(host), Some(from)) = (r, host, from) else {
             self.link_failed(instance, attempt);
-            return;
+            return None;
         };
         let params = if guest { None } else { r.params.clone() };
         let what = CallPayload::ViewConnect { instance, placement, view: r.view.clone(), host, params, shown };
         let (me, key) = (self.clone(), key.clone());
-        tokio::spawn(async move {
+        Some(Box::pin(async move {
             let answered =
                 me.hosts.call(key.clone(), what, Some(from), Instant::now() + CONNECT_DEADLINE).await.is_ok();
             let unheld = me.inner().instances.by_id(instance).is_some_and(|i| i.hold.is_none());
@@ -411,7 +419,7 @@ impl Live {
                 Some(Some(false)) if shown => me.hosts.notify(&key, CallPayload::ViewHidden { instance }, None),
                 _ => {}
             }
-        });
+        }))
     }
 
     fn link_failed(&self, instance: InstanceId, attempt: u64) {
@@ -948,10 +956,10 @@ impl Views for Live {
             message_rules(&p.data)?;
             let r = self.placements.placement(p.placement).ok_or_else(|| refused("no such placement"))?;
             let record = self.records.plugin(&r.plugin).ok_or_else(|| refused("no such placement"))?;
-            let from = self.with_mine(connection, p.placement, p.instance, |i| i.from.clone())?;
-            Ok((host_key(&record, r.project.as_ref()), from))
+            let (from, known) = self.with_mine(connection, p.placement, p.instance, |i| (i.from.clone(), i.link))?;
+            Ok((host_key(&record, r.project.as_ref()), from, known))
         })();
-        let (key, from) = match checked {
+        let (key, from, known) = match checked {
             Ok(v) => v,
             Err(e) => return std::future::ready(Err(e)).boxed(),
         };
@@ -961,8 +969,17 @@ impl Views for Live {
         // A plain message waits at most 10 s for the handler; a request, the page's own deadline (S26).
         let deadline = if p.req.is_some() { deadline } else { deadline.min(Instant::now() + MESSAGE_DEADLINE) };
         let what = CallPayload::ViewMessage { instance: p.instance, data: p.data, gesture: p.gesture, req: p.req };
-        let call = self.hosts.call(key, what, from, deadline);
-        async move { call.await.map(|_| ()) }.boxed()
+        // A run that does not know the page yet is told it first (should 6): the message would start a cold
+        // backend, and reach it before the connect its ready sends.
+        let linking = if known == Link::None { self.linking(&key, p.instance) } else { None };
+        let hosts = self.hosts.clone();
+        async move {
+            if let Some(linking) = linking {
+                linking.await;
+            }
+            hosts.call(key, what, from, deadline).await.map(|_| ())
+        }
+        .boxed()
     }
 
     fn deliver(&self, by: &HostKey, p: HostViewsPostParams) -> Result<(), WireError> {
