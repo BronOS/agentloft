@@ -126,6 +126,8 @@ const settings: Settings = {
   overlaySize: 80,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
+  pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
+  pluginKeys: [],
 }
 const answer = (m: string) => (m === 'agents.list' ? { agents } : undefined)
 

@@ -19,6 +19,8 @@ const settings: Settings = {
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
+  pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
+  pluginKeys: [],
 }
 
 const menu = () => screen.getByRole('combobox', { name: 'When a program exits' }) as HTMLSelectElement

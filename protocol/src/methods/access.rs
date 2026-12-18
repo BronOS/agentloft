@@ -233,7 +233,7 @@ impl Method for AccessWindowTicket {
 }
 
 /// What a person allowed in the system's own dialog.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Approve {
     /// Pairing a device, or opening sign-in on this machine.
@@ -241,6 +241,20 @@ pub enum Approve {
     /// Inviting a guest into this project, to watch these tabs, with a link good for this long: what the dialog said,
     /// compared whole with the `access.invite` call (`tabs` as a set). The guest's name is not part of it.
     Invite { project: ProjectId, scope: ScopeKind, tabs: Vec<TerminalId>, expires: InviteExpiry },
+    /// Installing or updating a staged plugin: the stage and the manifest the dialog worded.
+    #[serde(rename_all = "camelCase")]
+    Install { stage: crate::plugin::StageId, manifest_hash: String },
+    /// Saving a setting that grants (a folder, a program, a host): compared whole with the `plugin.settings.grant` call.
+    SettingsGrant {
+        plugin: crate::plugin::PluginId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project: Option<ProjectId>,
+        key: String,
+        value: serde_json::Value,
+    },
+    /// Letting a project's guests see a plugin.
+    Visibility { plugin: crate::plugin::PluginId, project: ProjectId },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

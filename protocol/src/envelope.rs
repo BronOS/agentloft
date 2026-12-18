@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::methods::{DeviceId, GuestId, LayoutRefusal, ProjectId, TerminalId};
+use crate::plugin::PluginId;
 
 /// From a client to the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -13,14 +14,20 @@ use crate::methods::{DeviceId, GuestId, LayoutRefusal, ProjectId, TerminalId};
 pub enum ClientMessage {
     /// The first frame. `token` is the credential; the daemon decides the principal from it, never from
     /// anything a later frame says.
-    Hello {
-        token: String,
-        protocol: u32,
-    },
+    Hello { token: String, protocol: u32 },
     Request {
         id: u32,
         method: String,
         params: serde_json::Value,
+        /// A plugin's backend only: the pending call this request acts for; the daemon applies that cause's narrower
+        /// rights. From any other connection, or naming no call pending to that backend, the request is refused.
+        #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "for")]
+        cause: Option<u32>,
+        /// How long the caller waits for a call that may take time; it only narrows the method's own limit.
+        #[serde(default, rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "timeoutMs")]
+        timeout_ms: Option<u32>,
     },
 }
 
@@ -75,6 +82,20 @@ pub enum PrincipalKind {
     LocalShell,
     /// `aloft` from inside a terminal the daemon started, in that terminal's project.
     Agent { terminal: TerminalId, project: ProjectId },
+    /// A plugin's backend, on its own link; a project-scoped one names its project.
+    Plugin {
+        plugin: PluginId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project: Option<ProjectId>,
+    },
+    /// `aloft` inside a program a plugin started: it acts as that plugin, for its commands only.
+    PluginChild {
+        plugin: PluginId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project: Option<ProjectId>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -99,6 +120,13 @@ pub enum ErrorCode {
     Failed,
     /// The terminal's input queue is full: the keys were not written. The program is not reading its input.
     InputFull,
+    /// No answer within the call's deadline.
+    Timeout,
+    /// The call was given up (by its caller, or because its plugin was turned off).
+    Cancelled,
+    /// What the call needs is not there now (a plugin's backend down, a part not built, a locked store); `reason`
+    /// says which.
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -114,11 +142,20 @@ pub struct WireError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub refusal: Option<LayoutRefusal>,
+    /// A word a program can match (`notBuilt`, `locked`, `backendDown`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
 }
 
 impl WireError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> WireError {
-        WireError { code, message: message.into(), retry_ms: None, refusal: None }
+        WireError { code, message: message.into(), retry_ms: None, refusal: None, reason: None }
+    }
+
+    /// The same error with a `reason`.
+    pub fn because(self, reason: impl Into<String>) -> WireError {
+        WireError { reason: Some(reason.into()), ..self }
     }
 
     /// `failed` with the reason a layout change was refused.

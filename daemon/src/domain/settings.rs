@@ -61,7 +61,51 @@ pub fn defaults() -> Settings {
         overlay_size: 90,
         key_preset: KeyPreset { mac: Preset::Cmd, other: Preset::Ctrl },
         when_app_quits: WhenAppQuits::Keep,
+        plugin_index: PLUGIN_INDEX.into(),
+        plugin_keys: Vec::new(),
     }
+}
+
+/// The plugin index a new install reads.
+pub const PLUGIN_INDEX: &str = "https://github.com/BronOS/agentloft-plugins";
+/// The longest index address kept.
+const MAX_INDEX_URL: usize = 512;
+/// The most keys a person may give plugins' actions.
+const MAX_PLUGIN_KEYS: usize = 200;
+
+/// The index is a public https address, one line.
+pub(crate) fn plugin_index_ok(url: &str) -> Result<(), DomainError> {
+    let ok = url.len() <= MAX_INDEX_URL
+        && url.strip_prefix("https://").is_some_and(|rest| !rest.is_empty())
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    if ok {
+        Ok(())
+    } else {
+        Err(DomainError::Invalid(format!("pluginIndex is an https:// address of at most {MAX_INDEX_URL} characters")))
+    }
+}
+
+/// At most [`MAX_PLUGIN_KEYS`], one action a chord and one chord an action.
+pub(crate) fn plugin_keys_ok(keys: &[agentloft_protocol::PluginKey]) -> Result<(), DomainError> {
+    let invalid = |why: &str| Err(DomainError::Invalid(why.into()));
+    if keys.len() > MAX_PLUGIN_KEYS {
+        return invalid("too many plugin keys");
+    }
+    let mut chords = std::collections::BTreeSet::new();
+    let mut actions = std::collections::BTreeSet::new();
+    for k in keys {
+        if k.plugin.0.is_empty() || k.plugin.0.len() > 64 || k.action.is_empty() || k.action.len() > 40 {
+            return invalid("a plugin key names a plugin and an action");
+        }
+        let s = &k.shortcut;
+        if s.code.is_empty() || s.code.len() > 32 || !chords.insert((s.code.clone(), s.ctrl, s.alt, s.shift, s.meta)) {
+            return invalid("one action a chord");
+        }
+        if !actions.insert((k.plugin.clone(), k.action.clone())) {
+            return invalid("one chord an action");
+        }
+    }
+    Ok(())
 }
 
 /// The quick terminal as seeded: the login shell, over the window, on Ctrl+`.
@@ -212,6 +256,8 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::OverlaySize(v) => s.overlay_size = v,
         SettingChange::KeyPreset(v) => s.key_preset = v,
         SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
+        SettingChange::PluginIndex(v) => s.plugin_index = v,
+        SettingChange::PluginKeys(v) => s.plugin_keys = v,
     }
 }
 
@@ -234,6 +280,8 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
             invalid("overlaySize is 100, 90, 80, 70 or 60".into())
         }
         SettingChange::NewTabMenu(entries) => menu_ok(entries, &|p| m.project(p).is_some()),
+        SettingChange::PluginIndex(url) => plugin_index_ok(url),
+        SettingChange::PluginKeys(keys) => plugin_keys_ok(keys),
         SettingChange::NewTabDefault(id) => {
             if id != SHELL && !m.settings.new_tab_menu.iter().any(|e| &e.id == id) {
                 return invalid(format!("no menu entry {id}"));
