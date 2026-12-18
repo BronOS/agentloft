@@ -2,6 +2,7 @@
 // main, which answers only this window's own top frame at the daemon's origin. Nothing else of Electron or Node.
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { mainError } from './errors.ts'
 
 /** Whether some frame inside the page, at any depth, shares the page's origin. Such a frame reaches this bridge as
  * `parent.agentloft` or `top.agentloft`, and main sees the call come from the top frame, so the bridge answers
@@ -23,7 +24,7 @@ export function sameOriginFrame(w: Window): boolean {
 const call = (verb: string, ...args: unknown[]) =>
   sameOriginFrame(window)
     ? Promise.reject(new Error('the bridge answers nothing while a frame shares the page'))
-    : ipcRenderer.invoke(`agentloft:${verb}`, ...args)
+    : ipcRenderer.invoke(`agentloft:${verb}`, ...args).catch((e: unknown) => Promise.reject(mainError(e)))
 
 function listen<T>(channel: string) {
   return (cb: (value: T) => void): (() => void) => {

@@ -165,3 +165,16 @@ export function confirmWiden(
   if (!words) return Promise.resolve(false)
   return ask(dialog, w, { ...words, yes: 'Allow', no: 'Don’t Allow' }, mac)
 }
+
+/** What main reads to word its dialog, from the daemon or its own model. A read that fails or finds nothing is a
+ * failure the window shows, never a quiet no: null from `widen` means only that the person said no. */
+export async function readForDialog<T>(what: string, read: () => Promise<T | null> | T | null): Promise<T> {
+  let found: T | null
+  try {
+    found = await read()
+  } catch (e) {
+    throw new Error(`agentloft could not read ${what}: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (found === null) throw new Error(`agentloft could not read ${what}`)
+  return found
+}

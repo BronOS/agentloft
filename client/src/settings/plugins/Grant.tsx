@@ -12,7 +12,7 @@ import type { Permission, PluginApi } from './shapes.ts'
 
 export type GrantConfirm = ((what: Extract<Approve, { kind: 'settingsGrant' }>) => Promise<string | null>) | null
 
-const systemConfirm: GrantConfirm = bridge ? (what) => bridge!.confirmWiden(what).catch(() => null) : null
+const systemConfirm: GrantConfirm = bridge ? (what) => bridge!.confirmWiden(what) : null
 
 export function GrantDialog({
   plugin,
