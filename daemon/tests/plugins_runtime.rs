@@ -202,3 +202,32 @@ async fn a_hosts_stderr_goes_only_to_its_log() {
     }
     assert!(in_logs, "no file under {} holds it", logs.display());
 }
+
+/// A program the plugin runs finds the daemon's socket the way `aloft` does (`<AGENTLOFT_DATA_DIR>/run/aloft.sock`): it
+/// exists, and fits a socket address, with a data folder as long as a socket still allows.
+#[tokio::test]
+async fn a_child_finds_the_daemons_socket() {
+    // The data folder's own socket path is close to the 103-byte limit: anything under it would not fit.
+    let folder = Folder::new("rt-socket-with-a-long-data-folder-name");
+    let d = plugins::start(&folder.0, json!({}));
+    let ours = d.data.join("run/aloft.sock").as_os_str().len();
+    assert!((85..=103).contains(&ours), "the test's own socket path is {ours} bytes");
+    let project = with_bench_plugin(&d, &folder.0.join("work")).await;
+    let manifest = plugin_dir(&d).join("plugin.json");
+    let mut asked: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    asked["capabilities"] = json!({"run": ["/bin/sh"]});
+    std::fs::write(&manifest, asked.to_string()).unwrap();
+    let mut owner = plugins::owner(&d).await;
+    let staged = owner.call("plugin.stage", json!({"source": {"kind": "update", "plugin": PLUGIN}})).await;
+    let approved = owner.call("plugin.approve", json!({"stage": staged["result"]["stage"]})).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    restart(&d, &project).await;
+
+    let script = r#"s="$AGENTLOFT_DATA_DIR/run/aloft.sock"; printf '%s %s' "${#s}" "$(test -S "$s" && echo socket || echo none)""#;
+    let answer = verb(&d, &project, "exec", &json!(["/bin/sh", "-c", script]).to_string()).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    let out = answer["value"]["stdout"].as_str().unwrap_or_default().to_string();
+    let (len, kind) = out.split_once(' ').unwrap_or_else(|| panic!("{answer}"));
+    assert!(len.parse::<usize>().unwrap() <= 103, "the child's socket path is {len} bytes: {answer}");
+    assert_eq!(kind, "socket", "{answer}");
+}

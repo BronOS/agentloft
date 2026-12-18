@@ -153,7 +153,6 @@ fn cwd_of(s: &State, key: &HostKey, project: Option<&ProjectId>, cwd: Option<&Ro
 struct Ready {
     key: HostKey,
     program: Program,
-    data: PathBuf,
     env: BTreeMap<String, String>,
 }
 
@@ -172,10 +171,8 @@ async fn ready(
     let granted = setting_programs(s, &key, project);
     let path = resolve(&record, &granted, name, base, &fenced(s, &record))?;
     let cwd = cwd_of(s, &key, project, cwd)?;
-    let data =
-        s.plugins.registry.data_dir(&key.plugin, key.project.as_ref()).ok_or_else(|| refused("no data folder"))?;
     let program = Program { path, args: argv[1..].to_vec(), cwd, env: Vec::new(), stdin: false };
-    Ok(Ready { key, program, data, env: env.unwrap_or_default() })
+    Ok(Ready { key, program, env: env.unwrap_or_default() })
 }
 
 fn child_identity(key: &HostKey, child: ChildId) -> Identity {
@@ -192,7 +189,9 @@ fn env_for(
     let (_, tokens) = s.plugins.work.programs()?;
     let token =
         tokens.mint_for(child_identity(&r.key, child), child.0).map_err(|e| WireError::new(ErrorCode::Failed, e))?;
-    child_env(base, &r.env, &token, &r.data).map_err(|e| WireError::new(ErrorCode::BadParams, e.to_string()))
+    // The daemon's data folder, not the plugin's: `aloft` in the program reaches the daemon's socket under it.
+    let data = s.plugins.work.data_dir()?;
+    child_env(base, &r.env, &token, data).map_err(|e| WireError::new(ErrorCode::BadParams, e.to_string()))
 }
 
 async fn spawn(
