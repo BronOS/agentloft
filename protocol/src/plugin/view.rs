@@ -1,0 +1,689 @@
+//! Views: a plugin's pages, placed in a project (a tab, a zone, a slot, an overlay) or on its settings page, each shown in
+//! a sandboxed frame with a channel to its backend through the client and the daemon. Also a backend's terminals and
+//! links, which share the views' rules for clients and gestures.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::{CallFrom, FileRoot, InstanceId, OverlayData, PlacementId, PluginId, SubId, SubResult, ViewHost};
+use crate::capability::Target;
+use crate::methods::{CoreIcon, Empty, Launch, ProjectId, Shortcut, TerminalId};
+
+/// Whether the plugin's backend answers its views now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Backend {
+    Up,
+    Restarting,
+    Stopped,
+}
+
+/// A placement as clients draw it. Never carries the opener's `params`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewInfo {
+    pub placement: PlacementId,
+    /// Absent for a plugin's settings view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    pub plugin: PluginId,
+    /// Core chrome names the plugin on every view, guests' included (they get no plugin list).
+    pub plugin_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plugin_icon: Option<CoreIcon>,
+    /// The view's id in the manifest.
+    pub view: String,
+    /// Where it is now.
+    pub place: ViewHost,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub meta: Option<String>,
+    pub backend: Backend,
+    /// Some client marks it changed.
+    pub dirty: bool,
+    /// The hosts its manifest lists ("Move to…" offers these).
+    pub hosts: Vec<ViewHost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overlay_type: Option<OverlayData>,
+    /// The plugin that opened it, when it is a typed overlay another plugin opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub opener: Option<PluginId>,
+}
+
+// ---- owner side: the view channel ------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewAttachParams {
+    pub placement: PlacementId,
+}
+
+/// This connection's instance of a placement: the URL its frame loads (under a ticket) and the nonce its `al-ready`
+/// must carry.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewAttachResult {
+    pub instance: InstanceId,
+    pub url: String,
+    pub nonce: String,
+    /// The opener's params: an owner's instance only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub params: Option<serde_json::Value>,
+    pub from: CallFrom,
+}
+
+method!(
+    ViewAttach,
+    "view.attach",
+    "Attach this connection to a placement: an instance, the URL its frame loads and the nonce of its first message.",
+    ViewUse,
+    ViewAttachParams => ViewAttachResult,
+    |p| Target::View(p.placement)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewInstanceParams {
+    pub placement: PlacementId,
+    pub instance: InstanceId,
+}
+
+method!(
+    ViewDetach,
+    "view.detach",
+    "End this connection's instance of a placement.",
+    ViewUse,
+    ViewInstanceParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+method!(
+    ViewLeft,
+    "view.left",
+    "The instance's frame loaded a second page (it navigated itself): the instance ends.",
+    ViewUse,
+    ViewInstanceParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewShownParams {
+    pub placement: PlacementId,
+    pub instance: InstanceId,
+    pub shown: bool,
+}
+
+method!(
+    ViewShownSet,
+    "view.shown",
+    "The instance became visible or hidden in this client.",
+    ViewUse,
+    ViewShownParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewPostParams {
+    pub placement: PlacementId,
+    pub instance: InstanceId,
+    pub data: serde_json::Value,
+    /// The client's own reading of a recent user activation in the frame.
+    pub gesture: bool,
+    /// A request: the backend's answer comes back as `view.message` with `re`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub req: Option<u32>,
+}
+
+method!(
+    ViewPost,
+    "view.post",
+    "A page's message to its backend; answered when the backend's handler returns.",
+    ViewUse,
+    ViewPostParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewDirtyParams {
+    pub placement: PlacementId,
+    pub instance: InstanceId,
+    pub dirty: bool,
+}
+
+method!(
+    ViewDirty,
+    "view.dirty",
+    "The page has unsaved changes in this client (core asks before closing it).",
+    ViewUse,
+    ViewDirtyParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+/// What a page asks core to do for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ViewAct {
+    /// Open an `http(s)` address in the person's browser.
+    Open { url: String },
+    /// Put text on the clipboard (at most 1 MiB).
+    Copy { text: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewActParams {
+    pub placement: PlacementId,
+    pub instance: InstanceId,
+    pub act: ViewAct,
+    pub gesture: bool,
+}
+
+method!(
+    ViewActCall,
+    "view.act",
+    "A page asks for a link or the clipboard; needs a gesture within 2 s, else the one-click notice.",
+    ViewUse,
+    ViewActParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewAnswerCloseParams {
+    pub placement: PlacementId,
+    pub ask: u32,
+    pub close: bool,
+}
+
+method!(
+    ViewAnswerClose,
+    "view.answerClose",
+    "The person's answer to closing a view with unsaved changes.",
+    ViewUse,
+    ViewAnswerCloseParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ViewCloseParams {
+    pub project: ProjectId,
+    pub placement: PlacementId,
+}
+
+method!(
+    ViewClose,
+    "view.close",
+    "Close a view's placement (a person's ✕).",
+    LayoutEdit,
+    ViewCloseParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+// ---- events ----------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ViewChangedData {
+    pub view: ViewInfo,
+}
+
+event!(
+    ViewChanged,
+    "view.changed",
+    "A placement was opened or changed (never its params).",
+    ViewUse,
+    ViewChangedData,
+    |d| Target::View(d.view.placement)
+);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ViewRemovedData {
+    pub project: ProjectId,
+    pub placement: PlacementId,
+}
+
+event!(ViewRemoved, "view.removed", "A placement was closed.", ViewUse, ViewRemovedData, |d| {
+    Target::Project(d.project.clone())
+});
+
+/// A backend's message to one instance (directed to that instance's connection).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ViewMessageData {
+    pub placement: PlacementId,
+    pub instance: InstanceId,
+    pub data: serde_json::Value,
+    /// The page's request this answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub re: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<super::AgentloftError>,
+}
+
+event!(
+    ViewMessage,
+    "view.message",
+    "A backend's message to one instance of its view.",
+    ViewUse,
+    ViewMessageData,
+    |d| Target::View(d.placement)
+);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ViewAskCloseData {
+    pub placement: PlacementId,
+    pub ask: u32,
+}
+
+event!(
+    ViewAskClose,
+    "view.askClose",
+    "Ask this client whether to close a view it marks changed.",
+    ViewUse,
+    ViewAskCloseData,
+    |d| Target::View(d.placement)
+);
+
+/// What core does in a client for a plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Effect {
+    Open { url: String },
+    Copy { text: String },
+    Focus { placement: PlacementId },
+    Reveal { target: RevealTarget },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RevealTarget {
+    Terminal(TerminalId),
+    Placement(PlacementId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ClientEffectData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub placement: Option<PlacementId>,
+    pub plugin: PluginId,
+    pub effect: Effect,
+    /// The daemon's verdict: a gesture came within 2 s, so the client acts at once; else it shows the one-click notice.
+    pub click: bool,
+}
+
+event!(
+    ClientEffect,
+    "client.effect",
+    "Do something in this client for a plugin (a link, the clipboard, focus).",
+    Connected,
+    ClientEffectData,
+    |_d| Target::None
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum NoticeLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct NoticeShowData {
+    pub plugin: PluginId,
+    pub text: String,
+    pub level: NoticeLevel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub placement: Option<PlacementId>,
+}
+
+event!(NoticeShow, "notice.show", "A plugin's notice, in this client.", Connected, NoticeShowData, |_d| Target::None);
+
+// ---- backend side: views ---------------------------------------------------------------------------------------
+
+/// Whether opening a view takes the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Focus {
+    /// Take focus (only in answer to a gesture).
+    Take,
+    /// Mark it for the person's attention.
+    Mark,
+    None,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostViewsOpenParams {
+    pub view: String,
+    pub host: ViewHost,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    /// One placement per key: opening it again answers the same one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+    /// Given to owner instances only; kept with the placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub params: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// An overlay's size, percent of the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub size: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub focus: Option<Focus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overlay: Option<OverlayData>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostViewsOpenResult {
+    pub placement: PlacementId,
+    /// Its outcome (`closed { how }`) arrives on this.
+    pub sub: SubId,
+}
+
+method!(
+    HostViewsOpen,
+    "host.views.open",
+    "Place one of the plugin's views; refused at once on a cap.",
+    PluginSelf,
+    HostViewsOpenParams => HostViewsOpenResult,
+    |p| super::project_target(&p.project)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostPlacementParams {
+    pub placement: PlacementId,
+}
+
+method!(HostViewsClose, "host.views.close", "Close one of the plugin's placements.", PluginSelf, HostPlacementParams => Empty, |p| {
+    Target::View(p.placement)
+});
+
+method!(HostViewsRaise, "host.views.raise", "Bring one of the plugin's overlays to the top of its stack.", PluginSelf, HostPlacementParams => Empty, |p| {
+    Target::View(p.placement)
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostViewsRevealParams {
+    pub placement: PlacementId,
+    pub client: u32,
+}
+
+method!(
+    HostViewsReveal,
+    "host.views.reveal",
+    "Show and focus a placement in one client, in answer to a gesture there.",
+    PluginSelf,
+    HostViewsRevealParams => Empty,
+    |p| Target::View(p.placement)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostViewsSetParams {
+    pub placement: PlacementId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// `""` clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub meta: Option<String>,
+}
+
+method!(HostViewsSet, "host.views.set", "Set a placement's title, badge or meta line.", PluginSelf, HostViewsSetParams => Empty, |p| {
+    Target::View(p.placement)
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostViewsListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+}
+
+/// One of the plugin's placements, as its backend sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PlacementInfo {
+    pub placement: PlacementId,
+    pub view: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    pub host: ViewHost,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub params: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostViewsListResult {
+    pub placements: Vec<PlacementInfo>,
+}
+
+method!(HostViewsList, "host.views.list", "The plugin's placements.", PluginSelf, HostViewsListParams => HostViewsListResult, |p| {
+    super::project_target(&p.project)
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostViewsPostParams {
+    pub placement: PlacementId,
+    pub instance: InstanceId,
+    pub data: serde_json::Value,
+    /// The page's request this answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub re: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<super::AgentloftError>,
+}
+
+method!(HostViewsPost, "host.views.post", "A message to one instance of one of the plugin's views.", PluginSelf, HostViewsPostParams => Empty, |p| {
+    Target::View(p.placement)
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostViewsWatchParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<String>,
+}
+
+method!(
+    HostViewsWatch,
+    "host.views.watch",
+    "Watch the instances of the plugin's views (who, shown); the first signal is the snapshot.",
+    PluginSelf,
+    HostViewsWatchParams => SubResult,
+    |_p| Target::None
+);
+
+// ---- backend side: terminals -----------------------------------------------------------------------------------
+
+/// Where a plugin's terminal opens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TerminalPlace {
+    Tab,
+    Beside {
+        terminal: TerminalId,
+    },
+    Into {
+        terminal: TerminalId,
+    },
+    Overlay {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        size: Option<u8>,
+    },
+}
+
+/// A place under a granted root (a project, a `folder` setting).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RootPath {
+    pub root: FileRoot,
+    /// Relative, `/`-separated; `""` is the root.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostTerminalsOpenParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    pub launch: Launch,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<RootPath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<TerminalPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub focus: Option<Focus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostTerminalsOpenResult {
+    pub terminal: TerminalId,
+    /// Its end (`ended { code }`) arrives on this.
+    pub sub: SubId,
+}
+
+method!(
+    HostTerminalsOpen,
+    "host.terminals.open",
+    "Open a terminal in a project for the plugin (it runs as the person).",
+    HostTerminalsOpen,
+    HostTerminalsOpenParams => HostTerminalsOpenResult,
+    |p| super::project_target(&p.project)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostTerminalParams {
+    pub terminal: TerminalId,
+}
+
+method!(
+    HostTerminalsClose,
+    "host.terminals.close",
+    "Close a terminal the plugin opened (never a typed one).",
+    HostTerminalsOpen,
+    HostTerminalParams => Empty,
+    |p| Target::Terminal(p.terminal)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostTerminalsListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+}
+
+/// A terminal as a plugin sees it: its name and state, never what it shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct TerminalSummary {
+    pub terminal: TerminalId,
+    pub project: ProjectId,
+    pub title: String,
+    /// It is running.
+    pub running: bool,
+    /// This plugin opened it.
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostTerminalsListResult {
+    pub terminals: Vec<TerminalSummary>,
+}
+
+method!(
+    HostTerminalsList,
+    "host.terminals.list",
+    "The project's terminals: names and states, never content.",
+    HostTerminalsRead,
+    HostTerminalsListParams => HostTerminalsListResult,
+    |p| super::project_target(&p.project)
+);
+
+method!(
+    HostTerminalsWatch,
+    "host.terminals.watch",
+    "Watch the project's terminals (names and states); the first signal is the snapshot.",
+    HostTerminalsRead,
+    HostTerminalsListParams => SubResult,
+    |p| super::project_target(&p.project)
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostTerminalsRevealParams {
+    pub terminal: TerminalId,
+    pub client: u32,
+}
+
+method!(
+    HostTerminalsReveal,
+    "host.terminals.reveal",
+    "Bring a terminal to the front in one client, in answer to an owner's gesture there.",
+    HostTerminalsReveal,
+    HostTerminalsRevealParams => Empty,
+    |p| Target::Terminal(p.terminal)
+);
+
+// ---- backend side: links -----------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostLinksOpenParams {
+    pub url: String,
+    pub client: u32,
+}
+
+method!(
+    HostLinksOpen,
+    "host.links.open",
+    "Open an http(s) address in the person's browser, on one client.",
+    LinksOpen,
+    HostLinksOpenParams => Empty,
+    |_p| Target::None
+);
+
+/// A plugin's key binding (a palette action bound by the person).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PluginKey {
+    pub plugin: PluginId,
+    pub action: String,
+    pub shortcut: Shortcut,
+}

@@ -148,6 +148,10 @@ pub struct Settings {
     pub key_preset: KeyPreset,
     /// What an explicit Quit of the desktop app does with the daemon.
     pub when_app_quits: WhenAppQuits,
+    /// The plugin index's address: a public git repository whose `index.json` lists plugins one can add.
+    pub plugin_index: String,
+    /// The person's own keys for plugins' palette actions.
+    pub plugin_keys: Vec<crate::plugin::PluginKey>,
 }
 
 /// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
@@ -166,6 +170,8 @@ pub enum SettingChange {
     OverlaySize(u8),
     KeyPreset(KeyPreset),
     WhenAppQuits(WhenAppQuits),
+    PluginIndex(String),
+    PluginKeys(Vec<crate::plugin::PluginKey>),
 }
 
 pub struct SettingsSet;
