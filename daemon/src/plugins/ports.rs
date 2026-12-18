@@ -459,6 +459,9 @@ pub trait Views: Send + Sync {
     /// A plugin was disabled, removed or updated: its placements close, except in the projects it is still on in
     /// with the same manifest (a disable in one project closes that project's).
     fn removed(&self, plugin: &PluginId);
+    /// A plugin was updated: every placement of it closes (`closed { how: "plugin" }`), settings pages too, in every
+    /// project it is still on in, so the new code's views start afresh.
+    fn updated(&self, _plugin: &PluginId) {}
     /// A project is being removed: every placement in it closes (`closed { how: "project" }`), while its layout is
     /// still there.
     fn project_removed(&self, _project: &ProjectId) {}

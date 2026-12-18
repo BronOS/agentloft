@@ -573,6 +573,21 @@ impl Live {
         }
     }
 
+    /// Closes `plugin`'s placements outside `keep` (its settings pages too with `settings`); its backend hears
+    /// `closed { how: "plugin" }`, and the guests who saw one hear it go.
+    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>, settings: bool) {
+        let saw: BTreeSet<PlacementId> =
+            self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
+        let mut closed = self.placements.close_plugin(plugin, keep);
+        if settings {
+            closed.extend(self.placements.forget_settings(plugin));
+        }
+        for r in closed {
+            self.gone(&r, "plugin", saw.contains(&r.id));
+        }
+        self.prune_tickets();
+    }
+
     fn key_of(&self, id: PlacementId) -> Option<HostKey> {
         let r = self.placements.placement(id)?;
         let record = self.records.plugin(&r.plugin)?;
@@ -724,16 +739,11 @@ impl Views for Live {
     fn removed(&self, plugin: &PluginId) {
         let record = self.records.plugin(plugin);
         let keep = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
-        let saw: BTreeSet<PlacementId> =
-            self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
-        let mut closed = self.placements.close_plugin(plugin, &keep);
-        if record.is_none() {
-            closed.extend(self.placements.forget_settings(plugin));
-        }
-        for r in closed {
-            self.gone(&r, "plugin", saw.contains(&r.id));
-        }
-        self.prune_tickets();
+        self.close_plugin(plugin, &keep, record.is_none());
+    }
+
+    fn updated(&self, plugin: &PluginId) {
+        self.close_plugin(plugin, &BTreeSet::new(), true);
     }
 
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {

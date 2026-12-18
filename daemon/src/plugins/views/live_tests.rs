@@ -306,6 +306,32 @@ fn placements_follow_the_plugin() {
     assert!(w.d.placements_of(&a()).is_empty());
 }
 
+/// An update closes every placement of the plugin, in every project it is still on in: the new code's views start
+/// afresh. Its backend hears `closed { how: "plugin" }` on each handle.
+#[test]
+fn an_update_closes_all_of_a_plugins_placements() {
+    let w = world();
+    let folder = w.root.path().join("b");
+    std::fs::create_dir_all(&folder).unwrap();
+    let q = w.d.add(folder).unwrap().id;
+    record(&w.d, &[&w.p, &q]);
+    let in_p = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap();
+    let mut in_q_params = open(&w, ViewHost::Tab, None);
+    in_q_params.project = Some(q.clone());
+    let in_q = w.views.open(&key(), in_q_params).unwrap();
+    w.views.updated(&a());
+    assert!(w.d.placements_of(&a()).is_empty(), "none left, though it is still on in both");
+    let heard = calls(&w);
+    for sub in [in_p.sub, in_q.sub] {
+        assert!(
+            heard
+                .iter()
+                .any(|c| matches!(c, CallPayload::Signal { sub: s, data } if *s == sub && data == &closed("plugin"))),
+            "{sub:?}"
+        );
+    }
+}
+
 fn host_status(state: agentloft_protocol::HostState, restarts: u32) -> agentloft_protocol::HostStatus {
     agentloft_protocol::HostStatus {
         project: None,
