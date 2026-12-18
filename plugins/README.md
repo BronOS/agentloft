@@ -46,6 +46,7 @@ error), any other code is the daemon's `AgentloftError`.
 | `service [method] [json]`, `service-available` | `test-echo` through `ctx.services` |
 | `open-view <host> [key] [title=..] [params={..}] [focus=..] [overlay={..}]` | `ctx.views.open`; answers the placement |
 | `close-view <key>`, `set-view <key> [title=..] [badge=..]` | the handle of a view opened by `open-view` |
+| `list-views` | the placements the daemon holds for this backend (`ctx.views.list()`): found again after a restart |
 | `post <json> [instance=<id>]` | a message to the connected pages (`{"t":"open-now","url":..}` and `{"t":"copy-now"}` make the page try an effect without a click) |
 | `action <id> <json>`, `presses` | `ctx.actions.update`; the press count per action |
 | `notify <text> [level]`, `link <url> [client=..]`, `terminal <argv...>`, `projects` | `ctx.notify`, `ctx.links.open`, `ctx.terminals.open`, `ctx.projects.list` |

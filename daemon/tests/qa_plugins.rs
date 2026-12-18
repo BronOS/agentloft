@@ -1,0 +1,509 @@
+//! The plugin runtime from outside: the real daemon (a debug build, `--plugin-test` knobs), the real Deno, and the
+//! test plugins in `plugins/` linked and approved by the owner. Every check goes through the plugin's own command
+//! (`probe <verb>`), the owner's methods and the files on disk; nothing here reads the daemon's insides.
+//!
+//! Lazy start and idle stop, crash and restart with backoff, the stop hook inside its grace, a command's stdin and
+//! caller, a service call from a project plugin to an app plugin, a view that outlives its backend's restart, the run
+//! list and the fences, a setting per project and a secret that is never written in the clear, and `aloft plugin link`
+//! off a terminal.
+
+mod common;
+mod plugins;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use common::{Daemon, Folder};
+
+/// Short enough that a test waits seconds, not minutes; long enough that a slow machine starts Deno in time.
+fn knobs() -> Value {
+    json!({"idleMs": 1500, "backoffMs": [200, 400, 800], "stopGraceMs": 2000, "readyMs": 10000})
+}
+
+const RUNTIME: &str = "test.runtime";
+const PROVIDER: &str = "test.provider";
+/// The longest a state change here may take (a host start included).
+const STATE: Duration = Duration::from_secs(20);
+
+fn repo_plugins() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins")
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// A daemon with one project (or two), and the test plugins copied next to it, not yet linked.
+struct World {
+    dir: Folder,
+    d: Daemon,
+    projects: Vec<(String, PathBuf)>,
+}
+
+impl World {
+    async fn new(projects: usize) -> World {
+        let dir = Folder::new("qa-plug");
+        let d = plugins::start(&dir.0, knobs());
+        let mut ws = plugins::owner(&d).await;
+        let mut list = Vec::new();
+        for i in 0..projects {
+            let folder = dir.0.join(format!("p{i}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            let added = ws.call("project.add", json!({"folder": folder})).await;
+            let id = added["result"]["id"].as_str().unwrap_or_else(|| panic!("project.add: {added}")).to_string();
+            list.push((id, folder));
+        }
+        World { dir, d, projects: list }
+    }
+
+    fn project(&self, i: usize) -> &str {
+        &self.projects[i].0
+    }
+
+    /// Copies `plugins/<name>` beside the projects and links it, on in the first project.
+    async fn link(&self, name: &str) -> PathBuf {
+        let folder = self.dir.0.join("plugins").join(name);
+        copy_dir(&repo_plugins().join(name), &folder);
+        let approved = plugins::link_and_approve(&self.d, &folder, Some(self.project(0))).await;
+        assert!(approved["result"]["plugin"]["id"].is_string(), "approve {name}: {approved}");
+        folder
+    }
+
+    async fn enable(&self, plugin: &str, project: usize) {
+        let mut ws = plugins::owner(&self.d).await;
+        let on =
+            ws.call("plugin.enable", json!({"plugin": plugin, "project": self.project(project), "on": true})).await;
+        assert!(on.get("result").is_some(), "enable: {on}");
+    }
+
+    /// `probe <argv…>` in project `i`, as the owner runs it; the JSON line it printed, or the daemon's error.
+    async fn probe_in(&self, i: usize, argv: &[&str], stdin: Option<&[u8]>) -> Value {
+        let mut ws = plugins::owner(&self.d).await;
+        let (project, folder) = &self.projects[i];
+        let mut params = json!({"run": 1, "name": "probe", "argv": argv, "cwd": folder, "project": project});
+        if let Some(bytes) = stdin {
+            params["stdin"] = json!(b64_encode(bytes));
+        }
+        let answer = ws.call("command.run", params).await;
+        if let Some(error) = answer.get("error") {
+            return json!({"ok": false, "daemon": error});
+        }
+        let stdout = b64_decode(answer["result"]["stdout"].as_str().expect("stdout"));
+        let line = String::from_utf8(stdout).expect("the probe prints UTF-8");
+        serde_json::from_str(line.trim()).unwrap_or_else(|e| panic!("probe {argv:?} printed {line:?}: {e}"))
+    }
+
+    async fn probe(&self, argv: &[&str]) -> Value {
+        self.probe_in(0, argv, None).await
+    }
+
+    async fn hosts(&self, plugin: &str) -> Vec<Value> {
+        let mut ws = plugins::owner(&self.d).await;
+        let status = ws.call("plugin.status", json!({"plugin": plugin})).await;
+        status["result"]["hosts"].as_array().unwrap_or_else(|| panic!("plugin.status: {status}")).clone()
+    }
+
+    /// The host of `plugin` for project `i` (an app plugin's has no project), when there is one.
+    async fn host(&self, plugin: &str, project: Option<usize>) -> Option<Value> {
+        let want = project.map(|i| self.project(i).to_string());
+        self.hosts(plugin).await.into_iter().find(|h| h["project"].as_str().map(str::to_string) == want)
+    }
+
+    /// Waits until the host's status satisfies `ok`; `None` stands for no host at all.
+    async fn until_host(&self, plugin: &str, project: Option<usize>, what: &str, ok: impl Fn(Option<&Value>) -> bool) {
+        let deadline = Instant::now() + STATE;
+        loop {
+            let host = self.host(plugin, project).await;
+            if ok(host.as_ref()) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}; last status: {host:?}\n{}", self.log());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    async fn views(&self) -> Vec<Value> {
+        let mut ws = plugins::owner(&self.d).await;
+        let snap = ws.call("state.sync", json!({})).await;
+        snap["result"]["views"].as_array().cloned().unwrap_or_default()
+    }
+
+    fn log(&self) -> String {
+        self.d.stderr.lock().unwrap().clone()
+    }
+}
+
+fn state(host: Option<&Value>) -> &str {
+    host.and_then(|h| h["state"].as_str()).unwrap_or("absent")
+}
+
+fn ok(answer: &Value) -> &Value {
+    assert_eq!(answer["ok"], true, "the probe failed: {answer}");
+    answer
+}
+
+fn refused(answer: &Value, what: &str) {
+    assert_eq!(answer["ok"], false, "{what} went through: {answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backend_starts_when_first_needed_and_stops_when_idle() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    // Installed and on is not running: nothing has asked for it yet.
+    assert_eq!(state(w.host(RUNTIME, Some(0)).await.as_ref()), "absent", "{:?}", w.hosts(RUNTIME).await);
+
+    ok(&w.probe(&["who"]).await);
+    let host = w.host(RUNTIME, Some(0)).await.expect("a host after the first command");
+    assert_eq!(host["state"], "ready", "{host}");
+    assert!(host["pid"].as_u64().is_some_and(|p| p > 1), "{host}");
+    assert_eq!(host["restarts"], 0, "{host}");
+
+    // Nothing holds it: it stops on its own, cleanly.
+    w.until_host(RUNTIME, Some(0), "the idle stop", |h| state(h) == "absent").await;
+    if let Some(h) = w.host(RUNTIME, Some(0)).await {
+        assert_eq!(h["restarts"], 0, "an idle stop is not a crash: {h}");
+    }
+    // And starts again when asked.
+    ok(&w.probe(&["who"]).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_gets_its_stdin_and_its_caller() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+
+    let who = w.probe(&["who"]).await;
+    ok(&who);
+    assert_eq!(who["from"]["principal"], json!({"kind": "owner"}), "{who}");
+    assert_eq!(who["from"]["project"], w.project(0), "{who}");
+    assert_eq!(who["project"]["id"], w.project(0), "the backend is the project's: {who}");
+
+    // Bytes, not text: every value, and more than one link frame's worth.
+    let bytes: Vec<u8> = (0..600_000u32).map(|i| (i.wrapping_mul(31) ^ (i >> 8)) as u8).collect();
+    let got = w.probe_in(0, &["stdin"], Some(&bytes)).await;
+    ok(&got);
+    assert_eq!(got["size"], bytes.len(), "{got}");
+    assert_eq!(got["sha256"], hex(&Sha256::digest(&bytes)), "{got}");
+    // No stdin is empty stdin.
+    let none = w.probe_in(0, &["stdin"], None).await;
+    assert_eq!(none["size"], 0, "{none}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_restarts_with_backoff_and_a_fourth_in_five_minutes_is_failed() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    ok(&w.probe(&["who"]).await);
+    let mut pid = w.host(RUNTIME, Some(0)).await.unwrap()["pid"].clone();
+
+    for n in 1..=3u64 {
+        ok(&w.probe(&["crash"]).await);
+        // A crashed backend comes back by itself after its backoff, a new process, the crash counted.
+        w.until_host(RUNTIME, Some(0), &format!("restart {n}"), |h| {
+            state(h) == "ready" && h.is_some_and(|h| h["restarts"] == n && h["pid"] != pid)
+        })
+        .await;
+        let host = w.host(RUNTIME, Some(0)).await.unwrap();
+        assert!(host["lastExit"]["code"] == 70 || host["lastExit"]["why"].is_string(), "{host}");
+        pid = host["pid"].clone();
+        ok(&w.probe(&["who"]).await);
+    }
+
+    ok(&w.probe(&["crash"]).await);
+    w.until_host(RUNTIME, Some(0), "failed after the fourth crash", |h| state(h) == "failed").await;
+    // Failed stays failed: a command does not start it again behind the person's back.
+    refused(&w.probe(&["who"]).await, "a command to a failed backend");
+    assert_eq!(state(w.host(RUNTIME, Some(0)).await.as_ref()), "failed");
+
+    // Restart is the way out, and it counts afresh.
+    let mut ws = plugins::owner(&w.d).await;
+    let restart = ws.call("plugin.restart", json!({"plugin": RUNTIME, "project": w.project(0)})).await;
+    assert!(restart.get("result").is_some(), "{restart}");
+    ok(&w.probe(&["who"]).await);
+    assert_eq!(state(w.host(RUNTIME, Some(0)).await.as_ref()), "ready");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stop_hook_runs_inside_its_grace() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let marked = w.probe(&["mark-on-stop", "stopped-by-restart"]).await;
+    ok(&marked);
+    let data_dir = PathBuf::from(marked["dataDir"].as_str().expect("the plugin's data folder"));
+    let pid = w.host(RUNTIME, Some(0)).await.unwrap()["pid"].clone();
+
+    let mut ws = plugins::owner(&w.d).await;
+    let restart = ws.call("plugin.restart", json!({"plugin": RUNTIME, "project": w.project(0)})).await;
+    assert!(restart.get("result").is_some(), "{restart}");
+    w.until_host(RUNTIME, Some(0), "the old process gone", |h| h.is_none_or(|h| h["pid"] != pid)).await;
+    let mark = data_dir.join("stopped-by-restart");
+    let deadline = Instant::now() + STATE;
+    while !mark.exists() {
+        assert!(Instant::now() < deadline, "the stop hook wrote nothing in {}\n{}", data_dir.display(), w.log());
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&mark).unwrap().trim(), "restart");
+
+    // The idle stop runs it too, with its own reason.
+    ok(&w.probe(&["mark-on-stop", "stopped-by-idle"]).await);
+    w.until_host(RUNTIME, Some(0), "the idle stop", |h| state(h) == "absent").await;
+    assert_eq!(std::fs::read_to_string(data_dir.join("stopped-by-idle")).unwrap().trim(), "idle");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_plugin_calls_an_app_plugin_service() {
+    let w = World::new(2).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    w.enable(PROVIDER, 1).await;
+    w.enable(RUNTIME, 1).await;
+
+    for i in 0..2 {
+        let echoed = w.probe_in(i, &["service", "echo", r#"{"n":7}"#], None).await;
+        ok(&echoed);
+        assert_eq!(echoed["result"]["args"], json!({"n": 7}), "{echoed}");
+        let from = &echoed["result"]["from"];
+        assert_eq!(from["principal"], json!({"kind": "plugin", "plugin": RUNTIME}), "{echoed}");
+        assert_eq!(from["project"], w.project(i), "the caller's project: {echoed}");
+    }
+    // One provider for both projects (app scope), and one runtime backend per project.
+    let providers = w.hosts(PROVIDER).await;
+    let running: Vec<_> = providers.iter().filter(|h| h["state"] == "ready").collect();
+    assert_eq!(running.len(), 1, "{providers:?}");
+    assert!(running[0]["project"].is_null(), "an app backend has no project: {providers:?}");
+    for i in 0..2 {
+        assert_eq!(state(w.host(RUNTIME, Some(i)).await.as_ref()), "ready", "project {i}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_outlives_its_backend_restart() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let opened = w.probe(&["open-view", "zone", "keep"]).await;
+    ok(&opened);
+    let placement = match opened["placement"].as_u64() {
+        Some(p) => p,
+        None => {
+            w.views().await.iter().find(|v| v["plugin"] == RUNTIME).expect("the view")["placement"].as_u64().unwrap()
+        }
+    };
+    let pid = w.host(RUNTIME, Some(0)).await.unwrap()["pid"].clone();
+
+    ok(&w.probe(&["crash"]).await);
+    w.until_host(RUNTIME, Some(0), "the restart", |h| state(h) == "ready" && h.is_some_and(|h| h["pid"] != pid)).await;
+    let views = w.views().await;
+    let view = views.iter().find(|v| v["placement"] == placement).unwrap_or_else(|| panic!("the view went: {views:?}"));
+    assert_eq!(view["backend"], "up", "{view}");
+    // And the new backend finds it among its placements, by its key.
+    let listed = w.probe(&["list-views"]).await;
+    let mine = ok(&listed)["views"].as_array().expect("views").iter().find(|v| v["placement"] == placement).cloned();
+    assert_eq!(mine.unwrap_or_else(|| panic!("not listed: {listed}"))["key"], "keep", "{listed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_and_fences() {
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let folder = &w.projects[0].1;
+    std::fs::write(folder.join("inside.txt"), "inside").unwrap();
+    std::fs::write(w.dir.0.join("x"), "outside").unwrap();
+    std::fs::write(w.dir.0.join("secret.txt"), "never").unwrap();
+    std::os::unix::fs::symlink(w.dir.0.join("secret.txt"), folder.join("link-out")).unwrap();
+
+    // On the run list: runs, as the person, in the project.
+    let git = w.probe(&["exec", "git", "--version"]).await;
+    ok(&git);
+    assert_eq!(git["code"], 0, "{git}");
+    assert!(git["stdout"].as_str().unwrap().starts_with("git version"), "{git}");
+    // Not on it: refused by the daemon, nothing run.
+    let ls = w.probe(&["exec", "ls"]).await;
+    refused(&ls, "exec ls");
+    assert_eq!(ls["error"]["code"], "refused", "{ls}");
+
+    // Inside the project: read.
+    assert_eq!(ok(&w.probe(&["read", "inside.txt"]).await)["text"], "inside");
+    // Out of it, by `..` or by a link that points out: refused, never a byte.
+    for path in ["../x", "link-out"] {
+        let out = w.probe(&["read", path]).await;
+        refused(&out, path);
+        assert!(!out.to_string().contains("outside") && !out.to_string().contains("never"), "{out}");
+    }
+    // Deno's own sandbox: no file outside its package, no socket to this machine.
+    let hostname = w.probe(&["deno-read", "/etc/hostname"]).await;
+    refused(&hostname, "Deno reading /etc/hostname");
+    assert!(hostname.get("text").is_none(), "{hostname}");
+    let daemon = format!("127.0.0.1:{}", w.d.port);
+    refused(&w.probe(&["connect", &daemon]).await, "a socket to the daemon");
+    refused(&w.probe(&["env"]).await, "the environment");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_per_project_and_a_secret() {
+    let w = World::new(2).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    w.enable(PROVIDER, 1).await;
+    w.enable(RUNTIME, 1).await;
+    let mut ws = plugins::owner(&w.d).await;
+    let set = |project: Option<&str>, key: &str, value: Value| {
+        let mut p = json!({"plugin": RUNTIME, "key": key, "value": value});
+        if let Some(project) = project {
+            p["project"] = json!(project);
+        }
+        p
+    };
+
+    // The manifest's default, then this project's own value, then an all-projects value under it.
+    assert_eq!(ok(&w.probe_in(0, &["setting", "greeting"], None).await)["value"], "hello");
+    let r = ws.call("plugin.settings.set", set(Some(w.project(0)), "greeting", json!("ahoy"))).await;
+    assert!(r.get("result").is_some(), "{r}");
+    let r = ws.call("plugin.settings.set", set(None, "greeting", json!("hi"))).await;
+    assert!(r.get("result").is_some(), "{r}");
+    assert_eq!(ok(&w.probe_in(0, &["setting", "greeting"], None).await)["value"], "ahoy");
+    assert_eq!(ok(&w.probe_in(1, &["setting", "greeting"], None).await)["value"], "hi");
+
+    // A secret: the plugin reads it; the owner's screen learns only that it is set.
+    const SECRET: &str = "qa-s3cret-0b1c2d3e4f";
+    let r = ws.call("plugin.settings.set", set(None, "token", json!(SECRET))).await;
+    assert!(r.get("result").is_some(), "{r}");
+    assert_eq!(ok(&w.probe_in(0, &["setting", "token"], None).await)["set"], true);
+    let got = ws.call("plugin.settings.get", json!({"plugin": RUNTIME, "project": w.project(0)})).await;
+    assert!(!got.to_string().contains(SECRET), "{got}");
+    let fields = got["result"]["fields"].as_array().expect("fields");
+    let token = fields.iter().find(|f| f["key"] == "token").expect("the token field");
+    assert_eq!(token["set"], true, "{token}");
+    assert!(token.get("value").is_none(), "{token}");
+    let greeting = fields.iter().find(|f| f["key"] == "greeting").expect("the greeting field");
+    assert_eq!(greeting["value"], "ahoy", "{greeting}");
+
+    // Never in the clear: not in stderr, the plugin's log, the access log or any file in the data folder.
+    ok(&w.probe(&["log", "a line of the plugin's own"]).await);
+    assert!(!w.log().contains(SECRET), "stderr");
+    assert!(!plugins::plugin_log(&w.d, RUNTIME).await.iter().any(|l| l.contains(SECRET)), "the plugin's log");
+    for file in files_under(&w.d.data) {
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        assert!(!contains(&bytes, SECRET.as_bytes()), "{} holds the secret", file.display());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn aloft_plugin_link_asks_and_yes_answers() {
+    let aloft = Path::new(env!("CARGO_BIN_EXE_agentloft-daemon")).with_file_name("aloft");
+    assert!(aloft.exists(), "{} is missing: run `cargo build -p aloft` first", aloft.display());
+    let w = World::new(1).await;
+    let folder = w.dir.0.join("plugins").join("test.hidden");
+    copy_dir(&repo_plugins().join("test.hidden"), &folder);
+    let run = |args: &[&str]| {
+        std::process::Command::new(&aloft)
+            .args(args)
+            .current_dir(&w.projects[0].1)
+            .env("AGENTLOFT_DATA_DIR", &w.d.data)
+            .env("HOME", &w.dir.0)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let listed =
+        |answer: Value| answer["result"]["plugins"].as_array().into_iter().flatten().any(|p| p["id"] == "test.hidden");
+    let folder_arg = folder.to_str().unwrap();
+
+    // No terminal to ask on, no `--yes`: nothing is linked.
+    let asked = run(&["plugin", "link", folder_arg]);
+    assert!(!asked.status.success(), "linked without a yes: {}", String::from_utf8_lossy(&asked.stdout));
+    let mut ws = plugins::owner(&w.d).await;
+    assert!(!listed(ws.call("plugin.list", json!({})).await), "it was linked");
+
+    // `--yes`: the words are printed, then it is linked.
+    let yes = run(&["plugin", "link", "--yes", folder_arg]);
+    let out = String::from_utf8_lossy(&yes.stdout);
+    assert!(yes.status.success(), "{out}\n{}", String::from_utf8_lossy(&yes.stderr));
+    assert!(out.contains("git"), "the words name what it runs: {out}");
+    assert!(listed(ws.call("plugin.list", json!({})).await), "not linked");
+}
+
+// ── small tools ──
+
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => out.extend(files_under(&path)),
+            Ok(t) if t.is_file() => out.push(path),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn b64_decode(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes().filter(|&c| c != b'=') {
+        let v = B64.iter().position(|&b| b == c).unwrap_or_else(|| panic!("not base64: {c}")) as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    out
+}
+
+#[test]
+fn base64_round_trips() {
+    for n in 0..10 {
+        let bytes: Vec<u8> = (0..n).map(|i| (i * 77) as u8).collect();
+        assert_eq!(b64_decode(&b64_encode(&bytes)), bytes);
+    }
+    assert_eq!(b64_encode(b"agentloft"), "YWdlbnRsb2Z0");
+}

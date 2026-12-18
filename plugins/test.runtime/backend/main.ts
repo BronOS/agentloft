@@ -387,6 +387,14 @@ export default definePlugin({
           return fail(e)
         }
       },
+      async 'list-views'() {
+        // The placements the daemon holds for this backend: a backend that restarted finds its views here.
+        try {
+          return { ok: true, views: await ctx.views.list() }
+        } catch (e) {
+          return fail(e)
+        }
+      },
       async 'set-view'(a) {
         const h = handles.get(a[0])
         if (!h) return { ok: false, error: { code: 'badParams', message: `no view ${a[0]}` } }
