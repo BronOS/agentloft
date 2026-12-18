@@ -2,7 +2,7 @@
 // which is a CORS-simple request from the page's opaque origin, so nothing asks first.
 
 import { AgentloftError } from '../../src/plugin/errors.ts'
-import type { BlobRef } from '../../src/plugin/handles.ts'
+import type { BlobRef } from '../../src/plugin/base.ts'
 import { toError } from './errors.ts'
 import type { BlobPutOptions } from './types.ts'
 

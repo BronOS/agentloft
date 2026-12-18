@@ -12,6 +12,10 @@
  */
 export type ErrorCode = 'refused' | 'badParams' | 'limited' | 'failed' | 'timeout' | 'cancelled' | 'unavailable'
 
+/**
+ * The optional parts of an error.
+ * @input
+ */
 export interface AgentloftErrorInit {
   /** More detail, for code to branch on: an open set of words such as `locked`, `dirty`, `noGesture`. */
   readonly reason?: string

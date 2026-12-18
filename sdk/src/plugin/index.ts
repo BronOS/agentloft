@@ -19,13 +19,20 @@ export { WELL_KNOWN_SERVICES } from './well-known.ts'
  */
 export type StopReason = 'idle' | 'disabled' | 'update' | 'uninstall' | 'daemonStop' | 'restart'
 
-/** The answer of the "it works" check on the plugin's page. */
+/**
+ * The answer of the "it works" check on the plugin's page.
+ * @input
+ */
 export interface CheckResult {
   readonly ok: boolean
   /** Shown beside the result; say what to fix when it fails. */
   readonly message: string
 }
 
+/**
+ * What a plugin's `main` default-exports, through `definePlugin`.
+ * @input
+ */
 export interface PluginDefinition {
   /** Registers handlers and starts the plugin's work. Calls wait until it resolves (10 s). */
   activate(ctx: Ctx): void | Promise<void>

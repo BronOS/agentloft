@@ -10,8 +10,22 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
-    "types": ["node"],
-    "lib": ["es2024", "esnext.disposable", "dom"]
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "es2024",
+      "esnext.disposable",
+      "dom"
+    ],
+    "allowJs": true,
+    "checkJs": false
   },
-  "include": ["src", "test"]
+  "include": [
+    "src",
+    "test"
+  ],
+  "exclude": [
+    "test/plugin/author"
+  ]
 }

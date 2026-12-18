@@ -4,7 +4,7 @@
 // daemon check every message again; the page checks only to fail early with a clear error.
 
 import { AgentloftError } from '../../src/plugin/errors.ts'
-import type { BlobRef, Json, Registration, ViewHost } from '../../src/plugin/handles.ts'
+import type { BlobRef, Json, Registration, ViewHost } from '../../src/plugin/base.ts'
 import { blobUrl, putBlob, type Fetch } from './blobs.ts'
 import { toError, type WireError } from './errors.ts'
 import { find, type KeyLike } from './keys.ts'

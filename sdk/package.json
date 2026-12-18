@@ -18,7 +18,9 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p view/tsconfig.json",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "release": "node scripts/release.mjs",
+    "api": "node scripts/api.mjs"
   },
   "engines": {
     "node": ">=24"
@@ -27,6 +29,7 @@
     "@types/node": "^26.6.12",
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/headless": "6.0.0",
+    "esbuild": "0.28.2",
     "typescript": "^7.0.2"
   }
 }

@@ -1,36 +1,9 @@
 // What every call takes and what creating calls give back.
 
+import type { CallOptions, Json, ViewHost } from './base.ts'
 import type { ClientId, From, InstanceId, PlacementId, ProjectId, TerminalId } from './from.ts'
 
-/** Plain JSON: what crosses a message, a stored value or a service call. */
-export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
-
-/** Every call takes these last. A call has a deadline: 10 s by default, 60 s at most (`oauth.authorize`: 5 min). */
-export interface CallOptions {
-  readonly signal?: AbortSignal
-  readonly timeoutMs?: number
-}
-
-/**
- * What `on`, `watch`, `register` and `provide` give back. Dispose it to stop listening (`using` works too);
- * everything left is released when the plugin stops.
- */
-export interface Registration extends Disposable {
-  dispose(): void
-}
-
-/** Bytes too large for a message (above 1 MiB), held by the daemon for an hour. Pass it in a post or a service call. */
-export interface BlobRef {
-  readonly id: string
-  readonly size: number
-  readonly type: string
-}
-
-/**
- * Where a view is shown.
- * @open
- */
-export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings'
+export type { BlobRef, CallOptions, Json, Registration, ViewHost } from './base.ts'
 
 /**
  * How a view's placement ended: the person closed it, the plugin did, the plugin stopped, or its text was sent.

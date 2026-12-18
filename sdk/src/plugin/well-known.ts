@@ -11,6 +11,10 @@ export interface Editor {
   open(args: FileLocation): null
 }
 
+/**
+ * A file, and where in it.
+ * @input
+ */
 export interface FileLocation {
   /** Absolute, or relative to the project's folder. */
   readonly path: string

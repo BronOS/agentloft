@@ -1,6 +1,6 @@
 // The page module's public types: what `import { view } from "/sdk/1/view.js"` gives a plugin's page.
 
-import type { BlobRef, CallOptions, Json, Registration, ViewHost } from '../../src/plugin/handles.ts'
+import type { BlobRef, CallOptions, Json, Registration, ViewHost } from '../../src/plugin/base.ts'
 
 export type { BlobRef, CallOptions, Json, Registration, ViewHost }
 

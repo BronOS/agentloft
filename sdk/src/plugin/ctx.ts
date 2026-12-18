@@ -210,7 +210,11 @@ export interface Settings {
 
 // oauth
 
-/** An OAuth provider, passed on every call. Both URLs are `https`; the authorization host is in the manifest's `oauth` list and both hosts in `net`. */
+/**
+ * An OAuth provider, passed on every call. Both URLs are `https`; the authorization host is in the manifest's
+ * `oauth` list and both hosts in `net`.
+ * @input
+ */
 export interface OAuthProvider {
   readonly authUrl: string
   readonly tokenUrl: string
@@ -274,6 +278,10 @@ export interface ViewOpenOptions extends ProjectOptions {
   readonly overlay?: ViewOverlay
 }
 
+/**
+ * An overlay's type and data.
+ * @input
+ */
 export interface ViewOverlay {
   readonly type: string
   readonly data: Json
@@ -350,7 +358,10 @@ export interface ProjectTarget {
   readonly project: ProjectId
 }
 
-/** How a button looks, on every target or on one. */
+/**
+ * How a button looks, on every target or on one.
+ * @input
+ */
 export interface ActionState {
   readonly hidden?: boolean
   readonly disabled?: boolean
@@ -360,6 +371,10 @@ export interface ActionState {
   readonly badge?: number | string | null
 }
 
+/**
+ * A change to a button.
+ * @input
+ */
 export interface ActionUpdate extends ActionState {
   /** Only on this target; without one, on every target. */
   readonly target?: ActionTarget
@@ -375,11 +390,18 @@ export interface Actions {
 
 // terminals
 
+/**
+ * A program to run in a terminal.
+ * @input
+ */
 export interface TerminalCommand {
   readonly argv: readonly string[]
 }
 
-/** Where a new terminal goes: a tab (beside one, or into a group), or an overlay. */
+/**
+ * Where a new terminal goes: a tab (beside one, or into a group), or an overlay.
+ * @input
+ */
 export interface TerminalPlace {
   readonly beside?: TerminalId
   readonly into?: TerminalId
@@ -460,6 +482,10 @@ export interface CommandCall {
   readonly signal: AbortSignal
 }
 
+/**
+ * What `aloft <name>` prints and exits with.
+ * @input
+ */
 export interface CommandResult {
   readonly stdout?: string | Uint8Array
   readonly stderr?: string | Uint8Array
@@ -512,11 +538,18 @@ export interface Projects {
 /** A granted folder: the project's, or one the person picked in a `folder` setting. */
 export type FileRoot = 'project' | SettingRoot
 
+/**
+ * A folder the person picked in a `folder` setting, by the setting's key.
+ * @input
+ */
 export interface SettingRoot {
   readonly setting: string
 }
 
-/** A path under a granted folder. */
+/**
+ * A path under a granted folder.
+ * @input
+ */
 export interface FilePlace {
   readonly root?: FileRoot
   readonly path: string
