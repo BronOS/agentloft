@@ -31,14 +31,16 @@ pub struct StorageChange {
     pub revision: Option<String>,
 }
 
-/// `host.files.watch`: `ready` once watching, then each change; `gone` when the folder was removed or moved away,
-/// and the watch ends.
+/// `host.files.watch`: `ready` once watching, then each change; `overflow` when the system dropped changes; `gone`
+/// when the folder was removed or moved away, and the watch ends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FilesSignal {
     Ready(bool),
     Change(FileChange),
     Gone(bool),
+    /// The system dropped changes: list the folder again. The watch stays open.
+    Overflow(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -102,7 +104,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_setting_field_is_its_declaration_and_its_value() {
+        let wire = json!({"key": "dir", "type": "folder", "label": "Folder", "access": "read", "value": "/x"});
+        let f: crate::plugin::SettingField = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(f.value, Some(json!("/x")));
+        let back = serde_json::to_value(&f).unwrap();
+        assert_eq!(back["key"], "dir");
+        assert_eq!(back["value"], "/x");
+        assert!(back.get("set").is_none());
+        let unknown = json!({"key": "dir", "type": "folder", "label": "Folder", "help": "x"});
+        assert!(serde_json::from_value::<crate::plugin::SettingField>(unknown).is_err(), "the declaration's own rule");
+    }
+
+    #[test]
     fn the_shapes_are_the_sdk_s() {
+        assert_eq!(serde_json::to_value(FilesSignal::Overflow(true)).unwrap(), json!({"overflow": true}));
         let gone = serde_json::to_value(FilesSignal::Gone(true)).unwrap();
         assert_eq!(gone, json!({"gone": true}));
         let exit = HandleOutcome::Exit { code: Some(1), signal: None };
