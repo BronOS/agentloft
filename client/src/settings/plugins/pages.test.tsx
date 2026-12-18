@@ -283,6 +283,23 @@ describe('a plugin’s page', () => {
     expect(f.calls).toContainEqual(['visibility', 'reviewer', 'p1', true, 'ap-3'])
   })
 
+  it('shown to guests but held back by plugins they cannot see: the row names them', async () => {
+    const provider = plugin({ id: 'test.provider', name: 'Test provider' })
+    const held = plugin({ guestAware: true, guests: ['p1'], guestsHeldBy: [{ project: 'p2', by: ['other'] }, { project: 'p1', by: ['test.provider', 'gone'] }] })
+    render(<PluginPage p={held} env={envOf(fakeApi().api)} plugins={[provider, held]} />)
+    await settle()
+    const row = screen.getByRole('switch', { name: 'Guests see it in harbor' }).closest('.al-set-row')!
+    // This project's entry only; a plugin no longer listed is named by its id.
+    expect(row.textContent).toContain('Guests see it only when Test provider and gone are shown to them too.')
+    expect(row.textContent).not.toContain('other')
+    expect(screen.getByRole('link', { name: 'Test provider' }).getAttribute('href')).toBe('/settings/plugin/test.provider')
+    cleanup()
+    // Nothing holds it back here: the usual words.
+    render(<PluginPage p={plugin({ guestAware: true, guests: ['p1'], guestsHeldBy: [{ project: 'p2', by: ['other'] }] })} env={envOf(fakeApi().api)} plugins={[]} />)
+    await settle()
+    expect(screen.queryByText(/only when/)).toBeNull()
+  })
+
   it('its permissions are the daemon’s words, and its log is its own', async () => {
     const f = fakeApi()
     render(<PluginPage p={plugin({ grants: [{ key: 'ls', value: 'gopls' }] })} env={envOf(f.api)} />)

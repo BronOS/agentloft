@@ -3,8 +3,9 @@
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { why } from '../../context.ts'
+import { navigate } from '../../router.ts'
 import { Icon, Notice } from '../../ui/kit.tsx'
 import { toast } from '../../ui/toast.tsx'
 import { Group, Head, Row, Switch } from '../parts.tsx'
@@ -88,6 +89,7 @@ export function PluginPage({
   stopped = false,
   settingsView,
   confirm = systemConfirm,
+  plugins = [],
 }: {
   p: PluginInfo
   env: FlowEnv
@@ -95,6 +97,8 @@ export function PluginPage({
   /** The plugin's own settings view, drawn under its rows (a host for its frame). */
   settingsView?: ReactNode
   confirm?: VisibilityConfirm
+  /** The installed plugins, to name the ones that hold this one back from guests. */
+  plugins?: readonly PluginInfo[]
 }): ReactNode {
   const { open, node } = useFlows(env)
   const here = env.project
@@ -163,7 +167,7 @@ export function PluginPage({
             </Row>
           ) : null}
           {p.guestAware ? (
-            <Row id="plugin-guests" label={`Guests see it in ${here.name}`} help="Guests invited to see everything get its views as tabs, read only. Off until you turn it on.">
+            <Row id="plugin-guests" label={`Guests see it in ${here.name}`} help={<GuestsHelp held={p.guestsHeldBy?.find((h) => h.project === here.id)?.by ?? []} plugins={plugins} />}>
               <Switch id="plugin-guests" checked={p.guests.includes(here.id)} onChange={(e) => void showGuests(e.target.checked)} />
             </Row>
           ) : null}
@@ -196,6 +200,39 @@ export function PluginPage({
       </section>
       <Log plugin={p.id} pluginName={p.name} linked={p.source.kind === 'linked'} api={env.api} />
       {node}
+    </>
+  )
+}
+
+/** The guests row's words. Marked visible but still hidden: guests see a plugin only with the linked plugins it uses
+ * (ADR 0031), so the row names those they cannot see, each a link to its page. */
+function GuestsHelp({ held, plugins }: { held: readonly string[]; plugins: readonly PluginInfo[] }): ReactNode {
+  if (!held.length) return 'Guests invited to see everything get its views as tabs, read only. Off until you turn it on.'
+  const named = held.map((id, i) => {
+    const other = plugins.find((x) => x.id === id)
+    const sep = i === 0 ? '' : i === held.length - 1 ? ' and ' : ', '
+    return (
+      <Fragment key={id}>
+        {sep}
+        {other ? (
+          <a
+            href={`/settings/plugin/${encodeURIComponent(id)}`}
+            onClick={(e) => {
+              e.preventDefault()
+              navigate({ page: 'settings', section: 'plugin', sub: id })
+            }}
+          >
+            {other.name}
+          </a>
+        ) : (
+          id
+        )}
+      </Fragment>
+    )
+  })
+  return (
+    <>
+      Guests see it only when {named} {held.length === 1 ? 'is' : 'are'} shown to them too.
     </>
   )
 }
