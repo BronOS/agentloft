@@ -76,9 +76,7 @@ fn watch(s: &Arc<State>, call: &crate::router::Call) -> Result<SubResult, WireEr
         }
     });
     let abort = task.abort_handle();
-    let sub = subs
-        .add(move || abort.abort())
-        .ok_or_else(|| WireError::new(ErrorCode::Failed, "no more subscriptions for this backend"))?;
+    let sub = subs.add(move || abort.abort()).ok_or_else(crate::plugins::ports::subs_full)?;
     // The snapshot follows the answer.
     call.after_response(move || {
         let _ = sub_tx.send(sub);

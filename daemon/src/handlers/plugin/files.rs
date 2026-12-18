@@ -341,9 +341,7 @@ async fn watch_folder(s: &Arc<State>, call: &Call, p: HostFilesPathParams) -> Re
         }
     });
     let abort = task.abort_handle();
-    let sub = subs
-        .add(move || abort.abort())
-        .ok_or_else(|| WireError::new(ErrorCode::Failed, "no more subscriptions for this backend"))?;
+    let sub = subs.add(move || abort.abort()).ok_or_else(crate::plugins::ports::subs_full)?;
     let _ = sub_tx.send(sub);
     Ok(SubResult { sub })
 }
