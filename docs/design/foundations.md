@@ -272,7 +272,7 @@ or JS entry for Deno), `guests` (aware or not, default not), `setup` (steps and 
   `rooms` come with their steps);
 - `contributes`: views, actions, `aloft` commands, skills, settings from a closed list of field types (no regexes;
   secret fields; each setting marks whether it may differ per project, default no), services (versioned `provides`,
-  `uses`, `collects`), overlay types, and `agent` for an adapter.
+  `uses`, `collects`), overlay types, and `agent` for an adapter (added with the adapters, Step 3.4).
 
 One Rust type reads it and refuses unknown fields; a field newer than the declared `sdk` is refused at install.
 
