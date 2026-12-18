@@ -216,6 +216,34 @@ fn an_uninstall_ends_or_removes_the_plugins_log() {
     assert!(!logs.join("dev.a.b.log").exists() && !logs.join("dev.a.b.log.1").exists(), "its log went with its data");
 }
 
+/// A backend's own folders (its localStorage among them) go with its data, in every project and the app's; another
+/// plugin's stay, and keeping the data keeps them.
+#[test]
+fn deleting_the_data_removes_its_backends_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let hosts = w.plugins.dirs().hosts.clone();
+    let made: Vec<_> =
+        ["dev.a.b", "dev.a.b@p_one", "dev.a.bc", "dev.a.bc@p_one"].iter().map(|n| hosts.join(n)).collect();
+    for h in &made {
+        let data = h.join("deno").join("location_data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("local_storage"), "old").unwrap();
+        std::fs::set_permissions(h, std::fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    w.plugins.uninstall(&id("dev.a.b"), false).unwrap();
+    assert!(made.iter().all(|h| h.exists()), "kept with the data");
+    link(&w, dir.path(), None);
+    w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
+    assert!(!made[0].exists() && !made[1].exists(), "its folders went");
+    assert!(made[2].exists() && made[3].exists(), "another plugin's stay");
+    for h in &made[2..] {
+        std::fs::set_permissions(h, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
 /// Deleting the data fails half way (the secret store cannot be written): the plugin stays installed and listed,
 /// its secrets stay, and the uninstall can be tried again; nothing is left that a later install of the id could read.
 #[test]
