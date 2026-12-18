@@ -43,11 +43,19 @@ way this machine's own window signs in), and runs the plugin's `probe` command t
 debug daemon takes `--plugin-test` and `file://` sources, so these goals run against `cargo build -p
 agentloft-daemon`, never the release build.
 
-The page hooks the specs read, and the client keeps:
+The specs select by the hooks below. The clipboard's contents are read back in Chromium only; in WebKit the specs check
+the notice and its button.
 
-- `data-placement="<n>"` on a view's box: the placement's number.
-- `data-view-state` on the same box: `loading`, `ready`, `restarting`, `stopped` or `left` (the page navigated away).
-- `data-plugin="<id>"` on what a plugin contributes (a view's box, a tab, a caption).
-- `data-action="<plugin>/<action>"` on an action's button, wherever it is drawn.
+## Test hooks for plugins
 
-The clipboard's contents are read back in Chromium only; in WebKit the specs check the notice and its button.
+Stable attributes a spec may select by; each is set by core, never by a plugin's page.
+
+- A view's frame: `data-placement` (its placement id) on the element around it, and `data-view-state` (`loading`,
+  `ready`, `restarting`, `stopped`, `left`) on its body. `data-plugin` comes with the view hosts.
+- A plugin's button, wherever core draws it (a terminal's hover corner, a tab's menu, the switcher's row, a frame's
+  header, an overlay's toolbar): `data-action="<plugin>/<action>"`. A group of them is named "From <plugin>".
+- The palette's rows (role `option`): a plugin's reads "<Plugin> › <label>".
+- Settings: `/settings/plugins`, `/settings/plugins/discover`, `/settings/plugin/<id>` (an installed plugin's page, or
+  the index's entry); Settings › Keyboard › From plugins is `#kb-plugins`.
+- The dialogs (install, update, grant, uninstall, the index) by their roles and the names the mock-ups give them; a
+  plugin's notice is a toast reading "<Plugin>: <text>".

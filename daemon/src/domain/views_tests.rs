@@ -195,6 +195,26 @@ fn closing_a_plugins_placements_keeps_the_projects_named() {
 }
 
 #[test]
+fn a_settings_placement_id_is_never_reused() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (p, settings);
+    {
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        p = d.add(folder(&root, "a")).unwrap().id;
+        install(&d, &[&p], &["tab"]);
+        settings = d.settings_placement(&PluginId("a".into()), None, "s").unwrap();
+        assert_eq!(d.settings_placement(&PluginId("a".into()), None, "s").unwrap(), settings);
+        assert!(d.layout(&p).unwrap().1 == Default::default(), "no leaf");
+    }
+    let d = SqlDomains::open(data.path(), clock()).unwrap();
+    assert!(d.placement(settings).is_none(), "memory only");
+    install(&d, &[&p], &["tab"]);
+    assert!(opened(d.open_placement(new(&p, None, Spot::Tab))) > settings);
+    assert!(matches!(d.close_placement(settings), Err(DomainError::NotFound)));
+}
+
+#[test]
 fn a_view_opens_only_in_a_live_project_and_a_listed_host() {
     let root = tempfile::tempdir().unwrap();
     let d = SqlDomains::memory(clock()).unwrap();

@@ -319,13 +319,22 @@ pub struct SecretsInfo {
 
 // ---- plugin.list, plugin.link, plugin.stage, plugin.staged, plugin.approve, plugin.discard ----------------------
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+pub struct PluginListParams {
+    /// The project the list is for: a project plugin's settings view is that project's. Without it, a project
+    /// plugin's settings view is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PluginListResult {
     pub plugins: Vec<PluginInfo>,
     pub secrets: SecretsInfo,
 }
 
-method!(PluginList, "plugin.list", "The installed plugins, and the secret store's state.", PluginRead, Empty => PluginListResult, |_p| {
+method!(PluginList, "plugin.list", "The installed plugins, and the secret store's state.", PluginRead, PluginListParams => PluginListResult, |_p| {
     Target::None
 });
 

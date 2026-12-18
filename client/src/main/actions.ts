@@ -5,7 +5,9 @@ import { bridge } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type {
   EntryId,
+  Item,
   Launch,
+  Layout,
   LayoutItem,
   LayoutRefusal,
   Methods,
@@ -13,14 +15,10 @@ import type {
   NodeId,
   ProjectId,
   ProjectInfo,
+  Top,
   Zone,
 } from '@agentloft/sdk/protocol.gen.ts'
-import {
-  panes,
-  type TerminalItem as Item,
-  type TerminalLayout as Layout,
-  type TerminalTop as Top,
-} from '@agentloft/sdk/layout.ts'
+import { panes } from '@agentloft/sdk/layout.ts'
 import { why, type Ask } from '../context.ts'
 import { routePath } from '../session/routes.ts'
 import type { Model } from '../session/model.ts'
@@ -43,6 +41,8 @@ export interface Actions {
    * `asked`: the person already said yes.
    */
   close(terminals: number[], o?: { asked?: boolean }): void
+  /** Closes a plugin view; one its page marked not saved asks first (the daemon asks the page). */
+  closeView(placement: number): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
   /** Opens, hides or (without `open`) toggles a panel of this window. */
@@ -71,15 +71,15 @@ export interface ActionDeps {
   openProject(id: ProjectId, newWindow: boolean): void
 }
 
-const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] }
+const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
 /** The terminals a layout item holds: a pane's own, or every pane of a split or group. */
 function terminalsOf(l: Layout, item: LayoutItem): number[] {
   if (item.kind === 'terminal') return [item.terminal]
-  // A plugin view holds no terminal (and this client draws none yet).
+  // A plugin view holds no terminal.
   if (item.kind === 'view') return []
   const find = (t: Top | Item): number[] | null => {
-    if (t.kind === 'pane') return null
+    if (t.kind === 'pane' || t.kind === 'view') return null
     if (t.id === item.node) return panes(t)
     for (const c of t.kind === 'group' ? t.members : t.children) {
       const hit = find(c)
@@ -290,6 +290,10 @@ export function createActions(d: ActionDeps): Actions {
       if (terminals.length === 0) return
       if (!o.asked && (terminals.length > 1 || terminals.some(busy))) return d.ask({ kind: 'close', terminals })
       for (const t of terminals) closeOne(t)
+    },
+    closeView(placement) {
+      const p = d.project()
+      if (p) d.call('view.close', { project: p.id, placement }).catch(fail('The view was not closed.'))
     },
     press(terminal, button) {
       d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))

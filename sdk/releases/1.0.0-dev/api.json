@@ -1556,6 +1556,12 @@
           "readonly": true,
           "type": "ClientId"
         },
+        "guest": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "\"read\" | \"write\""
+        },
         "principal": {
           "kind": "property",
           "optional": false,
@@ -2925,8 +2931,8 @@
                   "rest": false
                 },
                 {
-                  "text": "impl: ServiceImpl<S>",
-                  "type": "ServiceImpl<S>",
+                  "text": "impl: ServiceImpl<NoInfer<S>>",
+                  "type": "ServiceImpl<NoInfer<S>>",
                   "optional": false,
                   "rest": false
                 }

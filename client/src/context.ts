@@ -1,12 +1,12 @@
 // What every screen reads: the session (to call the daemon), the model, and the look. The main window adds its own:
 // its project, layout and view, the calls it makes, and the dialogs it asks for.
 
-import type { LayoutItem, ProjectInfo, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
+import type { Layout, LayoutItem, Leaf, ProjectInfo, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
 import type { Actions } from './main/actions.ts'
+import type { PaletteRow } from './plugins/Palette.tsx'
 import type { Model } from './session/model.ts'
 import type { Session } from './session/session.ts'
 
@@ -36,6 +36,10 @@ export type Ask =
   | { kind: 'find' | 'switcher' | 'openProject' | 'command' | 'share' }
   | { kind: 'rename'; item: LayoutItem }
   | { kind: 'close'; terminals: number[] }
+  | { kind: 'palette'; rows: readonly PaletteRow[] }
+  | { kind: 'pluginButtons'; terminal: number }
+  /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */
+  | { kind: 'closeView'; placement: number; ask: number }
 
 /** One main window: what its parts read, and what they do through it. */
 export interface Win {
@@ -43,6 +47,8 @@ export interface Win {
   layout: Layout
   /** The project's terminals, by id. */
   tabs: ReadonlyMap<number, TabInfo>
+  /** The project's plugin views, by placement. */
+  views: ReadonlyMap<number, ViewInfo>
   /** This window's own selection in the layout; nothing in it is sent. */
   view: ClientView
   guest: boolean
@@ -68,7 +74,8 @@ export function useWin(): Win {
 export interface Here {
   tab: TabInfo | null
   fresh: number | null
-  pick(project: string, terminal: number): void
+  /** A terminal's tab, or a plugin view's (`{ view }`). */
+  pick(project: string, leaf: Leaf): void
 }
 
 export const HereContext = createContext<Here | null>(null)

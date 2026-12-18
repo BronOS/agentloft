@@ -279,7 +279,12 @@ client?: number, project?: ProjectId,
 /**
  * The plugins a service call passed through, oldest first, at most 8 (informational).
  */
-chain?: Array<PluginId>, };
+chain?: Array<PluginId>, 
+/**
+ * Set on a call a guest's act started further up a service chain (the principal is then the consumer plugin):
+ * the backend is narrowed for it as for that guest.
+ */
+guest?: GuestAccess, };
 
 export type PluginErrorCode = "refused" | "badParams" | "limited" | "failed" | "timeout" | "cancelled" | "unavailable";
 

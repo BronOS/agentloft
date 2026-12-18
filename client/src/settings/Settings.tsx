@@ -1,5 +1,6 @@
 // Settings: a menu of pages on the left, search across every setting on top, Back to the project (Esc).
 
+import type { ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../context.ts'
 import { projectColour } from '../main/entries.ts'
@@ -13,8 +14,12 @@ import { NewTabMenu } from './NewTabMenu.tsx'
 import { General } from './General.tsx'
 import { Keyboard } from './Keyboard.tsx'
 import { Appearance, Projects } from './pages.tsx'
+import { PluginNav, PluginSettings, PluginsPage, UpdatesBadge } from './plugins/Section.tsx'
 
-export const PAGES: { id: string; label: string; icon: IconName; render: () => ReactNode; finds: string[] }[] = [
+/** What a page is drawn with: its sub-page, and the project Settings was opened from. */
+type PageArgs = { sub: string | undefined; from: ProjectInfo | null }
+
+export const PAGES: { id: string; label: string; icon: IconName; render: (a: PageArgs) => ReactNode; finds: string[]; tail?: () => ReactNode }[] = [
   {
     id: 'general',
     label: 'General',
@@ -33,7 +38,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: () => R
     id: 'keyboard',
     label: 'Keyboard',
     icon: 'keyboard',
-    render: () => <Keyboard />,
+    render: ({ sub }) => <Keyboard sub={sub} />,
     finds: ['Keyboard shortcuts', 'Scheme', 'On Macs', 'On Linux and other computers'],
   },
   {
@@ -50,12 +55,22 @@ export const PAGES: { id: string; label: string; icon: IconName; render: () => R
     render: () => <Access />,
     finds: ['Your devices', 'Guests', 'Invite a guest', 'Open agentloft in a browser on this computer'],
   },
+  {
+    id: 'plugins',
+    label: 'Plugins',
+    icon: 'puzzle',
+    render: ({ sub, from }) => <PluginsPage sub={sub} from={from} />,
+    finds: ['Installed plugins', 'Discover plugins', 'Add a plugin from a folder', 'Add a plugin from git', 'Updates'],
+    tail: () => <UpdatesBadge />,
+  },
   { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project'] },
 ]
 
-export function Settings({ section }: { section: string | undefined }) {
-  const page = PAGES.find((p) => p.id === section) ?? PAGES[0]!
+export function Settings({ section, sub }: { section: string | undefined; sub?: string | undefined }) {
   const { model } = useApp()
+  // A plugin's own page sits under "Plugin settings", not in the list of pages.
+  const plugin = section === 'plugin' && sub ? sub : null
+  const page = PAGES.find((p) => p.id === (plugin ? 'plugins' : section)) ?? PAGES[0]!
   // Back to where the main window was: the project (and tab) Settings was opened from.
   const back = lastMainRoute()
   const from = selection(model, back).project
@@ -68,7 +83,8 @@ export function Settings({ section }: { section: string | undefined }) {
   }, [query])
 
   useEffect(() => {
-    document.title = `${page.label} — Settings — agentloft`
+    const name = plugin ? (model.plugins?.find((p) => p.id === plugin)?.name ?? 'Plugin') : page.label
+    document.title = `${name} — Settings — agentloft`
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
@@ -80,7 +96,7 @@ export function Settings({ section }: { section: string | undefined }) {
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [page, back])
+  }, [page, back, plugin, model.plugins])
 
   return (
     <div className="settings">
@@ -116,7 +132,7 @@ export function Settings({ section }: { section: string | undefined }) {
             <li key={p.id}>
               <a
                 href={`/settings/${p.id}`}
-                aria-current={p.id === page.id ? 'page' : undefined}
+                aria-current={p.id === page.id && !plugin ? 'page' : undefined}
                 onClick={(e) => {
                   e.preventDefault()
                   setQuery('')
@@ -125,12 +141,14 @@ export function Settings({ section }: { section: string | undefined }) {
               >
                 <Icon name={p.icon} />
                 {p.label}
+                {p.tail?.()}
               </a>
             </li>
           ))}
+          <PluginNav current={plugin} from={from} onGo={() => setQuery('')} />
         </ul>
       </aside>
-      <main className="main">
+      <main className="main" data-frame-clip>
         <div className="content">
           {query.trim() ? (
             <>
@@ -156,8 +174,10 @@ export function Settings({ section }: { section: string | undefined }) {
                 ))}
               </ul>
             </>
+          ) : plugin ? (
+            <PluginSettings id={plugin} from={from} />
           ) : (
-            page.render()
+            page.render({ sub, from })
           )}
         </div>
       </main>

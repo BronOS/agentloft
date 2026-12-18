@@ -1,6 +1,6 @@
 import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
+import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView } from '@agentloft/sdk/view.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { useSyncExternalStore, type ReactNode } from 'react'
@@ -36,7 +36,7 @@ const project = { id: 'p1', name: 'harbor', color: 'blue' as const, open: true, 
 const projects = [project, { id: 'p2', name: 'tidepool', color: 'green' as const, open: true, folder: null }]
 const pane = (terminal: number) => ({ kind: 'pane' as const, terminal })
 const group = (id: string, ...ts: number[]) => ({ kind: 'group' as const, id, members: ts.map(pane) })
-const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [] })
+const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [], slots: [] })
 
 /** A window over a layout that a test changes, with a real view; nothing it does reaches a daemon. */
 function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean } = {}) {
@@ -47,6 +47,7 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     project,
     layout,
     tabs: new Map(tabs.map((t) => [t.terminal, t])),
+    views: new Map(),
     view,
     guest: o.guest ?? false,
     panels: { left: false, bottom: false, right: false },
@@ -63,7 +64,7 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     )
     return (
       <WinContext.Provider value={win()}>
-        <HereContext.Provider value={{ tab: null, fresh: null, pick: (_p, t) => view.show(t) }}>{children}</HereContext.Provider>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: (_p, t) => (typeof t === 'number' ? view.show(t) : view.showView(t.view)) }}>{children}</HereContext.Provider>
       </WinContext.Provider>
     )
   }

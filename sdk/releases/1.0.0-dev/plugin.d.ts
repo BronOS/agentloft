@@ -92,6 +92,11 @@ export interface From {
     readonly project?: ProjectId;
     /** The plugins a service call passed through, oldest first (at most 8). For information only. */
     readonly chain?: readonly PluginId[];
+    /**
+     * Set when a guest's act started this call further up a service chain (the principal is then the plugin that
+     * called you): the daemon narrows what you do for this call as it would for that guest.
+     */
+    readonly guest?: 'read' | 'write';
 }
 
 /**
@@ -236,7 +241,7 @@ export interface ServiceAvailability {
 }
 export interface Services {
     /** Answers calls to a service this plugin's manifest `provides`. */
-    provide<S = UntypedService>(name: string, impl: ServiceImpl<S>): Registration;
+    provide<S = UntypedService>(name: string, impl: ServiceImpl<NoInfer<S>>): Registration;
     /** Calls a service this plugin's manifest `uses`, answered by the project's provider. */
     use<S = UntypedService>(name: string, options?: UseOptions): ServiceClient<S>;
     available(name: string, options?: ServiceOptions): Promise<ServiceProvider | null>;

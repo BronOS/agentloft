@@ -34,7 +34,13 @@ impl Drop for Folder {
 
 /// A daemon in this process on `data`; its socket.
 async fn start_daemon(data: &Path) -> PathBuf {
-    let config = agentloft_daemon::parse_args(["--port".to_string(), "0".to_string()]).unwrap();
+    // The pinned Deno the daemon's own tests use (scripts/fetch-deno), named by the test knob: an in-process
+    // daemon finds none beside the test binary.
+    let deno = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/runtime/deno");
+    let deno = deno.canonicalize().unwrap_or_else(|e| panic!("{}: {e}: run scripts/fetch-deno", deno.display()));
+    let knobs = json!({ "denoPath": deno }).to_string();
+    let args = ["--port", "0", "--plugin-test", &knobs].map(str::to_string);
+    let config = agentloft_daemon::parse_args(args).unwrap();
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
     let spawner = agentloft_daemon::state::Spawner {
         backend: Some(std::sync::Arc::new(agentloft_daemon::terminal::pty::PortablePtyBackend)),
@@ -111,11 +117,58 @@ async fn a_plugin_cannot_shadow_a_core_command() {
 }
 
 #[tokio::test]
-#[ignore = "needs the daemon's command.list"]
 async fn a_name_no_plugin_has_falls_to_usage() {
     let w = World::new().await;
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let ran = aloft::command::fall_through(&w.socket, "", "nosuch", &[], &mut out, &mut err).await;
     assert_eq!(ran, Ok(None));
     assert!(out.is_empty() && err.is_empty());
+}
+
+/// What a plugin's command prints reaches the terminal inert: no clipboard write, no planted link.
+#[tokio::test]
+async fn a_plugin_command_runs_and_its_output_is_inert() {
+    let w = World::new().await;
+    let m = manifest("dev.al.echo", "1.0.0", json!({"contributes": {"commands": [{"name": "echo", "summary": "s"}]}}));
+    let dir = w.plugin("echo", &m);
+    std::fs::write(
+        dir.join("main.ts"),
+        r#"import { definePlugin } from 'agentloft:plugin'
+export default definePlugin({
+  activate(ctx) {
+    ctx.commands.register('echo', async ({ argv }) => ({ stdout: 'ok \x1b]52;c;cHduZWQ=\x07' + argv.join(' ') + '\n' }))
+  },
+})
+"#,
+    )
+    .unwrap();
+    let state = w.call("state.sync", json!({})).await.unwrap();
+    let project = state["projects"][0]["id"].clone();
+    let staged = w.call("plugin.link", json!({"path": dir})).await.unwrap();
+    w.call("plugin.approve", json!({"stage": staged["stage"], "enableIn": project})).await.unwrap();
+    // fall_through reads stdin when it is not a terminal, as a test's is: run the command as it does, without it.
+    let mut ws = aloft::connect(&w.socket, "").await.unwrap();
+    let argv = ["a".to_string(), "b".to_string()];
+    let never = std::future::pending::<()>();
+    let ran = aloft::command::run(&mut ws, "echo", &argv, None, &w.folder.0.join("p"), never).await.unwrap();
+    assert_eq!(ran.code, 0, "{}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(aloft::command::inert(&ran.stdout), "ok ]52;c;cHduZWQ=a b\n");
+}
+
+/// An error prints its one line and exits non-zero; usage is only for a usage mistake.
+#[test]
+fn an_error_is_one_line_without_usage() {
+    let folder = Folder::new();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_aloft"))
+        .arg("nosuch")
+        .env("AGENTLOFT_DATA_DIR", &folder.0)
+        .env_remove("AGENTLOFT_TOKEN")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(0), "{err}");
+    assert!(!err.contains("usage:"), "usage printed for an error: {err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    let usage = std::process::Command::new(env!("CARGO_BIN_EXE_aloft")).arg("Bad_Name").output().unwrap();
+    assert!(String::from_utf8_lossy(&usage.stderr).contains("usage:"), "a usage mistake still gets usage");
 }

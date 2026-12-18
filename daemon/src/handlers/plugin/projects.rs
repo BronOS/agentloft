@@ -1,5 +1,6 @@
 //! The projects a plugin is on in, as it sees them: name, folder, open, shown. A project backend sees its own project
-//! only. `watch` signals the whole list first, then again whenever it changes (enablement, presence).
+//! only. `watch` signals the whole list first, then again whenever it changes (enablement, presence, a project
+//! renamed, opened or closed).
 
 use std::sync::Arc;
 
@@ -54,7 +55,8 @@ fn watch(s: &Arc<State>, call: &crate::router::Call) -> Result<SubResult, WireEr
     })?;
     let (sub_tx, sub_rx) = tokio::sync::oneshot::channel::<SubId>();
     let state = s.clone();
-    let (mut records, mut presence) = (s.plugins.registry.changes(), s.presence());
+    let (mut records, mut presence, mut model) =
+        (s.plugins.registry.changes(), s.presence(), s.model.project_changes());
     let task = tokio::spawn(async move {
         let Ok(sub) = sub_rx.await else { return };
         let mut last = None;
@@ -67,6 +69,8 @@ fn watch(s: &Arc<State>, call: &crate::router::Call) -> Result<SubResult, WireEr
             tokio::select! {
                 r = records.changed() => if r.is_err() { return },
                 r = presence.changed() => if r.is_err() { return },
+                // A rename, an open or a close.
+                r = model.changed() => if r.is_err() { return },
             }
         }
     });

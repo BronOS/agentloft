@@ -451,6 +451,8 @@ pub trait Model: Send + Sync {
     fn project(&self, id: &ProjectId) -> Option<ProjectRecord>;
     /// Every tab, in tab order.
     fn terminal_records(&self) -> Vec<TerminalRecord>;
+    /// Ticks after every project change the model announces (added, renamed, recoloured, opened, closed, removed).
+    fn project_changes(&self) -> tokio::sync::watch::Receiver<u64>;
 }
 
 /// Terminal records. Each write commits, updates memory, then emits, under the emit mutex.
@@ -505,6 +507,8 @@ pub struct PlacementRecord {
     pub title: Option<String>,
     pub meta: Option<String>,
     pub badge: Option<String>,
+    /// A plugin's standing settings placement (S77): memory only, no row and no leaf, owner-only.
+    pub settings: bool,
 }
 
 /// A new placement in a project's layout.
@@ -544,8 +548,18 @@ pub trait Placements: Send + Sync {
     fn open_placement(&self, new: NewPlacement) -> Result<Opened, LayoutError>;
     /// Closes one: its row and its leaf.
     fn close_placement(&self, id: PlacementId) -> Result<PlacementRecord, DomainError>;
-    /// Closes the plugin's placements in every project not in `keep`.
+    /// Closes the plugin's placements in every project not in `keep` (its settings placements there too; an app
+    /// settings placement stays while the plugin is installed).
     fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>) -> Vec<PlacementRecord>;
+    /// The plugin's standing settings placement of `view` (in `project` for a project plugin), minted once.
+    fn settings_placement(
+        &self,
+        plugin: &PluginId,
+        project: Option<&ProjectId>,
+        view: &str,
+    ) -> Result<PlacementId, DomainError>;
+    /// The plugin is gone: its settings placements go.
+    fn forget_settings(&self, plugin: &PluginId) -> Vec<PlacementRecord>;
     fn set_placement(&self, id: PlacementId, change: PlacementChange) -> Result<PlacementRecord, DomainError>;
     /// Brings an overlay placement to the top of its stack; answers the layout's `rev`.
     fn raise_placement(&self, id: PlacementId) -> Result<u32, LayoutError>;

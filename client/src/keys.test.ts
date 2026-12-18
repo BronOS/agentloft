@@ -36,6 +36,17 @@ describe('the window listener', () => {
     expect(entry).toHaveBeenCalledWith('lazygit')
   })
 
+  it('runs a plugin’s command by the key the person gave it, and keeps that key from the program', () => {
+    const plugin = vi.fn()
+    const e = press()
+    handle(e, { kind: 'plugin', plugin: 'dev.x.notes', action: 'new' }, () => handlers(), vi.fn(), plugin)
+    expect(plugin).toHaveBeenCalledWith({ kind: 'plugin', plugin: 'dev.x.notes', action: 'new' })
+    expect(e.preventDefault).toHaveBeenCalled()
+    // Not from a script.
+    handle(press({ isTrusted: false }), { kind: 'plugin', plugin: 'dev.x.notes', action: 'new' }, () => handlers(), vi.fn(), plugin)
+    expect(plugin).toHaveBeenCalledOnce()
+  })
+
   it('leaves a key alone that is not its here', () => {
     const h = handlers({ newTab: null })
     for (const [e, hit] of [

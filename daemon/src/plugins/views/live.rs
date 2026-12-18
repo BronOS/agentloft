@@ -110,8 +110,8 @@ impl Live {
     /// Where a placement is now, as a host; a settings placement is on its settings page.
     fn host_of(&self, r: &PlacementRecord) -> Option<ViewHost> {
         match self.model.resolve(&Target::View(r.id))? {
-            Resolved::View { place, .. } if r.project.is_some() => host_at(place),
-            Resolved::View { .. } => Some(ViewHost::Settings),
+            Resolved::View { .. } if r.settings => Some(ViewHost::Settings),
+            Resolved::View { place, .. } => host_at(place),
             _ => None,
         }
     }
@@ -210,7 +210,30 @@ impl Live {
     }
 }
 
+impl Live {
+    /// The plugin's standing settings placement (S77): its manifest's view for the settings page, minted once; in
+    /// `project` for a project plugin (on there), none for an app plugin. `None` without such a view.
+    pub fn standing_settings(&self, plugin: &PluginId, project: Option<&ProjectId>) -> Option<PlacementId> {
+        let record = self.records.plugin(plugin)?;
+        let decl = record.manifest.contributes.views.iter().find(|d| d.hosts.contains(&ViewHost::Settings))?;
+        match (record.scope(), project) {
+            (PluginScope::App, None) => {}
+            (PluginScope::Project, Some(p)) if record.on.contains(p) => {}
+            _ => return None,
+        }
+        self.placements.settings_placement(plugin, project, &decl.id).ok()
+    }
+}
+
 impl Views for Live {
+    fn settings_view(&self, plugin: &PluginId, project: Option<&ProjectId>) -> Option<PlacementId> {
+        self.standing_settings(plugin, project)
+    }
+
+    fn holder(&self, ticket: &str) -> Option<(crate::access::Identity, PluginId)> {
+        self.tickets.holder(ticket)
+    }
+
     fn shown_projects(&self) -> BTreeSet<ProjectId> {
         let shown: Vec<PlacementId> = {
             let inner = self.inner();
@@ -226,8 +249,13 @@ impl Views for Live {
     }
 
     fn removed(&self, plugin: &PluginId) {
-        let keep = self.records.plugin(plugin).map(|r| r.on.clone()).unwrap_or_default();
-        for r in self.placements.close_plugin(plugin, &keep) {
+        let record = self.records.plugin(plugin);
+        let keep = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
+        let mut closed = self.placements.close_plugin(plugin, &keep);
+        if record.is_none() {
+            closed.extend(self.placements.forget_settings(plugin));
+        }
+        for r in closed {
             self.gone(&r, "plugin");
         }
     }

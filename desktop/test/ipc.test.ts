@@ -65,6 +65,32 @@ test('arguments must have the exact shape', () => {
   ] as const) {
     assert.equal(approveOf(bad), null, why)
   }
+  // A plugin's approvals: exactly their shape, ids as the daemon mints them.
+  const install = { kind: 'install', stage: 'st_1', manifestHash: 'f'.repeat(64) }
+  const grant = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: '/usr/bin/gopls' }
+  const vis = { kind: 'visibility', plugin: 'dev.example.reviewer', project: 'p1' }
+  const argv = { ...grant, key: 'args', value: ['--stdio', '--log=info'] }
+  for (const ok of [install, grant, { ...grant, project: 'p1' }, vis, argv]) assert.deepEqual(approveOf(ok), ok, JSON.stringify(ok))
+  for (const [why, bad] of [
+    ['a short hash', { ...install, manifestHash: 'f'.repeat(63) }],
+    ['an upper-case hash', { ...install, manifestHash: 'F'.repeat(64) }],
+    ['a stage with a slash', { ...install, stage: '../s' }],
+    ['install with a plugin', { ...install, plugin: 'dev.example.reviewer' }],
+    ['a plugin id without a dot', { ...vis, plugin: 'reviewer' }],
+    ['an upper-case plugin id', { ...vis, plugin: 'Dev.Example' }],
+    ['visibility without a project', { kind: 'visibility', plugin: 'dev.example.reviewer' }],
+    ['a bad project', { ...grant, project: 'p 1' }],
+    ['a bad key', { ...grant, key: '1lsp' }],
+    ['a value that is neither a string nor a list of them', { ...grant, value: { path: 'gopls' } }],
+    ['a list with a number', { ...argv, value: ['--a', 1] }],
+    ['an empty list', { ...argv, value: [] }],
+    ['a list too long', { ...argv, value: Array.from({ length: 101 }, () => 'x') }],
+    ['an empty value', { ...grant, value: '' }],
+    ['a long value', { ...grant, value: 'x'.repeat(4097) }],
+    ['an extra key', { ...grant, guests: true }],
+  ] as const) {
+    assert.equal(approveOf(bad), null, why)
+  }
   assert.deepEqual(argsOf('openProject', ['p1', true]), ['p1', true])
   assert.equal(argsOf('openProject', ['p1']), null, 'the preload always says whether a click is behind it')
   assert.equal(argsOf('openProject', ['p 1']), null)
@@ -72,6 +98,10 @@ test('arguments must have the exact shape', () => {
   assert.equal(argsOf('openWindow', ['p1', 'yes']), null)
   assert.deepEqual(argsOf('setLoginItem', [false]), [false])
   assert.equal(argsOf('setLoginItem', ['true']), null)
+  // The folder picker carries whether a click or a key is behind it, and nothing else.
+  assert.deepEqual(argsOf('chooseFolder', [true]), [true])
+  assert.equal(argsOf('chooseFolder', []), null)
+  assert.equal(argsOf('chooseFolder', ['/etc']), null)
   assert.deepEqual(argsOf('openLink', ['https://example.com/']), ['https://example.com/'])
   assert.equal(argsOf('openLink', ['file:///etc/passwd']), null)
   assert.equal(argsOf('openLink', [5]), null)

@@ -569,6 +569,22 @@ impl Registry for Plugins {
         })
     }
 
+    fn net_hosts(&self, id: &PluginId, project: Option<&ProjectId>) -> Vec<String> {
+        let Some(record) = self.records.plugin(id) else { return Vec::new() };
+        let net = &record.manifest.capabilities.net;
+        let mut hosts = super::ports::literal_hosts(net);
+        let keys: Vec<&str> = net.iter().filter_map(|h| h.strip_prefix("$setting:")).collect();
+        if !keys.is_empty() {
+            let granted = self.settings.granted(&id.0, project.map(|p| p.0.as_str())).unwrap_or_default();
+            for (key, grant) in granted {
+                if grant.kind == GrantKind::Host && keys.contains(&key.as_str()) && !hosts.contains(&grant.value) {
+                    hosts.push(grant.value);
+                }
+            }
+        }
+        hosts
+    }
+
     fn project_root(&self, id: &PluginId, project: &ProjectId) -> Option<Granted> {
         let record = self.records.plugin(id)?;
         if !record.on.contains(project) {

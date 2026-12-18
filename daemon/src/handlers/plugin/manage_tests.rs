@@ -349,4 +349,11 @@ async fn the_list_names_an_app_plugins_settings_view() {
     let view = |id: &str| rows.iter().find(|p| p["id"] == id).unwrap()["settingsView"].clone();
     assert_eq!(view("dev.i.app"), 9);
     assert_eq!(view("dev.t.one"), Value::Null, "a project plugin listed without a project");
+    let list = r.call(&owner(), "plugin.list", json!({ "project": r.p1.0 })).await.unwrap();
+    let rows = list["plugins"].as_array().unwrap();
+    let view = |id: &str| rows.iter().find(|p| p["id"] == id).unwrap()["settingsView"].clone();
+    assert_eq!(view("dev.t.one"), 10, "that project's");
+    assert_eq!(view("dev.i.app"), 9, "an app plugin's has no project");
+    let gone = r.call(&owner(), "plugin.list", json!({ "project": "nope" })).await.unwrap_err();
+    assert_eq!(gone.code, ErrorCode::Refused, "an unknown project is refused");
 }
