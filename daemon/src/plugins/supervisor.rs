@@ -669,7 +669,11 @@ fn exit_text(exit: Exit) -> String {
 }
 
 fn wait_text(wait: Duration) -> String {
-    if wait.as_millis().is_multiple_of(1000) { format!("{} s", wait.as_secs()) } else { format!("{} ms", wait.as_millis()) }
+    if wait.as_millis().is_multiple_of(1000) {
+        format!("{} s", wait.as_secs())
+    } else {
+        format!("{} ms", wait.as_millis())
+    }
 }
 
 fn stop_word(why: StopReason) -> &'static str {
