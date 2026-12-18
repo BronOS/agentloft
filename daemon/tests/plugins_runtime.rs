@@ -320,3 +320,32 @@ async fn the_log_says_when_the_backend_started_stopped_and_crashed() {
         assert!(line.starts_with(start.as_str()), "{line:?} starts with {start:?}: {lines:#?}");
     }
 }
+
+/// The bench plugin's manifest asks for `capabilities` too, approved as an update, and its backend restarted.
+async fn grant(d: &Daemon, project: &str, capabilities: Value) {
+    let manifest = plugin_dir(d).join("plugin.json");
+    let mut asked: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    asked["capabilities"] = capabilities;
+    std::fs::write(&manifest, asked.to_string()).unwrap();
+    let mut owner = plugins::owner(d).await;
+    let staged = owner.call("plugin.stage", json!({"source": {"kind": "update", "plugin": PLUGIN}})).await;
+    let approved = owner.call("plugin.approve", json!({"stage": staged["result"]["stage"]})).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    restart(d, project).await;
+}
+
+/// A spawned program's `status` settles when it exits, through the real host library: its code, and the output it
+/// wrote before. With `stdin: "pipe"` and the writer kept open (an LSP's normal case), the exit is reported all the
+/// same.
+#[tokio::test]
+async fn a_spawned_programs_status_settles_when_it_exits() {
+    let folder = Folder::new("rt-spawn");
+    let d = plugins::start(&folder.0, json!({}));
+    let project = with_bench_plugin(&d, &folder.0.join("work")).await;
+    grant(&d, &project, json!({"run": ["/bin/sh"]})).await;
+    let argv = json!(["/bin/sh", "-c", "echo hi; exit 3"]);
+    let plain = verb(&d, &project, "spawn", &json!({"argv": argv}).to_string()).await;
+    assert_eq!(plain["value"], json!({"status": {"code": 3, "signal": null}, "stdout": "hi\n"}), "{plain}");
+    let piped = verb(&d, &project, "spawn", &json!({"argv": argv, "stdin": "pipe"}).to_string()).await;
+    assert_eq!(piped["value"], json!({"status": {"code": 3, "signal": null}, "stdout": "hi\n"}), "{piped}");
+}
