@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
 use super::{Dirs, HEAP_MB, Knobs};
-use crate::plugins::log::{Lines, PluginLog, Source, parse};
+use crate::plugins::log::{PluginLog, Pump, Source};
 use crate::plugins::ports::{HostKey, Registry};
 use crate::plugins::supervisor::{Exit, Launch, Launched, Process};
 use crate::ports::Clock;
@@ -427,23 +427,27 @@ impl Launch for DenoLaunch {
 
 /// A host's stderr, line by line, into its plugin's log: never into the daemon's own.
 fn pump_stderr(mut from: impl Read, log: Option<Arc<Mutex<PluginLog>>>, clock: Arc<dyn Clock>, host: Option<String>) {
-    let mut lines = Lines::default();
+    let mut pump = Pump::default();
     let mut buf = vec![0u8; 1 << 14];
-    let mut put = |line: Vec<u8>| {
-        if let Some(log) = &log {
-            let (source, text) = parse(&line);
-            log.lock().expect("log lock").write(clock.now(), host.as_deref(), source, &text);
+    // One read's lines are one write, under the log's lock once.
+    let put = |at, lines: Vec<(Source, String)>| {
+        if let Some(log) = &log
+            && !lines.is_empty()
+        {
+            log.lock().expect("log lock").write_lines(at, host.as_deref(), &lines);
         }
     };
     loop {
         match from.read(&mut buf) {
             Ok(0) | Err(_) => break,
-            Ok(n) => lines.feed(&buf[..n]).into_iter().for_each(&mut put),
+            Ok(n) => {
+                let now = clock.now();
+                put(now, pump.feed(now, &buf[..n]));
+            }
         }
     }
-    if let Some(last) = lines.finish() {
-        put(last);
-    }
+    let now = clock.now();
+    put(now, pump.finish(now));
 }
 
 /// Deno's net allow list for a backend: the manifest's hosts, and the hosts saved in its `$setting:` host fields

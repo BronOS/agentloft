@@ -104,7 +104,8 @@ async fn run(s: &Arc<State>, call: Call, p: CommandRunParams) -> Result<CommandR
             return Err(too_big("stdin is over 1 MiB"));
         }
     }
-    let _slot = AT_ONCE.try_take(&plugin.0).ok_or_else(|| {
+    // Per daemon (a test runs many side by side), per plugin.
+    let _slot = AT_ONCE.try_take(&format!("{}\u{0}{}", state_key(s), plugin.0)).ok_or_else(|| {
         let mut e =
             WireError::new(ErrorCode::Limited, format!("{COMMANDS_AT_ONCE} of this plugin's commands are running"));
         e.retry_ms = Some(1000);

@@ -31,6 +31,8 @@ use tokio_tungstenite::tungstenite::Message;
 pub const MAX_JSON: usize = 4 * 1024 * 1024;
 /// The most data one bytes frame carries.
 pub const MAX_CHUNK: usize = 256 * 1024;
+/// The longest a sink waits for the receiver's room before it aborts the stream (a reader that never reads).
+pub const STALL: Duration = Duration::from_secs(60);
 /// Bytes a stream may have in flight before the receiver hands credit back.
 pub const CREDIT: u32 = 256 * 1024;
 /// Open streams in each direction, per host.
@@ -516,7 +518,7 @@ impl Streams {
         let state = Mutex::new(OutState { credit: CREDIT, aborted: false });
         let s = Arc::new(Outgoing { state, changed: Notify::new() });
         t.outgoing.insert(stream, s.clone());
-        Some(ByteSink { stream, s, streams: self.clone(), finished: false })
+        Some(ByteSink { stream, s, streams: self.clone(), finished: false, deadline: None })
     }
 
     /// Drops bytes nobody claimed within [`UNCLAIMED`], telling the sender. Called from the reading loop.
@@ -653,11 +655,18 @@ pub struct ByteSink {
     s: Arc<Outgoing>,
     streams: Arc<Streams>,
     finished: bool,
+    deadline: Option<tokio::time::Instant>,
 }
 
 impl ByteSink {
     pub fn id(&self) -> u32 {
         self.stream
+    }
+
+    /// The stream must be drained by `deadline` (the call's that opened it).
+    pub fn until(mut self, deadline: tokio::time::Instant) -> ByteSink {
+        self.deadline = Some(deadline);
+        self
     }
 
     /// Sends `data` in chunks of at most [`MAX_CHUNK`], each when the receiver has room for it.
@@ -687,8 +696,11 @@ impl ByteSink {
         if sent { Ok(()) } else { Err(Aborted) }
     }
 
-    /// Waits until the receiver has room, and says how much.
+    /// Waits until the receiver has room, and says how much. Past the sink's deadline, or [`STALL`] with no room,
+    /// it aborts the stream: a receiver that never drains it holds no buffer of the sender's.
     async fn room(&self) -> Result<usize, Aborted> {
+        let stall = tokio::time::Instant::now() + STALL;
+        let limit = self.deadline.map_or(stall, |d| d.min(stall));
         loop {
             let notified = self.s.changed.notified();
             {
@@ -700,7 +712,18 @@ impl ByteSink {
                     return Ok(st.credit as usize);
                 }
             }
-            notified.await;
+            if tokio::time::timeout_at(limit, notified).await.is_err() {
+                self.abort_now();
+                return Err(Aborted);
+            }
+        }
+    }
+
+    /// Aborts the stream now: the receiver reads the abort, and drops what it holds of it.
+    fn abort_now(&self) {
+        self.s.state.lock().expect("stream lock").aborted = true;
+        if self.streams.table().outgoing.remove(&self.stream).is_some() {
+            self.streams.out.control(&Frame::Bytes { stream: self.stream, flags: ABORT, data: Bytes::new() });
         }
     }
 }

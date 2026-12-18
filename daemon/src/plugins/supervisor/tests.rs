@@ -109,6 +109,29 @@ async fn idle_stop_after_the_last_hold() {
     assert_eq!(*stops.lock().unwrap(), [StopReason::Idle], "the stop hook ran, with its reason");
 }
 
+/// Every kind of hold keeps a ready host from its idle stop, not only a timer's; the last one gone, it stops.
+#[tokio::test(start_paused = true)]
+async fn every_kind_of_hold_keeps_a_host_up() {
+    use agentloft_protocol::{ChildId, HoldId, InstanceId, SubId};
+    let kinds = [
+        HoldKind::View(InstanceId(1)),
+        HoldKind::Watch(SubId(2)),
+        HoldKind::Timer("t".into()),
+        HoldKind::Process(ChildId(3)),
+        HoldKind::Asked(HoldId(4)),
+    ];
+    for kind in kinds {
+        let r = rig(Script::on(|_, _| Act::Reply(Ok(json!({})))));
+        r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+        let what = format!("{kind:?}");
+        let hold = r.sup.hold(&r.key, kind).unwrap();
+        tokio::time::sleep(IDLE * 3).await;
+        assert_eq!(state(&r), HostState::Ready, "{what} keeps it up");
+        drop(hold);
+        tokio::time::timeout(IDLE * 3, until(&r, HostState::Absent)).await.expect(&what);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_host_that_ignores_stop_is_killed() {
     let r = rig(Script {

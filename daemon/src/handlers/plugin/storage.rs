@@ -189,7 +189,7 @@ async fn watch(s: &Arc<State>, call: &Call, p: HostStorageWatchParams) -> Result
     let abort = task.abort_handle();
     let Some(sub) = subs.add(move || abort.abort()) else {
         task.abort();
-        return Err(WireError::new(ErrorCode::Failed, "no more subscriptions for this backend"));
+        return Err(crate::plugins::ports::subs_full());
     };
     call.after_response(move || {
         let _ = start.send(sub);
