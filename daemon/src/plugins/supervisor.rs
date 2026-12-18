@@ -386,6 +386,19 @@ impl Supervisor {
     }
 
     /// Waits until the backend is ready, or refuses.
+    /// Waits while the backend is stopping.
+    async fn until_stopped(&self, host: &Arc<Host>, deadline: tokio::time::Instant) -> Result<(), WireError> {
+        let mut changed = host.changed.subscribe();
+        while host.lock().state() == HostState::Stopping {
+            match tokio::time::timeout_at(deadline, changed.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return Err(backend_down("the backend is gone")),
+                Err(_) => return Err(WireError::new(ErrorCode::Timeout, "the backend did not stop in time")),
+            }
+        }
+        Ok(())
+    }
+
     async fn until_ready(&self, host: &Arc<Host>, deadline: tokio::time::Instant) -> Result<(), WireError> {
         let mut changed = host.changed.subscribe();
         loop {
@@ -475,19 +488,24 @@ impl Supervisor {
             inner.pending.insert(call, Pending { from, answer: tx });
             inner.idle_epoch += 1;
         }
+        // Past its deadline, or given up by its caller (cancelled, its connection closed: this future is dropped), the
+        // call is forgotten and the backend hears `abort`.
+        let mut give_up = GiveUp { sup: self, host: &host, call, armed: true };
         if !self.wire.send(&host.key, &data) {
+            give_up.armed = false;
             self.forget(&host, call);
             return Err(backend_down("the backend's link is closed"));
         }
         match tokio::time::timeout_at(deadline, rx).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err(backend_down("the backend ended")),
-            Err(_) => {
-                if self.forget(&host, call) {
-                    self.notify(&host.key, CallPayload::Abort { call: CallId(call) }, None);
-                }
-                Err(WireError::new(ErrorCode::Timeout, "no answer in time"))
+            Ok(Ok(answer)) => {
+                give_up.armed = false;
+                answer
             }
+            Ok(Err(_)) => {
+                give_up.armed = false;
+                Err(backend_down("the backend ended"))
+            }
+            Err(_) => Err(WireError::new(ErrorCode::Timeout, "no answer in time")),
         }
     }
 
@@ -650,13 +668,22 @@ impl Hosts for Supervisor {
         deadline: Instant,
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
         let host = self.host(&key);
-        if let Err(e) = self.start(&host) {
-            return async move { Err(e) }.boxed();
-        }
         let Some(me) = self.me.upgrade() else {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
         };
-        async move { me.call_ready(host, what, from, deadline).await }.boxed()
+        // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop.
+        if host.lock().state() != HostState::Stopping
+            && let Err(e) = self.start(&host)
+        {
+            return async move { Err(e) }.boxed();
+        }
+        async move {
+            let deadline_at = on_tokio(deadline);
+            me.until_stopped(&host, deadline_at).await?;
+            me.start(&host)?;
+            me.call_ready(host, what, from, deadline).await
+        }
+        .boxed()
     }
 
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {
@@ -834,6 +861,22 @@ impl Hosts for Supervisor {
         let host = self.existing(key)?;
         let inner = host.lock();
         inner.running().then(|| inner.subs.clone())
+    }
+}
+
+/// A call still pending when its future ends without an answer: forgotten, and its backend told `abort`.
+struct GiveUp<'a> {
+    sup: &'a Supervisor,
+    host: &'a Arc<Host>,
+    call: u32,
+    armed: bool,
+}
+
+impl Drop for GiveUp<'_> {
+    fn drop(&mut self) {
+        if self.armed && self.sup.forget(self.host, self.call) {
+            self.sup.notify(&self.host.key, CallPayload::Abort { call: CallId(self.call) }, None);
+        }
     }
 }
 
