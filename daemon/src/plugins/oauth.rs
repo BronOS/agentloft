@@ -158,7 +158,7 @@ impl Reach {
 pub struct OAuth {
     http: Arc<HttpClient>,
     clock: Arc<dyn Clock>,
-    pending: Mutex<HashSet<String>>,
+    pending: Arc<Mutex<HashSet<String>>>,
     deadline: Duration,
 }
 
@@ -176,7 +176,12 @@ impl Drop for Pending<'_> {
 
 impl OAuth {
     pub fn new(http: Arc<HttpClient>, clock: Arc<dyn Clock>) -> OAuth {
-        OAuth { http, clock, pending: Mutex::default(), deadline: SIGN_IN_DEADLINE }
+        OAuth { http, clock, pending: Arc::default(), deadline: SIGN_IN_DEADLINE }
+    }
+
+    /// One built per call (its client follows the daemon's knobs), the waiting sign-ins shared between them.
+    pub fn sharing(http: Arc<HttpClient>, clock: Arc<dyn Clock>, pending: Arc<Mutex<HashSet<String>>>) -> OAuth {
+        OAuth { http, clock, pending, deadline: SIGN_IN_DEADLINE }
     }
 
     /// A shorter wait, for tests.

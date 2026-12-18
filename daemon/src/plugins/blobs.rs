@@ -214,9 +214,42 @@ pub fn media_type(text: &str) -> Option<String> {
     (text.len() <= 127 && token(main) && token(sub)).then(|| text.to_ascii_lowercase())
 }
 
-/// The blob store as the runtime's port. Not wired yet: it refuses.
-pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Blobs> {
-    std::sync::Arc::new(super::fake::NotBuilt)
+/// The blob store as the runtime's port, in `<data>/plugins/blobs` (emptied now). A folder that cannot be made leaves
+/// the port refusing, and the daemon running.
+pub fn build(deps: &super::hub::Deps) -> Arc<dyn super::ports::Blobs> {
+    let dir = agentloft_protocol::paths::plugin_dirs(&deps.data).blobs;
+    match BlobStore::open(&dir, deps.clock.clone()) {
+        Ok(store) => Arc::new(store),
+        Err(_) => Arc::new(super::fake::NotBuilt),
+    }
+}
+
+impl super::ports::Blobs for BlobStore {
+    fn put(
+        &self,
+        plugin: &agentloft_protocol::PluginId,
+        kind: &str,
+        bytes: &[u8],
+    ) -> Result<agentloft_protocol::BlobRef, agentloft_protocol::WireError> {
+        // Expired blobs go first: their bytes no longer count against the plugin's 256 MiB.
+        self.sweep();
+        let stored =
+            BlobStore::put(self, &plugin.0, kind, bytes.len() as u64, &mut &bytes[..]).map_err(BlobRefusal::wire)?;
+        Ok(agentloft_protocol::BlobRef { id: stored.id, size: stored.size, kind: stored.kind })
+    }
+
+    fn open(&self, plugin: &agentloft_protocol::PluginId, blob: &agentloft_protocol::BlobRef) -> Option<File> {
+        self.open_for(&plugin.0, &blob.id).map(|(file, _, _)| file)
+    }
+
+    fn share(
+        &self,
+        blob: &agentloft_protocol::BlobRef,
+        from: &agentloft_protocol::PluginId,
+        to: &agentloft_protocol::PluginId,
+    ) -> bool {
+        BlobStore::share(self, &blob.id, &from.0, &to.0)
+    }
 }
 
 impl BlobRefusal {

@@ -30,9 +30,83 @@ mod kernel;
 #[path = "fence_macos.rs"]
 mod walk;
 
-/// The fence as the runtime's port. Not wired yet: it refuses.
-pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Fence> {
-    std::sync::Arc::new(super::fake::NotBuilt)
+/// The largest file a plugin reads or writes (above 1 MiB it goes as a stream).
+pub const FILE_MAX: u64 = 64 << 20;
+
+/// The fence as the runtime's port: every file another area opens for a plugin (a page's file, a child's working
+/// folder, an outside file) goes through here.
+pub fn build(deps: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Fence> {
+    std::sync::Arc::new(FencePort { data: deps.data.clone() })
+}
+
+/// The root a stored grant names: its folder, opened now, and the paths the deny list lets through.
+pub fn granted(g: &super::ports::Granted) -> Result<Root, Refusal> {
+    let also = g.also.iter().map(|a| RelPath::parse(a.trim_end_matches('/'))).collect::<Result<Vec<_>, _>>()?;
+    Root::open(&g.path, g.write, also)
+}
+
+/// A relative path as another area passes it.
+fn rel_of(rel: &Path) -> Result<RelPath, Refusal> {
+    match rel.to_str() {
+        Some("") => Ok(RelPath::root()),
+        Some(text) => RelPath::parse(text),
+        None => Err(Refusal::BadPath),
+    }
+}
+
+/// The fence port over a data folder (the daemon builds it from `Deps`; tests from a folder).
+pub fn port(data: std::path::PathBuf) -> std::sync::Arc<dyn super::ports::Fence> {
+    std::sync::Arc::new(FencePort { data })
+}
+
+/// The fence behind the port.
+pub struct FencePort {
+    data: std::path::PathBuf,
+}
+
+impl FencePort {
+    /// Core's outside-file rule with this daemon's data folder and the person's home.
+    fn outside_env(&self) -> (Option<std::path::PathBuf>, &Path) {
+        (std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute()), &self.data)
+    }
+}
+
+impl super::ports::Fence for FencePort {
+    fn open(
+        &self,
+        root: &super::ports::Granted,
+        rel: &Path,
+        how: super::ports::Open,
+    ) -> Result<OwnedFd, agentloft_protocol::WireError> {
+        let root = granted(root).map_err(Refusal::wire)?;
+        let rel = rel_of(rel).map_err(Refusal::wire)?;
+        match how {
+            super::ports::Open::Read => Ok(super::files::read(&root, &rel, FILE_MAX).map_err(Refusal::wire)?.0.into()),
+            super::ports::Open::Dir => {
+                Ok(root.open_at(&rel, libc::O_DIRECTORY | libc::O_RDONLY).map_err(Refusal::wire)?.fd)
+            }
+            // A write is a temporary file renamed over the name, with its revision check: `host.files.write`.
+            super::ports::Open::Write { .. } => Err(agentloft_protocol::WireError::new(
+                agentloft_protocol::ErrorCode::Failed,
+                "a write goes through host.files.write",
+            )),
+        }
+    }
+
+    fn dir(
+        &self,
+        root: &super::ports::Granted,
+        rel: &Path,
+    ) -> Result<std::path::PathBuf, agentloft_protocol::WireError> {
+        let root = granted(root).map_err(Refusal::wire)?;
+        root.dir(&rel_of(rel).map_err(Refusal::wire)?).map_err(Refusal::wire)
+    }
+
+    fn outside(&self, path: &Path) -> Result<OwnedFd, agentloft_protocol::WireError> {
+        let (home, data_dir) = self.outside_env();
+        let env = OutsideEnv { home: home.as_deref(), data_dir, fold_case: cfg!(target_os = "macos") };
+        Ok(open_outside(path, &env).map_err(Refusal::wire)?.0.into())
+    }
 }
 
 /// How a refusal reaches the plugin: a code and the refusal's word as the reason. The message names no path (the call

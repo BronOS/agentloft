@@ -1,0 +1,490 @@
+//! The reach handlers through the router, as a backend's link calls them: the grant check, a guest's cause, the
+//! fence, the caps, streams, the watch, blobs, a fetch and an outside read, over a fake state whose registry grants
+//! folders in a temporary directory.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use agentloft_protocol::{
+    CallFrom, CallId, FromPrincipal, PluginId, PluginScope, ProjectId, ProtocolRight, StreamId, SubId,
+};
+use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
+
+use super::*;
+use crate::access::Rights;
+use crate::outbox::{Limits, Outbox};
+use crate::plugins::fake::{NotBuilt, RecordingHosts};
+use crate::plugins::ports::{ByteSink, ByteSource, Granted, HoldGuard, HoldKind, Hosts, Registry, Streams, Subs};
+use crate::router::{Answer, Ask, Caller, ConnectionId};
+
+#[test]
+fn base64_round_trips() {
+    for (raw, text) in [
+        (&b""[..], ""),
+        (b"f", "Zg=="),
+        (b"fo", "Zm8="),
+        (b"foo", "Zm9v"),
+        (b"foob", "Zm9vYg=="),
+        (&[0xfb, 0xff][..], "+/8="),
+    ] {
+        assert_eq!(b64::encode(raw), text);
+        assert_eq!(b64::decode(text).unwrap(), raw);
+    }
+    for bad in ["Zg=", "Zg=a", "Z===", "Zm9v====", "Zm 9", "Zg==Zg=="] {
+        assert!(b64::decode(bad).is_err(), "{bad}");
+    }
+}
+
+/// The registry's part the reach handlers read: folders granted per project and per setting.
+#[derive(Default)]
+pub(crate) struct Folders {
+    pub project: Mutex<HashMap<String, Granted>>,
+    pub settings: Mutex<HashMap<String, Granted>>,
+    pub records: Mutex<HashMap<String, Arc<crate::plugins::record::PluginRecord>>>,
+}
+
+impl Registry for Folders {
+    fn record(&self, id: &PluginId) -> Option<Arc<crate::plugins::record::PluginRecord>> {
+        self.records.lock().unwrap().get(&id.0).cloned()
+    }
+    fn on_in(&self, p: &ProjectId) -> Vec<PluginId> {
+        NotBuilt.on_in(p)
+    }
+    fn package_dir(&self, id: &PluginId) -> Option<PathBuf> {
+        NotBuilt.package_dir(id)
+    }
+    fn data_dir(&self, id: &PluginId, p: Option<&ProjectId>) -> Option<PathBuf> {
+        NotBuilt.data_dir(id, p)
+    }
+    fn setting_root(&self, _: &PluginId, _: Option<&ProjectId>, key: &str) -> Option<Granted> {
+        self.settings.lock().unwrap().get(key).cloned()
+    }
+    fn project_root(&self, _: &PluginId, project: &ProjectId) -> Option<Granted> {
+        self.project.lock().unwrap().get(&project.0).cloned()
+    }
+    fn provider(&self, p: &ProjectId, s: &str) -> Option<PluginId> {
+        NotBuilt.provider(p, s)
+    }
+    fn command(&self, name: &str) -> Option<PluginId> {
+        NotBuilt.command(name)
+    }
+    fn reload_linked(&self, id: &PluginId) -> Result<crate::plugins::ports::Reloaded, WireError> {
+        NotBuilt.reload_linked(id)
+    }
+    fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        Registry::changes(&NotBuilt)
+    }
+}
+
+/// Streams in memory: what the backend "wrote" is given by id; what the daemon sends is read back by id.
+#[derive(Default)]
+pub(crate) struct MemStreams {
+    pub incoming: Mutex<HashMap<u32, Vec<u8>>>,
+    pub sent: Mutex<HashMap<u32, tokio::io::DuplexStream>>,
+    last: Mutex<u32>,
+}
+
+impl MemStreams {
+    pub async fn read_sent(&self, id: StreamId) -> Vec<u8> {
+        let mut far = self.sent.lock().unwrap().remove(&id.0).expect("a stream the daemon sent");
+        let mut out = Vec::new();
+        far.read_to_end(&mut out).await.unwrap();
+        out
+    }
+}
+
+impl Streams for MemStreams {
+    fn send(&self, _: &HostKey) -> Result<(StreamId, ByteSink), WireError> {
+        let mut last = self.last.lock().unwrap();
+        *last += 1;
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        self.sent.lock().unwrap().insert(*last, far);
+        Ok((StreamId(*last), Box::pin(near)))
+    }
+    fn receive(&self, _: &HostKey, id: StreamId) -> Result<ByteSource, WireError> {
+        let bytes = self
+            .incoming
+            .lock()
+            .unwrap()
+            .remove(&id.0)
+            .ok_or_else(|| WireError::new(ErrorCode::BadParams, "no stream"))?;
+        Ok(Box::pin(std::io::Cursor::new(bytes)))
+    }
+}
+
+/// A running backend: calls recorded, and its subscriptions.
+#[derive(Default)]
+pub(crate) struct RunningHosts {
+    pub inner: RecordingHosts,
+    pub subs: Arc<Subs>,
+    pub holds: Mutex<u32>,
+}
+
+impl Hosts for RunningHosts {
+    fn call(
+        &self,
+        key: HostKey,
+        what: agentloft_protocol::CallPayload,
+        from: Option<CallFrom>,
+        deadline: std::time::Instant,
+    ) -> BoxFuture<'static, Result<Value, WireError>> {
+        self.inner.call(key, what, from, deadline)
+    }
+    fn notify(&self, key: &HostKey, what: agentloft_protocol::CallPayload, from: Option<CallFrom>) {
+        self.inner.notify(key, what, from)
+    }
+    fn signal(&self, key: &HostKey, sub: SubId, data: Value) {
+        self.inner.signal(key, sub, data)
+    }
+    fn pending(&self, key: &HostKey, call: CallId) -> Option<CallFrom> {
+        self.inner.pending(key, call)
+    }
+    fn hold(&self, key: &HostKey, kind: HoldKind) -> Result<HoldGuard, WireError> {
+        *self.holds.lock().unwrap() += 1;
+        self.inner.hold(key, kind)
+    }
+    fn status(&self, p: &PluginId) -> Vec<agentloft_protocol::HostStatus> {
+        self.inner.status(p)
+    }
+    fn changes(&self) -> tokio::sync::broadcast::Receiver<agentloft_protocol::HostStatus> {
+        self.inner.changes()
+    }
+    fn stop(&self, p: &PluginId, at: Option<&ProjectId>, r: agentloft_protocol::StopReason) -> BoxFuture<'static, ()> {
+        self.inner.stop(p, at, r)
+    }
+    fn restart(&self, p: &PluginId, r: agentloft_protocol::StopReason) -> BoxFuture<'static, ()> {
+        self.inner.restart(p, r)
+    }
+    fn stop_all(&self, by: std::time::Instant) -> BoxFuture<'static, ()> {
+        self.inner.stop_all(by)
+    }
+    fn subs(&self, _: &HostKey) -> Option<Arc<Subs>> {
+        Some(self.subs.clone())
+    }
+}
+
+pub(crate) struct Rig {
+    pub state: Arc<State>,
+    pub router: Router<State>,
+    pub dir: tempfile::TempDir,
+    pub streams: Arc<MemStreams>,
+    pub hosts: Arc<RunningHosts>,
+}
+
+pub(crate) fn rights() -> Rights {
+    Rights {
+        protocol: [ProtocolRight::FilesOutside].into(),
+        files_read: true,
+        files_write: true,
+        net_public: true,
+        oauth: true,
+        ..Rights::default()
+    }
+}
+
+/// Plugin `a`, a project plugin on in `p1`, granted `<dir>/project` for writing (with `.git/` let through only if
+/// `also` says so) and the setting `notes` = `<dir>/notes` for reading.
+pub(crate) fn rig_with(knobs: crate::plugins::knobs::Knobs, rights: Rights) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("project")).unwrap();
+    std::fs::create_dir_all(dir.path().join("notes")).unwrap();
+    std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    let folders = Arc::new(Folders::default());
+    let real = |p: &str| std::fs::canonicalize(dir.path().join(p)).unwrap();
+    folders.project.lock().unwrap().insert("p1".into(), Granted { path: real("project"), write: true, also: vec![] });
+    folders
+        .settings
+        .lock()
+        .unwrap()
+        .insert("notes".into(), Granted { path: real("notes"), write: false, also: vec![] });
+    let record = crate::plugins::record::test_record("a", PluginScope::Project, &["p1"], rights);
+    folders.records.lock().unwrap().insert("a".into(), Arc::new(record.clone()));
+    let streams = Arc::new(MemStreams::default());
+    let hosts = Arc::new(RunningHosts::default());
+    let data = real("data");
+    let (f2, s2, h2) = (folders.clone(), streams.clone(), hosts.clone());
+    let fake = crate::state::fake_with(&["p1"], crate::terminal::fake::FakeScript::default(), move |ports, _| {
+        ports.plugins.registry = f2;
+        ports.plugins.streams = s2;
+        ports.plugins.hosts = h2;
+        ports.plugins.fence = crate::plugins::fence::port(data.clone());
+        ports.plugins.blobs = Arc::new(
+            crate::plugins::blobs::BlobStore::open(&data.join("blobs"), Arc::new(crate::ports::SystemClock)).unwrap(),
+        );
+        ports.plugins.knobs = Arc::new(knobs);
+    });
+    use crate::plugins::ports::PluginRecords as _;
+    fake.mem.set_plugin(Arc::new(record));
+    let mut router = Router::default();
+    super::super::register(&mut router);
+    Rig { state: fake.state, router, dir, streams, hosts }
+}
+
+pub(crate) fn rig() -> Rig {
+    rig_with(Default::default(), rights())
+}
+
+impl Rig {
+    pub fn caller(&self) -> Caller {
+        let who = crate::state::plugin("a", Some("p1"));
+        Caller::new(who.clone(), ConnectionId(7), Outbox::new(who, self.state.clone(), Limits::default()))
+    }
+
+    pub fn key(&self) -> HostKey {
+        HostKey { plugin: PluginId("a".into()), project: Some(ProjectId("p1".into())) }
+    }
+
+    /// A call as the backend makes it, for its own work or for a pending call's cause.
+    pub async fn call_for(&self, method: &str, params: Value, cause: Option<u32>) -> Result<Value, WireError> {
+        let ask = Ask { cause, timeout_ms: None };
+        match self.router.handle(&self.state, &self.caller(), method, params, ask).answer {
+            Answer::Now(r) => r,
+            Answer::Later { future, .. } => future.await.0,
+        }
+    }
+
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value, WireError> {
+        self.call_for(method, params, None).await
+    }
+
+    pub fn path(&self, p: &str) -> PathBuf {
+        self.dir.path().join(p)
+    }
+}
+
+/// What a test waits for in the signals so far.
+type Pred = Box<dyn Fn(&[Value]) -> bool>;
+
+fn project() -> Value {
+    json!({"kind": "project"})
+}
+
+fn code(r: Result<Value, WireError>) -> (ErrorCode, Option<String>) {
+    let e = r.expect_err("refused");
+    (e.code, e.reason)
+}
+
+#[tokio::test]
+async fn files_through_the_grant() {
+    let r = rig();
+    let written = r
+        .call("host.files.write", json!({"root": project(), "path": "docs/a.md", "bytes": b64::encode(b"hello")}))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(r.path("project/docs/a.md")).unwrap(), b"hello", "its folders made");
+    let read = r.call("host.files.read", json!({"root": project(), "path": "docs/a.md"})).await.unwrap();
+    assert_eq!(read["bytes"], b64::encode(b"hello"));
+    assert_eq!(read["revision"], written["revision"]);
+    let stat = r.call("host.files.stat", json!({"root": project(), "path": "docs/a.md"})).await.unwrap();
+    assert_eq!((stat["stat"]["kind"].as_str(), stat["stat"]["size"].as_f64()), (Some("file"), Some(5.0)));
+    let none = r.call("host.files.stat", json!({"root": project(), "path": "docs/nothing"})).await.unwrap();
+    assert_eq!(none["stat"], Value::Null);
+    let stale = r
+        .call(
+            "host.files.write",
+            json!({"root": project(), "path": "docs/a.md", "bytes": "", "ifRevision": "000000000000000000000000"}),
+        )
+        .await;
+    assert_eq!(code(stale), (ErrorCode::Failed, Some("stale".into())));
+    let exclusive = r
+        .call("host.files.write", json!({"root": project(), "path": "docs/a.md", "bytes": "", "ifRevision": null}))
+        .await;
+    assert_eq!(code(exclusive), (ErrorCode::Failed, Some("exists".into())));
+    r.call("host.files.rename", json!({"root": project(), "from": "docs/a.md", "to": "docs/b.md"})).await.unwrap();
+    let list = r.call("host.files.list", json!({"root": project(), "path": "docs"})).await.unwrap();
+    assert_eq!(list["entries"][0]["name"], "b.md");
+    r.call("host.files.remove", json!({"root": project(), "path": "docs/b.md"})).await.unwrap();
+    assert!(!r.path("project/docs/b.md").exists());
+}
+
+#[tokio::test]
+async fn a_guest_cause_cannot_write_or_sign_in() {
+    let r = rig();
+    std::fs::write(r.path("project/a.md"), "x").unwrap();
+    let guest = CallFrom {
+        principal: FromPrincipal::Guest { access: agentloft_protocol::GuestAccess::Read },
+        client: Some(3),
+        project: None,
+        chain: vec![],
+    };
+    r.hosts.inner.pend(r.key(), CallId(41), guest);
+    let read = r.call_for("host.files.read", json!({"root": project(), "path": "a.md"}), Some(41)).await;
+    assert!(read.is_ok(), "a guest's cause may read what the plugin may read: {read:?}");
+    for (method, params) in [
+        ("host.files.write", json!({"root": project(), "path": "a.md", "bytes": ""})),
+        ("host.files.remove", json!({"root": project(), "path": "a.md"})),
+        ("host.files.rename", json!({"root": project(), "from": "a.md", "to": "b.md"})),
+        (
+            "host.oauth.authorize",
+            json!({"provider": {"authUrl": "https://a.example/", "tokenUrl": "https://a.example/t", "clientId": "c", "scopes": []}}),
+        ),
+    ] {
+        assert_eq!(code(r.call_for(method, params, Some(41)).await).0, ErrorCode::Refused, "{method}");
+    }
+    assert_eq!(std::fs::read(r.path("project/a.md")).unwrap(), b"x", "nothing changed");
+}
+
+#[tokio::test]
+async fn a_setting_without_a_grant_is_no_root() {
+    let r = rig();
+    let notes = json!({"kind": "setting", "key": "notes"});
+    std::fs::write(r.path("notes/n.md"), "n").unwrap();
+    assert!(r.call("host.files.read", json!({"root": notes, "path": "n.md"})).await.is_ok());
+    let missing = r.call("host.files.read", json!({"root": {"kind": "setting", "key": "other"}, "path": "n.md"})).await;
+    assert_eq!(code(missing), (ErrorCode::Refused, Some("noRoot".into())));
+    let read_only = r.call("host.files.write", json!({"root": notes, "path": "n.md", "bytes": ""})).await;
+    assert_eq!(code(read_only), (ErrorCode::Refused, Some("readOnly".into())), "a folder granted for reading");
+    let other_project =
+        r.call("host.files.read", json!({"root": {"kind": "project", "project": "p2"}, "path": "x"})).await;
+    assert_eq!(code(other_project).0, ErrorCode::Refused, "a project it is not on in");
+}
+
+#[tokio::test]
+async fn a_rename_stays_in_its_root() {
+    let r = rig();
+    std::fs::write(r.path("project/a.md"), "x").unwrap();
+    for to in ["../notes/a.md", "/tmp/a.md", ".git/config", "a\u{0}b"] {
+        let moved = r.call("host.files.rename", json!({"root": project(), "from": "a.md", "to": to})).await;
+        assert!(moved.is_err(), "{to}");
+    }
+    assert!(r.path("project/a.md").exists());
+    assert!(!r.path("notes/a.md").exists());
+}
+
+#[tokio::test]
+async fn big_files_go_as_streams_and_a_65_mib_file_is_refused() {
+    let r = rig();
+    let big: Vec<u8> = (0..(2 << 20)).map(|i| (i % 251) as u8).collect();
+    r.streams.incoming.lock().unwrap().insert(9, big.clone());
+    r.call("host.files.write", json!({"root": project(), "path": "big.bin", "stream": 9})).await.unwrap();
+    assert_eq!(std::fs::read(r.path("project/big.bin")).unwrap(), big);
+    let read = r.call("host.files.read", json!({"root": project(), "path": "big.bin"})).await.unwrap();
+    assert!(read.get("bytes").is_none());
+    let id = StreamId(read["stream"].as_u64().unwrap() as u32);
+    assert_eq!(r.streams.read_sent(id).await, big);
+    let capped = r.call("host.files.read", json!({"root": project(), "path": "big.bin", "maxBytes": 1024})).await;
+    assert_eq!(code(capped), (ErrorCode::Refused, Some("tooBig".into())), "caps refuse, never cut");
+    std::fs::File::create(r.path("project/huge.bin")).unwrap().set_len(65 << 20).unwrap();
+    let huge = r.call("host.files.read", json!({"root": project(), "path": "huge.bin"})).await;
+    assert_eq!(code(huge), (ErrorCode::Refused, Some("tooBig".into())));
+    r.streams.incoming.lock().unwrap().insert(10, vec![0; (64 << 20) + 1]);
+    let too_much = r.call("host.files.write", json!({"root": project(), "path": "w.bin", "stream": 10})).await;
+    assert_eq!(code(too_much), (ErrorCode::Refused, Some("tooBig".into())));
+    assert!(!r.path("project/w.bin").exists(), "nothing written");
+}
+
+#[tokio::test]
+async fn a_watch_signals_its_backend_and_ends_with_it() {
+    let r = rig();
+    std::fs::create_dir(r.path("project/src")).unwrap();
+    let sub = r.call("host.files.watch", json!({"root": project(), "path": "src"})).await.unwrap();
+    let sub = SubId(sub["sub"].as_u64().unwrap() as u32);
+    let signals = |r: &Rig| -> Vec<Value> {
+        r.hosts
+            .inner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|c| match &c.what {
+                agentloft_protocol::CallPayload::Signal { sub: s, data } if *s == sub => Some(data.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let wait_for = |pred: Pred| {
+        let r = &r;
+        async move {
+            for _ in 0..500 {
+                if pred(&signals(r)) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("signals: {:?}", signals(r));
+        }
+    };
+    wait_for(Box::new(|s| s.first() == Some(&json!({"ready": true})))).await;
+    std::fs::write(r.path("project/src/x.ts"), "1").unwrap();
+    wait_for(Box::new(|s| s.iter().any(|d| d["change"]["name"] == "x.ts" && d["change"]["entry"]["kind"] == "file")))
+        .await;
+    assert_eq!(*r.hosts.holds.lock().unwrap(), 0, "a watch does not keep the backend running");
+    // The backend stops: its subs end, and the watch with them.
+    r.hosts.subs.clear();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let before = signals(&r).len();
+    std::fs::write(r.path("project/src/y.ts"), "1").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(signals(&r).len(), before, "nothing after the backend stopped");
+}
+
+#[tokio::test]
+async fn blobs_are_their_plugins() {
+    let r = rig();
+    r.streams.incoming.lock().unwrap().insert(5, b"png bytes".to_vec());
+    let blob = r.call("host.blobs.put", json!({"type": "image/png", "size": 9, "stream": 5})).await.unwrap();
+    assert_eq!((blob["size"].as_u64(), blob["type"].as_str()), (Some(9), Some("image/png")));
+    let got = r.call("host.blobs.get", json!({"ref": blob})).await.unwrap();
+    let id = StreamId(got["stream"].as_u64().unwrap() as u32);
+    assert_eq!(r.streams.read_sent(id).await, b"png bytes");
+    r.streams.incoming.lock().unwrap().insert(6, b"short".to_vec());
+    let short = r.call("host.blobs.put", json!({"type": "text/plain", "size": 9, "stream": 6})).await;
+    assert_eq!(code(short).0, ErrorCode::Refused, "not the declared size");
+    let unknown = json!({"id": "0".repeat(32), "size": 1, "type": "text/plain"});
+    assert_eq!(
+        code(r.call("host.blobs.get", json!({"ref": unknown})).await),
+        (ErrorCode::Refused, Some("notFound".into()))
+    );
+}
+
+#[tokio::test]
+async fn an_outside_read_follows_cores_rule() {
+    let r = rig();
+    let picked = r.path("picked.txt");
+    std::fs::write(&picked, "mine").unwrap();
+    let read = r.call("host.files.readOutside", json!({"path": picked})).await.unwrap();
+    assert_eq!(read["bytes"], b64::encode(b"mine"));
+    let data_file = r.path("data/secret");
+    std::fs::write(&data_file, "no").unwrap();
+    assert_eq!(code(r.call("host.files.readOutside", json!({"path": data_file})).await).0, ErrorCode::Refused);
+    assert_eq!(code(r.call("host.files.readOutside", json!({"path": "relative.txt"})).await).0, ErrorCode::BadParams);
+}
+
+#[tokio::test]
+async fn without_the_right_nothing_is_reached() {
+    let r = rig_with(Default::default(), Rights::default());
+    for (method, params) in [
+        ("host.files.read", json!({"root": project(), "path": "a"})),
+        ("host.files.write", json!({"root": project(), "path": "a", "bytes": ""})),
+        ("host.files.readOutside", json!({"path": "/etc/hostname"})),
+        ("host.net.fetchPublic", json!({"url": "https://example.com/"})),
+    ] {
+        assert_eq!(code(r.call(method, params).await).0, ErrorCode::Refused, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn a_fetch_reaches_a_public_address_and_big_bodies_stream() {
+    use axum::routing::get;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let app = axum::Router::new()
+        .route("/small", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/plain")], "hi") }))
+        .route("/big", get(|| async { vec![7u8; 2 << 20] }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let r = rig_with(crate::plugins::knobs::Knobs { net_allow: Some(vec![at]), ..Default::default() }, rights());
+    let small = r.call("host.net.fetchPublic", json!({"url": format!("http://{at}/small")})).await.unwrap();
+    assert_eq!((small["status"].as_u64(), small["type"].as_str()), (Some(200), Some("text/plain")));
+    assert_eq!(small["bytes"], b64::encode(b"hi"));
+    let big = r.call("host.net.fetchPublic", json!({"url": format!("http://{at}/big")})).await.unwrap();
+    let id = StreamId(big["stream"].as_u64().unwrap() as u32);
+    assert_eq!(r.streams.read_sent(id).await.len(), 2 << 20);
+    let private = r.call("host.net.fetchPublic", json!({"url": "http://127.0.0.1:9/"})).await;
+    assert_eq!(
+        code(private),
+        (ErrorCode::Refused, Some("notPublic".into())),
+        "the knob names one address, not loopback"
+    );
+}

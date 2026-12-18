@@ -328,6 +328,15 @@ pub fn write(
 }
 
 /// Copies `src` into the temporary file, at most `max` bytes, then sets its mode and makes it durable.
+/// An open file's metadata (an outside read's revision and size).
+pub fn stat_file(file: &File) -> Result<Stat, Refusal> {
+    let st = fstat(file.as_fd())?;
+    if kind_of(&st) != Kind::File {
+        return Err(Refusal::NotFile);
+    }
+    Ok(stat_of(&st, false))
+}
+
 /// Whether a name is one of the daemon's own temporary files, a write in progress (a watch does not report them).
 pub fn own_temp(name: &str) -> bool {
     name.len() == 24
