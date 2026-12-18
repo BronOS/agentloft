@@ -33,6 +33,46 @@ async fn events_until(rx: &mut mpsc::Receiver<Signal>, want: &[(Kind, &str)]) ->
     seen
 }
 
+/// Every files watch is a descriptor on the daemon's one inotify instance: 200 watches (more than a system may allow
+/// instances to one user) add at most that one instance to the process's descriptors.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn watches_share_one_inotify_instance() {
+    let instances = || {
+        fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|e| fs::read_link(e.ok()?.path()).ok())
+            .filter(|l| l.to_string_lossy() == "anon_inode:inotify")
+            .count()
+    };
+    let before = instances();
+    let (t, root) = tree();
+    let mut watches = Vec::new();
+    for i in 0..200 {
+        fs::create_dir(t.path().join(format!("root/w{i}"))).unwrap();
+        watches.push(start(&root, &RelPath::parse(&format!("w{i}")).unwrap()).unwrap());
+    }
+    assert!(instances() <= before + 1, "{} inotify instances, {before} before", instances());
+    // They still work, each for its own folder, and two watches of one folder both hear it.
+    let (_again, mut again) = start(&root, &RelPath::parse("w7").unwrap()).unwrap();
+    assert_eq!(next(&mut again).await, Signal::Ready);
+    let (_, rx7) = &mut watches[7];
+    assert_eq!(next(rx7).await, Signal::Ready);
+    fs::write(t.path().join("root/w7/x"), "").unwrap();
+    events_until(rx7, &[(Kind::Created, "x")]).await;
+    events_until(&mut again, &[(Kind::Created, "x")]).await;
+    drop(watches);
+    fs::write(t.path().join("root/w7/y"), "").unwrap();
+    events_until(&mut again, &[(Kind::Created, "y")]).await;
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fdinfo_lists_the_live_descriptors() {
+    let info = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:3 ino:12 sdev:2a mask:fc6 ignored_mask:0\ninotify wd:1a ino:9 sdev:2a mask:fc6 ignored_mask:0\n";
+    assert_eq!(linux::listed(info), [3, 26].into_iter().collect());
+}
+
 /// A watch whose source ends, for any reason, says so: `Gone`, never silence.
 #[tokio::test]
 async fn a_watch_whose_source_ends_says_gone() {
@@ -73,8 +113,8 @@ async fn gone_survives_a_full_queue() {
     assert_eq!(last_signal(&mut rx).await, Some(Signal::Gone));
 }
 
-/// The kernel's own queue overflows while the folder is removed, losing its `IN_DELETE_SELF`: the watch still ends
-/// with `Gone` (Linux: the kernel's watch list says it is gone).
+/// A flood of changes while the folder is removed (enough to fill the kernel's own queue if its reader falls behind,
+/// losing `IN_DELETE_SELF`): the watch still ends with `Gone`.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn gone_survives_the_kernels_overflow() {
