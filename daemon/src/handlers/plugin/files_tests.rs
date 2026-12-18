@@ -559,8 +559,14 @@ impl crate::plugins::ports::Effects for Browser {
     }
 }
 
-#[tokio::test]
-async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_store() {
+/// A rig whose plugin may sign in at a local provider (a token server on loopback the knob allows), with this secret
+/// store and a browser that signs in at once; the provider to pass.
+async fn signing_rig(
+    secrets: Arc<dyn crate::plugins::ports::SecretStore>,
+) -> (Rig, Value, Arc<Browser>, tokio::sync::MutexGuard<'static, ()>) {
+    // One sign-in per plugin at a time is the daemon's (a process's) rule, and both tests' plugin is `a`.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let turn = ONE_AT_A_TIME.lock().await;
     use axum::routing::post;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
@@ -569,17 +575,16 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
         post(|body: String| async move {
             let refresh = body.contains("grant_type=refresh_token");
             let tokens = if refresh {
-                r#"{"access_token":"AT-2","token_type":"bearer","expires_in":60}"#
+                r#"{"access_token":"ACCESS-TOKEN-2","token_type":"bearer","expires_in":60}"#
             } else {
-                r#"{"access_token":"AT-1","token_type":"Bearer","expires_in":60,"refresh_token":"RT-SECRET"}"#
+                r#"{"access_token":"ACCESS-TOKEN-1","token_type":"Bearer","expires_in":60,"refresh_token":"RT-SECRET"}"#
             };
             ([(axum::http::header::CONTENT_TYPE, "application/json")], tokens)
         }),
     );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let secrets = Arc::new(MemSecrets::default());
     let browser = Arc::new(Browser::default());
-    let (s2, b2) = (secrets.clone(), browser.clone());
+    let (s2, b2) = (secrets, browser.clone());
     let knobs = crate::plugins::knobs::Knobs { net_allow: Some(vec![at]), ..Default::default() };
     let r = rig_full(knobs, rights(), move |hub| {
         hub.secrets = s2;
@@ -593,7 +598,14 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     record.manifest = Arc::new(manifest);
     r.folders.records.lock().unwrap().insert("a".into(), Arc::new(record));
     let provider = json!({"authUrl": format!("http://{at}/auth"), "tokenUrl": format!("http://{at}/token"),
-        "clientId": "c1", "clientSecret": "CS", "scopes": ["mail"]});
+        "clientId": "c1", "clientSecret": "CLIENT-SECRET-9f3", "scopes": ["mail"]});
+    (r, provider, browser, turn)
+}
+
+#[tokio::test]
+async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_store() {
+    let secrets = Arc::new(MemSecrets::default());
+    let (r, provider, browser, _turn) = signing_rig(secrets.clone()).await;
 
     let alone = r.call("host.oauth.authorize", json!({"provider": provider})).await;
     assert_eq!(code(alone), (ErrorCode::Unavailable, Some("noClient".into())), "no owner's act behind it");
@@ -601,7 +613,7 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
-    assert_eq!(token["accessToken"], "AT-1");
+    assert_eq!(token["accessToken"], "ACCESS-TOKEN-1");
     assert!(!token.to_string().contains("RT-SECRET"), "no refresh token reaches the backend: {token}");
     assert_eq!(browser.0.lock().unwrap()[0].0, ConnectionId(12), "the page opened in the owner's client");
     let (name, value) = {
@@ -609,12 +621,49 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
         kept.iter().map(|(k, v)| (k.name.clone(), v.clone())).next().unwrap()
     };
     assert_eq!(name, format!("oauth:{}", token["grant"].as_str().unwrap()));
-    assert!(value.contains("RT-SECRET") && value.contains("CS"));
+    assert!(value.contains("RT-SECRET") && value.contains("CLIENT-SECRET-9f3"));
 
     let fresh = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await.unwrap();
-    assert_eq!(fresh["accessToken"], "AT-2");
+    assert_eq!(fresh["accessToken"], "ACCESS-TOKEN-2");
     r.call("host.oauth.forget", json!({"grant": token["grant"]})).await.unwrap();
     assert!(secrets.0.lock().unwrap().is_empty());
     let gone = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await;
     assert_eq!(code(gone), (ErrorCode::Refused, Some("notFound".into())));
+}
+
+/// The daemon's own secret store: after a sign-in and a refresh, no file in the data folder holds the refresh token,
+/// the client secret or an access token in the clear (they are sealed), and the store's port still reads them back.
+#[tokio::test]
+async fn a_sign_in_leaves_no_token_in_the_clear_on_disk() {
+    let data = tempfile::tempdir().unwrap();
+    let store = crate::plugins::secret_store::shared(data.path());
+    let (r, provider, _browser, _turn) = signing_rig(store.clone()).await;
+    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+    r.hosts.inner.pend(r.key(), CallId(5), owner);
+    let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
+    let fresh = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await.unwrap();
+    assert_eq!(fresh["accessToken"], "ACCESS-TOKEN-2");
+
+    let mut files = Vec::new();
+    let mut dirs = vec![data.path().to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(&dir).unwrap().map_while(Result::ok) {
+            if e.file_type().unwrap().is_dir() { dirs.push(e.path()) } else { files.push(e.path()) }
+        }
+    }
+    assert!(files.iter().any(|f| f.ends_with("plugins/secrets.sealed")), "the grant was kept: {files:?}");
+    for f in &files {
+        let bytes = std::fs::read(f).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        for secret in ["RT-SECRET", "CLIENT-SECRET-9f3", "ACCESS-TOKEN-1", "ACCESS-TOKEN-2"] {
+            assert!(!text.contains(secret), "{secret} in the clear in {}", f.display());
+        }
+    }
+    let key = crate::plugins::ports::SecretKey {
+        plugin: r.key().plugin,
+        project: r.key().project,
+        name: format!("oauth:{}", token["grant"].as_str().unwrap()),
+    };
+    let kept = crate::plugins::ports::SecretStore::get(&*store, &key).unwrap().expect("the grant is in the store");
+    assert!(kept.contains("RT-SECRET"));
 }
