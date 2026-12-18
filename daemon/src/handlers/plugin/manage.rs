@@ -255,15 +255,7 @@ fn read_folder(
         return Err(WireError::new(ErrorCode::BadParams, "not a folder"));
     }
     // A backend reads its package folder: never the home folder, one holding it, or one holding the data folder.
-    let holds = |inner: Option<&std::path::Path>| {
-        inner.and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(&real))
-    };
-    if holds(home) || holds(Some(data)) {
-        return Err(WireError::new(
-            ErrorCode::Refused,
-            "agentloft does not link your home folder or a folder that holds it; link the plugin's own folder.",
-        ));
-    }
+    crate::plugins::registry::too_wide(&real, home, data)?;
     let roots = std::env::current_exe().map(|exe| install::bundled_roots(&exe)).unwrap_or_default();
     let bundled = install::is_bundled(&real, &roots);
     let (manifest, hash) = read_manifest(&real, bundled)?;
