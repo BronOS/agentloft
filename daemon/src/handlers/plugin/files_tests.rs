@@ -169,6 +169,7 @@ pub(crate) struct Rig {
     pub state: Arc<State>,
     pub router: Router<State>,
     pub dir: tempfile::TempDir,
+    pub folders: Arc<Folders>,
     pub streams: Arc<MemStreams>,
     pub hosts: Arc<RunningHosts>,
 }
@@ -187,6 +188,14 @@ pub(crate) fn rights() -> Rights {
 /// Plugin `a`, a project plugin on in `p1`, granted `<dir>/project` for writing (with `.git/` let through only if
 /// `also` says so) and the setting `notes` = `<dir>/notes` for reading.
 pub(crate) fn rig_with(knobs: crate::plugins::knobs::Knobs, rights: Rights) -> Rig {
+    rig_full(knobs, rights, |_| {})
+}
+
+pub(crate) fn rig_full(
+    knobs: crate::plugins::knobs::Knobs,
+    rights: Rights,
+    more: impl FnOnce(&mut crate::plugins::Hub) + Send + 'static,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("project")).unwrap();
     std::fs::create_dir_all(dir.path().join("notes")).unwrap();
@@ -214,12 +223,13 @@ pub(crate) fn rig_with(knobs: crate::plugins::knobs::Knobs, rights: Rights) -> R
             crate::plugins::blobs::BlobStore::open(&data.join("blobs"), Arc::new(crate::ports::SystemClock)).unwrap(),
         );
         ports.plugins.knobs = Arc::new(knobs);
+        more(&mut ports.plugins);
     });
     use crate::plugins::ports::PluginRecords as _;
     fake.mem.set_plugin(Arc::new(record));
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { state: fake.state, router, dir, streams, hosts }
+    Rig { state: fake.state, router, dir, folders, streams, hosts }
 }
 
 pub(crate) fn rig() -> Rig {
@@ -498,4 +508,112 @@ async fn a_fetch_reaches_a_public_address_and_big_bodies_stream() {
         (ErrorCode::Refused, Some("notPublic".into())),
         "the knob names one address, not loopback"
     );
+}
+
+/// The secret store in memory.
+#[derive(Default)]
+struct MemSecrets(Mutex<HashMap<crate::plugins::ports::SecretKey, String>>);
+
+impl crate::plugins::ports::SecretStore for MemSecrets {
+    fn get(&self, key: &crate::plugins::ports::SecretKey) -> Result<Option<String>, WireError> {
+        Ok(self.0.lock().unwrap().get(key).cloned())
+    }
+    fn set(&self, key: &crate::plugins::ports::SecretKey, value: &str) -> Result<(), WireError> {
+        self.0.lock().unwrap().insert(key.clone(), value.into());
+        Ok(())
+    }
+    fn delete(&self, key: &crate::plugins::ports::SecretKey) -> Result<(), WireError> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+    fn state(&self) -> agentloft_protocol::SecretState {
+        agentloft_protocol::SecretState::Ready
+    }
+}
+
+/// The person's browser: a page opened in a client goes straight to the redirect, signed in.
+#[derive(Default)]
+struct Browser(Mutex<Vec<(ConnectionId, String)>>);
+
+impl crate::plugins::ports::Effects for Browser {
+    fn send(
+        &self,
+        connection: ConnectionId,
+        effect: agentloft_protocol::Effect,
+        _: &PluginId,
+    ) -> Result<(), WireError> {
+        let agentloft_protocol::Effect::Open { url } = effect else { panic!("only pages here") };
+        self.0.lock().unwrap().push((connection, url.clone()));
+        let page = reqwest::Url::parse(&url).unwrap();
+        let q: HashMap<String, String> = page.query_pairs().into_owned().collect();
+        let back = format!("{}?code=good&state={}", q["redirect_uri"], q["state"]);
+        tokio::spawn(async move {
+            let at = reqwest::Url::parse(&back).unwrap();
+            let mut s = tokio::net::TcpStream::connect((at.host_str().unwrap(), at.port().unwrap())).await.unwrap();
+            let line = format!("GET {}?{} HTTP/1.1\r\nHost: x\r\n\r\n", at.path(), at.query().unwrap());
+            tokio::io::AsyncWriteExt::write_all(&mut s, line.as_bytes()).await.unwrap();
+            let mut out = Vec::new();
+            let _ = s.read_to_end(&mut out).await;
+        });
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_store() {
+    use axum::routing::post;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let app = axum::Router::new().route(
+        "/token",
+        post(|body: String| async move {
+            let refresh = body.contains("grant_type=refresh_token");
+            let tokens = if refresh {
+                r#"{"access_token":"AT-2","token_type":"bearer","expires_in":60}"#
+            } else {
+                r#"{"access_token":"AT-1","token_type":"Bearer","expires_in":60,"refresh_token":"RT-SECRET"}"#
+            };
+            ([(axum::http::header::CONTENT_TYPE, "application/json")], tokens)
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let secrets = Arc::new(MemSecrets::default());
+    let browser = Arc::new(Browser::default());
+    let (s2, b2) = (secrets.clone(), browser.clone());
+    let knobs = crate::plugins::knobs::Knobs { net_allow: Some(vec![at]), ..Default::default() };
+    let r = rig_full(knobs, rights(), move |hub| {
+        hub.secrets = s2;
+        hub.effects = b2;
+    });
+    // The approved manifest names the provider's host in `oauth` and `net`.
+    let mut record = (*r.folders.records.lock().unwrap()["a"]).clone();
+    let mut manifest = (*record.manifest).clone();
+    manifest.capabilities.oauth = vec![at.to_string()];
+    manifest.capabilities.net = vec![at.to_string()];
+    record.manifest = Arc::new(manifest);
+    r.folders.records.lock().unwrap().insert("a".into(), Arc::new(record));
+    let provider = json!({"authUrl": format!("http://{at}/auth"), "tokenUrl": format!("http://{at}/token"),
+        "clientId": "c1", "clientSecret": "CS", "scopes": ["mail"]});
+
+    let alone = r.call("host.oauth.authorize", json!({"provider": provider})).await;
+    assert_eq!(code(alone), (ErrorCode::Unavailable, Some("noClient".into())), "no owner's act behind it");
+
+    let owner = CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![] };
+    r.hosts.inner.pend(r.key(), CallId(5), owner);
+    let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
+    assert_eq!(token["accessToken"], "AT-1");
+    assert!(!token.to_string().contains("RT-SECRET"), "no refresh token reaches the backend: {token}");
+    assert_eq!(browser.0.lock().unwrap()[0].0, ConnectionId(12), "the page opened in the owner's client");
+    let kept = secrets.0.lock().unwrap();
+    let (name, value) = kept.iter().map(|(k, v)| (k.name.clone(), v.clone())).next().unwrap();
+    assert_eq!(name, format!("oauth:{}", token["grant"].as_str().unwrap()));
+    assert!(value.contains("RT-SECRET") && value.contains("CS"));
+    drop(kept);
+
+    let fresh = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await.unwrap();
+    assert_eq!(fresh["accessToken"], "AT-2");
+    r.call("host.oauth.forget", json!({"grant": token["grant"]})).await.unwrap();
+    assert!(secrets.0.lock().unwrap().is_empty());
+    let gone = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await;
+    assert_eq!(code(gone), (ErrorCode::Refused, Some("notFound".into())));
 }
