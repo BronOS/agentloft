@@ -241,9 +241,20 @@ pub enum Approve {
     /// Inviting a guest into this project, to watch these tabs, with a link good for this long: what the dialog said,
     /// compared whole with the `access.invite` call (`tabs` as a set). The guest's name is not part of it.
     Invite { project: ProjectId, scope: ScopeKind, tabs: Vec<TerminalId>, expires: InviteExpiry },
-    /// Installing or updating a staged plugin: the stage and the manifest the dialog worded.
+    /// Installing or updating a staged plugin: the stage and the manifest the dialog worded, the fate of data kept
+    /// from another source and the project it is turned on in, each as the dialog said it; compared whole with the
+    /// `plugin.approve` call's own `oldData` and `enableIn`.
     #[serde(rename_all = "camelCase")]
-    Install { stage: crate::plugin::StageId, manifest_hash: String },
+    Install {
+        stage: crate::plugin::StageId,
+        manifest_hash: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        old_data: Option<crate::plugin::OldDataChoice>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        enable_in: Option<ProjectId>,
+    },
     /// Saving a setting that grants (a folder, a program, a host): compared whole with the `plugin.settings.grant` call.
     SettingsGrant {
         plugin: crate::plugin::PluginId,

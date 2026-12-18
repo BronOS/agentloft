@@ -113,8 +113,6 @@ pub(crate) struct Rig {
     pub p1: ProjectId,
     pub p2: ProjectId,
     pub links: Arc<crate::auth::Links>,
-    /// The store behind the model (devices, guests, projects), for a test that pairs a device.
-    pub domains: Arc<SqlDomains>,
     pub fanout: Arc<crate::ports::fake::RecordingFanout>,
     /// What each started program was given (its argv, its folder).
     pub log: Arc<crate::terminal::fake::FakeLog>,
@@ -200,6 +198,7 @@ pub(crate) fn rig_full(
     actions.follow(plugins.changes());
     let (ports, p2, h2) = (d.clone(), plugins.clone(), hosts.clone());
     let fence = crate::plugins::fence::port(data.path().to_path_buf());
+    let blobs = crate::plugins::blobs::build(&deps);
     let f = crate::state::fake_with(&[], crate::terminal::fake::FakeScript::default(), move |p, _| {
         p.model = ports.clone();
         p.records = ports.clone();
@@ -210,6 +209,7 @@ pub(crate) fn rig_full(
         p.plugins.registry = p2;
         p.plugins.hosts = h2;
         p.plugins.fence = fence;
+        p.plugins.blobs = blobs;
         p.plugins.actions = actions;
         p.plugins.knobs = Arc::new(crate::plugins::knobs::Knobs { index_url, ..Default::default() });
         if let Some(views) = views {
@@ -239,7 +239,7 @@ pub(crate) fn rig_full(
     let links = Arc::new(crate::auth::Links::on(crate::DEFAULT_PORT));
     super::super::register_with(&mut router, links.clone());
     let (p1, p2) = (projects[0].clone(), projects[1].clone());
-    Rig { state: f.state, router, plugins, hosts, p1, p2, links, domains: d.clone(), fanout: f.fanout, log: f.log, d, _dirs: dirs }
+    Rig { state: f.state, router, plugins, hosts, p1, p2, links, fanout: f.fanout, log: f.log, d, _dirs: dirs }
 }
 
 pub(crate) fn write_manifest(dir: &Path, m: &Value) {

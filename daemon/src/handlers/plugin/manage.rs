@@ -95,6 +95,13 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             m.uninstall(&p.plugin, p.delete_data).map_err(HandlerError)?;
             // A backend a call started while the stop ran ends too: nothing of the plugin is recorded any more.
             spawn(s.plugins.hosts.stop(&p.plugin, None, StopReason::Uninstall));
+            // Its blobs are not data a person keeps: they go either way, so a later install under the id reads none.
+            let (blobs, id) = (s.plugins.blobs.clone(), p.plugin.clone());
+            let _ = blocking(move || {
+                blobs.remove_plugin(&id);
+                Ok(())
+            })
+            .await;
             s.plugins.views.removed(&p.plugin);
             crate::audit::plugin(
                 Some(&call.identity),
@@ -415,7 +422,12 @@ async fn approve(
     {
         return Err(HandlerError::bad_params("no such project"));
     }
-    let what = Approve::Install { stage: p.stage.clone(), manifest_hash: staged.manifest_hash.clone() };
+    let what = Approve::Install {
+        stage: p.stage.clone(),
+        manifest_hash: staged.manifest_hash.clone(),
+        old_data: p.old_data,
+        enable_in: p.enable_in.clone(),
+    };
     super::settings::approved_as::<PluginApprove>(
         links,
         s,
