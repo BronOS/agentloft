@@ -155,19 +155,27 @@ async fn until(what: impl Fn() -> bool) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_service_sees_its_caller_and_an_app_plugin_serves_a_project_plugin() {
+async fn a_service_sees_its_caller() {
+    let r = rig();
+    r.call(inbox(), "host.services.call", json!({"name": "calendar", "method": "today", "args": {"a": 1}}))
+        .await
+        .unwrap();
+    let (_, from) = r.seen.lock().unwrap().calls[0].clone();
+    let from = from.unwrap();
+    assert_eq!(from.principal, FromPrincipal::Plugin { plugin: PluginId(INBOX.into()) });
+    assert_eq!(from.project, Some(ProjectId("p1".into())));
+    assert_eq!(from.chain, vec![PluginId(INBOX.into())]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_plugin_serves_a_project_plugin() {
     let r = rig();
     let out = r
         .call(inbox(), "host.services.call", json!({"name": "calendar", "method": "today", "args": {"a": 1}}))
         .await
         .unwrap();
     assert_eq!(out["result"], json!({"by": CAL, "args": {"a": 1}}), "the project's pick, at its app backend");
-    let (to, from) = r.seen.lock().unwrap().calls[0].clone();
-    assert_eq!(to, key(CAL, None));
-    let from = from.unwrap();
-    assert_eq!(from.principal, FromPrincipal::Plugin { plugin: PluginId(INBOX.into()) });
-    assert_eq!(from.project, Some(ProjectId("p1".into())));
-    assert_eq!(from.chain, vec![PluginId(INBOX.into())]);
+    assert_eq!(r.seen.lock().unwrap().calls[0].0, key(CAL, None));
     // A new pick is followed.
     r.registry.pick("p1", "calendar", CAL2);
     let out = r
