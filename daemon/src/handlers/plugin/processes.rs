@@ -126,7 +126,12 @@ fn resolve(
 }
 
 /// The folder a `cwd` names, through the fence; none: the backend's data folder.
-fn cwd_of(s: &State, key: &HostKey, project: Option<&ProjectId>, cwd: Option<&RootPath>) -> Result<PathBuf, WireError> {
+pub(crate) fn cwd_of(
+    s: &State,
+    key: &HostKey,
+    project: Option<&ProjectId>,
+    cwd: Option<&RootPath>,
+) -> Result<PathBuf, WireError> {
     let registry = &s.plugins.registry;
     let Some(cwd) = cwd else {
         let data = registry.data_dir(&key.plugin, key.project.as_ref()).ok_or_else(|| refused("no data folder"))?;

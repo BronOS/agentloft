@@ -223,7 +223,7 @@ mod listing {
         let beside = t(&open(json!({ "place": { "kind": "beside", "terminal": first } })).await.unwrap());
         assert!(layout_of(&r, &r.p1).main.iter().all(|top| *top != agentloft_protocol::Top::Pane { terminal: beside }));
         let cwd = open(json!({ "cwd": { "root": { "kind": "project" }, "path": "" } })).await.unwrap_err();
-        assert_eq!(cwd.reason.as_deref(), Some("notBuilt"));
+        assert_eq!(cwd.reason.as_deref(), Some("noRoot"), "no files grant there");
         let blind = r.host("blind", &r.p1);
         let refused = r.call(&blind, "host.terminals.open", json!({ "launch": { "kind": "shell" } })).await;
         assert_eq!(refused.unwrap_err().code, ErrorCode::Refused, "without terminals.open");
@@ -249,5 +249,50 @@ mod listing {
         let seen = wait_for(&r, sub, 1).await;
         assert_eq!(seen.last(), Some(&json!({ "closed": { "how": "closed" } })), "its outcome: {seen:?}");
         assert!(r.state.model.terminal_records().iter().all(|x| x.id != own));
+    }
+
+    /// D86: a `cwd` is a folder inside a grant, through the fence a child's `cwd` passes; the terminal runs there.
+    #[tokio::test]
+    async fn a_terminal_opens_in_a_granted_folder() {
+        let r = rig(&[]);
+        let pkg = tempfile::tempdir().unwrap();
+        write_manifest(
+            pkg.path(),
+            &json!({
+                "api": 2, "id": "dev.t.cwd", "name": "T", "version": "1.0.0", "sdk": "^1.0", "scope": "project",
+                "main": "main.ts",
+                "capabilities": { "protocol": ["terminals.open"], "files": [{ "root": "$project", "access": "read" }] }
+            }),
+        );
+        let (m, hash) = read_manifest(pkg.path(), false).unwrap();
+        let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
+        let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+        r.plugins.install(install).unwrap();
+        r.plugins.enable(&PluginId("dev.t.cwd".into()), None, true).unwrap();
+        let folder = r.state.model.project(&r.p1).unwrap().folder;
+        std::fs::create_dir_all(folder.join("web/src")).unwrap();
+        let host = r.host("cwd", &r.p1);
+        let open = |path: &str| {
+            let p = json!({ "launch": { "kind": "shell" }, "cwd": { "root": { "kind": "project" }, "path": path } });
+            r.call(&host, "host.terminals.open", p)
+        };
+        let opened = open("web/src").await.unwrap();
+        let id = TerminalId(u32::try_from(opened["terminal"].as_u64().unwrap()).unwrap());
+        let record = r.state.model.terminal_records().into_iter().find(|x| x.id == id).unwrap();
+        let want = std::fs::canonicalize(folder.join("web/src")).unwrap();
+        assert_eq!(r.log.spawns().last().unwrap().cwd, want, "it runs there");
+        assert_eq!(record.cwd, Some(want), "the record keeps it: a restart runs there too");
+        for outside in ["../", "web/../../", "nope"] {
+            let e = open(outside).await.unwrap_err();
+            assert!(
+                matches!(e.code, ErrorCode::Refused | ErrorCode::Failed | ErrorCode::BadParams),
+                "{outside}: {e:?}"
+            );
+        }
+        let unrooted = r.host("opens", &r.p1);
+        let _b = install_with(&r, "opens", json!(["terminals.open"]));
+        let p = json!({ "launch": { "kind": "shell" }, "cwd": { "root": { "kind": "project" }, "path": "" } });
+        let e = r.call(&unrooted, "host.terminals.open", p).await.unwrap_err();
+        assert_eq!(e.reason.as_deref(), Some("noRoot"), "no files grant on the project");
     }
 }

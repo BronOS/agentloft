@@ -39,7 +39,7 @@ impl State {
                 }
                 continue;
             }
-            let dir = self.model.project(&record.project).map(|p| p.folder).filter(|d| d.is_dir());
+            let dir = self.dir_of(&record).filter(|d| d.is_dir());
             let dormant = match (dir, &record.launch) {
                 (None, _) => {
                     report.missing += 1;
