@@ -1,0 +1,225 @@
+//! A view's files under its ticket: one holder, one plugin, its declared folders, checked live.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use agentloft_protocol::{DeviceId, ErrorCode, GuestId, PluginId, PluginScope, ProjectId};
+
+use super::{Got, PageFiles, PutRefused, page_file};
+use crate::access::{Grant, Identity, Scope};
+use crate::plugins::blobs::BlobStore;
+use crate::plugins::record::{PluginRecord, test_record};
+use crate::plugins::tickets::Tickets;
+use crate::ports::Time;
+use crate::ports::fake::FixedClock;
+
+pub(crate) struct World {
+    pub files: PageFiles,
+    pub tickets: Arc<Tickets>,
+    pub grants: Arc<Mutex<HashMap<Identity, Grant>>>,
+    pub records: Arc<Mutex<HashMap<PluginId, Arc<PluginRecord>>>>,
+    pub root: tempfile::TempDir,
+}
+
+pub(crate) fn pid(s: &str) -> PluginId {
+    PluginId(s.into())
+}
+
+pub(crate) fn owner() -> Identity {
+    Identity::Owner { device: DeviceId("d1".into()) }
+}
+
+pub(crate) fn guest() -> Identity {
+    Identity::Guest { id: GuestId("g1".into()) }
+}
+
+fn p1() -> ProjectId {
+    ProjectId("p1".into())
+}
+
+fn guest_grant(plugins: &[&str]) -> Grant {
+    Grant::Guest { project: p1(), scope: Scope::All, plugins: plugins.iter().map(|p| pid(p)).collect() }
+}
+
+/// Plugin `id` with one view whose page is `views/v/index.html`, on in p1 (or nowhere).
+fn record(id: &str, on: bool) -> PluginRecord {
+    let on: &[&str] = if on { &["p1"] } else { &[] };
+    let mut r = test_record(id, PluginScope::App, on, Default::default());
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = serde_json::json!({ "views": [
+        { "id": "v", "page": "views/v/index.html", "hosts": ["tab"], "title": "V" }
+    ] });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    r
+}
+
+fn package(root: &std::path::Path, id: &str) -> PathBuf {
+    let dir = root.join(id);
+    std::fs::create_dir_all(dir.join("views/v/css")).unwrap();
+    std::fs::create_dir_all(dir.join("other")).unwrap();
+    std::fs::write(dir.join("views/v/index.html"), format!("<p>{id}</p>")).unwrap();
+    std::fs::write(dir.join("views/v/css/app.css"), "p{}").unwrap();
+    std::fs::write(dir.join("views/v/.env"), "TOKEN=x").unwrap();
+    std::fs::write(dir.join("other/x.js"), "undeclared").unwrap();
+    std::fs::write(dir.join("main.ts"), "backend").unwrap();
+    std::fs::write(root.join("outside.txt"), "outside").unwrap();
+    std::os::unix::fs::symlink(root.join("outside.txt"), dir.join("views/v/out.txt")).unwrap();
+    std::os::unix::fs::symlink(dir.join("main.ts"), dir.join("views/v/main.js")).unwrap();
+    std::os::unix::fs::symlink(dir.join("views/v/css/app.css"), dir.join("views/v/same.css")).unwrap();
+    dir
+}
+
+pub(crate) fn world() -> World {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = Arc::new(Tickets::default());
+    let grants: Arc<Mutex<HashMap<Identity, Grant>>> = Arc::default();
+    grants.lock().unwrap().insert(owner(), Grant::Owner { trusted: false });
+    grants.lock().unwrap().insert(guest(), guest_grant(&["a"]));
+    let records: Arc<Mutex<HashMap<PluginId, Arc<PluginRecord>>>> = Arc::default();
+    for id in ["a", "b"] {
+        package(root.path(), id);
+        records.lock().unwrap().insert(pid(id), Arc::new(record(id, true)));
+    }
+    let clock = Arc::new(FixedClock(Mutex::new(Time(1_000))));
+    let blobs = Arc::new(BlobStore::open(&root.path().join("blobs"), clock).unwrap());
+    let (t, g, r, dir) = (tickets.clone(), grants.clone(), records.clone(), root.path().to_path_buf());
+    let files = PageFiles {
+        holder: Arc::new(move |ticket| t.holder(ticket)),
+        grant: Arc::new(move |who| g.lock().unwrap().get(who).cloned()),
+        package: Arc::new(move |id| Some((r.lock().unwrap().get(id)?.clone(), dir.join(&id.0)))),
+        blobs,
+    };
+    World { files, tickets, grants, records, root }
+}
+
+fn page(w: &World, ticket: &str, rest: &str) -> Option<String> {
+    match w.files.get(ticket, rest)? {
+        Got::Page { bytes, .. } => Some(String::from_utf8(bytes).unwrap()),
+        Got::Blob { .. } => panic!("a page, not a blob"),
+    }
+}
+
+#[test]
+fn a_ticket_reads_one_plugin() {
+    let w = world();
+    let t = w.tickets.mint(&owner(), &pid("a"));
+    assert_eq!(page(&w, &t, "a@1.0.0/views/v/index.html").as_deref(), Some("<p>a</p>"));
+    assert_eq!(page(&w, &t, "a@1.0.0/views/v/css/app.css").as_deref(), Some("p{}"));
+    assert_eq!(page(&w, &t, "b@1.0.0/views/v/index.html"), None, "another plugin's files");
+    assert_eq!(page(&w, &t, "a@0.9.0/views/v/index.html"), None, "not the version in force");
+    assert_eq!(page(&w, &t, "a/views/v/index.html"), None);
+    let Some(Got::Page { paths, path, .. }) = w.files.get(&t, "a@1.0.0/views/v/index.html") else { panic!() };
+    assert_eq!(path, "views/v/index.html");
+    assert_eq!(paths.package, format!("/v/{t}/a@1.0.0/"));
+    assert_eq!(paths.blobs, format!("/v/{t}/blob"));
+    assert_eq!(page(&w, &"0".repeat(32), "a@1.0.0/views/v/index.html"), None, "an unknown ticket");
+    assert_eq!(page(&w, "not-hex", "a@1.0.0/views/v/index.html"), None);
+}
+
+#[test]
+fn a_dotfile_and_a_dotdot_are_404() {
+    let w = world();
+    let t = w.tickets.mint(&owner(), &pid("a"));
+    for miss in [
+        "a@1.0.0/views/v/.env",
+        "a@1.0.0/views/v/../../main.ts",
+        "a@1.0.0/views/v/./index.html",
+        "a@1.0.0/views/v/%2e%2e/main.ts",
+        "a@1.0.0/views/v/out.txt",
+        "a@1.0.0/views/v/main.js",
+        "a@1.0.0/other/x.js",
+        "a@1.0.0/main.ts",
+        "a@1.0.0/views/v",
+        "a@1.0.0/views/v/",
+        "a@1.0.0/views/v/css",
+        "a@1.0.0//views/v/index.html",
+        "a@1.0.0/views/v\\index.html",
+    ] {
+        assert_eq!(page(&w, &t, miss), None, "{miss}");
+    }
+    assert_eq!(page(&w, &t, "a@1.0.0/views/v/same.css").as_deref(), Some("p{}"), "a link inside the folder is fine");
+}
+
+#[test]
+fn a_page_at_the_root_declares_the_whole_package_but_no_dotfile() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = package(root.path(), "a");
+    std::fs::write(dir.join(".secret"), "x").unwrap();
+    let mut r = record("a", true);
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"]["views"][0]["page"] = "index.html".into();
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    assert!(page_file(&r, &dir, "a@1.0.0/other/x.js").is_some());
+    assert!(page_file(&r, &dir, "a@1.0.0/.secret").is_none());
+    assert!(page_file(&r, &dir, "a@1.0.0/views/v/out.txt").is_none(), "a link out of the package");
+}
+
+#[test]
+fn a_dead_ticket_is_404() {
+    let page_of = |w: &World, t: &str| page(w, t, "a@1.0.0/views/v/index.html");
+    // The device is revoked: its identity is nobody.
+    let w = world();
+    let t = w.tickets.mint(&owner(), &pid("a"));
+    w.grants.lock().unwrap().remove(&owner());
+    assert_eq!(page_of(&w, &t), None, "revoked device");
+    // The guest is removed.
+    let w = world();
+    let t = w.tickets.mint(&guest(), &pid("a"));
+    assert!(page_of(&w, &t).is_some());
+    w.grants.lock().unwrap().remove(&guest());
+    assert_eq!(page_of(&w, &t), None, "removed guest");
+    // Disabled everywhere.
+    let w = world();
+    let t = w.tickets.mint(&owner(), &pid("a"));
+    w.records.lock().unwrap().insert(pid("a"), Arc::new(record("a", false)));
+    assert_eq!(page_of(&w, &t), None, "disabled");
+    // Uninstalled.
+    let w = world();
+    let t = w.tickets.mint(&owner(), &pid("a"));
+    w.records.lock().unwrap().remove(&pid("a"));
+    assert_eq!(page_of(&w, &t), None, "uninstalled");
+    // The guest's closure shrinks.
+    let w = world();
+    let t = w.tickets.mint(&guest(), &pid("a"));
+    w.grants.lock().unwrap().insert(guest(), guest_grant(&[]));
+    assert_eq!(page_of(&w, &t), None, "closure shrank");
+    // A guest of a project the plugin is not on in.
+    let w = world();
+    let t = w.tickets.mint(&guest(), &pid("a"));
+    let other =
+        Grant::Guest { project: ProjectId("p2".into()), scope: Scope::All, plugins: BTreeSet::from([pid("a")]) };
+    w.grants.lock().unwrap().insert(guest(), other);
+    assert_eq!(page_of(&w, &t), None, "off in the guest's project");
+    // An agent or a plugin holds no view ticket that works.
+    let w = world();
+    let agent = Identity::Agent { terminal: agentloft_protocol::TerminalId(1) };
+    let t = w.tickets.mint(&agent, &pid("a"));
+    w.grants.lock().unwrap().insert(agent, Grant::Agent { terminal: agentloft_protocol::TerminalId(1), project: p1() });
+    assert_eq!(page_of(&w, &t), None, "an agent");
+}
+
+#[test]
+fn a_blob_is_its_plugins_and_a_guest_ticket_cannot_post() {
+    let w = world();
+    let mine = w.tickets.mint(&owner(), &pid("a"));
+    let blob = w.files.put(&mine, "image/png", b"png bytes").unwrap();
+    assert_eq!(blob.kind, "image/png");
+    let Some(Got::Blob { bytes, kind }) = w.files.get(&mine, &format!("blob/{}", blob.id)) else { panic!() };
+    assert_eq!((bytes.as_slice(), kind.as_str()), (&b"png bytes"[..], "image/png"));
+    let theirs = w.tickets.mint(&owner(), &pid("b"));
+    assert!(w.files.get(&theirs, &format!("blob/{}", blob.id)).is_none(), "another plugin's blob");
+    assert!(w.files.get(&mine, "blob/../x").is_none());
+    let g = w.tickets.mint(&guest(), &pid("a"));
+    assert!(w.files.get(&g, &format!("blob/{}", blob.id)).is_some(), "a guest's page reads its plugin's blobs");
+    match w.files.put(&g, "image/png", b"x") {
+        Err(PutRefused::Refused(e)) => assert_eq!(e.code, ErrorCode::Refused),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(w.files.put(&"0".repeat(32), "image/png", b"x"), Err(PutRefused::Unknown)));
+    match w.files.put(&mine, "png", b"x") {
+        Err(PutRefused::Refused(e)) => assert_eq!(e.code, ErrorCode::BadParams),
+        other => panic!("{other:?}"),
+    }
+    let _ = &w.root;
+}
