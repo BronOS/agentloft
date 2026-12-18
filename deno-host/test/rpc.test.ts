@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from "./assert.ts";
 import { AgentloftError, HELD_MS, replyError, Rpc } from "../src/rpc.ts";
 import type { Link } from "../src/link.ts";
+import { AgentloftError as SdkError } from "../../sdk/src/plugin/errors.ts";
 
 type Sent = {
   type: string;
@@ -217,4 +218,11 @@ Deno.test("the link's end rejects what is pending and every later call", async (
   f.rpc.end();
   assertEquals(((await assertRejects(() => p, AgentloftError)) as AgentloftError).code, "unavailable");
   await assertRejects(() => f.rpc.call("host.projects.list"), AgentloftError);
+});
+
+Deno.test("a reply keeps the SDK's AgentloftError: its code and reason", () => {
+  const thrown = new SdkError("refused", "not this one", { reason: "planned" });
+  assertEquals(replyError(thrown), { code: "refused", message: "not this one", reason: "planned" });
+  // Any other Error is still `failed`, with its message only.
+  assertEquals(replyError(new Error("boom")), { code: "failed", message: "boom" });
 });
