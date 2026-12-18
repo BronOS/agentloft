@@ -174,6 +174,17 @@ pub(crate) fn rig_full(
     };
     let plugins = Plugins::open(&deps).unwrap();
     let hosts = Arc::new(Running::default());
+    // The actions runtime over this domain, following the registry.
+    let actions = Arc::new(crate::plugins::actions::Live::new(
+        d.clone(),
+        d.clone(),
+        d.clone(),
+        hosts.clone(),
+        deps.fanout.clone(),
+        Arc::new(crate::plugins::fake::NotBuilt),
+    ));
+    use crate::plugins::ports::Registry as _;
+    actions.follow(plugins.changes());
     let (ports, p2, h2) = (d.clone(), plugins.clone(), hosts.clone());
     let f = crate::state::fake_with(&[], crate::terminal::fake::FakeScript::default(), move |p, _| {
         p.model = ports.clone();
@@ -184,6 +195,7 @@ pub(crate) fn rig_full(
         p.plugins.secrets = p2.secrets.clone();
         p.plugins.registry = p2;
         p.plugins.hosts = h2;
+        p.plugins.actions = actions;
         p.plugins.knobs = Arc::new(crate::plugins::knobs::Knobs { index_url, ..Default::default() });
         if let Some(views) = views {
             p.plugins.views = views;
@@ -215,7 +227,7 @@ pub(crate) fn rig_full(
     Rig { state: f.state, router, plugins, hosts, p1, p2, links, fanout: f.fanout, _dirs: dirs }
 }
 
-fn write_manifest(dir: &Path, m: &Value) {
+pub(crate) fn write_manifest(dir: &Path, m: &Value) {
     std::fs::write(dir.join("plugin.json"), serde_json::to_vec(m).unwrap()).unwrap();
     std::fs::write(dir.join("main.ts"), "export default {}").unwrap();
 }

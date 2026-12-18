@@ -308,6 +308,8 @@ pub struct SqlDomains {
     clock: Arc<dyn Clock>,
     /// Ticks after each project event (the plugins' projects watch follows it).
     project_seq: tokio::sync::watch::Sender<u64>,
+    /// Ticks after every `layout.changed`.
+    layout_seq: tokio::sync::watch::Sender<u64>,
 }
 
 impl SqlDomains {
@@ -346,6 +348,7 @@ impl SqlDomains {
             wired: OnceLock::new(),
             clock,
             project_seq: tokio::sync::watch::channel(0).0,
+            layout_seq: tokio::sync::watch::channel(0).0,
         })
     }
 
@@ -402,6 +405,7 @@ impl SqlDomains {
         let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), self.status(r.id))).collect();
         let data = LayoutChangedData { project: project.clone(), rev: layout.rev, layout: layout.layout, tabs };
         self.send::<LayoutChanged>(&data);
+        self.layout_seq.send_modify(|n| *n += 1);
     }
 
     /// `terminal.changed` for one tab; nothing for an id that is gone.
@@ -754,6 +758,10 @@ impl Model for SqlDomains {
 
     fn project_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.project_seq.subscribe()
+    }
+
+    fn layout_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.layout_seq.subscribe()
     }
 }
 

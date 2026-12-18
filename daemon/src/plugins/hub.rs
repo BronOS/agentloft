@@ -45,6 +45,7 @@ pub struct Hub {
     pub blobs: Arc<dyn Blobs>,
     pub effects: Arc<dyn Effects>,
     pub views: Arc<dyn Views>,
+    pub actions: Arc<dyn Actions>,
     pub secrets: Arc<dyn SecretStore>,
     pub clock: Arc<dyn Clock>,
     pub knobs: Arc<Knobs>,
@@ -68,6 +69,7 @@ impl Hub {
         let effects = super::effects::build(deps);
         Hub {
             views: super::views::build(deps, hosts.clone(), effects.clone()),
+            actions: super::actions::build(deps, &registry, hosts.clone(), effects.clone()),
             work: super::work::Work::build(deps, registry.clone(), hosts.clone(), children),
             hosts,
             registry,
@@ -92,6 +94,7 @@ impl Hub {
             blobs: no.clone(),
             effects: no.clone(),
             views: no.clone(),
+            actions: no.clone(),
             secrets: no,
             clock: Arc::new(crate::ports::SystemClock),
             knobs: Arc::default(),

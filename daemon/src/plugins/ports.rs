@@ -338,6 +338,37 @@ pub trait Effects: Send + Sync {
     fn gesture(&self, _connection: ConnectionId) {}
 }
 
+/// Plugins' actions (§9): what clients draw, a person's press, a backend's state and watch.
+pub trait Actions: Send + Sync {
+    /// Every action with its targets and their state, as owners' clients draw them.
+    fn infos(&self) -> Vec<agentloft_protocol::ActionInfo> {
+        Vec::new()
+    }
+    /// `action.press` from an owner's client: refused unless the daemon shows that button there; else the backend's
+    /// answer, by `deadline`.
+    fn press(
+        &self,
+        _connection: ConnectionId,
+        _from: CallFrom,
+        _p: agentloft_protocol::ActionPressParams,
+        _deadline: Instant,
+    ) -> BoxFuture<'static, Result<(), WireError>> {
+        Box::pin(std::future::ready(Err(not_built())))
+    }
+    /// `host.actions.update` from a backend.
+    fn update(&self, _by: &HostKey, _p: agentloft_protocol::HostActionsUpdateParams) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    /// The targets one of the backend's actions shows on now (in its reach), hidden ones too.
+    fn targets(&self, _by: &HostKey, _action: &str) -> Result<Vec<agentloft_protocol::ActionTarget>, WireError> {
+        Err(not_built())
+    }
+    /// Ticks after any action's targets or state changed.
+    fn changes(&self) -> watch::Receiver<u64> {
+        watch::channel(0).1
+    }
+}
+
 /// The client connection attaching to a placement, as `view.attach` sees it.
 #[derive(Debug, Clone)]
 pub struct Attacher {

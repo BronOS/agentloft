@@ -136,6 +136,8 @@ impl Effects for NotBuilt {
     }
 }
 
+impl Actions for NotBuilt {}
+
 impl Views for NotBuilt {
     fn shown_projects(&self) -> BTreeSet<ProjectId> {
         BTreeSet::new()
