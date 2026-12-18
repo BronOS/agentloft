@@ -115,11 +115,19 @@ pub struct Response {
 pub struct HttpClient {
     lookup: Arc<dyn Lookup>,
     also_public: HashSet<SocketAddr>,
+    /// A test daemon's names for its local servers, by name and port.
+    names: HashMap<(String, u16), SocketAddr>,
 }
 
 impl HttpClient {
     pub fn new(lookup: Arc<dyn Lookup>, also_public: HashSet<SocketAddr>) -> HttpClient {
-        HttpClient { lookup, also_public }
+        HttpClient { lookup, also_public, names: HashMap::new() }
+    }
+
+    /// With a test daemon's `netNames`: each answered before any lookup, then checked as any address is.
+    pub fn with_names(mut self, names: HashMap<(String, u16), SocketAddr>) -> HttpClient {
+        self.names = names;
+        self
     }
 
     /// Sends `request`, following redirects as its limits allow, every hop checked again.
@@ -194,12 +202,15 @@ impl HttpClient {
         let host = url.host_str().ok_or(HttpRefusal::BadUrl)?;
         // The URL parser has already turned every spelling of an address (`2130706433`, `0x7f.1`) into its plain form.
         let literal = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).parse::<IpAddr>().ok();
-        let (name, ip) = match literal {
-            Some(ip) => (None, ip),
+        let (name, at) = match literal {
+            Some(ip) => (None, SocketAddr::new(ip, port)),
             None => {
                 let name = host.trim_end_matches('.').to_ascii_lowercase();
                 if local_name(&name) {
                     return Err(HttpRefusal::LocalName);
+                }
+                if let Some(at) = self.names.get(&(name.clone(), port)) {
+                    return self.checked(url, https_only, Some(host.to_string()), *at);
                 }
                 let ip = match pinned.get(&name) {
                     Some(ip) => *ip,
@@ -213,10 +224,20 @@ impl HttpClient {
                         first
                     }
                 };
-                (Some(host.to_string()), ip)
+                (Some(host.to_string()), SocketAddr::new(ip, port))
             }
         };
-        let at = SocketAddr::new(ip, port);
+        self.checked(url, https_only, name, at)
+    }
+
+    /// The last checks of a hop's address, however it was found.
+    fn checked(
+        &self,
+        url: &Url,
+        https_only: bool,
+        name: Option<String>,
+        at: SocketAddr,
+    ) -> Result<(Option<String>, SocketAddr), HttpRefusal> {
         if !self.allowed(at) {
             return Err(HttpRefusal::NotPublic);
         }

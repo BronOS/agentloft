@@ -135,20 +135,22 @@ async fn an_oauth_sign_in_leaves_no_refresh_token_anywhere() {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let folder = Folder::new("nosecret-oauth");
-    let mut d = plugins::start(&folder.0, json!({"netAllow": [at.to_string()]}));
+    // The provider is a local server under a public-looking name (a test daemon's `netNames`).
+    let knobs = json!({"netAllow": [at.to_string()], "netNames": {"provider.test:80": at.to_string()}});
+    let mut d = plugins::start(&folder.0, knobs);
     let mut asker = plugins::owner(&d).await;
     let mut other_owner = plugins::owner(&d).await;
     let project = asker.call("project.add", json!({"folder": folder.0})).await;
     let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
     let plugin = plugins::reach_plugin(
         &folder.0.join("oauth-plugin"),
-        json!({"net": [at.to_string()], "oauth": [at.to_string()]}),
+        json!({"net": ["provider.test"], "oauth": ["provider.test"]}),
     );
     let approved = plugins::link_and_approve(&d, &plugin, Some(&project)).await;
     assert!(approved.get("result").is_some(), "{approved}");
 
     // The command runs for the asker, so the page opens in the asker's client: follow it as a browser would.
-    let provider = json!({"authUrl": format!("http://{at}/auth"), "tokenUrl": format!("http://{at}/token"),
+    let provider = json!({"authUrl": "http://provider.test/auth", "tokenUrl": "http://provider.test/token",
         "clientId": "c1", "clientSecret": "CLIENT-SECRET-NOSECRET-2b", "scopes": ["mail"]});
     let argv = ["oauth.authorize".to_string(), json!([provider]).to_string()];
     let run = json!({"type": "request", "id": 9000, "method": "command.run",
@@ -156,7 +158,7 @@ async fn an_oauth_sign_in_leaves_no_refresh_token_anywhere() {
     futures_util::SinkExt::send(&mut asker.ws, tokio_tungstenite::tungstenite::Message::text(run.to_string()))
         .await
         .unwrap();
-    let auth_page = format!("http://{at}/auth?");
+    let auth_page = "http://provider.test/auth?".to_string();
     let answer = loop {
         let frame = asker.next_text().await.expect("an answer to the sign-in");
         if frame["id"] == 9000 {
