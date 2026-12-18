@@ -55,6 +55,8 @@ impl Wire for DaemonWire {
     }
 
     fn close(&self, key: &HostKey) {
+        // The link ends now even when its queue is full (the connection's close would wait behind it).
+        self.links.close(key);
         let Some(daemon) = self.daemon() else { return };
         for (_, outbox) in daemon.open().of_identity(&who(key)) {
             outbox.close(CloseCode::from(4403), "stopped");

@@ -758,3 +758,26 @@ async fn messages_waiting_for_the_connection_are_bounded_in_bytes() {
     let n = written.load(std::sync::atomic::Ordering::SeqCst);
     assert!(n <= QUEUED_BYTES + MAX_JSON + (1 << 20), "{n} bytes taken while nothing was read");
 }
+
+/// A stop's close passes a full control queue: the link ends at once and the writer stops, even blocked on a pipe
+/// nobody reads, so the host reads the end of its stdin and runs its own exit instead of waiting to be killed.
+#[tokio::test]
+async fn a_close_passes_a_full_queue() {
+    use futures_util::SinkExt;
+    let (_to_daemon, daemon_reads) = tokio::io::duplex(1024);
+    let (daemon_writes, _host_reads) = tokio::io::duplex(1024);
+    let mut daemon = wire(daemon_reads, daemon_writes, Side::Daemon);
+    let text = "x".repeat(64 * 1024);
+    for _ in 0..200 {
+        if tokio::time::timeout(Duration::from_millis(100), daemon.tx.send(Message::text(text.clone()))).await.is_err()
+        {
+            break;
+        }
+    }
+    assert!(daemon.streams.out.full(), "the queue is full");
+    daemon.streams.out.close_now();
+    let mut ended = daemon.ended.clone();
+    let why =
+        tokio::time::timeout(LIMIT, ended.wait_for(|e| e.is_some())).await.expect("ended at once").unwrap().clone();
+    assert_eq!(why, Some(Ended::Closed(Some(4403))));
+}

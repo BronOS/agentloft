@@ -238,6 +238,8 @@ struct Queued {
     room: futures_util::task::AtomicWaker,
     /// Told once a frame was refused for want of room: the link ends as not reading.
     over: Notify,
+    /// Told by a stop: the link ends now, past whatever the queue holds.
+    closing: Notify,
 }
 
 /// Past this many control bytes waiting (the other end reads nothing), the link's sink takes no more frames: the
@@ -286,6 +288,12 @@ impl Out {
             return false;
         }
         true
+    }
+
+    /// Ends the link now (a stop), whatever the queue holds: the writer stops, and the other end reads the end of its
+    /// input. The connection's own close waits behind a full queue; this does not.
+    pub fn close_now(&self) {
+        self.queued.closing.notify_one();
     }
 
     /// The control bytes waiting to be written.
@@ -939,12 +947,18 @@ where
                         None => break,
                     },
                 };
-                if let Err(e) = output.write_all(&bytes).await {
+                // A stop ends a write the other end does not read, too.
+                let wrote = tokio::select! {
+                    biased;
+                    () = stop.notified() => break,
+                    wrote = async {
+                        output.write_all(&bytes).await?;
+                        // Each frame goes out as it is queued: a JSON answer never waits behind a buffer.
+                        output.flush().await
+                    } => wrote,
+                };
+                if let Err(e) = wrote {
                     end(Ended::Broken(LinkError::Io(e.to_string())));
-                    break;
-                }
-                // Each frame goes out as it is queued: a JSON answer never waits behind a buffer.
-                if output.flush().await.is_err() {
                     break;
                 }
             }
@@ -966,6 +980,11 @@ where
                         end(Ended::Broken(LinkError::NotReading));
                         stop.notify_one();
                         streams.close();
+                        break;
+                    }
+                    () = queued.closing.notified() => {
+                        end(Ended::Closed(Some(4403)));
+                        stop.notify_one();
                         break;
                     }
                     changed = ended.changed() => if changed.is_err() || ended.borrow().is_some() { break },
@@ -1060,6 +1079,13 @@ pub struct Links {
 impl Links {
     pub fn add(&self, key: &super::ports::HostKey, streams: Arc<Streams>) {
         self.by_host.lock().expect("links lock").insert(key.clone(), streams);
+    }
+
+    /// Ends `key`'s link now (a stop), past a full queue.
+    pub fn close(&self, key: &super::ports::HostKey) {
+        if let Some(streams) = self.by_host.lock().expect("links lock").get(key) {
+            streams.out.close_now();
+        }
     }
 
     /// Forgets `key`'s link if it is still `streams` (a newer run's stays).
