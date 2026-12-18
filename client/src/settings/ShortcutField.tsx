@@ -42,7 +42,7 @@ export function verdict(
   const k = show(s, w)
   const add = w.preset === 'cmd' ? '⌘, Ctrl or Alt' : 'Ctrl or Alt'
   // A key pressed here with ⌘ (Super) where ⌘ is not the main key is refused. A key the entry already has keeps its ⌘,
-  // which means this computer's main key (D26).
+  // which means this computer's main key.
   if (s.meta && w.preset !== 'cmd' && !o.kept) {
     return {
       block: true,

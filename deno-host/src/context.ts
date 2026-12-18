@@ -2,7 +2,7 @@
 // call's id, its `From` and its abort signal, and every ctx call made from it, at any depth (awaits, timers,
 // microtasks: checked on Deno 2.9.9), carries `for: <call>` while the handler runs. The daemon then applies the
 // narrower rights of that cause. Work the handler leaves behind acts as the plugin itself, except for a call a guest
-// caused: there it is refused here (D96, D98). This is cooperative: it keeps a correct plugin from acting for a guest
+// caused: there it is refused here (ADR 0024). This is cooperative: it keeps a correct plugin from acting for a guest
 // beyond the guest's rights; a plugin that drops it acts as itself.
 
 import { AsyncLocalStorage } from "node:async_hooks";

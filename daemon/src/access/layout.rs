@@ -12,7 +12,7 @@ use super::Scope;
 /// `full` as a guest of `scope` sees it. Its `rev` is always 0 and `repaired` empty: the outbox compares the whole
 /// text, so a counted revision would tell of changes the guest cannot see.
 pub fn guest_layout(full: &ProjectLayout, scope: &Scope, views: &BTreeSet<PlacementId>) -> ProjectLayout {
-    // A view only for a guest of every tab (D59): one hidden tab's place would show where a view moved next to it.
+    // A view only for a guest of every tab (ADR 0031): one hidden tab's place would show where a view moved next to it.
     let keep = |leaf: Leaf| match leaf {
         Leaf::Terminal(terminal) => scope.contains(terminal),
         Leaf::View { view } => *scope == Scope::All && views.contains(&view),

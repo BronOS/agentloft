@@ -18,7 +18,7 @@ pub fn register(r: &mut Router<State>) {
 }
 
 /// Brings a terminal or a placement to the front in the owner's client behind the call, through the effects'
-/// gesture rule (at once after a gesture there, else the one-click notice). Never for a guest's act (D33).
+/// gesture rule (at once after a gesture there, else the one-click notice). Never for a guest's act (ADR 0031).
 pub fn reveal(
     s: &State,
     caller: &crate::router::Caller,

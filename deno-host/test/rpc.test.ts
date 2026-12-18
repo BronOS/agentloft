@@ -345,7 +345,7 @@ async function leftBehind(principal: Record<string, unknown>, guest?: string, vi
   return { f, call: call!, seen };
 }
 
-Deno.test("work left behind by a guest's call is refused here: the guest's call has ended (D98)", async () => {
+Deno.test("work left behind by a guest's call is refused here: the guest's call has ended (ADR 0024)", async () => {
   for (
     const [principal, guest, via] of [
       [{ kind: "guest", access: "write" }, undefined, "timer"],
@@ -363,7 +363,7 @@ Deno.test("work left behind by a guest's call is refused here: the guest's call 
   }
 });
 
-Deno.test("work left behind by an owner's call acts as the plugin, with no origin (D96)", async () => {
+Deno.test("work left behind by an owner's call acts as the plugin, with no origin (ADR 0024)", async () => {
   for (const via of ["timer", "signal"] as const) {
     const { f, seen } = await leftBehind({ kind: "owner" }, undefined, via);
     const sent = f.sent.find((s) => s.method === "host.notify")!;
@@ -380,7 +380,7 @@ Deno.test("a release still goes out after its call ended, as the plugin's own; u
     ["host.views.close", { placement: 4 }],
     ["host.terminals.close", { terminal: 5 }],
   ] as const;
-  // What a guest's ended call may still release: what the plugin itself holds, never a page or a terminal (D33).
+  // What a guest's ended call may still release: what the plugin itself holds, never a page or a terminal (ADR 0031).
   const guestEnded = ["host.release", "host.unwatch", "host.processes.kill"];
   const all = releases.map(([m]) => m as string);
   const cases = [

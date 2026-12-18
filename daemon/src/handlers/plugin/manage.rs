@@ -250,7 +250,7 @@ fn reach(who: &Identity) -> Option<&Identity> {
 }
 
 /// A folder to link: absolute, read in place; an `agentloft.*` id only from the bundled root (by real path).
-/// A linked plugin's folder as typed: `~/` expanded to `home` (D93), then made real.
+/// A linked plugin's folder as typed: `~/` expanded to `home`, then made real.
 fn read_folder(
     path: &str,
     home: Option<&std::path::Path>,

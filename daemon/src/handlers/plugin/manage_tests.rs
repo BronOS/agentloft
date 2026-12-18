@@ -766,7 +766,7 @@ async fn removing_a_project_stops_its_backends_before_taking_them_off_it() {
     assert!(r.hosts.off_held.lock().unwrap().iter().all(|held| *held), "a turn-off was held at every stop");
 }
 
-/// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
+/// A plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
 /// see that hold it back; marking those shows it, and its row is sent again although only the other one changed.
 #[tokio::test]
 async fn the_list_names_what_holds_a_plugin_back_from_guests() {

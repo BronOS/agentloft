@@ -3,7 +3,7 @@
 //
 //   call(method, params, { signal?, timeoutMs? })  a request; `for` is added from the running handler's cause,
 //                                                  while that handler runs; cancelled here once its signal aborted,
-//                                                  and from work left behind by a call a guest caused (D98)
+//                                                  and from work left behind by a call a guest caused (ADR 0024)
 //   handle(kind, cb)                               the handler of a `plugin.call` kind
 //   onSignal(sub, cb)                              a watch's or a handle's events (`signal { sub, data }`)
 //   current()                                      the running handler's From, or null (also in work left behind)
@@ -56,7 +56,7 @@ export const MAX_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_OF: Record<string, number> = { "host.oauth.authorize": 5 * 60_000 };
 /** Calls that only give back what the plugin itself holds (a hold, a watch, a program, a view, a terminal). Under a
  * live call they carry its cause like any other; once that call was aborted or ended they go out as the plugin's own,
- * not refused, so clean-up never leaks (D96, D98). */
+ * not refused, so clean-up never leaks (ADR 0024). */
 const RELEASES = new Set([
   "host.release",
   "host.unwatch",
@@ -65,7 +65,7 @@ const RELEASES = new Set([
   "host.terminals.close",
 ]);
 /** What a guest's ended call may still release as the plugin's own: what the plugin holds, never a page or a
- * terminal, which a guest's call is refused (D33). */
+ * terminal, which a guest's call is refused (ADR 0031). */
 const GUEST_RELEASES = new Set(["host.release", "host.unwatch", "host.processes.kill"]);
 
 /** Signals that arrive before their listener are kept this long, for at most this many subs and this many per sub. */
@@ -207,11 +207,11 @@ export class Rpc {
     const ended = cause !== null && (cause.signal.aborted || leftBehind);
     const own = ended && RELEASES.has(method) && (!guestCaused(cause.from) || GUEST_RELEASES.has(method));
     // A handler whose call was aborted (by its caller or its deadline) does no more for it, nor does its work left
-    // behind (D96).
+    // behind (ADR 0024).
     if (!own && cause?.signal.aborted) {
       return Promise.reject(new AgentloftError("cancelled", "the call this work was for was aborted"));
     }
-    // Work left behind by a call a guest caused does nothing more: the plugin's own grants are never a guest's (D98).
+    // Work left behind by a call a guest caused does nothing more: the plugin's own grants are never a guest's.
     if (!own && leftBehind && guestCaused(cause.from)) {
       return Promise.reject(new AgentloftError("cancelled", "the guest's call has ended", { reason: "callEnded" }));
     }
@@ -267,7 +267,7 @@ export class Rpc {
 
   /** Called with each `signal { sub, data }` for `sub`, first with those that came before it, in order. A listener runs
    * for the cause it was registered under: once that call has been answered, its ctx calls are work left behind
-   * (refused for a guest's call, the plugin's own for any other: D96, D98). */
+   * (refused for a guest's call, the plugin's own for any other; ADR 0024). */
   onSignal(sub: number, listener: (data: unknown) => void): Disposable {
     const cause = currentCause();
     const cb = cause ? (data: unknown) => runFor(cause, () => listener(data)) : listener;

@@ -1,5 +1,5 @@
 //! `~` in a folder a person types for a plugin (a folder setting, a linked plugin's folder): expanded to the daemon's
-//! home before anything checks the path, as "Open a project" does (D93). No shell is involved; `~user` is refused.
+//! home before anything checks the path, as "Open a project" does. No shell is involved; `~user` is refused.
 
 use std::path::{Path, PathBuf};
 

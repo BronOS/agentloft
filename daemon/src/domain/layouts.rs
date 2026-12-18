@@ -51,7 +51,7 @@ pub(crate) fn place(
     }
 }
 
-/// `l` with one intent applied. `hosts` gives a placement's listed hosts: a view moves only between them (D22).
+/// `l` with one intent applied. `hosts` gives a placement's listed hosts: a view moves only between them.
 pub(crate) fn apply(
     l: &Layout,
     change: &LayoutChange,

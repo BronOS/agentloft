@@ -110,7 +110,7 @@ fn a_placement_and_its_leaf_survive_a_reopen() {
     assert_eq!((r.title.as_deref(), r.meta.as_deref(), r.key.as_deref()), (Some("Notes"), Some("3 files"), Some("k")));
     assert_eq!(r.params, Some(serde_json::json!({ "file": "notes.md" })));
     assert_eq!(r.badge, None, "a badge is memory only");
-    assert_eq!(r.overlay, Some(file_overlay()), "a typed overlay stays typed (D81)");
+    assert_eq!(r.overlay, Some(file_overlay()), "a typed overlay stays typed");
     // Ids are never reused, across a restart too.
     install(&d, &[&p], &["zone"]);
     d.close_placement(id).unwrap();

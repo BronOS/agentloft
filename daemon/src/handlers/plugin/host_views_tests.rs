@@ -1,4 +1,4 @@
-//! A backend's views through the router: `watch` sends the instances first, then again after each change (D87).
+//! A backend's views through the router: `watch` sends the instances first, then again after each change.
 
 use std::sync::{Arc, Mutex};
 

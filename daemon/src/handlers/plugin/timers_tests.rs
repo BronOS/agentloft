@@ -193,7 +193,7 @@ async fn a_timers_own_unavailable_waits_its_period() {
 }
 
 /// A kept timer outlives the call that set it and fires as the plugin's own work: a guest's act may not keep one
-/// (D98); the owner's may.
+/// (ADR 0024); the owner's may.
 #[tokio::test(start_paused = true)]
 async fn a_guest_cause_keeps_no_timer() {
     let r = rig();

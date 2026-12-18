@@ -1,6 +1,6 @@
 //! A backend's view placements: open, close, raise, set its words, list, and a message to one page (`post`).
 //! `reveal` brings one to the front for an owner's act. `watch` follows their instances (which page, who, in sight):
-//! the list first, then again after each change to it (D87).
+//! the list first, then again after each change to it.
 
 use agentloft_protocol::{
     CallFrom, Effect, Empty, ErrorCode, Focus, FromPrincipal, HostViewsClose, HostViewsList, HostViewsListResult,

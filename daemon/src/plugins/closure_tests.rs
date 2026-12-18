@@ -60,7 +60,7 @@ fn a_plugin_using_a_hidden_provider_is_hidden() {
     assert_eq!(compute([&provider, &collector, &off], &p1()), ids(&["c", "test.provider"]));
 }
 
-/// What holds a marked plugin back (D92): the plugins of its linked group guests cannot see, through a marked one too;
+/// What holds a marked plugin back: the plugins of its linked group guests cannot see, through a marked one too;
 /// nothing once it is seen, or when it is not marked.
 #[test]
 fn a_hidden_marked_plugin_names_what_holds_it_back() {

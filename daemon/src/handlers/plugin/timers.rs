@@ -10,7 +10,7 @@ use crate::state::State;
 pub fn register(r: &mut Router<State>) {
     r.add::<HostTimersEvery>(|s, c, p| {
         // A kept timer outlives the call that set it and fires as the plugin's own work: a guest's act keeps none
-        // (D98).
+        // (ADR 0024).
         if c.cause().is_some_and(|from| from.is_guest()) {
             return Err(HandlerError(
                 WireError::new(ErrorCode::Refused, "a guest's act cannot keep a timer").because("guestCause"),

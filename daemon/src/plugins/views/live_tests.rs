@@ -956,7 +956,7 @@ async fn close_waits_for_the_dirty_answer() {
     assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("dirty")));
 }
 
-/// D100: a close question's end reaches the windows asked, however it ends: answered (by any of them), timed out or
+/// A close question's end reaches the windows asked, however it ends: answered (by any of them), timed out or
 /// cancelled. Nobody else hears it.
 #[tokio::test(start_paused = true)]
 async fn a_close_questions_end_reaches_the_windows_asked() {
@@ -1424,7 +1424,7 @@ async fn instances_stay_mounted_across_a_restart() {
     assert_eq!(w.views.infos()[0].backend, agentloft_protocol::Backend::Up);
 }
 
-/// D90: when the closure grows, a connected guest is told each view it gains (its projection), so it can draw it.
+/// When the closure grows, a connected guest is told each view it gains (its projection), so it can draw it.
 /// An owner, who had it all along, hears nothing new.
 #[tokio::test]
 async fn a_growth_tells_a_connected_guest_its_new_views() {
