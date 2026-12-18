@@ -498,3 +498,72 @@ impl crate::access::Resolve for Over {
         crate::ports::Model::resolve(&*self.0, target)
     }
 }
+
+/// The ids of the `view.askClose` events an outbox was sent.
+fn asked(outbox: &crate::outbox::Outbox) -> Vec<u64> {
+    outbox
+        .queued_text()
+        .iter()
+        .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap())
+        .filter(|e| e["topic"] == "view.askClose")
+        .map(|e| e["data"]["ask"].as_u64().unwrap())
+        .collect()
+}
+
+fn dirty_world() -> (World, PlacementId, [crate::outbox::Outbox; 3], [agentloft_protocol::InstanceId; 3]) {
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let mut outboxes = Vec::new();
+    let mut instances = Vec::new();
+    for (n, guest) in [(1, false), (2, false), (3, true)] {
+        instances.push(w.views.attach(attacher(n, guest), placement).unwrap().instance);
+        let o = crate::outbox::Outbox::new(Identity::LocalShell, Arc::new(Over(w.d.clone())), Default::default());
+        w.fanout.add_connection(ConnectionId(n), Identity::LocalShell, o.clone());
+        outboxes.push(o);
+    }
+    for (n, instance) in [(1, instances[0]), (3, instances[2])] {
+        w.views.dirty(ConnectionId(n), &ViewDirtyParams { placement, instance, dirty: true }).unwrap();
+    }
+    (w, placement, outboxes.try_into().ok().unwrap(), instances.try_into().unwrap())
+}
+
+#[tokio::test(start_paused = true)]
+async fn close_waits_for_the_dirty_answer() {
+    let (w, placement, [one, two, three], _) = dirty_world();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let waiting = tokio::spawn(w.views.ask_close(placement, deadline));
+    settle().await;
+    let ask = asked(&one);
+    assert_eq!(ask.len(), 1, "the client that marks it is asked");
+    assert!(asked(&two).is_empty() && asked(&three).is_empty(), "never a clean client, never a guest's");
+    let ask = u32::try_from(ask[0]).unwrap();
+    let answer = |close| agentloft_protocol::ViewAnswerCloseParams { placement, ask, close };
+    assert!(w.views.answer_close(ConnectionId(2), &answer(true)).is_err(), "only an asked client answers");
+    assert!(!waiting.is_finished());
+    w.views.answer_close(ConnectionId(1), &answer(true)).unwrap();
+    assert!(waiting.await.unwrap().is_ok(), "the person said close");
+    assert!(w.views.answer_close(ConnectionId(1), &answer(true)).is_err(), "answered once");
+
+    // Kept open: refused, reason dirty.
+    let waiting = tokio::spawn(w.views.ask_close(placement, deadline));
+    settle().await;
+    let ask = u32::try_from(*asked(&one).last().unwrap()).unwrap();
+    w.views
+        .answer_close(ConnectionId(1), &agentloft_protocol::ViewAnswerCloseParams { placement, ask, close: false })
+        .unwrap();
+    let e = waiting.await.unwrap().unwrap_err();
+    assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("dirty")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dirty_close_waits_for_the_person() {
+    let (w, placement, _, [first, ..]) = dirty_world();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    // Nobody answers: past the deadline it is refused, and the placement stays.
+    let e = w.views.ask_close(placement, deadline).await.unwrap_err();
+    assert_eq!(e.reason.as_deref(), Some("dirty"));
+    assert!(w.d.placement(placement).is_some());
+    // Nothing unsaved in an owner's client: it may close at once.
+    w.views.dirty(ConnectionId(1), &ViewDirtyParams { placement, instance: first, dirty: false }).unwrap();
+    assert!(w.views.ask_close(placement, deadline).await.is_ok(), "a guest's mark holds nothing");
+}

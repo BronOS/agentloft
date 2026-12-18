@@ -1,6 +1,6 @@
 //! A client's side of a view's placement: attach (an instance, its URL and nonce), detach, shown, dirty, and a
-//! person's close, a page's message (`post`) and its link or copy (`act`). `answerClose` is not built yet: it answers
-//! `unavailable`.
+//! person's close (asking first where a page has unsaved changes, and the answer), a page's message (`post`) and
+//! its link or copy (`act`).
 
 use agentloft_protocol::{
     CallFrom, Empty, ErrorCode, FromPrincipal, GuestAccess, Target, ViewActCall, ViewAnswerClose, ViewAttach,
@@ -32,25 +32,41 @@ pub fn register(r: &mut Router<State>) {
     r.add::<ViewDirty>(|s, caller, p| {
         s.plugins.views.dirty(caller.connection, &p).map(|()| Empty {}).map_err(HandlerError)
     });
-    r.add::<ViewClose>(|s, _, p| {
-        if project_of(s, p.placement).as_ref() != Some(&p.project) {
-            return Err(HandlerError(WireError::new(ErrorCode::Refused, "no such placement")));
+    // A placement some owner's client marks changed closes only when the person there says so (S80).
+    r.add_later::<ViewClose>(crate::router::Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move {
+            if project_of(&s, p.placement).as_ref() != Some(&p.project) {
+                return Err(HandlerError(WireError::new(ErrorCode::Refused, "no such placement")));
+            }
+            s.plugins.views.ask_close(p.placement, std_deadline(call.deadline)).await.map_err(HandlerError)?;
+            s.plugins.views.close(p.placement, "person").map(|()| Empty {}).map_err(HandlerError)
         }
-        s.plugins.views.close(p.placement, "person").map(|()| Empty {}).map_err(HandlerError)
+        .boxed()
     });
     r.add_later::<ViewPost>(crate::router::Limit::DEFAULT, |s, call, p| {
         let s = s.clone();
         async move {
-            let deadline =
-                std::time::Instant::now() + call.deadline.saturating_duration_since(tokio::time::Instant::now());
-            s.plugins.views.post(call.connection, p, deadline).await.map(|()| Empty {}).map_err(HandlerError)
+            s.plugins
+                .views
+                .post(call.connection, p, std_deadline(call.deadline))
+                .await
+                .map(|()| Empty {})
+                .map_err(HandlerError)
         }
         .boxed()
     });
     r.add::<ViewActCall>(|s, caller, p| {
         s.plugins.views.act(caller.connection, &p).map(|()| Empty {}).map_err(HandlerError)
     });
-    super::stub::<ViewAnswerClose>(r);
+    r.add::<ViewAnswerClose>(|s, caller, p| {
+        s.plugins.views.answer_close(caller.connection, &p).map(|()| Empty {}).map_err(HandlerError)
+    });
+}
+
+/// A call's deadline as the ports take it.
+pub fn std_deadline(deadline: tokio::time::Instant) -> std::time::Instant {
+    std::time::Instant::now() + deadline.saturating_duration_since(tokio::time::Instant::now())
 }
 
 fn project_of(s: &State, placement: agentloft_protocol::PlacementId) -> Option<agentloft_protocol::ProjectId> {

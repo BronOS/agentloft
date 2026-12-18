@@ -421,6 +421,20 @@ pub trait Views: Send + Sync {
     fn deliver(&self, _by: &HostKey, _p: agentloft_protocol::HostViewsPostParams) -> Result<(), WireError> {
         Err(not_built())
     }
+    /// Before a placement closes: when an owner's client marks it changed, ask each such client
+    /// (`view.askClose`) and wait for the first answer; `Ok` when it may close (nothing unsaved, or the person said
+    /// close), `refused` reason `dirty` when the person kept it or nobody answered by `deadline` (S80).
+    fn ask_close(&self, _placement: PlacementId, _deadline: Instant) -> BoxFuture<'static, Result<(), WireError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    /// `view.answerClose`: one asked client's answer.
+    fn answer_close(
+        &self,
+        _connection: ConnectionId,
+        _p: &agentloft_protocol::ViewAnswerCloseParams,
+    ) -> Result<(), WireError> {
+        Err(not_built())
+    }
     /// The connection closed: its instances end.
     fn disconnected(&self, connection: ConnectionId);
     /// Every placement as clients draw it (the owner's snapshot; each connection projects it).
