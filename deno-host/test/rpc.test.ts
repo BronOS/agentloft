@@ -371,3 +371,58 @@ Deno.test("work left behind by an owner's call acts as the plugin, with no origi
     assertEquals(seen, null, "ctx.origin() is null there");
   }
 });
+
+Deno.test("a release still goes out after its call was aborted or answered, as the plugin's own", async () => {
+  const releases = [
+    ["host.release", { hold: 1 }],
+    ["host.unwatch", { sub: 2 }],
+    ["host.processes.kill", { child: 3 }],
+    ["host.views.close", { placement: 4 }],
+    ["host.terminals.close", { terminal: 5 }],
+  ] as const;
+  for (const how of ["aborted", "guest's call answered"] as const) {
+    const f = fake();
+    let release: (() => void) | undefined;
+    const outcomes: Promise<unknown>[] = [];
+    f.rpc.handle("action", (_p, _from, signal) => {
+      release = () => {
+        for (const [method, params] of releases) outcomes.push(f.rpc.call(method, params).catch(() => "refused"));
+        outcomes.push(f.rpc.call("host.notify", { text: "x" }).catch((e) => (e as AgentloftError).code));
+      };
+      if (how === "aborted") {
+        // The handler's own clean-up once it is aborted (a `finally`), in its own context.
+        return (async () => {
+          await new Promise((r) => signal.addEventListener("abort", r));
+          release!();
+          throw signal.reason;
+        })();
+      }
+      setTimeout(() => release!(), 5);
+      return {};
+    });
+    f.rpc.open();
+    const from = how === "aborted"
+      ? { principal: { kind: "owner" } }
+      : { principal: { kind: "guest", access: "read" } };
+    f.rpc.receive(JSON.stringify({
+      type: "event",
+      topic: "plugin.call",
+      seq: 1,
+      data: { call: 42, kind: "action", from, deadline: 10_000, payload: {} },
+    }));
+    if (how === "aborted") {
+      await until(() => f.sent.length > 0 || release !== undefined);
+      f.rpc.receive(JSON.stringify({
+        type: "event",
+        topic: "plugin.call",
+        seq: 2,
+        data: { call: 43, kind: "abort", payload: { call: 42 } },
+      }));
+    }
+    await until(() => outcomes.length === releases.length + 1);
+    const sent = f.sent.filter((s) => releases.some(([m]) => m === s.method));
+    assertEquals(sent.map((s) => s.method), releases.map(([m]) => m), how);
+    assertEquals(sent.every((s) => s.for === undefined), true, "as the plugin's own");
+    assertEquals(await outcomes[releases.length], "cancelled", "anything else is still refused");
+  }
+});
