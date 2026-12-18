@@ -1,7 +1,7 @@
 // The bench's own plugin, also the runtime tests' probe: `aloft bench <verb> [arg]` runs one verb in its backend and
 // prints `{"ok": true, "value": ...}` or `{"ok": false, "error": "..."}`.
 //
-// Verbs: `echo <text>`; `exec <argv as JSON>` runs a program of its `run` list; `log <text>` writes a line to stderr (the plugin's log); `busy <ms>` reads and writes its store in a loop for that long; and the reaches a backend
+// Verbs: `from` prints who ran the command; `echo <text>`; `exec <argv | {argv, cwd} as JSON>` runs a program of its `run` list; `log <text>` writes a line to stderr (the plugin's log); `busy <ms>` reads and writes its store in a loop for that long; and the reaches a backend
 // must never have: `env <name>`, `dlopen <path>`, `import <specifier>`, `read <path>`, `unix <path>`,
 // `tcp <host:port>`.
 
@@ -29,7 +29,9 @@ export default definePlugin({
         return rounds
       },
       exec: async (arg) => {
-        const done = await ctx.processes.exec(JSON.parse(arg))
+        const asked = JSON.parse(arg)
+        const [argv, options] = Array.isArray(asked) ? [asked, {}] : [asked.argv, asked]
+        const done = await ctx.processes.exec(argv, { cwd: options.cwd })
         const text = (b: Uint8Array) => new TextDecoder().decode(b)
         return { code: done.code, stdout: text(done.stdout), stderr: text(done.stderr) }
       },
@@ -49,8 +51,9 @@ export default definePlugin({
         return 'connected'
       },
     }
-    ctx.commands.register('bench', async ({ argv }) => {
+    ctx.commands.register('bench', async ({ argv, from }) => {
       const [name, arg = ''] = argv
+      if (name === 'from') return { stdout: JSON.stringify({ ok: true, value: from }) }
       const verb = verbs[name]
       if (!verb) return { stdout: JSON.stringify({ ok: false, error: `no verb ${name}` }), code: 2 }
       try {
