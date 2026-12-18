@@ -53,7 +53,7 @@ pub fn reach_plugin(dir: &Path, capabilities: Value) -> std::path::PathBuf {
     let manifest = json!({
         "api": 2, "id": "dev.test.reach", "name": "Reach", "version": "1.0.0", "sdk": "^1.0", "scope": "project",
         "main": "main.ts", "capabilities": capabilities,
-        "commands": [{"name": "reach", "summary": "Makes one ctx call."}],
+        "contributes": {"commands": [{"name": "reach", "summary": "Makes one ctx call."}]},
     });
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
