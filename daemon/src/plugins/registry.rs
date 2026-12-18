@@ -613,6 +613,13 @@ impl Plugins {
             self.storage.forget(&id.0);
         } else {
             self.store.write(|tx| rows::remove_keeping_data(tx, id)).map_err(failed)?;
+            // Its log is kept with its data, and says how it ended (a log only: none is made for this).
+            let log = self.dirs.logs.join(format!("{}.log", id.0));
+            if log.exists()
+                && let Ok(mut log) = super::log::PluginLog::open(&self.dirs.logs, id)
+            {
+                log.write(self.clock.now(), None, super::log::Source::Agentloft, "uninstalled");
+            }
             let mut removed = row.clone();
             removed.manifest = None;
             removed.state = RowState::Removed;
@@ -646,6 +653,10 @@ impl Plugins {
     fn drop_data_files(&self, id: &PluginId) -> Result<(), WireError> {
         self.secrets.delete_plugin(&id.0).map_err(super::secret_store::wire)?;
         let _ = std::fs::remove_dir_all(self.dirs.data.join(&id.0));
+        // Its log is its data too: the file and the one rotated before it.
+        for name in [format!("{}.log", id.0), format!("{}.log.1", id.0)] {
+            let _ = std::fs::remove_file(self.dirs.logs.join(name));
+        }
         Ok(())
     }
 

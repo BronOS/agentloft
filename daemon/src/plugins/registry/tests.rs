@@ -196,6 +196,26 @@ fn uninstall_keeps_data_unless_asked() {
     assert!(dir.path().join("plugin.json").exists(), "a linked folder is never deleted");
 }
 
+/// A plugin's log ends with its uninstall when its data is kept, and goes with its data when that is deleted.
+#[test]
+fn an_uninstall_ends_or_removes_the_plugins_log() {
+    use crate::plugins::log::{PluginLog, Source};
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    let logs = w.plugins.dirs().logs.clone();
+    let mut log = PluginLog::open(&logs, &id("dev.a.b")).unwrap();
+    log.write(crate::ports::Time(0), None, Source::Stderr, "hello");
+    drop(log);
+    std::fs::write(logs.join("dev.a.b.log.1"), "older\n").unwrap();
+    w.plugins.uninstall(&id("dev.a.b"), false).unwrap();
+    let text = std::fs::read_to_string(logs.join("dev.a.b.log")).unwrap();
+    assert!(text.lines().last().unwrap().ends_with("agentloft uninstalled"), "{text}");
+    link(&w, dir.path(), None);
+    w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
+    assert!(!logs.join("dev.a.b.log").exists() && !logs.join("dev.a.b.log.1").exists(), "its log went with its data");
+}
+
 /// Deleting the data fails half way (the secret store cannot be written): the plugin stays installed and listed,
 /// its secrets stay, and the uninstall can be tried again; nothing is left that a later install of the id could read.
 #[test]
