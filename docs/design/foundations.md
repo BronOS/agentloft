@@ -113,7 +113,9 @@ one-time link). No caller is anonymous.
 `secrets(plugin)`, `access.widen`, `plugin.install`, and so on. Grant rules:
 - **Owner:** everything, but `access.widen` (new devices, sign-in modes, binding beyond loopback, widening a guest)
   only from the trusted device; other owner devices may only narrow (revoke, disconnect). A desktop window signs in
-  as the trusted device but widens only after the system's own dialog in the app (ADR 0023). Approvals (links, trash,
+  as the trusted device but widens only after the system's own dialog in the app (ADR 0023); the same dialog stands
+  before approving a plugin's install, saving a setting that grants, and making a plugin visible to guests (ADRs
+  0027, 0030, 0031). Approvals (links, trash,
   offers), plugin tab toggles and guest invites may come from any owner device, a browser included (ADR 0010). So
   may the approval of a plugin from git or the index; a linked folder only from the trusted device or the local
   shell (ADR 0030).
@@ -121,9 +123,11 @@ one-time link). No caller is anonymous.
   Allow (it may only Deny).
 - **Plugin:** what its manifest declared and the person approved (§5), read live on every call from the stored
   approval, never from the manifest on disk; the same list produces its Deno flags, the daemon's file and fetch
-  fences and its protocol grants. Never `access.*`, installs, core settings or another plugin's data. A call a plugin
-  makes while answering someone carries that cause, and the daemon applies the cause's narrower rights (a guest's: no
-  spawn, no send to an agent, no link, no clipboard). The cause is cooperative: a hostile plugin can drop it and then
+  fences and its protocol grants. Never `access.*`, installs, core settings or another plugin's data: the router
+  lets a plugin's host call only its own `host.*` methods, and a plugin child's `aloft` only plugin commands, before
+  any grant is read. A call a plugin makes while answering someone carries that cause, and the daemon applies the
+  cause's narrower rights (a guest's: no spawn, no send to an agent, no link, no clipboard, no file write, no
+  sign-in, no terminal, no transfer). The cause is cooperative: a hostile plugin can drop it and then
   acts as itself, within its approved grants (ADR 0024).
 - **Agent:** its own terminal and project; never `access.*` or `plugin.install` (a prompt-injected agent must not
   reconfigure access or install code).
@@ -142,8 +146,8 @@ checked live, not a sign-in (ADR 0028).
 **Guest visibility of plugins** is a static closure (ADR 0015): a guest sees a plugin's views only when every plugin
 linked to it through services, in either direction (manifests and the project's provider picks), is visible to that
 guest. There is no run-time provenance; it is coarser than v1 and fails closed. A plugin must also declare itself
-guest-aware, or it is hidden from guests altogether, and a guest sees plugin views only as tabs in the main area
-(ADR 0031).
+guest-aware and be marked visible to guests in that project by the owner, or it is hidden from guests altogether, and
+a guest sees plugin views only as tabs in the main area (ADR 0031).
 
 **Review aid:** a generated method → capability table is committed with a snapshot test, so any change in who may do
 what shows in a diff. **Audit:** every widening of access and every refused call goes to `access.log`.
@@ -172,8 +176,8 @@ native child web views. Known limit: a page can send what it shows anywhere by n
 blocks that, a browser cannot, and the install words say so.
 
 **SDK and theme:** the daemon serves versioned, immutable SDK bundles (`/sdk/<version>/…`), the component stylesheet
-and theme variables. A plugin's page gets the newest release of the major its `sdk` range names; minors only add,
-which a test holds (ADRs 0025, 0029).
+and theme variables. A plugin's page gets the newest release of the major its `sdk` range names, from `/sdk/<major>/…`;
+minors only add, which a test holds (ADRs 0025, 0029).
 
 **Layout** is per project and owned by the daemon, the only writer of zones, tab order and the group tree (splits and
 tab groups). Clients send small intents naming ids. Per client view: selection, focus, zoom and pane sizes. Nothing
@@ -259,8 +263,9 @@ Clean break from v1 (ADR 0001); bundled plugins use only the public API.
 **Manifest (`plugin.json`, API 2):** `id`, `version`, `sdk` (semver range), `scope` (`app` or `project`), `main` (a TS
 or JS entry for Deno), `guests` (aware or not, default not), `setup` (steps and an "it works" check), and:
 - `capabilities`: `net` (hosts, or `public`), `files` (`$project` or `$data`, each read or write), `run` (programs),
-  each of which may also name a setting of the plugin (below); `protocol` (core rights such as `notify`,
-  `terminals.open`, `links.open`; `agents.*` and `rooms` come with their steps);
+  each of which may also name a setting of the plugin (below); `oauth` (the hosts it may sign the person in to);
+  `protocol` (core rights such as `notify`, `terminals.open`, `links.open`; `agents.*` and `rooms` come with their
+  steps);
 - `contributes`: views, actions, `aloft` commands, skills, settings from a closed list of field types (no regexes;
   secret fields; each setting marks whether it may differ per project, default no), services (versioned `provides`,
   `uses`, `collects`), overlay types, and `agent` for an adapter.
@@ -280,10 +285,12 @@ nothing (ADR 0027).
 PATH. The package is all that runs: no remote or npm import, nothing fetched at start. Deno gets the approved hosts
 as its net allow list, always with loopback and the private ranges denied, and file access only to its package and
 its own data folder. Project files and folders from settings go through the daemon (`ctx.files`), which opens
-beneath the granted folder without following links, because Deno's own path grants follow a link out of a folder.
+beneath the granted folder and refuses a link that leaves it, because Deno's own path grants follow a link out of a
+folder.
 "Any public host" is a fetch the daemon makes (`ctx.net.fetchPublic`). Deno never gets `--allow-run`:
 `ctx.processes.spawn(argv)` asks the daemon, which checks the program against `run`, spawns argv-only, counts it (16
-live children per host) and kills the process group on stop. Accepted: an allowed program runs unsandboxed; npm
+live children per host) and ends the child's whole tree on stop or when the daemon dies (each child runs under a
+reaper of the daemon's own). Accepted: an allowed program runs unsandboxed; npm
 packages with native addons do not run.
 
 **The host link (ADR 0024):** a host talks to the daemon over its own stdin and stdout, in length-prefixed frames
@@ -294,14 +301,15 @@ shell or plugin, with the client and the project).
 **Processes (ADR 0004):** `scope: "app"` plugins run as one process per machine, with the project passed per call;
 `scope: "project"` plugins run one process per open project, with its own data folder and child cap. The file fence
 is the daemon's, per call (ADR 0026), so an app-scoped plugin may also declare project files and names the project in
-each call. Lazy start (a view connecting, an action, a command, a service call, a kept timer); idle stop after 60 s
+each call. A plugin is turned on per project, and one that is on in no project does not run. Lazy start (a view
+connecting, an action, a command, a service call, a kept timer); idle stop after 60 s
 without a hold (a connected view, a live child, a pending call, an explicit hold with a reason; adapters stay up
 while their agents run). A crashed host restarts with a backoff and its views stay mounted.
 
 **The `ctx` API** (frozen at 1.0, with a test that fails any change that is not an addition: ADR 0025):
 - data: `storage` (key-value per app and per project, and a data folder), `secrets` (the install's secret store, §1),
   `settings` (global value plus per-project override), `oauth` (run by the daemon, which keeps the refresh token),
-  `blobs` (anything above the 1 MiB message cap, for pages and services alike);
+  `blobs` (bytes above the 1 MiB message cap, to a page or to another plugin);
 - reach: `files` (the project's and the settings' folders, through the daemon), `net` (`fetchPublic`), `links`
   (open a URL on the person's client);
 - between plugins: `services` (call and emit by name, plain data, the project's provider pick), routed through the
