@@ -11,6 +11,7 @@ import type { FlowEnv } from './flows.tsx'
 import { Installed } from './Installed.tsx'
 import { PluginIcon } from './Approve.tsx'
 import { PluginPage } from './PluginPage.tsx'
+import { SettingsView } from '../../plugins/ViewHost.tsx'
 
 /** Each plugin's backends, as `plugin.status` read them and `plugin.host` changes them since. */
 export function useHosts(plugins: readonly PluginInfo[] | null): ReadonlyMap<string, readonly HostStatus[]> {
@@ -72,7 +73,15 @@ export function PluginSettings({ id, from }: { id: string; from: ProjectInfo | n
   const { env } = useEnv(from)
   const p = model.plugins?.find((x) => x.id === id)
   if (!p) return <DiscoverDetail id={id} env={env} />
-  return <PluginPage key={p.id} p={p} env={env} stopped={failed(hosts.get(p.id))} />
+  return (
+    <PluginPage
+      key={p.id}
+      p={p}
+      env={env}
+      stopped={failed(hosts.get(p.id))}
+      {...(p.settingsView === undefined ? {} : { settingsView: <SettingsView placement={p.settingsView} /> })}
+    />
+  )
 }
 
 /** The nav's "Plugin settings": each installed plugin, marked when it stopped or is off in this project. */

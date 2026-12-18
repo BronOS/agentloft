@@ -148,7 +148,7 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
           <PluginNav current={plugin} from={from} onGo={() => setQuery('')} />
         </ul>
       </aside>
-      <main className="main">
+      <main className="main" data-frame-clip>
         <div className="content">
           {query.trim() ? (
             <>

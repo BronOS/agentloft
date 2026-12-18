@@ -47,6 +47,11 @@ function place(el: HTMLElement, host: HTMLElement | null): { width: number; heig
     return null
   }
   const r = host.getBoundingClientRect()
+  // A place in an area that scrolls is cut to that area: the page never covers what is around it.
+  const c = host.closest('[data-frame-clip]')?.getBoundingClientRect()
+  el.style.clipPath = c
+    ? `inset(${Math.max(0, c.top - r.top)}px ${Math.max(0, r.right - c.right)}px ${Math.max(0, r.bottom - c.bottom)}px ${Math.max(0, c.left - r.left)}px)`
+    : ''
   el.hidden = false
   el.inert = false
   el.style.left = `${r.left}px`
@@ -111,9 +116,12 @@ export function FrameLayer({ hosts, placements, frame, onSize, onShown, under = 
     }
     const onResize = () => measure()
     addEventListener('resize', onResize)
+    // A host in an area that scrolls moves with it: any scroll, caught on its way down.
+    addEventListener('scroll', onResize, { capture: true, passive: true })
     return () => {
       ro.disconnect()
       removeEventListener('resize', onResize)
+      removeEventListener('scroll', onResize, { capture: true })
     }
   })
 

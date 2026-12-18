@@ -6,13 +6,14 @@ import { appKeys, chord } from '@agentloft/sdk/keymap.ts'
 import { placements as viewsOf } from '@agentloft/sdk/layout.ts'
 import type { Layout, PlacementId, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useApp, useWin } from '../context.ts'
+import { useApp, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
 import { resolvedScheme } from '../look.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon } from '../ui/kit.tsx'
+import { toast } from '../ui/toast.tsx'
 import { ActionGroups } from './ActionButtons.tsx'
 import type { HostSize, PageTheme } from './channel.ts'
 import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
@@ -177,15 +178,18 @@ export function blobBase(url: string): string {
 }
 
 /** Which host and panel a view is in now, as its page hears it. */
-function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layout): Pick<HostSize, 'kind' | 'side'> {
-  for (const side of ['left', 'right', 'bottom'] as const) if (layout[side].some((d) => 'placement' in d && d.placement === placement)) return { kind: 'zone', side }
+function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layout | undefined): Pick<HostSize, 'kind' | 'side'> {
+  for (const side of ['left', 'right', 'bottom'] as const) if (layout?.[side].some((d) => 'placement' in d && d.placement === placement)) return { kind: 'zone', side }
   return { kind: v?.place ?? 'tab' }
 }
 
 /** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
 function LiveView({ placement, size, shown, onEscape, handle }: { placement: PlacementId; size: { width: number; height: number }; shown: boolean; onEscape?: () => void; handle?: (h: FrameHandle | null) => void }): ReactNode {
   const { session, model, look, guest } = useApp()
-  const { layout, notice } = useWin()
+  // In a project's window, or on a settings page (no layout there; its notices are the page's toasts).
+  const win = useContext(WinContext)
+  const layout = win?.layout
+  const notice = win?.notice ?? toast
   const v = model.views[placement]
   const termFont = model.settings?.termFont ?? 'Menlo'
   const termSize = model.settings?.termSize ?? 13
@@ -267,6 +271,31 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
         handle?.(h)
       }}
     />
+  )
+}
+
+/** A plugin's standing settings view, on its settings page under its rows: core's heading names it, the page is
+ * drawn in core's card by a layer of its own. */
+export function SettingsView({ placement }: { placement: PlacementId }): ReactNode {
+  const { model } = useApp()
+  const [hosts] = useState(() => new Hosts())
+  const v = model.views[placement]
+  const name = v?.title || 'Its own settings'
+  return (
+    <HostsContext.Provider value={hosts}>
+      <section className="al-set-group" aria-label={name}>
+        <div className="al-set-head">
+          <div>
+            <h2>{name}</h2>
+            <p>{`Drawn by ${v?.pluginName ?? 'the plugin'}.`}</p>
+          </div>
+        </div>
+        <div className="al-set-card sv" data-plugin={v?.plugin}>
+          <ViewPlace placement={placement} />
+        </div>
+      </section>
+      <ViewLayer placements={[placement]} />
+    </HostsContext.Provider>
   )
 }
 

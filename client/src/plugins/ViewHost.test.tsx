@@ -7,7 +7,7 @@ import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
 import { BarSlots } from './BarSlot.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, CloseUnsaved, HostsContext, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, CloseUnsaved, HostsContext, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -162,5 +162,20 @@ describe('a slot in the bar', () => {
   it('a guest has no slots', () => {
     inWindow(<BarSlots />, { views: [view(8)], guest: true })
     expect(document.querySelector('.slot')).toBeNull()
+  })
+})
+
+describe('a plugin’s settings view', () => {
+  it('is drawn under its rows with core’s heading, outside any project window, and attached', async () => {
+    const { calls } = renderInApp(<SettingsView placement={9} />, {
+      views: [view(9, { place: 'settings', title: 'Rules', hosts: ['settings'] })],
+      answer: ((m: string) => (m === 'view.attach' ? { instance: 1, url: '/v/tk2/dev.x.review@1.0.0/views/rules/index.html', nonce: 'n2', from: { kind: 'person' } } : {})) as never,
+    })
+    await act(async () => {})
+    const section = screen.getByRole('region', { name: 'Rules' })
+    expect(within(section).getByText('Drawn by Reviewer.')).toBeTruthy()
+    expect(section.querySelector('.al-set-card.sv .vplace')).not.toBeNull()
+    expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 9 } })
+    expect(document.querySelector('.vframe[data-placement="9"] iframe')?.getAttribute('src')).toMatch(/^\/v\/tk2\/.*#al=n2\./)
   })
 })

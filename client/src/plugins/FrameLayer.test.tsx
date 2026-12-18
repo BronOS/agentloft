@@ -9,6 +9,7 @@ afterEach(cleanup)
 const frameOf = (p: number) => <section aria-label={`view ${p}`} data-p={p} />
 const iframe = (p: number) => document.querySelector<HTMLElement>(`[data-p="${p}"]`)
 const place = () => document.body.appendChild(document.createElement('div'))
+const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 300, width: 300, height, x: 0, y: top, toJSON: () => ({}) })
 
 describe('which frames stay', () => {
   it('every shown one, then the six hidden ones shown last', () => {
@@ -95,5 +96,26 @@ describe('the frame layer', () => {
     })
     expect(iframe(1)).not.toBeNull()
     expect(iframe(2)).toBeNull()
+  })
+
+  it('a place in an area that scrolls: the frame follows a scroll and is cut to the area', () => {
+    const area = document.body.appendChild(document.createElement('main'))
+    area.setAttribute('data-frame-clip', '')
+    area.getBoundingClientRect = () => rect(50, 400)
+    const host = area.appendChild(document.createElement('div'))
+    let top = 100
+    host.getBoundingClientRect = () => rect(top, 180)
+    const hosts = new Hosts()
+    render(<FrameLayer hosts={hosts} placements={[1]} frame={frameOf} />)
+    act(() => hosts.set(1, host))
+    const el = document.querySelector<HTMLElement>('.vframe[data-placement="1"]')!
+    expect(el.style.top).toBe('100px')
+    expect(el.style.clipPath).toBe('inset(0px 0px 0px 0px)')
+    // Scrolled up by 80: it moves with its place, and the 30 px above the area are cut.
+    top = 20
+    act(() => void area.dispatchEvent(new Event('scroll')))
+    expect(el.style.top).toBe('20px')
+    expect(el.style.clipPath).toBe('inset(30px 0px 0px 0px)')
+    area.remove()
   })
 })
