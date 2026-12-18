@@ -597,6 +597,13 @@ impl Settings {
     }
 
     /// Forgets a plugin's settings and grants (uninstall).
+    /// Drops what is cached of `plugin`'s settings, after its rows went in another write (the uninstall's own
+    /// transaction deletes them with the plugin's row).
+    pub fn forget_loaded(&self, plugin: &str) {
+        let _save = self.saves.lock().expect("settings saves");
+        self.loaded.lock().expect("settings lock").remove(plugin);
+    }
+
     pub fn forget(&self, plugin: &str) -> Result<(), SettingError> {
         let _save = self.saves.lock().expect("settings saves");
         self.store.write(|tx| {

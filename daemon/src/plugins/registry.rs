@@ -658,7 +658,9 @@ impl Plugins {
             removed.guests.clear();
             self.rows.lock().expect("rows").insert(id.clone(), removed);
         }
-        self.settings.forget(&id.0).map_err(failed)?;
+        // Its settings and grants went in the row's own transaction: only the cache is left, and nothing after the
+        // row is written can fail and skip the rest (the views, the notices, the audit line).
+        self.settings.forget_loaded(&id.0);
         self.picks.lock().expect("picks").retain(|(_, _, p)| p != id);
         self.pending.lock().expect("pending").remove(id);
         if !matches!(row.source, PluginSource::Linked { .. }) {

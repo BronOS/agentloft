@@ -187,6 +187,21 @@ fn a_manifest_error_quotes_no_control_characters() {
     assert!(e.message.chars().count() <= 300, "{}", e.message.len());
 }
 
+/// Forgetting the settings comes before the row changes: when it fails, the plugin is still installed whole and the
+/// uninstall can be tried again, nothing half removed.
+#[test]
+fn an_uninstall_whose_settings_cannot_go_changes_nothing() {
+    let w = World::new();
+    let dir = folder(&manifest("dev.a.b", json!({})));
+    link(&w, dir.path(), Some(w.project("p1")));
+    w.plugins.store.write(|tx| tx.execute("DROP TABLE plugin_setting_grants", [])).unwrap();
+    for delete_data in [false, true] {
+        assert!(w.plugins.uninstall(&id("dev.a.b"), delete_data).is_err());
+        let row = w.plugins.row(&id("dev.a.b")).expect("still there");
+        assert_eq!((row.state, row.on.len()), (RowState::Ok, 1), "unchanged (deleteData {delete_data})");
+    }
+}
+
 #[test]
 fn a_narrowing_needs_no_approval() {
     let w = World::new();
