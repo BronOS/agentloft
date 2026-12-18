@@ -84,7 +84,8 @@ pub enum LinkError {
     AfterEnd(u32),
     /// More credit than was ever used.
     Credit(u32),
-    /// The other side read nothing while its frames made [`CONTROL_MAX`] of answers wait.
+    /// The other side read nothing while its frames made answers wait: past [`CONTROL_HARD`], or past
+    /// [`CONTROL_MAX`] for [`STALL`].
     NotReading,
     Io(String),
 }
@@ -238,15 +239,21 @@ struct Queued {
     room: futures_util::task::AtomicWaker,
     /// Told once a frame was refused for want of room: the link ends as not reading.
     over: Notify,
+    /// Since when a frame from the reader's side has found the queue past [`CONTROL_MAX`]; cleared each time the
+    /// writer brings it below.
+    full_since: std::sync::Mutex<Option<tokio::time::Instant>>,
     /// Told by a stop: the link ends now, past whatever the queue holds.
     closing: Notify,
 }
 
-/// Past this many control bytes waiting (the other end reads nothing), the link's sink takes no more frames: the
-/// connection's outbox holds them, and its stall rule ends the link. Any other control frame past it (an abort, a
-/// credit, a pong: answers the other side's own frames make) ends the link as not reading: the queue never grows
-/// past it by more than one frame.
+/// Past this many control bytes waiting (the other end reads slowly or not at all), the link's sink takes no more
+/// frames: the connection's outbox holds them, and its stall rule ends the link. The sink lets one frame in below it,
+/// so its answers alone stay under `CONTROL_MAX + MAX_JSON`.
 pub const CONTROL_MAX: usize = MAX_JSON;
+/// A control frame from the reader's side (a credit, an abort: answers to the other side's own frames) that finds the
+/// queue past [`CONTROL_MAX`] is still queued, unless the queue has stayed past it for [`STALL`] or is past this,
+/// a level answers alone never reach: then the link ends as not reading.
+pub const CONTROL_HARD: usize = CONTROL_MAX + MAX_JSON + (1 << 20);
 
 /// Messages read from the pipe that the connection loop has not taken yet: past this the reader waits, so the
 /// other end's writes wait too.
@@ -272,14 +279,34 @@ pub fn out() -> (Out, OutQueue) {
 }
 
 impl Out {
-    /// Queues a control frame; `false` when the link is gone, or when the queue is past [`CONTROL_MAX`]: then the
-    /// frame is dropped and the link ends as not reading.
+    /// Queues a control frame from the reader's side; `false` when the link is gone, or when the other end reads
+    /// nothing (the queue past [`CONTROL_HARD`], or past [`CONTROL_MAX`] for [`STALL`]): then the frame is dropped
+    /// and the link ends as not reading.
     pub fn control(&self, frame: &Frame) -> bool {
-        use std::sync::atomic::Ordering::SeqCst;
-        if self.full() {
+        if self.not_reading() {
             self.queued.over.notify_one();
             return false;
         }
+        self.push(frame)
+    }
+
+    /// Whether the queue says the other end reads nothing; starts the clock the first time it finds it full.
+    fn not_reading(&self) -> bool {
+        let queued = self.queued();
+        if queued <= CONTROL_MAX {
+            return false;
+        }
+        if queued > CONTROL_HARD {
+            return true;
+        }
+        let now = tokio::time::Instant::now();
+        let mut since = self.queued.full_since.lock().expect("full_since lock");
+        now.duration_since(*since.get_or_insert(now)) >= STALL
+    }
+
+    /// Queues a frame whatever the queue holds (the sink's, which waited for room in `poll_ready`).
+    fn push(&self, frame: &Frame) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
         let bytes = frame.encode();
         let n = bytes.len();
         self.queued.bytes.fetch_add(n, SeqCst);
@@ -325,7 +352,10 @@ impl OutQueue {
         tokio::select! {
             biased;
             Some(f) = self.control.recv() => {
-                self.queued.bytes.fetch_sub(f.len(), std::sync::atomic::Ordering::SeqCst);
+                let left = self.queued.bytes.fetch_sub(f.len(), std::sync::atomic::Ordering::SeqCst) - f.len();
+                if left <= CONTROL_MAX {
+                    *self.queued.full_since.lock().expect("full_since lock") = None;
+                }
                 self.queued.room.wake();
                 Some(f)
             }
@@ -1045,8 +1075,9 @@ impl futures_util::Sink<Message> for LinkTx {
                 // Never sent cut: the link ends instead (the connection's own caps keep answers below this).
                 this.close(None);
             }
+            // Paced by poll_ready: queued as it is, never refused for the frames the reader's side queued meanwhile.
             ToHost::Frame(frame) => {
-                if !this.out.control(&frame) {
+                if !this.out.push(&frame) {
                     this.close(None);
                 }
             }

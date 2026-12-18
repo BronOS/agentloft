@@ -695,7 +695,7 @@ async fn a_host_that_reads_nothing_while_it_floods_ends_its_link() {
         .unwrap()
         .clone();
     assert_eq!(why, Some(Ended::Broken(LinkError::NotReading)));
-    assert!(w.streams.out.queued() <= CONTROL_MAX + 64, "{} queued", w.streams.out.queued());
+    assert!(w.streams.out.queued() <= CONTROL_HARD + 64, "{} queued", w.streams.out.queued());
     let sent = tokio::time::timeout(Duration::from_secs(60), flood).await.expect("the reader stopped").unwrap();
     assert!(sent < 1_000_000, "the daemon stopped reading the flood");
 }
@@ -780,4 +780,58 @@ async fn a_close_passes_a_full_queue() {
     let why =
         tokio::time::timeout(LIMIT, ended.wait_for(|e| e.is_some())).await.expect("ended at once").unwrap().clone();
     assert_eq!(why, Some(Ended::Closed(Some(4403))));
+}
+
+/// A host that reads, however slowly, is never ended by its answers: they are paced into the queue (one frame may
+/// take it past CONTROL_MAX), and a credit or an abort that finds it so is queued too, not taken for a host that reads
+/// nothing.
+#[tokio::test]
+async fn a_slow_host_that_reads_is_not_ended_by_its_answers() {
+    use futures_util::SinkExt;
+    let (_to_daemon, daemon_reads) = tokio::io::duplex(1024);
+    let (daemon_writes, mut host_reads) = tokio::io::duplex(1024);
+    let mut daemon = wire(daemon_reads, daemon_writes, Side::Daemon);
+    // One answer is being written (the host has not read it yet), two more wait, the last one let in just below the
+    // cap: together past it.
+    let mut sent = 0;
+    for len in [2 << 20, CONTROL_MAX - 1000, 1 << 20] {
+        let text = "x".repeat(len);
+        sent += len;
+        tokio::time::timeout(LIMIT, daemon.tx.send(Message::text(text))).await.expect("room for it").unwrap();
+    }
+    assert!(daemon.streams.out.queued() > CONTROL_MAX, "{} queued", daemon.streams.out.queued());
+    assert!(daemon.streams.out.control(&Frame::Credit { stream: 2, bytes: 1 }), "a credit is queued");
+    // The host reads it all.
+    let reading = tokio::spawn(async move {
+        use tokio::io::AsyncReadExt as _;
+        let mut buf = vec![0u8; 1 << 16];
+        let mut n = 0;
+        while n < sent {
+            n += host_reads.read(&mut buf).await.unwrap();
+        }
+    });
+    tokio::time::timeout(LIMIT, reading).await.expect("read it all").unwrap();
+    assert_eq!(*daemon.ended.borrow(), None, "the link is still up");
+}
+
+/// A host that reads nothing ends its link once the frames its own frames make (credits, aborts) find the queue
+/// past CONTROL_MAX for STALL.
+#[tokio::test(start_paused = true)]
+async fn a_queue_full_for_a_stall_ends_the_link_at_the_next_reader_frame() {
+    use futures_util::SinkExt;
+    let (_to_daemon, daemon_reads) = tokio::io::duplex(1024);
+    let (daemon_writes, _host_reads) = tokio::io::duplex(1024);
+    let mut daemon = wire(daemon_reads, daemon_writes, Side::Daemon);
+    for len in [2 << 20, CONTROL_MAX - 1000, 1 << 20] {
+        daemon.tx.send(Message::text("x".repeat(len))).await.unwrap();
+    }
+    let credit = Frame::Credit { stream: 2, bytes: 1 };
+    assert!(daemon.streams.out.control(&credit), "queued while it has not been full for long");
+    tokio::time::sleep(STALL - Duration::from_secs(1)).await;
+    assert!(daemon.streams.out.control(&credit), "still queued just inside STALL");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!daemon.streams.out.control(&credit), "refused past STALL");
+    let mut ended = daemon.ended.clone();
+    let why = tokio::time::timeout(LIMIT, ended.wait_for(|e| e.is_some())).await.expect("ended").unwrap().clone();
+    assert_eq!(why, Some(Ended::Broken(LinkError::NotReading)));
 }
