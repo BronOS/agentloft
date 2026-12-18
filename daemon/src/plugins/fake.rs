@@ -80,7 +80,7 @@ impl Hosts for NotBuilt {
     fn status(&self, _: &PluginId) -> Vec<HostStatus> {
         Vec::new()
     }
-    fn changes(&self) -> broadcast::Receiver<HostStatus> {
+    fn changes(&self) -> broadcast::Receiver<agentloft_protocol::HostChangedData> {
         broadcast::channel(1).1
     }
     fn stop(&self, _: &PluginId, _: Option<&ProjectId>, _: StopReason) -> BoxFuture<'static, ()> {
@@ -268,7 +268,7 @@ impl Hosts for RecordingHosts {
     fn status(&self, _: &PluginId) -> Vec<HostStatus> {
         Vec::new()
     }
-    fn changes(&self) -> broadcast::Receiver<HostStatus> {
+    fn changes(&self) -> broadcast::Receiver<agentloft_protocol::HostChangedData> {
         broadcast::channel(1).1
     }
     fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()> {

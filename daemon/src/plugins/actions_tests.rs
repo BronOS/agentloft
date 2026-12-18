@@ -415,3 +415,96 @@ fn an_action_sees_the_daemons_opener() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].what, CallPayload::Action { action: "edit".into(), target: typed });
 }
+
+/// D83: a backend that stops or crashes takes the state it set with it, back to the manifest's.
+#[test]
+fn a_stopped_backend_leaves_no_busy_button() {
+    let w = world();
+    let t1 = terminal(&w, &w.p);
+    update(&w, "hover", None, ActionState { busy: Some(true), label: Some("Working".into()), ..Default::default() })
+        .unwrap();
+    update(
+        &w,
+        "hover",
+        Some(ActionTarget::Terminal(t1)),
+        ActionState { badge: Some("3".into()), ..Default::default() },
+    )
+    .unwrap();
+    let before = w.fanout.0.load(Ordering::SeqCst);
+    // Another plugin's backend ending changes nothing.
+    w.actions.ended(&HostKey { plugin: plugin("b"), project: None });
+    assert_eq!(w.fanout.0.load(Ordering::SeqCst), before);
+    w.actions.ended(&HostKey { plugin: plugin("a"), project: None });
+    assert_eq!(w.fanout.0.load(Ordering::SeqCst), before + 1, "action.changed for the hover button");
+    let info = w.actions.infos().into_iter().find(|i| i.action == "hover").unwrap();
+    let state = &info.targets.iter().find(|x| x.target == ActionTarget::Terminal(t1)).unwrap().state;
+    assert_eq!(state, &ActionState::default());
+}
+
+#[test]
+fn a_disabled_button_says_so() {
+    let w = world();
+    let t1 = terminal(&w, &w.p);
+    update(&w, "hover", None, ActionState { disabled: Some(true), ..Default::default() }).unwrap();
+    let e = press(&w, "hover", &w.p, ActionTarget::Terminal(t1)).unwrap_err();
+    assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("disabled")));
+    update(&w, "hover", None, ActionState { disabled: Some(false), busy: Some(true), ..Default::default() }).unwrap();
+    let e = press(&w, "hover", &w.p, ActionTarget::Terminal(t1)).unwrap_err();
+    assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("disabled")), "busy is not pressable either");
+}
+
+#[tokio::test]
+async fn a_crash_clears_through_the_hosts_changes() {
+    let w = world();
+    terminal(&w, &w.p);
+    update(&w, "hover", None, ActionState { busy: Some(true), ..Default::default() }).unwrap();
+    let (tx, rx) = tokio::sync::broadcast::channel(4);
+    w.actions.follow_hosts(rx);
+    let mut status = agentloft_protocol::HostStatus {
+        project: None,
+        state: agentloft_protocol::HostState::Ready,
+        pid: None,
+        since: String::new(),
+        restarts: 0,
+        holds: vec![],
+        last_exit: None,
+    };
+    let busy = |w: &World| {
+        w.actions.infos().into_iter().find(|i| i.action == "hover").unwrap().targets[0].state.busy == Some(true)
+    };
+    tx.send(agentloft_protocol::HostChangedData { plugin: plugin("a"), host: status.clone() }).unwrap();
+    tokio::task::yield_now().await;
+    assert!(busy(&w), "a running backend keeps its state");
+    status.state = agentloft_protocol::HostState::Failed;
+    tx.send(agentloft_protocol::HostChangedData { plugin: plugin("a"), host: status }).unwrap();
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!busy(&w));
+}
+
+#[test]
+fn a_project_backend_takes_only_its_own_state() {
+    let w = world();
+    let t1 = terminal(&w, &w.p);
+    let mine = HostKey { plugin: plugin("a"), project: Some(w.p.clone()) };
+    let set = |target: Option<ActionTarget>| HostActionsUpdateParams {
+        action: "hover".into(),
+        target,
+        state: ActionState { badge: Some("1".into()), ..Default::default() },
+        project: None,
+    };
+    w.actions.update(&mine, set(Some(ActionTarget::Terminal(t1)))).unwrap();
+    let badge = || {
+        let info = w.actions.infos().into_iter().find(|i| i.action == "hover").unwrap();
+        info.targets.iter().find(|x| x.target == ActionTarget::Terminal(t1)).unwrap().state.badge.clone()
+    };
+    w.actions.ended(&HostKey { plugin: plugin("a"), project: Some(w.q.clone()) });
+    assert_eq!(badge().as_deref(), Some("1"), "another project's backend set nothing here");
+    w.actions.ended(&mine);
+    assert_eq!(badge(), None);
+    w.actions.update(&mine, set(None)).unwrap();
+    assert_eq!(badge().as_deref(), Some("1"));
+    w.actions.ended(&mine);
+    assert_eq!(badge(), None, "its project-wide state too");
+}

@@ -230,7 +230,8 @@ pub trait Hosts: Send + Sync {
     /// Keeps a running backend from its idle stop; refused when it is not running.
     fn hold(&self, key: &HostKey, kind: HoldKind) -> Result<HoldGuard, WireError>;
     fn status(&self, plugin: &PluginId) -> Vec<HostStatus>;
-    fn changes(&self) -> broadcast::Receiver<HostStatus>;
+    /// Each backend's new state, with its plugin.
+    fn changes(&self) -> broadcast::Receiver<agentloft_protocol::HostChangedData>;
     /// Stops a plugin's backends (one project's, or all of them).
     fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()>;
     /// Stops a plugin's backends, then starts again those still held.

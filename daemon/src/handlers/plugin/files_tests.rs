@@ -158,7 +158,7 @@ impl Hosts for RunningHosts {
     fn status(&self, p: &PluginId) -> Vec<agentloft_protocol::HostStatus> {
         self.inner.status(p)
     }
-    fn changes(&self) -> tokio::sync::broadcast::Receiver<agentloft_protocol::HostStatus> {
+    fn changes(&self) -> tokio::sync::broadcast::Receiver<agentloft_protocol::HostChangedData> {
         self.inner.changes()
     }
     fn stop(&self, p: &PluginId, at: Option<&ProjectId>, r: agentloft_protocol::StopReason) -> BoxFuture<'static, ()> {

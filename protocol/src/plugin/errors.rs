@@ -50,6 +50,8 @@ pub mod reason {
     pub const PLATFORM: &str = "platform";
     /// A message above the 1 MiB cap.
     pub const TOO_BIG: &str = "tooBig";
+    /// The button is shown but its backend made it not pressable (disabled or busy).
+    pub const DISABLED: &str = "disabled";
 }
 
 /// Why a sign-in (`host.oauth.authorize`, `refresh`) failed: the error's `reason`.
