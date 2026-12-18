@@ -323,7 +323,6 @@ dialog.pal::backdrop { background: rgb(0 0 0 / .25); }
 .pal li[aria-selected='true'] .setk { display: inline-flex; }
 .pal .foot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--al-border); font-size: var(--al-text-s); color: var(--al-fg-subtle); }
 #acts-menu .al-hint { font-size: var(--al-text-s); }
-.window[data-guest] .pane.view:not(.aware) { display: none; }
 
 /* Narrow: a phone or a small browser window. The dropdown keeps its colour only; splits stack; no panels. */
 @media (max-width: 760px) {
@@ -434,7 +433,9 @@ const otherWindow = { tide: 2 }
 const isSplit = (n) => !!n?.children
 const isGroup = (n) => !!n?.members
 const kindOf = (t) => (isGroup(t) ? 'group' : isSplit(t) ? 'split' : 'tab')
-const leaves = (n) => (isSplit(n) ? n.children.flatMap(leaves) : isGroup(n) ? n.members.flatMap(leaves) : [n])
+// A guest's leaves never include a plugin view that is not guest-aware (D9): not even in a count.
+const hiddenFromGuest = (n) => GUEST && n.kind === 'view' && !n.aware
+const leaves = (n) => (isSplit(n) ? n.children.flatMap(leaves) : isGroup(n) ? n.members.flatMap(leaves) : hiddenFromGuest(n) ? [] : [n])
 const list = () => (GUEST ? TABS.harbor.filter((t) => SHARED.includes(t.id)) : TABS[ST.proj])
 const curTab = () => list().find((t) => t.id === ST.sel) || list()[0]
 const shownOf = (g) => g.members.find((m) => m.id === g.shown) || g.members[0]
@@ -525,7 +526,7 @@ function detach(leafId) {
 const tabrow = document.getElementById('tabrow')
 let dragId = null
 function tabEl(t) {
-  const sel = t.id === curTab()?.id; const k = kindOf(t); const n = isGroup(t) ? t.members.length : leaves(t).length
+  const sel = t.id === curTab()?.id; const k = kindOf(t); const n = isGroup(t) ? t.members.filter((m) => !hiddenFromGuest(m)).length : leaves(t).length
   const cur = k === 'tab' ? t : curMember(t)
   // The name: a group's, plus " · member" when it shows another than the first; a split's, else its tabs joined.
   const label = k === 'group' ? (t.shown === t.members[0].id ? t.title : `${t.title} · ${nameOf(cur)}`) : nameOf(t)
@@ -688,7 +689,7 @@ function paneMenu(leaf, at) { openCtx(`${leaf.title}: pane`, [cap(leaf.title), .
 /** The ▾ list: one row per member (status, name, status in words, "· shown" or "· focused", ✕), then the items. */
 function openList(t, kb) {
   const g = isGroup(t); const cur = curMember(t)
-  const members = g ? t.members : leaves(t)
+  const members = g ? t.members.filter((m) => !hiddenFromGuest(m)) : leaves(t)
   const rows = members.map((m) => {
     const st = isSplit(m) ? worst(m) : m.status; const on = m.id === cur.id
     const pickIt = mi({ role: 'menuitemradio', 'aria-checked': String(on), onclick: () => pickMember(t, m) }, isSplit(m) ? icon('split') : status(st), h('span', { class: 'al-lbl' }, nameOf(m)), h('span', { class: 'al-hint' }, WORDS[st], on ? (g ? ' · shown' : ' · focused') : ''))
@@ -938,8 +939,10 @@ zoneSep(document.getElementById('zsepB'), { prop: '--bottom-h', label: 'Resize t
 // ── Centre: the selected tab, one terminal or its split ──
 function splitEl(s, tab) {
   const el = h('div', { class: 'split', 'data-axis': s.axis })
-  s.children.forEach((c, i) => {
-    if (i) el.append(sepEl(s.children[i - 1], c, s.axis))
+  // A guest never sees a plugin view that is not guest-aware (D9): the split closes up as if it were not there.
+  const kids = GUEST ? s.children.filter((c) => !(c.kind === 'view' && !c.aware)) : s.children
+  kids.forEach((c, i) => {
+    if (i) el.append(sepEl(kids[i - 1], c, s.axis))
     el.append(h('div', { class: 'cell', id: `cell-${c.id}`, style: { flexGrow: ST.grow[c.id] ?? 1 } }, isSplit(c) ? splitEl(c, tab) : paneEl(c, tab)))
   })
   return el
