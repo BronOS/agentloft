@@ -28,6 +28,13 @@
         "hosts": ["zone", "tab", "overlay", "slot", "settings"],
         "zone": "right",
         "keys": ["Ctrl+Shift+KeyY"]
+      },
+      {
+        "id": "file",
+        "page": "view/index.html",
+        "title": "Probe panel for a file",
+        "hosts": ["overlay"],
+        "overlayType": "file"
       }
     ],
     "actions": [

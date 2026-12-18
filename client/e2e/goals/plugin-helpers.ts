@@ -180,7 +180,10 @@ export async function signInTrusted(context: BrowserContext, page: Page, daemon:
   const token = daemon.localToken()
   await context.addInitScript(
     ([origin, credential]) => {
-      if (location.origin === origin && !localStorage.getItem('agentloft.owner')) localStorage.setItem('agentloft.owner', credential)
+      // Only the window itself: this runs in every frame too, and a sandboxed view frame has the daemon's address but no
+      // storage (reading it throws there, which is the test's own error, not the page's).
+      if (window !== window.top || location.origin !== origin) return
+      if (!localStorage.getItem('agentloft.owner')) localStorage.setItem('agentloft.owner', credential)
     },
     [daemon.url, token] as const,
   )

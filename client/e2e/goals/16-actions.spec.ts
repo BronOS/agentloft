@@ -111,11 +111,12 @@ test('the command palette lists the plugin row and runs it', async ({ page }) =>
 
 test("a typed overlay's toolbar carries the plugin's button for that type", async ({ page }) => {
   const file = JSON.stringify({ type: 'file', data: { path: 'README.md' } })
-  const placement = await openView(owner, project, 'overlay', 'file', [`overlay=${file}`])
+  // The runtime's `file` view shows the core type `file`.
+  const placement = await openView(owner, project, 'overlay', 'file', ['view="file"', `overlay=${file}`])
   const ov = overlay(page, /Probe panel|README/)
   await expect(ov).toBeVisible()
-  const toolbar = ov.getByRole('toolbar')
-  const button = actionButton(toolbar, RUNTIME, 'file-tool')
+  // In the overlay's header, beside its title (the mock-up groups a plugin's buttons there, no toolbar role).
+  const button = actionButton(ov, RUNTIME, 'file-tool')
   await expect(button).toBeVisible()
   await button.click()
   const s = await pressedOnce('file-tool')
