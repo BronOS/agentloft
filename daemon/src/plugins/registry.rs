@@ -688,8 +688,10 @@ impl Plugins {
         // Its backends' own folders hold what Deno keeps for it (its localStorage): the app's and every project's.
         let host = |name: &str| name == id.0 || name.strip_prefix(&id.0).is_some_and(|rest| rest.starts_with('@'));
         for entry in std::fs::read_dir(&self.dirs.hosts).into_iter().flatten().flatten() {
-            if entry.file_name().to_str().is_some_and(host) {
-                remove_sealed(&entry.path());
+            if entry.file_name().to_str().is_some_and(host)
+                && let Err(e) = remove_sealed(&entry.path())
+            {
+                eprintln!("plugin.uninstall: {} kept its backend's folder {}: {e}", id.0, entry.path().display());
             }
         }
         // Its log is its data too: the file and the one rotated before it.
@@ -723,20 +725,27 @@ fn provides(m: &Manifest, service: &str) -> bool {
 
 /// Removes a folder the daemon made read only (a backend's own folder): each folder gets its write bit back first, links
 /// never followed.
-fn remove_sealed(dir: &Path) {
+fn remove_sealed(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    fn open_up(dir: &Path) {
+    /// How deep its folders are opened: what a backend writes there is its own, so a tree deeper than this (a plugin
+    /// making one to make the walk run out of stack) stops being opened and its sealed part stays, said in the log.
+    const OPEN_DEPTH: usize = 128;
+    fn open_up(dir: &Path, depth: usize) {
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        if depth == 0 {
+            return;
+        }
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                open_up(&entry.path());
+                open_up(&entry.path(), depth - 1);
             }
         }
     }
-    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
-        open_up(dir);
-        let _ = std::fs::remove_dir_all(dir);
+    if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+        return Ok(());
     }
+    open_up(dir, OPEN_DEPTH);
+    std::fs::remove_dir_all(dir)
 }
 
 /// A folder never linked, as the person's words: one that is the home folder, holds it, or holds the data folder (a

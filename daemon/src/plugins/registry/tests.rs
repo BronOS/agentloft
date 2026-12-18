@@ -555,3 +555,31 @@ fn the_registry_hands_out_its_manager() {
     let reg: Arc<dyn Registry> = w.plugins.clone();
     assert!(Arc::ptr_eq(&reg.manager().expect("a manager"), &w.plugins));
 }
+
+/// A backend's sealed folder goes, read-only levels and all; one sealed deeper than the walk opens stays, and the
+/// failure is said (the caller logs it) instead of being dropped, and the walk is bounded.
+#[test]
+fn a_sealed_folder_goes_and_one_too_deep_to_open_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let seal = |p: &Path| std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let shallow = root.path().join("dev.t.one");
+    std::fs::create_dir_all(shallow.join("a/b")).unwrap();
+    std::fs::write(shallow.join("a/b/f"), "x").unwrap();
+    seal(&shallow.join("a/b"));
+    seal(&shallow.join("a"));
+    seal(&shallow);
+    super::remove_sealed(&shallow).unwrap();
+    assert!(!shallow.exists());
+    let deep = root.path().join("dev.t.deep");
+    let mut bottom = deep.clone();
+    for _ in 0..130 {
+        bottom.push("d");
+    }
+    std::fs::create_dir_all(bottom.join("e")).unwrap();
+    seal(&bottom);
+    assert!(super::remove_sealed(&deep).is_err(), "sealed past the bound: kept, and said");
+    // Open it by hand so the throwaway folder goes.
+    std::fs::set_permissions(&bottom, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_dir_all(&deep).unwrap();
+}
