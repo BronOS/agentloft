@@ -121,7 +121,6 @@ async fn no_secret_or_credential_is_written_or_sent_anywhere_else() {
 /// carries only the access token. The owner's client is the person's browser here: it follows the page the effect
 /// opens.
 #[tokio::test]
-#[ignore = "needs the Effects port: the page opens in the owner's client"]
 async fn an_oauth_sign_in_leaves_no_refresh_token_anywhere() {
     use axum::routing::post;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
