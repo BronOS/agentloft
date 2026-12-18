@@ -39,7 +39,9 @@ those are: a plugin's own poll and its answer to a guest's click look the same.
 - **Causes.** The host library runs each handler in an async context holding its `From`, and every `ctx` call made from
   it names that call. The daemon then applies the narrower rights of the cause. Only a guest's cause narrows in API 1.0:
   no spawn, no send to an agent, no link, no clipboard, and no file write, remove or rename, no sign-in, no
-  terminal opened or revealed, no transfer, so a read guest never causes a write. A cause must name a call still pending
+  terminal opened or revealed, no transfer, so a read guest never causes a write. A service call carries its cause:
+  when a guest's act started the chain, the provider's `From` keeps the guest's cause while the caller it names is
+  still the consuming plugin, so the limits hold down the chain. A cause must name a call still pending
   to that host; no cause means the plugin's own work. **This is cooperative:** it keeps a correct plugin from acting for
   a guest beyond the guest's rights. A hostile plugin can drop the tag, and then it acts as itself, which is never wider
   than its approved grants. The boundary for what a plugin may start is the approval of its `run` list (ADR 0003).

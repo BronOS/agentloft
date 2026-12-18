@@ -33,7 +33,8 @@ index lives, and what uninstall removes.
 - **The index** is a JSON file in a git repo, fetched the way a plugin is, and untrusted: approval reads the
   manifest of the fetched commit, never the index's claims. `{ version: 1, plugins: [...], revoked: [...] }`, at
   most 1 MiB and 2,000 entries. Entries the daemon cannot run are hidden (ADR 0015). It is refreshed when Discover
-  opens and daily while a client is connected. The default index is a public git repo, its address a setting.
+  opens and daily while an owner's client is connected, so a revocation stops a plugin without anyone opening
+  Discover. The default index is a public git repo, its address a setting only an owner may change.
 - **Revocation:** a revoked plugin is stopped and the person is told why.
 - **Updates:** a widening (hosts, folders, programs, rights, service links, guest awareness) asks again and the old
   version runs until it is approved; a narrowing applies at once.

@@ -42,11 +42,12 @@ macOS was not measured.
   declare an exception on a `files` entry, for that exact path from the root, and the approval says so first. The
   fence is one function, property-tested, shared with the one read outside the grants and with a child's working
   folder.
-- **Net.** The approved hosts become the allow list, always with a deny list: loopback, the private,
-  link-local and carrier-grade IPv4 ranges, `0.0.0.0/8`, their IPv4-mapped IPv6 forms, `localhost`, `[::1]` and the
-  daemon's own port. "Any public host" is never an
-  open allow list: it is `ctx.net.fetchPublic`, a GET the daemon makes to public addresses only, with the address
-  pinned, redirects checked again, and caps on size and time. Local ports are not offered in API 1.0.
+- **Net.** The approved hosts become the allow list, and an entry is a host name: an address literal is refused in a
+  manifest's `net` and `oauth` entries, since the allow list goes by name. Always with a deny list: loopback, the
+  private, link-local and carrier-grade IPv4 ranges, `0.0.0.0/8`, their IPv4-mapped IPv6 forms, `localhost`, `[::1]`
+  and the daemon's own port. "Any public host" is never an open allow list: it is `ctx.net.fetchPublic`, a GET the
+  daemon makes to public addresses only, with the address pinned, redirects checked again, and caps on size and time.
+  Local ports are not offered in API 1.0.
 - **Programs** stay ADR 0003's: the daemon starts them, argv only, from the approved `run` list. A name resolves on
   the person's login-shell PATH as read once at start, absolute entries only, never inside the project or a folder the
   plugin may write. The environment is an allow list. A program a plugin runs is outside every fence, and the approval
