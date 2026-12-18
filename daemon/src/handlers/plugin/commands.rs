@@ -125,7 +125,7 @@ async fn run(s: &Arc<State>, call: Call, p: CommandRunParams) -> Result<CommandR
         project: (record.manifest.scope == PluginScope::Project).then(|| project.clone()),
     };
     let client = matches!(call.identity, Identity::Owner { .. }).then_some(call.connection.0);
-    let from = CallFrom { principal, client, project: Some(project), chain: Vec::new() };
+    let from = CallFrom { principal, client, project: Some(project), chain: Vec::new(), guest: None };
     let what = CallPayload::Command { run: p.run, name: p.name, argv: p.argv, stdin: p.stdin, cwd: p.cwd };
     let deadline = std::time::Instant::now() + call.deadline.saturating_duration_since(tokio::time::Instant::now());
     let answer = tokio::select! {

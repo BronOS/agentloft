@@ -295,6 +295,7 @@ async fn a_guest_cause_cannot_spawn() {
             client: None,
             project: Some(ProjectId("p1".into())),
             chain: Vec::new(),
+            guest: None,
         };
         let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
         let sup = r.sup.clone();

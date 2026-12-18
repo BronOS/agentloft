@@ -135,6 +135,10 @@ pub enum Cause {
 
 impl Cause {
     pub fn of(from: &CallFrom) -> Cause {
+        // A guest's act further up a service chain narrows as that guest, whoever the principal is (the consumer).
+        if from.is_guest() {
+            return Cause::Guest;
+        }
         match from.principal {
             FromPrincipal::Owner => Cause::Owner,
             FromPrincipal::Guest { .. } => Cause::Guest,

@@ -99,7 +99,13 @@ fn attacher(connection: u32, guest: bool) -> Attacher {
     Attacher {
         connection: ConnectionId(connection),
         identity,
-        from: agentloft_protocol::CallFrom { principal, client: Some(connection), project: None, chain: Vec::new() },
+        from: agentloft_protocol::CallFrom {
+            principal,
+            client: Some(connection),
+            project: None,
+            chain: Vec::new(),
+            guest: None,
+        },
         guest,
         look: ("hearth".into(), "dark".into()),
     }
