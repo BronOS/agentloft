@@ -19,6 +19,7 @@ use crate::ports::{Layouts, Placements, Projects, Time};
 use crate::router::ConnectionId;
 
 struct World {
+    effects: Arc<SeenEffects>,
     d: Arc<SqlDomains>,
     hosts: Arc<RecordingHosts>,
     clock: Arc<FixedClock>,
@@ -58,6 +59,37 @@ fn record(d: &SqlDomains, on: &[&ProjectId]) {
     d.set_plugin(Arc::new(r));
 }
 
+/// What the views asked of the effects limiter.
+#[derive(Default)]
+struct SeenEffects(Mutex<Vec<String>>);
+
+impl crate::plugins::ports::Effects for SeenEffects {
+    fn send(
+        &self,
+        connection: ConnectionId,
+        effect: agentloft_protocol::Effect,
+        by: &PluginId,
+    ) -> Result<(), agentloft_protocol::WireError> {
+        self.send_in(connection, effect, by, None)
+    }
+
+    fn send_in(
+        &self,
+        connection: ConnectionId,
+        effect: agentloft_protocol::Effect,
+        by: &PluginId,
+        placement: Option<PlacementId>,
+    ) -> Result<(), agentloft_protocol::WireError> {
+        let line = format!("send {} {:?} {} {:?}", connection.0, effect, by.0, placement.map(|p| p.0));
+        self.0.lock().unwrap().push(line);
+        Ok(())
+    }
+
+    fn gesture(&self, connection: ConnectionId) {
+        self.0.lock().unwrap().push(format!("gesture {}", connection.0));
+    }
+}
+
 fn world() -> World {
     let root = tempfile::tempdir().unwrap();
     let clock = Arc::new(FixedClock(Mutex::new(Time(1_000_000))));
@@ -69,8 +101,10 @@ fn world() -> World {
     let hosts = Arc::new(RecordingHosts::default());
     hosts.reply("view.connect", Ok(serde_json::Value::Null));
     let fanout = Arc::new(RecordingFanout::default());
-    let views = Live::new(d.clone(), d.clone(), hosts.clone(), d.clone(), fanout, clock.clone());
-    World { d, hosts, clock, views, p, root }
+    let effects = Arc::new(SeenEffects::default());
+    let views =
+        Live::new(d.clone(), d.clone(), hosts.clone(), d.clone(), fanout, clock.clone()).with_effects(effects.clone());
+    World { effects, d, hosts, clock, views, p, root }
 }
 
 fn open(w: &World, host: ViewHost, key: Option<&str>) -> HostViewsOpenParams {
@@ -278,6 +312,34 @@ async fn the_settings_view_is_one_standing_placement() {
     w.d.remove_plugin(&a());
     w.views.removed(&a());
     assert!(w.d.placement(id).is_none());
+    settle().await;
+}
+
+#[tokio::test]
+async fn a_page_acts_only_in_its_own_owners_client() {
+    let w = world();
+    let opened = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap();
+    let placement = opened.placement;
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    let act = |instance, gesture| agentloft_protocol::ViewActParams {
+        placement,
+        instance,
+        act: agentloft_protocol::ViewAct::Open { url: "https://example.com/".into() },
+        gesture,
+    };
+    w.views.act(ConnectionId(1), &act(mine.instance, true)).unwrap();
+    w.views.act(ConnectionId(1), &act(mine.instance, false)).unwrap();
+    let e = w.views.act(ConnectionId(2), &act(mine.instance, true)).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused, "another client's instance");
+    let theirs = w.views.attach(attacher(3, true), placement).unwrap();
+    let e = w.views.act(ConnectionId(3), &act(theirs.instance, true)).unwrap_err();
+    assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("noClient")), "a guest's page");
+    let open = format!("send 1 Open {{ url: \"https://example.com/\" }} a Some({})", placement.0);
+    assert_eq!(
+        *w.effects.0.lock().unwrap(),
+        vec!["gesture 1".to_string(), open.clone(), open],
+        "a gesture only when stamped"
+    );
     settle().await;
 }
 

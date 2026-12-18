@@ -991,11 +991,19 @@ impl AccessStore for MemModel {
 #[derive(Default)]
 pub struct RecordingFanout {
     outboxes: Mutex<Vec<(Identity, Outbox)>>,
+    /// Connections added with their ids, for `to`.
+    connections: Mutex<Vec<(crate::router::ConnectionId, Identity, Outbox)>>,
 }
 
 impl RecordingFanout {
     pub fn add(&self, who: Identity, outbox: Outbox) {
         self.outboxes.lock().expect("fanout lock").push((who, outbox));
+    }
+
+    /// [`RecordingFanout::add`], reachable by its id too.
+    pub fn add_connection(&self, id: crate::router::ConnectionId, who: Identity, outbox: Outbox) {
+        self.connections.lock().expect("fanout lock").push((id, who.clone(), outbox.clone()));
+        self.add(who, outbox);
     }
 
     pub fn clear(&self) {
@@ -1020,6 +1028,11 @@ impl Fanout for RecordingFanout {
                 f(&o);
             }
         }
+    }
+
+    fn to(&self, connection: crate::router::ConnectionId, f: &mut dyn FnMut(&Identity, &Outbox)) -> bool {
+        let one = self.connections.lock().expect("fanout lock").iter().find(|(id, _, _)| *id == connection).cloned();
+        one.map(|(_, who, outbox)| f(&who, &outbox)).is_some()
     }
 }
 
