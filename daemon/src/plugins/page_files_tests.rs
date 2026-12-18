@@ -128,7 +128,10 @@ fn page_files_never_reach_the_data_folder() {
     let data = w.root.path().join("data");
     let installed = package(&agentloft_protocol::paths::plugin_dirs(&data).packages, "c");
     let c = record("c", true);
-    assert!(page_file(&c, &installed, "c@1.0.0/views/v/index.html", &[data.clone()]).is_some(), "installed");
+    assert!(
+        page_file(&c, &installed, "c@1.0.0/views/v/index.html", std::slice::from_ref(&data)).is_some(),
+        "installed"
+    );
     let elsewhere = package(&agentloft_protocol::paths::plugin_dirs(&data).data, "c");
     assert!(page_file(&c, &elsewhere, "c@1.0.0/views/v/index.html", &[data]).is_none(), "another plugin's data");
 }
