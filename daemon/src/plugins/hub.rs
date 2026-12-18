@@ -32,6 +32,8 @@ pub struct Deps {
     pub daemon: Arc<std::sync::OnceLock<std::sync::Weak<crate::server::Daemon<crate::state::State>>>>,
     /// The daemon's own loopback port: a backend may never reach it (0: none bound, as in tests).
     pub port: u16,
+    /// The run tokens: a plugin's program gets one (`AGENTLOFT_TOKEN`), so `aloft` inside it is that plugin's child.
+    pub tokens: Arc<crate::auth::AgentTokens>,
 }
 
 #[derive(Clone)]
