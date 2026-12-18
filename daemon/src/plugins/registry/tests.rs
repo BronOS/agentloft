@@ -57,6 +57,7 @@ fn deps(domains: &Arc<SqlDomains>, data: &Path) -> Deps {
         placements: domains.clone(),
         fanout: Arc::new(crate::ports::fake::RecordingFanout::default()),
         daemon: Default::default(),
+        port: 0,
     }
 }
 
@@ -269,4 +270,12 @@ fn a_service_goes_to_the_pick_or_the_first() {
     assert_eq!(w.reopen().provider(&p1, "editor"), Some(id("dev.a.b")), "kept");
     w.plugins.pick(&p1, "editor", None).unwrap();
     assert_eq!(w.plugins.provider(&p1, "editor"), Some(id("dev.a.a")));
+}
+
+/// The handlers reach the manager through the hub's registry port: the same one, not a copy.
+#[test]
+fn the_registry_hands_out_its_manager() {
+    let w = World::new();
+    let reg: Arc<dyn Registry> = w.plugins.clone();
+    assert!(Arc::ptr_eq(&reg.manager().expect("a manager"), &w.plugins));
 }

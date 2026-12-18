@@ -1,13 +1,30 @@
 //! A plugin's running backends, as the owner sees them: restart, status and log.
-//! Not built yet: every method answers `unavailable`.
 
-use agentloft_protocol::{PluginLog, PluginRestart, PluginStatus};
+use agentloft_protocol::{Empty, PluginLog, PluginRestart, PluginStatus, PluginStatusResult, StopReason};
+use futures_util::FutureExt;
 
-use crate::router::Router;
+use crate::router::{Limit, Router};
 use crate::state::State;
 
+/// A restart waits for the stop (5 s for the stop hook, 2 s after TERM) and the start.
+pub const RESTART_LIMIT: Limit = Limit::fixed(15);
+
 pub fn register(r: &mut Router<State>) {
-    super::stub::<PluginRestart>(r);
-    super::stub::<PluginStatus>(r);
+    // The plugin's backends stop and start again where something still holds them; a failed one is cleared.
+    // A linked plugin's folder is re-read at that start. `project` names no narrower restart: the plugin's
+    // backends restart together.
+    r.add_later::<PluginRestart>(RESTART_LIMIT, |s, _, p| {
+        let restart = s.plugins.hosts.restart(&p.plugin, StopReason::Restart);
+        async move {
+            restart.await;
+            Ok(Empty {})
+        }
+        .boxed()
+    });
+    r.add::<PluginStatus>(|s, _, p| Ok(PluginStatusResult { hosts: s.plugins.hosts.status(&p.plugin) }));
     super::stub::<PluginLog>(r);
 }
+
+#[cfg(test)]
+#[path = "hosts_tests.rs"]
+mod tests;

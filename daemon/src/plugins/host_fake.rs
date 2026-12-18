@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
 
 use super::link::{Side, Wired, wire};
-use super::ports::HostKey;
+use super::ports::{HostKey, Hosts};
 use super::supervisor::{Exit, Launch, Launched, Process, Supervisor, Wire};
 
 /// What a scripted backend does with one call.

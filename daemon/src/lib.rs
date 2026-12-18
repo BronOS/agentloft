@@ -149,12 +149,12 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::client::register(&mut r);
     handlers::settings::register(&mut r);
     handlers::daemon::register(&mut r, links.clone());
-    handlers::access::register(&mut r, links);
+    handlers::access::register(&mut r, links.clone());
     handlers::layout::register(&mut r);
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
     handlers::agents::register(&mut r);
-    handlers::plugin::register(&mut r);
+    handlers::plugin::register_with(&mut r, links);
     r
 }
 
@@ -303,6 +303,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
             placements: domains.clone(),
             fanout: open.clone(),
             daemon: late.clone(),
+            port: loopback.port,
         }),
     };
     let state = Arc::new(State::new(spawner, ports));

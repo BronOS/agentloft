@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use agentloft_protocol::{
-    BlobRef, CallFrom, CallId, CallPayload, Effect, HostStatus, HostViewsOpenParams, HostViewsOpenResult,
-    HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, ProjectId, SecretState, StopReason, StreamId,
-    SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams, WireError,
+    BlobRef, CallFrom, CallId, CallPayload, Effect, HoldId, HostPlugin, HostReadyResult, HostStatus,
+    HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId,
+    ProjectId, SecretState, StopReason, StreamId, SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
+    WireError,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -205,6 +206,7 @@ pub struct RecordingHosts {
     pending: Mutex<HashMap<(HostKey, CallId), CallFrom>>,
     pub stops: Mutex<Vec<(PluginId, Option<ProjectId>, StopReason)>>,
     pub stopped_all: AtomicBool,
+    asked: Mutex<u32>,
     /// Each backend's subscriptions: every scripted backend is running.
     subs: Mutex<HashMap<HostKey, Arc<Subs>>>,
 }
@@ -280,5 +282,24 @@ impl Hosts for RecordingHosts {
     }
     fn subs(&self, key: &HostKey) -> Option<Arc<Subs>> {
         Some(self.subs.lock().expect("subs").entry(key.clone()).or_default().clone())
+    }
+    fn ready(&self, key: &HostKey) -> Result<HostReadyResult, WireError> {
+        Ok(HostReadyResult {
+            plugin: HostPlugin { id: key.plugin.clone(), version: "0.0.0".into(), data_dir: String::new() },
+            project: None,
+            commands: Vec::new(),
+        })
+    }
+    fn reply(&self, key: &HostKey, call: CallId, _: Result<serde_json::Value, WireError>) -> Result<(), WireError> {
+        let was = self.pending.lock().expect("pending").remove(&(key.clone(), call));
+        was.map(|_| ()).ok_or_else(|| WireError::new(agentloft_protocol::ErrorCode::Refused, "no such call pending"))
+    }
+    fn hold_asked(&self, _: &HostKey, _: String) -> Result<HoldId, WireError> {
+        let mut n = self.asked.lock().expect("asked");
+        *n += 1;
+        Ok(HoldId(*n))
+    }
+    fn release(&self, _: &HostKey, _: HoldId) -> Result<(), WireError> {
+        Ok(())
     }
 }
