@@ -48,24 +48,33 @@ fn copy_dir(from: &Path, to: &Path) {
 /// A daemon with one project (or two), and the test plugins copied next to it, not yet linked.
 struct World {
     dir: Folder,
+    /// Where the daemon's folders are: `dir` itself, or a folder below it (a long data folder).
+    base: PathBuf,
     d: Daemon,
     projects: Vec<(String, PathBuf)>,
 }
 
 impl World {
     async fn new(projects: usize) -> World {
+        World::new_below(projects, "").await
+    }
+
+    /// [`World::new`], with the data folder, the projects and the plugins in `below` under the test's folder.
+    async fn new_below(projects: usize, below: &str) -> World {
         let dir = Folder::new("qa-plug");
-        let d = plugins::start(&dir.0, knobs());
+        let base = dir.0.join(below);
+        std::fs::create_dir_all(&base).unwrap();
+        let d = plugins::start(&base, knobs());
         let mut ws = plugins::owner(&d).await;
         let mut list = Vec::new();
         for i in 0..projects {
-            let folder = dir.0.join(format!("p{i}"));
+            let folder = base.join(format!("p{i}"));
             std::fs::create_dir_all(&folder).unwrap();
             let added = ws.call("project.add", json!({"folder": folder})).await;
             let id = added["result"]["id"].as_str().unwrap_or_else(|| panic!("project.add: {added}")).to_string();
             list.push((id, folder));
         }
-        World { dir, d, projects: list }
+        World { dir, base, d, projects: list }
     }
 
     fn project(&self, i: usize) -> &str {
@@ -74,7 +83,7 @@ impl World {
 
     /// Copies `plugins/<name>` beside the projects and links it, on in the first project.
     async fn link(&self, name: &str) -> PathBuf {
-        let folder = self.dir.0.join("plugins").join(name);
+        let folder = self.base.join("plugins").join(name);
         copy_dir(&repo_plugins().join(name), &folder);
         let approved = plugins::link_and_approve(&self.d, &folder, Some(self.project(0))).await;
         assert!(approved["result"]["plugin"]["id"].is_string(), "approve {name}: {approved}");
@@ -463,6 +472,101 @@ async fn aloft_plugin_link_asks_and_yes_answers() {
     assert!(listed(ws.call("plugin.list", json!({})).await), "not linked");
 }
 
+/// D76: `aloft <command>` never waits on a stdin it was not told to read. A pipe left open (a tool shell's) gets an
+/// answer, with no input; `--stdin` reads its input to the end and passes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn aloft_reads_stdin_only_when_asked() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let aloft = aloft_bin();
+    let w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let start = |args: &[&str]| {
+        Command::new(&aloft)
+            .args(args)
+            .current_dir(&w.projects[0].1)
+            .env("AGENTLOFT_DATA_DIR", &w.d.data)
+            .env("HOME", &w.dir.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let answer = |child: std::process::Child| {
+        let out = child.wait_with_output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_str::<Value>(text.trim()).unwrap_or_else(|e| panic!("{text:?}: {e}"))
+    };
+
+    // Without `--stdin`: the pipe stays open and unwritten, and the command answers anyway, with nothing read.
+    let mut open = start(&["probe", "stdin"]);
+    let held = open.stdin.take().unwrap();
+    let deadline = Instant::now() + STATE;
+    while open.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            let _ = open.kill();
+            panic!("aloft waited on a stdin it was not asked to read");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let got = answer(open);
+    drop(held);
+    assert_eq!(got["size"], 0, "{got}");
+
+    // `--stdin`: read to the end, then passed.
+    let mut asked = start(&["--stdin", "probe", "stdin"]);
+    asked.stdin.take().unwrap().write_all(b"hello").unwrap();
+    let got = answer(asked);
+    assert_eq!(got["size"], 5, "{got}");
+}
+
+/// D81: a typed overlay keeps its type and data across a daemon restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_overlay_keeps_its_data_across_a_daemon_restart() {
+    let mut w = World::new(1).await;
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    std::fs::write(w.projects[0].1.join("README.md"), "# p0\n").unwrap();
+    let data = json!({"type": "file", "data": {"path": "README.md"}});
+    let opened = w.probe(&["open-view", "overlay", "f1", "view=\"file\"", &format!("overlay={data}")]).await;
+    ok(&opened);
+    let placement = opened["placement"].clone();
+    let find = |views: Vec<Value>| views.into_iter().find(|v| v["placement"] == placement);
+    let before = find(w.views().await).unwrap_or_else(|| panic!("no view {placement}"));
+    assert_eq!(before["overlayType"], data, "{before}");
+
+    w.d.stop();
+    w.d = plugins::start(&w.base, knobs());
+    let after = find(w.views().await).unwrap_or_else(|| panic!("the overlay {placement} is gone after a restart"));
+    assert_eq!(after["place"], "overlay", "{after}");
+    assert_eq!(after["overlayType"], data, "the overlay lost its data: {after}");
+}
+
+/// D66: a manifest's net entries are host names; an address (a LAN device, this machine) is refused when the plugin
+/// is linked. A host name in the same place is accepted, so the refusal is the address's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manifest_net_entry_is_a_host_name_never_an_address() {
+    let w = World::new(1).await;
+    let mut ws = plugins::owner(&w.d).await;
+    for (i, entry) in ["example.com", "192.168.1.5", "127.0.0.1", "::1"].into_iter().enumerate() {
+        let folder = w.base.join("plugins").join(format!("net-{i}"));
+        copy_dir(&repo_plugins().join("test.hidden"), &folder);
+        let manifest = folder.join("plugin.json");
+        let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+        m["capabilities"]["net"].as_array_mut().unwrap().push(json!(entry));
+        std::fs::write(&manifest, m.to_string()).unwrap();
+        let r = ws.call("plugin.link", json!({"path": folder})).await;
+        if entry == "example.com" {
+            assert!(r.get("result").is_some(), "a host name was refused: {r}");
+        } else {
+            assert!(r.get("error").is_some(), "the address {entry} was accepted: {r}");
+        }
+    }
+}
+
 /// A program a plugin runs gets an `aloft` that speaks as the plugin, and the plugin may reach only commands: a
 /// plugin's own command answers, and a core method (the plugin list, an overlay) is refused by the daemon. The host's
 /// own link is held to the same rule by its unit test; from outside, the child is the way in.
@@ -497,6 +601,43 @@ async fn a_plugin_child_aloft_runs_commands_and_nothing_else() {
         assert!(said.contains("refused"), "aloft {argv:?} failed, but not by a refusal: {out}");
         assert!(!said.contains(PROVIDER), "aloft {argv:?} answered: {out}");
     }
+}
+
+/// D78: a plugin child's `aloft` reaches the daemon whatever the data folder: here one about 80 bytes long, where the
+/// daemon's own socket still fits but a socket kept under the plugin's data folder would be past every system's limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_child_aloft_works_with_a_long_data_folder() {
+    let aloft = aloft_bin();
+    let aloft = aloft.to_str().unwrap();
+    let w = World::new_below(1, "a-long-data-folder-name-x").await;
+    let data = w.base.join("data");
+    assert!(
+        data.as_os_str().len() >= 75,
+        "the data folder is only {} bytes: {}",
+        data.as_os_str().len(),
+        data.display()
+    );
+    assert!(
+        data.join("run/aloft.sock").as_os_str().len() <= 103,
+        "the daemon's own socket would not fit: {}",
+        data.display()
+    );
+    w.link(PROVIDER).await;
+    w.link(RUNTIME).await;
+    let mut ws = plugins::owner(&w.d).await;
+    let r = ws.call("plugin.settings.grant", json!({"plugin": RUNTIME, "key": "tool", "value": aloft})).await;
+    assert!(r.get("result").is_some(), "{r}");
+
+    let ran = w.probe(&["exec", aloft, "provider-probe", "who"]).await;
+    ok(&ran);
+    assert_eq!(
+        ran["code"],
+        0,
+        "the child's aloft failed with a data folder of {} bytes: {ran}",
+        data.as_os_str().len()
+    );
+    let who: Value = serde_json::from_str(ran["stdout"].as_str().unwrap().trim()).unwrap_or_else(|_| panic!("{ran}"));
+    assert_eq!(who["from"]["principal"], json!({"kind": "plugin", "plugin": RUNTIME}), "{who}");
 }
 
 // ── small tools ──
