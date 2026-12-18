@@ -51,3 +51,27 @@ pub mod reason {
     /// A message above the 1 MiB cap.
     pub const TOO_BIG: &str = "tooBig";
 }
+
+/// Why a sign-in (`host.oauth.authorize`, `refresh`) failed: the error's `reason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum OAuthReason {
+    /// The person or the provider said no.
+    Denied,
+    /// The provider no longer honours the grant: sign in again.
+    InvalidGrant,
+    Timeout,
+    Cancelled,
+    /// The secret store is locked.
+    Locked,
+    /// The provider's answer could not be read.
+    BadResponse,
+    /// No client connection to open the sign-in page in, or no gesture.
+    NoClient,
+    /// An endpoint outside the plugin's `net` or `capabilities.oauth`, or not `https`.
+    NotAllowed,
+    /// One sign-in is already pending for this plugin.
+    Busy,
+    /// No such grant here.
+    NotFound,
+}

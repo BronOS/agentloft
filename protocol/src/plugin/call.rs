@@ -8,7 +8,7 @@ use super::{ActionTarget, CallFrom, CallId, InstanceId, PlacementId, PluginId, S
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 
-/// Why a backend is being stopped.
+/// Why a backend is being stopped. Open: a backend treats a word it does not know as a plain stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum StopReason {
@@ -17,7 +17,6 @@ pub enum StopReason {
     Update,
     Uninstall,
     Restart,
-    Revoked,
     DaemonStop,
 }
 
