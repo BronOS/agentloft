@@ -849,7 +849,7 @@ export type StorageChange = { key: string,
  */
 revision?: string, };
 
-export type FilesSignal = { "ready": boolean } | { "change": FileChange } | { "gone": boolean };
+export type FilesSignal = { "ready": boolean } | { "change": FileChange } | { "gone": boolean } | { "overflow": boolean };
 
 export type FileChange = { name: string, 
 /**
@@ -1293,15 +1293,7 @@ lines?: number, };
 
 export type PluginLogResult = { lines: Array<string>, };
 
-export type SettingField = { key: string, label: string, help?: string, type: FieldType, 
-/**
- * `choice` only.
- */
-choices?: Array<string>, 
-/**
- * `folder` only.
- */
-access?: Access, perProject: boolean, default?: JsonValue, 
+export type SettingField = { 
 /**
  * The saved value (the project's own where it has one, else the all-projects value); never a secret's.
  */
@@ -1309,7 +1301,47 @@ value?: JsonValue,
 /**
  * `secret` only: whether a value is saved.
  */
-set?: boolean, };
+set?: boolean, 
+/**
+ * `[a-zA-Z][a-zA-Z0-9]{0,40}`.
+ */
+key: string, type: FieldType, label: string, description?: string, default?: JsonValue, 
+/**
+ * Each project may have its own value (default no).
+ */
+perProject: boolean, 
+/**
+ * `string`: at most 4096.
+ */
+maxLength?: number, 
+/**
+ * `string`.
+ */
+multiline?: boolean, 
+/**
+ * `integer`, `number`.
+ */
+min?: number, max?: number, 
+/**
+ * `choice`.
+ */
+options?: Array<ChoiceOption>, 
+/**
+ * `folder`: read or write.
+ */
+access?: Access, 
+/**
+ * `folder`: the folder must exist when saved.
+ */
+mustExist?: boolean, 
+/**
+ * `argv`, `list`: at most 100.
+ */
+maxItems?: number, 
+/**
+ * `list`: the fields of each item (no `secret`, no `list`).
+ */
+of?: Array<Field>, };
 
 export type PluginSettingsGetResult = { fields: Array<SettingField>, };
 
