@@ -199,4 +199,4 @@ async fn watch(s: &Arc<State>, call: &Call, p: HostStorageWatchParams) -> Result
 
 #[cfg(test)]
 #[path = "data_tests.rs"]
-mod tests;
+pub(crate) mod tests;

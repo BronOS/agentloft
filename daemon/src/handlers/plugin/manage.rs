@@ -6,21 +6,31 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agentloft_protocol::{
-    Approve, CallPayload, DataInfo, Empty, ErrorCode, GrantInfo, PluginApprove, PluginChanged, PluginChangedData,
-    PluginCheck, PluginCheckResult, PluginDiscard, PluginEnable, PluginId, PluginIndexList, PluginInfo, PluginLink,
-    PluginList, PluginListResult, PluginPick, PluginRemoved, PluginRemovedData, PluginScope, PluginSetup, PluginStage,
-    PluginStaged, PluginState, PluginUninstall, PluginVisibility, ProjectId, SecretBackend, SecretState, SecretsInfo,
-    SetupInfo, StopReason, TagMoved, ViewHost, WireError,
+    Approve, CallPayload, DataInfo, Empty, ErrorCode, GrantInfo, HiddenEntry, IndexEntry, InstalledVersion, Manifest,
+    OldData, OldDataChoice, PluginApprove, PluginApproveParams, PluginApproveResult, PluginChanged, PluginChangedData,
+    PluginCheck, PluginCheckResult, PluginDiscard, PluginEnable, PluginId, PluginIndexList, PluginIndexListResult,
+    PluginInfo, PluginLink, PluginList, PluginListResult, PluginPick, PluginRemoved, PluginRemovedData, PluginScope,
+    PluginSetup, PluginSource, PluginStage, PluginStaged, PluginState, PluginUninstall, PluginVisibility, ProjectId,
+    SecretBackend, SecretState, SecretsInfo, SetupInfo, StageId, StageSource, Staged, StagedPlugin, StopReason,
+    TagMoved, ViewHost, WireError,
 };
 use futures_util::FutureExt;
 
+use super::files::blocking;
 use super::settings::approved;
 use super::storage::manager;
+use crate::access::Identity;
 use crate::auth::Links;
 use crate::domain::plugins::{PluginRow, RowState};
+use crate::plugins::git::SourceUrl;
+use crate::plugins::index::{self, SDK_RELEASES, Version, sdk_verdict};
+use crate::plugins::install::{self, MAX_STAGES, StageError};
 use crate::plugins::ports::HostKey;
+use crate::plugins::ports::{Registry as _, Reloaded};
 use crate::plugins::registry::Plugins;
+use crate::plugins::registry::{Approving, IndexCache, Install, Staging, describe, manifest_of, read_manifest};
 use crate::plugins::storage::Scope;
+use crate::plugins::words;
 use crate::router::{HandlerError, Limit, Router};
 use crate::state::State;
 
@@ -106,13 +116,386 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         }
         .boxed()
     });
-    super::stub::<PluginLink>(r);
-    super::stub::<PluginStage>(r);
-    super::stub::<PluginStaged>(r);
-    super::stub::<PluginApprove>(r);
-    super::stub::<PluginDiscard>(r);
-    super::stub::<PluginIndexList>(r);
-    let _ = links;
+    r.add_later::<PluginLink>(Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move {
+            let m = manager(&s).map_err(HandlerError)?;
+            let (manifest, hash, source) = blocking(move || read_folder(&p.path)).await.map_err(HandlerError)?;
+            let approving = match m.pending(&manifest.id) {
+                Some((_, h)) if h == hash && m.row(&manifest.id).is_some_and(|r| r.source == source) => {
+                    Approving::Pending { plugin: manifest.id.clone(), hash: hash.clone() }
+                }
+                _ => Approving::Install(Box::new(Install {
+                    manifest: manifest.clone(),
+                    hash: hash.clone(),
+                    source: source.clone(),
+                    package: None,
+                    enable_in: None,
+                    delete_old_data: false,
+                })),
+            };
+            stage(&m, &call.identity, &manifest, hash, source, approving).map_err(HandlerError)
+        }
+        .boxed()
+    });
+    r.add_later::<PluginStage>(Limit::fixed(STAGE_SECS), |s, call, p| {
+        let s = s.clone();
+        async move { stage_source(&s, &call.identity, p.source).await.map_err(HandlerError) }.boxed()
+    });
+    r.add::<PluginStaged>(|s, caller, p| {
+        let m = manager(s).map_err(HandlerError)?;
+        let mut stages = m.stages.lock().expect("stages");
+        let st = stages.get(&caller.identity, &p.stage.0, Instant::now()).map_err(|e| HandlerError(stage_error(e)))?;
+        Ok(st.staged.clone())
+    });
+    r.add::<PluginDiscard>(|s, caller, p| {
+        let m = manager(s).map_err(HandlerError)?;
+        let st = m.stages.lock().expect("stages").take(&caller.identity, &p.stage.0, Instant::now());
+        let st = st.map_err(|e| HandlerError(stage_error(e)))?;
+        if let Approving::Install(install) = st.approving
+            && let Some(fetched) = install.package
+        {
+            let _ = std::fs::remove_dir_all(&fetched.stage);
+        }
+        Ok(Empty {})
+    });
+    let l = links.clone();
+    r.add::<PluginApprove>(move |s, caller, p| approve(&l, s, caller, p));
+    r.add_later::<PluginIndexList>(Limit::fixed(STAGE_SECS), |s, _call, p| {
+        let s = s.clone();
+        async move { index_list(&s, p.refresh == Some(true)).await.map_err(HandlerError) }.boxed()
+    });
+}
+
+/// How long fetching a package or the index may take.
+const STAGE_SECS: u64 = 90;
+/// How often the index is fetched again on its own.
+const INDEX_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+
+fn stage_error(e: StageError) -> WireError {
+    match e {
+        StageError::Limited => WireError::new(ErrorCode::Limited, format!("{MAX_STAGES} installs wait already")),
+        StageError::Unknown => WireError::new(ErrorCode::Refused, "no such stage: stage it again"),
+    }
+}
+
+/// A folder to link: absolute, read in place; an `agentloft.*` id only from the bundled root (by real path).
+fn read_folder(path: &str) -> Result<(Manifest, String, PluginSource), WireError> {
+    let given = std::path::Path::new(path);
+    if !given.is_absolute() {
+        return Err(WireError::new(ErrorCode::BadParams, "the folder must be an absolute path"));
+    }
+    let real = given.canonicalize().map_err(|_| WireError::new(ErrorCode::BadParams, "no such folder"))?;
+    if !real.is_dir() {
+        return Err(WireError::new(ErrorCode::BadParams, "not a folder"));
+    }
+    let roots = std::env::current_exe().map(|exe| install::bundled_roots(&exe)).unwrap_or_default();
+    let bundled = install::is_bundled(&real, &roots);
+    let (manifest, hash) = read_manifest(&real, bundled)?;
+    let text = real.to_str().ok_or_else(|| WireError::new(ErrorCode::BadParams, "the folder's path is not UTF-8"))?;
+    Ok((manifest, hash, PluginSource::Linked { path: text.to_string() }))
+}
+
+/// Keeps a stage for `owner` and answers its words.
+fn stage(
+    m: &Plugins,
+    owner: &Identity,
+    manifest: &Manifest,
+    hash: String,
+    source: PluginSource,
+    approving: Approving,
+) -> Result<Staged, WireError> {
+    let (downgrade, old_data) = m.judge_stage(manifest, &source)?;
+    let installed = m.row(&manifest.id).filter(|r| r.state != RowState::Removed);
+    let before = installed.as_ref().and_then(|r| r.manifest.as_ref().map(|(old, _)| (r, old.clone())));
+    let (permissions, kept, installed) = match before {
+        Some((r, old)) => (
+            words::widening(&old, manifest),
+            Some(words::kept(&old, manifest)),
+            Some(InstalledVersion { version: r.version.clone(), source: r.source.clone() }),
+        ),
+        None => (words::permissions(manifest), None, None),
+    };
+    let plugin = StagedPlugin {
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        author: manifest.author.clone(),
+        icon: manifest.icon,
+        description: manifest.description.clone(),
+    };
+    let staged = |id: &str| Staged {
+        stage: StageId(id.to_string()),
+        plugin,
+        source: source.clone(),
+        manifest_hash: hash.clone(),
+        permissions,
+        kept,
+        installed,
+        downgrade,
+        old_data: old_data.map(|source| OldData { source }),
+    };
+    let mut stages = m.stages.lock().expect("stages");
+    let id = stages
+        .add_with(owner.clone(), Instant::now(), |id| Staging { staged: staged(id), approving })
+        .map_err(stage_error)?;
+    let answer = stages.get(owner, &id, Instant::now()).map_err(stage_error)?.staged.clone();
+    drop(stages);
+    crate::audit::plugin(
+        Some(owner),
+        crate::audit::PluginEvent::Staged,
+        &manifest.id,
+        vec![("version", manifest.version.clone().into()), ("hash", hash.into()), ("source", describe(&source).into())],
+    );
+    Ok(answer)
+}
+
+/// `plugin.stage`: a git tag, an index entry, or an installed plugin's update.
+async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> Result<Staged, WireError> {
+    let m = manager(s)?;
+    let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+    let (url, tag, index_id) = match source {
+        StageSource::Git { url, tag } => (url, tag, None),
+        StageSource::Index { id } => {
+            let cache = index(s, &m, false).await?;
+            let entry = cache.index.entries.iter().find(|e| e.id == id.0).cloned();
+            let entry = entry.ok_or_else(|| WireError::new(ErrorCode::BadParams, "the index has no such plugin"))?;
+            (entry.repo, entry.tag, Some(id))
+        }
+        StageSource::Update { plugin } => {
+            let row = m.row(&plugin).filter(|r| r.state != RowState::Removed);
+            let row = row.ok_or_else(|| WireError::new(ErrorCode::BadParams, "no such plugin is installed"))?;
+            match row.source {
+                PluginSource::Linked { .. } => {
+                    let (mm, id) = (m.clone(), plugin.clone());
+                    let reloaded = blocking(move || mm.reload_linked(&id)).await?;
+                    if reloaded == Reloaded::Current {
+                        return Err(WireError::new(ErrorCode::Refused, "nothing new to approve: it runs its folder"));
+                    }
+                    let (manifest, hash) = m.pending(&plugin).ok_or_else(|| {
+                        WireError::new(ErrorCode::Refused, "nothing new to approve: it runs its folder")
+                    })?;
+                    let approving = Approving::Pending { plugin: plugin.clone(), hash: hash.clone() };
+                    return stage(&m, owner, &manifest, hash, row.source.clone(), approving);
+                }
+                PluginSource::Git { .. } => {
+                    return Err(WireError::new(ErrorCode::BadParams, "stage the git plugin's new tag to update it"));
+                }
+                PluginSource::Index { id, .. } => {
+                    let cache = index(s, &m, false).await?;
+                    let entry =
+                        cache.index.entries.iter().find(|e| e.id == id).cloned().ok_or_else(|| {
+                            WireError::new(ErrorCode::Refused, "the index no longer lists this plugin")
+                        })?;
+                    (entry.repo, entry.tag, Some(PluginId(id)))
+                }
+            }
+        }
+    };
+    let git = m.git()?;
+    let staging = m.dirs().staging.clone();
+    let parsed = SourceUrl::parse(&url, cfg!(debug_assertions))
+        .map_err(|e| WireError::new(ErrorCode::BadParams, e.to_string()))?;
+    let tag2 = tag.clone();
+    let fetched = blocking(move || {
+        std::fs::create_dir_all(&staging).map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
+        install::fetch_package(git.as_ref(), &parsed, &tag2, None, &staging, deadline)
+            .map_err(|e| WireError::new(ErrorCode::Refused, e.to_string()))
+    })
+    .await?;
+    let checked = manifest_of(&fetched.manifest, false);
+    let (manifest, hash) = match checked {
+        Ok(ok) => ok,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&fetched.stage);
+            return Err(e);
+        }
+    };
+    if index_id.as_ref().is_some_and(|id| *id != manifest.id) {
+        let _ = std::fs::remove_dir_all(&fetched.stage);
+        return Err(WireError::new(ErrorCode::Refused, "the package's plugin.json names another id than the index"));
+    }
+    let commit = fetched.commit.clone();
+    let source = match index_id {
+        Some(id) => PluginSource::Index { id: id.0, url, tag, commit },
+        None => PluginSource::Git { url, tag, commit },
+    };
+    let stage_dir = fetched.stage.clone();
+    let install = Install {
+        manifest: manifest.clone(),
+        hash: hash.clone(),
+        source: source.clone(),
+        package: Some(fetched),
+        enable_in: None,
+        delete_old_data: false,
+    };
+    stage(&m, owner, &manifest, hash, source, Approving::Install(Box::new(install))).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+    })
+}
+
+fn approve(
+    links: &Links,
+    s: &State,
+    caller: &crate::router::Caller,
+    p: PluginApproveParams,
+) -> Result<PluginApproveResult, HandlerError> {
+    let m = manager(s).map_err(HandlerError)?;
+    let now = Instant::now();
+    // Read first and checked whole, so a call with bad params keeps its stage and its approval.
+    let staged = {
+        let mut stages = m.stages.lock().expect("stages");
+        let st = stages.get(&caller.identity, &p.stage.0, now).map_err(|e| HandlerError(stage_error(e)))?;
+        st.staged.clone()
+    };
+    if staged.downgrade && p.downgrade != Some(true) {
+        return Err(HandlerError::bad_params("this is an older version: approve it with downgrade"));
+    }
+    if staged.old_data.is_some() && p.old_data.is_none() {
+        return Err(HandlerError::bad_params("data from another source is kept: say whether to keep or delete it"));
+    }
+    if let Some(project) = &p.enable_in
+        && s.model.project(project).is_none()
+    {
+        return Err(HandlerError::bad_params("no such project"));
+    }
+    let what = Approve::Install { stage: p.stage.clone(), manifest_hash: staged.manifest_hash.clone() };
+    approved::<PluginApprove>(links, s, caller, what, p.approval.as_deref())?;
+    let st = m.stages.lock().expect("stages").take(&caller.identity, &p.stage.0, now);
+    let st = st.map_err(|e| HandlerError(stage_error(e)))?;
+    let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
+    let row = match st.approving {
+        Approving::Install(mut install) => {
+            // A folder is read in place: what is approved must still be what was staged.
+            if let PluginSource::Linked { path } = &install.source {
+                let now_hash =
+                    read_manifest(std::path::Path::new(path), install.manifest.id.0.starts_with("agentloft."))
+                        .map(|(_, h)| h);
+                if now_hash.as_deref().ok() != Some(install.hash.as_str()) {
+                    return Err(HandlerError(WireError::new(
+                        ErrorCode::Refused,
+                        "the manifest changed since it was staged: stage it again",
+                    )));
+                }
+            }
+            install.enable_in = p.enable_in.clone();
+            install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
+            m.install(*install).map_err(HandlerError)?
+        }
+        Approving::Pending { plugin, hash } => m.approve_pending(&plugin, &hash).map_err(HandlerError)?,
+    };
+    if was.is_some() {
+        spawn(s.plugins.hosts.stop(&row.id, None, StopReason::Update));
+    }
+    crate::audit::plugin(
+        Some(&caller.identity),
+        crate::audit::PluginEvent::Approved,
+        &row.id,
+        vec![
+            ("version", row.version.clone().into()),
+            ("commit", row.commit.clone().into()),
+            ("hash", staged.manifest_hash.into()),
+            ("source", describe(&row.source).into()),
+        ],
+    );
+    let info = info(&m, &row).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
+    crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info.clone() });
+    Ok(PluginApproveResult { plugin: info })
+}
+
+/// The index, fetched when asked, when never fetched, or a day after the last fetch; a revocation it lists stops
+/// that plugin.
+async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexSnapshot, WireError> {
+    let now = s.clock.now().0;
+    let fresh = m.index.lock().expect("index").as_ref().is_some_and(|c| now - c.at < INDEX_EVERY_MS);
+    if refresh || !fresh {
+        let url = s
+            .plugins
+            .knobs
+            .index_url
+            .clone()
+            .ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no plugin index is set"))?;
+        let parsed = SourceUrl::parse(&url, cfg!(debug_assertions))
+            .map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
+        let git = m.git()?;
+        let staging = m.dirs().staging.clone();
+        let deadline = Instant::now() + Duration::from_secs(STAGE_SECS - 5);
+        let (idx, commit) = blocking(move || {
+            std::fs::create_dir_all(&staging).map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
+            let releases: Vec<_> = SDK_RELEASES.iter().filter_map(|v| Version::parse(v)).collect();
+            let serves = |range: &str| sdk_verdict(range, &releases);
+            index::fetch(git.as_ref(), &parsed, &staging, deadline, &serves, cfg!(debug_assertions))
+                .map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))
+        })
+        .await?;
+        revoke_listed(s, m, &idx);
+        *m.index.lock().expect("index") = Some(IndexCache { index: idx, commit, url, at: now });
+    }
+    let cache = m.index.lock().expect("index");
+    let c = cache.as_ref().ok_or_else(|| WireError::new(ErrorCode::Failed, "the index is not fetched"))?;
+    Ok(IndexSnapshot { index: c.index.clone(), url: c.url.clone(), at: c.at })
+}
+
+/// What one `index.list` answers from.
+struct IndexSnapshot {
+    index: index::Index,
+    url: String,
+    at: i64,
+}
+
+/// Every installed plugin the index revokes stops, stays off and says why.
+fn revoke_listed(s: &State, m: &Plugins, idx: &index::Index) {
+    for row in m.installed() {
+        if matches!(row.state, RowState::Revoked | RowState::Removed) {
+            continue;
+        }
+        let Some(reason) = idx.revocation(&row.id.0, row.commit.as_deref()) else { continue };
+        let reason = reason.to_string();
+        if m.revoke(&row.id, &reason).is_err() {
+            continue;
+        }
+        spawn(s.plugins.hosts.stop(&row.id, None, StopReason::Disabled));
+        s.plugins.views.removed(&row.id);
+        crate::audit::plugin(None, crate::audit::PluginEvent::Revoked, &row.id, vec![("reason", reason.into())]);
+        changed_info(s, m, &row.id);
+    }
+}
+
+async fn index_list(s: &Arc<State>, refresh: bool) -> Result<PluginIndexListResult, WireError> {
+    let m = manager(s)?;
+    let snap = index(s, &m, refresh).await?;
+    let entries = snap
+        .index
+        .entries
+        .iter()
+        .map(|e| IndexEntry {
+            id: PluginId(e.id.clone()),
+            name: e.name.clone(),
+            description: e.description.clone(),
+            repo: e.repo.clone(),
+            tag: e.tag.clone(),
+            version: e.version.clone(),
+            sdk: e.sdk.clone(),
+            author: e.author.clone(),
+            icon: e.icon.as_ref().and_then(|i| serde_json::from_value(serde_json::Value::String(i.clone())).ok()),
+        })
+        .collect();
+    let hidden = snap
+        .index
+        .hidden
+        .iter()
+        .map(|h| HiddenEntry {
+            id: PluginId(h.id.clone()),
+            name: h.name.clone(),
+            needs: format!("agentloft >= {}", h.needs.trim_start_matches('^')),
+        })
+        .collect();
+    Ok(PluginIndexListResult {
+        entries,
+        hidden,
+        fetched: Some(crate::ports::Time(snap.at).rfc3339()),
+        source: snap.url,
+    })
 }
 
 fn spawn(f: futures_util::future::BoxFuture<'static, ()>) {
@@ -238,3 +621,7 @@ pub(super) fn info(m: &Plugins, row: &PluginRow) -> Option<PluginInfo> {
         data: Some(data),
     })
 }
+
+#[cfg(test)]
+#[path = "manage_tests.rs"]
+mod tests;

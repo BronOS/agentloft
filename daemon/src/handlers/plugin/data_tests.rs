@@ -122,11 +122,11 @@ fn manifest(id: &str) -> Value {
 }
 
 pub(crate) fn rig(names: &[&str]) -> Rig {
-    rig_with(names, false)
+    rig_with(names, false, None)
 }
 
 /// [`rig`], with the secret store locked from the start (its key gone while secrets remain) when `locked`.
-pub(crate) fn rig_with(names: &[&str], locked: bool) -> Rig {
+pub(crate) fn rig_with(names: &[&str], locked: bool, index_url: Option<String>) -> Rig {
     let data = tempfile::tempdir().unwrap();
     if locked {
         use crate::plugins::secret_store::{KEY_FILE, KeyFile, Namespace, SecretKey};
@@ -160,6 +160,7 @@ pub(crate) fn rig_with(names: &[&str], locked: bool) -> Rig {
         p.plugins.secrets = p2.secrets.clone();
         p.plugins.registry = p2;
         p.plugins.hosts = h2;
+        p.plugins.knobs = Arc::new(crate::plugins::knobs::Knobs { index_url, ..Default::default() });
     });
     d.wire(f.fanout.clone(), f.state.live_status());
     let mut projects = Vec::new();
@@ -344,7 +345,7 @@ async fn no_call_reads_the_oauth_namespace() {
 
 #[tokio::test]
 async fn a_locked_store_answers_unavailable() {
-    let r = rig_with(&["locked"], true);
+    let r = rig_with(&["locked"], true, None);
     let host = r.host("locked", &r.p1);
     for (method, params) in [
         ("host.secrets.get", json!({ "key": "k" })),
