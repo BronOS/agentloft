@@ -56,8 +56,8 @@ macOS was not measured.
   the person's login-shell PATH as read once at start, absolute entries only, never inside the project or a folder the
   plugin may write. The environment is an allow list. A program a plugin runs is outside every fence, and the approval
   says so first. Each child runs under a reaper shim (the daemon's own binary in a hidden mode) that ends the child's
-  whole tree on stop and when the daemon dies (Linux; on macOS the group and a scan of its session, the limit
-  terminals have). The daemon is not a subreaper for everything: that would make every
+  whole tree on stop and when the daemon dies (Linux; on macOS, which has no subreaper, the group and every process
+  the shim has seen below itself, which misses one made and orphaned between two looks). The daemon is not a subreaper for everything: that would make every
   terminal's orphans its own.
 - **Lifecycle.** A host starts lazily (a view connecting, an action, a command, a service call, a kept timer; never an
   emitted event) and stops after 60 s without a hold (a connected view, a live child, a pending call, an explicit hold

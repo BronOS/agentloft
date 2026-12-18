@@ -19,8 +19,8 @@ in tabs, panels, overlays and bar slots, actions and the command palette, the Pl
 a git tag, the index or a linked folder, `aloft plugin` and plugins' own `aloft` commands, guests seeing only
 guest-aware plugins the owner made visible, and the SDK the daemon serves (API 1.0, still the `1.0.0-dev` release).
 Its Deno measurements and build checks are `docs/spikes/step-3.3-deno.md`; writing a plugin is
-`docs/plugins/guide.md`. Nothing of it ran on macOS (`docs/handoff.md` lists the checks). Open items are in
-`docs/backlog/`. Not built yet: agent adapters, rooms, the Browser, transfers, remote access (later Step 3 runs),
+`docs/plugins/guide.md`. It first ran on macOS on 2026-12-18 (the Mac checks are in that spike report). Open items
+are in `docs/backlog/`. Not built yet: agent adapters, rooms, the Browser, transfers, remote access (later Step 3 runs),
 and no plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable
 mock-ups, the design system, the v1 findings), and every Step 3 screen follows it.
 

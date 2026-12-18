@@ -94,3 +94,29 @@ Flags as the runtime passes them: `env -i` with `HOME`, `DENO_DIR`, `DENO_NO_UPD
 | The import-map fence of F3b with the package in a folder named `odd name 100% é#` | The package's own imports and `agentloft:plugin` load; a literal import of a file outside is blocked. A daemon test runs this on every `cargo test` (`the_import_map_fences_imports_in_real_deno`) |
 
 Not tested: an AAAA record that answers with a mapped address (it needs a public record), and anything on macOS.
+
+## macOS checks (2026-12-18, Apple M2 Max, macOS 27.3, Deno 2.9.9 aarch64-apple-darwin pinned by sha256)
+
+The first run of anything of Step 3.3 on a Mac. Deno with the runtime's own flags (as in the build checks above, plus
+`--no-lock`, `DENO_NO_PACKAGE_JSON=1`, `--allow-read=<package>`, `--allow-write=<data>`, `--allow-net=<host>` and the
+deny list `deny_net(7433)` builds: `127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,
+0.0.0.0/8,localhost,[::1],[::ffff:127.0.0.1],[::],[::ffff:0.0.0.0],127.0.0.1:7433,[::1]:7433`).
+
+| Check | Result | Against Linux |
+|---|---|---|
+| Net deny after DNS: fetch, `Deno.connect` and a WebSocket to `127.0.0.1`, `localhost`, `[::1]`, `[::ffff:127.0.0.1]`, `[::ffff:7f00:1]`, the LAN address, `169.254.1.1`, `127.0.0.1.nip.io`, `localtest.me`, `foo.localhost`, each with that host on the allow list | All refused (a control run without the deny list reaches the local server) | Same |
+| `foo.localhost` | Resolves to `::1`, then `127.0.0.1` (Linux: `::1` only, by nss-myhostname); refused after DNS | Same verdict |
+| A 302 from an allowed host to a denied one | The hop is refused (`Requires net access to "127.0.0.1:<port>"`), whether the target is allowed or not | Same |
+| Path grants and macOS's links (`/tmp` → `/private/tmp`, `/var` → `/private/var`) | Deno compares the spelling: a grant on `/tmp/x` refuses `/private/tmp/x` and the other way round; `Deno.realPath` answers the `/private` spelling | Differs. Only the runtime's own folders are Deno grants (the package, its data); a plugin reaches files through the daemon's fence, which resolves. Nothing failed on it |
+| The import-map fence (`the_import_map_fences_imports_in_real_deno`) | Passes | Same |
+
+The daemon's own macOS paths, as run by the suites:
+
+| Area | Found on the Mac | Now |
+|---|---|---|
+| The held data folder (`Held::present`) | APFS keeps a removed folder's link count (2) on an open descriptor, and `F_GETPATH` keeps its last name: a data folder removed and made again was taken as still there, so a plugin's grant could reach the new one | Also checked by name: the path `F_GETPATH` gives must still be that folder (`still_named`); fails closed |
+| Ending a plugin's programs (the reaper shim) | `proc_listchildpids` answers a count of pids, read as bytes (a shim with one child saw none); a process in a session of its own outlived a stop and the daemon's death | The shim remembers the processes below it (each loop, at most a second apart, and before passing a signal on), stops then kills the group, every process below and every remembered one still alive, walking again until a walk finds none. Left: one made and orphaned between two looks (`docs/backlog/macos-reaper-misses-a-quick-orphan.md`) |
+| The memory watch of an install's `git` | Read the group's leader only | Sums the resident size of git's whole process group. The review's case, a commit whose message is 400 MiB of one letter, peaks at 427 MB resident in `git clone`: under the 1 GiB watch on a Mac, where Linux's address-space cap stops it |
+| The folder watch (FSEvents) | Merges a path's flags over a short time: a write just after a create comes as created again | The kind never reaches the wire (a backend gets the name and the entry as it is now); the test accepts it |
+| `aloft <command>` in a folder named through a link | A project's folder is stored resolved; a `cwd` spelled `/var/...` found no project | Looked up as it resolves too (`project_holding`) |
+| Bench (release) | Idle 17.0 MB; echo p99 0.16 ms; flood ping p99 0.10 ms; echo p99 while a plugin is busy 0.33 ms; an idle plugin backend 35.6 MB | Within the person's-machine budgets |
