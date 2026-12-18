@@ -302,7 +302,7 @@ async fn spawn(
     let sub = subs.add(move || {
         let _ = c3.kill(&k3, child, KillSignal::Kill);
     });
-    let sub = sub.ok_or_else(|| kill(WireError::new(ErrorCode::Failed, "no more subscriptions for this backend")))?;
+    let sub = sub.ok_or_else(|| kill(crate::plugins::ports::subs_full()))?;
     call.after_response(move || {
         let _ = sub_tx.send(sub);
     });
