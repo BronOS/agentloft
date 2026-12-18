@@ -537,6 +537,25 @@ async fn a_stalled_blob_stream_ends_at_the_deadline() {
     assert_eq!(r.state.plugins.blobs.put(&plugin, "image/png", b"after").unwrap().size, 5, "nothing held");
 }
 
+/// A file call that is dropped (its call timed out) keeps its slot until its work has ended, so a backend cannot run
+/// more than 16 at once by letting calls time out.
+#[tokio::test]
+async fn a_dropped_file_call_holds_its_slot_until_its_work_ends() {
+    let r = rig_as("held", Default::default(), rights(), |_| {});
+    let key = slot_key(&r.key());
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(12, stalled);
+    let params = json!({"root": project(), "path": "x.txt", "stream": 12});
+    let call = r.call_timed("host.files.write", params, 600);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(100), call).await.is_err(), "dropped while running");
+    let free: Vec<_> = (0..FILES_IN_FLIGHT).filter_map(|_| IN_FLIGHT.try_take(&key)).collect();
+    assert_eq!(free.len(), FILES_IN_FLIGHT - 1, "the dropped call's slot is still held");
+    drop(free);
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let free: Vec<_> = (0..FILES_IN_FLIGHT).filter_map(|_| IN_FLIGHT.try_take(&key)).collect();
+    assert_eq!(free.len(), FILES_IN_FLIGHT, "released once the work ended at the deadline");
+}
+
 /// A file write whose stream stalls ends at the call's deadline, and leaves the file as it was.
 #[tokio::test]
 async fn a_stalled_file_write_ends_at_the_deadline() {
@@ -550,6 +569,32 @@ async fn a_stalled_file_write_ends_at_the_deadline() {
     assert_eq!(code(put).0, ErrorCode::Failed, "the read timed out");
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert_eq!(std::fs::read_to_string(r.path("project/x.txt")).unwrap(), "before");
+}
+
+/// A grant that covers agentloft's data folder (a project or a folder setting at `~`, say) never hands it out: no read,
+/// list, watch or write beneath it, while the rest of the grant works.
+#[tokio::test]
+async fn a_grant_holding_the_data_folder_never_reaches_it() {
+    let r = rig();
+    let all = std::fs::canonicalize(r.dir.path()).unwrap();
+    r.folders.settings.lock().unwrap().insert("all".into(), Granted { path: all, write: true, also: vec![] });
+    std::fs::write(r.path("data/local-token"), "TOKEN").unwrap();
+    std::fs::write(r.path("project/ok.md"), "fine").unwrap();
+    let root = json!({"kind": "setting", "key": "all"});
+    let ok = r.call("host.files.read", json!({"root": root, "path": "project/ok.md"})).await;
+    assert!(ok.is_ok(), "the rest of the grant works: {ok:?}");
+    for (method, params) in [
+        ("host.files.read", json!({"root": root, "path": "data/local-token"})),
+        ("host.files.list", json!({"root": root, "path": "data"})),
+        ("host.files.watch", json!({"root": root, "path": "data"})),
+        ("host.files.write", json!({"root": root, "path": "data/planted", "bytes": ""})),
+        ("host.files.remove", json!({"root": root, "path": "data/local-token"})),
+        ("host.files.rename", json!({"root": root, "from": "data", "to": "moved"})),
+    ] {
+        assert_eq!(code(r.call(method, params).await), (ErrorCode::Refused, Some("outside".into())), "{method}");
+    }
+    assert_eq!(std::fs::read_to_string(r.path("data/local-token")).unwrap(), "TOKEN");
+    assert!(!r.path("data/planted").exists());
 }
 
 #[tokio::test]

@@ -22,7 +22,7 @@ use crate::access::Identity;
 use crate::plugins::fence::{FILE_MAX, Refusal, RelPath, Root};
 use crate::plugins::fetch::Slots;
 use crate::plugins::ports::HostKey;
-use crate::plugins::{fence, files, watch};
+use crate::plugins::{files, watch};
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::State;
 
@@ -61,8 +61,16 @@ fn later<R: Send + 'static>(s: &Arc<State>, call: Call, work: Work<R>) -> BoxFut
     let s = s.clone();
     async move {
         let key = host_of(&call.identity).map_err(HandlerError)?;
-        let _slot = IN_FLIGHT.try_take(&slot_key(&key)).ok_or_else(|| HandlerError(busy()))?;
-        work(s, key).await.map_err(HandlerError)
+        let slot = IN_FLIGHT.try_take(&slot_key(&key)).ok_or_else(|| HandlerError(busy()))?;
+        // The work is its own task, holding the slot: a call that is dropped (timed out, its connection gone) keeps
+        // its slot until the work, bounded by the call's deadline, has ended on its blocking thread.
+        let work = tokio::spawn(async move {
+            let _slot = slot;
+            work(s, key).await
+        });
+        work.await
+            .map_err(|_| HandlerError(WireError::new(ErrorCode::Failed, "the file call failed")))?
+            .map_err(HandlerError)
     }
     .boxed()
 }
@@ -110,7 +118,7 @@ fn root_of(s: &State, key: &HostKey, root: &FileRoot) -> Result<Root, WireError>
     };
     let granted =
         granted.ok_or_else(|| WireError::new(ErrorCode::Refused, "no folder is granted there").because("noRoot"))?;
-    fence::granted(&granted).map_err(Refusal::wire)
+    s.plugins.fence.root(&granted)
 }
 
 fn rel(path: &str) -> Result<RelPath, WireError> {

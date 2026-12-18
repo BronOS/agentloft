@@ -107,6 +107,9 @@ impl Streams for NotBuilt {
 }
 
 impl Fence for NotBuilt {
+    fn root(&self, _: &Granted) -> Result<crate::plugins::fence::Root, WireError> {
+        Err(not_built())
+    }
     fn open(&self, _: &Granted, _: &Path, _: Open) -> Result<OwnedFd, WireError> {
         Err(not_built())
     }

@@ -258,6 +258,41 @@ fn the_outside_read_follows_cores_rule_on_the_real_path() {
     assert_eq!(open_outside(&w.base.join("fifo"), &[env]).unwrap_err(), Refusal::NotFile);
 }
 
+/// agentloft's data folder beneath a grant, and the system trees under a grant at `/`: refused by the real path of what
+/// a lookup reaches (through links too), for reads and for writes; a grant inside the data folder is refused whole.
+#[test]
+fn the_data_folder_and_system_trees_are_never_beneath_a_grant() {
+    let w = World::new();
+    let data = w.root().join("data");
+    fs::create_dir_all(data.join("plugins")).unwrap();
+    fs::write(data.join("local-token"), "TOKEN").unwrap();
+    symlink("data/local-token", w.root().join("tok")).unwrap();
+    symlink("data", w.root().join("d")).unwrap();
+    fs::write(w.root().join("notes"), "in").unwrap();
+    for how in hows() {
+        let root = w.open(how, true).never(vec![data.clone()]).unwrap();
+        for p in ["data", "data/local-token", "data/plugins", "tok", "d", "d/local-token"] {
+            assert_eq!(root.open_at(&rel(p), READ).err(), Some(Refusal::Outside), "{how:?} {p}");
+        }
+        assert!(root.open_at(&rel("notes"), READ).is_ok());
+        assert_eq!(root.check_write(&rel("data/x")), Err(Refusal::Outside));
+        assert_eq!(root.check_write(&rel("data")), Err(Refusal::Outside), "the folder itself: no rename or remove");
+        assert_eq!(
+            Root::open_with(&data, false, vec![], how).unwrap().never(vec![data.clone()]).err(),
+            Some(Refusal::Outside)
+        );
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let slash = Root::open(Path::new("/"), false, vec![]).unwrap();
+        for p in ["proc/self/environ", "proc", "sys/kernel", "dev/null", "run"] {
+            assert_eq!(slash.open_at(&rel(p), READ).err(), Some(Refusal::Outside), "{p}");
+        }
+        assert!(slash.open_at(&rel("etc"), libc::O_DIRECTORY | libc::O_RDONLY).is_ok());
+        assert_eq!(Root::open(Path::new("/proc/self"), false, vec![]).err(), Some(Refusal::Outside));
+    }
+}
+
 /// A home behind a link (`/home` → `/var/home`) and a linked data folder: refused under the resolved names too, since
 /// the real path of what was opened is spelled the resolved way.
 #[test]
@@ -283,6 +318,20 @@ fn the_outside_read_refuses_the_home_and_data_folder_by_either_name() {
     for token in [w.base.join("data/local-token"), base.join("srv/agentloft/local-token")] {
         assert_eq!(open_outside(&token, &envs).unwrap_err(), Refusal::Outside, "{token:?}");
     }
+}
+
+/// No home to compare against (`HOME` unset or relative): every outside read is refused, not handed out without the
+/// home rules.
+#[test]
+fn with_no_home_every_outside_read_is_refused() {
+    let w = World::new();
+    fs::write(w.base.join("notes.txt"), "notes").unwrap();
+    let data = w.base.join("data");
+    fs::create_dir(&data).unwrap();
+    let homeless = OutsideRoots::new(None, data.clone());
+    assert_eq!(homeless.open(&w.base.join("notes.txt"), false).err(), Some(Refusal::Outside));
+    let home = OutsideRoots::new(Some(w.base.clone()), data);
+    assert!(home.open(&w.base.join("notes.txt"), false).is_ok(), "with a home, the same file is read");
 }
 
 // ---- the property ----
@@ -353,8 +402,8 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
 
     /// For random trees with links and random paths into them, whatever a lookup opens is beneath the root by its real
-    /// path, is where the lookup says it is, and is never the secret beside the root; on Linux the kernel's lookup and
-    /// the walk agree on every answer.
+    /// path, is where the lookup says it is, is never the secret beside the root, and is never in `c` (standing for
+    /// agentloft's data folder beneath the grant); on Linux the kernel's lookup and the walk agree on every answer.
     #[test]
     fn nothing_resolves_outside_the_root(
         entries in prop::collection::vec(entry(), 0..14),
@@ -368,11 +417,12 @@ proptest! {
             let path = rel(&ask.iter().map(|&i| NAMES[i]).collect::<Vec<_>>().join("/"));
             let mut answers = Vec::new();
             for how in hows() {
-                let root = w.open(how, false);
+                let root = w.open(how, false).never(vec![w.root().join("c")]).unwrap();
                 let answer = root.open_at(&path, flags);
                 if let Ok(o) = &answer {
                     let real = fd_path(o.fd.as_fd()).unwrap();
                     prop_assert!(real.starts_with(w.root()), "{how:?} {path:?} opened {real:?}");
+                    prop_assert!(!real.starts_with(w.root().join("c")), "{how:?} {path:?} opened {real:?} in the data folder");
                     let mut said = w.root();
                     said.extend(o.real.names());
                     prop_assert_eq!(&real, &said, "{:?} {:?}", how, path);
