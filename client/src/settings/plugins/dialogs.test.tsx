@@ -90,8 +90,9 @@ describe('uninstall', () => {
   it('keeps data and sign-ins unless the box is ticked', async () => {
     const f = fakeApi()
     const done: boolean[] = []
-    render(<Uninstall plugin={plugin({ data: { bytes: 14 * 1024 * 1024, secrets: 2 } })} api={f.api} onDone={(d) => void done.push(d)} onClose={() => {}} />)
-    expect(screen.getByText(/Otherwise kept: 2 sign-ins and 14 MB of data/)).toBeTruthy()
+    // Three secrets: two are sign-ins, one a secret setting; each counted as what it is.
+    render(<Uninstall plugin={plugin({ data: { bytes: 14 * 1024 * 1024, secrets: 3, signIns: 2 } })} api={f.api} onDone={(d) => void done.push(d)} onClose={() => {}} />)
+    expect(screen.getByText(/Otherwise kept: 2 sign-ins, 1 secret setting and 14 MB of data/)).toBeTruthy()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Uninstall' })))
     expect(f.calls).toEqual([['uninstall', 'reviewer', false]])
     expect(done).toEqual([false])

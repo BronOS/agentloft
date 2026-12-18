@@ -13,13 +13,18 @@ export function size(bytes: number): string {
   return `${Math.round(bytes / (1024 * 1024))} MB`
 }
 
+/** `n` of a thing, in words; none: nothing to say. */
+const count = (n: number, one: string) => (n > 0 ? `${n} ${one}${n === 1 ? '' : 's'}` : null)
+
 export function Uninstall({ plugin: p, api, onDone, onClose }: { plugin: PluginInfo; api: PluginApi; onDone: (deleted: boolean) => void; onClose: () => void }): ReactNode {
   const [del, setDel] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const kept = p.data
-    ? [p.data.secrets ? `${p.data.secrets} sign-in${p.data.secrets === 1 ? '' : 's'}` : null, p.data.bytes ? `${size(p.data.bytes)} of data` : null].filter(Boolean).join(' and ')
-    : ''
+  // Its secrets are its sign-ins and its secret settings (and what it asked to keep): each counted as what it is.
+  const parts = p.data
+    ? [count(p.data.signIns, 'sign-in'), count(p.data.secrets - p.data.signIns, 'secret setting'), p.data.bytes ? `${size(p.data.bytes)} of data` : null].filter((x): x is string => x !== null)
+    : []
+  const kept = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '')
   const go = async () => {
     setBusy(true)
     try {
