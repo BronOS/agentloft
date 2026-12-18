@@ -663,10 +663,16 @@ impl Model for SqlDomains {
             Identity::Owner { device } => m.devices.get(device).map(|d| Grant::Owner { trusted: d.trusted }),
             Identity::LocalShell => Some(Grant::LocalShell),
             Identity::Guest { id } => {
-                m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| Grant::Guest {
-                    project: g.project.clone(),
-                    scope: g.scope.clone(),
-                    plugins: m.guest_plugins.get(&g.project).cloned().unwrap_or_default(),
+                m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| {
+                    let plugins = m.guest_plugins.get(&g.project).cloned().unwrap_or_default();
+                    // Its project's placements of a plugin it may see: the projections decide where they show.
+                    let views = m
+                        .views
+                        .values()
+                        .filter(|r| r.project.as_ref() == Some(&g.project) && plugins.contains(&r.plugin))
+                        .map(|r| r.id)
+                        .collect();
+                    Grant::Guest { project: g.project.clone(), scope: g.scope.clone(), plugins, views }
                 })
             }
             Identity::Agent { terminal } => m
