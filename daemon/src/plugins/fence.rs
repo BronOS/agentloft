@@ -56,6 +56,12 @@ pub enum Refusal {
     Exists,
     /// More than [`MAX_LINKS`] links, or a link that leads to itself.
     Loop,
+    /// The write's `ifRevision` is not the file's revision now.
+    Stale,
+    /// A folder to remove still holds something.
+    NotEmpty,
+    /// Above a cap (a file bigger than the read allows, a list page above 1,000): caps refuse, never cut.
+    TooBig,
     /// This system cannot open beneath a folder without following links (an old kernel, a seccomp filter).
     Platform,
     /// Anything else the system refused (permissions, a full disk).
@@ -74,6 +80,9 @@ impl Refusal {
             Refusal::NotDir => "notDir",
             Refusal::Exists => "exists",
             Refusal::Loop => "loop",
+            Refusal::Stale => "stale",
+            Refusal::NotEmpty => "notEmpty",
+            Refusal::TooBig => "tooBig",
             Refusal::Platform => "platform",
             Refusal::Failed => "failed",
         }
@@ -86,7 +95,9 @@ impl Refusal {
             Some(libc::ELOOP) => Refusal::Loop,
             Some(libc::ENOENT) => Refusal::NotFound,
             Some(libc::ENOTDIR) => Refusal::NotDir,
-            Some(libc::EEXIST) | Some(libc::ENOTEMPTY) => Refusal::Exists,
+            Some(libc::EEXIST) => Refusal::Exists,
+            Some(libc::ENOTEMPTY) => Refusal::NotEmpty,
+            Some(libc::EFBIG) => Refusal::TooBig,
             Some(libc::ENOSYS) => Refusal::Platform,
             _ => Refusal::Failed,
         }
@@ -274,6 +285,11 @@ impl Root {
     /// Opens `rel` beneath the root with `flags` for its last name, following links that stay inside the root and
     /// refusing every way out. The answer says where the opened thing really is.
     pub fn open_at(&self, rel: &RelPath, flags: c_int) -> Result<Opened, Refusal> {
+        // `openat2` refuses any flag beside `O_PATH` but these few, so `O_NOCTTY` goes only with a real open.
+        #[cfg(target_os = "linux")]
+        let flags =
+            if flags & libc::O_PATH != 0 { flags | libc::O_CLOEXEC } else { flags | libc::O_CLOEXEC | libc::O_NOCTTY };
+        #[cfg(not(target_os = "linux"))]
         let flags = flags | libc::O_CLOEXEC | libc::O_NOCTTY;
         match self.how {
             #[cfg(target_os = "linux")]
