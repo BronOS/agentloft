@@ -12,7 +12,7 @@ const PLUGIN: &str = "dev.agentloft.bench";
 /// The bench plugin copied beside the daemon's data, linked, approved and on in a new project; the project.
 async fn with_bench_plugin(d: &Daemon, folder: &std::path::Path) -> String {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bench/plugin");
-    let dir = d.data.join("../bench-plugin");
+    let dir = plugin_dir(d);
     std::fs::create_dir_all(&dir).unwrap();
     for name in ["plugin.json", "main.ts"] {
         std::fs::copy(source.join(name), dir.join(name)).unwrap();
@@ -24,6 +24,18 @@ async fn with_bench_plugin(d: &Daemon, folder: &std::path::Path) -> String {
     let approved = plugins::link_and_approve(d, &dir, Some(&project)).await;
     assert!(approved.get("result").is_some(), "{approved}");
     project
+}
+
+/// Where `with_bench_plugin` puts its copy.
+fn plugin_dir(d: &Daemon) -> std::path::PathBuf {
+    d.data.join("../bench-plugin")
+}
+
+/// `plugin.restart` for `project`'s backend, as the owner.
+async fn restart(d: &Daemon, project: &str) {
+    let mut owner = plugins::owner(d).await;
+    let restarted = owner.call("plugin.restart", json!({"plugin": PLUGIN, "project": project})).await;
+    assert!(restarted.get("result").is_some(), "{restarted}");
 }
 
 /// `aloft bench <verb> <arg>` in `project`: what the backend printed.
@@ -79,4 +91,75 @@ async fn a_host_reaches_nothing_it_was_not_given() {
     assert!(reached.is_empty(), "the backend reached:\n{}", reached.join("\n"));
     let echoed = verb(&d, &project, "echo", "still").await;
     assert_eq!(echoed["value"], "still", "{echoed}");
+}
+
+/// A linked plugin's folder is read again before each start, a lazy one too: a manifest edited to no wider grants
+/// (here, its version) is in force once the backend next starts.
+#[tokio::test]
+async fn a_linked_plugin_is_reloaded_before_each_start() {
+    let folder = Folder::new("rt-reload");
+    let d = plugins::start(&folder.0, json!({"idleMs": 200}));
+    let project = with_bench_plugin(&d, &folder.0.join("work")).await;
+    assert_eq!(verb(&d, &project, "echo", "a").await["value"], "a");
+    let manifest = plugin_dir(&d).join("plugin.json");
+    let mut edited: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    edited["version"] = json!("1.0.1");
+    std::fs::write(&manifest, edited.to_string()).unwrap();
+    // The idle backend stops; the next command starts it again, with no restart asked for.
+    let mut owner = plugins::owner(&d).await;
+    for i in 0.. {
+        let status = owner.call("plugin.status", json!({"plugin": PLUGIN})).await;
+        let hosts = status["result"]["hosts"].as_array().cloned().unwrap_or_default();
+        if hosts.iter().all(|h| h["state"] != "ready" && h["state"] != "starting") {
+            break;
+        }
+        assert!(i < 200, "the backend never stopped: {status}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(verb(&d, &project, "echo", "b").await["value"], "b");
+    let list = owner.call("plugin.list", json!({})).await;
+    let ours = list["result"]["plugins"].as_array().and_then(|all| all.iter().find(|p| p["id"] == PLUGIN).cloned());
+    assert_eq!(ours.as_ref().map(|p| p["version"].clone()), Some(json!("1.0.1")), "{list}");
+}
+
+/// The flags come from the grants the owner approved: a manifest edited on disk to ask for more changes no flag. The
+/// backend still starts on its approved grants, and still reaches nothing new.
+#[tokio::test]
+async fn an_edited_manifest_on_disk_changes_no_flag() {
+    let folder = Folder::new("rt-manifest");
+    let d = plugins::start(&folder.0, json!({}));
+    let project = with_bench_plugin(&d, &folder.0.join("work")).await;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let local = listener.local_addr().unwrap().port();
+    let manifest = plugin_dir(&d).join("plugin.json");
+    let mut asked: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    asked["capabilities"] = json!({
+        "net": ["example.com", "public"],
+        "files": [{"root": "$project", "access": "write"}],
+    });
+    std::fs::write(&manifest, asked.to_string()).unwrap();
+    restart(&d, &project).await;
+    // Deno's own refusal, before any connect: the host was never given the edited manifest's hosts.
+    for (name, arg) in [
+        ("tcp", "example.com:443".to_string()),
+        ("tcp", format!("127.0.0.1:{local}")),
+        ("read", folder.0.join("work").display().to_string()),
+        ("env", "HOME".to_string()),
+    ] {
+        let answer = verb(&d, &project, name, &arg).await;
+        let error = answer["error"].as_str().unwrap_or_default();
+        assert!(answer["ok"] == false && error.contains("Requires "), "{name} {arg} after the edit: {answer}");
+    }
+    // Once the owner approves the edit, its host is a flag: the same connect gets past Deno's permission (whether a
+    // network answers is beside the point).
+    let mut owner = plugins::owner(&d).await;
+    let staged = owner.call("plugin.stage", json!({"source": {"kind": "update", "plugin": PLUGIN}})).await;
+    let stage = staged["result"]["stage"].clone();
+    assert!(stage.is_string(), "{staged}");
+    let approved = owner.call("plugin.approve", json!({"stage": stage})).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    restart(&d, &project).await;
+    let answer = verb(&d, &project, "tcp", "example.com:443").await;
+    let error = answer["error"].as_str().unwrap_or_default();
+    assert!(!error.contains("Requires "), "the approved host is still refused: {answer}");
 }
