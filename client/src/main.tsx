@@ -11,8 +11,12 @@ import { LinkFailed, Redeeming, redeemLink } from './session/pair.tsx'
 import { Session } from './session/session.ts'
 import { resetRouter } from './router.ts'
 import { bridge } from '@agentloft/sdk/bridge.ts'
+import { guardFrameFocus } from './plugins/frameFocus.ts'
 
 const root = createRoot(document.getElementById('app')!)
+
+// A plugin's page gets the focus only when the person or this window moves it there.
+guardFrameFocus()
 
 const app = bridge
 

@@ -152,10 +152,22 @@ describe('a view frame', () => {
     expect(document.activeElement).toBe(f)
     await send()
     expect(chords).toEqual([chord])
+    // One chord each time the focus enters the frame: a second, with the window still active, is the page's own.
+    await send()
+    expect(chords).toEqual([chord])
+    const elsewhere = document.createElement('button')
+    document.body.append(elsewhere)
+    elsewhere.focus()
+    f.focus()
+    await send()
+    expect(chords).toEqual([chord, chord])
+    elsewhere.focus()
+    f.focus()
+    elsewhere.remove()
     // Focused, but no key press of the person's: a page sending on its own.
     ;(nav.userActivation as { isActive: boolean }).isActive = false
     await send()
-    expect(chords).toEqual([chord])
+    expect(chords).toEqual([chord, chord])
     ports[0]!.close()
   })
 

@@ -309,16 +309,19 @@ Deno.test("a call held until open is dropped on its abort, and skipped once its 
 });
 
 /** A handler that answers at once and leaves work behind (a timer): what that work's calls do, and what it sees. */
-async function leftBehind(principal: Record<string, unknown>, guest?: string) {
+async function leftBehind(principal: Record<string, unknown>, guest?: string, via: "timer" | "signal" = "timer") {
   const f = fake();
   let call: Promise<unknown> | undefined;
   let seen: unknown = "unset";
+  const later = () => {
+    seen = f.rpc.current();
+    call = f.rpc.call("host.notify", { text: "later" });
+    call.catch(() => {});
+  };
   f.rpc.handle("action", () => {
-    setTimeout(() => {
-      seen = f.rpc.current();
-      call = f.rpc.call("host.notify", { text: "later" });
-      call.catch(() => {});
-    }, 5);
+    // A timer, or a watch's listener that fires after the handler answered.
+    if (via === "timer") setTimeout(later, 5);
+    else f.rpc.onSignal(7, later);
     return {};
   });
   f.rpc.open();
@@ -328,18 +331,30 @@ async function leftBehind(principal: Record<string, unknown>, guest?: string) {
     seq: 1,
     data: { call: 42, kind: "action", from: { principal, ...(guest ? { guest } : {}) }, deadline: 10_000, payload: {} },
   }));
+  if (via === "signal") {
+    // Once the handler has answered.
+    await until(() => f.sent.some((s) => s.method === "host.reply"));
+    f.rpc.receive(JSON.stringify({
+      type: "event",
+      topic: "plugin.call",
+      seq: 2,
+      data: { call: 43, kind: "signal", payload: { sub: 7, data: {} } },
+    }));
+  }
   await until(() => call !== undefined);
   return { f, call: call!, seen };
 }
 
 Deno.test("work left behind by a guest's call is refused here: the guest's call has ended (D98)", async () => {
   for (
-    const [principal, guest] of [[{ kind: "guest", access: "write" }, undefined], [
-      { kind: "plugin", plugin: "x" },
-      "read",
-    ]] as const
+    const [principal, guest, via] of [
+      [{ kind: "guest", access: "write" }, undefined, "timer"],
+      [{ kind: "plugin", plugin: "x" }, "read", "timer"],
+      // A watch's listener registered by the guest's call, firing after it answered.
+      [{ kind: "guest", access: "read" }, undefined, "signal"],
+    ] as const
   ) {
-    const { f, call, seen } = await leftBehind(principal, guest);
+    const { f, call, seen } = await leftBehind(principal, guest, via);
     const e = await assertRejects(() => call, AgentloftError);
     assertEquals([(e as AgentloftError).code, (e as AgentloftError).reason], ["cancelled", "callEnded"]);
     assertEquals((e as AgentloftError).message, "the guest's call has ended");
@@ -349,8 +364,65 @@ Deno.test("work left behind by a guest's call is refused here: the guest's call 
 });
 
 Deno.test("work left behind by an owner's call acts as the plugin, with no origin (D96)", async () => {
-  const { f, seen } = await leftBehind({ kind: "owner" });
-  const sent = f.sent.find((s) => s.method === "host.notify")!;
-  assertEquals(sent.for, undefined);
-  assertEquals(seen, null, "ctx.origin() is null there");
+  for (const via of ["timer", "signal"] as const) {
+    const { f, seen } = await leftBehind({ kind: "owner" }, undefined, via);
+    const sent = f.sent.find((s) => s.method === "host.notify")!;
+    assertEquals(sent.for, undefined, via);
+    assertEquals(seen, null, "ctx.origin() is null there");
+  }
+});
+
+Deno.test("a release still goes out after its call was aborted or answered, as the plugin's own", async () => {
+  const releases = [
+    ["host.release", { hold: 1 }],
+    ["host.unwatch", { sub: 2 }],
+    ["host.processes.kill", { child: 3 }],
+    ["host.views.close", { placement: 4 }],
+    ["host.terminals.close", { terminal: 5 }],
+  ] as const;
+  for (const how of ["aborted", "guest's call answered"] as const) {
+    const f = fake();
+    let release: (() => void) | undefined;
+    const outcomes: Promise<unknown>[] = [];
+    f.rpc.handle("action", (_p, _from, signal) => {
+      release = () => {
+        for (const [method, params] of releases) outcomes.push(f.rpc.call(method, params).catch(() => "refused"));
+        outcomes.push(f.rpc.call("host.notify", { text: "x" }).catch((e) => (e as AgentloftError).code));
+      };
+      if (how === "aborted") {
+        // The handler's own clean-up once it is aborted (a `finally`), in its own context.
+        return (async () => {
+          await new Promise((r) => signal.addEventListener("abort", r));
+          release!();
+          throw signal.reason;
+        })();
+      }
+      setTimeout(() => release!(), 5);
+      return {};
+    });
+    f.rpc.open();
+    const from = how === "aborted"
+      ? { principal: { kind: "owner" } }
+      : { principal: { kind: "guest", access: "read" } };
+    f.rpc.receive(JSON.stringify({
+      type: "event",
+      topic: "plugin.call",
+      seq: 1,
+      data: { call: 42, kind: "action", from, deadline: 10_000, payload: {} },
+    }));
+    if (how === "aborted") {
+      await until(() => f.sent.length > 0 || release !== undefined);
+      f.rpc.receive(JSON.stringify({
+        type: "event",
+        topic: "plugin.call",
+        seq: 2,
+        data: { call: 43, kind: "abort", payload: { call: 42 } },
+      }));
+    }
+    await until(() => outcomes.length === releases.length + 1);
+    const sent = f.sent.filter((s) => releases.some(([m]) => m === s.method));
+    assertEquals(sent.map((s) => s.method), releases.map(([m]) => m), how);
+    assertEquals(sent.every((s) => s.for === undefined), true, "as the plugin's own");
+    assertEquals(await outcomes[releases.length], "cancelled", "anything else is still refused");
+  }
 });

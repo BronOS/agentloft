@@ -46,39 +46,64 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
         return empty(StatusCode::NOT_FOUND);
     };
     let origin = front_door::canonical_origin(front.port());
+    // A slot per read, across every page, held until its body is sent (V1).
+    let slot = match take_read(&front.reads) {
+        Ok(slot) => slot,
+        Err(busy) => return busy,
+    };
     let got = tokio::task::spawn_blocking(move || files.get(&ticket, &rest)).await.ok().flatten();
     match got {
-        Some(Got::Page { bytes, path, paths }) => {
+        Some(Got::Page { file, path, paths }) => {
             let csp = front_door::view_csp(&origin, Some(&paths));
             let csp = HeaderValue::from_str(&csp).expect("a CSP of our origin, hex and plugin words");
             let kind = HeaderValue::from_static(content_type(&path));
-            ([(header::CONTENT_TYPE, kind), (header::CONTENT_SECURITY_POLICY, csp)], bytes).into_response()
+            let Ok(size) = file.metadata().map(|m| m.len()) else { return empty(StatusCode::NOT_FOUND) };
+            let headers = [
+                (header::CONTENT_TYPE, kind),
+                (header::CONTENT_SECURITY_POLICY, csp),
+                (header::CONTENT_LENGTH, HeaderValue::from(size)),
+            ];
+            (headers, streamed(file, slot)).into_response()
         }
         Some(Got::Blob { file, size, kind }) => match HeaderValue::from_str(&kind) {
-            // Streamed from the file a chunk at a time (S15): a 64 MiB blob is never held whole.
             Ok(kind) => {
-                let chunks = futures_util::stream::unfold(tokio::fs::File::from_std(file), |mut f| async move {
-                    let mut buf = vec![0u8; 64 * 1024];
-                    match tokio::io::AsyncReadExt::read(&mut f, &mut buf).await {
-                        Ok(0) => None,
-                        Ok(n) => {
-                            buf.truncate(n);
-                            Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), f))
-                        }
-                        Err(e) => Some((Err(e), f)),
-                    }
-                });
                 let length = HeaderValue::from(size);
-                (
-                    [(header::CONTENT_TYPE, kind), (header::CONTENT_LENGTH, length)],
-                    axum::body::Body::from_stream(chunks),
-                )
-                    .into_response()
+                ([(header::CONTENT_TYPE, kind), (header::CONTENT_LENGTH, length)], streamed(file, slot)).into_response()
             }
             Err(_) => empty(StatusCode::NOT_FOUND),
         },
         None => empty(StatusCode::NOT_FOUND),
     }
+}
+
+/// The `/v/` reads (page files and blobs) sent at once, across every page: past it one is told to wait.
+pub(super) const READS_AT_ONCE: usize = 32;
+
+/// A slot for one `/v/` read, or the answer that there is none free now.
+fn take_read(reads: &std::sync::Arc<tokio::sync::Semaphore>) -> Result<tokio::sync::OwnedSemaphorePermit, Response> {
+    reads.clone().try_acquire_owned().map_err(|_| {
+        let mut busy =
+            agentloft_protocol::WireError::new(agentloft_protocol::ErrorCode::Limited, "too many reads at once");
+        busy.retry_ms = Some(1000);
+        refused(busy)
+    })
+}
+
+/// A file's bytes as a body, read a chunk at a time as it is sent (V1, S15): a page file or a blob is never held
+/// whole. `slot` is held until the body ends or is dropped.
+fn streamed(file: std::fs::File, slot: tokio::sync::OwnedSemaphorePermit) -> Body {
+    let chunks = futures_util::stream::unfold((tokio::fs::File::from_std(file), slot), |(mut f, slot)| async move {
+        let mut buf = vec![0u8; 64 * 1024];
+        match tokio::io::AsyncReadExt::read(&mut f, &mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), (f, slot)))
+            }
+            Err(e) => Some((Err(e), (f, slot))),
+        }
+    });
+    Body::from_stream(chunks)
 }
 
 /// An upload's body as a blocking reader over the chunks the route forwards: an error once the body was cut or
@@ -369,6 +394,27 @@ mod tests {
         let whole = send(live.addr, &post(&live, &path, "null", "localhost"), b"hello").await;
         assert_eq!(whole.status, 200, "a whole one is kept: {:?}", String::from_utf8_lossy(&whole.body));
         drop(p.grants);
+    }
+
+    /// V1: `/v/` reads at once are capped across every page, and a read's slot lasts as long as its streamed body,
+    /// not only until the handler returns.
+    #[tokio::test]
+    async fn reads_at_once_are_capped_for_as_long_as_their_bodies() {
+        let reads = std::sync::Arc::new(tokio::sync::Semaphore::new(READS_AT_ONCE));
+        let held: Vec<_> = (0..READS_AT_ONCE - 1).map(|_| take_read(&reads).ok().unwrap()).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.bin");
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let slot = take_read(&reads).ok().unwrap();
+        let Err(busy) = take_read(&reads) else { panic!("over the cap") };
+        assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
+        drop(held);
+        let body = streamed(std::fs::File::open(&path).unwrap(), slot);
+        assert_eq!(reads.available_permits(), READS_AT_ONCE - 1, "held while the body is unread");
+        let read = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        assert_eq!(read.as_ref(), bytes.as_slice(), "the whole file, chunk by chunk");
+        assert_eq!(reads.available_permits(), READS_AT_ONCE, "freed with the body");
     }
 
     /// Uploads read at once are capped across every page: past the cap one is told to wait.

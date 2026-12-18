@@ -24,7 +24,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, oneshot, watch};
 
 use super::hub::Deps;
-use super::link::{Ended, Wired};
+use super::link::{Ended, LinkError, Wired};
 use super::ports::{HoldGuard, HoldKind, HostKey, Hosts, Registry, Subs};
 use crate::ports::Clock;
 
@@ -523,7 +523,9 @@ impl Supervisor {
 
     fn add_hold(&self, host: &Arc<Host>, kind: HoldKind, why: Option<String>) -> Result<HoldGuard, WireError> {
         let mut inner = host.lock();
-        if !inner.running() {
+        // A page waits on a failed backend: its hold is what makes the person's "Start again" start it (row 9).
+        let page_on_failed = matches!(kind, HoldKind::View(_)) && inner.state() == HostState::Failed;
+        if !inner.running() && !page_on_failed {
             return Err(backend_down("the backend is not running"));
         }
         inner.next_hold += 1;
@@ -746,6 +748,7 @@ enum Why {
 fn why_text(why: &Why) -> String {
     match why {
         Why::Exited(_) => "exited".into(),
+        Why::Link(Ended::Broken(LinkError::NotReading)) => "it read nothing while its frames made answers wait".into(),
         Why::Link(Ended::Broken(e)) => format!("a bad frame: {e}"),
         Why::Link(Ended::Closed(_)) => "its link was closed".into(),
         Why::Link(Ended::Eof) => "its output ended".into(),

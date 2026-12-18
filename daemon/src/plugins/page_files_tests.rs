@@ -101,7 +101,11 @@ pub(crate) fn world() -> World {
 
 fn page(w: &World, ticket: &str, rest: &str) -> Option<String> {
     match w.files.get(ticket, rest)? {
-        Got::Page { bytes, .. } => Some(String::from_utf8(bytes).unwrap()),
+        Got::Page { mut file, .. } => {
+            let mut bytes = String::new();
+            std::io::Read::read_to_string(&mut file, &mut bytes).unwrap();
+            Some(bytes)
+        }
         Got::Blob { .. } => panic!("a page, not a blob"),
     }
 }
