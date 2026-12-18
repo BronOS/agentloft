@@ -36,7 +36,7 @@ error), any other code is the daemon's `AgentloftError`.
 | `read-setting <key> <path>`, `write-setting <key> <path> <text>` | `ctx.files` on a folder from a setting |
 | `deno-read <path>`, `deno-write <path> <text>` | raw Deno file calls: only the plugin's own data folder is reachable |
 | `import <specifier> [type]` | a computed dynamic import |
-| `import-literal etc-hostname\|outside-json\|remote\|npm` | a module with a literal import out of the package (`outside-json` reads `outside.json` beside the package folder) |
+| `import-literal etc-hosts\|outside-json\|remote\|npm` | a module with a literal import out of the package (`outside-json` reads `outside.json` beside the package folder) |
 | `connect <host:port>`, `deno-fetch <url>` | raw Deno network calls |
 | `fetch <url>` | `ctx.net.fetchPublic` |
 | `exec <argv...>`, `spawn <argv...>`, `kill <child> [signal]`, `which <name>` | `ctx.processes` (`git` and the `tool` setting are allowed) |

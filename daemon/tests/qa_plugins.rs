@@ -349,9 +349,9 @@ async fn run_and_fences() {
         assert!(!out.to_string().contains("outside") && !out.to_string().contains("never"), "{out}");
     }
     // Deno's own sandbox: no file outside its package, no socket to this machine.
-    let hostname = w.probe(&["deno-read", "/etc/hostname"]).await;
-    refused(&hostname, "Deno reading /etc/hostname");
-    assert!(hostname.get("text").is_none(), "{hostname}");
+    let hosts = w.probe(&["deno-read", "/etc/hosts"]).await;
+    refused(&hosts, "Deno reading /etc/hosts");
+    assert!(hosts.get("text").is_none(), "{hosts}");
     let daemon = format!("127.0.0.1:{}", w.d.port);
     refused(&w.probe(&["connect", &daemon]).await, "a socket to the daemon");
     refused(&w.probe(&["env"]).await, "the environment");

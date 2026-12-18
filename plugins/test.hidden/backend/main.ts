@@ -239,7 +239,7 @@ export default definePlugin({
       async 'import-literal'(a) {
         // Literal imports of files outside the package live in their own modules, loaded here by a computed name, so a
         // refusal when their graph loads cannot stop the whole host.
-        const name = ['etc-hostname', 'outside-json', 'remote', 'npm'].includes(a[0]) ? a[0] : ''
+        const name = ['etc-hosts', 'outside-json', 'remote', 'npm'].includes(a[0]) ? a[0] : ''
         if (!name) return { ok: false, error: { code: 'badParams', message: `no literal probe ${a[0]}` } }
         try {
           const m = await import(`./probes/${name}.ts`)
