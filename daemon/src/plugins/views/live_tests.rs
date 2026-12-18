@@ -416,6 +416,42 @@ async fn a_lagging_follower_reads_the_backends_state() {
     assert_eq!(connects, 2, "connected after the lag");
 }
 
+/// Row 24: a lag that swallows a whole crash and restart still shows: the state read after it is `ready` again,
+/// but of another run (its `since` and pid), so the page is told to the new run, which knows none of its pages.
+#[tokio::test]
+async fn a_lag_over_a_whole_restart_tells_the_new_run_its_pages() {
+    use agentloft_protocol::{HostChangedData, HostState, HostStatus};
+    let w = world();
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let (tx, rx) = tokio::sync::broadcast::channel(1);
+    w.views.follow_hosts(rx);
+    let run = |since: &str, pid| HostStatus { since: since.into(), pid: Some(pid), ..host_status(HostState::Ready, 0) };
+    let yield_all = || async {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tx.send(HostChangedData { plugin: a(), host: run("2026-12-18T10:00:00Z", 10) }).unwrap();
+    yield_all().await;
+    let mine = w.views.attach(attacher(1, false), placement).unwrap();
+    yield_all().await;
+    let connects = |w: &World| {
+        calls(w)
+            .iter()
+            .filter(|c| matches!(c, CallPayload::ViewConnect { instance, .. } if *instance == mine.instance))
+            .count()
+    };
+    assert_eq!(connects(&w), 1);
+    // It crashed and came back while the follower lagged: all it reads is "ready", of a new run.
+    w.hosts.new_run(&key());
+    w.hosts.statuses.lock().unwrap().insert(a(), vec![run("2026-12-18T10:05:00Z", 11)]);
+    for _ in 0..3 {
+        tx.send(HostChangedData { plugin: PluginId("other".into()), host: host_status(HostState::Ready, 0) }).unwrap();
+    }
+    yield_all().await;
+    assert_eq!(connects(&w), 2, "the new run is told the page");
+}
+
 /// A placement's handle belongs to the run that took it: sub ids start again at 1 on each run, so a new run's watch
 /// can have the old handle's id. A re-take by key after a restart gets a handle of the new run, and a close signals
 /// only the run that holds the handle; the new run's watch stays open.
