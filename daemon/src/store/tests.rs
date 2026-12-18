@@ -279,10 +279,10 @@ fn schema_2_becomes_layouts_in_order() {
     };
     let ids = |v: &[u32]| v.iter().map(|&i| TerminalId(i)).collect::<Vec<_>>();
     let mut mint = || panic!("a migrated layout has no node to name");
-    let (one, moved) = crate::layout::repair(&doc("p_one"), &ids(&[1, 2, 3]), &mut mint);
+    let (one, moved) = crate::layout::repair(&doc("p_one"), &ids(&[1, 2, 3]), &Default::default(), &mut mint);
     assert_eq!(one, crate::layout::flat(&ids(&[2, 3, 1])), "the tabs' order, every one in the main area");
     assert!(moved.is_empty(), "nothing to repair");
-    let (two, moved) = crate::layout::repair(&doc("p_two"), &[], &mut mint);
+    let (two, moved) = crate::layout::repair(&doc("p_two"), &[], &Default::default(), &mut mint);
     assert_eq!((two, moved), (crate::layout::flat(&[]), vec![]), "a project without tabs has an empty layout");
     let tabs: i64 = count(&store, "SELECT count(*) FROM sqlite_schema WHERE name = 'tabs'");
     assert_eq!(tabs, 0, "the tabs table is gone");

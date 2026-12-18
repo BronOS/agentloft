@@ -1,5 +1,6 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import type { ErrorCode, GuestInfo, Layout, LayoutRefusal, Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { ErrorCode, GuestInfo, LayoutRefusal, Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import { describe, expect, it } from 'vitest'
 import type { Ask } from '../context.ts'
 import type { Model } from '../session/model.ts'

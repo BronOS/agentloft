@@ -3,7 +3,8 @@
 // itself, on the same `Layout` the daemon will send; opening and closing terminals stays the daemon's. Pure, and
 // nothing here ships.
 
-import type { Item, Layout, Opener, Side, Top, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { Opener, Side, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalItem as Item, TerminalLayout as Layout, TerminalTop as Top } from '@agentloft/sdk/layout.ts'
 
 let made = 0
 /** A node id nobody else uses: ids are never reused. */

@@ -6,12 +6,20 @@
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
 import { panes } from '@agentloft/sdk/layout.ts'
-import type { EntryId, Methods, Overlay, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { EntryId, Methods, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalOverlay as Overlay } from '@agentloft/sdk/layout.ts'
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
-import { dropTypedBefore, focusTerminal, openedHere, TerminalView, typeBeforeView, viewportHint } from '../terminal/TerminalView.tsx'
+import {
+  dropTypedBefore,
+  focusTerminal,
+  openedHere,
+  TerminalView,
+  typeBeforeView,
+  viewportHint,
+} from '../terminal/TerminalView.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
 import type { Model } from '../session/model.ts'
 import { refusalWords } from './actions.ts'
@@ -212,6 +220,8 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
       return 'a shell'
     case 'client':
       return o.opener.connection === state.connection() ? 'this window' : 'another window'
+    case 'plugin':
+      return 'a plugin'
   }
 }
 

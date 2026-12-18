@@ -3,7 +3,8 @@
 // The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
-import type { Layout, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
 import { panes, topOf } from '@agentloft/sdk/layout.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
