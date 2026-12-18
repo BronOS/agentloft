@@ -401,12 +401,14 @@ export function Overlays(): ReactNode {
         // The dialog holds the focus only for a moment: open with the keys, until the program's view is made (it is
         // drawn after the dialog shows); closed, until the terminal it reveals takes the focus (WebKit leaves it on
         // the closed dialog for a frame or more). What is typed meanwhile goes to the terminal with the keys, if any.
-        // Esc on core's own chrome over a view: the page hears it first, and when it did not use it the stack hides.
+        // Esc on core's own chrome over a view: the page hears it first, and when it did not use it the view closes,
+        // as the person closing it (its backend hears that).
         if (e.key === 'Escape' && topView !== null) {
           e.preventDefault()
-          const page = pages.current.get(topView)
+          const view = topView
+          const page = pages.current.get(view)
           void (page ? page.escape() : Promise.resolve(false)).then((used) => {
-            if (!used) hideStack(state.shown)
+            if (!used) w.actions.closeView(view)
           })
           return
         }
@@ -470,7 +472,8 @@ export function Overlays(): ReactNode {
         placements={overlayViews}
         under={UNDER_CORE_DIALOGS}
         className="ovl-layer"
-        onEscape={() => hideStack(state.shown)}
+        // An Esc the page did not use, with the keys in the page: the view closes, as on core's chrome.
+        onEscape={(p) => w.actions.closeView(p)}
         handle={(p, h) => {
           if (h) pages.current.set(p, h)
           else pages.current.delete(p)
