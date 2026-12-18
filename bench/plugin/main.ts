@@ -1,7 +1,7 @@
 // The bench's own plugin, also the runtime tests' probe: `aloft bench <verb> [arg]` runs one verb in its backend and
 // prints `{"ok": true, "value": ...}` or `{"ok": false, "error": "..."}`.
 //
-// Verbs: `echo <text>`; `busy <ms>` reads and writes its store in a loop for that long; and the reaches a backend
+// Verbs: `echo <text>`; `log <text>` writes a line to stderr (the plugin's log); `busy <ms>` reads and writes its store in a loop for that long; and the reaches a backend
 // must never have: `env <name>`, `dlopen <path>`, `import <specifier>`, `read <path>`, `unix <path>`,
 // `tcp <host:port>`.
 
@@ -14,6 +14,10 @@ export default definePlugin({
     const store = ctx.storage.project()
     const verbs: Record<string, Verb> = {
       echo: async (arg) => arg,
+      log: async (arg) => {
+        console.error(arg)
+        return null
+      },
       busy: async (arg) => {
         const until = Date.now() + Number(arg)
         let rounds = 0

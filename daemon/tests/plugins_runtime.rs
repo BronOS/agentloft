@@ -163,3 +163,42 @@ async fn an_edited_manifest_on_disk_changes_no_flag() {
     let error = answer["error"].as_str().unwrap_or_default();
     assert!(!error.contains("Requires "), "the approved host is still refused: {answer}");
 }
+
+/// A backend's stderr is its plugin's log, and only that: a line it prints is in `plugins/logs/`, and in neither the
+/// daemon's stderr nor any other file of the data folder.
+#[tokio::test]
+async fn a_hosts_stderr_goes_only_to_its_log() {
+    let folder = Folder::new("rt-stderr");
+    let d = plugins::start(&folder.0, json!({}));
+    let project = with_bench_plugin(&d, &folder.0.join("work")).await;
+    let marker = "plugin-text-7f3a9c";
+    assert_eq!(verb(&d, &project, "log", marker).await["ok"], true);
+    let log = plugins::plugin_log(&d, PLUGIN).await.join("\n");
+    assert!(log.contains(marker), "the plugin's log: {log}");
+    let stderr = d.stderr.lock().unwrap().clone();
+    assert!(!stderr.contains(marker), "the daemon's stderr: {stderr}");
+    let mut files = Vec::new();
+    let mut dirs = vec![d.data.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    let logs = d.data.join("plugins/logs");
+    let mut in_logs = false;
+    for path in files {
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let found = bytes.windows(marker.len()).any(|w| w == marker.as_bytes());
+        if path.starts_with(&logs) {
+            in_logs |= found;
+        } else {
+            assert!(!found, "{} holds the plugin's text", path.display());
+        }
+    }
+    assert!(in_logs, "no file under {} holds it", logs.display());
+}
