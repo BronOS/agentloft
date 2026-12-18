@@ -155,7 +155,7 @@ impl Views for NotBuilt {
     fn set(&self, _: HostViewsSetParams) -> Result<(), WireError> {
         Err(not_built())
     }
-    fn list(&self, _: &PluginId, _: Option<&str>, _: Option<&ProjectId>) -> Vec<PlacementInfo> {
+    fn list(&self, _: &HostKey, _: Option<&str>, _: Option<&ProjectId>) -> Vec<PlacementInfo> {
         Vec::new()
     }
     fn attach(&self, _: Attacher, _: PlacementId) -> Result<ViewAttachResult, WireError> {

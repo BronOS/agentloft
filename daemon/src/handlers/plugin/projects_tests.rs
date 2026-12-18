@@ -43,8 +43,8 @@ impl Views for Shown {
     fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
         NotBuilt.set(p)
     }
-    fn list(&self, plugin: &PluginId, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
-        NotBuilt.list(plugin, view, project)
+    fn list(&self, by: &HostKey, view: Option<&str>, project: Option<&ProjectId>) -> Vec<PlacementInfo> {
+        NotBuilt.list(by, view, project)
     }
     fn attach(&self, who: Attacher, p: PlacementId) -> Result<ViewAttachResult, WireError> {
         NotBuilt.attach(who, p)
