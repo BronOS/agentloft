@@ -292,3 +292,49 @@ fn the_written_runtime_type_checks() {
     let _ = make_writable(&runtime);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+/// A plugin whose main cannot load (a module that is not there): it dies before it is up.
+const BROKEN: &str = "import './missing.ts'
+export default { activate() {} }
+";
+
+/// Starts `s`'s plugin until it fails: each call starts it again, each start is a crash with the child's own exit, and
+/// the fourth in five minutes leaves it failed until a restart.
+async fn dies_while_loading(s: &Setup) {
+    let (sup, key) = supervisor(s, Some(pinned_deno()));
+    let log = || crate::plugins::log::tail(&s.data.join(format!("plugins/logs/{PLUGIN}.log")), 50);
+    for n in 1..=4 {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let err = tokio::time::timeout(Duration::from_secs(90), sup.call(key.clone(), action(), None, deadline))
+            .await
+            .expect("an answer in time")
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unavailable, "start {n}: {err:?}");
+        let status = sup.status(&key.plugin).remove(0);
+        let exit = status.last_exit.clone().expect("an exit");
+        assert!(exit.code != Some(0), "start {n}: a failed load is not a clean exit: {exit:?} {:?}", log());
+        let want = if n < 4 { HostState::Absent } else { HostState::Failed };
+        assert_eq!(status.state, want, "start {n}: {exit:?}");
+    }
+    assert_eq!(sup.status(&key.plugin)[0].state, HostState::Failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_dies_while_loading_is_a_crash() {
+    // After host.ready: the plugin's main does not load.
+    dies_while_loading(&setup_real(BROKEN)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_dies_before_it_is_ready_is_a_crash() {
+    // Before host.ready: the host library's own ctx does not load.
+    let s = setup(MAIN);
+    make_writable(&s.runtime).unwrap();
+    fs::write(
+        s.runtime.join("deno-host/src/ctx/index.ts"),
+        "import './gone.ts';\nexport function createContext() {}\n",
+    )
+    .unwrap();
+    read_only(&s.runtime).unwrap();
+    dies_while_loading(&s).await;
+}

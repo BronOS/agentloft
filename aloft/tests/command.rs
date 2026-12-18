@@ -111,11 +111,41 @@ async fn a_plugin_cannot_shadow_a_core_command() {
 }
 
 #[tokio::test]
-#[ignore = "needs the daemon's command.list"]
 async fn a_name_no_plugin_has_falls_to_usage() {
     let w = World::new().await;
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let ran = aloft::command::fall_through(&w.socket, "", "nosuch", &[], &mut out, &mut err).await;
     assert_eq!(ran, Ok(None));
     assert!(out.is_empty() && err.is_empty());
+}
+
+/// What a plugin's command prints reaches the terminal inert: no clipboard write, no planted link.
+#[tokio::test]
+#[ignore = "needs a running plugin backend (the in-process daemon looks for Deno beside the test binary)"]
+async fn a_plugin_command_runs_and_its_output_is_inert() {
+    let w = World::new().await;
+    let m = manifest("dev.al.echo", "1.0.0", json!({"contributes": {"commands": [{"name": "echo", "summary": "s"}]}}));
+    let dir = w.plugin("echo", &m);
+    std::fs::write(
+        dir.join("main.ts"),
+        r#"import { definePlugin } from 'agentloft:plugin'
+export default definePlugin({
+  activate(ctx) {
+    ctx.commands.register('echo', async ({ argv }) => ({ stdout: 'ok \x1b]52;c;cHduZWQ=\x07' + argv.join(' ') + '\n' }))
+  },
+})
+"#,
+    )
+    .unwrap();
+    let state = w.call("state.sync", json!({})).await.unwrap();
+    let project = state["projects"][0]["id"].clone();
+    let staged = w.call("plugin.link", json!({"path": dir})).await.unwrap();
+    w.call("plugin.approve", json!({"stage": staged["stage"], "enableIn": project})).await.unwrap();
+    // fall_through reads stdin when it is not a terminal, as a test's is: run the command as it does, without it.
+    let mut ws = aloft::connect(&w.socket, "").await.unwrap();
+    let argv = ["a".to_string(), "b".to_string()];
+    let never = std::future::pending::<()>();
+    let ran = aloft::command::run(&mut ws, "echo", &argv, None, &w.folder.0.join("p"), never).await.unwrap();
+    assert_eq!(ran.code, 0, "{}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(aloft::command::inert(&ran.stdout), "ok ]52;c;cHduZWQ=a b\n");
 }

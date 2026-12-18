@@ -304,7 +304,7 @@ describe('ctx', () => {
     rpc.answer('host.oauth.authorize', { grant: 'g', accessToken: 't', expiresAt: 'x', grantedScopes: [] })
     await ctx.oauth.authorize(provider, { timeoutMs: 5 * 60_000 })
     assert.equal(rpc.of('host.oauth.authorize')[0]!.timeoutMs, 300_000, 'oauth.authorize may wait up to 5 min')
-    await rejectsWith(() => ctx.oauth.authorize({ ...provider, authUrl: 'http://a.example/auth' }), 'badParams')
+    // A plain-http provider is the daemon's to refuse (D71), not the SDK's.
     const ac = new AbortController()
     ac.abort()
     await rejectsWith(ctx.projects.list({ signal: ac.signal }), 'cancelled')

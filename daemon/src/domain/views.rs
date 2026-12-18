@@ -53,6 +53,7 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, Pla
             title,
             meta,
             badge: None,
+            settings: false,
         };
         out.insert(id, record);
     }
@@ -69,6 +70,7 @@ pub(super) fn orphans(m: &Mem) -> Vec<PlacementId> {
     m.views
         .values()
         .filter(|r| match &r.project {
+            Some(_) if r.settings => false,
             Some(p) => {
                 let l = m.layouts.get(p).map(|k| &k.layout);
                 l.and_then(|l| layout::place_of(l, r.id)).is_none()
@@ -178,6 +180,7 @@ impl Placements for SqlDomains {
                 title,
                 meta: None,
                 badge: None,
+                settings: false,
             };
             m.views.insert(id, record);
             m.layouts.entry(project.clone()).or_default().layout = after;
@@ -191,7 +194,7 @@ impl Placements for SqlDomains {
         let _emit = self.emitting();
         let (record, before) = {
             let m = self.read();
-            let r = m.views.get(&id).cloned().ok_or(DomainError::NotFound)?;
+            let r = m.views.get(&id).filter(|r| !r.settings).cloned().ok_or(DomainError::NotFound)?;
             let project = r.project.clone().ok_or(DomainError::NotFound)?;
             let before = m.layouts.get(&project).map(|k| k.layout.clone()).unwrap_or_default();
             (r, before)
@@ -206,7 +209,7 @@ impl Placements for SqlDomains {
         let by_project: BTreeMap<ProjectId, (Vec<PlacementRecord>, Layout)> = {
             let m = self.read();
             let mut out: BTreeMap<ProjectId, (Vec<PlacementRecord>, Layout)> = BTreeMap::new();
-            for r in m.views.values().filter(|r| &r.plugin == plugin) {
+            for r in m.views.values().filter(|r| &r.plugin == plugin && !r.settings) {
                 let Some(p) = r.project.clone().filter(|p| !keep.contains(p)) else { continue };
                 let entry = out
                     .entry(p.clone())
@@ -215,7 +218,18 @@ impl Placements for SqlDomains {
             }
             out
         };
-        let mut closed = Vec::new();
+        // A project plugin's settings placements where it is off now: memory only.
+        let off: Vec<PlacementRecord> = {
+            let mut m = self.write();
+            let ids: Vec<PlacementId> = m
+                .views
+                .values()
+                .filter(|r| &r.plugin == plugin && r.settings && r.project.as_ref().is_some_and(|p| !keep.contains(p)))
+                .map(|r| r.id)
+                .collect();
+            ids.iter().filter_map(|id| m.views.remove(id)).collect()
+        };
+        let mut closed = off;
         for (project, (records, before)) in by_project {
             let ids: Vec<PlacementId> = records.iter().map(|r| r.id).collect();
             let after = ids.iter().fold(before, |l, id| layout::remove(&l, *id));
@@ -225,6 +239,64 @@ impl Placements for SqlDomains {
             }
         }
         closed
+    }
+
+    fn settings_placement(
+        &self,
+        plugin: &PluginId,
+        project: Option<&ProjectId>,
+        view: &str,
+    ) -> Result<PlacementId, DomainError> {
+        let _emit = self.emitting();
+        let id = {
+            let m = self.read();
+            if let Some(p) = project {
+                m.project(p).ok_or(DomainError::NotFound)?;
+            }
+            let same = |r: &&PlacementRecord| {
+                r.settings && &r.plugin == plugin && r.project.as_ref() == project && r.view == view
+            };
+            if let Some(r) = m.views.values().find(same) {
+                return Ok(r.id);
+            }
+            u32::try_from(m.next_placement)
+                .ok()
+                .filter(|id| *id > 0)
+                .map(PlacementId)
+                .ok_or_else(|| DomainError::Store("no placement ids left".into()))?
+        };
+        // The counter is kept even for a placement with no row: an id is never reused, across a restart too.
+        self.store.transact(|tx| {
+            tx.execute(
+                "UPDATE meta SET value = ?1 WHERE key = 'next_placement_id'",
+                [(u64::from(id.0) + 1).to_string()],
+            )?;
+            Ok::<_, DomainError>(())
+        })?;
+        let mut m = self.write();
+        m.next_placement = u64::from(id.0) + 1;
+        let record = PlacementRecord {
+            id,
+            project: project.cloned(),
+            plugin: plugin.clone(),
+            view: view.to_string(),
+            key: None,
+            params: None,
+            title: None,
+            meta: None,
+            badge: None,
+            settings: true,
+        };
+        m.views.insert(id, record);
+        Ok(id)
+    }
+
+    fn forget_settings(&self, plugin: &PluginId) -> Vec<PlacementRecord> {
+        let _emit = self.emitting();
+        let mut m = self.write();
+        let ids: Vec<PlacementId> =
+            m.views.values().filter(|r| r.settings && &r.plugin == plugin).map(|r| r.id).collect();
+        ids.iter().filter_map(|id| m.views.remove(id)).collect()
     }
 
     fn set_placement(&self, id: PlacementId, change: PlacementChange) -> Result<PlacementRecord, DomainError> {
@@ -240,7 +312,7 @@ impl Placements for SqlDomains {
         if let Some(b) = change.badge {
             r.badge = words(Some(b));
         }
-        if kept && r.project.is_some() {
+        if kept && !r.settings {
             let meta = r.meta.as_ref().map(|m| serde_json::to_string(m).expect("a string serializes"));
             self.store.transact(|tx| {
                 tx.execute(
@@ -258,7 +330,12 @@ impl Placements for SqlDomains {
         let _emit = self.emitting();
         let (project, before, rev) = {
             let m = self.read();
-            let project = m.views.get(&id).and_then(|r| r.project.clone()).ok_or(DomainError::NotFound)?;
+            let project = m
+                .views
+                .get(&id)
+                .filter(|r| !r.settings)
+                .and_then(|r| r.project.clone())
+                .ok_or(DomainError::NotFound)?;
             let kept = m.layouts.get(&project).cloned().unwrap_or_default();
             (project, kept.layout, kept.rev)
         };
