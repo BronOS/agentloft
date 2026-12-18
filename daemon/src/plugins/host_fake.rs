@@ -271,6 +271,10 @@ mod testing {
     impl OneRecord {
         pub fn app(id: &str, package: PathBuf, data: PathBuf) -> OneRecord {
             let record = test_record(id, PluginScope::App, &["p1"], Default::default());
+            OneRecord::of(record, package, data)
+        }
+
+        pub fn of(record: PluginRecord, package: PathBuf, data: PathBuf) -> OneRecord {
             OneRecord { record: Arc::new(record), package, data, reloads: AtomicU32::new(0) }
         }
     }
@@ -297,8 +301,9 @@ mod testing {
         fn provider(&self, _: &ProjectId, _: &str) -> Option<PluginId> {
             None
         }
-        fn command(&self, _: &str) -> Option<PluginId> {
-            None
+        fn command(&self, name: &str) -> Option<PluginId> {
+            let has = self.record.manifest.contributes.commands.iter().any(|c| c.name == name);
+            has.then(|| self.record.id.clone())
         }
         fn reload_linked(&self, _: &PluginId) -> Result<Reloaded, WireError> {
             self.reloads.fetch_add(1, Ordering::SeqCst);
