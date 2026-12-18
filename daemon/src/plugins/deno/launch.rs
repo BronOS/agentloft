@@ -39,6 +39,10 @@ struct HostLibrary;
 #[folder = "../sdk/src/plugin"]
 struct PluginSdk;
 
+/// The protocol's types for plugins, which the host library's `ctx` imports (type only, so `deno run` starts without
+/// it, but a checked run needs it).
+const PLUGIN_TYPES: &[u8] = include_bytes!("../../../../sdk/src/plugin.gen.ts");
+
 /// Every file of the runtime: where it goes under the runtime folder, and its bytes.
 fn runtime_files() -> Vec<(PathBuf, std::borrow::Cow<'static, [u8]>)> {
     let host = HostLibrary::iter().map(|n| {
@@ -49,7 +53,8 @@ fn runtime_files() -> Vec<(PathBuf, std::borrow::Cow<'static, [u8]>)> {
         let data = PluginSdk::get(&n).expect("an embedded file").data;
         (Path::new("sdk/src/plugin").join(n.as_ref()), data)
     });
-    host.chain(sdk).collect()
+    let types = std::iter::once((PathBuf::from("sdk/src/plugin.gen.ts"), std::borrow::Cow::Borrowed(PLUGIN_TYPES)));
+    host.chain(sdk).chain(types).collect()
 }
 
 /// This platform's name in the pins.
@@ -136,7 +141,8 @@ impl Pinned {
 }
 
 /// Writes the host library and the SDK's backend module under `runtime` (`<runtime>/deno-host/src/…`,
-/// `<runtime>/sdk/src/plugin/…`), read only, unless they are already there as built. Returns the folder.
+/// `<runtime>/sdk/src/plugin/…`, `<runtime>/sdk/src/plugin.gen.ts`), read only, unless they are already there as
+/// built. Returns the folder.
 pub fn write_runtime(runtime: &Path) -> std::io::Result<PathBuf> {
     let files = runtime_files();
     let same = files.iter().all(|(path, want)| fs::read(runtime.join(path)).ok().as_deref() == Some(want.as_ref()));
