@@ -4,7 +4,8 @@
 // nothing else: no drop makes a split or a group. A guest only looks: no ✕, no menus, no renaming, no dragging.
 
 import { keyOf } from '@agentloft/sdk/layout.ts'
-import type { TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalTop as Top } from '@agentloft/sdk/layout.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
 import { useApp, useHere, useWin } from '../context.ts'

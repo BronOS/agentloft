@@ -689,10 +689,9 @@ fn layout_changed_is_projected_to_scope() {
     assert_eq!(TerminalChanged::view(&guest("p1", only(&[2])), &tab(1, "p1")), None, "outside the scope");
     // A docked terminal and an overlay are not in a guest's tabs, whatever its scope.
     let mut placed = changed(&[1]);
-    placed.layout.bottom = vec![agentloft_protocol::Docked { terminal: TerminalId(2), entry: None }];
+    placed.layout.bottom = vec![agentloft_protocol::Docked::terminal(TerminalId(2))];
     placed.layout.overlays = vec![agentloft_protocol::Overlay {
-        terminal: TerminalId(3),
-        entry: None,
+        shows: agentloft_protocol::Docked::terminal(TerminalId(3)),
         size: None,
         opener: agentloft_protocol::Opener::Shell,
     }];
@@ -849,10 +848,18 @@ fn a_guest_tab_has_no_frame() {
 /// A layout with every kind of thing in it: tabs, splits (some named, nested), groups holding panes and splits, docked
 /// terminals with entries, overlays with entries, sizes and openers. Every terminal once; ids from 1.
 fn any_full_layout() -> impl Strategy<Value = Layout> {
-    use agentloft_protocol::{Axis, Docked, EntryId, Group, Item, NodeId, Opener, Overlay, Split, Top};
+    use agentloft_protocol::{
+        Axis, Docked, EntryId, Group, Item, NodeId, Opener, Overlay, PlacementId, PluginId, Split, Top,
+    };
     let shape = (0u8..4, 1usize..4, any::<bool>());
     let panels = (0usize..3, 0usize..3, 0usize..3);
     (proptest::collection::vec(shape, 0..6), panels, 0usize..3).prop_map(|(tops, (left, right, bottom), over)| {
+        // A view beside every kind of place: a guest sees none of them yet.
+        let mut views = 0u32;
+        let mut view = || {
+            views += 1;
+            PlacementId(views)
+        };
         let mut next = 0u32;
         let mut take = || {
             next += 1;
@@ -868,6 +875,7 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
         for (kind, n, named) in tops {
             let name = |id: &NodeId| named.then(|| format!("NAME-{}", id.0));
             match kind {
+                0 if named => main.push(Top::View { placement: view() }),
                 0 => main.push(Top::Pane { terminal: take() }),
                 1 => {
                     let id = node();
@@ -893,24 +901,31 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
                     };
                     let mut members: Vec<Item> = (0..n).map(|_| pane(take())).collect();
                     members.push(Item::Split(split));
+                    members.push(Item::View { placement: view() });
                     main.push(Top::Group(Group { name: name(&id), id, members }));
                 }
             }
         }
         let entry = Some(EntryId("ENTRY-x".into()));
         let mut docked = |count: usize| -> Vec<Docked> {
-            (0..count).map(|_| Docked { terminal: take(), entry: entry.clone() }).collect()
+            (0..count).map(|_| Docked::Terminal { terminal: take(), entry: entry.clone() }).collect()
         };
-        let (left, right, bottom) = (docked(left), docked(right), docked(bottom));
-        let overlays = (0..over)
+        let (mut left, right, bottom) = (docked(left), docked(right), docked(bottom));
+        let mut overlays: Vec<Overlay> = (0..over)
             .map(|_| Overlay {
-                terminal: take(),
-                entry: entry.clone(),
+                shows: Docked::Terminal { terminal: take(), entry: entry.clone() },
                 size: Some(77),
                 opener: Opener::Agent { terminal: TerminalId(1) },
             })
             .collect();
-        Layout { main, left, right, bottom, overlays }
+        left.push(Docked::View { placement: view() });
+        overlays.push(Overlay {
+            shows: Docked::View { placement: view() },
+            size: None,
+            opener: Opener::Plugin { plugin: PluginId("PLUGIN-x".into()) },
+        });
+        let slots = vec![view()];
+        Layout { main, left, right, bottom, overlays, slots }
     })
 }
 
@@ -928,6 +943,9 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     fn item(i: &Item, scope: &Scope, out: &mut Vec<(String, bool)>) -> bool {
         match i {
             Item::Pane { terminal } => scope.contains(*terminal),
+            // A view hidden from a guest of all tabs does not hide its node's name: a name that went when a view
+            // joined would be a channel from the plugin to the guest. Guests of some tabs see no name at all.
+            Item::View { .. } => true,
             Item::Split(s) => node(s.name.as_ref(), &s.children, scope, out),
         }
     }
@@ -939,7 +957,7 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for t in &full.main {
         match t {
-            Top::Pane { .. } => {}
+            Top::Pane { .. } | Top::View { .. } => {}
             Top::Split(s) => {
                 node(s.name.as_ref(), &s.children, scope, &mut out);
             }
@@ -963,13 +981,14 @@ proptest! {
         prop_assert_eq!(seen.rev, 0);
         prop_assert!(seen.repaired.is_empty());
         prop_assert!(seen.layout.left.is_empty() && seen.layout.right.is_empty() && seen.layout.bottom.is_empty());
-        prop_assert!(seen.layout.overlays.is_empty());
+        prop_assert!(seen.layout.overlays.is_empty() && seen.layout.slots.is_empty());
+        prop_assert!(crate::layout::placements(&seen.layout).is_empty(), "no view until a guest's views are kept");
         let main_of_full: Vec<TerminalId> = crate::layout::terminals(&Layout { main: full.main.clone(), ..Layout::default() });
         let expected: Vec<TerminalId> = main_of_full.into_iter().filter(|t| scope.contains(*t)).collect();
         prop_assert_eq!(crate::layout::terminals(&seen.layout), expected);
         prop_assert_eq!(&seen.layout, &crate::layout::normalize(seen.layout.clone()));
         let text = serde_json::to_string(&seen).unwrap();
-        for word in ["ENTRY-x", "\"entry\"", "\"size\"", "\"opener\"", "\"repaired\":[1"] {
+        for word in ["ENTRY-x", "PLUGIN-x", "\"placement\"", "\"entry\"", "\"size\"", "\"opener\"", "\"repaired\":[1"] {
             prop_assert!(!text.contains(word), "{} in {}", word, text);
         }
         // A guest invited to some tabs sees no name at all: a name that comes and goes would tell when a hidden tab
@@ -982,6 +1001,17 @@ proptest! {
                 prop_assert!(!text.contains(&format!("\"{name}\"")), "{} of a partly hidden node in {}", name, text);
             }
         }
+    }
+
+    /// A view a guest cannot see changes nothing it is shown: the same projection with every view taken out first.
+    /// No one-way channel from a plugin to a guest through where its views sit.
+    #[test]
+    fn a_hidden_view_changes_nothing_a_guest_sees(full in any_full_layout(), scope in any_scope()) {
+        let without = crate::layout::placements(&full)
+            .into_iter()
+            .fold(full.clone(), |l, view| crate::layout::remove(&l, agentloft_protocol::Leaf::View { view }));
+        let at = |layout: Layout| guest_layout(&ProjectLayout { project: p("p1"), rev: 0, layout, repaired: vec![] }, &scope);
+        prop_assert_eq!(at(full), at(without));
     }
 }
 

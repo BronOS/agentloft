@@ -83,7 +83,7 @@ pub fn register(r: &mut Router<State>) {
             EntryPlace::Tab => (At::Main(MoveTo::Tab { before: None }), false),
             EntryPlace::Split => {
                 let to = match p.anchor {
-                    Some(pane) => MoveTo::Beside { pane, side: Side::Right },
+                    Some(pane) => MoveTo::Beside { pane: pane.into(), side: Side::Right },
                     None => MoveTo::Tab { before: None },
                 };
                 (At::Main(to), false)

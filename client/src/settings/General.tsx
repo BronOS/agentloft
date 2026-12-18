@@ -1,7 +1,8 @@
 // Settings › General: what happens to sessions when the app quits, whether agentloft starts at login (both in the
 // desktop app only), and stopping agentloft with every session, after a list of what stops.
 
-import type { Layout, ProjectInfo, TabInfo, WhenAppQuits } from '@agentloft/sdk/protocol.gen.ts'
+import type { ProjectInfo, TabInfo, WhenAppQuits } from '@agentloft/sdk/protocol.gen.ts'
+import type { TerminalLayout as Layout } from '@agentloft/sdk/layout.ts'
 import { bridge as appBridge, type Bridge } from '@agentloft/sdk/bridge.ts'
 import { useEffect, useState } from 'react'
 import { useApp, why } from '../context.ts'

@@ -5,6 +5,7 @@ import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { signIn, watchSocket } from './pages.ts'
+import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 // xterm draws with WebGL, which leaves no text to read: these tests turn WebGL off, so it falls back to its DOM
 // renderer, and the shell's output is text in the page.
@@ -29,7 +30,7 @@ const dock = (terminal: TerminalId, where: 'bottom' | 'right' | 'left' = 'bottom
   owner.call('layout.move', { project, item: { kind: 'terminal', terminal }, to: { kind: 'dock', where } })
 const state = () => owner.call('state.sync', {})
 const docked = async (where: 'bottom' | 'right' | 'left' = 'bottom') =>
-  (await state()).layouts.find((l) => l.project === project)!.layout[where].map((d) => d.terminal)
+  terminalsOnly((await state()).layouts.find((l) => l.project === project)!.layout)[where].map((d) => d.terminal)
 
 /** The window on the first tab, with the bottom panel's parts. */
 async function open(page: Page) {

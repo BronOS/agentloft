@@ -493,7 +493,9 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>)> {
     for p in &m.projects {
         let live: Vec<TerminalId> = m.terminals.iter().filter(|t| t.project == p.id).map(|t| t.id).collect();
         let stored = docs.get(&p.id.0).map(String::as_str);
-        let (layout, repaired) = crate::layout::repair(stored.unwrap_or(""), &live, &mut layouts::new_node);
+        // No placement is kept yet, so a stored view leaf has nothing to show and is dropped.
+        let (layout, repaired) =
+            crate::layout::repair(stored.unwrap_or(""), &live, &Default::default(), &mut layouts::new_node);
         if !repaired.is_empty() {
             eprintln!("store: project {}: {} terminal(s) placed in the bottom panel", p.id.0, repaired.len());
         }
@@ -668,6 +670,8 @@ impl Model for SqlDomains {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
+                    // No placement records yet: a view names nothing (fail closed).
+                    LayoutItem::View { .. } => false,
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }

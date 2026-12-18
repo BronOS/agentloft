@@ -39,10 +39,11 @@ pub(crate) fn place(
     entry: Option<EntryId>,
 ) -> Result<Layout, LayoutRefusal> {
     match at {
-        At::Main(to) => layout::insert(l, Docked { terminal, entry }, to, &mut new_node),
-        At::Overlay { size, opener } => {
-            layout::push_overlay(l, Overlay { terminal, entry, size: *size, opener: opener.clone() })
-        }
+        At::Main(to) => layout::insert(l, Docked::Terminal { terminal, entry }, to, &mut new_node),
+        At::Overlay { size, opener } => layout::push_overlay(
+            l,
+            Overlay { shows: Docked::Terminal { terminal, entry }, size: *size, opener: opener.clone() },
+        ),
     }
 }
 
@@ -75,12 +76,12 @@ pub(crate) fn place_in(l: Option<&Layout>, terminal: TerminalId) -> Place {
 pub(crate) fn has_node(l: &Layout, node: &NodeId) -> bool {
     fn item(i: &Item, node: &NodeId) -> bool {
         match i {
-            Item::Pane { .. } => false,
+            Item::Pane { .. } | Item::View { .. } => false,
             Item::Split(s) => &s.id == node || s.children.iter().any(|c| item(c, node)),
         }
     }
     l.main.iter().any(|t| match t {
-        Top::Pane { .. } => false,
+        Top::Pane { .. } | Top::View { .. } => false,
         Top::Split(s) => &s.id == node || s.children.iter().any(|c| item(c, node)),
         Top::Group(g) => &g.id == node || g.members.iter().any(|m| item(m, node)),
     })

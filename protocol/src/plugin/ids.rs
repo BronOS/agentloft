@@ -71,3 +71,18 @@ pub enum Leaf {
     Terminal(TerminalId),
     View { view: PlacementId },
 }
+
+impl From<TerminalId> for Leaf {
+    fn from(terminal: TerminalId) -> Leaf {
+        Leaf::Terminal(terminal)
+    }
+}
+
+impl Leaf {
+    pub fn terminal(self) -> Option<TerminalId> {
+        match self {
+            Leaf::Terminal(t) => Some(t),
+            Leaf::View { .. } => None,
+        }
+    }
+}

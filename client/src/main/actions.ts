@@ -3,12 +3,9 @@
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import { panes } from '@agentloft/sdk/layout.ts'
 import type {
   EntryId,
-  Item,
   Launch,
-  Layout,
   LayoutItem,
   LayoutRefusal,
   Methods,
@@ -16,9 +13,14 @@ import type {
   NodeId,
   ProjectId,
   ProjectInfo,
-  Top,
   Zone,
 } from '@agentloft/sdk/protocol.gen.ts'
+import {
+  panes,
+  type TerminalItem as Item,
+  type TerminalLayout as Layout,
+  type TerminalTop as Top,
+} from '@agentloft/sdk/layout.ts'
 import { why, type Ask } from '../context.ts'
 import { routePath } from '../session/routes.ts'
 import type { Model } from '../session/model.ts'
@@ -74,6 +76,8 @@ const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [] 
 /** The terminals a layout item holds: a pane's own, or every pane of a split or group. */
 function terminalsOf(l: Layout, item: LayoutItem): number[] {
   if (item.kind === 'terminal') return [item.terminal]
+  // A plugin view holds no terminal (and this client draws none yet).
+  if (item.kind === 'view') return []
   const find = (t: Top | Item): number[] | null => {
     if (t.kind === 'pane') return null
     if (t.id === item.node) return panes(t)
@@ -270,7 +274,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     async rename(item, name) {
       const p = d.project()
-      if (!p) return
+      if (!p || item.kind === 'view') return
       const call =
         item.kind === 'terminal'
           ? d.call('terminal.rename', { terminal: item.terminal, title: name })

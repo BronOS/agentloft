@@ -122,7 +122,7 @@ export function snapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
 /** A project's layout with its tabs in the main area, in order. */
 export function flatLayout(project: string, tabs: readonly TabInfo[], rev = 0): ProjectLayout {
   const main = tabs.filter((t) => t.project === project).map((t) => ({ kind: 'pane' as const, terminal: t.terminal }))
-  return { project, rev, layout: { main, left: [], right: [], bottom: [], overlays: [] }, repaired: [] }
+  return { project, rev, layout: { main, left: [], right: [], bottom: [], overlays: [], slots: [] }, repaired: [] }
 }
 
 export function memoryStorage(): Storage {

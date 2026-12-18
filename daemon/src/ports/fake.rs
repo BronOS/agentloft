@@ -349,6 +349,7 @@ impl Model for MemModel {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
+                    LayoutItem::View { .. } => false,
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
@@ -1516,7 +1517,7 @@ macro_rules! contract {
                 let one = m.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
                 let two = m.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
                 let three = m.create_tab(&p, Launch::Shell, None, &Identity::LocalShell).unwrap().id;
-                let beside = MoveTo::Beside { pane: one, side: Side::Right };
+                let beside = MoveTo::Beside { pane: one.into(), side: Side::Right };
                 m.change(&p, LayoutChange::Move { item: LayoutItem::Terminal { terminal: two }, to: beside }).unwrap();
                 let fanout = Arc::new(RecordingFanout::default());
                 let (outbox, events) = $crate::ports::fake::recording_outbox(m.clone());

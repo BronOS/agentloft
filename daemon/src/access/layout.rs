@@ -10,7 +10,8 @@ use super::Scope;
 /// `full` as a guest of `scope` sees it. Its `rev` is always 0 and `repaired` empty: the outbox compares the whole
 /// text, so a counted revision would tell of changes the guest cannot see.
 pub fn guest_layout(full: &ProjectLayout, scope: &Scope) -> ProjectLayout {
-    let mut layout = crate::layout::only(&full.layout, &|t| scope.contains(t));
+    // A view leaf is not shown to guests until placements are kept (fail closed).
+    let mut layout = crate::layout::only(&full.layout, &|leaf| leaf.terminal().is_some_and(|t| scope.contains(t)));
     if matches!(scope, Scope::Only(_)) {
         layout.main.iter_mut().for_each(unname_top);
     }
@@ -24,7 +25,7 @@ pub fn guest_layout(full: &ProjectLayout, scope: &Scope) -> ProjectLayout {
 
 fn unname_top(top: &mut Top) {
     match top {
-        Top::Pane { .. } => {}
+        Top::Pane { .. } | Top::View { .. } => {}
         Top::Split(s) => {
             s.name = None;
             s.children.iter_mut().for_each(unname_item);
