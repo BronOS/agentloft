@@ -95,6 +95,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             &p.plugin,
             vec![("deleteData", p.delete_data.into())],
         );
+        marked_others(s, &m, &p.plugin);
         crate::ports::broadcast::<PluginRemoved>(s.fanout.as_ref(), &PluginRemovedData { plugin: p.plugin });
         Ok(Empty {})
     });
@@ -425,6 +426,7 @@ fn approve(
     );
     let info = info(s, &m, &row, None).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
     crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info.clone() });
+    marked_others(s, &m, &row.id);
     Ok(PluginApproveResult { plugin: info })
 }
 
@@ -638,6 +640,17 @@ fn changed_info(s: &State, m: &Plugins, plugin: &PluginId) {
     if let Some(info) = m.row(plugin).as_ref().and_then(|row| info(s, m, row, None)) {
         crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info });
     }
+    marked_others(s, m, plugin);
+}
+
+/// A change to one plugin can move what holds another back from guests (`guestsHeldBy`): every other plugin marked
+/// visible somewhere is sent again.
+fn marked_others(s: &State, m: &Plugins, except: &PluginId) {
+    for row in m.installed().iter().filter(|row| &row.id != except && !row.guests.is_empty()) {
+        if let Some(info) = info(s, m, row, None) {
+            crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info });
+        }
+    }
 }
 
 fn secrets_info(m: &Plugins) -> SecretsInfo {
@@ -702,6 +715,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         approved_at: row.approved_at.map(|t| crate::ports::Time(t).rfc3339()).unwrap_or_default(),
         on: row.on.iter().cloned().collect(),
         guests: row.guests.iter().cloned().collect(),
+        guests_held_by: Some(m.guests_held_by(&row.id)).filter(|held| !held.is_empty()),
         state,
         revoked_reason: row.revoked_reason.clone(),
         update: None,

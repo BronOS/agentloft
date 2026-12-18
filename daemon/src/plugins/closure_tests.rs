@@ -6,7 +6,7 @@ use std::sync::Arc;
 use agentloft_protocol::{PluginId, PluginScope, ProjectId};
 use proptest::prelude::*;
 
-use super::compute;
+use super::{compute, held_by};
 use crate::plugins::record::{PluginRecord, test_record};
 
 fn p1() -> ProjectId {
@@ -58,6 +58,24 @@ fn a_plugin_using_a_hidden_provider_is_hidden() {
     let mut off = plugin("off", false, &["test-echo"], &[], &[]);
     off.on.clear();
     assert_eq!(compute([&provider, &collector, &off], &p1()), ids(&["c", "test.provider"]));
+}
+
+/// What holds a marked plugin back (D92): the plugins of its linked group guests cannot see, through a marked one too;
+/// nothing once it is seen, or when it is not marked.
+#[test]
+fn a_hidden_marked_plugin_names_what_holds_it_back() {
+    let provider = plugin("test.provider", false, &["test-echo"], &[], &[]);
+    let runtime = plugin("test.runtime", true, &[], &["test-echo"], &[]);
+    assert_eq!(held_by([&provider, &runtime], &p1(), &PluginId("test.runtime".into())), ids(&["test.provider"]));
+    assert_eq!(held_by([&provider, &runtime], &p1(), &PluginId("test.provider".into())), ids(&[]), "not marked");
+    // A chain: the runtime uses a marked middle, which uses the hidden end; the unlinked plugin is not named.
+    let middle = plugin("middle", true, &["test-echo"], &["end"], &[]);
+    let end = plugin("end", false, &["end"], &[], &[]);
+    let alone = plugin("alone", false, &["other"], &[], &[]);
+    let all = [&runtime, &middle, &end, &alone];
+    assert_eq!(held_by(all, &p1(), &PluginId("test.runtime".into())), ids(&["end"]));
+    let end = plugin("end", true, &["end"], &[], &[]);
+    assert_eq!(held_by([&runtime, &middle, &end, &alone], &p1(), &PluginId("test.runtime".into())), ids(&[]), "seen");
 }
 
 /// What a guest's grant carries is the closure (the guest projection, `ticket` checks and `state.sync` read it).
@@ -113,6 +131,26 @@ proptest! {
                     prop_assert!(seen.contains(&other.id), "{} seen, linked {} not", r.id.0, other.id.0);
                 }
             }
+        }
+    }
+
+    /// A marked plugin is held back exactly when the closure hides it; what holds it is on there and unseen, and
+    /// showing all of it to guests shows the plugin.
+    #[test]
+    fn what_holds_a_plugin_back_is_what_hides_it(rs in any_plugins()) {
+        let seen = compute(&rs, &p1());
+        for r in rs.iter().filter(|r| r.seen_by_guests_of(&p1())) {
+            let by = held_by(&rs, &p1(), &r.id);
+            prop_assert_eq!(by.is_empty(), seen.contains(&r.id), "{} held by {:?}", r.id.0, by);
+            let mut shown = rs.clone();
+            for h in shown.iter_mut().filter(|h| by.contains(&h.id)) {
+                prop_assert!(!h.seen_by_guests_of(&p1()));
+                let mut m = serde_json::to_value(&*h.manifest).unwrap();
+                m["guests"] = serde_json::json!({ "aware": true });
+                h.manifest = Arc::new(serde_json::from_value(m).unwrap());
+                h.guests.insert(p1());
+            }
+            prop_assert!(compute(&shown, &p1()).contains(&r.id), "{} still hidden after showing {:?}", r.id.0, by);
         }
     }
 }

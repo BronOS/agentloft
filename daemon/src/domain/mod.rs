@@ -865,7 +865,7 @@ impl LiveStatus for AllRunning {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// A state whose every store port is `d`, for handler tests.
 #[cfg(test)]

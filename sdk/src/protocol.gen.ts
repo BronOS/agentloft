@@ -1186,6 +1186,8 @@ export type TagMoved = { commit: string, };
 
 export type GrantInfo = { key: string, project?: ProjectId, value: JsonValue, };
 
+export type GuestsHeldBy = { project: ProjectId, by: Array<PluginId>, };
+
 export type SetupInfo = { id: string, title: string, text: string, button: string, };
 
 export type DataInfo = { bytes: number, secrets: number, };
@@ -1202,7 +1204,11 @@ on: Array<ProjectId>,
 /**
  * The projects whose guests may see it.
  */
-guests: Array<ProjectId>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, grants: Array<GrantInfo>, 
+guests: Array<ProjectId>, 
+/**
+ * Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
+ */
+guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, grants: Array<GrantInfo>, 
 /**
  * Its standing settings view, when it has one.
  */

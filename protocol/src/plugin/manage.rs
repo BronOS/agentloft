@@ -153,6 +153,14 @@ pub struct GrantInfo {
     pub value: serde_json::Value,
 }
 
+/// A project whose guests still do not see a plugin marked visible there (ADR 0031's closure), and the linked plugins
+/// they cannot see that hold it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GuestsHeldBy {
+    pub project: ProjectId,
+    pub by: Vec<PluginId>,
+}
+
 /// A setup step's words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SetupInfo {
@@ -193,6 +201,10 @@ pub struct PluginInfo {
     pub on: Vec<ProjectId>,
     /// The projects whose guests may see it.
     pub guests: Vec<ProjectId>,
+    /// Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub guests_held_by: Option<Vec<GuestsHeldBy>>,
     pub state: PluginState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

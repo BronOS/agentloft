@@ -473,6 +473,7 @@ registry! {
         crate::plugin::UpdateInfo,
         crate::plugin::TagMoved,
         crate::plugin::GrantInfo,
+        crate::plugin::GuestsHeldBy,
         crate::plugin::SetupInfo,
         crate::plugin::DataInfo,
         crate::plugin::PluginInfo,

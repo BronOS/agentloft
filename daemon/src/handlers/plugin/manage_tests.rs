@@ -378,6 +378,40 @@ async fn turning_a_plugin_off_closes_its_views_there() {
     assert_eq!(views.removed.lock().unwrap().last(), Some(&(one, vec![])), "off everywhere");
 }
 
+/// D92: a plugin marked visible that the closure still hides names, per project, the linked plugins guests cannot
+/// see that hold it back; marking those shows it, and its row is sent again although only the other one changed.
+#[tokio::test]
+async fn the_list_names_what_holds_a_plugin_back_from_guests() {
+    let r = rig(&[]);
+    let aware = |services: Value| json!({ "guests": { "aware": true }, "contributes": { "services": services } });
+    let provider = folder(&manifest("dev.i.prov", "1.0.0", aware(json!({ "provides": { "echo": "1.0" } }))));
+    let user = folder(&manifest("dev.i.user", "1.0.0", aware(json!({ "uses": { "echo": "^1.0" } }))));
+    for dir in [&provider, &user] {
+        approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    }
+    let (prov, user) = (PluginId("dev.i.prov".into()), PluginId("dev.i.user".into()));
+    r.plugins.visibility(&user, &r.p1, true).unwrap();
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    let held = |list: &Value, id: &str| {
+        list["plugins"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["guestsHeldBy"].clone()
+    };
+    assert_eq!(held(&list, "dev.i.user"), json!([{ "project": r.p1.0, "by": ["dev.i.prov"] }]));
+    assert_eq!(held(&list, "dev.i.prov"), Value::Null, "not marked: nothing to explain");
+    let window = crate::outbox::Outbox::new(owner(), r.state.clone(), Default::default());
+    r.fanout.add(owner(), window.clone());
+    r.plugins.visibility(&prov, &r.p1, true).unwrap();
+    super::changed(&r.state, &r.plugins, &prov);
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    assert_eq!((held(&list, "dev.i.user"), held(&list, "dev.i.prov")), (Value::Null, Value::Null), "both seen");
+    let told: Vec<Value> = crate::domain::tests::events(&window)
+        .into_iter()
+        .filter(|e| e.1 == "plugin.changed")
+        .map(|e| e.2["plugin"].clone())
+        .collect();
+    let user_row = told.iter().find(|p| p["id"] == user.0).expect("the held plugin's row is sent again");
+    assert_eq!(user_row.get("guestsHeldBy"), None);
+}
+
 /// The Plugins page shows "Check" only when the manifest says the plugin answers it.
 #[tokio::test]
 async fn the_list_says_when_a_plugin_answers_check() {
