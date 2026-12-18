@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import type { BrowserContext, FrameLocator, Locator, Page } from '@playwright/test'
 import type { Client } from '@agentloft/sdk/client.ts'
-import type { HostStatus, PluginId, PluginInfo, ProjectId, Staged, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { HostStatus, Layout, PluginId, PluginInfo, ProjectId, Staged, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon, type PluginKnobs } from '../fixture.ts'
 import { expect } from './helpers.ts'
 
@@ -170,6 +170,13 @@ export async function untilHosts(
 
 export async function viewsOf(client: Client): Promise<ViewInfo[]> {
   return (await client.call('state.sync', {})).views ?? []
+}
+
+/** A project's whole layout, its view leaves included (`layoutOf` of the layout goals keeps only terminals). */
+export async function wholeLayout(client: Client, project: ProjectId): Promise<Layout> {
+  const found = (await client.call('state.sync', {})).layouts.find((l) => l.project === project)
+  if (!found) throw new Error(`no layout for ${project}`)
+  return found.layout
 }
 
 // ── The page ──

@@ -189,7 +189,8 @@ test('a setting per project and a secret', async ({ context, page }) => {
   // The token: kept, readable by the plugin, never shown back.
   const token = page.getByLabel('Token')
   await token.fill('s3cret-token-value')
-  await token.press('Tab')
+  // A secret saves by its own button, never by leaving the field.
+  await token.locator('xpath=following-sibling::button[1]').or(page.getByRole('button', { name: 'Save', exact: true })).first().click()
   await expect.poll(async () => (await probeOk(owner, harbor, ['setting', 'token'])).set).toBe(true)
   const got = await owner.call('plugin.settings.get', { plugin: RUNTIME, project: harbor })
   // A secret answers only that it is set, never its value; the per-project value is this project's.
@@ -234,8 +235,15 @@ test('a widening update of a linked plugin asks again; a narrowing does not', as
   m.capabilities.net = [...m.capabilities.net, 'api.example.com']
   writeFileSync(manifest, JSON.stringify(m, null, 2))
   await owner.call('plugin.restart', { plugin: RUNTIME })
+  // The folder is read when a host starts: a call starts it by need, and the start finds it asks for more.
+  await probe(owner, harbor, ['who'])
+  await expect
+    .poll(async () => (await owner.call('plugin.list', {})).plugins.find((p) => p.id === RUNTIME)!.state, { message: 'it waits for approval' })
+    .toBe('needsApproval')
   await plugins(page)
-  await page.getByRole('button', { name: /Review the update/ }).click()
+  // A re-read folder that asks for more waits for approval ("Review…"); an update beside a running version says
+  // "Review the update…". Either opens the same approval.
+  await page.getByRole('button', { name: /^Review( the update)?…$/ }).click()
   const widen = page.getByRole('dialog', { name: /Update Test runtime/ })
   await expect(widen).toBeVisible()
   await expect(widen.getByText('api.example.com')).toBeVisible()
@@ -255,7 +263,7 @@ test('a widening update of a linked plugin asks again; a narrowing does not', as
     .poll(async () => (await owner.call('plugin.list', {})).plugins.find((p) => p.id === RUNTIME)!.version)
     .toBe('1.0.2')
   await plugins(page)
-  await expect(page.getByRole('button', { name: /Review the update/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Review( the update)?…$/ })).toHaveCount(0)
   expect((await probe(owner, harbor, ['link', 'http://127.0.0.1:9/x'])).error?.code).toBe('refused')
   writeFileSync(manifest, original)
 })

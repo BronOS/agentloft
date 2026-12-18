@@ -7,7 +7,7 @@ import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Daemon } from '../fixture.ts'
 import { expect, test } from './helpers.ts'
-import { ctrlKeysEverywhere, freshProject, menu, overlay, topTab, untilLayout } from './layout-helpers.ts'
+import { ctrlKeysEverywhere, freshProject, menu, overlay, topTab } from './layout-helpers.ts'
 import {
   actionButton,
   installTestPlugins,
@@ -105,7 +105,10 @@ test('the command palette lists the plugin row and runs it', async ({ page }) =>
   await pressedOnce('open-panel')
   // The backend answered the press by opening its panel over the window.
   await expect(overlay(page, /Probe panel/)).toBeVisible()
-  await untilLayout(owner, project, (l) => l.overlays.length === 1, 'the overlay is open')
+  // A view overlay is one of the daemon's views, not one of the layout's program overlays.
+  await expect
+    .poll(async () => (await viewsOf(owner)).filter((v) => v.plugin === RUNTIME && v.place === 'overlay').length, { message: 'the overlay is open' })
+    .toBe(1)
   for (const v of await viewsOf(owner)) if (v.plugin === RUNTIME && v.placement !== zone) await owner.call('view.close', { project, placement: v.placement })
 })
 

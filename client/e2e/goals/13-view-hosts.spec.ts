@@ -9,7 +9,7 @@ import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Locator, Page } from '@playwright/test'
 import type { Daemon } from '../fixture.ts'
 import { expect, test } from './helpers.ts'
-import { freshProject, layoutOf, menu, overlay, rightPanel, untilLayout } from './layout-helpers.ts'
+import { freshProject, menu, overlay, rightPanel } from './layout-helpers.ts'
 import {
   installTestPlugins,
   openView,
@@ -22,6 +22,7 @@ import {
   untilReady,
   viewFrame,
   viewsOf,
+  wholeLayout,
 } from './plugin-helpers.ts'
 
 let daemon: Daemon
@@ -93,7 +94,10 @@ test('a tab moved into a split and back keeps its page', async ({ page }) => {
     item: { kind: 'view', placement },
     to: { kind: 'beside', pane: t1, side: 'right' },
   })
-  await untilLayout(owner, project, (l) => l.main.length === 1, 'one split')
+  // The whole layout, the view leaf included: one split of t1 and the view.
+  await expect
+    .poll(async () => JSON.stringify((await wholeLayout(owner, project)).main), { message: 'one split' })
+    .toMatch(new RegExp(`^\\[\\{"axis":"row","children":\\[\\{"kind":"pane","terminal":${t1}\\},\\{"kind":"view","placement":${placement}\\}\\]`))
   await expect(page.getByRole('group', { name: /Probe panel/ })).toBeVisible()
   await expect(shown(v.page, 'Count')).toHaveText('3')
   await expect(v.state).toHaveAttribute('data-view-state', 'ready')
@@ -101,8 +105,11 @@ test('a tab moved into a split and back keeps its page', async ({ page }) => {
   // And back to a tab of its own.
   await owner.call('layout.move', { project, item: { kind: 'view', placement }, to: { kind: 'tab' } })
   await expect
-    .poll(async () => (await layoutOf(owner, project)).layout.main, { message: 'two tabs again' })
-    .toHaveLength(2)
+    .poll(async () => (await wholeLayout(owner, project)).main, { message: 'two tabs again' })
+    .toEqual([
+      { kind: 'pane', terminal: t1 },
+      { kind: 'view', placement },
+    ])
   await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: /Probe panel/ }).click()
   await expect(shown(v.page, 'Count')).toHaveText('3')
   await expect(shown(v.page, 'Host')).toHaveText('tab')

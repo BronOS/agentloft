@@ -159,6 +159,22 @@ export default definePlugin({
       }
     })
 
+    /** Posts to every page that has talked to this backend (or one), dropping those gone: a page of a closed view or
+     * an earlier load must not stop the rest. Answers how many it reached. */
+    async function postAll(msg: Json, only?: string): Promise<number> {
+      let n = 0
+      for (const [id, i] of instances) {
+        if (only !== undefined && only !== id) continue
+        try {
+          await i.post(msg)
+          n++
+        } catch {
+          instances.delete(id)
+        }
+      }
+      return n
+    }
+
     // ── Actions: each press is recorded with its target and `From`, and counted per action ──
     const presses = new Map<string, number>()
     for (const id of ['ping', 'hover', 'file-tool', 'open-panel', 'tab-menu', 'switch']) {
@@ -171,7 +187,7 @@ export default definePlugin({
         if (id === 'ping') {
           // The button shows its count: the test sees the press reached the backend and came back.
           await ctx.actions.update('ping', { target, label: `Ping (${presses.get(id)})` })
-          for (const i of instances.values()) await i.post({ t: 'pressed', action: id, n: presses.get(id) ?? 0 })
+          await postAll({ t: 'pressed', action: id, n: presses.get(id) ?? 0 })
         }
       })
     }
@@ -432,17 +448,7 @@ export default definePlugin({
         // post <json>: to every connected instance (`instance=<id>` for one).
         const o = opts(a.slice(1))
         const msg: Json = JSON.parse(a[0] ?? '{}')
-        let n = 0
-        for (const [id, i] of instances) {
-          if (o.instance !== undefined && String(o.instance) !== id) continue
-          try {
-            await i.post(msg)
-            n++
-          } catch {
-            instances.delete(id)
-          }
-        }
-        return { ok: true, posted: n }
+        return { ok: true, posted: await postAll(msg, o.instance === undefined ? undefined : String(o.instance)) }
       },
       async action(a) {
         // action <id> <state json>: e.g. action ping {"disabled":true}
