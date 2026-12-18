@@ -686,6 +686,28 @@ impl Visible for GuestViewRemoved {
     }
 }
 
+/// `view.changed` for a guest only: a view its guests may now see (their closure grew), which an owner had all along.
+pub struct GuestViewChanged;
+
+impl agentloft_protocol::Event for GuestViewChanged {
+    const TOPIC: &'static str = <ViewChanged as agentloft_protocol::Event>::TOPIC;
+    const DOC: &'static str = <ViewChanged as agentloft_protocol::Event>::DOC;
+    const CAPABILITY: agentloft_protocol::Capability = <ViewChanged as agentloft_protocol::Event>::CAPABILITY;
+    type Data = <ViewChanged as agentloft_protocol::Event>::Data;
+    fn target(data: &Self::Data) -> Target {
+        <ViewChanged as agentloft_protocol::Event>::target(data)
+    }
+}
+
+impl Visible for GuestViewChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        match who {
+            Grant::Guest { .. } => ViewChanged::view(who, data),
+            Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } | Grant::Plugin(_) => None,
+        }
+    }
+}
+
 /// A view's messages and close question go to the one connection that attached it, owner or guest.
 impl Visible for ViewMessage {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {

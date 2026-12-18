@@ -217,11 +217,9 @@ impl Mem {
             .collect();
     }
 
-    /// The projects whose guests' closure changed since `before`, each with its placements of the plugins it lost.
-    fn closure_moved(
-        &self,
-        before: &HashMap<ProjectId, BTreeSet<agentloft_protocol::PluginId>>,
-    ) -> Vec<(ProjectId, Vec<agentloft_protocol::PlacementId>)> {
+    /// The projects whose guests' closure changed since `before`, each with its placements of the plugins it lost and
+    /// of those it gained.
+    fn closure_moved(&self, before: &HashMap<ProjectId, BTreeSet<agentloft_protocol::PluginId>>) -> Vec<Moved> {
         let none = BTreeSet::new();
         let projects: BTreeSet<&ProjectId> = before.keys().chain(self.guest_plugins.keys()).collect();
         projects
@@ -231,13 +229,17 @@ impl Mem {
                 if was == now {
                     return None;
                 }
-                let lost = self
-                    .views
-                    .values()
-                    .filter(|r| r.project.as_ref() == Some(p) && was.contains(&r.plugin) && !now.contains(&r.plugin))
-                    .map(|r| r.id)
-                    .collect();
-                Some((p.clone(), lost))
+                let of = |gone: &BTreeSet<agentloft_protocol::PluginId>,
+                          kept: &BTreeSet<agentloft_protocol::PluginId>| {
+                    self.views
+                        .values()
+                        .filter(|r| {
+                            r.project.as_ref() == Some(p) && gone.contains(&r.plugin) && !kept.contains(&r.plugin)
+                        })
+                        .map(|r| r.id)
+                        .collect()
+                };
+                Some(Moved { project: p.clone(), lost: of(was, now), gained: of(now, was) })
             })
             .collect()
     }
@@ -337,6 +339,8 @@ pub struct SqlDomains {
     layout_seq: tokio::sync::watch::Sender<u64>,
     /// Ticks with every layout and every tab announced.
     terminal_seq: tokio::sync::watch::Sender<u64>,
+    /// Each growth of a project's guest closure (D90).
+    gains: tokio::sync::broadcast::Sender<crate::ports::ClosureGain>,
 }
 
 impl SqlDomains {
@@ -377,6 +381,7 @@ impl SqlDomains {
             project_seq: tokio::sync::watch::channel(0).0,
             layout_seq: tokio::sync::watch::channel(0).0,
             terminal_seq: tokio::sync::watch::channel(0).0,
+            gains: tokio::sync::broadcast::channel(64).0,
         })
     }
 
@@ -423,11 +428,15 @@ impl SqlDomains {
 
     /// The guests' closure changed in these projects: their connected guests get their layout as it now shows, and
     /// the removal of each view they can no longer see (an owner's window keeps those).
-    fn tell_guests(&self, moved: Vec<(ProjectId, Vec<agentloft_protocol::PlacementId>)>) {
-        for (project, lost) in moved {
+    /// The views gained reach them through the views runtime, which describes each one (D90).
+    fn tell_guests(&self, moved: Vec<Moved>) {
+        for Moved { project, lost, gained } in moved {
             for placement in lost {
                 let data = agentloft_protocol::ViewRemovedData { project: project.clone(), placement };
                 self.send::<crate::access::GuestViewRemoved>(&data);
+            }
+            if !gained.is_empty() {
+                let _ = self.gains.send(crate::ports::ClosureGain { project: project.clone(), placements: gained });
             }
             self.send_layout(&project);
         }
@@ -711,6 +720,13 @@ impl crate::plugins::ports::PluginRecords for SqlDomains {
     }
 }
 
+/// A project whose guests' closure moved: its placements they lost and gained.
+struct Moved {
+    project: ProjectId,
+    lost: Vec<agentloft_protocol::PlacementId>,
+    gained: Vec<agentloft_protocol::PlacementId>,
+}
+
 impl Model for SqlDomains {
     fn grant(&self, who: &Identity) -> Option<Grant> {
         let m = self.read();
@@ -828,6 +844,10 @@ impl Model for SqlDomains {
 
     fn terminal_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.terminal_seq.subscribe()
+    }
+
+    fn closure_gains(&self) -> tokio::sync::broadcast::Receiver<crate::ports::ClosureGain> {
+        self.gains.subscribe()
     }
 }
 

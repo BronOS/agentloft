@@ -42,6 +42,8 @@ pub fn build(
     .with_effects(effects);
     // A backend's restart reaches the windows (the page's onReconnect).
     live.follow_hosts(changes);
+    // A view the guests' closure gains reaches the connected guests (D90).
+    live.follow_gains(deps.model.closure_gains());
     Arc::new(live)
 }
 
