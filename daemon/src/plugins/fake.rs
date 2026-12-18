@@ -119,7 +119,7 @@ impl Fence for NotBuilt {
 }
 
 impl Blobs for NotBuilt {
-    fn put(&self, _: &PluginId, _: &str, _: &[u8]) -> Result<BlobRef, WireError> {
+    fn put_from(&self, _: &PluginId, _: &str, _: u64, _: &mut dyn std::io::Read) -> Result<BlobRef, WireError> {
         Err(not_built())
     }
     fn open(&self, _: &PluginId, _: &BlobRef) -> Option<(std::fs::File, BlobRef)> {

@@ -92,6 +92,8 @@ impl Registry for Folders {
 #[derive(Default)]
 pub(crate) struct MemStreams {
     pub incoming: Mutex<HashMap<u32, Vec<u8>>>,
+    /// Streams the test writes (or never does) as the call runs.
+    pub live: Mutex<HashMap<u32, tokio::io::DuplexStream>>,
     pub sent: Mutex<HashMap<u32, tokio::io::DuplexStream>>,
     last: Mutex<u32>,
 }
@@ -114,6 +116,9 @@ impl Streams for MemStreams {
         Ok((StreamId(*last), Box::pin(near)))
     }
     fn receive(&self, _: &HostKey, id: StreamId) -> Result<ByteSource, WireError> {
+        if let Some(live) = self.live.lock().unwrap().remove(&id.0) {
+            return Ok(Box::pin(live));
+        }
         let bytes = self
             .incoming
             .lock()
@@ -279,6 +284,15 @@ impl Rig {
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, WireError> {
         self.call_for(method, params, None).await
+    }
+
+    /// A call with its own deadline, `ms` from now.
+    pub async fn call_timed(&self, method: &str, params: Value, ms: u32) -> Result<Value, WireError> {
+        let ask = Ask { cause: None, timeout_ms: Some(ms) };
+        match self.router.handle(&self.state, &self.caller(), method, params, ask).answer {
+            Answer::Now(r) => r,
+            Answer::Later { future, .. } => future.await.0,
+        }
     }
 
     pub fn path(&self, p: &str) -> PathBuf {
@@ -481,6 +495,46 @@ async fn blobs_are_their_plugins() {
         code(r.call("host.blobs.get", json!({"ref": unknown})).await),
         (ErrorCode::Refused, Some("notFound".into()))
     );
+}
+
+/// A put is refused before its stream is read, so nothing is buffered first: a stream that never sends a byte still
+/// gets the type's answer, and a full plugin's, at once.
+#[tokio::test]
+async fn a_blob_put_is_refused_before_its_bytes_are_read() {
+    use std::io::Read as _;
+    let r = rig();
+    let at_once = std::time::Duration::from_secs(3);
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(7, stalled);
+    let put = r.call("host.blobs.put", json!({"type": "text/html; charset=x", "size": 9, "stream": 7}));
+    let bad = tokio::time::timeout(at_once, put).await.expect("answered before any byte");
+    assert_eq!(code(bad).0, ErrorCode::BadParams);
+    // The plugin's 256 MiB, held (from a source that costs no memory).
+    let blobs = r.state.plugins.blobs.clone();
+    let max = crate::plugins::blobs::BLOB_MAX;
+    for _ in 0..4 {
+        let plugin = PluginId(r.plugin.into());
+        blobs.put_from(&plugin, "application/octet-stream", max, &mut std::io::repeat(0).take(max)).unwrap();
+    }
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(8, stalled);
+    let put = r.call("host.blobs.put", json!({"type": "image/png", "size": 1, "stream": 8}));
+    let full = tokio::time::timeout(at_once, put).await.expect("answered before any byte");
+    assert_eq!(code(full), (ErrorCode::Limited, Some("full".into())));
+}
+
+/// A stream that stalls fails the put at the call's deadline: the blocking thread is not held past it.
+#[tokio::test]
+async fn a_stalled_blob_stream_ends_at_the_deadline() {
+    let r = rig();
+    let (_writer, stalled) = tokio::io::duplex(64);
+    r.streams.live.lock().unwrap().insert(9, stalled);
+    let started = std::time::Instant::now();
+    let put = r.call_timed("host.blobs.put", json!({"type": "image/png", "size": 9, "stream": 9}), 300).await;
+    assert_eq!(code(put).0, ErrorCode::Failed);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let plugin = PluginId(r.plugin.into());
+    assert_eq!(r.state.plugins.blobs.put(&plugin, "image/png", b"after").unwrap().size, 5, "nothing held");
 }
 
 #[tokio::test]

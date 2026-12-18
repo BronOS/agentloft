@@ -225,16 +225,15 @@ pub fn build(deps: &super::hub::Deps) -> Arc<dyn super::ports::Blobs> {
 }
 
 impl super::ports::Blobs for BlobStore {
-    fn put(
+    fn put_from(
         &self,
         plugin: &agentloft_protocol::PluginId,
         kind: &str,
-        bytes: &[u8],
+        size: u64,
+        src: &mut dyn Read,
     ) -> Result<agentloft_protocol::BlobRef, agentloft_protocol::WireError> {
-        // Expired blobs go first: their bytes no longer count against the plugin's 256 MiB.
-        self.sweep();
-        let stored =
-            BlobStore::put(self, &plugin.0, kind, bytes.len() as u64, &mut &bytes[..]).map_err(BlobRefusal::wire)?;
+        // Expired blobs go first (in `put`): their bytes no longer count against the plugin's 256 MiB.
+        let stored = BlobStore::put(self, &plugin.0, kind, size, src).map_err(BlobRefusal::wire)?;
         Ok(agentloft_protocol::BlobRef { id: stored.id, size: stored.size, kind: stored.kind })
     }
 

@@ -311,7 +311,18 @@ pub trait Fence: Send + Sync {
 
 /// Blobs: bytes for pages and services, each its plugin's.
 pub trait Blobs: Send + Sync {
-    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError>;
+    fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError> {
+        self.put_from(plugin, kind, bytes.len() as u64, &mut &bytes[..])
+    }
+    /// A blob of `size` bytes read from `src` as they come (it blocks: off the async workers). The type, the size and
+    /// the plugin's room are checked before the first byte is read, and nothing is held in memory.
+    fn put_from(
+        &self,
+        plugin: &PluginId,
+        kind: &str,
+        size: u64,
+        src: &mut dyn std::io::Read,
+    ) -> Result<BlobRef, WireError>;
     /// `None`: unknown, or not this plugin's to read. The ref answered is the store's (its size and type), never the
     /// caller's.
     fn open(&self, plugin: &PluginId, blob: &BlobRef) -> Option<(std::fs::File, BlobRef)>;
