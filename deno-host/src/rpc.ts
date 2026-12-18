@@ -1,7 +1,8 @@
 // The host's calls to the daemon and the daemon's calls to the host, over the link (ADR 0024). This is what the
 // `ctx` namespaces (deno-host/src/ctx/) are built on:
 //
-//   call(method, params, { signal?, timeoutMs? })  a request; `for` is added from the running handler's cause
+//   call(method, params, { signal?, timeoutMs? })  a request; `for` is added from the running handler's cause,
+//                                                  while that handler runs
 //   handle(kind, cb)                               the handler of a `plugin.call` kind
 //   onSignal(sub, cb)                              a watch's or a handle's events (`signal { sub, data }`)
 //   current()                                      the running handler's From, or null
@@ -179,7 +180,9 @@ export class Rpc {
     this.#next = this.#next >= 0x7fffffff ? 1 : this.#next + 1;
     const cause = currentCause();
     const request: Record<string, unknown> = { type: "request", id, method, params };
-    if (cause) request.for = cause.call;
+    // Work a handler started may outlive it (a timer, a promise, a listener): once the call is answered it is no
+    // longer pending at the daemon, which would refuse a `for` naming it, so that work acts as the plugin itself.
+    if (cause && this.#running.has(cause.call)) request.for = cause.call;
     if (opts.timeoutMs !== undefined) request.timeoutMs = opts.timeoutMs;
     return new Promise<R>((resolve, reject) => {
       const onAbort = () => {
