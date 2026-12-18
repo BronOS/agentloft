@@ -18,6 +18,13 @@ export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
 export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', progress: 'agentloft-first-run:progress' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
+/** A plugin id: reverse-DNS, at most 64 characters. */
+const PLUGIN = /^(?=.{1,64}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/
+/** A setting's key, as a manifest declares it. */
+const FIELD_KEY = /^[a-zA-Z][a-zA-Z0-9]{0,40}$/
+/** A stage the daemon minted, and the sha256 of the manifest it holds. */
+const STAGE = /^[A-Za-z0-9_-]{1,128}$/
+const SHA256 = /^[0-9a-f]{64}$/
 
 function exactKeys(o: object, keys: string[]): boolean {
   const own = Object.keys(o)
@@ -64,6 +71,24 @@ export function approveOf(v: unknown): Approve | null {
     const sorted = [...new Set(tabs as number[])].toSorted((a, b) => a - b)
     if ((scope === 'all') !== (sorted.length === 0)) return null
     return { kind: 'invite', project: v.project, scope, tabs: sorted, expires }
+  }
+  if (v.kind === 'install' && exactKeys(v, ['kind', 'stage', 'manifestHash'])) {
+    const { stage, manifestHash } = v
+    return typeof stage === 'string' && STAGE.test(stage) && typeof manifestHash === 'string' && SHA256.test(manifestHash)
+      ? { kind: 'install', stage, manifestHash }
+      : null
+  }
+  const plugin = typeof v.plugin === 'string' && PLUGIN.test(v.plugin) ? v.plugin : null
+  if (v.kind === 'visibility' && exactKeys(v, ['kind', 'plugin', 'project']) && plugin && projectId(v.project))
+    return { kind: 'visibility', plugin, project: v.project }
+  if (v.kind === 'settingsGrant' && plugin) {
+    const inProject = 'project' in v
+    if (!exactKeys(v, inProject ? ['kind', 'plugin', 'project', 'key', 'value'] : ['kind', 'plugin', 'key', 'value'])) return null
+    if (inProject && !projectId(v.project)) return null
+    // A granting setting is a folder, a program or a server: one string.
+    const { key, value } = v
+    if (typeof key !== 'string' || !FIELD_KEY.test(key) || typeof value !== 'string' || value.length === 0 || value.length > 4096) return null
+    return { kind: 'settingsGrant', plugin, ...(inProject ? { project: v.project as ProjectId } : {}), key, value }
   }
   return null
 }
