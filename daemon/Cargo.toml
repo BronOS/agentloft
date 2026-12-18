@@ -21,11 +21,15 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"
 shell-words = "1"
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time", "signal"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time", "signal", "process"] }
 tokio-tungstenite = "0.30.0"
 unicode-width = "0.2.3"
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
 vt100 = "0.18.1"
+semver = "1.0.28"
+chacha20poly1305 = "0.11.0"
+notify = "9"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 
 [dev-dependencies]
 proptest = "1"

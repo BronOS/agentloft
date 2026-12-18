@@ -214,6 +214,11 @@ pub fn media_type(text: &str) -> Option<String> {
     (text.len() <= 127 && token(main) && token(sub)).then(|| text.to_ascii_lowercase())
 }
 
+/// The blob store as the runtime's port. Not wired yet: it refuses.
+pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Blobs> {
+    std::sync::Arc::new(super::fake::NotBuilt)
+}
+
 impl BlobRefusal {
     /// How a refusal reaches the plugin.
     pub fn wire(self) -> agentloft_protocol::WireError {

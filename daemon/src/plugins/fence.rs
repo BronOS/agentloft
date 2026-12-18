@@ -30,6 +30,11 @@ mod kernel;
 #[path = "fence_macos.rs"]
 mod walk;
 
+/// The fence as the runtime's port. Not wired yet: it refuses.
+pub fn build(_: &super::hub::Deps) -> std::sync::Arc<dyn super::ports::Fence> {
+    std::sync::Arc::new(super::fake::NotBuilt)
+}
+
 /// How a refusal reaches the plugin: a code and the refusal's word as the reason. The message names no path (the call
 /// knows its own).
 impl Refusal {

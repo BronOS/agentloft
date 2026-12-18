@@ -409,6 +409,27 @@ mod tests {
         }
     }
 
+    /// A project is shown while an owner connection watches one of its terminals: a guest's watching does not count,
+    /// and a detach or a disconnect takes it out.
+    #[tokio::test]
+    async fn presence_follows_owner_attachments() {
+        let (state, _, r) = setup(echo());
+        let presence = state.presence();
+        let p1 = || std::collections::BTreeSet::from([agentloft_protocol::ProjectId("p1".into())]);
+        let g = Conn::new(&state, crate::state::guest(1), 3);
+        g.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        assert!(presence.borrow().is_empty(), "a guest's watching");
+        let a = Conn::new(&state, owner(), 1);
+        a.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        assert_eq!(*presence.borrow(), p1());
+        let b = Conn::new(&state, owner(), 2);
+        b.call(&r, &state, "terminal.attach", attach(100, 30)).unwrap();
+        a.call(&r, &state, "terminal.detach", json!({"terminal": 1})).unwrap();
+        assert_eq!(*presence.borrow(), p1(), "another owner still watches");
+        crate::server::Connections::disconnected(state.as_ref(), b.id());
+        assert!(presence.borrow().is_empty(), "the last one left");
+    }
+
     #[tokio::test]
     async fn viewport_and_fit_on_a_closing_terminal_answer_failed() {
         let (state, _, r) = setup(echo());

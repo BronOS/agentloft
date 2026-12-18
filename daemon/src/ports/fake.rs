@@ -62,8 +62,8 @@ struct Mem {
     guest_hashes: HashMap<[u8; 32], GuestId>,
     invites: BTreeMap<InviteId, (InviteRecord, [u8; 32])>,
     online: BTreeSet<Identity>,
-    /// Plugins as their grants see them: the projects each is on in and its approved rights.
-    plugins: BTreeMap<agentloft_protocol::PluginId, (BTreeSet<ProjectId>, crate::access::Rights)>,
+    /// The plugin records, as the domain keeps them.
+    plugins: BTreeMap<agentloft_protocol::PluginId, Arc<crate::plugins::record::PluginRecord>>,
     /// The last id of each kind handed out; never reused.
     last_project: u32,
     last_terminal: u32,
@@ -260,17 +260,6 @@ impl MemModel {
     }
 
     /// Adds a guest of `project` and the hash its credential is found by.
-    /// A plugin turned on in `on` with `rights` (an empty `on` is a plugin on nowhere: no grant).
-    pub fn seed_plugin(&self, id: &str, on: &[&str], rights: crate::access::Rights) {
-        let on = on.iter().map(|p| ProjectId(p.to_string())).collect();
-        self.write().plugins.insert(agentloft_protocol::PluginId(id.into()), (on, rights));
-    }
-
-    /// The plugin is uninstalled: nobody from here on.
-    pub fn remove_plugin(&self, id: &str) {
-        self.write().plugins.remove(&agentloft_protocol::PluginId(id.into()));
-    }
-
     pub fn seed_guest(&self, project: &ProjectId, name: &str, scope: Scope, hash: [u8; 32]) -> GuestId {
         let mut m = self.write();
         let n = next(&mut m.last_guest).expect("guest ids");
@@ -299,6 +288,24 @@ fn next_color(projects: &[ProjectRecord]) -> ProjectColor {
         .unwrap_or(ProjectColor::ALL[projects.len() % ProjectColor::ALL.len()])
 }
 
+impl crate::plugins::ports::PluginRecords for MemModel {
+    fn set_plugin(&self, record: Arc<crate::plugins::record::PluginRecord>) {
+        self.write().plugins.insert(record.id.clone(), record);
+    }
+
+    fn remove_plugin(&self, id: &agentloft_protocol::PluginId) {
+        self.write().plugins.remove(id);
+    }
+
+    fn plugin(&self, id: &agentloft_protocol::PluginId) -> Option<Arc<crate::plugins::record::PluginRecord>> {
+        self.read().plugins.get(id).cloned()
+    }
+
+    fn plugins(&self) -> Vec<Arc<crate::plugins::record::PluginRecord>> {
+        self.read().plugins.values().cloned().collect()
+    }
+}
+
 impl Model for MemModel {
     fn grant(&self, who: &Identity) -> Option<Grant> {
         let m = self.read();
@@ -309,31 +316,15 @@ impl Model for MemModel {
                 m.guests.get(id).filter(|g| m.project(&g.project).is_some()).map(|g| Grant::Guest {
                     project: g.project.clone(),
                     scope: g.scope.clone(),
-                    plugins: std::collections::BTreeSet::new(),
+                    plugins: crate::plugins::record::guest_plugins(m.plugins.values().map(|r| &**r), &g.project),
                 })
             }
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
                 .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
-            Identity::Plugin { id, project } | Identity::PluginChild { id, project, .. } => {
-                let (on, rights) = m.plugins.get(id)?;
-                // On nowhere, or a project-scoped identity whose project it is off in: nobody.
-                if on.is_empty() || project.as_ref().is_some_and(|p| !on.contains(p)) {
-                    return None;
-                }
-                let via = match who {
-                    Identity::PluginChild { .. } => crate::access::Via::Child,
-                    _ => crate::access::Via::Link,
-                };
-                Some(Grant::Plugin(crate::access::PluginGrant {
-                    id: id.clone(),
-                    home: project.clone(),
-                    on: on.clone(),
-                    rights: rights.clone(),
-                    via,
-                    cause: crate::access::Cause::Own,
-                }))
+            Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => {
+                m.plugins.get(id)?.grant(who, |p| m.project(p).is_some())
             }
         }
     }
