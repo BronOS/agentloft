@@ -26,6 +26,8 @@
     "test"
   ],
   "exclude": [
-    "test/plugin/author"
+    "test/plugin/author",
+    "test/plugin/ctx.test.ts",
+    "test/plugin/fake-rpc.ts"
   ]
 }

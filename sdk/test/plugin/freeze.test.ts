@@ -3,9 +3,10 @@
 
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { API_JSON, current, denoPath } from '../../scripts/api.mjs'
+import { API_JSON, SDK, current, denoPath } from '../../scripts/api.mjs'
 import { breaks } from '../../scripts/freeze.mjs'
 import { RELEASES, parseVersion, releaseFolders, sortVersions } from '../../scripts/release.mjs'
 
@@ -83,6 +84,19 @@ describe('the freeze', () => {
       [],
       'an optional option, a new namespace, a new symbol, an optional parameter, an open enum value',
     )
+  })
+
+  it('the ctx library and its tests type-check under the pinned Deno', { timeout: 60_000 }, () => {
+    // tsc cannot check deno-host (no package.json makes it ESM there); the Deno that runs it can.
+    const files = [join(SDK, '../deno-host/src/ctx/index.ts'), join(SDK, 'test/plugin/ctx.test.ts')]
+    try {
+      execFileSync(denoPath(), ['check', '--no-config', '--quiet', ...files], {
+        stdio: 'pipe',
+        env: { ...process.env, DENO_NO_PACKAGE_JSON: '1', DENO_NO_UPDATE_CHECK: '1' },
+      })
+    } catch (e) {
+      assert.fail(String((e as { stderr?: Buffer }).stderr ?? e))
+    }
   })
 
   it('every release folder of a major carries the api.json it froze', () => {
