@@ -549,3 +549,34 @@ async fn a_restart_that_cannot_start_counts_as_a_crash() {
     let notes = r.launch.notes.lock().unwrap().clone();
     assert!(notes.iter().filter(|n| n.starts_with("did not start")).count() >= 3, "{notes:#?}");
 }
+
+async fn failed(r: &Rig) {
+    let view = held(r).await;
+    for _ in 0..3 {
+        crash_and_wait(r).await;
+    }
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(r, HostState::Failed).await;
+    drop(view);
+}
+
+/// An update, a turn-off or an uninstall ends a failure: the new code (or the next install) starts afresh.
+#[tokio::test(start_paused = true)]
+async fn an_update_or_an_uninstall_clears_a_failure() {
+    for why in [StopReason::Update, StopReason::Disabled] {
+        let r = rig(Script::default());
+        *r.launch.script.lock().unwrap() = Script::on(|_, c| match c.what {
+            CallPayload::Action { .. } => Act::Exit(1),
+            _ => Act::Reply(Ok(json!({}))),
+        });
+        failed(&r).await;
+        r.sup.stop(&r.key.plugin, None, why).await;
+        let s = &r.sup.status(&r.key.plugin)[0];
+        assert_eq!((s.state, s.restarts), (HostState::Absent, 0), "after {why:?}");
+        r.sup.call(r.key.clone(), CallPayload::Check {}, None, soon()).await.unwrap();
+    }
+    let r = crashing();
+    failed(&r).await;
+    r.sup.stop(&r.key.plugin, None, StopReason::Uninstall).await;
+    assert!(r.sup.status(&r.key.plugin).is_empty(), "an uninstalled plugin's backend is forgotten");
+}

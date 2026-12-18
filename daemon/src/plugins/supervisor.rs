@@ -882,7 +882,26 @@ impl Hosts for Supervisor {
         let me = self.me.clone();
         async move {
             let Some(me) = me.upgrade() else { return };
-            futures_util::future::join_all(hosts.into_iter().map(|h| me.stop_one(h, reason))).await;
+            futures_util::future::join_all(hosts.iter().cloned().map(|h| me.stop_one(h, reason))).await;
+            // New code, a turn-off or an uninstall starts afresh: a failure and its crash count do not carry over,
+            // and an uninstalled plugin's backends are forgotten.
+            if matches!(reason, StopReason::Update | StopReason::Disabled | StopReason::Uninstall) {
+                for host in &hosts {
+                    let mut inner = host.lock();
+                    if inner.running() {
+                        continue;
+                    }
+                    inner.crashes.clear();
+                    inner.restarts = 0;
+                    if inner.state() == HostState::Failed {
+                        me.set_state(host, &mut inner, HostState::Absent);
+                    }
+                    if reason == StopReason::Uninstall {
+                        drop(inner);
+                        me.hosts.lock().expect("hosts lock").remove(&host.key);
+                    }
+                }
+            }
         }
         .boxed()
     }
