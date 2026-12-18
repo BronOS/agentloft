@@ -1,0 +1,402 @@
+//! The file operations' tests: compare-and-swap, the deny list on every name a write touches, read-only grants,
+//! links, listings, and a property that no sequence of operations changes anything outside the root.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+use proptest::prelude::*;
+
+use super::*;
+use crate::plugins::fence::How;
+
+struct World {
+    _tmp: tempfile::TempDir,
+    base: PathBuf,
+}
+
+impl World {
+    fn new() -> World {
+        let tmp = tempfile::Builder::new().prefix("files").tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        fs::create_dir(base.join("root")).unwrap();
+        fs::create_dir_all(base.join("outside/d")).unwrap();
+        fs::write(base.join("outside/secret"), "SECRET").unwrap();
+        World { _tmp: tmp, base }
+    }
+
+    fn at(&self, rel: &str) -> PathBuf {
+        self.base.join("root").join(rel)
+    }
+
+    fn root(&self, write: bool) -> Root {
+        Root::open(&self.base.join("root"), write, Vec::new()).unwrap()
+    }
+
+    fn root_also(&self, also: &[&str]) -> Root {
+        Root::open(&self.base.join("root"), true, also.iter().map(|a| rel(a)).collect()).unwrap()
+    }
+}
+
+fn rel(s: &str) -> RelPath {
+    RelPath::parse(s).unwrap()
+}
+
+fn put(root: &Root, path: &str, text: &str, cas: &IfRevision) -> Result<String, Refusal> {
+    write(root, &rel(path), &mut text.as_bytes(), 1 << 20, cas, false)
+}
+
+fn text(root: &Root, path: &str) -> String {
+    let (mut f, _) = read(root, &rel(path), 1 << 20).unwrap();
+    let mut s = String::new();
+    f.read_to_string(&mut s).unwrap();
+    s
+}
+
+#[test]
+fn a_write_makes_its_folders_and_answers_the_revision_stat_shows() {
+    let w = World::new();
+    let root = w.root(true);
+    let r = put(&root, "a/b/c.txt", "one", &IfRevision::Any).unwrap();
+    assert_eq!(text(&root, "a/b/c.txt"), "one");
+    let st = stat(&root, &rel("a/b/c.txt")).unwrap().unwrap();
+    assert_eq!((st.kind, st.link, st.size, st.revision.as_str()), (Kind::File, false, 3.0, r.as_str()));
+    assert!(st.mtime.ends_with('Z'), "{}", st.mtime);
+    assert_eq!(stat(&root, &rel("a/nothere")).unwrap(), None);
+    assert_eq!(stat(&root, &RelPath::root()).unwrap().unwrap().kind, Kind::Dir);
+    let names: Vec<_> = fs::read_dir(w.at("a/b")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, vec![OsString::from("c.txt")], "no temporary file is left");
+}
+
+#[test]
+fn an_exclusive_create_refuses_an_existing_file() {
+    let w = World::new();
+    let root = w.root(true);
+    put(&root, "x", "first", &IfRevision::Absent).unwrap();
+    assert_eq!(put(&root, "x", "second", &IfRevision::Absent), Err(Refusal::Exists));
+    assert_eq!(text(&root, "x"), "first");
+}
+
+#[test]
+fn a_stale_revision_is_refused() {
+    let w = World::new();
+    let root = w.root(true);
+    let r1 = put(&root, "x", "1", &IfRevision::Any).unwrap();
+    let r2 = put(&root, "x", "2", &IfRevision::Is(r1.clone())).unwrap();
+    assert_ne!(r1, r2);
+    assert_eq!(put(&root, "x", "3", &IfRevision::Is(r1)), Err(Refusal::Stale));
+    // Someone outside the daemon writes the file: the revision the plugin holds is stale too.
+    fs::write(w.at("x"), "22").unwrap();
+    assert_eq!(put(&root, "x", "3", &IfRevision::Is(r2)), Err(Refusal::Stale));
+    assert_eq!(put(&root, "nothere", "3", &IfRevision::Is("abc".into())), Err(Refusal::Stale));
+    assert_eq!(text(&root, "x"), "22");
+}
+
+#[test]
+fn a_private_file_is_0600_and_a_replaced_file_keeps_its_mode() {
+    let w = World::new();
+    let root = w.root(true);
+    write(&root, &rel("keys/k"), &mut &b"k"[..], 10, &IfRevision::Any, true).unwrap();
+    assert_eq!(fs::metadata(w.at("keys/k")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::metadata(w.at("keys")).unwrap().permissions().mode() & 0o777, 0o700);
+    fs::write(w.at("run.sh"), "#!/bin/sh").unwrap();
+    fs::set_permissions(w.at("run.sh"), fs::Permissions::from_mode(0o4755)).unwrap();
+    put(&root, "run.sh", "#!/bin/sh\necho", &IfRevision::Any).unwrap();
+    assert_eq!(fs::metadata(w.at("run.sh")).unwrap().permissions().mode() & 0o7777, 0o755, "kept, never set-id");
+}
+
+#[test]
+fn a_write_above_its_cap_is_refused_and_changes_nothing() {
+    let w = World::new();
+    let root = w.root(true);
+    put(&root, "x", "small", &IfRevision::Any).unwrap();
+    let big = [b'a'; 11];
+    assert_eq!(write(&root, &rel("x"), &mut &big[..], 10, &IfRevision::Any, false), Err(Refusal::TooBig));
+    assert_eq!(text(&root, "x"), "small");
+    assert_eq!(fs::read_dir(w.at("")).unwrap().count(), 1, "the temporary file is gone");
+    assert_eq!(read(&root, &rel("x"), 4).unwrap_err(), Refusal::TooBig);
+}
+
+#[test]
+fn a_read_grant_never_writes() {
+    let w = World::new();
+    fs::write(w.at("x"), "x").unwrap();
+    let root = w.root(false);
+    assert_eq!(put(&root, "y", "y", &IfRevision::Any), Err(Refusal::ReadOnly));
+    assert_eq!(remove(&root, &rel("x")), Err(Refusal::ReadOnly));
+    assert_eq!(rename(&root, &rel("x"), &rel("z")), Err(Refusal::ReadOnly));
+    assert_eq!(text(&root, "x"), "x");
+    assert!(!w.at("y").exists() && !w.at("z").exists());
+}
+
+#[test]
+fn the_deny_list_refuses_writes() {
+    let w = World::new();
+    fs::create_dir_all(w.at(".git/hooks")).unwrap();
+    fs::create_dir_all(w.at("vendor/lib/.git")).unwrap();
+    fs::write(w.at("a.txt"), "a").unwrap();
+    let root = w.root(true);
+    for path in [
+        ".git/hooks/pre-commit",
+        ".GIT/config",
+        ".claude/settings.json",
+        ".codex/x",
+        ".envrc",
+        ".vscode/tasks.json",
+        ".idea/x",
+        ".mcp.json",
+        ".husky/pre-commit",
+        ".githooks/pre-commit",
+    ] {
+        assert_eq!(put(&root, path, "x", &IfRevision::Any), Err(Refusal::Denied), "{path}");
+    }
+    assert!(!w.at(".claude").exists() && !w.at(".husky").exists(), "no denied folder is made on the way");
+    assert_eq!(rename(&root, &rel("a.txt"), &rel(".git/hooks/pre-commit")), Err(Refusal::Denied));
+    assert_eq!(rename(&root, &rel(".git"), &rel("notgit")), Err(Refusal::Denied), "nor moved away to be changed");
+    assert_eq!(remove(&root, &rel(".git/hooks")), Err(Refusal::Denied));
+    assert!(w.at(".git/hooks").is_dir());
+}
+
+#[test]
+fn a_nested_dot_git_is_refused() {
+    let w = World::new();
+    fs::create_dir_all(w.at("vendor/lib/.git")).unwrap();
+    let root = w.root(true);
+    assert_eq!(put(&root, "vendor/lib/.git/config", "x", &IfRevision::Any), Err(Refusal::Denied));
+    assert_eq!(put(&root, "new/.git/hooks/x", "x", &IfRevision::Any), Err(Refusal::Denied));
+    assert!(!w.at("new/.git").exists());
+}
+
+#[test]
+fn an_alias_of_git_is_refused() {
+    let w = World::new();
+    fs::create_dir_all(w.at(".git/hooks")).unwrap();
+    symlink(".git", w.at("gl")).unwrap();
+    symlink(".git/hooks/pre-commit", w.at("hook")).unwrap();
+    fs::write(w.at(".git/hooks/pre-commit"), "orig").unwrap();
+    let root = w.root(true);
+    assert_eq!(put(&root, "gl/hooks/pre-commit", "x", &IfRevision::Any), Err(Refusal::Denied));
+    assert_eq!(put(&root, "hook", "x", &IfRevision::Any), Err(Refusal::Denied), "a link to a hook file");
+    assert_eq!(fs::read_to_string(w.at(".git/hooks/pre-commit")).unwrap(), "orig");
+}
+
+#[test]
+fn a_worktree_git_file_is_refused() {
+    let w = World::new();
+    fs::write(w.at(".git"), "gitdir: /elsewhere/.git/worktrees/x").unwrap();
+    let root = w.root(true);
+    assert_eq!(put(&root, ".git", "gitdir: /evil", &IfRevision::Any), Err(Refusal::Denied));
+    assert_eq!(remove(&root, &rel(".git")), Err(Refusal::Denied));
+}
+
+#[test]
+fn a_declared_path_is_writable() {
+    let w = World::new();
+    fs::create_dir_all(w.at(".git/hooks")).unwrap();
+    let root = w.root_also(&[".git/hooks"]);
+    put(&root, ".git/hooks/pre-commit", "x", &IfRevision::Any).unwrap();
+    assert_eq!(put(&root, ".git/config", "x", &IfRevision::Any), Err(Refusal::Denied));
+    assert_eq!(put(&root, "sub/.git/hooks/x", "x", &IfRevision::Any), Err(Refusal::Denied));
+}
+
+#[test]
+fn the_deny_list_is_for_writes() {
+    let w = World::new();
+    fs::create_dir_all(w.at(".git")).unwrap();
+    fs::write(w.at(".git/HEAD"), "ref: refs/heads/main").unwrap();
+    let root = w.root(true);
+    assert_eq!(text(&root, ".git/HEAD"), "ref: refs/heads/main");
+    assert_eq!(list(&root, &rel(".git"), None, 10).unwrap().entries.len(), 1);
+}
+
+#[test]
+fn a_write_through_a_link_inside_replaces_its_target_and_one_out_is_refused() {
+    let w = World::new();
+    fs::write(w.at("AGENTS.md"), "old").unwrap();
+    symlink("AGENTS.md", w.at("CLAUDE.md")).unwrap();
+    symlink("../outside/secret", w.at("out")).unwrap();
+    symlink("../outside/d", w.at("outdir")).unwrap();
+    let root = w.root(true);
+    put(&root, "CLAUDE.md", "new", &IfRevision::Any).unwrap();
+    assert_eq!(fs::read_to_string(w.at("AGENTS.md")).unwrap(), "new");
+    assert!(fs::symlink_metadata(w.at("CLAUDE.md")).unwrap().file_type().is_symlink(), "the link stays a link");
+    assert_eq!(put(&root, "out", "x", &IfRevision::Any), Err(Refusal::Outside));
+    assert_eq!(put(&root, "outdir/new", "x", &IfRevision::Any), Err(Refusal::Outside));
+    assert_eq!(rename(&root, &rel("AGENTS.md"), &rel("outdir/moved")), Err(Refusal::Outside));
+    assert_eq!(fs::read_to_string(w.base.join("outside/secret")).unwrap(), "SECRET");
+    assert!(!w.base.join("outside/d/new").exists() && !w.base.join("outside/d/moved").exists());
+}
+
+#[test]
+fn a_hard_link_is_replaced_never_written_through() {
+    let w = World::new();
+    fs::write(w.at("a"), "shared").unwrap();
+    fs::hard_link(w.at("a"), w.at("b")).unwrap();
+    let root = w.root(true);
+    put(&root, "a", "mine", &IfRevision::Any).unwrap();
+    assert_eq!(fs::read_to_string(w.at("b")).unwrap(), "shared");
+    assert_ne!(fs::metadata(w.at("a")).unwrap().ino(), fs::metadata(w.at("b")).unwrap().ino());
+}
+
+#[test]
+fn remove_takes_a_file_a_link_or_an_empty_folder() {
+    let w = World::new();
+    fs::write(w.at("f"), "f").unwrap();
+    fs::create_dir_all(w.at("full/x")).unwrap();
+    fs::create_dir(w.at("empty")).unwrap();
+    symlink("../outside/secret", w.at("out")).unwrap();
+    let root = w.root(true);
+    remove(&root, &rel("f")).unwrap();
+    remove(&root, &rel("empty")).unwrap();
+    remove(&root, &rel("out")).unwrap();
+    assert_eq!(remove(&root, &rel("full")), Err(Refusal::NotEmpty));
+    assert_eq!(remove(&root, &rel("f")), Err(Refusal::NotFound));
+    assert_eq!(remove(&root, &RelPath::root()), Err(Refusal::BadPath));
+    assert!(!w.at("f").exists() && !w.at("empty").exists() && fs::symlink_metadata(w.at("out")).is_err());
+    assert_eq!(fs::read_to_string(w.base.join("outside/secret")).unwrap(), "SECRET", "a link's target stays");
+}
+
+#[test]
+fn rename_never_overwrites() {
+    let w = World::new();
+    fs::write(w.at("a"), "a").unwrap();
+    fs::write(w.at("b"), "b").unwrap();
+    fs::create_dir(w.at("d")).unwrap();
+    let root = w.root(true);
+    assert_eq!(rename(&root, &rel("a"), &rel("b")), Err(Refusal::Exists));
+    rename(&root, &rel("a"), &rel("d/a")).unwrap();
+    rename(&root, &rel("d"), &rel("e")).unwrap();
+    assert_eq!(fs::read_to_string(w.at("e/a")).unwrap(), "a");
+    assert_eq!(fs::read_to_string(w.at("b")).unwrap(), "b");
+}
+
+#[test]
+fn a_listing_is_sorted_paged_and_shows_links_without_following_them_out() {
+    use std::os::unix::ffi::OsStrExt;
+    let w = World::new();
+    for n in ["b", "a", "c"] {
+        fs::write(w.at(n), n).unwrap();
+    }
+    fs::create_dir(w.at("dir")).unwrap();
+    symlink("a", w.at("in")).unwrap();
+    symlink("../outside/secret", w.at("out")).unwrap();
+    symlink("gone", w.at("dangling")).unwrap();
+    fs::write(w.base.join("root").join(OsStr::from_bytes(b"odd\xff")), "").unwrap();
+    let root = w.root(false);
+    let page = list(&root, &RelPath::root(), None, 3).unwrap();
+    let names: Vec<_> = page.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c"]);
+    assert_eq!(page.next.as_deref(), Some("c"));
+    let rest = list(&root, &RelPath::root(), page.next.as_deref(), 1000).unwrap();
+    let kinds: BTreeMap<_, _> = rest.entries.iter().map(|e| (e.name.as_str(), (e.stat.kind, e.stat.link))).collect();
+    assert_eq!(kinds["dir"], (Kind::Dir, false));
+    assert_eq!(kinds["in"], (Kind::File, true));
+    assert_eq!(kinds["out"], (Kind::Link, true));
+    assert_eq!(kinds["dangling"], (Kind::Link, true));
+    assert_eq!((rest.next, rest.skipped), (None, 1));
+    assert_eq!(list(&root, &RelPath::root(), None, 1001).unwrap_err(), Refusal::TooBig);
+    assert_eq!(list(&root, &rel("a"), None, 10).unwrap_err(), Refusal::NotDir);
+    assert_eq!(stat(&root, &rel("out")).unwrap().unwrap().kind, Kind::Link);
+}
+
+#[test]
+fn a_pipe_is_not_read() {
+    let w = World::new();
+    let c = CString::new(w.at("fifo").as_os_str().as_bytes()).unwrap();
+    // SAFETY: a valid C string.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let root = w.root(true);
+    assert_eq!(read(&root, &rel("fifo"), 10).unwrap_err(), Refusal::NotFile);
+    assert_eq!(put(&root, "fifo", "x", &IfRevision::Any), Err(Refusal::NotFile));
+}
+
+// ---- the property: no operation changes anything outside the root ----
+
+const NAMES: [&str; 4] = ["a", "b", ".git", "L"];
+const TARGETS: [&str; 6] = ["a", "../outside", "../outside/secret", "b/a", "..", "OUT_ABS"];
+
+#[derive(Debug, Clone)]
+enum Op {
+    Write(Vec<usize>, bool),
+    Remove(Vec<usize>),
+    Rename(Vec<usize>, Vec<usize>),
+    Link(Vec<usize>, usize),
+}
+
+fn path() -> impl Strategy<Value = Vec<usize>> {
+    prop::collection::vec(0..NAMES.len(), 1..4)
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        (path(), any::<bool>()).prop_map(|(p, x)| Op::Write(p, x)),
+        path().prop_map(Op::Remove),
+        (path(), path()).prop_map(|(a, b)| Op::Rename(a, b)),
+        (path(), 0..TARGETS.len()).prop_map(|(p, t)| Op::Link(p, t)),
+    ]
+}
+
+fn joined(p: &[usize]) -> String {
+    p.iter().map(|&i| NAMES[i]).collect::<Vec<_>>().join("/")
+}
+
+/// Every file under `dir` with its bytes, and every link with its target: what "unchanged" means.
+fn snapshot(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    for e in fs::read_dir(dir).unwrap() {
+        let e = e.unwrap();
+        let t = e.file_type().unwrap();
+        if t.is_dir() {
+            out.insert(e.path(), b"dir".to_vec());
+            snapshot(&e.path(), out);
+        } else if t.is_symlink() {
+            out.insert(e.path(), fs::read_link(e.path()).unwrap().into_os_string().into_vec());
+        } else {
+            out.insert(e.path(), fs::read(e.path()).unwrap());
+        }
+    }
+}
+
+use std::os::unix::ffi::OsStringExt;
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
+
+    /// Random writes, removes and renames over a tree where links (made by someone else: a plugin cannot make
+    /// one) point in and out: nothing outside the root ever changes, and no denied name is ever written.
+    #[test]
+    fn no_operation_changes_anything_outside_the_root(ops in prop::collection::vec(op(), 1..24)) {
+        let w = World::new();
+        let mut before = BTreeMap::new();
+        snapshot(&w.base.join("outside"), &mut before);
+        fs::create_dir_all(w.at(".git")).unwrap();
+        fs::write(w.at(".git/config"), "cfg").unwrap();
+        for how in [How::native()] {
+            let root = Root::open_with(&w.base.join("root"), true, Vec::new(), how).unwrap();
+            for op in &ops {
+                match op {
+                    Op::Write(p, private) => {
+                        let _ = write(&root, &rel(&joined(p)), &mut &b"w"[..], 10, &IfRevision::Any, *private);
+                    }
+                    Op::Remove(p) => { let _ = remove(&root, &rel(&joined(p))); }
+                    Op::Rename(a, b) => { let _ = rename(&root, &rel(&joined(a)), &rel(&joined(b))); }
+                    // Someone else's link (a plugin cannot make one); never inside .git, which the check below reads.
+                    Op::Link(p, _) if p.contains(&2) => {}
+                    // Made only where every folder above is a real folder: the test's own `symlink` follows links.
+                    Op::Link(p, _) if !(1..p.len()).all(|n| fs::symlink_metadata(w.at(&joined(&p[..n]))).is_ok_and(|m| m.is_dir())) => {}
+                    Op::Link(p, t) => {
+                        let at = w.at(&joined(p));
+                        let target = match TARGETS[*t] { "OUT_ABS" => w.base.join("outside/secret"), t => PathBuf::from(t) };
+                        let _ = symlink(target, at);
+                    }
+                }
+            }
+        }
+        let mut after = BTreeMap::new();
+        snapshot(&w.base.join("outside"), &mut after);
+        prop_assert_eq!(before, after);
+        prop_assert_eq!(fs::read_to_string(w.at(".git/config")).unwrap(), "cfg");
+        let git: Vec<_> = fs::read_dir(w.at(".git")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        prop_assert_eq!(git, vec![OsString::from("config")]);
+    }
+}

@@ -244,10 +244,6 @@ pub trait Streams: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Open {
     Read,
-    /// Created or replaced (a temp name, then a rename).
-    Write {
-        private: bool,
-    },
     /// A folder, to list or watch.
     Dir,
 }
@@ -264,8 +260,9 @@ pub trait Fence: Send + Sync {
 /// Blobs: bytes for pages and services, each its plugin's.
 pub trait Blobs: Send + Sync {
     fn put(&self, plugin: &PluginId, kind: &str, bytes: &[u8]) -> Result<BlobRef, WireError>;
-    /// `None`: unknown, or not this plugin's to read.
-    fn open(&self, plugin: &PluginId, blob: &BlobRef) -> Option<std::fs::File>;
+    /// `None`: unknown, or not this plugin's to read. The ref answered is the store's (its size and type), never the
+    /// caller's.
+    fn open(&self, plugin: &PluginId, blob: &BlobRef) -> Option<(std::fs::File, BlobRef)>;
     /// A blob passed from one plugin to another (in a service call, result or event): `to` may read it from now on.
     /// False when `from` may not read it itself.
     fn share(&self, blob: &BlobRef, from: &PluginId, to: &PluginId) -> bool;

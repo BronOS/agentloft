@@ -1,1 +1,522 @@
-//! The file calls under a grant. Not built yet.
+//! `ctx.files` through the daemon (ADR 0026): read, write (compare-and-swap by revision), list, stat, remove and rename
+//! beneath a grant's folder, every lookup through the fence (`fence.rs`). These are blocking calls on a [`Root`]; the
+//! handlers run them off the async workers, 16 at a time per host.
+//!
+//! A write is a temporary file beside the target, then a rename beneath the same folder, so a reader never sees half a
+//! file and a hard link is replaced, never written through. A link the plugin names as the target is resolved beneath
+//! the root and the file it leads to is replaced in its own folder (the link stays a link). The deny list is checked on
+//! the resolved path of every name a write touches: the target, both names of a rename, every folder a write creates.
+//!
+//! A revision is a hash of the file's (device, inode, size, mtime, ctime): any write, by the plugin or anyone else,
+//! changes it. The check before the rename leaves a window against a writer outside the daemon (an editor, an agent);
+//! the daemon's own writes to one path take a lock, so two plugin writes never interleave there.
+
+use std::ffi::{CString, OsStr, OsString};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+
+use sha2::{Digest, Sha256};
+
+use super::fence::{Opened, Refusal, RelPath, Root, openat};
+use crate::ports::Time;
+
+/// At most this many entries in one page of a listing.
+pub const LIST_PAGE: usize = 1000;
+
+/// What a name beneath the root is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Dir,
+    /// A link that leaves the grant, dangles or loops: shown, never followed.
+    Link,
+    /// A pipe, socket or device.
+    Other,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::File => "file",
+            Kind::Dir => "dir",
+            Kind::Link => "link",
+            Kind::Other => "other",
+        }
+    }
+}
+
+/// A name's metadata as the wire carries it. `link` is true for a link that resolves inside the grant (then the rest
+/// is its target's) and for one that does not (then `kind` is [`Kind::Link`] and the rest is the link's own).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stat {
+    pub kind: Kind,
+    pub link: bool,
+    /// Bytes; a double, so a file above 4 GiB fits the wire (no 64-bit integers there).
+    pub size: f64,
+    /// RFC 3339, UTC, milliseconds.
+    pub mtime: String,
+    pub revision: String,
+}
+
+/// One entry of a listing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub stat: Stat,
+}
+
+/// A page of a listing: entries sorted by the bytes of their names, `next` the name to pass as `after` for the next
+/// page, `skipped` the names in the folder that are not UTF-8 (the wire cannot carry them).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listing {
+    pub entries: Vec<Entry>,
+    pub next: Option<String>,
+    pub skipped: u32,
+}
+
+/// What a write expects of the file it replaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IfRevision {
+    /// No expectation: create or replace.
+    Any,
+    /// `ifRevision: null`: the name must not exist (an exclusive create).
+    Absent,
+    /// The file must be at this revision now.
+    Is(String),
+}
+
+#[cfg(target_os = "linux")]
+const STAT_FLAGS: libc::c_int = libc::O_PATH;
+#[cfg(not(target_os = "linux"))]
+const STAT_FLAGS: libc::c_int = libc::O_RDONLY | libc::O_NONBLOCK;
+
+const READ_FLAGS: libc::c_int = libc::O_RDONLY | libc::O_NONBLOCK;
+const DIR_FLAGS: libc::c_int = libc::O_DIRECTORY | libc::O_RDONLY;
+
+fn io_refusal(e: io::Error) -> Refusal {
+    Refusal::from_io(&e)
+}
+
+fn c_name(name: &OsStr) -> Result<CString, Refusal> {
+    CString::new(name.as_bytes()).map_err(|_| Refusal::BadPath)
+}
+
+fn fstat(fd: BorrowedFd) -> Result<libc::stat, Refusal> {
+    // SAFETY: a zeroed `stat` is a valid buffer for the call to fill.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid descriptor and buffer.
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err(io_refusal(io::Error::last_os_error()));
+    }
+    Ok(st)
+}
+
+/// `lstat` of one name in an opened folder; `None` when there is no such name.
+fn lstat_at(dir: BorrowedFd, name: &OsStr) -> Result<Option<libc::stat>, Refusal> {
+    let c = c_name(name)?;
+    // SAFETY: as in `fstat`.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid descriptor, C string and buffer.
+    if unsafe { libc::fstatat(dir.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+        let e = io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ENOENT) { Ok(None) } else { Err(io_refusal(e)) };
+    }
+    Ok(Some(st))
+}
+
+fn kind_of(st: &libc::stat) -> Kind {
+    match st.st_mode & libc::S_IFMT {
+        libc::S_IFREG => Kind::File,
+        libc::S_IFDIR => Kind::Dir,
+        libc::S_IFLNK => Kind::Link,
+        _ => Kind::Other,
+    }
+}
+
+/// mtime and ctime in nanoseconds.
+fn times(st: &libc::stat) -> (i64, i64) {
+    (st.st_mtime * 1_000_000_000 + st.st_mtime_nsec, st.st_ctime * 1_000_000_000 + st.st_ctime_nsec)
+}
+
+/// The revision of what `st` describes: any change to the file, or a new file under the name, changes it.
+pub fn revision(st: &libc::stat) -> String {
+    let (mtime, ctime) = times(st);
+    let mut h = Sha256::new();
+    for n in [st.st_dev as i64, st.st_ino as i64, st.st_size, mtime, ctime] {
+        h.update(n.to_le_bytes());
+    }
+    h.finalize()[..12].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn stat_of(st: &libc::stat, link: bool) -> Stat {
+    let (mtime, _) = times(st);
+    Stat {
+        kind: kind_of(st),
+        link,
+        size: st.st_size as f64,
+        mtime: Time(mtime.div_euclid(1_000_000)).rfc3339(),
+        revision: revision(st),
+    }
+}
+
+/// Opens a regular file for reading. Refused when it is not a regular file, or bigger than `max` bytes (caps refuse,
+/// never cut).
+pub fn read(root: &Root, rel: &RelPath, max: u64) -> Result<(File, Stat), Refusal> {
+    let opened = root.open_at(rel, READ_FLAGS)?;
+    let st = fstat(opened.fd.as_fd())?;
+    if kind_of(&st) != Kind::File {
+        return Err(Refusal::NotFile);
+    }
+    if st.st_size as u64 > max {
+        return Err(Refusal::TooBig);
+    }
+    Ok((File::from(opened.fd), stat_of(&st, false)))
+}
+
+/// A name's metadata, `None` when there is no such name. A link is resolved beneath the root.
+pub fn stat(root: &Root, rel: &RelPath) -> Result<Option<Stat>, Refusal> {
+    if rel.is_root() {
+        let opened = root.open_at(rel, DIR_FLAGS)?;
+        return Ok(Some(stat_of(&fstat(opened.fd.as_fd())?, false)));
+    }
+    let (dir, leaf) = root.parent(rel)?;
+    entry_stat(root, &dir, &leaf, rel)
+}
+
+fn entry_stat(root: &Root, dir: &Opened, leaf: &OsStr, rel: &RelPath) -> Result<Option<Stat>, Refusal> {
+    let Some(st) = lstat_at(dir.fd.as_fd(), leaf)? else { return Ok(None) };
+    if kind_of(&st) != Kind::Link {
+        return Ok(Some(stat_of(&st, false)));
+    }
+    match root.open_at(rel, STAT_FLAGS) {
+        Ok(target) => Ok(Some(stat_of(&fstat(target.fd.as_fd())?, true))),
+        Err(Refusal::Outside | Refusal::NotFound | Refusal::Loop | Refusal::NotDir) => {
+            Ok(Some(Stat { kind: Kind::Link, ..stat_of(&st, true) }))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// One page of a folder's entries after `after` (by the bytes of the names), at most `limit` (above
+/// [`LIST_PAGE`]: refused).
+pub fn list(root: &Root, rel: &RelPath, after: Option<&str>, limit: usize) -> Result<Listing, Refusal> {
+    if limit > LIST_PAGE {
+        return Err(Refusal::TooBig);
+    }
+    let dir = root.open_at(rel, DIR_FLAGS)?;
+    let mut names = read_names(dir.fd.as_fd())?;
+    names.sort();
+    let mut skipped = 0;
+    let mut entries = Vec::new();
+    let mut next = None;
+    for name in names {
+        let Some(text) = name.to_str() else {
+            skipped += 1;
+            continue;
+        };
+        if after.is_some_and(|a| text.as_bytes() <= a.as_bytes()) {
+            continue;
+        }
+        if entries.len() == limit {
+            next = entries.last().map(|e: &Entry| e.name.clone());
+            break;
+        }
+        let Some(stat) = entry_stat(root, &dir, &name, &rel.join(&name))? else { continue };
+        entries.push(Entry { name: text.to_string(), stat });
+    }
+    Ok(Listing { entries, next, skipped })
+}
+
+/// The names in an opened folder, without `.` and `..`.
+fn read_names(dir: BorrowedFd) -> Result<Vec<OsString>, Refusal> {
+    // A duplicate, because `closedir` closes the descriptor it was given.
+    // SAFETY: a valid descriptor; the duplicate is handed to `fdopendir`, which owns it from then on.
+    let dup = unsafe { libc::fcntl(dir.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+    if dup < 0 {
+        return Err(io_refusal(io::Error::last_os_error()));
+    }
+    // SAFETY: `dup` is a fresh descriptor of a folder.
+    let stream = unsafe { libc::fdopendir(dup) };
+    if stream.is_null() {
+        let e = io::Error::last_os_error();
+        // SAFETY: `fdopendir` failed, so `dup` is still ours to close.
+        unsafe { libc::close(dup) };
+        return Err(io_refusal(e));
+    }
+    // SAFETY: `stream` is valid; reading starts from the folder's beginning.
+    unsafe { libc::rewinddir(stream) };
+    let mut names = Vec::new();
+    loop {
+        // SAFETY: `stream` is valid until `closedir` below.
+        let entry = unsafe { libc::readdir(stream) };
+        if entry.is_null() {
+            break;
+        }
+        // SAFETY: `d_name` is a NUL-terminated name inside the entry `readdir` returned.
+        let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) };
+        let bytes = name.to_bytes();
+        if bytes != b"." && bytes != b".." {
+            names.push(OsStr::from_bytes(bytes).to_os_string());
+        }
+    }
+    // SAFETY: closes the stream and `dup` with it.
+    unsafe { libc::closedir(stream) };
+    Ok(names)
+}
+
+/// Writes `src` (at most `max` bytes, else refused and nothing changed) to `rel`, making missing folders, as
+/// `if_revision` allows; answers the new revision. `private` makes the file (and the folders it makes) the person's
+/// alone (0600, 0700); otherwise a replaced file keeps its permission bits (never set-id), a new one is 0644.
+pub fn write(
+    root: &Root,
+    rel: &RelPath,
+    src: &mut dyn Read,
+    max: u64,
+    if_revision: &IfRevision,
+    private: bool,
+) -> Result<String, Refusal> {
+    if !root.writable() {
+        return Err(Refusal::ReadOnly);
+    }
+    let (parent, leaf) = rel.split_leaf().ok_or(Refusal::NotFile)?;
+    let dir = ensure_dir(root, &parent, private)?;
+    let (dir, leaf) = real_target(root, dir, leaf, rel)?;
+    root.check_write(&dir.real.join(&leaf))?;
+    let _guard = lock(root, &dir.real.join(&leaf));
+    let now = lstat_at(dir.fd.as_fd(), &leaf)?;
+    if let Some(st) = &now
+        && kind_of(st) != Kind::File
+        && kind_of(st) != Kind::Link
+    {
+        return Err(Refusal::NotFile);
+    }
+    match (if_revision, &now) {
+        (IfRevision::Any, _) => {}
+        (IfRevision::Absent, Some(_)) => return Err(Refusal::Exists),
+        (IfRevision::Absent, None) => {}
+        (IfRevision::Is(want), Some(st)) if revision(st) == *want => {}
+        (IfRevision::Is(_), _) => return Err(Refusal::Stale),
+    }
+    let mode = if private {
+        0o600
+    } else {
+        // `st_mode` is 32 bits on Linux and 16 on macOS.
+        #[allow(clippy::unnecessary_cast)]
+        now.as_ref().filter(|st| kind_of(st) == Kind::File).map_or(0o644, |st| st.st_mode as u32 & 0o777)
+    };
+    let temp = OsString::from(format!(".al-{:016x}.tmp", rand::random::<u64>()));
+    debug_assert!(own_temp(temp.to_str().unwrap_or_default()));
+    let fd = openat(
+        dir.fd.as_fd(),
+        &temp,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        0o600,
+    )
+    .map_err(io_refusal)?;
+    let done = fill(fd, src, max, mode).and_then(|()| {
+        let exclusive = matches!(if_revision, IfRevision::Absent);
+        rename_at(dir.fd.as_fd(), &temp, dir.fd.as_fd(), &leaf, exclusive)
+    });
+    if let Err(r) = done {
+        let _ = unlink_at(dir.fd.as_fd(), &temp, false);
+        return Err(r);
+    }
+    let st = lstat_at(dir.fd.as_fd(), &leaf)?.ok_or(Refusal::Failed)?;
+    Ok(revision(&st))
+}
+
+/// Copies `src` into the temporary file, at most `max` bytes, then sets its mode and makes it durable.
+/// An open file's metadata (an outside read's revision and size).
+pub fn stat_file(file: &File) -> Result<Stat, Refusal> {
+    let st = fstat(file.as_fd())?;
+    if kind_of(&st) != Kind::File {
+        return Err(Refusal::NotFile);
+    }
+    Ok(stat_of(&st, false))
+}
+
+/// Whether a name is one of the daemon's own temporary files, a write in progress (a watch does not report them).
+pub fn own_temp(name: &str) -> bool {
+    name.len() == 24
+        && name.starts_with(".al-")
+        && name.ends_with(".tmp")
+        && name[4..20].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn fill(fd: OwnedFd, src: &mut dyn Read, max: u64, mode: u32) -> Result<(), Refusal> {
+    let mut file = File::from(fd);
+    let copied = io::copy(&mut src.take(max + 1), &mut file).map_err(io_refusal)?;
+    if copied > max {
+        return Err(Refusal::TooBig);
+    }
+    file.flush().map_err(io_refusal)?;
+    // SAFETY: a valid descriptor.
+    if unsafe { libc::fchmod(file.as_raw_fd(), mode as libc::mode_t) } != 0 {
+        return Err(io_refusal(io::Error::last_os_error()));
+    }
+    file.sync_all().map_err(io_refusal)
+}
+
+/// A folder beneath the root, made (with every missing folder above it) when it does not exist. Every folder it makes
+/// passes the deny list.
+fn ensure_dir(root: &Root, rel: &RelPath, private: bool) -> Result<Opened, Refusal> {
+    match root.open_at(rel, DIR_FLAGS) {
+        Err(Refusal::NotFound) => {}
+        other => return other,
+    }
+    let (parent, leaf) = rel.split_leaf().ok_or(Refusal::NotFound)?;
+    let above = ensure_dir(root, &parent, private)?;
+    root.check_write(&above.real.join(leaf))?;
+    let c = c_name(leaf)?;
+    // SAFETY: a valid descriptor and C string.
+    if unsafe { libc::mkdirat(above.fd.as_raw_fd(), c.as_ptr(), if private { 0o700 } else { 0o755 }) } != 0 {
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::EEXIST) {
+            return Err(io_refusal(e));
+        }
+    }
+    root.open_at(rel, DIR_FLAGS)
+}
+
+/// Where a write to `leaf` in `dir` really lands: the name itself, or, when it is a link, the file it leads to beneath
+/// the root, in that file's own folder.
+fn real_target(root: &Root, dir: Opened, leaf: &OsStr, rel: &RelPath) -> Result<(Opened, OsString), Refusal> {
+    match lstat_at(dir.fd.as_fd(), leaf)? {
+        Some(st) if kind_of(&st) == Kind::Link => {
+            let target = root.open_at(rel, STAT_FLAGS)?;
+            if kind_of(&fstat(target.fd.as_fd())?) != Kind::File {
+                return Err(Refusal::NotFile);
+            }
+            let (parent, name) = target.real.split_leaf().ok_or(Refusal::NotFile)?;
+            let name = name.to_os_string();
+            Ok((root.open_at(&parent, DIR_FLAGS)?, name))
+        }
+        _ => Ok((dir, leaf.to_os_string())),
+    }
+}
+
+/// Removes a file, a link (never what it leads to) or an empty folder.
+pub fn remove(root: &Root, rel: &RelPath) -> Result<(), Refusal> {
+    if !root.writable() {
+        return Err(Refusal::ReadOnly);
+    }
+    let (dir, leaf) = root.parent(rel)?;
+    root.check_write(&dir.real.join(&leaf))?;
+    let _guard = lock(root, &dir.real.join(&leaf));
+    let st = lstat_at(dir.fd.as_fd(), &leaf)?.ok_or(Refusal::NotFound)?;
+    unlink_at(dir.fd.as_fd(), &leaf, kind_of(&st) == Kind::Dir)
+}
+
+/// Renames `from` to `to` beneath the same root; never over an existing name.
+pub fn rename(root: &Root, from: &RelPath, to: &RelPath) -> Result<(), Refusal> {
+    if !root.writable() {
+        return Err(Refusal::ReadOnly);
+    }
+    let (from_dir, from_leaf) = root.parent(from)?;
+    let (to_dir, to_leaf) = root.parent(to)?;
+    root.check_write(&from_dir.real.join(&from_leaf))?;
+    root.check_write(&to_dir.real.join(&to_leaf))?;
+    lstat_at(from_dir.fd.as_fd(), &from_leaf)?.ok_or(Refusal::NotFound)?;
+    rename_at(from_dir.fd.as_fd(), &from_leaf, to_dir.fd.as_fd(), &to_leaf, true)
+}
+
+fn unlink_at(dir: BorrowedFd, name: &OsStr, folder: bool) -> Result<(), Refusal> {
+    let c = c_name(name)?;
+    let flags = if folder { libc::AT_REMOVEDIR } else { 0 };
+    // SAFETY: a valid descriptor and C string.
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), flags) } != 0 {
+        return Err(io_refusal(io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// `renameat`; `exclusive` never replaces an existing name (`RENAME_NOREPLACE`, `RENAME_EXCL` on macOS).
+fn rename_at(
+    from_dir: BorrowedFd,
+    from: &OsStr,
+    to_dir: BorrowedFd,
+    to: &OsStr,
+    exclusive: bool,
+) -> Result<(), Refusal> {
+    let (a, b) = (c_name(from)?, c_name(to)?);
+    #[cfg(target_os = "linux")]
+    // SAFETY: valid descriptors and C strings.
+    let r = unsafe {
+        let flags = if exclusive { libc::RENAME_NOREPLACE } else { 0 };
+        libc::renameat2(from_dir.as_raw_fd(), a.as_ptr(), to_dir.as_raw_fd(), b.as_ptr(), flags)
+    };
+    #[cfg(target_os = "macos")]
+    // SAFETY: valid descriptors and C strings.
+    let r = unsafe {
+        let flags = if exclusive { libc::RENAME_EXCL } else { 0 };
+        libc::renameatx_np(from_dir.as_raw_fd(), a.as_ptr(), to_dir.as_raw_fd(), b.as_ptr(), flags)
+    };
+    if r != 0 {
+        return Err(io_refusal(io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// The daemon's own writes to one path, one at a time: a striped lock keyed by the root and the resolved name.
+fn lock(root: &Root, real: &RelPath) -> parking_lot::MutexGuard<'static, ()> {
+    static STRIPES: [parking_lot::Mutex<()>; 64] = [const { parking_lot::Mutex::new(()) }; 64];
+    let mut h = Sha256::new();
+    h.update(root.real().as_os_str().as_bytes());
+    for n in real.names() {
+        h.update(b"/");
+        h.update(n.as_bytes());
+    }
+    STRIPES[h.finalize()[0] as usize % STRIPES.len()].lock()
+}
+
+impl From<Kind> for agentloft_protocol::FileKind {
+    fn from(k: Kind) -> agentloft_protocol::FileKind {
+        match k {
+            Kind::File => agentloft_protocol::FileKind::File,
+            Kind::Dir => agentloft_protocol::FileKind::Dir,
+            Kind::Link => agentloft_protocol::FileKind::Link,
+            Kind::Other => agentloft_protocol::FileKind::Other,
+        }
+    }
+}
+
+impl From<Stat> for agentloft_protocol::FileStat {
+    fn from(s: Stat) -> agentloft_protocol::FileStat {
+        let link = (s.link && s.kind != Kind::Link).then_some(true);
+        agentloft_protocol::FileStat { kind: s.kind.into(), size: s.size, mtime: s.mtime, revision: s.revision, link }
+    }
+}
+
+impl From<Listing> for agentloft_protocol::HostFilesListResult {
+    fn from(l: Listing) -> agentloft_protocol::HostFilesListResult {
+        let entries = l
+            .entries
+            .into_iter()
+            .map(|e| agentloft_protocol::FileEntry {
+                name: e.name,
+                kind: e.stat.kind.into(),
+                size: e.stat.size,
+                mtime: e.stat.mtime,
+                link: (e.stat.link && e.stat.kind != Kind::Link).then_some(true),
+            })
+            .collect();
+        agentloft_protocol::HostFilesListResult { entries, next: l.next, skipped: (l.skipped > 0).then_some(l.skipped) }
+    }
+}
+
+impl IfRevision {
+    /// The wire's `ifRevision`: absent is any, `null` absent, a string that revision.
+    pub fn from_wire(v: Option<Option<String>>) -> IfRevision {
+        match v {
+            None => IfRevision::Any,
+            Some(None) => IfRevision::Absent,
+            Some(Some(r)) => IfRevision::Is(r),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;
