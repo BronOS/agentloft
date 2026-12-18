@@ -306,6 +306,32 @@ fn placements_follow_the_plugin() {
     assert!(w.d.placements_of(&a()).is_empty());
 }
 
+/// An update closes every placement of the plugin, in every project it is still on in: the new code's views start
+/// afresh. Its backend hears `closed { how: "plugin" }` on each handle.
+#[test]
+fn an_update_closes_all_of_a_plugins_placements() {
+    let w = world();
+    let folder = w.root.path().join("b");
+    std::fs::create_dir_all(&folder).unwrap();
+    let q = w.d.add(folder).unwrap().id;
+    record(&w.d, &[&w.p, &q]);
+    let in_p = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap();
+    let mut in_q_params = open(&w, ViewHost::Tab, None);
+    in_q_params.project = Some(q.clone());
+    let in_q = w.views.open(&key(), in_q_params).unwrap();
+    w.views.updated(&a());
+    assert!(w.d.placements_of(&a()).is_empty(), "none left, though it is still on in both");
+    let heard = calls(&w);
+    for sub in [in_p.sub, in_q.sub] {
+        assert!(
+            heard
+                .iter()
+                .any(|c| matches!(c, CallPayload::Signal { sub: s, data } if *s == sub && data == &closed("plugin"))),
+            "{sub:?}"
+        );
+    }
+}
+
 fn host_status(state: agentloft_protocol::HostState, restarts: u32) -> agentloft_protocol::HostStatus {
     agentloft_protocol::HostStatus {
         project: None,
@@ -502,6 +528,35 @@ async fn a_late_run_end_keeps_the_next_runs_handles() {
         tokio::task::yield_now().await;
     }
     assert_eq!(w.views.list(&key(), None, None)[0].sub, Some(taken), "the new run's handle stays");
+}
+
+/// A placement's handle is taken once per run, however many callers ask at once: they all get the same sub, and no
+/// other sub is left open (one added and dropped would never be signalled). A stress test: it may pass by luck
+/// before the fix, but never fails after it.
+#[test]
+fn concurrent_takes_of_one_handle_leave_one_sub() {
+    for _ in 0..50 {
+        let w = world();
+        let opened = w.views.open(&key(), open(&w, ViewHost::Tab, Some("k"))).unwrap();
+        w.hosts.new_run(&key());
+        let subs = w.hosts.subs(&key()).unwrap();
+        let barrier = std::sync::Barrier::new(8);
+        let got: Vec<SubId> = std::thread::scope(|s| {
+            let takers: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        w.views.list(&key(), None, None)[0].sub.expect("a handle")
+                    })
+                })
+                .collect();
+            takers.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(got.iter().all(|s| *s == got[0]), "one handle: {got:?}");
+        let open: Vec<u32> = (1..=8).filter(|n| subs.is_open(SubId(*n))).collect();
+        assert_eq!(open, vec![got[0].0], "no other sub left open");
+        let _ = opened;
+    }
 }
 
 /// A listed placement carries the handle open gives (row 37): the same sub while it is open, a sub of the new run

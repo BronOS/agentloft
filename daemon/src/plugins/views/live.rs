@@ -573,6 +573,21 @@ impl Live {
         }
     }
 
+    /// Closes `plugin`'s placements outside `keep` (its settings pages too with `settings`); its backend hears
+    /// `closed { how: "plugin" }`, and the guests who saw one hear it go.
+    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>, settings: bool) {
+        let saw: BTreeSet<PlacementId> =
+            self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
+        let mut closed = self.placements.close_plugin(plugin, keep);
+        if settings {
+            closed.extend(self.placements.forget_settings(plugin));
+        }
+        for r in closed {
+            self.gone(&r, "plugin", saw.contains(&r.id));
+        }
+        self.prune_tickets();
+    }
+
     fn key_of(&self, id: PlacementId) -> Option<HostKey> {
         let r = self.placements.placement(id)?;
         let record = self.records.plugin(&r.plugin)?;
@@ -600,7 +615,25 @@ impl Live {
         }
         let subs = self.hosts.subs(by).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "the backend stopped"))?;
         let sub = subs.add(|| {}).ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no subscription ids left"))?;
-        self.inner().subs.insert(id, Handle { key: by.clone(), sub, run: Arc::downgrade(&subs) });
+        // Checked again under the lock: a caller that took this run's handle meanwhile wins, and the sub added here
+        // goes, so no sub is left open that nothing would ever signal.
+        let theirs = {
+            let mut inner = self.inner();
+            let current = inner.subs.get(&id).filter(|h| {
+                &h.key == by && h.run.upgrade().is_some_and(|run| Arc::ptr_eq(&run, &subs)) && subs.is_open(h.sub)
+            });
+            match current {
+                Some(h) => Some(h.sub),
+                None => {
+                    inner.subs.insert(id, Handle { key: by.clone(), sub, run: Arc::downgrade(&subs) });
+                    None
+                }
+            }
+        };
+        if let Some(theirs) = theirs {
+            subs.remove(sub);
+            return Ok((theirs, false));
+        }
         Ok((sub, true))
     }
 
@@ -724,16 +757,11 @@ impl Views for Live {
     fn removed(&self, plugin: &PluginId) {
         let record = self.records.plugin(plugin);
         let keep = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
-        let saw: BTreeSet<PlacementId> =
-            self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
-        let mut closed = self.placements.close_plugin(plugin, &keep);
-        if record.is_none() {
-            closed.extend(self.placements.forget_settings(plugin));
-        }
-        for r in closed {
-            self.gone(&r, "plugin", saw.contains(&r.id));
-        }
-        self.prune_tickets();
+        self.close_plugin(plugin, &keep, record.is_none());
+    }
+
+    fn updated(&self, plugin: &PluginId) {
+        self.close_plugin(plugin, &BTreeSet::new(), true);
     }
 
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
