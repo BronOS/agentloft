@@ -305,6 +305,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         }),
     };
     let state = Arc::new(State::new(spawner, ports));
+    tokio::spawn(handlers::plugin::manage::keep_index_fresh(Arc::downgrade(&state)));
     domains.wire(open.clone(), state.live_status());
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);

@@ -4,7 +4,7 @@
 use agentloft_protocol::{ErrorCode, PluginId, SettingChange, WireError};
 use serde_json::{Value, json};
 
-use super::super::storage::tests::{Rig, rig, rig_with};
+use super::super::storage::tests::{Rig, rig, rig_full, rig_with};
 use crate::plugins::git::tests::Repo;
 use crate::plugins::ports::Registry as _;
 
@@ -277,4 +277,27 @@ async fn the_daily_look_applies_a_revocation_while_an_owner_is_connected() {
     assert!(super::index_tick(&r.state).await);
     assert!(r.plugins.record(&id).is_none(), "the revocation stopped it");
     assert!(!super::index_tick(&r.state).await, "fresh: no second fetch");
+}
+
+/// Views that give `dev.t.one` a standing settings view.
+struct SettingsViews;
+
+impl crate::plugins::ports::Views for SettingsViews {
+    fn shown_projects(&self) -> std::collections::BTreeSet<agentloft_protocol::ProjectId> {
+        Default::default()
+    }
+    fn removed(&self, _: &PluginId) {}
+    fn settings_view(&self, plugin: &PluginId) -> Option<agentloft_protocol::PlacementId> {
+        (plugin.0 == "dev.t.one").then_some(agentloft_protocol::PlacementId(9))
+    }
+}
+
+#[tokio::test]
+async fn the_list_names_a_plugins_settings_view() {
+    let r = rig_full(&["one", "two"], false, None, Some(std::sync::Arc::new(SettingsViews)));
+    let list = r.call(&owner(), "plugin.list", json!({})).await.unwrap();
+    let view =
+        |id: &str| list["plugins"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["settingsView"].clone();
+    assert_eq!(view("dev.t.one"), 9);
+    assert_eq!(view("dev.t.two"), Value::Null, "none when its manifest has none");
 }

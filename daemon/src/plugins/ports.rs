@@ -309,6 +309,10 @@ pub trait Views: Send + Sync {
     fn shown_projects(&self) -> BTreeSet<ProjectId>;
     /// A plugin was disabled or removed: its placements close.
     fn removed(&self, plugin: &PluginId);
+    /// The plugin's standing settings view, when its manifest has one hosted in settings.
+    fn settings_view(&self, _plugin: &PluginId) -> Option<agentloft_protocol::PlacementId> {
+        None
+    }
 }
 
 // ---- secrets ----------------------------------------------------------------------------------------------------

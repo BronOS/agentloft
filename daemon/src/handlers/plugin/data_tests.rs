@@ -128,6 +128,16 @@ pub(crate) fn rig(names: &[&str]) -> Rig {
 
 /// [`rig`], with the secret store locked from the start (its key gone while secrets remain) when `locked`.
 pub(crate) fn rig_with(names: &[&str], locked: bool, index_url: Option<String>) -> Rig {
+    rig_full(names, locked, index_url, None)
+}
+
+/// [`rig_with`], with these views in place of the stand-in.
+pub(crate) fn rig_full(
+    names: &[&str],
+    locked: bool,
+    index_url: Option<String>,
+    views: Option<Arc<dyn crate::plugins::ports::Views>>,
+) -> Rig {
     let data = tempfile::tempdir().unwrap();
     if locked {
         use crate::plugins::secret_store::{KEY_FILE, KeyFile, Namespace, SecretKey};
@@ -163,6 +173,9 @@ pub(crate) fn rig_with(names: &[&str], locked: bool, index_url: Option<String>) 
         p.plugins.registry = p2;
         p.plugins.hosts = h2;
         p.plugins.knobs = Arc::new(crate::plugins::knobs::Knobs { index_url, ..Default::default() });
+        if let Some(views) = views {
+            p.plugins.views = views;
+        }
     });
     d.wire(f.fanout.clone(), f.state.live_status());
     let mut projects = Vec::new();

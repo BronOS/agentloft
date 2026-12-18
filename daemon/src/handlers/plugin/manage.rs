@@ -40,7 +40,7 @@ const ANSWER: Duration = Duration::from_secs(10);
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     r.add::<PluginList>(|s, _, _| {
         let m = manager(s).map_err(HandlerError)?;
-        let plugins = m.installed().iter().filter_map(|row| info(&m, row)).collect();
+        let plugins = m.installed().iter().filter_map(|row| info(s, &m, row)).collect();
         Ok(PluginListResult { plugins, secrets: secrets_info(&m) })
     });
     r.add::<PluginEnable>(|s, caller, p| {
@@ -402,7 +402,7 @@ fn approve(
             ("source", describe(&row.source).into()),
         ],
     );
-    let info = info(&m, &row).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
+    let info = info(s, &m, &row).ok_or_else(|| HandlerError::failed("the plugin was not kept"))?;
     crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info.clone() });
     Ok(PluginApproveResult { plugin: info })
 }
@@ -584,7 +584,7 @@ pub(super) fn changed(s: &State, m: &Plugins, plugin: &PluginId) {
 }
 
 fn changed_info(s: &State, m: &Plugins, plugin: &PluginId) {
-    if let Some(info) = m.row(plugin).as_ref().and_then(|row| info(m, row)) {
+    if let Some(info) = m.row(plugin).as_ref().and_then(|row| info(s, m, row)) {
         crate::ports::broadcast::<PluginChanged>(s.fanout.as_ref(), &PluginChangedData { plugin: info });
     }
 }
@@ -598,7 +598,7 @@ fn secrets_info(m: &Plugins) -> SecretsInfo {
 }
 
 /// An installed plugin as the owner sees it; none for a removed one.
-pub(super) fn info(m: &Plugins, row: &PluginRow) -> Option<PluginInfo> {
+pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow) -> Option<PluginInfo> {
     let (manifest, _) = row.manifest.as_ref()?;
     let state = match row.state {
         RowState::Ok => PluginState::Ok,
@@ -658,7 +658,7 @@ pub(super) fn info(m: &Plugins, row: &PluginRow) -> Option<PluginInfo> {
         hosts,
         permissions: crate::plugins::words::permissions(manifest),
         grants,
-        settings_view: None,
+        settings_view: s.plugins.views.settings_view(&row.id),
         setup,
         data: Some(data),
     })
