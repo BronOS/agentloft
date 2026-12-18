@@ -82,7 +82,8 @@ The conventions of `ctx`:
 **Who asked.** Every handler gets a `From` (the person, a guest, an agent's `aloft`, another plugin), set by the
 daemon. While a handler runs, every `ctx` call it makes, across `await`, timers and promise chains, carries its
 cause, so the daemon can treat a click-driven `links.open` as the person's. `ctx.origin()` returns that `From`, or
-`null` for the plugin's own work. **This is cooperative**: it helps a well-meaning plugin act as the person asked; it
+`null` for the plugin's own work. A service call another plugin makes for a guest arrives with that plugin as the
+principal and `from.guest` set to the guest's access: your calls for it are narrowed as for that guest. **This is cooperative**: it helps a well-meaning plugin act as the person asked; it
 is no fence against a hostile one, and the daemon never trusts it for access.
 
 **Open enums.** Types marked `@open` (`Principal`, `StopReason`, `ActionTarget`, `CloseHow`, …) may gain members in a

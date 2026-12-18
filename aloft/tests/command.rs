@@ -34,7 +34,13 @@ impl Drop for Folder {
 
 /// A daemon in this process on `data`; its socket.
 async fn start_daemon(data: &Path) -> PathBuf {
-    let config = agentloft_daemon::parse_args(["--port".to_string(), "0".to_string()]).unwrap();
+    // The pinned Deno the daemon's own tests use (scripts/fetch-deno), named by the test knob: an in-process
+    // daemon finds none beside the test binary.
+    let deno = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/runtime/deno");
+    let deno = deno.canonicalize().unwrap_or_else(|e| panic!("{}: {e}: run scripts/fetch-deno", deno.display()));
+    let knobs = json!({ "denoPath": deno }).to_string();
+    let args = ["--port", "0", "--plugin-test", &knobs].map(str::to_string);
+    let config = agentloft_daemon::parse_args(args).unwrap();
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
     let spawner = agentloft_daemon::state::Spawner {
         backend: Some(std::sync::Arc::new(agentloft_daemon::terminal::pty::PortablePtyBackend)),
@@ -121,7 +127,6 @@ async fn a_name_no_plugin_has_falls_to_usage() {
 
 /// What a plugin's command prints reaches the terminal inert: no clipboard write, no planted link.
 #[tokio::test]
-#[ignore = "needs a running plugin backend (the in-process daemon looks for Deno beside the test binary)"]
 async fn a_plugin_command_runs_and_its_output_is_inert() {
     let w = World::new().await;
     let m = manifest("dev.al.echo", "1.0.0", json!({"contributes": {"commands": [{"name": "echo", "summary": "s"}]}}));
