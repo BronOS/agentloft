@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
 import { ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
+import { guardFrameFocus } from './frameFocus.ts'
 
 afterEach(cleanup)
 
@@ -119,6 +120,40 @@ describe('a view frame', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
     await act(async () => {})
     expect(v.iframe()).not.toBeNull()
+  })
+
+  it('a page that takes the keyboard twice without the person’s click is paused, until Show it again', async () => {
+    const off = guardFrameFocus()
+    try {
+      const v = await mount()
+      // The frame layer's slot, which the guard watches.
+      v.container.classList.add('vframe')
+      const term = document.createElement('textarea')
+      document.body.append(term)
+      term.focus()
+      // The page focuses itself from its own script, the pointer nowhere near it.
+      const grab = async () => {
+        v.iframe()!.focus()
+        await act(async () => {
+          dispatchEvent(new FocusEvent('blur'))
+          await new Promise((r) => setTimeout(r, 5))
+        })
+        expect(document.activeElement).toBe(term)
+      }
+      // Once: a page focusing its own field as it loads. The keys go back; the page stays.
+      await grab()
+      expect(v.iframe()).not.toBeNull()
+      await grab()
+      expect(v.iframe()).toBeNull()
+      expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('paused')
+      expect(screen.getByText('Reviewer’s page was paused')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Show it again' }))
+      await act(async () => {})
+      expect(v.iframe()).not.toBeNull()
+      term.remove()
+    } finally {
+      off()
+    }
   })
 
   it('a title with markup is text', async () => {

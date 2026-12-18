@@ -7,6 +7,15 @@
 
 const FRAME = '.vframe iframe'
 
+/** Who hears of a frame whose page took the focus on its own: its view pauses it. */
+const grabbed = new Set<(frame: HTMLIFrameElement) => void>()
+
+/** Hear of each page that took the focus without the person's move, after the window took it back. */
+export function onFrameGrab(fn: (frame: HTMLIFrameElement) => void): () => void {
+  grabbed.add(fn)
+  return () => void grabbed.delete(fn)
+}
+
 /** The one frame this window itself is moving the focus into, for that one move. */
 let given: HTMLIFrameElement | null = null
 
@@ -48,6 +57,7 @@ export function guardFrameFocus(doc: Document = document): () => void {
     a.blur()
     win.focus()
     if (was?.isConnected) was.focus()
+    for (const fn of grabbed) fn(a)
   }
   // The focus leaving this document for a frame: the window blurs the first time, and the element that had it always
   // loses it (the window may not blur again while it is already the frame's).
