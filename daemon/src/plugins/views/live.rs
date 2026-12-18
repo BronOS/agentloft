@@ -226,6 +226,10 @@ impl Live {
 }
 
 impl Views for Live {
+    fn holder(&self, ticket: &str) -> Option<(crate::access::Identity, PluginId)> {
+        self.tickets.holder(ticket)
+    }
+
     fn shown_projects(&self) -> BTreeSet<ProjectId> {
         let shown: Vec<PlacementId> = {
             let inner = self.inner();
