@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use agentloft_protocol::paths::{PluginDirs, plugin_dirs};
 use agentloft_protocol::{Access, ErrorCode, Manifest, PluginId, PluginSource, ProjectId, ValidateOptions, WireError};
@@ -89,6 +89,8 @@ pub struct Install {
 }
 
 pub struct Plugins {
+    /// Itself, for [`Registry::manager`].
+    me: Weak<Plugins>,
     store: Arc<Store>,
     records: Arc<dyn PluginRecords>,
     model: Arc<dyn Model>,
@@ -130,7 +132,8 @@ impl Plugins {
             .read(|c| Ok((rows::load(c)?, rows::load_picks(c)?)))
             .map_err(|e| format!("the plugin rows: {e}"))?;
         let dirs = plugin_dirs(&deps.data);
-        let p = Arc::new(Plugins {
+        let p = Arc::new_cyclic(|me| Plugins {
+            me: me.clone(),
             store: deps.store.clone(),
             records: deps.records.clone(),
             model: deps.model.clone(),
@@ -569,6 +572,10 @@ impl Registry for Plugins {
 
     fn changes(&self) -> watch::Receiver<u64> {
         self.ticks.subscribe()
+    }
+
+    fn manager(&self) -> Option<Arc<Plugins>> {
+        self.me.upgrade()
     }
 }
 
