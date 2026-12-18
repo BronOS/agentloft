@@ -39,24 +39,38 @@ describe('ctx', () => {
     const { rpc, ctx } = setup()
     let done!: () => void
     const finished = new Promise<void>((r) => (done = r))
+    let leftBehind!: () => void
+    let laterOrigin: unknown = 'unset'
+    const after = new Promise<void>((r) => (leftBehind = r))
     ctx.actions.on('save', async () => {
       await ctx.storage.app.get('after-await')
+      await new Promise<void>((resolve) =>
+        setTimeout(() => {
+          void ctx.secrets.get('in-a-timer').then(() =>
+            Promise.resolve()
+              .then(() => ctx.settings.get())
+              .then(() => resolve()),
+          )
+        }, 1),
+      )
+      // Work the handler leaves behind: it runs after the answer, so it acts as the plugin itself.
       setTimeout(() => {
-        void ctx.secrets.get('in-a-timer').then(() =>
-          Promise.resolve()
-            .then(() => ctx.settings.get())
-            .then(done),
-        )
-      }, 1)
+        laterOrigin = ctx.origin()
+        void ctx.notify('later').then(leftBehind)
+      }, 20)
+      done()
     })
     const call = rpc.invoke('action', { action: 'save', target: { project: 'p1' } })
     await call.reply
     await finished
+    await after
     await ctx.projects.list() // the plugin's own work, outside any handler
     const byMethod = (m: string) => rpc.of(m)[0]!
     assert.equal(byMethod('host.storage.get').for, call.id, 'across an await')
-    assert.equal(byMethod('host.secrets.get').for, call.id, 'in a timer')
+    assert.equal(byMethod('host.secrets.get').for, call.id, 'in a timer while the handler runs')
     assert.equal(byMethod('host.settings.get').for, call.id, 'down a promise chain')
+    assert.equal(rpc.calls.at(-2)!.for, undefined, 'a timer that fires after the handler answered: no cause')
+    assert.equal(laterOrigin, null, 'and there origin() is the plugin itself')
     assert.equal(byMethod('host.projects.list').for, undefined, 'outside a handler: no cause')
     assert.equal(ctx.origin(), null)
   })
