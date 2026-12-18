@@ -356,6 +356,10 @@ pub struct NoticeShowData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub placement: Option<PlacementId>,
+    /// The project the notice is about: a client shows it only in that project's windows. None: every window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
 }
 
 event!(NoticeShow, "notice.show", "A plugin's notice, in this client.", Connected, NoticeShowData, |_d| Target::None);

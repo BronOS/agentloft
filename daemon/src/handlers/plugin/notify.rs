@@ -23,8 +23,13 @@ pub fn register(r: &mut Router<State>) {
             e.retry_ms = Some(10_000);
             return Err(HandlerError(e));
         }
-        let data =
-            NoticeShowData { plugin: key.plugin, text, level: p.level.unwrap_or(NoticeLevel::Info), placement: None };
+        let data = NoticeShowData {
+            plugin: key.plugin,
+            text,
+            level: p.level.unwrap_or(NoticeLevel::Info),
+            placement: None,
+            project: p.project.clone(),
+        };
         match p.client {
             // One window: that connection only, when it is an owner's and still open; nowhere else.
             Some(client) => {

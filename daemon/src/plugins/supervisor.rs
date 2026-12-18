@@ -1156,8 +1156,13 @@ pub fn announce(
                     "Its backend stopped after {} crashes within 5 minutes. Restart it from its page.",
                     MAX_CRASHES + 1
                 );
-                let notice =
-                    NoticeShowData { plugin: change.plugin.clone(), text, level: NoticeLevel::Error, placement: None };
+                let notice = NoticeShowData {
+                    plugin: change.plugin.clone(),
+                    text,
+                    level: NoticeLevel::Error,
+                    placement: None,
+                    project: None,
+                };
                 crate::ports::broadcast::<NoticeShow>(fanout.as_ref(), &notice);
             }
         }
