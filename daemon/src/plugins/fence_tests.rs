@@ -341,6 +341,41 @@ fn the_port_holds_the_data_folder_from_its_start() {
     assert!(none.root(&g).is_err(), "fails closed");
 }
 
+/// The outside read compares by identity too: the data folder moved from outside is refused under its new name.
+#[test]
+fn the_outside_read_refuses_the_held_data_folder_under_any_name() {
+    let w = World::new();
+    let data = w.at("x/sub/data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("local-token"), "TOKEN").unwrap();
+    fs::write(w.at("x/note"), "n").unwrap();
+    let fence = port(data.clone());
+    assert!(fence.outside(&w.at("x/note")).is_ok(), "a file beside it");
+    fs::rename(w.at("x/sub"), w.at("x/sub2")).unwrap();
+    assert!(fence.outside(&w.at("x/sub2/data/local-token")).is_err(), "the token under its new name");
+}
+
+/// A held data folder that is gone (removed, perhaps to be made again under the same name) leaves nothing to compare
+/// against: every lookup, every root and the outside read are refused.
+#[test]
+fn with_the_held_data_folder_gone_every_lookup_is_refused() {
+    let w = World::new();
+    let data = w.at("x/data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(w.at("note"), "n").unwrap();
+    let fence = port(data.clone());
+    let g = crate::plugins::ports::Granted { path: w.root(), write: true, also: vec![] };
+    let root = fence.root(&g).unwrap();
+    assert!(root.open_at(&rel("note"), READ).is_ok());
+    fs::remove_dir(&data).unwrap();
+    fs::create_dir(&data).unwrap();
+    assert_eq!(root.open_at(&rel("note"), READ).err(), Some(Refusal::Outside), "a root taken before");
+    assert!(root.check_write(&rel("new")).is_err());
+    assert!(fence.root(&g).is_err(), "a new root");
+    assert!(fence.open(&g, Path::new("note"), crate::plugins::ports::Open::Read).is_err());
+    assert!(fence.outside(&w.at("note")).is_err(), "the outside read");
+}
+
 /// A home behind a link (`/home` → `/var/home`) and a linked data folder: refused under the resolved names too, since
 /// the real path of what was opened is spelled the resolved way.
 #[test]

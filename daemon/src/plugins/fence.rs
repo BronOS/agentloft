@@ -140,10 +140,9 @@ impl OutsideRoots {
 
 impl super::ports::Fence for FencePort {
     fn root(&self, g: &super::ports::Granted) -> Result<Root, agentloft_protocol::WireError> {
-        // No data folder held (it did not open when the port was made): nothing to compare against, so no root.
-        if self.held.is_empty() {
-            return Err(Refusal::Failed.wire());
-        }
+        // No data folder held (it did not open when the port was made, or it is gone): nothing to compare against, so
+        // no root.
+        self.held.check().map_err(Refusal::wire)?;
         let data = self.outside_roots().data_spellings();
         granted(g).and_then(|root| root.never_held(data, self.held.clone())).map_err(Refusal::wire)
     }
@@ -174,7 +173,10 @@ impl super::ports::Fence for FencePort {
     }
 
     fn outside(&self, path: &Path) -> Result<OwnedFd, agentloft_protocol::WireError> {
-        Ok(self.outside_roots().open(path, cfg!(target_os = "macos")).map_err(Refusal::wire)?.0.into())
+        self.held.check().map_err(Refusal::wire)?;
+        let (file, real) = self.outside_roots().open(path, cfg!(target_os = "macos")).map_err(Refusal::wire)?;
+        self.held.refuse_file(&file, &real).map_err(Refusal::wire)?;
+        Ok(file.into())
     }
 }
 
@@ -468,6 +470,44 @@ impl Held {
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
     }
+
+    /// Whether every folder held is still there: a removed folder has no links left, and one made again under its
+    /// name is another folder, so nothing would compare.
+    fn present(&self) -> bool {
+        self.dirs.iter().all(|d| {
+            // SAFETY: `st` is written by fstat on success; the descriptor is open.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            (unsafe { libc::fstat(d.as_raw_fd(), &mut st) }) == 0 && st.st_nlink > 0
+        })
+    }
+
+    /// Refuses unless the folders are held and all still there.
+    pub fn check(&self) -> Result<(), Refusal> {
+        if self.is_empty() || !self.present() {
+            return Err(Refusal::Outside);
+        }
+        Ok(())
+    }
+
+    /// Refuses a file opened outside every grant (`real` its real path) when the data folder is any folder above it,
+    /// by identity: its folder, opened again by that path, must still hold that very file (else refused).
+    pub fn refuse_file(&self, file: &File, real: &Path) -> Result<(), Refusal> {
+        self.check()?;
+        let (id, _) = id_of(file.as_fd())?;
+        let (Some(parent), Some(name)) = (real.parent(), real.file_name()) else { return Err(Refusal::Outside) };
+        let c = CString::new(parent.as_os_str().as_bytes()).map_err(|_| Refusal::BadPath)?;
+        // SAFETY: a valid C string; the descriptor is owned below.
+        let fd = unsafe { libc::open(c.as_ptr(), HOLD) };
+        if fd < 0 {
+            return Err(Refusal::Outside);
+        }
+        // SAFETY: just opened, owned by nobody else.
+        let folder = unsafe { OwnedFd::from_raw_fd(fd) };
+        match id_at(folder.as_fd(), name)? {
+            Some((now, _)) if now == id => walk_up(folder.as_fd(), &self.ids, None),
+            _ => Err(Refusal::Outside),
+        }
+    }
 }
 
 /// How a folder is opened only to be named or walked through.
@@ -566,6 +606,9 @@ impl Root {
     /// As [`Root::never`], against the data folder `held` open since the daemon's start (the fence port's): the
     /// identity compared is that folder's, never whatever its spelled path names now.
     pub fn never_held(mut self, data: Vec<PathBuf>, held: std::sync::Arc<Held>) -> Result<Root, Refusal> {
+        if !held.is_empty() {
+            held.check()?;
+        }
         self.never = data;
         self.never_held = held;
         self.refuse_never(&RelPath::root())?;
@@ -581,6 +624,7 @@ impl Root {
         if self.never_held.is_empty() {
             return Ok(());
         }
+        self.never_held.check()?;
         let (id, dir) = id_of(opened.fd.as_fd())?;
         if dir {
             return walk_up(opened.fd.as_fd(), &self.never_held.ids, Some(self.root_id));
@@ -599,6 +643,7 @@ impl Root {
         if self.never_held.is_empty() {
             return Ok(());
         }
+        self.never_held.check()?;
         let Some((parent, leaf)) = real.split_leaf() else { return Ok(()) };
         let folder = self.open_beneath(&parent, HOLD)?;
         // Nothing is written in the data folder by a name no spelling matches.

@@ -60,6 +60,8 @@ pub struct Hub {
 
 /// The most stream-fed blocking work the daemon runs at once ([`Hub::stream_fed`]).
 pub const STREAM_FED_MAX: usize = 128;
+/// The most of those one plugin holds at once.
+pub const STREAM_FED_PER_PLUGIN: usize = 32;
 
 /// A plugin's open keys: the same key answers the terminal it opened.
 pub type TerminalKeys = std::sync::Mutex<

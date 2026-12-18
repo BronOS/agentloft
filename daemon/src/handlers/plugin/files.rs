@@ -38,6 +38,9 @@ pub const STREAM_GRACE: std::time::Duration = crate::plugins::link::STALL;
 
 static IN_FLIGHT: LazyLock<Slots> = LazyLock::new(|| Slots::new(FILES_IN_FLIGHT));
 static WATCHES: LazyLock<Slots> = LazyLock::new(|| Slots::new(watch::WATCH_MAX));
+/// Each plugin's share of the daemon's places for stream-fed work.
+static STREAM_FED_PER_PLUGIN_SLOTS: LazyLock<Slots> =
+    LazyLock::new(|| Slots::new(crate::plugins::hub::STREAM_FED_PER_PLUGIN));
 
 pub fn register(r: &mut Router<State>) {
     r.add_later::<HostFilesRead>(Limit::DEFAULT, |s, call, p| {
@@ -212,20 +215,29 @@ pub(super) struct Bridge {
     rt: tokio::runtime::Handle,
     until: tokio::time::Instant,
     _place: tokio::sync::OwnedSemaphorePermit,
+    _mine: crate::plugins::fetch::Slot,
 }
 
 impl Bridge {
     /// The backend's stream `id`, on the current runtime (call it from the async handler, before going to a blocking
     /// thread); refused `busy` when the daemon already runs as much stream-fed work as it allows.
     pub fn open(s: &State, key: &HostKey, id: StreamId, until: tokio::time::Instant) -> Result<Bridge, WireError> {
-        let place = s.plugins.stream_fed.clone().try_acquire_owned().map_err(|_| {
-            let mut e = WireError::new(ErrorCode::Limited, "the daemon is reading as many streams as it allows")
-                .because("busy");
+        let busy = |message: &str| {
+            let mut e = WireError::new(ErrorCode::Limited, message).because("busy");
             e.retry_ms = Some(100);
             e
-        })?;
+        };
+        let mine = STREAM_FED_PER_PLUGIN_SLOTS
+            .try_take(&key.plugin.0)
+            .ok_or_else(|| busy("this plugin is sending as many streams as it may"))?;
+        let place = s
+            .plugins
+            .stream_fed
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| busy("the daemon is reading as many streams as it allows"))?;
         let src = s.plugins.streams.receive(key, id)?;
-        Ok(Bridge { src, rt: tokio::runtime::Handle::current(), until, _place: place })
+        Ok(Bridge { src, rt: tokio::runtime::Handle::current(), until, _place: place, _mine: mine })
     }
 }
 
