@@ -48,7 +48,7 @@ h2 { font-size: var(--al-text-s); text-transform: uppercase; letter-spacing: .05
   <li><a href="screens/main.html?open=quick"><b>Quick terminal (Ctrl+`)</b><span>hide it: it keeps running, the bar says so; Ctrl+D ends it</span></a></li>
   <li><a href="screens/settings.html#p/mail"><b>Settings: a page per plugin, project vs global</b><span>Mail’s account set for harbor-api only, the rest for all projects</span></a></li>
   <li><a href="screens/settings.html?reset=1#plugins/discover"><b>Install from the marketplace</b><span>Calendar: permissions, on in harbor-api, connect, check it works, back to the window</span></a></li>
-  <li><a href="screens/main.html?open=reply"><b>The latest reply</b><span>select text, add a note, send: it waits while the agent works</span></a></li>
+  <li><a href="screens/main.html?open=reply"><b>The latest reply</b><span>the agent’s last reply over the window, to read and copy (Step 3.4: notes come later)</span></a></li>
 </ul>
 
 <h2>Step 3.2: tabs, splits, overlays, keys</h2>
@@ -65,6 +65,19 @@ h2 { font-size: var(--al-text-s); text-transform: uppercase; letter-spacing: .05
   <li><a href="screens/settings.html?reset=1#keyboard"><b>Settings › Keyboard</b><span>a scheme per kind of computer, every key by area, the browser’s stand-ins, entry shortcuts</span></a></li>
   <li><a href="screens/settings.html?open=agent&amp;effort=high#newtab"><b>A New tab menu entry</b><span>agent, model and effort; where it opens; a shortcut</span></a></li>
   <li><a href="screens/settings.html#appearance"><b>Overlay size</b><span>one setting: 100, 90, 80, 70 or 60 percent</span></a></li>
+</ul>
+
+<h2>Step 3.4: agents (for approval)</h2>
+<ul class="flows">
+  <li><a href="screens/main.html?send=pick"><b>Send to agent</b><span>Mail asks; core’s popover shows the text and this project’s agents with their status; Send is armed after a second; the popover never takes the keyboard</span></a></li>
+  <li><a href="screens/main.html?send=wait"><b>The send waits</b><span>the agent is working: the text goes in when it waits for you; Don’t send drops it</span></a></li>
+  <li><a href="screens/main.html?send=delivered"><b>Delivered, dropped, refused</b><span>each send ends once, and the plugin hears it (also ?send=dropped, ?send=refused)</span></a></li>
+  <li><a href="screens/main.html?send=none"><b>No agent to send to</b><span>start one from the popover</span></a></li>
+  <li><a href="screens/main.html?note=unknown"><b>An agent’s plugin stopped</b><span>status unknown, why, Restart plugin (also: the plugin off, no status yet)</span></a></li>
+  <li><a href="screens/main.html?note=queued"><b>Texts waiting for an agent</b><span>from whom, and Don’t send them</span></a></li>
+  <li><a href="screens/main.html?note=resuming"><b>After a restart</b><span>resuming the session; and when it did not resume</span></a></li>
+  <li><a href="screens/main.html?note=isolated&amp;sel=t14"><b>An isolated agent</b><span>started from a guest’s work: a shield on its tab and a chip over its text</span></a></li>
+  <li><a href="screens/main.html?open=reply&amp;newer=1"><b>The latest reply</b><span>Latest reply’s view in core’s frame: read, copy, and a newer reply waiting</span></a></li>
 </ul>
 
 <h2>Step 3.3: plugins (for approval)</h2>

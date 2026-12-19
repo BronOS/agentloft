@@ -57,6 +57,16 @@
   .rule { display: grid; grid-template-columns: 1fr 24px 1fr auto; gap: 8px; align-items: center; padding: 8px 14px; }
   .rule + .rule { border-top: 1px solid var(--al-border); }
   .rule .arrow { color: var(--al-fg-subtle); text-align: center; }
+  /* reply: the agent's Markdown, at a reading width */
+  .md { padding: 18px 32px 48px; line-height: 1.6; font-size: var(--al-text-m); }
+  .md > * { max-width: 70ch; margin-inline: auto; }
+  .md p, .md ol { margin-block: 0 12px; }
+  .md h2 { font-size: var(--al-text-m); font-weight: 600; margin-block: 20px 8px; }
+  .md ol { padding-left: 22px; }
+  .md code { font-family: var(--al-font-mono); font-size: 12.5px; background: var(--al-surface-2); padding: 1px 4px; border-radius: 4px; }
+  .md pre { font: 12.5px/1.5 var(--al-font-mono); background: var(--al-term-bg); color: var(--al-term-fg); padding: 12px; border-radius: var(--al-radius-m); overflow: auto; }
+  .md pre code { background: none; padding: 0; }
+  .newer { margin: 8px 12px 0; }
 </style>
 </head>
 <body>
@@ -153,7 +163,37 @@ if (v === 'mail') {
     <li class="al-row" aria-selected="true" tabindex="0"><div class="al-row-main"><span class="al-row-title">Deploy window moved to Thursday</span><span class="al-row-meta">ops-team · 09:12</span></div></li>
     <li class="al-row" tabindex="0"><div class="al-row-main"><span class="al-row-title">Re: webhook retries</span><span class="al-row-meta">Sam · yesterday</span></div></li>
     <li class="al-row" tabindex="0"><div class="al-row-main"><span class="al-row-title">Invoice for November</span><span class="al-row-meta">billing@example.com · Mon</span></div></li></ul>
-    <div style="padding:10px;border-top:1px solid var(--al-border);display:flex;gap:8px"><button class="al-small">Mark read</button></div>`)
+    <div style="padding:10px;border-top:1px solid var(--al-border);display:flex;gap:8px"><button class="al-small al-primary" id="send">Send to agent…</button><button class="al-small">Mark read</button></div>`)
+  // view.sendToAgent(): core's popover takes it from here; the page only learns that the person sent it or not.
+  document.getElementById('send').onclick = () => act({ type: 'al-send', text: 'Deploy window moved to Thursday\n\nFrom ops-team, 09:12:\nThe deploy window for harbor-api moved from Wednesday 14:00 to Thursday 10:00. Please hold merges to main after Wednesday noon, and say in #deploys if that blocks you.' })
+}
+
+if (v === 'reply') {
+  // Latest reply (agentloft.reply): the adapter's Markdown for this terminal's last turn, drawn by the page. Read and
+  // Copy only in 3.4. A newer reply shows a line to load it; the page never reloads under the person's eyes.
+  document.body.className = 'reply'
+  H(`<div class="bar"><span class="al-muted">The reply of 12:05</span><span class="sp"></span><button class="al-small" id="copy">Copy as Markdown</button></div>
+  <div class="al-notice newer" data-tone="info" role="status" hidden><div class="al-notice-text"><b>A newer reply came at 12:09</b><div class="al-notice-actions"><button class="al-small" id="newer">Show it</button></div></div></div>
+  <article class="grow md">
+    <p>Done. Retries now back off and stop after the fifth failure.</p>
+    <h2>What changed</h2>
+    <ol>
+      <li><code>deliver.ts</code>: the delay is <code>500 ms × 2^attempt</code>, capped at 30 s, with ±20% jitter so two workers don’t retry in lockstep.</li>
+      <li>After <code>MAX_ATTEMPTS</code> (5) the delivery is marked <code>dead</code> and <code>webhook.dead</code> is emitted.</li>
+      <li>The config key is read as <code>maxAttempts</code>, as the reviewer pointed out.</li>
+    </ol>
+    <pre><code>pnpm test src/webhooks
+ ✓ deliver.test.ts (12)
+ ✗ ordering.test.ts (1 of 1 failed)</code></pre>
+    <h2>Two questions</h2>
+    <ol>
+      <li>12 of 13 tests pass. The one that fails expects deliveries in order, which retries break. Serialize per endpoint, or drop the ordering promise?</li>
+      <li>Should a dead delivery page someone, or only show in the dashboard?</li>
+    </ol>
+  </article>`)
+  document.getElementById('copy').onclick = () => act({ type: 'al-copy', text: document.querySelector('.md').innerText })
+  if (q.get('newer')) document.querySelector('.newer').hidden = false
+  document.getElementById('newer').onclick = () => { document.querySelector('.newer').hidden = true; document.querySelector('.bar .al-muted').textContent = 'The reply of 12:09'; document.querySelector('.md').innerHTML = '<p>Serialized per endpoint: deliveries to one URL now wait for the one before. 13 of 13 tests pass.</p>' }
 }
 
 if (v === 'rules') {

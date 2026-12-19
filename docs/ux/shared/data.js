@@ -188,8 +188,9 @@ window.MOCK = (() => {
       blurb: 'Your inbox in a panel; send a message to an agent.', caps: ['Connect to the mail servers of the accounts you add', 'Keep account passwords in agentloft’s secret store', 'Show notifications'], settings: true },
     { id: 'team', name: 'Team', by: 'agentloft', version: '2.0.1', scope: 'project', icon: 'room', installed: true, on: ['harbor', 'lumen'],
       blurb: 'Rooms where agents and you talk; a lead and members.', caps: ['Send text to agents through the send gate', 'Run rooms'], settings: true },
-    { id: 'reply', name: 'Reply notes', by: 'agentloft', version: '1.0.4', scope: 'app', icon: 'bubble', installed: true, on: ['harbor', 'lumen', 'tide', 'field'],
-      blurb: 'A button over the terminal: the agent’s latest reply, to select, note and send back.', caps: ['Read the latest reply of agents in this project', 'Send text to agents through the send gate'], settings: true },
+    // Step 3.4: bundled (agentloft.reply), built on the public API only. Read and Copy; notes come in a later version.
+    { id: 'reply', name: 'Latest reply', by: 'agentloft', version: '1.0.0', scope: 'app', icon: 'note', installed: true, on: ['harbor', 'lumen', 'tide', 'field'],
+      blurb: 'A button on an agent’s terminal: its latest reply, to read and copy.', caps: ['Read the latest reply of agents in this project'], settings: true },
     { id: 'speak', name: 'Speak', by: 'example-labs', version: '0.4.0', scope: 'app', icon: 'mic', installed: true, on: ['harbor', 'lumen', 'tide', 'field'],
       blurb: 'Reads replies aloud.', caps: ['Connect to the voice service you choose', 'Play audio'], settings: true },
     { id: 'picks', name: 'Quick picks', by: 'example-labs', version: '3.1.0', scope: 'app', icon: 'bolt', installed: true, on: ['harbor', 'lumen', 'tide', 'field'], globalOnly: true,
