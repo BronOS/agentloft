@@ -26,6 +26,10 @@ export default definePlugin({
       },
     })
 
+    // It watches agents for as long as agentloft runs: a watch does not keep a backend up, and an idle stop would drop
+    // the hidden state, so the button would come back on every terminal.
+    await ctx.lifecycle.hold('Watches agents for their latest replies')
+
     // No button anywhere until a terminal is known to have a reply.
     await ctx.actions.update(ACTION, { hidden: true })
     replies.setKinds(await ctx.agents.kinds())
@@ -49,10 +53,18 @@ export default definePlugin({
       }
     })
 
+    // Pages opened before this backend started again: each view's key names its terminal.
+    for (const v of await ctx.views.list({ view: VIEW }).catch(() => [])) {
+      const terminal = Number(/^terminal-(\d+)$/.exec(v.key ?? '')?.[1])
+      if (!Number.isInteger(terminal)) continue
+      replies.opened(v.placement, terminal)
+      void v.closed.then(() => replies.closed(v.placement))
+    }
+
+    // The windows' pages, for posting a newer reply. A placement is forgotten only when its view closes: a list
+    // without it may be one taken before any window attached.
     await ctx.views.watch(VIEW, (list) => {
       pages = list
-      const live = new Set(list.map((p) => p.placement))
-      for (const placement of [...replies.views.keys()]) if (!live.has(placement)) replies.closed(placement)
     })
 
     // A page asks for its reply: the one of the terminal its view was opened for, never one the page names.
