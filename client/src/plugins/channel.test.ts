@@ -137,6 +137,17 @@ describe('what a page sends', () => {
     r.ch.close()
   })
 
+  it('reads a page’s ask to send a text to an agent: its text and the agent it suggests, both optional', () => {
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent' } })).toEqual({ t: 'act', id: 3, act: { kind: 'sendToAgent' } })
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'hi', to: 12 } })).toEqual({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'hi', to: 12 } })
+    // 64 KiB of UTF-8 at most, as the daemon takes; a text past it, or a `to` that is no terminal id, is dropped.
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'é'.repeat(32 * 1024) } })).not.toBeNull()
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'é'.repeat(32 * 1024 + 1) } })).toBeNull()
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 7 } })).toBeNull()
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', to: 'webhooks' } })).toBeNull()
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', to: -1 } })).toBeNull()
+  })
+
   it('drops what it does not know', () => {
     expect(readPage({ t: 'press', action: 'x' })).toBeNull()
     expect(readPage({ t: 'msg', data: 1, req: 7 })).toEqual({ t: 'msg', data: 1, req: 7 })

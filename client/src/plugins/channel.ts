@@ -52,8 +52,12 @@ export type ToPage =
   | { t: 'esc' }
   | { t: 'done'; id: number; error?: PageError }
 
-/** An effect a page asks the client for. It runs at once only right after the person's own click. */
-export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string }
+/** An effect a page asks the client for. It runs at once only right after the person's own click. `sendToAgent` only
+ * opens core's popover: the person picks the agent and presses Send there, so it needs no click in the page. */
+export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string } | { kind: 'sendToAgent'; text?: string; to?: number }
+
+/** An effect the daemon rules on and sends back to this window: every act but sending to an agent. */
+export type EffectAct = Exclude<Act, { kind: 'sendToAgent' }>
 
 /** What a page may send on the port, once checked. */
 export type FromPage =
@@ -72,6 +76,10 @@ export const MAX_HEIGHT = 100_000
 
 /** The most text a page may ask to copy (the message cap). */
 export const MAX_COPY = 1024 * 1024
+
+/** The most text a page may ask to send to an agent, in bytes of UTF-8: what the daemon takes in one send. */
+export const MAX_SEND = 64 * 1024
+const utf8 = new TextEncoder()
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 const MODS = ['ctrl', 'alt', 'shift', 'meta'] as const
@@ -112,6 +120,12 @@ export function readPage(x: unknown): FromPage | null {
       if (a.kind === 'open' && typeof a.url === 'string') return { t: 'act', id: x.id as number, act: { kind: 'open', url: a.url } }
       if (a.kind === 'copy' && typeof a.text === 'string' && a.text.length <= MAX_COPY)
         return { t: 'act', id: x.id as number, act: { kind: 'copy', text: a.text } }
+      if (a.kind === 'sendToAgent') {
+        const text = a.text === undefined ? undefined : typeof a.text === 'string' && a.text.length <= MAX_SEND && utf8.encode(a.text).length <= MAX_SEND ? a.text : null
+        const to = a.to === undefined ? undefined : wireId(a.to) ? (a.to as number) : null
+        if (text === null || to === null) return null
+        return { t: 'act', id: x.id as number, act: { kind: 'sendToAgent', ...(text !== undefined ? { text } : {}), ...(to !== undefined ? { to } : {}) } }
+      }
       return null
     }
     default:
