@@ -383,6 +383,33 @@ dialog.pal::backdrop { background: rgb(0 0 0 / .25); }
   .sp-send.arming::after { content: ''; position: absolute; inset: 0; background: rgb(255 255 255 / .24); transform-origin: left; animation: sp-arm 1s linear forwards; }
 }
 @keyframes sp-arm { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  /* Step 3.4: the + menu's agent states, the first-start approval, Agent and model…. A held row keeps its place and
+     its focus; its mark dims and its hint says why, with an icon, not only a colour. */
+  .al-mi.ag-held .al-am { opacity: 0.55; }
+  .al-mi.ag-held .al-hint { display: inline-flex; align-items: center; gap: 4px; color: var(--al-fg-muted); }
+  .al-mi.ag-held .al-hint svg { width: 12px; height: 12px; color: var(--al-status-needs-you); }
+  .al-mi.ag-held[data-state='off'] .al-hint svg { color: var(--al-fg-subtle); }
+  .al-chip.ag-new { height: 18px; padding: 0 6px; margin-left: 6px; font-size: 11px; color: var(--al-fg); background: var(--al-accent-soft); border-color: transparent; }
+  .al-am.more { background: none; border: 1px dashed var(--al-border-strong); }
+  .al-am.lg { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; }
+  .ag-head { display: flex; align-items: center; gap: 10px; }
+  .ag-head > div { display: grid; gap: 2px; }
+  .ag-head small { color: var(--al-fg-muted); font-size: var(--al-text-s); }
+  /* The plain-words list, as in Settings › Plugins (shared/manifests.js). */
+  .perms { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .perms li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 8px; border-radius: var(--al-radius-s); }
+  .perms li > svg.al-i { margin-top: 1px; color: var(--al-fg-subtle); }
+  .perms .pw { display: grid; gap: 1px; min-width: 0; }
+  .perms small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .perms code { font: 500 12px var(--al-font-mono); padding: 0 3px; border-radius: 3px; background: var(--al-surface-3); }
+  .perms li[data-tone='run'] { background: color-mix(in srgb, var(--al-status-needs-you) 10%, transparent); }
+  .perms li[data-tone='run'] > svg.al-i { color: var(--al-status-needs-you); }
+  .perms li[data-tone='run'] .pt { font-weight: 600; }
+  .perms li[data-tone='run'] small { color: var(--al-fg-muted); }
+  .start-form { display: grid; gap: 12px; }
+  .start-form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .start-form .chk { display: flex; align-items: center; gap: 8px; font-size: var(--al-text-m); }
+  .start-form .al-help { margin-top: -6px; }
 </style>
 </head>
 <body>
@@ -413,6 +440,7 @@ dialog.pal::backdrop { background: rgb(0 0 0 / .25); }
 </div>
 <script src="../shared/data.js"></script>
 <script src="../shared/kit.js"></script>
+<script src="../shared/manifests.js"></script>
 <script>
 const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, toast, reviewStrip, params, M } = UI
 const win = document.getElementById('win')
@@ -431,8 +459,9 @@ const P33 = [['Views', 'main.html?sel=v1'], ['Loading', 'main.html?sel=v1&vstate
 const IS33 = [...params.keys()].some((k) => ['sel', 'vstate', 'ask', 'p33', 'dock'].includes(k)) || ['review', 'file', 'palette', 'acts', 'dirty'].includes(params.get('open'))
 // Step 3.4's agent screens: the Send to agent popover, the notices beside an agent's terminal, the latest reply.
 const P34 = [['Send: pick', 'main.html?send=pick'], ['Waiting', 'main.html?send=wait'], ['Delivered', 'main.html?send=delivered'], ['Dropped', 'main.html?send=dropped'], ['Refused', 'main.html?send=refused'], ['No agent', 'main.html?send=none'],
-  ['Plugin stopped', 'main.html?note=unknown'], ['Plugin off', 'main.html?note=off'], ['No status yet', 'main.html?note=nostatus'], ['Queued', 'main.html?note=queued'], ['Resuming', 'main.html?note=resuming'], ['Did not resume', 'main.html?note=resumefail'], ['Isolated', 'main.html?note=isolated'], ['Latest reply', 'main.html?open=reply'], ['Newer reply', 'main.html?open=reply&newer=1']]
-const IS34 = params.has('send') || params.has('note') || params.has('a34') || params.get('open') === 'reply'
+  ['Plugin stopped', 'main.html?note=unknown'], ['Plugin off', 'main.html?note=off'], ['No status yet', 'main.html?note=nostatus'], ['Queued', 'main.html?note=queued'], ['Resuming', 'main.html?note=resuming'], ['Did not resume', 'main.html?note=resumefail'], ['Isolated', 'main.html?note=isolated'], ['Latest reply', 'main.html?open=reply'], ['Newer reply', 'main.html?open=reply&newer=1'],
+  ['+ menu', 'main.html?open=plus&a34=1'], ['Not installed, not signed in', 'main.html?open=plus&claude=missing&codex=signin'], ['Off here', 'main.html?open=plus&codex=off'], ['A third agent', 'main.html?open=plus&kite=new'], ['First start', 'main.html?open=approve&codex=approve'], ['Agent and model…', 'main.html?open=start'], ['Settings › Agents', 'settings.html?reset=1#agents']]
+const IS34 = ['send', 'note', 'a34', 'claude', 'codex', 'kite', 'signin'].some((k) => params.has(k)) || ['reply', 'start', 'approve'].includes(params.get('open'))
 document.getElementById('review').replaceWith(IS34
   ? reviewStrip({ page: 'Agents (3.4)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 window', 'main.html'], ...P34].map(([l, u]) => h('a', { href: u, 'aria-current': location.search === u.slice(9) ? 'page' : null }, l))) })
   : IS33
@@ -861,6 +890,7 @@ function closeMember(id) {
 // ── Terminal text ──
 const pre = (lines) => { const p = h('pre', { class: 'al-term', tabindex: '0' }); for (const [c, x] of lines) p.append(c ? h('span', { class: c }, x) : x, '\n'); return p }
 function linesFor(t) {
+  if (t.lines) return t.lines
   const A = M.agents[t.kind]
   if (t.status === 'starting') return [['dim', `Starting ${A.label}${t.model ? ` (${t.model})` : ''}…`]]
   if (t.status === 'needs-you') return [['dim', `╭─ ${A.label} ─ ${t.title} ─────────────────────────────╮`], ['', ''], ['user', '> rebuild the docs bundle and check the links'], ['', ''], ['', '● Bash(rm -rf dist/docs && pnpm docs:build)'], ['dim', '  ╭──────────────────────────────────────────────────╮'], ['', '  │ Do you want to run this command?                 │'], ['prompt', '  │ ❯ 1. Yes                                         │'], ['', '  │   2. No, and tell Claude what to do differently  │'], ['dim', '  ╰──────────────────────────────────────────────────╯']]
@@ -1145,17 +1175,27 @@ if (!GUEST) wireMenu(document.getElementById('projBtn'), projMenu)
 const openFolder = dialog({ id: 'open-dlg', title: 'Open a project', wide: 460, body: [h('div', { class: 'al-field' }, h('label', { for: 'of' }, 'Folder on This Mac'), h('input', { id: 'of', value: '~/code/', autofocus: true }))], foot: [h('button', { onclick: () => openFolder.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => openFolder.close() }, 'Open')] })
 
 // ── + : the New tab menu. Each entry opens where it says (a tab, a split, a panel, an overlay). ──
+// Step 3.4: an agent entry shows its adapter's state. A row that cannot start as it is stays in its place, says why
+// in its hint, and choosing it opens the way out (Settings › Agents at that row, or the first-start approval).
+const ADAPTER = Object.fromEntries(M.adapters.map((a) => [a.id, a]))
+const SHORT = { missing: 'not installed', signin: 'not signed in', off: 'off here', approve: '' }
 const plusMenu = makeMenu('plus-menu', 'New tab', M.plusMenu.map((e) => {
   if (e.section) return h('div', { class: 'al-menu-cap' }, e.section)
   if (e.sep) return h('hr')
   if (e.edit) return mi({ onclick: () => (location.href = 'settings.html#newtab') }, icon('pen'), h('span', { class: 'al-lbl' }, e.label))
-  if (e.more) return null
-  return mi({ onclick: () => openEntry(e) }, agentMark(e.kind), h('span', { class: 'al-lbl' }, e.label), h('span', { class: 'al-hint' }, e.place && e.place !== 'tab' ? M.PLACES[e.place].replace('Split beside', 'split').toLowerCase() : e.hint), e.key ? h('span', { class: 'al-key' }, e.key) : null)
+  if (e.more) return mi({ onclick: () => openStart() }, h('span', { class: 'al-am more', 'aria-hidden': 'true' }, '…'), h('span', { class: 'al-lbl' }, e.label))
+  const a = ADAPTER[e.kind]; const why = a && SHORT[a.state]
+  return mi({ class: `al-mi${why ? ' ag-held' : ''}`, 'data-state': a?.state, onclick: () => openEntry(e) }, agentMark(e.kind), h('span', { class: 'al-lbl' }, e.label), e.fresh ? h('span', { class: 'al-chip ag-new' }, 'New') : null,
+    h('span', { class: 'al-hint' }, why ? [icon(a.state === 'off' ? 'power' : 'warn'), why] : (e.place && e.place !== 'tab' ? M.PLACES[e.place].replace('Split beside', 'split').toLowerCase() : e.hint)), e.key ? h('span', { class: 'al-key' }, e.key) : null)
 }).filter(Boolean))
 document.body.append(plusMenu)
 document.getElementById('plusBtn').append(icon('plus'))
 wireMenu(document.getElementById('plusBtn'), plusMenu)
 function openEntry(e) {
+  const a = ADAPTER[e.kind]
+  if (a && ['missing', 'off'].includes(a.state)) { location.href = `settings.html${location.search}#agents/${a.id}`; return }
+  if (a?.state === 'approve') return openApprove(a, e.hint)
+  if (a?.state === 'signin') return startSignin(a)
   if (e.place === 'overlay') return openOverlay(OVS[e.id] ? e.id : 'quick')
   if (e.place === 'split') return splitNew('right')
   if (e.place === 'bottom' || e.place === 'right') {
@@ -1564,6 +1604,68 @@ function askSend(v, text, start = 'pick') {
 }
 sendPop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); sendPop.hidePopover(); say('Not sent.') } })
 
+// ── Starting an agent (Step 3.4). The + menu's agents come from the adapters (agents.list); no provider anywhere (D6):
+// which account and endpoint an agent uses is its own config. ──
+/** A bundled adapter is approved the first time it is used (design §1): the same plain words as any plugin. */
+const approveDlg = dialog({ id: 'approve-dlg', title: '', wide: 480, body: [], foot: [] })
+function openApprove(a, model) {
+  approveDlg.querySelector('h1').textContent = `Start ${a.name} for the first time?`
+  approveDlg.querySelector('.al-dialog-body').replaceChildren(
+    h('div', { class: 'ag-head' }, h('span', { class: 'al-am lg', 'aria-hidden': 'true' }, M.agents[a.id].glyph), h('div', {}, h('b', {}, `${a.name} plugin ${a.version}`), h('small', {}, a.bundled ? 'Bundled with agentloft' : `by ${a.by}`))),
+    h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'It asks to'), ALPerm.wordList(ALPerm.words(ALPerm.MANIFESTS[a.plugin]))),
+    h('p', { class: 'al-help', style: { margin: 0 } }, `You approve it once; then ${a.name} is on in every project. It uses ${a.name}’s own settings and sign-in: agentloft keeps no key for it.`))
+  const ok = h('button', { class: 'al-primary', onclick: () => { approveDlg.close(); a.state = 'ready'; redrawPlus(); addTab(a.id, `new ${M.agents[a.id].short.toLowerCase()}`, model || a.def); toast(`${a.name} approved: on in every project`) } }, `Approve and start ${a.name}`)
+  approveDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => approveDlg.close() }, 'Cancel'), ok)
+  approveDlg.showModal()
+}
+/** Not signed in: the agent starts anyway and asks in its own tab, as it would in a terminal. */
+function startSignin(a) {
+  const t = L(`n${++ST.newN}`, a.id, `new ${M.agents[a.id].short.toLowerCase()}`, 'starting', { model: null, fresh: true })
+  t.lines = [['dim', `  ${a.name} ${a.cli}`], ['', ''], ['', `  You are not signed in to ${a.name}.`], ['', ''], ['prompt', '  ❯ 1. Sign in with your account (opens your browser)'], ['', '    2. Use an API key'], ['', ''], ['dim', '  Press Enter to continue']]
+  TABS[ST.proj].push(t); select(t.id)
+  setTimeout(() => { t.status = 'needs-you'; t.fresh = false; render() }, 1200)
+  requestAnimationFrame(() => document.querySelector('.pane .al-term')?.focus())
+}
+/** "Agent and model…": one start with any agent, model and effort, without editing the menu. */
+const startDlg = dialog({ id: 'start-dlg', title: 'Start an agent', wide: 460, body: [], foot: [] })
+function openStart() {
+  const usable = M.adapters.filter((a) => a.state !== 'absent')
+  const agentSel = h('select', { id: 'sa', onchange: () => fill() }, usable.map((a) => h('option', { value: a.id }, a.name + (SHORT[a.state] ? ` (${SHORT[a.state]})` : ''))))
+  const model = h('select', { id: 'sm' }); const effort = h('select', { id: 'se', 'aria-describedby': 'seHelp' })
+  const help = h('span', { class: 'al-help', id: 'seHelp' }); const why = h('div', {})
+  const ok = h('button', { class: 'al-primary', type: 'submit' })
+  function fill() {
+    const a = ADAPTER[agentSel.value]; const known = !['missing', 'off'].includes(a.state)
+    model.replaceChildren(...['Default', ...(known ? a.models : [])].map((m) => h('option', {}, m)))
+    effort.replaceChildren(...['Default', ...(known && a.efforts ? a.efforts : [])].map((m) => h('option', {}, m)))
+    model.disabled = !known; effort.disabled = !known || !a.efforts
+    help.textContent = !known ? '' : a.efforts ? `Default is what ${a.name}’s own settings say. Its account and endpoint come from there too.` : `${a.name} has no effort setting. Its account and endpoint come from its own settings.`
+    why.replaceChildren(...(a.state === 'missing' ? [UI.notice({ tone: 'warn', title: `${a.name} is not installed on this computer`, text: `Nothing named “${a.program}” on your PATH.`, actions: [{ label: 'Open Settings › Agents', onclick: () => (location.href = `settings.html${location.search}#agents/${a.id}`) }] })]
+      : a.state === 'off' ? [UI.notice({ tone: 'off', title: `The ${a.name} plugin is off in ${proj().name}`, text: 'Its agent cannot start here.', actions: [{ label: `Turn ${a.name} on here`, onclick: () => { a.state = 'ready'; redrawPlus(); fill() } }] })]
+      : a.state === 'signin' ? [h('span', { class: 'al-help' }, `${a.name} is not signed in: it asks you in its tab.`)] : []))
+    ok.textContent = a.state === 'approve' ? 'Start (asks first)…' : 'Start'
+    ok.disabled = !known
+  }
+  const form = h('form', { method: 'dialog', class: 'start-form', onsubmit: (ev) => { ev.preventDefault(); const a = ADAPTER[agentSel.value]; startDlg.close()
+    if (keep.checked) toast(`Added “${a.name}${model.value !== 'Default' ? ` · ${model.value}` : ''}” to the New tab menu`)
+    if (a.state === 'approve') return openApprove(a, model.value === 'Default' ? null : model.value)
+    if (a.state === 'signin') return startSignin(a)
+    addTab(a.id, `new ${M.agents[a.id].short.toLowerCase()}`, model.value === 'Default' ? a.def : model.value) } })
+  const keep = h('input', { type: 'checkbox', id: 'sk' })
+  form.append(
+    h('div', { class: 'al-field' }, h('label', { for: 'sa' }, 'Agent'), agentSel), why,
+    h('div', { class: 'two' }, h('div', { class: 'al-field' }, h('label', { for: 'sm' }, 'Model'), model), h('div', { class: 'al-field' }, h('label', { for: 'se' }, 'Effort'), effort)), help,
+    h('label', { class: 'chk' }, keep, 'Also add it to the New tab menu'))
+  startDlg.querySelector('.al-dialog-body').replaceChildren(form)
+  startDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { type: 'button', onclick: () => startDlg.close() }, 'Cancel'), Object.assign(ok, { onclick: () => form.requestSubmit() }))
+  fill(); startDlg.showModal()
+}
+function redrawPlus() {
+  for (const it of plusMenu.querySelectorAll('.al-mi[data-state]')) { const a = ADAPTER[it.querySelector('.al-am')?.dataset.kind]; if (!a) continue; it.dataset.state = a.state; it.classList.toggle('ag-held', !!SHORT[a.state]); if (!SHORT[a.state]) it.querySelector('.al-hint').textContent = M.plusMenu.find((e) => e.kind === a.id)?.hint ?? '' }
+}
+// D15: an adapter turned off here leaves its agents running, with no status.
+for (const a of M.adapters) if (a.state === 'off') for (const t of Object.values(TABS).flat().flatMap(leaves)) if (t.kind === a.id && t.status !== 'exited') { t.status = 'unknown'; t.note = 'off' }
+
 // ── Start ──
 if (GUEST) { ST.sel = 's1'; document.title = 'harbor-api (guest) — agentloft'; document.getElementById('projBtn').disabled = true }
 if (params.get('hidden') === 'many') { ST.stack = ['quick', 'ask']; win.dataset.bottom = 'closed' }
@@ -1594,6 +1696,9 @@ if (open === 'dirty') requestAnimationFrame(() => endLeaf(viewById('v2')))
 // Step 3.4 starts
 if (A34.send) { openPanel('right'); ST.right = 'mail'; render(); setTimeout(() => askSend(RIGHT_VIEWS[0], A34.send === 'refused' ? '/deploy hold main until Thursday' : MAIL_TEXT, A34.send), 300) }
 if (open === 'reply') openReply(leafById('t6'))
+if (open === 'start') openStart()
+if (params.get('signin') && ADAPTER[params.get('signin')]) startSignin(ADAPTER[params.get('signin')])
+if (open === 'approve') openApprove(ADAPTER.codex.state === 'approve' ? ADAPTER.codex : ADAPTER.claude)
 </script>
 </body>
 </html>

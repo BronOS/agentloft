@@ -24,7 +24,12 @@
     deploys: { version: '1.2.0', views: ['tab', 'slot'], capabilities: { run: ['kubectl'], net: ['api.example-ci.dev'], protocol: ['notify'], commands: ['deploys'] } },
     annotate: { version: '0.5.1', views: ['overlay'], capabilities: { protocol: ['notify'] } },
     fjord: { version: '1.0.0', views: [], capabilities: {} },
-    'old-tool': { version: '0.2.0', views: [], capabilities: { files: [['~/Sync', 'write']] } }
+    'old-tool': { version: '0.2.0', views: [], capabilities: { files: [['~/Sync', 'write']] } },
+    // Step 3.4: agent adapters. An adapter asks with the same words as any plugin: the program it starts, the config
+    // it reads (no new grant words, design §1).
+    'agentloft.claude': { version: '2.4.1', views: [], capabilities: { run: ['claude'], files: [['~/.claude', 'read']] } },
+    'agentloft.codex': { version: '1.12.0', views: [], capabilities: { run: ['codex'], files: [['~/.codex', 'read']] } },
+    'example.kite': { version: '0.3.0', views: [], capabilities: { run: ['kite'], files: [['~/.kite', 'read']] } }
   }
 
   const code = (s) => ({ code: s })
