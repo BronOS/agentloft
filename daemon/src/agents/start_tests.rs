@@ -887,3 +887,25 @@ async fn a_tab_whose_adapter_is_gone_keeps_its_agent_s_name() {
     assert_eq!((agent.label.as_str(), agent.mark.as_str()), ("Claude Code", "C"));
     assert_eq!(agent.why, Some(agentloft_protocol::AgentNote::NoAdapter));
 }
+
+/// A running agent's model shows as its adapter's check listed it (its label); the record keeps its id, and a model
+/// the list no longer has shows by its id.
+#[tokio::test]
+async fn an_agent_s_model_shows_by_its_label() {
+    let r = rig(false, Backends::default(), Default::default());
+    let answer = serde_json::json!({"installed": true, "models": [{"id": "qa-model-b", "label": "QA model B"}]});
+    r.hosts.inner.reply("agent.detect", Ok(answer));
+    detect::refresh(&r.state, &adapter_id()).await;
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, Some("qa-model-b"), None)).await.expect("started");
+    let tab = r.state.tab(id).unwrap();
+    assert_eq!(tab.state, agentloft_protocol::TabState::Running);
+    assert_eq!(tab.agent.unwrap().model.as_deref(), Some("QA model B"));
+    assert_eq!(r.d.agent_row(id).unwrap().model.as_deref(), Some("qa-model-b"), "the record keeps the id");
+
+    let mut gone = kept_row(AgentOrigin::Owner, None, 1, None);
+    gone.model = Some("retired-model".into());
+    let id = kept_tab(&r, gone);
+    r.state.restore().await;
+    assert_eq!(r.state.tab(id).unwrap().agent.unwrap().model.as_deref(), Some("retired-model"));
+}

@@ -154,6 +154,10 @@ pub(super) fn with_agent(
     }
     if let Some(agent) = info.agent.as_mut() {
         agent.fresh_offer |= live.is_some_and(|l| l.fresh_offer(id));
+        // The model as its adapter's check listed it (its label); its id when that list no longer has it.
+        if let Some((row, _, label)) = parts.get(&id) {
+            agent.model = label.clone().or_else(|| row.model.clone());
+        }
     }
     info
 }
