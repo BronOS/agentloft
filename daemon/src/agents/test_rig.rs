@@ -85,6 +85,8 @@ pub struct FakeGate {
     pub reports: Mutex<Vec<(TerminalId, u32, Effective)>>,
     pub drops: Mutex<Vec<(TerminalId, DropReason)>>,
     pub senders: Mutex<Vec<PluginId>>,
+    /// The tabs whose text the draft holds.
+    pub held: Mutex<std::collections::HashSet<TerminalId>>,
 }
 
 impl GatePort for FakeGate {
@@ -99,6 +101,9 @@ impl GatePort for FakeGate {
     }
     fn queued(&self, _: TerminalId) -> u16 {
         0
+    }
+    fn held_by_draft(&self, id: TerminalId) -> bool {
+        self.held.lock().unwrap().contains(&id)
     }
 }
 
