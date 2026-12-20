@@ -10,7 +10,7 @@ import { useCallback, useState } from 'react'
 import { useApp, useWin, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
 import { navigate } from '../router.ts'
-import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
+import { Icon, KindMark } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { paneCommands } from './Centre.tsx'
 import { where } from '../keys.ts'
@@ -26,6 +26,9 @@ import { TabRow } from './TabRow.tsx'
 import { openProjects } from './tabs.ts'
 import './bar.css'
 import { BarSlots } from '../plugins/BarSlot.tsx'
+import { AgentEntryRow } from '../agents/AgentEntryRow.tsx'
+import { readiness } from '../agents/readiness.ts'
+import { useAgentStart } from '../agents/useAgentStart.tsx'
 
 /** The window's keys for tabs, projects and Settings; the bar and the centre have them. */
 export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand | 'settings' | 'openProject'> {
@@ -150,11 +153,30 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
   const agents = useAgents()
   const entries = entriesFor(model.settings?.newTabMenu ?? [], project.id)
   const defaultId = model.settings?.newTabDefault
+  const start = useAgentStart(project)
   const row = (e: MenuEntry) => {
     const key = entryKeyHere(e, e.id === defaultId)
+    if (e.launch.kind === 'agent') {
+      const launch = e.launch
+      const info = agents?.find((a) => a.id === launch.agent)
+      // Until the daemon's list arrives, a row starts as it is: the daemon refuses what cannot start.
+      const on = info ? (model.plugins?.find((p) => p.id === info.plugin)?.on.includes(project.id) ?? true) : true
+      const ready = agents ? readiness(info, on) : readiness({ state: 'checking' }, true)
+      return (
+        <AgentEntryRow
+          key={e.id}
+          glyph={agentGlyph(launch, agents)}
+          label={e.label}
+          hint={PLACE_WORDS[e.place] ?? launchHint(launch, agents)}
+          keyText={key}
+          ready={ready}
+          onSelect={() => start.choose(info, ready, () => onOpen(e))}
+        />
+      )
+    }
     return (
       <MenuItem key={e.id} onSelect={() => onOpen(e)}>
-        {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
+        <KindMark kind={e.launch.kind} />
         <span className="al-lbl">{e.label}</span>
         <span className="al-hint">{PLACE_WORDS[e.place] ?? launchHint(e.launch, agents)}</span>
         {key ? <span className="al-key">{key}</span> : null}
@@ -164,6 +186,7 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
   const forAgents = entries.filter((e) => e.launch.kind === 'agent')
   const forTerminal = entries.filter((e) => e.launch.kind !== 'agent')
   return (
+    <>
     <Menu
       label="New tab"
       trigger={(t) => (
@@ -186,5 +209,7 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
         <span className="al-lbl">Edit this menu…</span>
       </MenuItem>
     </Menu>
+    {start.node}
+    </>
   )
 }

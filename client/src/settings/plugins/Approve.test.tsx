@@ -132,6 +132,40 @@ describe('approving a staged plugin', () => {
     }
   })
 
+  it('a bundled agent’s first start: its own words, and on in every project with no choice to make', async () => {
+    vi.useFakeTimers()
+    try {
+      const done: unknown[] = []
+      const f = fakeApi()
+      const s = staged({ plugin: { id: 'agentloft.claude', name: 'Claude Code', version: '1.0.0' }, source: { kind: 'bundled', path: '/x' } })
+      render(
+        <ApproveDialog
+          staged={s}
+          project={project}
+          projects={projects}
+          api={f.api}
+          confirm={null}
+          firstStart="Claude Code"
+          onDone={(p) => void done.push(p)}
+          onClose={() => {}}
+        />,
+      )
+      expect(screen.getByRole('heading', { name: 'Start Claude Code for the first time?' })).toBeTruthy()
+      expect(screen.queryByRole('radio')).toBeNull()
+      expect(document.body.textContent).toContain('You approve it once; then Claude Code is on in every project.')
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Approve and start Claude Code' })))
+      expect(f.calls).toEqual([
+        ['approve', { stage: 'st1', enableIn: 'p1' }],
+        ['enable', 'reviewer', 'p2', true],
+        ['enable', 'reviewer', 'p3', true],
+      ])
+      expect(done).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('an update that asks for more shows what is new, and Not now discards the stage', () => {
     const o = open(
       staged({

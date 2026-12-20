@@ -36,10 +36,10 @@ class AgentList {
   }
 
   #start() {
-    let offEvents = () => {}
+    let offEvents: (() => void) | null = null
     const watch = (c: Client | null) => {
-      offEvents()
-      offEvents = () => {}
+      offEvents?.()
+      offEvents = null
       if (!c) return
       offEvents = c.on('agents.changed', (d) => this.#set(d.agents))
       this.#session.call('agents.list', {}).then(
@@ -51,7 +51,7 @@ class AgentList {
     watch(this.#session.client)
     this.#off = () => {
       offClient()
-      offEvents()
+      offEvents?.()
     }
   }
 
