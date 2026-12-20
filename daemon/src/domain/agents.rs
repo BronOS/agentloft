@@ -126,11 +126,18 @@ pub(super) fn with_agent(
         return info;
     }
     let id = info.terminal;
-    if let Some(view) = live.and_then(|l| l.agent(id)) {
-        info.agent = Some(view);
-    } else if let Some((row, decl, label)) = parts.get(&id) {
-        let note = live.and_then(|l| l.agent_note(id));
-        info.agent = Some(crate::agents::start::at_rest(row, decl.as_ref(), label.clone(), &info.state, note));
+    let view = live.and_then(|l| l.agent(id));
+    // A tab with no run since the daemon started (stopped, or resuming) says why from its record; one that has run
+    // shows the status its run reported. Texts queued for it count either way.
+    let at_rest = matches!(info.state, agentloft_protocol::TabState::Stopped | agentloft_protocol::TabState::Resuming);
+    match parts.get(&id) {
+        Some((row, decl, label)) if at_rest || view.is_none() => {
+            let note = live.and_then(|l| l.agent_note(id));
+            let mut agent = crate::agents::start::at_rest(row, decl.as_ref(), label.clone(), &info.state, note);
+            agent.queued = view.as_ref().map_or(0, |v| v.queued);
+            info.agent = Some(agent);
+        }
+        _ => info.agent = view.or(info.agent),
     }
     if let Some(agent) = info.agent.as_mut() {
         agent.fresh_offer |= live.is_some_and(|l| l.fresh_offer(id));

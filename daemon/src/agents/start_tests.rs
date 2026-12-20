@@ -33,6 +33,8 @@ pub(crate) struct Backends {
     inner: RecordingHosts,
     silent: Vec<&'static str>,
     count: AtomicU32,
+    /// The backends' changes a test sends; none: the recording's own (never any).
+    changes: Option<tokio::sync::broadcast::Sender<HostChangedData>>,
 }
 
 impl Backends {
@@ -73,7 +75,7 @@ impl Hosts for Backends {
         self.inner.status(plugin)
     }
     fn changes(&self) -> broadcast::Receiver<HostChangedData> {
-        self.inner.changes()
+        self.changes.as_ref().map_or_else(|| self.inner.changes(), |c| c.subscribe())
     }
     fn stop(&self, plugin: &PluginId, project: Option<&ProjectId>, reason: StopReason) -> BoxFuture<'static, ()> {
         self.inner.stop(plugin, project, reason)
@@ -166,6 +168,7 @@ fn rig_with(
         env: Arc::new(|| vec![("AGENTLOFT_TOKEN".into(), "forged".into()), ("KEEP".into(), "1".into())]),
     };
     let state = Arc::new(State::new(spawner, ports));
+    state.wire_agents();
     Rig { d, state, hosts, p, folder, _data: data, log, fanout }
 }
 
@@ -526,6 +529,47 @@ async fn a_failed_check_is_failed_until_one_answers() {
     r.hosts.inner.reply("agent.detect", Ok(serde_json::json!({"installed": false})));
     detect::refresh(&r.state, &adapter_id()).await;
     assert_eq!(r.state.detect.failed(&adapter_id()), None, "answered");
+}
+
+/// A check that failed (its backend was restarting) is made again once a backend of that adapter is ready; another
+/// state, another plugin or an adapter whose check answered asks nothing.
+#[tokio::test]
+async fn a_failed_check_is_made_again_once_its_backend_is_ready() {
+    let (tx, _) = tokio::sync::broadcast::channel(8);
+    let r = rig(false, Backends { changes: Some(tx.clone()), ..Default::default() }, Default::default());
+    let down = WireError::new(agentloft_protocol::ErrorCode::Unavailable, "the backend is not running");
+    r.hosts.inner.reply("agent.detect", Err(down));
+    detect::refresh(&r.state, &adapter_id()).await;
+    assert!(r.state.detect.failed(&adapter_id()).is_some());
+    r.hosts.inner.reply("agent.detect", Ok(serde_json::json!({"installed": true})));
+    let watching = detect::recheck_when_ready(&r.state);
+    let change = |plugin: &str, state| HostChangedData {
+        plugin: PluginId(plugin.into()),
+        host: agentloft_protocol::HostStatus {
+            project: None,
+            state,
+            pid: None,
+            since: String::new(),
+            restarts: 0,
+            holds: vec![],
+            last_exit: None,
+        },
+    };
+    tx.send(change(ADAPTER, agentloft_protocol::HostState::Starting)).unwrap();
+    tx.send(change("someone.else", agentloft_protocol::HostState::Ready)).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(r.hosts.kinds(), ["agent.detect"], "only a ready backend of a failed adapter");
+    tx.send(change(ADAPTER, agentloft_protocol::HostState::Ready)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while r.state.detect.failed(&adapter_id()).is_some() {
+        assert!(Instant::now() < deadline, "checked again");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(r.d.detected(&adapter_id()).map(|(d, _)| d.installed), Some(true));
+    tx.send(change(ADAPTER, agentloft_protocol::HostState::Ready)).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(r.hosts.kinds(), ["agent.detect", "agent.detect"], "an answered adapter is not asked again");
+    watching.abort();
 }
 
 /// An adapter that is on nowhere is never started to be asked.

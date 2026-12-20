@@ -161,12 +161,35 @@ pub fn ask(state: &State, id: &PluginId) {
 pub async fn serve(state: std::sync::Weak<State>) {
     let Some(mut asked) = state.upgrade().and_then(|s| s.detect.asked.lock().ok()?.take()) else { return };
     if let Some(s) = state.upgrade() {
+        recheck_when_ready(&s);
         tokio::spawn(async move { refresh_all(&s).await });
     }
     while let Some(id) = asked.recv().await {
         let Some(s) = state.upgrade() else { return };
         tokio::spawn(async move { refresh(&s, &id).await });
     }
+}
+
+/// Checks again an adapter whose last check failed once one of its backends is ready: a check made while it was
+/// stopping or restarting (a granted setting restarts it) is not left failed. Subscribed before it returns.
+pub fn recheck_when_ready(state: &std::sync::Arc<State>) -> tokio::task::JoinHandle<()> {
+    let mut changes = state.plugins.hosts.changes();
+    let state = std::sync::Arc::downgrade(state);
+    tokio::spawn(async move {
+        loop {
+            let changed = match changes.recv().await {
+                Ok(changed) => changed,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            };
+            let Some(s) = state.upgrade() else { return };
+            let failed = s.detect.failed(&changed.plugin).is_some();
+            let checking = s.detect.lock().running.contains(&changed.plugin);
+            if changed.host.state == agentloft_protocol::HostState::Ready && failed && !checking {
+                tokio::spawn(async move { refresh(&s, &changed.plugin).await });
+            }
+        }
+    })
 }
 
 /// The id every list starts with: it passes nothing to the agent (its own choice).

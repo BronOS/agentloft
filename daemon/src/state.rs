@@ -840,7 +840,7 @@ impl State {
                 // Committed before the tab goes: a failed delete keeps the exited view, as "never" would.
                 match records.delete_terminal(id) {
                     Ok(()) => {
-                        let closed = close_tab(live, &terminals, &records, tokens.as_ref(), &setters);
+                        let closed = close_tab(live, &terminals, &records, tokens.as_ref(), &setters, &agents);
                         settle(&ended, id, true);
                         if closed {
                             return;
@@ -994,14 +994,35 @@ impl State {
         let _settle = SettleOnDrop(&self.ended, id);
         match run {
             Some(run) => {
-                close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref(), &self.setters);
+                close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref(), &self.setters, &self.agents);
             }
             None => {
                 debug_assert!(dormant);
                 self.dormant.lock().expect("dormant lock").remove(&id);
+                self.agents.forget(id);
             }
         }
         Ok(())
+    }
+
+    /// Gives the agents' status what it works with: the tabs, the backends, the gate and the way to tell a tab's
+    /// viewers. Called once the stored tabs are back in the model (its sweep keeps only their homes), before any start.
+    pub fn wire_agents(&self) {
+        let Ok(data) = self.plugins.work.data_dir() else { return };
+        let ms = |knob: Option<u32>, default: u64| Duration::from_millis(knob.map_or(default, u64::from));
+        let records = self.records.clone();
+        self.agents.wire(crate::agents::AgentsWiring {
+            data: data.to_path_buf(),
+            tabs: Arc::new(crate::agents::ModelTabs { records: self.records.clone(), model: self.model.clone() }),
+            hosts: self.plugins.hosts.clone(),
+            registry: self.plugins.registry.clone(),
+            gate: self.gate.clone(),
+            changed: Arc::new(move |id| records.changed(id)),
+            // The daemon's own line about an adapter's agents; core reaches no plugin's log file from here.
+            note: Arc::new(|plugin, text| eprintln!("plugin {}: {text}", plugin.0)),
+            no_status: ms(self.plugins.knobs.no_status_ms, 30_000),
+            hook_wait: ms(self.plugins.knobs.hook_ms, 2_000),
+        });
     }
 
     /// Marks tab `id` as having no process.
@@ -1088,12 +1109,13 @@ fn close_tab(
     records: &Arc<dyn Records>,
     tokens: &dyn AgentTokens,
     setters: &Setters,
+    agents: &Arc<crate::agents::Agents>,
 ) -> bool {
     if !live.close() {
         return false;
     }
     tokens.forget(live.id, live.run);
-    let (terminals, records, setters) = (terminals.clone(), records.clone(), setters.clone());
+    let (terminals, records, setters, agents) = (terminals.clone(), records.clone(), setters.clone(), agents.clone());
     let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
     tokio::spawn(async move {
         let id = live.id;
@@ -1105,6 +1127,8 @@ fn close_tab(
         // After the end went out: until now the terminal resolved, so the events passed the grant check.
         records.forget_terminal(id);
         setters.lock().expect("setters lock").remove(&id);
+        // Its program has ended: the agent's status and its home go.
+        agents.forget(id);
     });
     true
 }
@@ -1189,14 +1213,25 @@ impl TerminalsPort for State {
             ids.iter().filter_map(|id| terminals.remove(id)).collect()
         };
         // From the entries themselves: the project's records may be gone already.
-        self.dormant.lock().expect("dormant lock").retain(|_, d| &d.project != project);
+        let stopped: Vec<TerminalId> = {
+            let mut dormant = self.dormant.lock().expect("dormant lock");
+            let ids = dormant.iter().filter(|(_, d)| &d.project == project).map(|(id, _)| *id).collect();
+            dormant.retain(|_, d| &d.project != project);
+            ids
+        };
+        for id in stopped {
+            self.agents.forget(id);
+        }
         let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
         for live in closing {
             self.agent_tokens.forget(live.id, live.run);
             live.close();
-            let terminals = self.terminals.clone();
+            let (terminals, agents) = (self.terminals.clone(), self.agents.clone());
             // The project's records are gone: its removal told the clients.
-            tokio::spawn(async move { live.finish_close(&terminals, deadline, || {}).await });
+            tokio::spawn(async move {
+                live.finish_close(&terminals, deadline, || {}).await;
+                agents.forget(live.id);
+            });
         }
     }
 }

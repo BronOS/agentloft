@@ -319,6 +319,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         "agentloft-daemon: restored tabs: {} started, {} stopped, {} with a missing folder, {} agents to resume",
         restored.started, restored.stopped, restored.missing, restored.resuming
     );
+    // After the restore: wiring sweeps the homes of tabs that are no longer kept.
+    state.wire_agents();
 
     let credentials = Arc::new(
         auth::Credentials::new(local, domains.clone(), agents, links.tickets.clone()).with_clock(clock.clone()),

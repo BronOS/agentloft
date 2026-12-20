@@ -15,7 +15,7 @@ use agentloft_protocol::{
 };
 
 use crate::access::{AgentOrigin, Grant, Identity};
-use crate::agents::{checks, detect, home, hook, skills};
+use crate::agents::{checks, detect, home, hook};
 use crate::plugins::ports::HostKey;
 use crate::plugins::record::PluginRecord;
 use crate::ports::{AgentRow, Leader};
@@ -272,9 +272,10 @@ pub async fn prepare(
 ) -> Result<Prepared, Refused> {
     let data = state.plugins.work.data_dir().map_err(|e| Refused::Unavailable(e.message.clone()))?.to_path_buf();
     let skills = {
-        let (data, registry, adapter_id, project, isolated) =
-            (data.clone(), state.plugins.registry.clone(), adapter.id().clone(), project.clone(), row.isolated);
-        tokio::task::spawn_blocking(move || skills::build(&data, registry.as_ref(), &adapter_id, &project, isolated))
+        let (agents, adapter_id, project, isolated, run) =
+            (state.agents.clone(), adapter.id().clone(), project.clone(), row.isolated, row.run);
+        // Built and kept in use by this run in one step, so no sweep takes it in between.
+        tokio::task::spawn_blocking(move || agents.build_skills(id, run, &adapter_id, &project, isolated))
             .await
             .map_err(|e| Refused::Unavailable(format!("the skill folder: {e}")))?
             .map_err(|e| Refused::Unavailable(format!("the skill folder: {e}")))?
@@ -298,12 +299,13 @@ pub async fn prepare(
     if let Some(decl) = adapter.decl.home.clone() {
         let person =
             std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| Refused::Unavailable("no HOME".into()))?;
-        let (adapter_id, isolated) = (adapter.id().clone(), row.isolated);
-        let built =
-            tokio::task::spawn_blocking(move || home::build(&data, &adapter_id, id, &decl, isolated, &person, &files))
-                .await
-                .map_err(|e| Refused::Unavailable(format!("the agent's home: {e}")))?
-                .map_err(|e| Refused::Unavailable(format!("the agent's home: {e:?}")))?;
+        let (adapter_id, isolated, skills) = (adapter.id().clone(), row.isolated, skills.clone());
+        let built = tokio::task::spawn_blocking(move || {
+            home::build(&data, &adapter_id, id, &decl, isolated, &person, &files, skills.as_deref())
+        })
+        .await
+        .map_err(|e| Refused::Unavailable(format!("the agent's home: {e}")))?
+        .map_err(|e| Refused::Unavailable(e.words()))?;
         env.push((built.env, built.path.to_string_lossy().into_owned()));
     }
     Ok(Prepared { argv: checked.argv, env, session })
@@ -450,6 +452,8 @@ pub async fn open_as(
         Err(refused) => {
             state.mark_sizeless(id, false);
             let _ = state.records.remove_terminal(id);
+            // A home or skill folder made for it goes with it.
+            state.agents.forget(id);
             Err(refused)
         }
     }

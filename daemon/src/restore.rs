@@ -59,6 +59,7 @@ impl State {
                     let (state, why) = crate::agents::start::restored(row.as_ref(), on);
                     if state == TabState::Resuming {
                         report.resuming += 1;
+                        self.agents.resuming(record.id, row.as_ref().map_or(1, |r| r.run + 1));
                     } else {
                         report.stopped += 1;
                     }
