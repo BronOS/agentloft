@@ -10,6 +10,9 @@
   "capabilities": { "protocol": ["agents.read", "agents.send"] },
   "contributes": {
     "views": [{ "id": "page", "page": "view/index.html", "title": "Send page", "hosts": ["overlay", "tab"] }],
-    "actions": [{ "id": "open", "label": "Open the send page", "place": "palette" }]
+    "actions": [
+      { "id": "open", "label": "Open the send page", "place": "palette" },
+      { "id": "over", "label": "Show the send page over the window", "place": "palette" }
+    ]
   }
 }

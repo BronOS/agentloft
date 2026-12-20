@@ -1,4 +1,4 @@
-// Two "Send to agent" buttons, with the page's text and without; shows what each call came to.
+// "Send to agent" buttons: with the page's text, without, and with a text past what the daemon takes; shows what each call came to.
 import { view } from '/sdk/1/view.js'
 
 const $ = (id) => document.getElementById(id)
@@ -15,3 +15,4 @@ async function send(options) {
 }
 $('send').addEventListener('click', () => send({ text: 'hello from the page' }))
 $('send-backend').addEventListener('click', () => send({}))
+$('send-big').addEventListener('click', () => send({ text: 'x'.repeat(100 * 1024) }))

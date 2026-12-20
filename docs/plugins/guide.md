@@ -155,7 +155,7 @@ const state = await view.request({ q: 'state' })
   `<img>` can show.
 - **Send to agent**: `view.sendToAgent({ text?, to? })` opens the person's own "Send to agent" popover, where they
   pick the agent and press Send. It resolves when they press it and rejects `cancelled` when they close the popover
-  (`limited` past 5 opens a minute). What became of the text reaches the backend (`ctx.views.onSendOutcome`, else
+  (`limited` past 5 opens a minute, or for a text over 64 KiB, what the daemon takes in one send). What became of the text reaches the backend (`ctx.views.onSendOutcome`, else
   `ctx.agents.onSendOutcome`; see Agents), never the page's promise. Without `text`, the daemon asks the backend's
   `ctx.views.onSendText(view, …)` for it, under a send id it minted, and the popover shows it read only. `to` only
   picks the first agent shown; one the person cannot pick is ignored.

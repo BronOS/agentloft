@@ -92,6 +92,46 @@ describe('sending a page’s text to an agent', () => {
     }
   })
 
+  it('a view in an overlay: the popover is drawn inside the overlay, where a modal leaves it usable', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.setAttribute('open', '')
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 3 }))
+      const pop = document.querySelector('dialog.sendpop')!
+      expect(ovl.contains(pop)).toBe(true)
+      expect(pop.hasAttribute('open')).toBe(true)
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+      expect(r.calls.at(-1)).toEqual({ method: 'agents.send', params: { terminal: 3, text: 'hello', placement: 7 } })
+    } finally {
+      ovl.remove()
+    }
+  })
+
+  it('a view outside any overlay: the popover is drawn in the window, not in an overlay', () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    document.body.append(ovl, frame)
+    try {
+      const r = rig()
+      act(() => void r.ask(7, { text: 'hello' }))
+      expect(ovl.contains(document.querySelector('dialog.sendpop'))).toBe(false)
+    } finally {
+      ovl.remove()
+      frame.remove()
+    }
+  })
+
   it('a text held by the person’s draft says so, as the tab does', async () => {
     const drafting = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), queued: 1, why: 'waitingForDraft' } })]
     const r = rig({ 'agents.send': { send: 's1' } }, drafting)

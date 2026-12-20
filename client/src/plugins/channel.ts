@@ -68,6 +68,8 @@ export type FromPage =
   | { t: 'key'; chord: Shortcut }
   | { t: 'dirty'; dirty: boolean }
   | { t: 'act'; id: number; act: Act }
+  /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere. */
+  | { t: 'refused'; id: number; error: PageError }
   /** Its content's height in CSS pixels: a settings view's card follows it. */
   | { t: 'height'; px: number }
 
@@ -115,18 +117,25 @@ export function readPage(x: unknown): FromPage | null {
     case 'height':
       return typeof x.px === 'number' && Number.isInteger(x.px) && x.px > 0 && x.px <= MAX_HEIGHT ? { t: 'height', px: x.px } : null
     case 'act': {
-      if (!wireId(x.id) || !isObj(x.act)) return null
+      if (!wireId(x.id)) return null
+      const id = x.id
+      const bad: FromPage = { t: 'refused', id, error: { code: 'badParams' } }
+      const tooBig: FromPage = { t: 'refused', id, error: { code: 'limited', reason: 'tooBig' } }
+      if (!isObj(x.act)) return bad
       const a = x.act
-      if (a.kind === 'open' && typeof a.url === 'string') return { t: 'act', id: x.id as number, act: { kind: 'open', url: a.url } }
-      if (a.kind === 'copy' && typeof a.text === 'string' && a.text.length <= MAX_COPY)
-        return { t: 'act', id: x.id as number, act: { kind: 'copy', text: a.text } }
-      if (a.kind === 'sendToAgent') {
-        const text = a.text === undefined ? undefined : typeof a.text === 'string' && a.text.length <= MAX_SEND && utf8.encode(a.text).length <= MAX_SEND ? a.text : null
-        const to = a.to === undefined ? undefined : wireId(a.to) ? (a.to as number) : null
-        if (text === null || to === null) return null
-        return { t: 'act', id: x.id as number, act: { kind: 'sendToAgent', ...(text !== undefined ? { text } : {}), ...(to !== undefined ? { to } : {}) } }
+      if (a.kind === 'open') return typeof a.url === 'string' ? { t: 'act', id, act: { kind: 'open', url: a.url } } : bad
+      if (a.kind === 'copy') {
+        if (typeof a.text !== 'string') return bad
+        return a.text.length <= MAX_COPY ? { t: 'act', id, act: { kind: 'copy', text: a.text } } : tooBig
       }
-      return null
+      if (a.kind === 'sendToAgent') {
+        if (a.text !== undefined && typeof a.text !== 'string') return bad
+        if (a.to !== undefined && !wireId(a.to)) return bad
+        const text = a.text as string | undefined
+        if (text !== undefined && (text.length > MAX_SEND || utf8.encode(text).length > MAX_SEND)) return tooBig
+        return { t: 'act', id, act: { kind: 'sendToAgent', ...(text !== undefined ? { text } : {}), ...(a.to !== undefined ? { to: a.to as number } : {}) } }
+      }
+      return bad
     }
     default:
       return null

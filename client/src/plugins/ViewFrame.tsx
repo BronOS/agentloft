@@ -188,6 +188,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             spent = true
             q.onChord?.(m.chord)
             return
+          case 'refused':
+            ch.send({ t: 'done', id: m.id, error: m.error })
+            return
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
             if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
