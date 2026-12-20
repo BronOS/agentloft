@@ -204,6 +204,7 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("overlaySize", v(&s.overlay_size)),
         ("keyPreset", v(&s.key_preset)),
         ("whenAppQuits", v(&s.when_app_quits)),
+        ("newTabDismissed", v(&s.new_tab_dismissed)),
     ]
 }
 
@@ -271,6 +272,26 @@ pub(super) fn keep_default(s: &mut Settings) {
 }
 
 /// The checks serde cannot make: ranges, lengths and references.
+/// The most agents the + menu keeps as removed: more than any person has adapters for.
+pub const DISMISSED_MAX: usize = 64;
+
+/// The agents removed from the + menu: at most [`DISMISSED_MAX`], each an agent's id as a manifest declares one
+/// (`[a-z][a-z0-9-]{0,31}`).
+fn dismissed_ok(ids: &[String]) -> Result<(), DomainError> {
+    let agent_id = |s: &str| {
+        s.len() <= 32
+            && s.starts_with(|c: char| c.is_ascii_lowercase())
+            && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    if ids.len() > DISMISSED_MAX {
+        return Err(DomainError::Invalid(format!("newTabDismissed holds at most {DISMISSED_MAX} agents")));
+    }
+    match ids.iter().find(|id| !agent_id(id)) {
+        Some(bad) => Err(DomainError::Invalid(format!("newTabDismissed: {bad:?} is not an agent's id"))),
+        None => Ok(()),
+    }
+}
+
 fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
     let invalid = |why: String| Err(DomainError::Invalid(why));
     match change {
@@ -284,6 +305,7 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         SettingChange::NewTabMenu(entries) => menu_ok(entries, &|p| m.project(p).is_some()),
         SettingChange::PluginIndex(url) => plugin_index_ok(url),
         SettingChange::PluginKeys(keys) => plugin_keys_ok(keys),
+        SettingChange::NewTabDismissed(ids) => dismissed_ok(ids),
         SettingChange::NewTabDefault(id) => {
             if id != SHELL && !m.settings.new_tab_menu.iter().any(|e| &e.id == id) {
                 return invalid(format!("no menu entry {id}"));
@@ -298,8 +320,7 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::CloseOnExit(_)
         | SettingChange::OverlaySize(_)
         | SettingChange::KeyPreset(_)
-        | SettingChange::WhenAppQuits(_)
-        | SettingChange::NewTabDismissed(_) => Ok(()),
+        | SettingChange::WhenAppQuits(_) => Ok(()),
     }
 }
 
@@ -418,6 +439,28 @@ mod tests {
         d.set(menu(vec![entry(&"i".repeat(64), "Shell", Launch::Shell, MenuScope::All), here])).unwrap();
         d.set(SettingChange::NewTabDefault("here".into())).unwrap();
         d.set(SettingChange::NewTabDefault(SHELL.into())).expect("the shell is always a default");
+    }
+
+    /// The agents removed from the + menu are kept across a reopen; too many, or one that is not an agent's id, is
+    /// refused and changes nothing.
+    #[test]
+    fn dismissed_agents_are_kept_and_bounded() {
+        let data = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))));
+        {
+            let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
+            assert!(d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap().new_tab_dismissed.is_empty());
+            d.set(SettingChange::NewTabDismissed(vec!["claude".into(), "qa-2".into()])).unwrap();
+            let many = (0..=DISMISSED_MAX).map(|i| format!("a{i}")).collect();
+            assert!(matches!(d.set(SettingChange::NewTabDismissed(many)), Err(DomainError::Invalid(_))));
+            for bad in ["Claude", "", "1x", "a/b", &"a".repeat(33)] {
+                let refused = d.set(SettingChange::NewTabDismissed(vec![bad.to_string()]));
+                assert!(matches!(refused, Err(DomainError::Invalid(_))), "{bad:?}");
+            }
+        }
+        let d = SqlDomains::open(data.path(), clock).unwrap();
+        let kept = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap().new_tab_dismissed;
+        assert_eq!(kept, ["claude", "qa-2"]);
     }
 
     #[test]
