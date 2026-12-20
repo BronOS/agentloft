@@ -66,6 +66,10 @@ pub struct Args {
     pub plugin_dirs: Vec<PathBuf>,
     /// Flags taken and kept only for the record (`--restricted`, `-s read-only`, …).
     pub noted: Vec<String>,
+    /// Direct: a folder of skills (`<name>/SKILL.md`) to list, as the CLIs list theirs.
+    pub skills: Option<PathBuf>,
+    /// Direct: the variable naming the agent's home, whose entries it lists in `home.json`.
+    pub home_env: Option<String>,
     /// A prompt given on the command line: the first turn.
     pub prompt: Option<String>,
     /// Every argument as given.
@@ -109,6 +113,8 @@ pub fn parse(raw: Vec<String>) -> Result<Args, Refused> {
         effort: None,
         settings: None,
         plugin_dirs: Vec::new(),
+        skills: None,
+        home_env: None,
         noted: Vec::new(),
         prompt: None,
         raw: raw.clone(),
@@ -199,6 +205,9 @@ fn direct(a: &mut Args, rest: Vec<String>) -> Result<(), Refused> {
             "--resume" => a.resume = Some(take(&mut it, &arg)?),
             "--model" => a.model = Some(take(&mut it, &arg)?),
             "--effort" => a.effort = Some(take(&mut it, &arg)?),
+            "--skills" => a.skills = Some(take(&mut it, &arg)?.into()),
+            "--home-env" => a.home_env = Some(take(&mut it, &arg)?),
+            "--isolated" => a.noted.push(arg),
             "--version" => a.mode = Mode::Version,
             "--help" => a.mode = Mode::Help,
             _ => return Err(unknown(&arg)),

@@ -6,7 +6,9 @@ start it where `claude` or `codex` would run (a daemon test, an e2e spec), so th
 It runs in one of three ways:
 
 - **Direct** (no `--as`): driven by the `test.agent` plugin. Hooks are `--hook '<argv as JSON>'` with the event
-  appended; the events are the status names (`waiting`, `busy`, `needsYou`).
+  appended; the events are the status names (`waiting`, `busy`, `needsYou`). It also takes `--session-id`,
+  `--resume`, `--model`, `--effort`, `--isolated` (only noted), `--skills <dir>` (listed as the CLIs list theirs) and
+  `--home-env <NAME>` (the entries of the home that variable names go into `home.json`).
 - **`--as claude`**: takes Claude Code's flags (`--session-id`, `--resume`, `--settings <json or file>`,
   `--plugin-dir`, `--model`, `--effort`, `--restricted`, `--strict-mcp-config`, `--tools`, `--version`, `--help`) and
   runs the hook commands from `--settings` with Claude's event names and payload fields.
@@ -58,8 +60,9 @@ A script is JSON: `{"turns": [{"reply": "…", "ask": true, "run": "…", "sleep
 
 ## Files under `--state`
 
-`<state>/<session>/`: `argv.json` (its own argv), `paste.log` (each paste, one JSON string per line), `hooks.log` (one
-line per hook: event, exit code), `session.json` (turns and texts; not for `--as codex`, which keeps its session in
+`<state>/<session>/`: `argv.json` (its own argv), `paste.log` (one JSON object per line: `{"paste"}` for each paste,
+`{"submit", "busy"}` for each Enter), `hooks.log` (one line per hook: event, exit code, its output), `tools.log`,
+`skills.json`, `home.json`, `session.json` (turns and texts; not for `--as codex`, which keeps its session in
 `$CODEX_HOME`). `<state>/pids/<pid>` holds the session id.
 
 ## Tests

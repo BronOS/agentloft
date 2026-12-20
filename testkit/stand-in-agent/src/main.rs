@@ -211,6 +211,11 @@ impl Agent {
             out(&format!("skill {s}\r\n"));
         }
         self.log("skills.json", &json!(skills).to_string(), false);
+        if let Some(home) = self.a.home_env.as_ref().and_then(std::env::var_os) {
+            let home = PathBuf::from(home);
+            out(&format!("home {}\r\n", home.display()));
+            self.log("home.json", &home_listing(&home).to_string(), false);
+        }
         if resumed {
             out(&format!("resumed {} after {} turns\r\n", self.session.id, self.session.turns));
             if let Some(last) = self.session.texts.last() {
@@ -250,7 +255,11 @@ impl Agent {
                     list(&home.join("skills"), "", &mut found);
                 }
             }
-            Persona::Direct => {}
+            Persona::Direct => {
+                if let Some(dir) = &self.a.skills {
+                    list(dir, "", &mut found);
+                }
+            }
         }
         found
     }
@@ -564,6 +573,27 @@ impl Agent {
             self.submit(line);
         }
     }
+}
+
+/// Each entry at a home's top: a link (and where it points), or a file (its text, when short), or a folder.
+fn home_listing(home: &Path) -> Value {
+    let mut out = Map::new();
+    let Ok(rd) = fs::read_dir(home) else { return json!({ "missing": home.display().to_string() }) };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let p = e.path();
+        let v = match fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => {
+                json!({"link": fs::read_link(&p).map(|t| t.display().to_string()).unwrap_or_default()})
+            }
+            Ok(m) if m.is_dir() => json!({"dir": true}),
+            Ok(m) if m.len() <= 64 * 1024 => json!({"text": fs::read_to_string(&p).unwrap_or_default()}),
+            Ok(m) => json!({"size": m.len()}),
+            Err(e) => json!({"error": e.to_string()}),
+        };
+        out.insert(name, v);
+    }
+    Value::Object(out)
 }
 
 fn exit(code: i32) -> ! {

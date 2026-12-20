@@ -396,3 +396,39 @@ fn codex_runs_only_trusted_hooks_and_strips_tokens() {
     assert_eq!(p.exit_code(), Some(1));
     p.until("config.toml");
 }
+
+#[test]
+fn direct_lists_its_skills_and_home() {
+    let t = Tmp::new("direct");
+    let skills = t.0.join("skills");
+    fs::create_dir_all(skills.join("test.sender.qa-probe")).unwrap();
+    fs::write(skills.join("test.sender.qa-probe/SKILL.md"), "x").unwrap();
+    let home = t.0.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("config.toml"), "a = 1\n").unwrap();
+    std::os::unix::fs::symlink("/nowhere/auth", home.join("auth")).unwrap();
+    let state = t.0.join("state");
+    let p = Pty::start(
+        &[
+            "--never-hooks",
+            "--session-id",
+            "d1",
+            "--state",
+            state.to_str().unwrap(),
+            "--skills",
+            skills.to_str().unwrap(),
+            "--home-env",
+            "QA_HOME",
+            "--isolated",
+            "--max-secs",
+            "20",
+        ],
+        &[("QA_HOME", &home)],
+        &t.0,
+    );
+    p.until("> ");
+    let text = p.text();
+    assert!(text.contains("flags --isolated\nskill test.sender.qa-probe\n"), "{text}");
+    let listing: Value = serde_json::from_str(&fs::read_to_string(state.join("d1/home.json")).unwrap()).unwrap();
+    assert_eq!(listing, json!({"config.toml": {"text": "a = 1\n"}, "auth": {"link": "/nowhere/auth"}}));
+}
