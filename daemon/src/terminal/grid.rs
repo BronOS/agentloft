@@ -315,6 +315,10 @@ impl AlacrittyGrid {
 }
 
 impl Grid for AlacrittyGrid {
+    fn bracketed_paste(&self) -> bool {
+        self.modes().bracketed_paste
+    }
+
     fn set_colours(&mut self, colours: Colours) {
         self.colours = colours;
     }
@@ -679,6 +683,10 @@ impl Vt100Grid {
 }
 
 impl Grid for Vt100Grid {
+    fn bracketed_paste(&self) -> bool {
+        self.modes().bracketed_paste
+    }
+
     fn set_colours(&mut self, colours: Colours) {
         self.colours = colours;
     }

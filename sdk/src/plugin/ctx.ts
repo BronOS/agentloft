@@ -48,7 +48,7 @@ export interface Ctx {
   readonly net: Net
   readonly links: Links
   readonly blobs: Blobs
-  /** Reserved for agents (a later version). Every call answers `unavailable`. */
+  /** The coding agents: which can start, which run, sending them text. */
   readonly agents: Agents
   /** Reserved for rooms (a later version). Every call answers `unavailable`. */
   readonly rooms: Rooms
@@ -327,7 +327,7 @@ export interface ViewListOptions extends ProjectOptions {
   readonly view?: string
 }
 
-/** A request to send text to an agent, which the view's page started (a later version). */
+/** A request for the text a view's "Send to agent" sends; `id` is the send's, which its outcome names too. */
 export interface SendTextRequest {
   readonly id: string
   readonly placement: PlacementId
@@ -340,10 +340,30 @@ export interface SendTextRequest {
  */
 export type SendOutcomeKind = 'delivered' | 'dropped' | 'refused'
 
+/**
+ * Why a send was refused at once: not an agent's tab (or one out of reach), a refused first character, a control
+ * character, or a cap (length, queue, sends a minute).
+ * @open
+ */
+export type SendRefusal = 'notAnAgent' | 'prefix' | 'control' | 'limited'
+
+/**
+ * Why a queued send was dropped: the tab closed or its program ended, the person cleared the queue, its sender took
+ * it back, the agent's adapter was turned off, or the sending plugin was turned off or lost its right to send.
+ * @open
+ */
+export type DropReason = 'closed' | 'cleared' | 'cancelled' | 'adapterOff' | 'senderGone'
+
+/** What became of a sent text: told once, to the plugin that sent it (or whose view's "Send to agent" did). */
 export interface SendOutcome {
   readonly id: string
-  readonly placement: PlacementId
+  readonly terminal: TerminalId
   readonly outcome: SendOutcomeKind
+  readonly reason?: SendRefusal | DropReason
+  /** The placement whose "Send to agent" sent it; absent for `ctx.agents.send`. */
+  readonly placement?: PlacementId
+  /** That placement's view. */
+  readonly view?: string
 }
 
 export interface Views {
@@ -357,9 +377,9 @@ export interface Views {
   onMessage(view: string, handler: (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>): Registration
   /** The view's instances (one a window), then the list again on every change. */
   watch(view: string, handler: (instances: readonly ViewInstance[]) => void, options?: CallOptions): Promise<Registration>
-  /** The text a page's "send to agent" sends. Agents come in a later version; until then this is never called. */
+  /** The text a page's "Send to agent" sends, when the page gives none. */
   onSendText(view: string, handler: (request: SendTextRequest) => string | Promise<string>): Registration
-  /** What became of a text `onSendText` gave. Never called until agents exist. */
+  /** What became of a text this view's "Send to agent" sent. */
   onSendOutcome(view: string, handler: (outcome: SendOutcome) => void): Registration
 }
 
@@ -745,8 +765,232 @@ export interface Blobs {
 
 // reserved
 
-/** Agents: a later version. */
-export interface Agents {}
+// agents
+
+/**
+ * Whether an agent can be started now.
+ * @open
+ */
+export type AgentState = 'ready' | 'notInstalled' | 'notSignedIn' | 'notApproved' | 'failed' | 'checking'
+
+/** One choice in a list: what is passed, and what is shown. */
+export interface AgentChoice {
+  readonly id: string
+  readonly label: string
+}
+
+/** A model of an agent; its own efforts, when listed, win over the agent's. */
+export interface AgentModel {
+  readonly id: string
+  readonly label: string
+  readonly efforts?: readonly AgentChoice[]
+}
+
+/** An agent that can be started, as the + menu lists it. Every list starts with "Default" (id `default`). */
+export interface AgentKind {
+  readonly id: string
+  /** Its adapter plugin. */
+  readonly plugin: PluginId
+  readonly label: string
+  /** One character. */
+  readonly mark: string
+  readonly state: AgentState
+  readonly version?: string
+  readonly note?: string
+  /** When it was last checked, RFC 3339. */
+  readonly checkedAt?: string
+  /** The first characters a text to it may not start with, beside `/ ! # &`. */
+  readonly refuses: readonly string[]
+  /** It has an isolated mode. */
+  readonly isolated: boolean
+  /** It keeps its latest reply. */
+  readonly replies: boolean
+  readonly models: readonly AgentModel[]
+  readonly efforts: readonly AgentChoice[]
+}
+
+/**
+ * What an agent is doing: one status for every window. Treat a value you do not know as `unknown`.
+ * @open
+ */
+export type AgentStatus = 'starting' | 'busy' | 'waiting' | 'needsYou' | 'exited' | 'unknown'
+
+/** A running agent: its tab, never its session or what it shows. */
+export interface AgentInfo {
+  readonly terminal: TerminalId
+  readonly project: ProjectId
+  readonly agent: string
+  readonly label: string
+  readonly mark: string
+  readonly model?: string
+  readonly effort?: string
+  readonly status: AgentStatus
+  /** Texts waiting to be delivered. */
+  readonly queued: number
+  readonly isolated: boolean
+}
+
+export interface AgentOpenOptions extends ProjectOptions {
+  /** An agent's `id` from `kinds()`. */
+  readonly agent: string
+  /** From its `models`; absent or `default`: the agent's own. */
+  readonly model?: string
+  readonly effort?: string
+  readonly place?: TerminalPlace
+}
+
+/** A text on its way: its outcome comes once, when it is delivered, dropped or refused. */
+export interface SendHandle {
+  readonly id: string
+  readonly outcome: Promise<SendOutcome>
+  /** Takes it back while it waits: it is dropped, `cancelled`. */
+  cancel(options?: CallOptions): Promise<void>
+}
+
+/** An agent's latest reply. */
+export interface LatestReply {
+  readonly markdown: string
+  /** RFC 3339. */
+  readonly at: string
+  readonly turnId: string
+}
+
+/**
+ * The coding agents. `kinds`, `list`, `watch` and `latestReply` need `agents.read`, `open` needs `agents.open`,
+ * `send` needs `agents.send`. Never for a guest's cause: `open` and `send` are refused.
+ */
+export interface Agents {
+  /** The agents that can be started. */
+  kinds(options?: CallOptions): Promise<AgentKind[]>
+  /** The agents running in a project. */
+  list(options?: ProjectOptions): Promise<AgentInfo[]>
+  /** The running agents, then the list again on every change. */
+  watch(handler: (agents: readonly AgentInfo[]) => void, options?: ProjectOptions): Promise<Registration>
+  /** Starts an agent, as the person would from the + menu. */
+  open(options: AgentOpenOptions): Promise<TerminalHandle>
+  /**
+   * Sends text to an agent: delivered when it waits for input and the person's prompt line is empty, queued until
+   * then. A refusal is an outcome too: `send` itself rejects only when the call fails.
+   */
+  send(terminal: TerminalId, text: string, options?: CallOptions): Promise<SendHandle>
+  /** The agent's latest reply, or `null` when it has none or its adapter keeps none. */
+  latestReply(terminal: TerminalId, options?: CallOptions): Promise<LatestReply | null>
+  /**
+   * What became of every text this plugin sent, its views' "Send to agent" included. Called once per send, also
+   * after the backend stopped while the text waited: the outcome starts it again.
+   */
+  onSendOutcome(handler: (outcome: SendOutcome) => void): Registration
+}
+
+// the agent adapter
+
+/**
+ * What `detect` answers: whether the program is there and signed in, and what it offers.
+ * @input
+ */
+export interface Detected {
+  readonly installed: boolean
+  readonly version?: string
+  readonly signedIn?: boolean
+  readonly models: readonly AgentModel[]
+  readonly efforts: readonly AgentChoice[]
+  /** Shown beside the agent: what to do when it is not ready. */
+  readonly note?: string
+}
+
+/** What `launch` turns into a command line: the person's choice and what agentloft prepared. */
+export interface LaunchInput {
+  readonly project: ProjectId
+  /** The folder the agent runs in. */
+  readonly folder: string
+  readonly terminal: TerminalId
+  readonly model?: string
+  readonly effort?: string
+  readonly isolated: boolean
+  /** The skill folder for this agent; absent when isolated or when no plugin on here has skills. */
+  readonly skills?: string
+  /** The agent's home folder, when the manifest's `agent.home` asks for one. */
+  readonly home?: string
+  /** The command line of `aloft hook`; the agent's hooks append the event's name. */
+  readonly hook: readonly string[]
+}
+
+/** What `resume` turns into a command line: the session to resume (never a model or an effort). */
+export interface ResumeInput extends LaunchInput {
+  readonly sessionId: string
+}
+
+/**
+ * A text file for the agent's home. A copied name is merged into the copy (a `.toml` as TOML), a linked name is
+ * refused, any other name is created.
+ * @input
+ */
+export interface HomeFile {
+  /** Relative, at most 3 parts, no `..`. */
+  readonly name: string
+  readonly text: string
+}
+
+/**
+ * The command line that starts or resumes the agent. Its env reaches the agent's terminal only.
+ * @input
+ */
+export interface AdapterLaunch {
+  /** A program of the manifest's `run` list, then its arguments. */
+  readonly argv: readonly string[]
+  readonly env?: Readonly<Record<string, string>>
+  /** The session this run starts, when the adapter chooses it: `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. */
+  readonly sessionId?: string
+  readonly title?: string
+  readonly homeFiles?: readonly HomeFile[]
+}
+
+/** One hook of an agent this adapter started. */
+export interface HookInput {
+  readonly event: string
+  /** The agent's JSON for the hook; absent when there was none or it was too large (`cut`). */
+  readonly payload?: Json
+  readonly cut?: boolean
+  readonly terminal: TerminalId
+  readonly sessionId?: string
+  readonly project: ProjectId
+}
+
+/**
+ * What a hook means. No text: nothing an adapter writes reaches the agent through a hook.
+ * @input
+ */
+export interface HookAnswer {
+  /** `starting`, `exited` and `unknown` are agentloft's own. */
+  readonly status?: 'busy' | 'waiting' | 'needsYou'
+  readonly sessionId?: string
+  readonly title?: string
+}
+
+/** Which session's latest reply. */
+export interface ReplyInput {
+  readonly sessionId: string
+  readonly terminal: TerminalId
+}
+
+/**
+ * What an agent adapter does: `definePlugin({ agent: { ... } })` with the manifest's `contributes.agent`.
+ * @input
+ */
+export interface AgentAdapter {
+  /** Whether the program is installed and signed in, and its models and efforts. 10 s. */
+  detect(): Detected | Promise<Detected>
+  /** The command line for a new session. 10 s. */
+  launch(input: LaunchInput): AdapterLaunch | Promise<AdapterLaunch>
+  /** The command line that resumes a session. 10 s. */
+  resume(input: ResumeInput): AdapterLaunch | Promise<AdapterLaunch>
+  /** What a hook means for the agent's status and session. 2 s; answer quickly. */
+  onHook(input: HookInput): HookAnswer | Promise<HookAnswer>
+  /** Whether the agent's own config trusts a folder, read only. 2 s; an error reads as untrusted. */
+  trusted(folder: string): boolean | Promise<boolean>
+  /** A session's latest reply, with the manifest's `replies`. 5 s. */
+  latestReply?(input: ReplyInput): LatestReply | null | Promise<LatestReply | null>
+}
 
 /** Rooms: a later version. */
 export interface Rooms {}

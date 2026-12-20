@@ -24,6 +24,13 @@ export function PluginIcon({ icon }: { icon?: string | undefined }): ReactNode {
 
 /** Where a plugin came from, as its row and its page say it. */
 export function SourceLine({ source }: { source: PluginSource }): ReactNode {
+  if (source.kind === 'bundled')
+    return (
+      <span className="src">
+        <Icon name="folder" />
+        Bundled with agentloft
+      </span>
+    )
   if (source.kind === 'linked')
     return (
       <span className="src">

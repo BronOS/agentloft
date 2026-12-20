@@ -149,7 +149,7 @@ pub enum ProtocolRight {
     LinksOpen,
     #[serde(rename = "transfers.offer")]
     TransfersOffer,
-    /// Reserved for the agent adapters.
+    /// See the agents and their status.
     #[serde(rename = "agents.read")]
     AgentsRead,
     #[serde(rename = "agents.open")]
@@ -164,10 +164,7 @@ pub enum ProtocolRight {
 impl ProtocolRight {
     /// The rights a later step owns: refused in a manifest today.
     pub fn reserved(self) -> bool {
-        matches!(
-            self,
-            ProtocolRight::AgentsRead | ProtocolRight::AgentsOpen | ProtocolRight::AgentsSend | ProtocolRight::Rooms
-        )
+        matches!(self, ProtocolRight::Rooms)
     }
 
     pub fn name(self) -> &'static str {
@@ -198,6 +195,10 @@ pub struct Contributes {
     pub commands: Vec<CommandDecl>,
     #[serde(default)]
     pub skills: Vec<SkillDecl>,
+    /// The agent this plugin starts and claims: it is an agent adapter (app scope only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent: Option<AgentDecl>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub settings: Option<SettingsDecl>,
@@ -329,6 +330,54 @@ pub struct CommandDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<CommandCaller>>")]
     pub callers: Vec<CommandCaller>,
+}
+
+/// An agent adapter's agent: what the + menu shows, and what core does for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentDecl {
+    /// `[a-z][a-z0-9-]{0,31}`, unique among the adapters that are on.
+    pub id: String,
+    /// The agent's name, as the + menu shows it.
+    pub label: String,
+    /// One grapheme, drawn on its tabs.
+    pub mark: String,
+    /// One-character prefixes refused in sent text, beside core's own (`/ ! # &`). An adapter adds, never removes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub refuses: Vec<String>,
+    /// It has an isolated mode; without it, an open that needs isolation is refused.
+    #[serde(default)]
+    pub isolated: bool,
+    /// It answers `latestReply`.
+    #[serde(default)]
+    pub replies: bool,
+    /// A private home core builds before each launch, outside every plugin's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub home: Option<HomeDecl>,
+}
+
+/// The home core builds for an adapter's agent: `env` names it, the person's `link` paths are linked into it and
+/// their `copy` paths copied (read only, by core), and `skills` is the folder core fills with the skill folders.
+/// Isolated: links only. Each name lands at the home's top, by its last part.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HomeDecl {
+    /// The environment variable set to the home's path, `[A-Z_][A-Z0-9_]*`.
+    pub env: String,
+    /// Paths under the person's home (`~/…`), at most 8.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub link: Vec<String>,
+    /// Paths under the person's home (`~/…`), at most 8.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub copy: Vec<String>,
+    /// One folder name in the home that core fills with the skill folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub skills: Option<String>,
 }
 
 /// A folder holding `SKILL.md`, installed for agents by their adapters.

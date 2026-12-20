@@ -43,7 +43,10 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' }>, seen: 
     // gets nothing asked (the daemon would refuse it too).
     if ((st.oldData === undefined) !== (what.oldData === undefined)) return null
     if (what.enableIn !== undefined && !seen.project) return null
-    const where = (s: Staged['source']) => (s.kind === 'linked' ? `the folder ${clean(s.path, '?', 160)}` : `${clean(s.url, '?', 160)} at ${clean(s.tag, '?', 64)}`)
+    const where = (s: Staged['source']) =>
+      s.kind === 'linked' || s.kind === 'bundled'
+        ? `the folder ${clean(s.path, '?', 160)}`
+        : `${clean(s.url, '?', 160)} at ${clean(s.tag, '?', 64)}`
     const from = where(st.source)
     const verb = st.downgrade ? `go back to ${name} ${version}` : st.installed ? `update ${name} to ${version}` : `install ${name} ${version}`
     const listed = st.permissions.slice(0, MAX_PERMISSIONS).map((p) => `• ${permissionLine(p)}${p.new ? ' (new)' : ''}`)

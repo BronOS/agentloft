@@ -4,7 +4,11 @@
 
 use std::collections::BTreeSet;
 
-use super::{Access, ActionPlace, CORE_COMMANDS, Field, FieldType, Manifest, ViewHost, since::since};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::{
+    Access, ActionPlace, AgentDecl, CORE_COMMANDS, Field, FieldType, Manifest, PluginScope, ViewHost, since::since,
+};
 
 /// Where the manifest comes from, for the rules that depend on it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -334,10 +338,19 @@ impl Manifest {
             }
             text(&at, &cmd.summary, 120, true)?;
         }
+        let mut skill_names = BTreeSet::new();
         for (i, s) in c.skills.iter().enumerate() {
             if !package_path(&s.dir) {
                 return err(format!("contributes.skills[{i}]"), "a folder inside the package");
             }
+            // Each skill is installed under its folder's last name: two with one name would collide.
+            let name = s.dir.rsplit('/').next().unwrap_or(&s.dir);
+            if !skill_names.insert(name) {
+                return err(format!("contributes.skills[{i}]"), format!("another skill's folder is also named {name}"));
+            }
+        }
+        if let Some(agent) = &c.agent {
+            self.validate_agent(agent, used)?;
         }
         if let Some(services) = &c.services {
             used.note("contributes.services");
@@ -368,6 +381,110 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+/// The most one-character prefixes an adapter adds, and the most paths in each of its home's lists.
+pub const MAX_AGENT_REFUSES: usize = 8;
+pub const MAX_HOME_PATHS: usize = 8;
+
+impl Manifest {
+    fn validate_agent(&self, a: &AgentDecl, used: &mut Used) -> Result<(), ManifestError> {
+        used.note("contributes.agent");
+        let at = "contributes.agent";
+        if self.scope != PluginScope::App {
+            return err(at, "an agent adapter needs scope app: one backend serves every project");
+        }
+        if !agent_id(&a.id) {
+            return err(
+                format!("{at}.id"),
+                "a lowercase letter, then lowercase letters, digits and dashes, at most 32",
+            );
+        }
+        text(&format!("{at}.label"), &a.label, 40, true)?;
+        if !mark(&a.mark) {
+            return err(format!("{at}.mark"), "one visible character");
+        }
+        if a.refuses.len() > MAX_AGENT_REFUSES {
+            return err(format!("{at}.refuses"), format!("at most {MAX_AGENT_REFUSES}"));
+        }
+        for r in &a.refuses {
+            let mut chars = r.chars();
+            let ok = match (chars.next(), chars.next()) {
+                (Some(c), None) => !c.is_alphanumeric() && !c.is_whitespace() && !hidden(c),
+                _ => false,
+            };
+            if !ok {
+                return err(format!("{at}.refuses"), format!("{r:?}: one sign, not a letter, digit or space"));
+            }
+        }
+        let Some(home) = &a.home else { return Ok(()) };
+        used.note("contributes.agent.home");
+        let at = "contributes.agent.home";
+        if !env_name(&home.env) {
+            return err(
+                format!("{at}.env"),
+                "a variable name of capitals, digits and _, not PATH, LD_*, DYLD_* or AGENTLOFT_*",
+            );
+        }
+        let mut names = BTreeSet::new();
+        for (list, paths) in [("link", &home.link), ("copy", &home.copy)] {
+            if paths.len() > MAX_HOME_PATHS {
+                return err(format!("{at}.{list}"), format!("at most {MAX_HOME_PATHS}"));
+            }
+            for p in paths {
+                if !home_path(p) {
+                    return err(format!("{at}.{list}"), format!("{p}: a path under your home, as ~/.tool/file"));
+                }
+                let name = p.rsplit('/').next().unwrap_or(p);
+                if !names.insert(name) {
+                    return err(at, format!("two paths are named {name}: each lands at the home's top by its name"));
+                }
+            }
+        }
+        if let Some(skills) = &home.skills {
+            used.note("contributes.agent.home.skills");
+            if !package_path(skills) || skills.contains('/') {
+                return err(format!("{at}.skills"), "one folder name");
+            }
+            if names.contains(skills.as_str()) {
+                return err(format!("{at}.skills"), format!("{skills} is also a linked or copied name"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An agent's id: `[a-z][a-z0-9-]{0,31}`.
+fn agent_id(s: &str) -> bool {
+    s.len() <= 32
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// One grapheme a person can see: no control, not blank, not starting with an invisible character (a joiner inside
+/// an emoji sequence is part of what is drawn).
+fn mark(s: &str) -> bool {
+    s.graphemes(true).count() == 1
+        && !s.chars().any(char::is_control)
+        && !s.trim().is_empty()
+        && s.chars().next().is_some_and(|c| !is_invisible(c))
+}
+
+/// An environment variable an adapter's home may be named by; never one that changes what programs run or load.
+fn env_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
+        && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        && s != "PATH"
+        && !s.starts_with("LD_")
+        && !s.starts_with("DYLD_")
+        && !s.starts_with("AGENTLOFT_")
+}
+
+/// A path under the person's home: `~/`, then a relative path with no `..`, `.` or empty part.
+fn home_path(p: &str) -> bool {
+    p.len() <= 200 && p.strip_prefix("~/").is_some_and(package_path)
 }
 
 /// The fields used that have a "since" entry, checked against the `sdk` lower bound at the end.

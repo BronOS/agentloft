@@ -331,7 +331,7 @@ impl Model for MemModel {
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
-                .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
+                .map(|t| Grant::agent(*terminal, t.project.clone(), t.agent.is_some(), &t.opened_by)),
             Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => {
                 m.plugins.get(id)?.grant(who, |p| m.project(p).is_some())
             }
@@ -1580,7 +1580,7 @@ macro_rules! contract {
                 let p = m.add(folder(&root, "a")).unwrap();
                 let t = m.create_tab(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap();
                 let agent = Identity::Agent { terminal: t.id };
-                assert_eq!(m.grant(&agent), Some(Grant::Agent { terminal: t.id, project: p.id.clone() }));
+                assert_eq!(m.grant(&agent), Some(Grant::agent(t.id, p.id.clone(), false, &Identity::LocalShell)));
                 m.retire(&p.id).unwrap();
                 assert_eq!(m.grant(&agent), None);
             }

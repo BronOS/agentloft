@@ -132,6 +132,8 @@ export interface RequestOptions extends CallOptions {
 export interface SendToAgentOptions {
     /** Without text, the backend's `onSendText` gives it. */
     readonly text?: string;
+    /** The agent's terminal to pick first; the person may pick another. */
+    readonly to?: number;
 }
 /**
  * The page's side of its view. Read `host`, `size`, `params`, `from` and `theme` after `await view.ready`; posts
@@ -177,7 +179,10 @@ export interface View {
     /** A URL this page can load the blob from (an `<img>`, a `fetch`). */
     blobUrl(ref: BlobRef): string;
     readonly blobs: PageBlobs;
-    /** Sends text to an agent. Agents come in a later version: until then it rejects with `unavailable`. */
+    /**
+     * Opens the "Send to agent" popover: resolves when the person presses Send (the outcome reaches the backend's
+     * `onSendOutcome`), rejects `cancelled` when they close it.
+     */
     sendToAgent(options?: SendToAgentOptions): Promise<void>;
 }
 export interface PageBlobs {

@@ -2,12 +2,12 @@
   "version": "1.0.0-dev",
   "files": {
     "al.css": "14949df46714722003dae592236c219243eb1a63f90af5d0d54d613e60ccd965",
-    "api.json": "3786194d8186f97d4bef0aafa808ea4c72329a19643ca2dfd16d094eec773977",
+    "api.json": "7e44723476ac2db7a14caf5fc502abf089c24344ae57abf9fb69400242cb094d",
     "frame-links.js": "0ed51ec23eec6ed23205856a1148cb6956732de46eadc67a7bdeef5e0b2fef33",
-    "manifest.schema.json": "d94d5714ee0c3791257d84b06fc76d75d8a9b052dc2f72be001456aa949102dd",
-    "plugin.d.ts": "44c3ddf98cbe369c7078c11e5af1ad3e64df8d29378201ffa6920294b1b16527",
-    "since.json": "4e69a038e86302e0d583f813dbbb66df927b0730c235bc2f0162cb9f8b3a5eca",
-    "view.d.ts": "37d961575c87b6b72cf868fc55816ed60840172c7e4badf7fed8941a75d711b9",
+    "manifest.schema.json": "902274e55dea8c56497e5a3d00a0bab71d9a27d509a4e36dc381f2e6a4c372fc",
+    "plugin.d.ts": "fa37745d8bc5179504510336148b3778fd12750633a4f548fc2b5036a9c73438",
+    "since.json": "4ad413ce1114aaea79c6665d631ede2b4b8a0ce83896afca0d7a8da09c1eeb73",
+    "view.d.ts": "1d736931fbd38884863793bca1e5590e005d48ed2dabc9512674b9b835d477b0",
     "view.js": "a3ba09e03dde74d473973a1673942a06f0739571604fdcc5306f2d0af8aa685e"
   }
 }

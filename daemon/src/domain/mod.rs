@@ -153,7 +153,7 @@ fn an_unreadable_opener_grants_nothing() {
         let target =
             Resolved::Terminal { id: TerminalId(1), project: ProjectId("p".into()), opener, place: Place::Overlay };
         for terminal in [0, 2, u32::MAX] {
-            let agent = Grant::Agent { terminal: TerminalId(terminal), project: ProjectId("p".into()) };
+            let agent = Grant::agent(TerminalId(terminal), ProjectId("p".into()), false, &Identity::LocalShell);
             assert!(!allows(&agent, Capability::FrameEdit, &target), "{bad}");
         }
     }
@@ -751,7 +751,7 @@ impl Model for SqlDomains {
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
-                .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
+                .map(|t| Grant::agent(*terminal, t.project.clone(), t.agent.is_some(), &t.opened_by)),
             // No record, or on in no live project: nobody (fail closed).
             Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => {
                 m.plugins.get(id)?.grant(who, |p| m.project(p).is_some())

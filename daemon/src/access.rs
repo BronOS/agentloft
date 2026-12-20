@@ -10,11 +10,11 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    AccessChanged, ActionChanged, CallFrom, CallId, Capability, ChildId, ClientEffect, DeviceId, Event, FrameEvent,
-    FromPrincipal, GuestId, HostChanged, LayoutChanged, LayoutChangedData, NoticeShow, PlacementId, PluginCall,
-    PluginChanged, PluginId, PluginRemoved, PrincipalKind, ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved,
-    ProtocolRight, SettingsChanged, StateSnapshot, TabInfo, Target, TerminalChanged, TerminalId, TerminalSize,
-    ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
+    AccessChanged, ActionChanged, AgentsChanged, AgentsOutcome, CallFrom, CallId, Capability, ChildId, ClientEffect,
+    DeviceId, Event, FrameEvent, FromPrincipal, GuestAccess, GuestId, HostChanged, LayoutChanged, LayoutChangedData,
+    NoticeShow, PlacementId, PluginCall, PluginChanged, PluginId, PluginRemoved, PrincipalKind, ProjectChanged,
+    ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, SettingsChanged, StateSnapshot, TabInfo, Target,
+    TerminalChanged, TerminalId, TerminalSize, ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
 };
 
 pub use crate::layout::Place;
@@ -80,10 +80,54 @@ pub enum Grant {
     /// `views`: its project's placements of a plugin in `plugins` (the closure); the layout shows those in the main
     /// area to a guest of every tab.
     Guest { project: ProjectId, scope: Scope, plugins: BTreeSet<PluginId>, views: BTreeSet<PlacementId> },
-    /// An agent in one terminal: in 3.1, liveness only. Never `access.*`.
-    Agent { terminal: TerminalId, project: ProjectId },
+    /// An agent in one terminal. Never `access.*`. An isolated agent, or one whose origin is a guest's work or not
+    /// known, gets no overlay, frame or plugin command: it fails closed.
+    Agent { terminal: TerminalId, project: ProjectId, isolated: bool, origin: AgentOrigin },
     /// A plugin, from its stored record and approved grants.
     Plugin(PluginGrant),
+}
+
+/// Whose work started an agent's terminal, for its whole life.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentOrigin {
+    /// An owner device or the local shell.
+    Owner,
+    Plugin(PluginId),
+    /// Another agent, through a plugin's command or its own `aloft`.
+    Agent(TerminalId),
+    /// A guest's work: the agent is isolated, and acts for that guest.
+    Guest {
+        guest: GuestId,
+        access: GuestAccess,
+    },
+    /// Not known: treated as a guest's (fail closed).
+    Unknown,
+}
+
+impl Grant {
+    /// An agent's grant from its terminal's record: a tab an adapter claims has its origin in the agent record (until
+    /// that is read, `Unknown` and isolated); any other tab's origin is the identity that opened it.
+    pub fn agent(terminal: TerminalId, project: ProjectId, claimed: bool, opener: &Identity) -> Grant {
+        let origin = if claimed {
+            AgentOrigin::Unknown
+        } else {
+            match opener {
+                Identity::Owner { .. } | Identity::LocalShell => AgentOrigin::Owner,
+                Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => AgentOrigin::Plugin(id.clone()),
+                Identity::Agent { terminal } => AgentOrigin::Agent(*terminal),
+                // Guests only watch: one that opened a terminal is not known how, so it stays narrow.
+                Identity::Guest { id } => AgentOrigin::Guest { guest: id.clone(), access: GuestAccess::Read },
+            }
+        };
+        let isolated = !matches!(origin, AgentOrigin::Owner | AgentOrigin::Plugin(_) | AgentOrigin::Agent(_));
+        Grant::Agent { terminal, project, isolated, origin }
+    }
+}
+
+/// An agent that may reach outside its own terminal (an overlay, a frame, a plugin's command): not isolated, and
+/// started by an owner, a plugin or another agent.
+fn agent_unbound(isolated: bool, origin: &AgentOrigin) -> bool {
+    !isolated && matches!(origin, AgentOrigin::Owner | AgentOrigin::Plugin(_) | AgentOrigin::Agent(_))
 }
 
 /// A plugin's rights now: where it is on, what its approved grants allow, how it is connected, and for whom it acts.
@@ -364,19 +408,26 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             R::Project(_) | R::View { .. } => owner(who),
             R::None | R::Terminal { .. } | R::Plugin(_) => false,
         },
-        // Opening an overlay: any owner, or an agent in its own project. A guest never.
+        // Opening an overlay: any owner, or an unbound agent in its own project. A guest never.
         Capability::OverlayOpen => match (who, target) {
-            (Grant::Agent { project: home, .. }, R::Project(p)) => home == p,
+            (Grant::Agent { project: home, isolated, origin, .. }, R::Project(p)) => {
+                home == p && agent_unbound(*isolated, origin)
+            }
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), R::Project(_)) => {
                 owner(who)
             }
             (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
         },
-        // A frame's title and buttons, and closing an overlay: any owner, or an agent in its own project for its own
-        // terminal or one it opened. A guest never.
+        // A frame's title and buttons, and closing an overlay: any owner, or an unbound agent in its own project for
+        // its own terminal or one it opened. A guest never.
         Capability::FrameEdit => match (who, target) {
-            (Grant::Agent { terminal: mine, project: home }, R::Terminal { id, project, opener, .. }) => {
-                home == project && (id == mine || *opener == Identity::Agent { terminal: *mine })
+            (
+                Grant::Agent { terminal: mine, project: home, isolated, origin },
+                R::Terminal { id, project, opener, .. },
+            ) => {
+                home == project
+                    && (id == mine || *opener == Identity::Agent { terminal: *mine })
+                    && agent_unbound(*isolated, origin)
             }
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), R::Terminal { .. }) => {
                 owner(who)
@@ -422,9 +473,10 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             R::Project(_) => owner(who),
             R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
         },
-        // A plugin's command: an owner, an agent, the plugin's backend or a program it started. A guest never.
+        // A plugin's command: an owner, an unbound agent, the plugin's backend or a program it started. A guest never.
         Capability::CommandRun => match (who, target) {
-            (Grant::Owner { .. } | Grant::LocalShell | Grant::Agent { .. } | Grant::Plugin(_), R::None) => true,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Plugin(_), R::None) => true,
+            (Grant::Agent { isolated, origin, .. }, R::None) => agent_unbound(*isolated, origin),
             (Grant::Guest { .. }, _) => false,
             (_, R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
         },
@@ -472,6 +524,33 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Plugin(_), R::None | R::Project(_) | R::Plugin(_) | R::View { .. }) => false,
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
         },
+        // The person's own sends to an agent and its queue: an owner's. The handler resolves the terminal.
+        Capability::AgentsSend => match target {
+            R::None => owner(who),
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
+        },
+        // `aloft hook`: an agent, for its own terminal (the handler takes it from the grant). Isolated too: its status
+        // is the person's to see. Nobody else, an owner included.
+        Capability::AgentHook => match (who, target) {
+            (Grant::Agent { .. }, R::None) => true,
+            (Grant::Agent { .. }, R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), _) => false,
+        },
+        // Agents by name and status, in a project it reaches; an agent's latest reply, by its terminal there.
+        Capability::HostAgentsRead => match (who, target) {
+            (Grant::Plugin(p), R::Terminal { project, .. }) => {
+                p.rights.protocol.contains(&ProtocolRight::AgentsRead) && plugin_reach(p, Some(project))
+            }
+            (Grant::Plugin(_), R::None | R::Project(_)) => plugin_may(who, target, has(ProtocolRight::AgentsRead)),
+            (Grant::Plugin(_), R::Plugin(_) | R::View { .. }) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
+        },
+        Capability::HostAgentsOpen => {
+            plugin_may(who, target, |p| p.rights.protocol.contains(&ProtocolRight::AgentsOpen) && not_for_a_guest(p))
+        }
+        Capability::HostAgentsSend => {
+            plugin_may(who, target, |p| p.rights.protocol.contains(&ProtocolRight::AgentsSend) && not_for_a_guest(p))
+        }
     }
 }
 
@@ -508,7 +587,8 @@ pub trait Visible: Event {
 /// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
 /// host path").
 fn guest_tab(tab: &TabInfo) -> TabInfo {
-    TabInfo { argv: None, title: tab.guest_title.clone(), frame: None, ..tab.clone() }
+    // No agent until a guest's part of it is projected field by field: its session and notes are the owner's.
+    TabInfo { argv: None, title: tab.guest_title.clone(), frame: None, agent: None, ..tab.clone() }
 }
 
 impl Visible for ProjectChanged {
@@ -625,7 +705,7 @@ macro_rules! owner_only {
     )*};
 }
 
-owner_only!(PluginChanged, PluginRemoved, HostChanged, ActionChanged);
+owner_only!(PluginChanged, PluginRemoved, HostChanged, ActionChanged, AgentsChanged, AgentsOutcome);
 
 /// A view as a guest sees it: who opened it is not said.
 /// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine).

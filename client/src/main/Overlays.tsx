@@ -235,7 +235,7 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
   switch (o.opener.kind) {
     case 'agent': {
       const t = tabs.get(o.opener.terminal)
-      return t?.agent ?? t?.title ?? 'an agent'
+      return t?.agent?.label ?? t?.title ?? 'an agent'
     }
     case 'shell':
       return 'a shell'
@@ -487,7 +487,7 @@ export function Overlays(): ReactNode {
           ))}
           {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset */}
           <div className="fh" role="group" aria-labelledby={titleId}>
-            {topTab.agent ? <span className="agent">{topTab.agent}</span> : <KindMark kind={topTab.kind} />}
+            {topTab.agent ? <span className="agent">{topTab.agent.label}</span> : <KindMark kind={topTab.kind} />}
             <span className="t" id={titleId}>
               {topTab.title}
             </span>

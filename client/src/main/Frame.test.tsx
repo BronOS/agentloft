@@ -76,7 +76,8 @@ describe('Frame', () => {
   })
 
   it('the header names the agent', () => {
-    const claude = tab(2, { title: 'Lead', agent: 'claude' })
+    const agent = { agent: 'claude', label: 'claude', mark: 'C', status: 'busy', isolated: false, queued: 0, freshOffer: false } as const
+    const claude = tab(2, { title: 'Lead', agent })
     const plain = tab(3, { title: 'helper.sh' })
     const byClaude = tab(7, { title: 'auth refactor', frame: { buttons: [], by: { kind: 'agent', terminal: 2 } } })
     const byScript = tab(8, { title: 'diff', frame: { buttons: [], by: { kind: 'agent', terminal: 3 } } })

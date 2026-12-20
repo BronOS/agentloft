@@ -4,7 +4,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{ActionTarget, CallFrom, CallId, InstanceId, PlacementId, PluginId, SubId, ViewHost};
+use super::{
+    ActionTarget, CallFrom, CallId, HookInput, InstanceId, LaunchInput, PlacementId, PluginId, ReplyInput, ResumeInput,
+    SendOutcomeData, SubId, ViewHost,
+};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 
@@ -87,9 +90,33 @@ pub enum CallPayload {
     /// "It works". Answered with `{ ok, message }` (10 s).
     #[serde(rename = "check")]
     Check {},
-    /// The text to send for a view (the send-to-agent popover). Answered (10 s).
+    /// The text to send for a view (the send-to-agent popover), under the send id the daemon minted for it. Answered
+    /// (10 s).
     #[serde(rename = "sendText")]
-    SendText { placement: PlacementId },
+    SendText { id: crate::methods::SendId, placement: PlacementId },
+    /// What became of a text the plugin sent, or its view's popover sent. Answered (10 s); it starts a backend that
+    /// idled out, as a timer does, and reaches it at most once.
+    #[serde(rename = "sendOutcome")]
+    SendOutcome(SendOutcomeData),
+    /// An adapter: is the CLI installed and signed in, and what does it offer. Answered with `Detected` (10 s).
+    #[serde(rename = "agent.detect")]
+    AgentDetect {},
+    /// An adapter: the command line for a new session. Answered with `AdapterLaunch` (10 s).
+    #[serde(rename = "agent.launch")]
+    AgentLaunch(LaunchInput),
+    /// An adapter: the command line that resumes a session. Answered with `AdapterLaunch` (10 s).
+    #[serde(rename = "agent.resume")]
+    AgentResume(ResumeInput),
+    /// An adapter: a hook of an agent it claims. Answered with `HookAnswer` (2 s).
+    #[serde(rename = "agent.hook")]
+    AgentHook(HookInput),
+    /// An adapter: whether the agent's own config trusts a folder, read only. Answered with a boolean (2 s); an error
+    /// or the deadline reads as untrusted.
+    #[serde(rename = "agent.trusted")]
+    AgentTrusted { folder: String },
+    /// An adapter with `replies`: a session's latest reply. Answered with `LatestReply` or `null` (5 s).
+    #[serde(rename = "agent.reply")]
+    AgentReply(ReplyInput),
     /// The backend is being stopped. Answered (5 s), then its group is ended.
     #[serde(rename = "stop")]
     Stop { reason: StopReason },

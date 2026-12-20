@@ -2,7 +2,7 @@
 // here is a rule of the app; the daemon checks every call. `createContext` is called once a host, after
 // `host.ready`; `release` at stop ends every registration, watch and handle the plugin still holds.
 
-import type { Ctx, Log } from "../../../sdk/src/plugin/ctx.ts";
+import type { Agents, Ctx, Log } from "../../../sdk/src/plugin/ctx.ts";
 import type { Json } from "../../../sdk/src/plugin/base.ts";
 import { AgentloftError } from "../../../sdk/src/plugin/errors.ts";
 import { branded, Host, type HostInfo, Router, type Rpc } from "./host.ts";
@@ -95,7 +95,8 @@ export function createContext(rpc: Rpc, info: HostInfo): Context {
     net: net(host),
     links: links(host),
     blobs: blobs(host),
-    agents: reserved("agents"),
+    // Until the agents namespace is built, every call answers `unavailable` as a reserved one does.
+    agents: reserved("agents") as Agents,
     rooms: reserved("rooms"),
   });
   return {

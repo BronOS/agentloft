@@ -26,6 +26,7 @@ pub fn is_plugin_method(name: &str) -> bool {
 /// (`every_watch_names_its_signal_item`).
 pub const PLUGIN_SIGNAL_ITEMS: &[(&str, &str)] = &[
     ("host.actions.watch", "ActionTarget"),
+    ("host.agents.watch", "AgentSummary"),
     ("host.files.watch", "FilesSignal"),
     ("host.projects.watch", "ProjectSummary"),
     ("host.services.watch", "ServiceProvider"),
@@ -79,6 +80,11 @@ pub fn plugin_typescript() -> String {
         "CommandReply",
         "SendTextReply",
         "OAuthReason",
+        // What an adapter answers the daemon's `agent.*` calls with.
+        "Detected",
+        "AdapterLaunch",
+        "HookAnswer",
+        "LatestReply",
     ]
     .into_iter()
     .map(String::from)

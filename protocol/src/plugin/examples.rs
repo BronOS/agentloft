@@ -18,7 +18,14 @@ pub fn example_params(method: &str) -> Option<Value> {
         | "host.views.list"
         | "host.views.watch"
         | "host.terminals.list"
-        | "host.terminals.watch" => json!({}),
+        | "host.terminals.watch"
+        | "host.agents.kinds"
+        | "host.agents.list"
+        | "host.agents.watch" => json!({}),
+        "host.agents.open" => json!({"agent": "claude"}),
+        "host.agents.send" => json!({"terminal": 1, "text": "x"}),
+        "host.agents.cancel" => json!({"send": "s1"}),
+        "host.agents.latestReply" => json!({"terminal": 1}),
         "plugin.link" => json!({"path": "/x"}),
         "plugin.stage" => json!({"source": {"kind": "index", "id": "a"}}),
         "plugin.staged" | "plugin.approve" | "plugin.discard" => json!({"stage": "s1"}),

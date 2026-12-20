@@ -125,6 +125,10 @@ pub struct State {
     pub plugins: crate::plugins::Hub,
     /// The running terminals.
     pub terminals: Terminals,
+    /// The agents' status.
+    pub agents: Arc<crate::agents::Agents>,
+    /// Texts waiting for their agents.
+    pub gate: Arc<crate::agents::Gate>,
     spawner: Spawner,
     /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running, and a
     /// run that ends keeps its tab (the daemon's exit is not the program's).
@@ -354,6 +358,8 @@ impl State {
             layouts,
             plugins,
             terminals: Terminals::default(),
+            agents: Arc::default(),
+            gate: Arc::default(),
             spawner,
             shutting_down: Arc::new(AtomicBool::new(false)),
             connections: Mutex::default(),
@@ -962,7 +968,7 @@ pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i3
         (CloseOnExit::Always, _) => true,
         (CloseOnExit::Never, _) => false,
         (CloseOnExit::Success, TabKind::Shell) => code.is_some(),
-        (CloseOnExit::Success, TabKind::Command) => code == Some(0),
+        (CloseOnExit::Success, TabKind::Command | TabKind::Agent) => code == Some(0),
     }
 }
 

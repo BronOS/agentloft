@@ -146,10 +146,8 @@ fn a_core_command_name_is_refused() {
 
 #[test]
 fn reserved_rights_are_refused() {
-    for right in ["agents.read", "agents.open", "agents.send", "rooms"] {
-        let v = with(minimal(), &["capabilities"], json!({ "protocol": [right] }));
-        assert!(refused(v).message.contains("reserved"), "{right}");
-    }
+    let v = with(minimal(), &["capabilities"], json!({ "protocol": ["rooms"] }));
+    assert!(refused(v).message.contains("reserved"));
 }
 
 #[test]
@@ -304,4 +302,115 @@ fn an_errors_quote_of_the_manifest_is_inert_and_short() {
     let manifest: Manifest = serde_json::from_value(uses).unwrap();
     let e = manifest.validate(&ValidateOptions { bundled: false }).unwrap_err();
     assert!(inert(&e).contains("PWNED"), "validate's own message: {e}");
+}
+
+fn adapter() -> Value {
+    let mut v = with(minimal(), &["scope"], json!("app"));
+    v = with(v, &["capabilities"], json!({ "run": ["codex"] }));
+    with(
+        v,
+        &["contributes"],
+        json!({ "agent": {
+            "id": "codex",
+            "label": "Codex",
+            "mark": "X",
+            "refuses": ["$"],
+            "isolated": true,
+            "replies": true,
+            "home": { "env": "CODEX_HOME", "link": ["~/.codex/auth.json"], "copy": ["~/.codex/config.toml"], "skills": "skills" }
+        } }),
+    )
+}
+
+#[test]
+fn an_agent_entry_needs_app_scope() {
+    check(adapter()).unwrap();
+    let e = refused(with(adapter(), &["scope"], json!("project")));
+    assert_eq!(e.field, "contributes.agent", "{e}");
+    assert!(e.message.contains("app"), "{e}");
+}
+
+#[test]
+fn an_agent_entry_refuses_an_unknown_field() {
+    let e = refused(with(adapter(), &["contributes", "agent", "provider"], json!("openrouter")));
+    assert!(e.message.contains("unknown field"), "{e}");
+    let e = refused(with(adapter(), &["contributes", "agent", "home", "write"], json!(["~/.x"])));
+    assert!(e.message.contains("unknown field"), "{e}");
+}
+
+#[test]
+fn an_agent_entry_s_names_and_marks() {
+    for bad in ["", "Claude", "1claude", "claude code", "a_b", &"a".repeat(33)] {
+        let e = refused(with(adapter(), &["contributes", "agent", "id"], json!(bad)));
+        assert_eq!(e.field, "contributes.agent.id", "{bad}");
+    }
+    for good in ["C", "\u{1F916}", "\u{1F469}\u{200D}\u{1F4BB}", "e\u{301}"] {
+        check(with(adapter(), &["contributes", "agent", "mark"], json!(good)))
+            .unwrap_or_else(|e| panic!("{good}: {e}"));
+    }
+    for bad in ["", "CC", " ", "\u{7}", "\u{200B}"] {
+        let e = refused(with(adapter(), &["contributes", "agent", "mark"], json!(bad)));
+        assert_eq!(e.field, "contributes.agent.mark", "{bad:?}");
+    }
+    let e = refused(with(adapter(), &["contributes", "agent", "label"], json!("")));
+    assert_eq!(e.field, "contributes.agent.label");
+}
+
+#[test]
+fn an_agent_entry_s_prefixes_are_single_signs() {
+    for bad in ["a", "7", " ", "\t", "\u{1b}", "$$"] {
+        let e = refused(with(adapter(), &["contributes", "agent", "refuses"], json!([bad])));
+        assert_eq!(e.field, "contributes.agent.refuses", "{bad:?}");
+    }
+    let nine: Vec<&str> = vec!["$"; 9];
+    let e = refused(with(adapter(), &["contributes", "agent", "refuses"], json!(nine)));
+    assert_eq!(e.field, "contributes.agent.refuses");
+}
+
+#[test]
+fn an_agent_home_s_paths_stay_under_home_and_its_env_is_plain() {
+    let at = |key: &str, value: Value| with(adapter(), &["contributes", "agent", "home", key], value);
+    for bad in [
+        "/etc/passwd",
+        "~",
+        "~/",
+        ".codex/auth.json",
+        "~/../x",
+        "~/.codex/../x",
+        "~/a//b",
+        "~/./a",
+        "~user/x",
+        "~/a\\b",
+    ] {
+        assert_eq!(refused(at("link", json!([bad]))).field, "contributes.agent.home.link", "{bad}");
+        assert_eq!(refused(at("copy", json!([bad]))).field, "contributes.agent.home.copy", "{bad}");
+    }
+    let nine: Vec<String> = (0..9).map(|i| format!("~/.x/{i}")).collect();
+    assert_eq!(refused(at("link", json!(nine))).field, "contributes.agent.home.link");
+    assert_eq!(refused(at("copy", json!(nine))).field, "contributes.agent.home.copy");
+    for bad in ["PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "AGENTLOFT_TOKEN", "codex_home", "1X", "", "A-B"] {
+        assert_eq!(refused(at("env", json!(bad))).field, "contributes.agent.home.env", "{bad}");
+    }
+    // Every name lands at the home's top: two with one basename, or the skills folder on one, would collide.
+    let e = refused(at("copy", json!(["~/.other/auth.json"])));
+    assert_eq!(e.field, "contributes.agent.home", "{e}");
+    let e = refused(at("skills", json!("auth.json")));
+    assert_eq!(e.field, "contributes.agent.home.skills", "{e}");
+    for bad in ["a/b", "..", ".", "", "/skills"] {
+        assert_eq!(refused(at("skills", json!(bad))).field, "contributes.agent.home.skills", "{bad}");
+    }
+}
+
+#[test]
+fn agent_rights_are_allowed() {
+    let v = with(minimal(), &["capabilities"], json!({ "protocol": ["agents.read", "agents.open", "agents.send"] }));
+    check(v).unwrap();
+}
+
+#[test]
+fn two_skills_with_one_folder_name_are_refused() {
+    let v = with(minimal(), &["contributes"], json!({ "skills": [{ "dir": "a/review" }, { "dir": "b/review" }] }));
+    assert_eq!(refused(v).field, "contributes.skills[1]");
+    let v = with(minimal(), &["contributes"], json!({ "skills": [{ "dir": "a/review" }, { "dir": "b/write" }] }));
+    check(v).unwrap();
 }

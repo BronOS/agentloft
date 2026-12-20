@@ -408,7 +408,9 @@ pub enum Origin {
 pub fn origin(source: &agentloft_protocol::PluginSource) -> Origin {
     use agentloft_protocol::PluginSource;
     match source {
-        PluginSource::Linked { path } => Origin::Folder(path.trim_end_matches('/').to_string()),
+        PluginSource::Linked { path } | PluginSource::Bundled { path } => {
+            Origin::Folder(path.trim_end_matches('/').to_string())
+        }
         PluginSource::Git { url, .. } | PluginSource::Index { url, .. } => Origin::Repo(repo_key(url)),
     }
 }

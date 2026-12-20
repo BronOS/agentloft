@@ -102,7 +102,7 @@ export function PluginNotices({ p, env, open }: { p: PluginInfo; env: FlowEnv; o
         It asks for more than you approved, so it does not run until you look.
       </Notice>,
     )
-  if (p.tagMoved && p.source.kind !== 'linked') {
+  if (p.tagMoved && (p.source.kind === 'git' || p.source.kind === 'index')) {
     const src = p.source
     out.push(
       <Notice

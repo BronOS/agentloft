@@ -19,10 +19,10 @@ export function Status({ st, label }: { st: StatusName; label: string }) {
   return <span className="al-st" data-st={st} role="img" aria-label={label} title={label} />
 }
 
-const KIND_GLYPH = { shell: '$', command: '▸' } as const
+const KIND_GLYPH = { shell: '$', command: '▸', agent: '▸' } as const
 
 /** The kind mark: shell or command. Core never names an agent, so `claude` is a command like any other. */
-export function KindMark({ kind }: { kind: 'shell' | 'command' }) {
+export function KindMark({ kind }: { kind: 'shell' | 'command' | 'agent' }) {
   return (
     <span className="al-am" data-kind={kind} aria-hidden="true">
       {KIND_GLYPH[kind]}

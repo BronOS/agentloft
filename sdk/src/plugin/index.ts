@@ -1,7 +1,7 @@
 // The backend's module, `agentloft:plugin`: the plugin's `main` default-exports `definePlugin(...)`. Keep the
 // specifier external when you bundle: the host provides it, and a bundled copy breaks `instanceof AgentloftError`.
 
-import type { Ctx } from './ctx.ts'
+import type { AgentAdapter, Ctx } from './ctx.ts'
 import type { From } from './from.ts'
 
 export type * from './ctx.ts'
@@ -42,6 +42,8 @@ export interface PluginDefinition {
   check?(from: From): CheckResult | Promise<CheckResult>
   /** A setup step's button, by the step's `id` in the manifest's `setup.steps`. Counts as the person's click. */
   setup?(stepId: string, from: From): void | Promise<void>
+  /** An agent adapter's side, with the manifest's `contributes.agent`. */
+  readonly agent?: AgentAdapter
 }
 
 /** Marks the plugin's default export. Returns what it is given. */

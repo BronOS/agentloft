@@ -22,6 +22,15 @@ export async function typed(client: Client): Promise<void> {
   await client.call('terminal.open', { project: 'p1', launch: { kind: 'command', argv: ['make'] }, cols: 80, rows: 24 })
   await client.call('settings.set', { key: 'cursorBlink', value: false })
 
+  // A send names its terminal; its outcome comes as `agents.outcome`.
+  const sent = await client.call('agents.send', { terminal: 1, text: 'review this' })
+  const sendId: string = sent.send
+  void sendId
+  const restarted = await client.call('terminal.restart', { terminal: 1, fresh: true })
+  void restarted
+
+  // @ts-expect-error: a send needs its text
+  await client.call('agents.send', { terminal: 1 })
   // @ts-expect-error: no such method in the protocol
   await client.call('project.delete', {})
   // @ts-expect-error: renaming is project.update now

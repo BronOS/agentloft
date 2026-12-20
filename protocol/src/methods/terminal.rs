@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{AgentId, Empty, EntryId, Frame, MoveTo, ProjectId, TerminalId};
+use super::{AgentId, Empty, EntryId, Frame, MoveTo, ProjectId, TabAgent, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
@@ -239,6 +239,10 @@ impl Method for TerminalFit {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct TerminalRestartParams {
     pub terminal: TerminalId,
+    /// An agent's tab: start a new session rather than resume the one it had. Ignored for other tabs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub fresh: bool,
 }
 
 pub struct TerminalRestart;
@@ -281,6 +285,8 @@ impl Method for TerminalRename {
 pub enum TabKind {
     Shell,
     Command,
+    /// A coding agent its adapter started (`TabInfo.agent` says which).
+    Agent,
 }
 
 /// What a tab's terminal is doing.
@@ -296,6 +302,8 @@ pub enum TabState {
     },
     /// Not started since the daemon started: a command waits for "Run again".
     Stopped,
+    /// An agent's tab after a restart, while its adapter resumes its session.
+    Resuming,
     /// The project's folder is gone, so nothing can start here.
     FolderMissing,
 }
@@ -317,10 +325,10 @@ pub struct TabInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub frame: Option<Frame>,
-    /// The agent it runs, when it was opened as one (`Launch::Agent`).
+    /// The agent it runs and its status, when it was opened as one (`Launch::Agent`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub agent: Option<AgentId>,
+    pub agent: Option<TabAgent>,
     /// The title a guest is shown: the person's, else the default, never one a program set (a shell's title is
     /// often `user@host: ~/path`). Only the daemon's, never on the wire: the daemon puts it in `title` for a guest.
     #[serde(skip)]

@@ -181,7 +181,7 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         run,
         state,
         frame: record.frame.clone(),
-        agent: record.agent.clone(),
+        agent: record.agent.as_ref().map(crate::agents::unclaimed),
         guest_title,
     }
 }
@@ -509,6 +509,12 @@ pub trait Records: Send + Sync {
     /// The program's title goes, for a new run (Run again) that has set none yet: memory only, no event (the run's
     /// own `terminal.changed` follows).
     fn clear_program_title(&self, id: TerminalId);
+    /// The agent claim of a tab; none until claims are stored.
+    fn claim(&self, _id: TerminalId) -> Option<crate::agents::AgentClaim> {
+        None
+    }
+    /// The session an agent's run reported; kept nowhere until claims are stored.
+    fn set_session(&self, _id: TerminalId, _run: u32, _session: agentloft_protocol::SessionId) {}
 }
 
 /// The projects' layouts. Each change commits, updates memory, then emits `layout.changed`, under the emit mutex.
@@ -701,6 +707,9 @@ pub trait AgentTokens: Send + Sync {
     fn mint(&self, terminal: TerminalId, run: u32) -> Result<String, String>;
     /// Forgets that run's token only: a later run of the tab keeps its own.
     fn forget(&self, terminal: TerminalId, run: u32);
+    /// Where a run's program is, once spawned (its session leader and its pty), for finding a token-less `aloft`
+    /// inside it; nothing is kept until that is built.
+    fn placed(&self, _terminal: TerminalId, _run: u32, _session_pid: u32, _tty: Option<std::path::PathBuf>) {}
 }
 
 #[cfg(test)]

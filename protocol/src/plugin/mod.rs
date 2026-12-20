@@ -39,6 +39,7 @@ macro_rules! event {
 }
 
 mod action;
+mod agent;
 mod call;
 mod command;
 mod errors;
@@ -54,6 +55,7 @@ mod validate;
 mod view;
 
 pub use action::*;
+pub use agent::*;
 pub use call::*;
 pub use command::*;
 pub use errors::*;
