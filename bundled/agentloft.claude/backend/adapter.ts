@@ -93,6 +93,26 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
     }
   }
 
+  // The subagents whose question to the person is open, by terminal: the next tool of that subagent means it was
+  // answered, so the tab is busy again (a subagent's other events say nothing).
+  const asking = new Map<string, Set<string>>();
+  function afterQuestion(input: HookInput, answer: HookAnswer): HookAnswer {
+    const sub = subagentOf(input.payload);
+    if (sub === null) return answer;
+    const key = String(input.terminal);
+    const open = asking.get(key);
+    if (answer.status === "needsYou") {
+      if (open) open.add(sub);
+      else asking.set(key, new Set([sub]));
+      return answer;
+    }
+    if (input.event === "PostToolUse" && open?.delete(sub)) {
+      if (open.size === 0) asking.delete(key);
+      return { status: "busy" };
+    }
+    return answer;
+  }
+
   // The reply's writes, one after another in the order of the hooks: a turn's clear never lands after its reply.
   // The status answers at once; a failed write only loses the reply.
   let writes: Promise<void> = Promise.resolve();
@@ -159,7 +179,7 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
         const key = "reply:" + input.terminal;
         store(() => (reply ? keep(input, reply) : ctxOf().storage.app.delete(key)));
       }
-      return statusOf(input.event, input.payload);
+      return afterQuestion(input, statusOf(input.event, input.payload));
     },
 
     // A plugin cannot read ~/.claude.json: agentloft asks the person.
@@ -175,11 +195,16 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
   };
 }
 
+/** The subagent a hook came from (its agent_id), or null for the agent's own. */
+export function subagentOf(payload: unknown): string | null {
+  const p = payload as Record<string, unknown> | null | undefined;
+  return p && typeof p === "object" && typeof p.agent_id === "string" && p.agent_id !== "" ? p.agent_id : null;
+}
+
 /** The agent's own turn starting (a prompt) or ending (Stop), from a hook; a subagent's events are neither. A cut
  * hook has no payload: it is the agent's own (a subagent's end is SubagentStop). */
 export function turnEdge(input: HookInput): "start" | "end" | null {
-  const p = input.payload as Record<string, unknown> | null | undefined;
-  if (p && typeof p === "object" && typeof p.agent_id === "string" && p.agent_id !== "") return null;
+  if (subagentOf(input.payload) !== null) return null;
   return input.event === "UserPromptSubmit" ? "start" : input.event === "Stop" ? "end" : null;
 }
 

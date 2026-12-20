@@ -298,6 +298,21 @@ Deno.test("a turn's start and its Stop in a row keep the Stop's reply", async ()
   eq((await a.latestReply!(AT_7))?.markdown, "second");
 });
 
+Deno.test("a subagent's tool after its own question is busy, once", async () => {
+  const s = standIn();
+  s.setLive([7]);
+  const a = claudeAdapter(() => s.ctx);
+  const sub = (event: string, agent: string) => hook(event, { agent_id: agent, tool_name: "Bash" });
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, "no question before");
+  eq(await a.onHook(sub("PermissionRequest", "sub-1")), { status: "needsYou" });
+  eq(await a.onHook(sub("PostToolUse", "sub-2")), {}, "another subagent's tool");
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), { status: "busy" }, "its own tool after its question");
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, "only once");
+  eq(await a.onHook(sub("PermissionRequest", "sub-3")), { status: "needsYou" });
+  eq(await a.onHook({ ...sub("PostToolUse", "sub-3"), terminal: 8 as HookInput["terminal"] }), {}, "another tab");
+  eq(await a.onHook(sub("PostToolUse", "sub-3")), { status: "busy" });
+});
+
 Deno.test("a hook answers its status even when the store fails", async () => {
   const s = standIn();
   (s.ctx.storage.app as { set: unknown }).set = () => Promise.reject(new AgentloftError("limited", "full"));
