@@ -77,43 +77,75 @@ pub enum Place {
 /// How many ancestors are looked at before giving up (which refuses).
 pub const MAX_ANCESTRY: usize = 64;
 
-/// Where `peer` runs, first match wins: the daemon's own process (its own code, as in a test that runs the daemon in
-/// process and connects to it) is outside, since nothing the daemon starts runs in it; its controlling terminal is a live run's pty; its session is a live run's;
-/// an ancestor is a live run's program; an ancestor is the daemon (`daemon`, its own pid) or cannot be read, or the
-/// walk is longer than [`MAX_ANCESTRY`]: nobody. An ancestry that reaches the system's first process without any of
-/// these is outside.
-pub fn place(peer: &Peer, runs: &[Placed], daemon: i32, procs: &dyn Procs) -> Place {
-    if peer.pid <= 0 {
-        return Place::Nobody;
+/// What a token-less peer's process looked like when it connected: read once, at accept, while the process that
+/// connected is surely there, and placed against the runs live at its hello. Read later, a process that left in
+/// between (or whose pid was reused) would be judged by another's ancestry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lineage {
+    pid: i32,
+    /// Its own entry; `None`: no run is looked for, and the peer is [`Lineage::end`].
+    me: Option<Proc>,
+    /// Its ancestors' pids, its parent first, as far as the walk went.
+    ancestors: Vec<i32>,
+    /// Where the walk ended, when no run claims the peer.
+    end: Place,
+}
+
+/// Reads `pid` and its ancestors: up to the system's first process (outside), the daemon (`daemon`, its own pid), one
+/// that cannot be read, or [`MAX_ANCESTRY`] of them (nobody). The daemon's own process (its own code, as in a test that
+/// runs the daemon in process and connects to it) is outside, since nothing the daemon starts runs in it.
+pub fn lineage(pid: i32, daemon: i32, procs: &dyn Procs) -> Lineage {
+    let ended = |end| Lineage { pid, me: None, ancestors: Vec::new(), end };
+    if pid <= 0 {
+        return ended(Place::Nobody);
     }
-    if peer.pid == daemon {
-        return Place::Outside;
+    if pid == daemon {
+        return ended(Place::Outside);
     }
-    let Some(me) = procs.read(peer.pid) else { return Place::Nobody };
+    let Some(me) = procs.read(pid) else { return ended(Place::Nobody) };
+    let mut ancestors = Vec::new();
+    let mut at = me.ppid;
+    let end = loop {
+        if ancestors.len() == MAX_ANCESTRY {
+            break Place::Nobody;
+        }
+        if at <= 1 {
+            break Place::Outside;
+        }
+        ancestors.push(at);
+        if at == daemon {
+            break Place::Nobody;
+        }
+        let Some(up) = procs.read(at) else { break Place::Nobody };
+        at = up.ppid;
+    };
+    Lineage { pid, me: Some(me), ancestors, end }
+}
+
+/// Where a peer read as `lineage` runs, first match wins: its controlling terminal is a live run's pty; its session is
+/// a live run's; an ancestor is a live run's program; else where its walk ended (see [`lineage`]).
+pub fn placed(lineage: &Lineage, runs: &[Placed]) -> Place {
+    let Some(me) = lineage.me else { return lineage.end.clone() };
     let found = |hit: &dyn Fn(&Placed) -> bool| runs.iter().find(|r| hit(r)).map(|r| Place::Run(r.who.clone(), r.run));
     if let Some(ctty) = me.ctty
         && let Some(place) = found(&|r| r.tty == Some(ctty))
     {
         return place;
     }
-    if let Some(place) = found(&|r| r.session == me.sid || r.session == peer.pid) {
+    if let Some(place) = found(&|r| r.session == me.sid || r.session == lineage.pid) {
         return place;
     }
-    let mut pid = me.ppid;
-    for _ in 0..MAX_ANCESTRY {
-        if pid <= 1 {
-            return Place::Outside;
-        }
+    for &pid in &lineage.ancestors {
         if let Some(place) = found(&|r| r.session == pid) {
             return place;
         }
-        if pid == daemon {
-            return Place::Nobody;
-        }
-        let Some(up) = procs.read(pid) else { return Place::Nobody };
-        pid = up.ppid;
     }
-    Place::Nobody
+    lineage.end.clone()
+}
+
+/// Where `peer` runs, read now: [`placed`] of its [`lineage`].
+pub fn place(peer: &Peer, runs: &[Placed], daemon: i32, procs: &dyn Procs) -> Place {
+    placed(&lineage(peer.pid, daemon, procs), runs)
 }
 
 #[cfg(test)]

@@ -392,8 +392,9 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
             crate::audit::front_door_refused("socket", "another user");
             continue;
         }
-        // Read at accept, while the process that connected is surely there; a token-less hello is placed by it.
-        let peer = crate::auth::socket::peer(&stream);
+        // Read at accept, the process and its ancestry, while the process that connected is surely there; a token-less
+        // hello is placed by what was read here, against the runs live at the hello.
+        let lineage = crate::auth::socket::peer(&stream).map(|p| daemon.credentials.lineage(&p));
         let daemon = daemon.clone();
         tokio::spawn(async move {
             let Some(waiting) = daemon.before_hello(Transport::Socket) else { return };
@@ -404,7 +405,7 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
             .await;
             let Ok(Ok(ws)) = accepted else { return };
             let (tx, rx) = ws.split();
-            if let Err(e) = connection_from(tx, rx, Transport::Socket, &daemon, waiting, peer).await {
+            if let Err(e) = connection_from(tx, rx, Transport::Socket, &daemon, waiting, lineage).await {
                 eprintln!("connection ended: {e}");
             }
         });
@@ -483,7 +484,7 @@ pub async fn connection_from<S, Si, St, E>(
     transport: Transport,
     daemon: &Daemon<S>,
     waiting: BeforeHello,
-    peer: Option<crate::auth::peer::Peer>,
+    lineage: Option<crate::auth::peer::Lineage>,
 ) -> Result<(), BoxError>
 where
     S: Lookup + Connections + 'static,
@@ -502,7 +503,7 @@ where
     let (who, by, grant, run) = match first {
         Some(ClientMessage::Hello { token, protocol }) if protocol == PROTOCOL_VERSION => {
             // The grant is asked for before the open map is touched (the lock order).
-            let found = daemon.credentials.authenticate(&token, transport, peer.as_ref()).and_then(|signed| {
+            let found = daemon.credentials.authenticate(&token, transport, lineage.as_ref()).and_then(|signed| {
                 let grant = daemon.state.grant(&signed.who)?;
                 let run = match signed.run {
                     Some(run) => RunKey::Run(signed.who.clone(), run),

@@ -227,8 +227,8 @@ impl AgentTokens {
         true
     }
 
-    /// Where a token-less peer runs, against the live runs placed now (see [`peer::place`]).
-    pub fn place(&self, peer: &peer::Peer, procs: &dyn peer::Procs, daemon: i32) -> peer::Place {
+    /// Where a token-less peer read as `lineage` runs, against the live runs placed now (see [`peer::placed`]).
+    pub fn place(&self, lineage: &peer::Lineage) -> peer::Place {
         let live: Vec<peer::Placed> = self
             .lock()
             .placed
@@ -240,7 +240,7 @@ impl AgentTokens {
                 tty: *tty,
             })
             .collect();
-        peer::place(peer, &live, daemon, procs)
+        peer::placed(lineage, &live)
     }
 
     /// Records a connection with the run it acts for (see [`RunKey`]), to be closed when that run ends. `false` when
@@ -387,7 +387,12 @@ impl Credentials {
         self
     }
 
-    pub fn authenticate(&self, token: &str, transport: Transport, peer: Option<&peer::Peer>) -> Option<SignedIn> {
+    /// What a socket peer's process and its ancestors are now (see [`peer::lineage`]): read at accept.
+    pub fn lineage(&self, peer: &peer::Peer) -> peer::Lineage {
+        peer::lineage(peer.pid, self.daemon_pid, self.procs.as_ref())
+    }
+
+    pub fn authenticate(&self, token: &str, transport: Transport, lineage: Option<&peer::Lineage>) -> Option<SignedIn> {
         let credential = |who| Some(SignedIn { who, by: SignInBy::Credential, run: None });
         match transport {
             Transport::Tcp => {
@@ -416,7 +421,7 @@ impl Credentials {
             }
             Transport::Socket => {
                 if token.is_empty() {
-                    return match self.agents.place(peer?, self.procs.as_ref(), self.daemon_pid) {
+                    return match self.agents.place(lineage?) {
                         peer::Place::Outside => credential(Identity::LocalShell),
                         peer::Place::Run(who, run) => Some(SignedIn { who, by: SignInBy::Credential, run: Some(run) }),
                         peer::Place::Nobody => None,
