@@ -310,8 +310,6 @@ async fn appears(file: &std::path::Path, what: &str) {
 /// and resumes it, and is otherwise kept only sealed: no stderr line, no other file of the data folder (the agent's
 /// home among them), the plugin's log, or a frame to the owner.
 #[tokio::test]
-#[ignore = "the agent's start (its launch, its record and its resume after a restart) is not built on this branch: \
-            until it is, the tab opens no agent and the secret never reaches its environment"]
 async fn an_agent_s_secret_reaches_only_its_environment() {
     let folder = Folder::new("nosecret-agent");
     let project_dir = folder.0.join("project");
@@ -340,6 +338,9 @@ async fn an_agent_s_secret_reaches_only_its_environment() {
     let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 80, "rows": 24});
     let opened = owner.call("terminal.open", open).await;
     let terminal = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    // Input reaches a terminal only from a connection attached to it.
+    let attach = json!({"terminal": terminal, "cols": 80, "rows": 24});
+    owner.call("terminal.attach", attach.clone()).await;
     // A turn that leaves a mark when the variable is set, never printing it.
     let check = |mark: &std::path::Path| format!("run test -n \"$TEST_AGENT_SECRET\" && touch '{}'\r", mark.display());
     let first = folder.0.join("had-secret-1");
@@ -357,6 +358,15 @@ async fn an_agent_s_secret_reaches_only_its_environment() {
     let mut owner = plugins::owner(&d).await;
     let second = folder.0.join("had-secret-2");
     let deadline = std::time::Instant::now() + WAIT;
+    // The tab is resuming at first: it can be attached once its new run is up.
+    loop {
+        let attached = owner.call("terminal.attach", attach.clone()).await;
+        if attached.get("result").is_some() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the resumed agent's tab attaches: {attached}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     while !second.exists() {
         assert!(std::time::Instant::now() < deadline, "the resumed agent has the secret");
         owner.call("terminal.input", json!({"terminal": terminal, "data": check(&second)})).await;
