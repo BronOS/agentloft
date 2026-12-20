@@ -13,7 +13,7 @@ import type { Page } from '@playwright/test'
 import { STAND_IN, type Daemon } from '../fixture.ts'
 import { expect, test } from '../goals/helpers.ts'
 import { ctrlKeysEverywhere, freshProject } from '../goals/layout-helpers.ts'
-import { copyPlugin, linkAndApprove, pluginDaemon, signInTrusted, viewFrame } from '../goals/plugin-helpers.ts'
+import { copyPlugin, linkAndApprove, pluginDaemon, probeOk, signInTrusted, viewFrame } from '../goals/plugin-helpers.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -110,4 +110,39 @@ test.fixme('the popover lists an agent whose plugin is off, but it cannot be cho
   await expect(pop).toContainText('its plugin is not running')
   await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
   await expect(frame.getByLabel('Result')).toHaveText('rejected cancelled')
+})
+
+test('a refused Run again is the tab’s notice, not the pane’s; a failed resume offers one new session, which clears it all', async ({ page }) => {
+  // An agent that ends cleanly keeps its tab, to be run again.
+  await owner.call('settings.set', { key: 'closeOnExit', value: 'never' })
+  const flaky = (await owner.call('terminal.open', { project: harbor, launch: { kind: 'agent', agent: 'qa' }, title: 'flaky', cols: 100, rows: 30 })).terminal
+  await at(page, harbor, flaky)
+  const row = page.getByRole('tab', { name: /flaky/ })
+  const pane = page.getByRole('tabpanel')
+  const fresh = pane.getByRole('button', { name: 'Start a new session' })
+  await expect(row.locator('.al-st[data-st="waiting"]')).toBeVisible({ timeout: 15_000 })
+  // The agent ends its session (Ctrl-D at an empty prompt), and its adapter's resume is set to fail.
+  await pane.locator('.xterm').click()
+  await page.keyboard.press('Control+D')
+  await probeOk(owner, harbor, ['set', 'resume', '"fail"'], { name: 'qa-agent' })
+  await pane.getByRole('button', { name: 'Run again' }).click()
+  await expect(pane.getByText('flaky did not run again')).toBeVisible()
+  await expect(pane).toContainText('resume was told to fail')
+  await expect(pane.getByText('This terminal cannot be shown right now')).toHaveCount(0)
+
+  // Resumed for real, the agent finds no session and exits at once: the daemon offers a new session.
+  await probeOk(owner, harbor, ['set', 'resume', 'null'], { name: 'qa-agent' })
+  await pane.getByRole('button', { name: 'Run again' }).click()
+  await expect(pane.getByText('The session did not resume')).toBeVisible({ timeout: 15_000 })
+  await expect(pane.getByText('flaky did not run again')).toHaveCount(0)
+  // Refused once more on top of that, the new session is still offered once.
+  await probeOk(owner, harbor, ['set', 'resume', '"fail"'], { name: 'qa-agent' })
+  await pane.getByRole('button', { name: 'Run again' }).click()
+  await expect(pane.getByText('flaky did not run again')).toBeVisible()
+  await expect(fresh).toHaveCount(1)
+
+  await fresh.click()
+  await expect(row.locator('.al-st[data-st="waiting"]')).toBeVisible({ timeout: 15_000 })
+  await expect(pane.getByText('The session did not resume')).toHaveCount(0)
+  await expect(pane.getByText('flaky did not run again')).toHaveCount(0)
 })
