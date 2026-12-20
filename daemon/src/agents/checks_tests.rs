@@ -29,11 +29,10 @@ impl World {
     /// An adapter approved to run `claude`, `plain`, the absolute `opt/kite` and whatever its `cli` setting grants,
     /// with the project's bin first on the PATH.
     fn grant(&self) -> RunGrant {
-        let path = std::env::join_paths([self.p("project/bin"), self.p("bin")]).unwrap();
         RunGrant {
             run: vec!["claude".into(), "plain".into(), self.p("opt/kite").display().to_string(), "$setting:cli".into()],
-            granted: vec![("cli".into(), "tool".into())],
-            path,
+            settings: vec!["tool".into()],
+            login_path: vec![self.p("project/bin"), self.p("bin")],
             fenced: vec![self.p("project")],
             home_env: Some("CODEX_HOME".into()),
         }
@@ -70,11 +69,14 @@ fn launch_refuses_a_program_not_on_the_run_list() {
         Err(Refusal::NotListed(by_path)),
         "a path is its own entry"
     );
-    // A setting grants only the program its saved value names.
+    // A setting grants only the program its saved value names, and only while the run list takes a setting's.
     assert!(check(argv(&["tool"]), env(&[]), &w.grant()).is_ok());
     let mut other = w.grant();
-    other.granted = vec![("other".into(), "tool".into())];
+    other.settings = vec!["kite".into()];
     assert_eq!(check(argv(&["tool"]), env(&[]), &other), Err(Refusal::NotListed("tool".into())));
+    let mut no_setting = w.grant();
+    no_setting.run.retain(|e| !e.starts_with("$setting:"));
+    assert_eq!(check(argv(&["tool"]), env(&[]), &no_setting), Err(Refusal::NotListed("tool".into())));
 }
 
 #[test]
@@ -82,7 +84,7 @@ fn launch_refuses_a_listed_program_found_nowhere_it_may_run() {
     let w = World::new();
     assert_eq!(check(argv(&["plain"]), env(&[]), &w.grant()), Err(Refusal::NotFound("plain".into())), "not executable");
     let mut only_project = w.grant();
-    only_project.path = w.p("project/bin").into_os_string();
+    only_project.login_path = vec![w.p("project/bin")];
     assert_eq!(check(argv(&["claude"]), env(&[]), &only_project), Err(Refusal::NotFound("claude".into())));
 }
 
