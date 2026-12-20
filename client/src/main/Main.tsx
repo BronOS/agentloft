@@ -402,7 +402,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
               <Toasts />
             </div>
             {/* The one thing said aloud on its own: an agent of this project that comes to need the person. */}
-            <WindowNeedsYou tabs={tabs} />
+            <WindowNeedsYou project={project?.id ?? null} tabs={tabs} />
           </div>
           </SendHost>
         </HostsContext.Provider>
