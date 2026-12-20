@@ -103,14 +103,28 @@ export async function installAgentPlugins(daemon: Daemon, projects: ProjectId[],
   return { agent, sender }
 }
 
+/** A plugin command, tried again (at most 5 times) while its backend is starting or stopping: the daemon then answers
+ * `unavailable` with a time to retry after, as `aloft` would wait. */
+async function command(client: Client, project: ProjectId, name: string, argv: string[]): Promise<ProbeAnswer> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await probe(client, project, argv, { name })
+    } catch (e) {
+      const retryMs = (e as { code?: string; retryMs?: number }).code === 'unavailable' ? ((e as { retryMs?: number }).retryMs ?? 200) : null
+      if (retryMs === null || tries >= 5) throw e
+      await new Promise((r) => setTimeout(r, Math.min(retryMs, 2_000)))
+    }
+  }
+}
+
 /** `qa-agent <argv>` in `project`, as an owner connection runs it. */
 export function qaAgent(client: Client, project: ProjectId, argv: string[]): Promise<ProbeAnswer> {
-  return probe(client, project, argv, { name: 'qa-agent' })
+  return command(client, project, 'qa-agent', argv)
 }
 
 /** `qa-send <argv>` in `project`. */
 export function qaSend(client: Client, project: ProjectId, argv: string[]): Promise<ProbeAnswer> {
-  return probe(client, project, argv, { name: 'qa-send' })
+  return command(client, project, 'qa-send', argv)
 }
 
 /** Changes what the test adapter answers (`qa-agent set`); `undefined` puts the default back. */
