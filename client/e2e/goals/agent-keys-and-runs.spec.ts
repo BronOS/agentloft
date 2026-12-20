@@ -77,7 +77,10 @@ test.afterEach(() => home.check())
 /** Saves what the person sees, when ACCEPTANCE_SHOTS names a folder. */
 async function shot(page: Page, name: string) {
   const dir = process.env.ACCEPTANCE_SHOTS
-  if (dir) await page.screenshot({ path: join(dir, `${name}.png`) })
+  if (!dir) return
+  // Past the menus' and dialogs' fade-in.
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: join(dir, `${name}.png`) })
 }
 
 /** Starts `agent`, opens its tab in the window and focuses its terminal; answers the terminal and its session. */
