@@ -405,3 +405,26 @@ describe('an adapter plugin’s page', () => {
     expect(screen.queryByRole('region', { name: 'Its agent' })).toBeNull()
   })
 })
+
+describe('a bundled plugin not approved yet', () => {
+  const waiting = [{ id: 'agentloft.reply', name: 'Latest reply', version: '1.0.0' }]
+
+  it('has a line in the list, with Review and approve, which stages it from the bundled folder', async () => {
+    const f = fakeApi({ bundled: async () => waiting })
+    render(<Installed plugins={[plugin()]} env={envOf(f.api)} trusted />)
+    await settle()
+    const row = screen.getByText('Latest reply').closest('.pl-item') as HTMLElement
+    expect(row.textContent).toContain('Bundled, not approved yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Review and approve Latest reply…' }))
+    await settle()
+    expect(f.calls).toContainEqual(['stage', { kind: 'bundled', id: 'agentloft.reply' }])
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('has no line when nothing waits', async () => {
+    const f = fakeApi()
+    render(<Installed plugins={[plugin()]} env={envOf(f.api)} trusted />)
+    await settle()
+    expect(screen.queryByText('Bundled, not approved yet')).toBeNull()
+  })
+})

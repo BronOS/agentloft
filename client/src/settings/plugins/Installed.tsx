@@ -1,8 +1,8 @@
 // Settings › Plugins › Installed: every plugin with its switch for this project, what needs the owner (an update that
 // asks for more, a moved tag, a revoked or stopped plugin), and Add (from a folder, git, Discover).
 
-import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
-import type { ReactNode } from 'react'
+import type { BundledPlugin, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import { useEffect, useState, type ReactNode } from 'react'
 import { why } from '../../context.ts'
 import { navigate } from '../../router.ts'
 import { Icon, Notice } from '../../ui/kit.tsx'
@@ -135,6 +135,7 @@ export function Installed({
   const toggle = (p: PluginInfo, project: ProjectId, on: boolean) =>
     void env.api.enable(p.id, project, on).catch((e: unknown) => toast(`Not changed: ${why(e)}`, { error: true }))
   const updates = plugins.filter((p) => p.update)
+  const waiting = useBundled(env, plugins)
   return (
     <>
       <Head
@@ -161,7 +162,7 @@ export function Installed({
           </Notice>
         </div>
       ))}
-      {plugins.length === 0 ? (
+      {plugins.length === 0 && waiting.length === 0 ? (
         <div className="al-empty">
           <b>No plugins yet</b>
           <span>Find one in Discover, or add one from git or a folder.</span>
@@ -211,9 +212,54 @@ export function Installed({
               <PluginNotices p={p} env={env} open={open} />
             </div>
           ))}
+          {waiting.map((b) => (
+            <div key={b.id} className="pl-item">
+              <div className="pl-row">
+                <PluginIcon />
+                <div className="t">
+                  <b>
+                    {b.name}
+                    <span className="al-chip ag-new" title="Comes with agentloft: it can be turned off, not removed">
+                      Bundled
+                    </span>
+                  </b>
+                  <small>Bundled, not approved yet. It does nothing until you look at what it may do.</small>
+                </div>
+                <span />
+                <button
+                  type="button"
+                  className="al-small"
+                  aria-label={`Review and approve ${b.name}…`}
+                  onClick={() => stageThen(env.api, open, { kind: 'bundled', id: b.id }, why)}
+                >
+                  Review and approve…
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
       {node}
     </>
   )
+}
+
+/** The bundled plugins not approved yet, read again when the installed list changes (one was just approved). */
+function useBundled(env: FlowEnv, plugins: readonly PluginInfo[]): readonly BundledPlugin[] {
+  const [waiting, setWaiting] = useState<readonly BundledPlugin[]>([])
+  const ids = plugins.map((p) => p.id).join(' ')
+  useEffect(() => {
+    let live = true
+    // A daemon without the method shows no line: nothing to approve here then.
+    // One approved a moment ago is installed now, whatever an answer read before that says.
+    const installed = new Set(ids.split(' '))
+    env.api.bundled().then(
+      (b) => live && setWaiting(Array.isArray(b) ? b.filter((x) => !installed.has(x.id)) : []),
+      () => live && setWaiting([]),
+    )
+    return () => {
+      live = false
+    }
+  }, [env.api, ids])
+  return waiting
 }

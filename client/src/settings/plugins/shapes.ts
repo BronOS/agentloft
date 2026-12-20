@@ -2,6 +2,7 @@
 // `PluginApi` rather than the session, so they are drawn and tested against plain data; `sessionApi` is the real one.
 
 import type {
+  BundledPlugin,
   Field,
   HostStatus,
   JsonValue,
@@ -26,6 +27,8 @@ export const GRANT_TYPES: ReadonlySet<Field['type']> = new Set(['folder', 'progr
 /** What the screens ask the daemon. `approval`: the system dialog's answer in the desktop app. */
 export interface PluginApi {
   list(): Promise<PluginListResult>
+  /** The plugins that come with agentloft and are not approved yet. */
+  bundled(): Promise<BundledPlugin[]>
   link(path: string): Promise<Staged>
   stage(source: StageSource): Promise<Staged>
   approve(p: { stage: string; enableIn?: ProjectId; downgrade?: true; oldData?: 'keep' | 'delete'; approval?: string }): Promise<{ plugin: PluginInfo }>
