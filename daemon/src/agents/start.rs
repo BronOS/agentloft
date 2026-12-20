@@ -102,7 +102,7 @@ pub fn adapters(state: &State) -> Vec<Adapter> {
 
 /// The adapter plugin `id`, if it is one.
 pub fn adapter_of(state: &State, id: &PluginId) -> Option<Adapter> {
-    state.plugins.work.records().into_iter().find(|r| &r.id == id).and_then(Adapter::of)
+    state.plugins.registry.record(id).and_then(Adapter::of)
 }
 
 /// The adapter on in `project` that offers `agent` (agent ids are unique among the adapters that are on).
@@ -304,7 +304,7 @@ pub fn leader_of(live: &Live) -> Option<Leader> {
 /// session is ended (a pid is not given out again while a process of its session lives). `true` when nothing of the
 /// earlier run is left within `wait`.
 pub fn end_earlier_run(leader: Option<Leader>, wait: Duration) -> bool {
-    end_earlier_run_with(leader, wait, process_start, |sid, grace| crate::terminal::pty::kill_session(sid, grace))
+    end_earlier_run_with(leader, wait, process_start, crate::terminal::pty::kill_session)
 }
 
 /// [`end_earlier_run`] over a probe and a killer of its own (tests).

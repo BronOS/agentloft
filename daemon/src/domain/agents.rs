@@ -278,6 +278,29 @@ mod tests {
         assert_eq!(left, 0, "the row went with its terminal");
     }
 
+    /// An adapter's last `detect` is kept across a restart, and a newer one replaces it.
+    #[test]
+    fn a_detect_answer_outlives_a_restart() {
+        let data = tempfile::tempdir().unwrap();
+        let id = PluginId("agentloft.claude".into());
+        let found = |v: &str| agentloft_protocol::Detected {
+            installed: true,
+            version: Some(v.into()),
+            signed_in: Some(true),
+            models: vec![],
+            efforts: vec![],
+            note: None,
+        };
+        {
+            let d = SqlDomains::open(data.path(), clock()).unwrap();
+            assert_eq!(d.detected(&id), None);
+            d.set_detected(&id, &found("1"), 10).unwrap();
+            d.set_detected(&id, &found("2"), 20).unwrap();
+        }
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        assert_eq!(d.detected(&id), Some((found("2"), 20)));
+    }
+
     /// An agent's grant is its record's origin; a guest's work is isolated whatever the column says.
     #[test]
     fn the_grant_is_the_record_s_origin() {

@@ -97,6 +97,7 @@ struct Rig {
     folder: tempfile::TempDir,
     _data: tempfile::TempDir,
     log: Arc<crate::terminal::fake::FakeLog>,
+    fanout: Arc<RecordingFanout>,
 }
 
 fn decl(isolated: bool) -> AgentDecl {
@@ -130,6 +131,7 @@ fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> 
         crate::plugins::procs::env::BaseEnv::new(Vec::new(), "/usr/bin:/bin".into()),
     ));
     let not_built = Arc::new(NotBuilt);
+    let fanout = Arc::new(RecordingFanout::default());
     let ports = Ports {
         model: d.clone(),
         records: d.clone(),
@@ -138,7 +140,7 @@ fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> 
         terminals_port: not_built.clone(),
         project_store: d.clone(),
         settings_store: d.clone(),
-        fanout: Arc::new(RecordingFanout::default()),
+        fanout: fanout.clone(),
         agent_tokens: not_built,
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
@@ -152,7 +154,7 @@ fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> 
         env: Arc::new(|| vec![("AGENTLOFT_TOKEN".into(), "forged".into()), ("KEEP".into(), "1".into())]),
     };
     let state = Arc::new(State::new(spawner, ports));
-    Rig { d, state, hosts, p, folder, _data: data, log }
+    Rig { d, state, hosts, p, folder, _data: data, log, fanout }
 }
 
 fn open(p: &ProjectId, model: Option<&str>, effort: Option<&str>) -> Open {
@@ -449,4 +451,110 @@ async fn an_owner_start_keeps_the_claim_and_starts_the_adapter_s_program() {
         (id, r.folder.path().canonicalize().unwrap().to_string_lossy().into_owned())
     );
     assert_eq!(input.home, None, "no home declared");
+}
+
+fn adapter_id() -> PluginId {
+    PluginId(ADAPTER.into())
+}
+
+/// The topics the owner's window was sent.
+fn owner_topics(r: &Rig) -> impl Fn() -> Vec<String> {
+    let outbox = crate::outbox::Outbox::new(crate::state::owner(), r.state.clone(), Default::default());
+    r.fanout.add(crate::state::owner(), outbox.clone());
+    move || {
+        outbox
+            .queued_text()
+            .iter()
+            .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap()["topic"].as_str().unwrap_or("").to_string())
+            .collect()
+    }
+}
+
+/// A check keeps the adapter's answer (across a restart: in the store) and tells the owner's windows twice: checking,
+/// then what it found.
+#[tokio::test]
+async fn a_check_keeps_the_answer_and_tells_the_owner() {
+    let r = rig(false, Backends::default(), Default::default());
+    let topics = owner_topics(&r);
+    let answer = serde_json::json!({"installed": true, "version": "1.2", "signedIn": true,
+        "models": [{"id": "opus", "label": "Opus"}]});
+    r.hosts.inner.reply("agent.detect", Ok(answer));
+    detect::refresh(&r.state, &adapter_id()).await;
+    let (kept, _) = r.d.detected(&adapter_id()).expect("kept");
+    assert_eq!((kept.version.as_deref(), kept.models.len()), (Some("1.2"), 1));
+    assert_eq!(r.state.detect.failed(&adapter_id()), None);
+    assert_eq!(topics(), ["agents.changed", "agents.changed"]);
+    assert_eq!(r.hosts.kinds(), ["agent.detect"]);
+}
+
+/// A check that fails, or does not answer in time, is `failed` with its words until one answers; what an earlier
+/// check found is kept.
+#[tokio::test(start_paused = true)]
+async fn a_failed_check_is_failed_until_one_answers() {
+    let r = rig(false, Backends { silent: vec!["agent.detect"], ..Default::default() }, Default::default());
+    let earlier =
+        Detected { installed: true, version: None, signed_in: None, models: vec![], efforts: vec![], note: None };
+    r.d.set_detected(&adapter_id(), &earlier, 5).unwrap();
+    detect::refresh(&r.state, &adapter_id()).await;
+    assert_eq!(r.state.detect.failed(&adapter_id()).as_deref(), Some("no answer in time"));
+    assert!(r.d.detected(&adapter_id()).is_some(), "the earlier answer stays");
+
+    let r = rig(false, Backends::default(), Default::default());
+    r.hosts.inner.reply("agent.detect", Err(WireError::new(agentloft_protocol::ErrorCode::Refused, "broken")));
+    detect::refresh(&r.state, &adapter_id()).await;
+    assert_eq!(r.state.detect.failed(&adapter_id()).as_deref(), Some("broken"));
+    r.hosts.inner.reply("agent.detect", Ok(serde_json::json!({"installed": false})));
+    detect::refresh(&r.state, &adapter_id()).await;
+    assert_eq!(r.state.detect.failed(&adapter_id()), None, "answered");
+}
+
+/// An adapter that is on nowhere is never started to be asked.
+#[tokio::test]
+async fn an_adapter_that_is_off_is_never_asked() {
+    let r = rig(false, Backends::default(), Default::default());
+    let registry = Arc::new(ManyRecords::new(r._data.path().to_path_buf()));
+    let mut record = test_record(ADAPTER, PluginScope::App, &[], Default::default());
+    let mut manifest = (*record.manifest).clone();
+    manifest.contributes.agent = Some(decl(false));
+    record.manifest = Arc::new(manifest);
+    registry.add(record);
+    let mut state = Arc::try_unwrap(r.state).ok().expect("one state");
+    state.plugins.registry = registry;
+    detect::refresh(&state, &adapter_id()).await;
+    assert!(r.hosts.kinds().is_empty());
+}
+
+/// What the menu shows: `Default` first in each list, the state from the answer, a failure or a check running.
+#[test]
+fn an_agent_shows_what_its_last_check_found() {
+    let adapter = Adapter {
+        record: Arc::new(test_record(ADAPTER, PluginScope::App, &["p"], Default::default())),
+        decl: decl(true),
+    };
+    let found = |installed, signed_in| Detected {
+        installed,
+        version: Some("2".into()),
+        signed_in,
+        models: vec![AgentModel { id: "opus".into(), label: "Opus".into(), efforts: vec![] }],
+        efforts: vec![Choice { id: "high".into(), label: "High".into() }],
+        note: Some("words".into()),
+    };
+    let state = |kept: Option<Detected>, running, failed: Option<&str>| {
+        detect::info(&adapter, kept.map(|d| (d, 0)).as_ref(), running, failed).state
+    };
+    use agentloft_protocol::AgentState as S;
+    assert_eq!(state(Some(found(true, Some(true))), false, None), S::Ready);
+    assert_eq!(state(Some(found(true, None)), false, None), S::Ready, "not known: no gate");
+    assert_eq!(state(Some(found(true, Some(false))), false, None), S::NotSignedIn);
+    assert_eq!(state(Some(found(false, None)), false, None), S::NotInstalled);
+    assert_eq!(state(Some(found(true, Some(true))), false, Some("x")), S::Failed);
+    assert_eq!(state(Some(found(true, Some(true))), true, Some("x")), S::Checking);
+    assert_eq!(state(None, false, None), S::Checking);
+    let info = detect::info(&adapter, Some(&(found(true, Some(true)), 0)), false, None);
+    assert_eq!(info.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["default", "opus"]);
+    assert_eq!(info.efforts.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["default", "high"]);
+    assert_eq!(info.checked_at.as_deref(), Some("1970-01-01T00:00:00.000Z"));
+    assert_eq!((info.label.as_str(), info.isolated, info.version.as_deref()), ("Stand-in", true, Some("2")));
+    let failed = detect::info(&adapter, None, false, Some("no answer in time"));
+    assert_eq!((failed.state, failed.note.as_deref()), (S::Failed, Some("no answer in time")));
 }

@@ -81,6 +81,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 }
             }
             changed_info(&s, &m, &p.plugin);
+            crate::agents::detect::ask(&s, &p.plugin);
             Ok(Empty {})
         });
         async move {
@@ -227,7 +228,13 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let (l, s) = (l.clone(), s.clone());
         // Its own task, as enable's is: a caller that goes away mid-stop never leaves an update stopped but not
         // recorded.
-        let change = tokio::spawn(async move { approve(&l, &s, &call, p).await });
+        let change = tokio::spawn(async move {
+            let approved = approve(&l, &s, &call, p).await;
+            if let Ok(done) = &approved {
+                crate::agents::detect::ask(&s, &done.plugin.id);
+            }
+            approved
+        });
         async move { change.await.unwrap_or_else(|_| Err(HandlerError::failed("the approval stopped"))) }.boxed()
     });
     r.add_later::<PluginIndexList>(Limit::taking(STAGE_SECS), |s, _call, p| {

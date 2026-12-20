@@ -129,6 +129,8 @@ pub struct State {
     pub agents: Arc<crate::agents::Agents>,
     /// Texts waiting for their agents.
     pub gate: Arc<crate::agents::Gate>,
+    /// The adapters' checks running now, and the last that failed.
+    pub detect: crate::agents::detect::Checks,
     spawner: Spawner,
     /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running, and a
     /// run that ends keeps its tab (the daemon's exit is not the program's).
@@ -360,6 +362,7 @@ impl State {
             terminals: Terminals::default(),
             agents: Arc::default(),
             gate: Arc::default(),
+            detect: Default::default(),
             spawner,
             shutting_down: Arc::new(AtomicBool::new(false)),
             connections: Mutex::default(),

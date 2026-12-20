@@ -348,6 +348,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     socket.set_nonblocking(true).map_err(|e| fatal(2, e.to_string()))?;
     let socket = tokio::net::UnixListener::from_std(socket).map_err(|e| fatal(2, e.to_string()))?;
     servers.spawn(server::serve_socket(socket, daemon.clone()));
+    tokio::spawn(agents::detect::serve(Arc::downgrade(&state)));
     println!("listening 127.0.0.1:{}", loopback.port);
 
     let ending = tokio::select! {
