@@ -169,6 +169,8 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   }
   const target = picked ?? first
   const chosen = ordered.find((x) => x.terminal === target && canTake(x.status)) ?? null
+  /** The agent that was checked and can no longer take the text. */
+  const gone = chosen ? null : (ordered.find((x) => x.terminal === target) ?? null)
   // The second starts when the text is shown, so a text that comes late cannot be sent the moment it appears, and
   // again when an agent is checked for the person, so a click meant for something else never sends to it. Armed for
   // one text and that agent: a new text starts its own second. The person's own pick needs no second.
@@ -294,6 +296,11 @@ export function SendPanel(p: SendPanelProps): ReactNode {
             ))}
           </div>
         </fieldset>
+        {chosen ? null : (
+          <p id={`${id}-pick`} className="al-help sp-pick">
+            {gone ? `${gone.title} can no longer take it. ` : 'No agent here can take it now. '}Pick an agent to send to.
+          </p>
+        )}
         <div className="sp-foot">
           <button type="button" onClick={p.onClose}>
             Cancel
@@ -302,6 +309,8 @@ export function SendPanel(p: SendPanelProps): ReactNode {
             type="button"
             className={`al-primary sp-send${ready ? '' : ' arming'}`}
             aria-disabled={ready ? undefined : true}
+            // Why Send does nothing, where it is visible and read with the button, not only in a tooltip.
+            aria-describedby={chosen ? undefined : `${id}-pick`}
             title={ready ? undefined : chosen ? 'Ready in a second' : 'Pick an agent to send to'}
             onKeyDown={sendKeys}
             onClick={() => ready && chosen && p.onSend(chosen.terminal)}

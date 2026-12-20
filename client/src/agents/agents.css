@@ -22,6 +22,8 @@
 .sp-row:has(input:disabled) { cursor: default; color: var(--al-fg-subtle); }
 .sp-row:has(input:focus-visible) { outline: 2px solid var(--al-focus); outline-offset: -2px; }
 .sp-out { margin: 12px 14px 0; display: grid; gap: 4px; }
+/* Why Send waits when the checked agent can no longer take the text. */
+.sp-pick { margin: 8px 14px 0; }
 .sp-out b { display: flex; align-items: center; gap: 7px; font-weight: 600; }
 .sp-out b svg.al-i { width: 15px; height: 15px; }
 .sp-out .ok { display: inline-flex; color: var(--al-status-waiting); }

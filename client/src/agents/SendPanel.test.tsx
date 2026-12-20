@@ -177,6 +177,8 @@ describe('a panel left open', () => {
     fireEvent.click(send)
     expect(onSend).not.toHaveBeenCalled()
     expect(screen.getAllByRole('radio').filter((r) => (r as HTMLInputElement).checked)).toEqual([])
+    // Why, in words shown in the panel and read with Send.
+    expect(document.getElementById(send.getAttribute('aria-describedby')!)!.textContent).toBe('webhooks can no longer take it. Pick an agent to send to.')
     // The person picks another: that is theirs, and Send takes it at once.
     fireEvent.click(screen.getByRole('radio', { name: /rate limiter/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' }))
