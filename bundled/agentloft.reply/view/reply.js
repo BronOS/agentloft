@@ -42,6 +42,14 @@ view.onMessage((m) => {
   document.querySelector('.newer').hidden = false
 })
 $('newer').addEventListener('click', () => void load())
+// Copy says what happened on itself for a moment, then reads as before.
+let copyTimer = 0
+function said(words) {
+  const b = $('copy')
+  b.textContent = words
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => (b.textContent = 'Copy as Markdown'), 1500)
+}
 $('copy').addEventListener('click', () => {
-  if (shown) view.copy(toMarkdown(shown)).catch(() => {})
+  if (shown) view.copy(toMarkdown(shown)).then(() => said('Copied'), () => said('Could not copy'))
 })
