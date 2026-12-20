@@ -210,22 +210,30 @@ mod tests {
         }
         let rig = rig().await;
         let crate::access::Identity::Agent { terminal } = rig.agent else { unreachable!() };
-        for name in agent_methods().into_iter().filter(|n| *n != "agents.list") {
+        let stubs = STUBS.lock().expect("stubs").clone();
+        for name in agent_methods().into_iter().filter(|n| stubs.contains(n)) {
             let c = caller(&rig.f.state, who_calls(&rig, name));
             let err = rig.r.dispatch(&rig.f.state, &c, name, params(name, terminal)).unwrap_err();
             assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Unavailable, Some(reason::NOT_BUILT)), "{name}");
         }
     }
 
-    /// A method agents add is a stub until it is built, so both tests above reach it: a new name with no handler
-    /// body fails here first.
+    /// Every method agents add is in both tests above: each has params here or in the plugin examples, and a caller
+    /// that passes its grant check. A new name without them fails here, built or still a stub.
     #[tokio::test]
     async fn every_agent_method_is_in_a_stub_test() {
-        let _ = rig().await;
-        let stubs = STUBS.lock().expect("stubs").clone();
-        for name in agent_methods().into_iter().filter(|n| *n != "agents.list") {
-            assert!(stubs.contains(name), "{name} is neither built nor a stub");
+        let rig = rig().await;
+        let names = agent_methods();
+        assert!(names.len() >= 15, "the agent methods are found by name");
+        for name in names {
+            let has_params = agentloft_protocol::plugin::examples::example_params(name).or_else(|| core_params(name));
+            assert!(has_params.is_some() || name == "agents.list", "{name} has no params in the stub tests");
+            let c = caller(&rig.f.state, who_calls(&rig, name));
+            let params = has_params.unwrap_or_else(|| serde_json::json!({}));
+            if let Err(e) = rig.r.dispatch(&rig.f.state, &c, name, params) {
+                assert_ne!(e.code, ErrorCode::Refused, "{name}: the stub tests' caller is refused: {e:?}");
+                assert_ne!(e.code, ErrorCode::BadParams, "{name}: the stub tests' params do not parse: {e:?}");
+            }
         }
-        assert!(agent_methods().len() >= 15, "the agent methods are found by name");
     }
 }

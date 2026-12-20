@@ -250,6 +250,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Capability::PluginSelf => vec![On::Nothing, On::Project, On::Plugin, On::View],
         Capability::HostTerminalsOpen => vec![On::Nothing, On::Project, On::Terminal],
         Capability::HostTerminalsReveal => vec![On::Terminal],
+        Capability::HostAgentsRead => vec![On::Nothing, On::Project, On::Terminal],
         Capability::ProcessSpawn
         | Capability::FilesRead
         | Capability::FilesWrite
@@ -260,7 +261,6 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::TransfersOffer
         | Capability::LinksOpen
         | Capability::HostTerminalsRead
-        | Capability::HostAgentsRead
         | Capability::HostAgentsOpen
         | Capability::HostAgentsSend => vec![On::Nothing, On::Project],
     };

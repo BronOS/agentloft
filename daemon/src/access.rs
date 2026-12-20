@@ -536,7 +536,15 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Agent { .. }, R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), _) => false,
         },
-        Capability::HostAgentsRead => plugin_may(who, target, has(ProtocolRight::AgentsRead)),
+        // Agents by name and status, in a project it reaches; an agent's latest reply, by its terminal there.
+        Capability::HostAgentsRead => match (who, target) {
+            (Grant::Plugin(p), R::Terminal { project, .. }) => {
+                p.rights.protocol.contains(&ProtocolRight::AgentsRead) && plugin_reach(p, Some(project))
+            }
+            (Grant::Plugin(_), R::None | R::Project(_)) => plugin_may(who, target, has(ProtocolRight::AgentsRead)),
+            (Grant::Plugin(_), R::Plugin(_) | R::View { .. }) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
+        },
         Capability::HostAgentsOpen => {
             plugin_may(who, target, |p| p.rights.protocol.contains(&ProtocolRight::AgentsOpen) && not_for_a_guest(p))
         }

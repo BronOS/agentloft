@@ -326,7 +326,7 @@ method!(
     "An agent's latest reply, from its adapter.",
     HostAgentsRead,
     HostAgentsLatestReplyParams => HostAgentsLatestReplyResult,
-    |_p| Target::None
+    |p| Target::Terminal(p.terminal)
 );
 
 #[cfg(test)]
