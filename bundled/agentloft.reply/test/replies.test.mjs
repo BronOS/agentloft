@@ -127,3 +127,32 @@ test('waiting for a terminal ends when it comes, or at the bound', { timeout: 20
   assert.equal(await r.whenKnown(2, 30), false)
   assert.ok(Date.now() - t0 >= 25)
 })
+
+test('a reply under a new turn id that is not later than the last one seen is not announced', { timeout: 2000 }, async () => {
+  const { r, log, replies } = rig({ 1: reply('b', '2026-12-20T12:09:00Z') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  // A retried hook: an older reply comes back with a new random turn id.
+  replies[1] = reply('c', '2026-12-20T12:05:00Z')
+  await r.onAgents('p1', [agent(1, 'busy')])
+  // The same time, another id: not later either.
+  replies[1] = reply('d', '2026-12-20T12:09:00Z')
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  assert.deepEqual(log.filter((x) => x[0] === 'post'), [])
+  // A later one is announced, measured against the latest seen, not the last read.
+  replies[1] = reply('e', '2026-12-20T12:07:00Z')
+  await r.onAgents('p1', [agent(1, 'busy')])
+  replies[1] = reply('f', '2026-12-20T12:10:00Z')
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  assert.deepEqual(log.filter((x) => x[0] === 'post'), [['post', 1, { newer: { at: '2026-12-20T12:10:00Z', turnId: 'f' } }]])
+})
+
+test('the reply a page was given counts as seen', { timeout: 2000 }, async () => {
+  const { r, log, replies } = rig({ 1: reply('a', '2026-12-20T12:00:00Z') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  r.opened(40, 1)
+  replies[1] = reply('b', '2026-12-20T12:09:00Z')
+  await r.forPage(40)
+  replies[1] = reply('c', '2026-12-20T12:01:00Z')
+  await r.onAgents('p1', [agent(1, 'busy')])
+  assert.deepEqual(log.filter((x) => x[0] === 'post'), [])
+})

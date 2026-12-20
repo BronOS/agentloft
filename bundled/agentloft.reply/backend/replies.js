@@ -24,8 +24,8 @@ export class Replies {
     this.io = io
     /** @type {Map<Id, Agent>} */
     this.agents = new Map()
-    /** The last reply read, by terminal: its turn, or null for none. @type {Map<Id, string | null>} */
-    this.turns = new Map()
+    /** The time of the latest reply seen, by terminal, in ms: a later one is newer. @type {Map<Id, number>} */
+    this.seen = new Map()
     /** Terminals the button shows on. @type {Set<Id>} */
     this.shown = new Set()
     /** Agents whose adapter keeps a reply. @type {Set<string>} */
@@ -52,7 +52,7 @@ export class Replies {
     for (const [t, a] of this.agents) {
       if (a.project !== project || now.has(t)) continue
       this.agents.delete(t)
-      this.turns.delete(t)
+      this.seen.delete(t)
       this.#show(t, false)
       for (const [placement, of] of this.views) if (of === t) this.io.close(placement)
     }
@@ -122,7 +122,7 @@ export class Replies {
     const a = t === undefined ? undefined : this.agents.get(t)
     if (t === undefined || !a) return { reply: null, label: null }
     const reply = await this.io.latestReply(t)
-    this.turns.set(t, reply?.turnId ?? null)
+    if (reply) this.#later(t, reply)
     this.#show(t, !!reply)
     return { reply, label: a.label }
   }
@@ -134,10 +134,20 @@ export class Replies {
     } catch {
       return
     }
-    const had = this.turns.get(terminal)
-    this.turns.set(terminal, reply?.turnId ?? null)
+    const had = this.seen.has(terminal)
     this.#show(terminal, !!reply)
-    if (reply && had && had !== reply.turnId) this.io.post(terminal, { newer: { at: reply.at, turnId: reply.turnId } })
+    // Only a reply later than any seen is newer: a retried hook can bring an older one back under a new turn id.
+    if (reply && this.#later(terminal, reply) && had) {
+      this.io.post(terminal, { newer: { at: reply.at, turnId: reply.turnId } })
+    }
+  }
+
+  /** Records the reply's time when it is later than the latest seen; says whether it was. */
+  #later(terminal, /** @type {Reply} */ reply) {
+    const at = Date.parse(reply.at)
+    if (!Number.isFinite(at) || at <= (this.seen.get(terminal) ?? -Infinity)) return false
+    this.seen.set(terminal, at)
+    return true
   }
 
   #show(terminal, on) {

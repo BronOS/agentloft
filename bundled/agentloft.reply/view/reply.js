@@ -3,6 +3,7 @@
 import { view } from '/sdk/1/view.js'
 import { draw, toMarkdown } from './draw.js'
 import { parse } from './markdown.js'
+import { isNewer } from './newer.js'
 
 const $ = (id) => document.getElementById(id)
 const time = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -37,7 +38,7 @@ await view.ready
 await load()
 view.onReconnect(() => void load())
 view.onMessage((m) => {
-  if (!m?.newer || m.newer.turnId === shown?.turnId) return
+  if (!isNewer(m?.newer, shown)) return
   $('newer-when').textContent = `A newer reply came at ${time(m.newer.at)}`
   document.querySelector('.newer').hidden = false
 })
