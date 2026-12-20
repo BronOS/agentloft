@@ -6,14 +6,20 @@ import { Fragment, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Icon } from '../ui/kit.tsx'
 import { ContextMenu, MenuItem, type MenuAt } from '../ui/menu.tsx'
+import { useAgents } from '../main/agents.ts'
 import { actionHook, actionsAt, byPlugin, pressParams, type Shown } from './actions.ts'
 import './plugins.css'
 
 /** The actions a place shows for a target in this window; none for a guest. */
 export function usePluginActions(place: ActionPlace, target: ActionTarget | null): Shown[] {
   const { model } = useApp()
-  const { guest, project } = useWin()
-  return guest || !target ? [] : actionsAt(model.actions, model.plugins, place, target, project?.id ?? null)
+  const { guest, project, tabs } = useWin()
+  const agents = useAgents()
+  const replies = (terminal: number) => {
+    const kind = tabs.get(terminal)?.agent?.agent
+    return kind !== undefined && !!agents?.some((a) => a.id === kind && a.replies)
+  }
+  return guest || !target ? [] : actionsAt(model.actions, model.plugins, place, target, project?.id ?? null, replies)
 }
 
 /** Presses an action in this window's project; a refusal is a notice. */
