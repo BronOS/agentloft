@@ -26,7 +26,7 @@ pub fn stand_in() -> PathBuf {
     path
 }
 
-/// Writes `<dir>/shims/claude` and `<dir>/shims/codex`: wrapper scripts (never links, which a lookup by real path would
+/// Writes `<dir>/shims/claude` and `<dir>/shims/codex` (and `aloft`): wrapper scripts (never links, which a lookup by real path would
 /// name `stand-in-agent`) that run the stand-in as that CLI, keeping its sessions in `<dir>/stand-in`. Answers the
 /// folder. A test daemon's PATH starts with it, so `claude` and `codex` are never the real ones.
 pub fn shims(dir: &Path) -> PathBuf {
@@ -42,6 +42,11 @@ pub fn shims(dir: &Path) -> PathBuf {
         std::fs::write(&file, script).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    // `aloft`, as a person who installed agentloft has it on their PATH: an agent runs plugin commands with it.
+    let aloft = shims.join("aloft");
+    let script = format!("#!/bin/sh\nexec '{}' \"$@\"\n", program.with_file_name("aloft").display());
+    std::fs::write(&aloft, script).unwrap();
+    std::fs::set_permissions(&aloft, std::fs::Permissions::from_mode(0o755)).unwrap();
     shims
 }
 
