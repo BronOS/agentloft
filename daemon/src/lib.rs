@@ -317,6 +317,10 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     domains.wire(open.clone(), state.live_status());
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);
+    // Before any terminal starts: the folder that puts the daemon's own `aloft` first on their PATH.
+    if let Err(e) = crate::agents::bin::make(&data, crate::agents::bin::beside().as_deref()) {
+        eprintln!("agentloft-daemon: {}: {e}", crate::agents::bin::dir(&data).display());
+    }
     // The stored tabs come back before anyone can connect: shells fresh, commands stopped, missing folders marked.
     let restored = state.restore().await;
     eprintln!(

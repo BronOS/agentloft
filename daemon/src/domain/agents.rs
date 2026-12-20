@@ -153,8 +153,11 @@ pub(super) fn with_agent(
         _ => info.agent = view.or(info.agent),
     }
     let ended = !matches!(info.state, agentloft_protocol::TabState::Running);
+    let exited = matches!(info.state, agentloft_protocol::TabState::Exited { .. });
     if let Some(agent) = info.agent.as_mut() {
-        agent.fresh_offer |= live.is_some_and(|l| l.fresh_offer(id));
+        // An exited run that had a session offers a new one beside Run again (which resumes it), whatever its exit.
+        let had_session = parts.get(&id).is_some_and(|(row, _, _)| row.session.is_some());
+        agent.fresh_offer |= (exited && had_session) || live.is_some_and(|l| l.fresh_offer(id));
         // An ended run whose Run again started nothing says why (its status says only that it ended).
         if ended && agent.why.is_none() {
             agent.why = live.and_then(|l| l.agent_note(id));
