@@ -142,20 +142,32 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The folder the daemon and the person's home are reached by: a link to a folder beside it, as `/tmp` is a link on
+/// macOS, so that what keys by a real path is checked through one.
+fn via(folder: &Folder) -> PathBuf {
+    let (real, via) = (folder.0.join("real"), folder.0.join("via"));
+    if !via.exists() {
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &via).unwrap();
+    }
+    via
+}
+
 /// A daemon with both bundled adapters approved in a fresh project, and a plugin that reads `ctx.agents`.
 async fn with_bundled(tag: &str) -> (Folder, Daemon, String) {
     // The adapters' gate reads the stand-in's answers: an old build of it fails here, saying so, not on a timeout.
     common::stand_in();
     let folder = Folder::new(tag);
-    seed_home(&folder.0);
-    std::fs::create_dir_all(folder.0.join("project")).unwrap();
-    let d = plugins::start(&folder.0, knobs());
-    let added = plugins::owner(&d).await.call("project.add", json!({"folder": folder.0.join("project")})).await;
+    let dir = via(&folder);
+    seed_home(&dir);
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    let d = plugins::start(&dir, knobs());
+    let added = plugins::owner(&d).await.call("project.add", json!({"folder": dir.join("project")})).await;
     let project = added["result"]["id"].as_str().unwrap().to_string();
     for (id, _) in AGENTS {
         approve_bundled(&d, id, &project).await;
     }
-    let reach = plugins::reach_plugin(&folder.0.join("reach"), json!({"protocol": ["agents.read"]}));
+    let reach = plugins::reach_plugin(&dir.join("reach"), json!({"protocol": ["agents.read"]}));
     let linked = plugins::link_and_approve(&d, &reach, Some(&project)).await;
     assert!(linked.get("result").is_some(), "{linked}");
     (folder, d, project)
@@ -182,7 +194,8 @@ async fn bundled_adapters_find_the_stand_in_ready() {
 #[tokio::test]
 async fn bundled_agents_run_a_turn_and_resume_after_a_restart() {
     let (folder, mut d, project) = with_bundled("bnd2").await;
-    let before = dot_folders(&folder.0);
+    let dir = via(&folder);
+    let before = dot_folders(&dir);
     let mut terminals = Vec::new();
     for (id, agent) in AGENTS {
         until(&d, &format!("{agent} is ready"), || agent_entry(&d, id), |e| e["state"] == "ready").await;
@@ -216,30 +229,32 @@ async fn bundled_agents_run_a_turn_and_resume_after_a_restart() {
     assert!(hooks.contains("Stop"), "{hooks}");
     let config = std::fs::read_to_string(home.join("config.toml")).expect("the home's config.toml");
     assert!(config.contains("trusted_hash"), "{config}");
-    assert!(config.contains(&home.join("hooks.json").display().to_string()), "trusts this home's hooks: {config}");
-    assert_eq!(std::fs::read_link(home.join("auth.json")).unwrap(), folder.0.join(".codex/auth.json"));
+    // Keyed by the home's real path, as Codex resolves it (on macOS the data folder's /tmp is a link).
+    let key = format!("\"{}:", home.canonicalize().unwrap().join("hooks.json").display());
+    assert!(config.contains(&key), "trusts this home's hooks by {key}: {config}");
+    assert_eq!(std::fs::read_link(home.join("auth.json")).unwrap(), dir.join(".codex/auth.json"));
     let sessions = files_under(&home.join("sessions"));
     assert_eq!(sessions.len(), 1, "one session file in the home: {sessions:?}");
 
     // Nothing of the person's was written.
-    assert_eq!(dot_folders(&folder.0), before);
+    assert_eq!(dot_folders(&dir), before);
 
     // After the daemon restarts, each agent resumes its own session: a second run of the same session id.
-    let runs = stand_in_runs(&folder.0);
+    let runs = stand_in_runs(&dir);
     assert_eq!(runs.len(), 2, "{runs:?}");
     d.stop();
     drop(d);
-    let mut d = plugins::start(&folder.0, knobs());
+    let mut d = plugins::start(&dir, knobs());
     for (_, t) in &terminals {
         waiting(&d, *t).await;
     }
-    let mut again = stand_in_runs(&folder.0);
+    let mut again = stand_in_runs(&dir);
     again.sort();
     let mut doubled: Vec<String> = runs.iter().flat_map(|s| [s.clone(), s.clone()]).collect();
     doubled.sort();
     assert_eq!(again, doubled, "each session ran twice: started, then resumed");
     // Codex resumed from the session file in its home: still the one file.
     assert_eq!(files_under(&home.join("sessions")), sessions);
-    assert_eq!(dot_folders(&folder.0), before);
+    assert_eq!(dot_folders(&dir), before);
     d.stop();
 }

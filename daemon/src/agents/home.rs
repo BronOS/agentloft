@@ -65,6 +65,15 @@ pub fn path(data: &Path, adapter: &PluginId, terminal: TerminalId) -> PathBuf {
     data.join("agents").join(&adapter.0).join("homes").join(terminal.0.to_string())
 }
 
+/// The home's folder, made (0700) if missing, by its real path: no symlink on the way (`/tmp` is one on macOS), since
+/// the adapter keys what it writes there by the path it is told (Codex its trusted hooks) and the CLI by the one it
+/// resolves.
+pub fn made(data: &Path, adapter: &PluginId, terminal: TerminalId) -> Result<PathBuf, HomeError> {
+    let home = path(data, adapter, terminal);
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(io_err)?;
+    fs::canonicalize(&home).map_err(io_err)
+}
+
 /// A `~/…` path's name in the home: its last part.
 fn name_of(p: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
@@ -193,8 +202,7 @@ pub fn build(
     skills: Option<&Path>,
 ) -> Result<BuiltHome, HomeError> {
     check_files(decl, files)?;
-    let home = path(data, adapter, terminal);
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(io_err)?;
+    let home = made(data, adapter, terminal)?;
     let mut copied: Vec<(&str, Vec<u8>, String)> = Vec::new();
     for p in &decl.link {
         let name = name_of(p);

@@ -282,7 +282,17 @@ pub async fn prepare(
             .map_err(|e| Refused::Unavailable(format!("the skill folder: {e}")))?
             .map_err(|e| Refused::Unavailable(format!("the skill folder: {e}")))?
     };
-    let home_path = adapter.decl.home.as_ref().map(|_| home::path(&data, adapter.id(), id));
+    let home_path = match adapter.decl.home {
+        Some(_) => {
+            let (data, adapter_id) = (data.clone(), adapter.id().clone());
+            let made = tokio::task::spawn_blocking(move || home::made(&data, &adapter_id, id))
+                .await
+                .map_err(|e| Refused::Unavailable(format!("the agent's home: {e}")))?
+                .map_err(|e| Refused::Unavailable(e.words()))?;
+            Some(made)
+        }
+        None => None,
+    };
     let what = launch_input(row, id, project, dir, skills.as_deref(), home_path.as_deref(), resume);
     let wait = state.plugins.knobs.launch_ms.map_or(LAUNCH_WAIT, |ms| Duration::from_millis(ms.into()));
     let call = state.plugins.hosts.call(adapter.key(), what, None, std::time::Instant::now() + wait);
