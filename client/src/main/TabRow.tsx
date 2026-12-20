@@ -10,14 +10,16 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, 
 import { useApp, useHere, useWin } from '../context.ts'
 import { navigate } from '../router.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
-import { Icon, KindMark, Status } from '../ui/kit.tsx'
+import { Icon } from '../ui/kit.tsx'
 import { menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { createPending, dropMove, dropSpot, type Pending } from './drag.ts'
 import { MemberList } from './MemberList.tsx'
 import { TitleEditor } from './rename.tsx'
 import { askGroup, itemOf, TabMenu, ViewMark } from './TabMenu.tsx'
 import { commandLine } from './argv.ts'
-import { focusedPane, needsYou, rowItem, tabStatus, type RowItem, type Views } from './tabs.ts'
+import { focusedPane, needsYou, rowItem, type RowItem, type Views } from './tabs.ts'
+import { IsoShield } from '../agents/IsoMark.tsx'
+import { TabMarks } from './TabMarks.tsx'
 
 /** The view's selection as React state: a component drawn from it draws again when it changes. */
 export function useViewState(view: ClientView): Pick<ClientView, 'selected' | 'shown' | 'focused'> {
@@ -273,6 +275,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                     {r.text}
                     {r.also ?? ''}
                   </span>
+                  {lone ? <IsoShield tab={lone} /> : null}
                   {top.kind === 'view' && views.get(top.placement)?.badge ? (
                     <span className="al-badge al-quiet" aria-label={`${views.get(top.placement)?.badge} new`}>
                       {views.get(top.placement)?.badge}
@@ -316,11 +319,10 @@ function TabMark({ top, tabs, sel }: { top: Top; row: RowItem; tabs: ReadonlyMap
   const pane = top.kind === 'pane' ? top.terminal : top.kind === 'view' ? { view: top.placement } : focusedPane(top, sel)
   if (typeof pane !== 'number') return <ViewMark placement={pane.view} />
   const t = tabs.get(pane)
-  const st = t ? tabStatus(t) : null
   return (
     <>
       {top.kind === 'group' ? <Icon name="stack" /> : null}
-      {st ? <Status st={st.st} label={st.label} /> : t ? <KindMark kind={t.kind} /> : null}
+      {t ? <TabMarks tab={t} /> : null}
     </>
   )
 }

@@ -1,0 +1,226 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { orderTargets, SendPanel, type SendTarget } from './SendPanel.tsx'
+
+afterEach(cleanup)
+// happy-dom draws no top layer: a shown popover dialog is marked open so its contents can be found by role.
+beforeAll(() => {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.setAttribute('open', '')
+  }
+})
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+
+const t = (terminal: number, title: string, status: SendTarget['status'], model = 'Opus 5.5'): SendTarget => ({ terminal, title, mark: 'C', model, status })
+const targets = [t(1, 'webhooks', 'busy'), t(2, 'rate limiter', 'waiting'), t(3, 'openapi types', 'exited'), t(4, 'triage', 'unknown'), t(5, 'migrations', 'needs-you')]
+const base = { plugin: 'Mail', project: 'harbor-api', text: 'Deploy window moved to Thursday.', targets, outcome: null, onSend: () => {}, onClose: () => {}, onDontSend: () => {} }
+
+describe('the targets', () => {
+  it('lists the ones that can take a text first, the preselected one at the top of those', () => {
+    expect(orderTargets(targets, 5).map((x) => x.terminal)).toEqual([5, 1, 2, 3, 4])
+    expect(orderTargets(targets, null).map((x) => x.terminal)).toEqual([1, 2, 5, 3, 4])
+  })
+
+  it('never preselects an agent that cannot take it', () => {
+    render(<SendPanel {...base} preselect={3} />)
+    expect((screen.getByRole('radio', { name: /webhooks/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('radio', { name: /openapi types/ }) as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByRole('radio', { name: /triage/ }) as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('says when each one would get the text', () => {
+    render(<SendPanel {...base} />)
+    expect(screen.getByRole('radio', { name: /rate limiter/ }).closest('label')!.textContent).toContain('waiting: goes in now')
+    expect(screen.getByRole('radio', { name: /webhooks/ }).closest('label')!.textContent).toContain('working: it waits')
+  })
+})
+
+describe('Send', () => {
+  it('is armed only after a second: a click before that sends nothing', () => {
+    const onSend = vi.fn()
+    render(<SendPanel {...base} onSend={onSend} />)
+    const send = screen.getByRole('button', { name: /^Send to/ })
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(send)
+    expect(onSend).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1000))
+    expect(send.hasAttribute('aria-disabled')).toBe(false)
+    fireEvent.click(send)
+    expect(onSend).toHaveBeenCalledWith(1)
+  })
+
+  it('takes no Enter or Space before it is armed, and never a held key', () => {
+    render(<SendPanel {...base} />)
+    const send = screen.getByRole('button', { name: /^Send to/ })
+    const early = fireEvent.keyDown(send, { key: 'Enter' })
+    expect(early).toBe(false)
+    act(() => vi.advanceTimersByTime(1000))
+    expect(fireEvent.keyDown(send, { key: ' ', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(send, { key: 'Enter' })).toBe(true)
+  })
+
+  it('sends to the agent the person picks', () => {
+    const onSend = vi.fn()
+    render(<SendPanel {...base} onSend={onSend} />)
+    fireEvent.click(screen.getByRole('radio', { name: /rate limiter/ }))
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' }))
+    expect(onSend).toHaveBeenCalledWith(2)
+  })
+
+  it('does not take the focus when it opens', () => {
+    const before = document.activeElement
+    render(<SendPanel {...base} />)
+    expect(document.activeElement).toBe(before)
+  })
+})
+
+describe('the text', () => {
+  it('shows the plugin’s text read only, and who it is from', () => {
+    render(<SendPanel {...base} />)
+    const region = screen.getByRole('region', { name: 'The text from Mail' })
+    expect(region.textContent).toBe('Deploy window moved to Thursday.')
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('waits for a text the plugin has not given yet, and Send waits with it', () => {
+    render(<SendPanel {...base} text={null} />)
+    expect(screen.getByText('Asking Mail for the text…')).toBeTruthy()
+    act(() => vi.advanceTimersByTime(2000))
+    expect(screen.getByRole('button', { name: /^Send to/ }).getAttribute('aria-disabled')).toBe('true')
+  })
+})
+
+describe('no agent here', () => {
+  it('says so and offers to start one', () => {
+    const onStart = vi.fn()
+    render(<SendPanel {...base} targets={[]} startLabel="Start Claude Code" onStart={onStart} />)
+    expect(screen.getByText('No agent in harbor-api to send it to')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Start Claude Code' }))
+    expect(onStart).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull()
+  })
+})
+
+describe('the outcome', () => {
+  const sent = { ...base, sent: targets[0]! }
+  it('waits with Don’t send', () => {
+    const onDontSend = vi.fn()
+    render(<SendPanel {...sent} outcome={{ kind: 'waiting' }} onDontSend={onDontSend} />)
+    expect(screen.getByRole('status').textContent).toContain('Waiting: webhooks is working')
+    fireEvent.click(screen.getByRole('button', { name: 'Don’t send' }))
+    expect(onDontSend).toHaveBeenCalled()
+  })
+
+  it('says delivered, and when', () => {
+    render(<SendPanel {...sent} outcome={{ kind: 'delivered', at: new Date(2026, 11, 20, 12, 7) }} />)
+    expect(screen.getByRole('status').textContent).toContain('Delivered to webhooks at 12:07')
+    expect(screen.getByRole('status').textContent).toContain('Mail was told.')
+  })
+
+  it('says why a text was refused or dropped', () => {
+    const { rerender } = render(<SendPanel {...sent} text="/deploy now" outcome={{ kind: 'refused', reason: 'prefix' }} />)
+    expect(screen.getByRole('status').textContent).toContain('Refused: the text starts with “/”')
+    rerender(<SendPanel {...sent} outcome={{ kind: 'dropped', reason: 'cancelled' }} />)
+    expect(screen.getByRole('status').textContent).toContain('You chose Don’t send.')
+    rerender(<SendPanel {...sent} outcome={{ kind: 'dropped', reason: 'closed' }} />)
+    expect(screen.getByRole('status').textContent).toContain('webhooks closed before it was waiting.')
+    rerender(<SendPanel {...sent} outcome={{ kind: 'dropped', reason: 'somethingNew' }} />)
+    expect(screen.getByRole('status').textContent).toContain('Dropped: not sent')
+  })
+})
+
+describe('a panel left open', () => {
+  it('still tells the outcome when the agent it went to has closed', () => {
+    render(<SendPanel {...base} targets={targets.slice(1)} sent={targets[0]!} outcome={{ kind: 'dropped', reason: 'closed' }} />)
+    expect(screen.getByRole('status').textContent).toContain('webhooks closed before it was waiting.')
+    expect(screen.queryByRole('radio')).toBeNull()
+  })
+
+  it('arms Send a second after the text arrives, not after the panel opened', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<SendPanel {...base} text={null} onSend={onSend} />)
+    act(() => vi.advanceTimersByTime(3000))
+    rerender(<SendPanel {...base} onSend={onSend} />)
+    const send = screen.getByRole('button', { name: /^Send to/ })
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(send)
+    expect(onSend).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(send)
+    expect(onSend).toHaveBeenCalledWith(1)
+  })
+
+  it('moves to the next agent that can take it when the picked one exits', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<SendPanel {...base} onSend={onSend} />)
+    act(() => vi.advanceTimersByTime(1000))
+    rerender(<SendPanel {...base} targets={[t(1, 'webhooks', 'exited'), ...targets.slice(1)]} onSend={onSend} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' }))
+    expect(onSend).toHaveBeenCalledWith(2)
+  })
+})
+
+describe('the popover', () => {
+  it('is a dialog shown as a manual popover, so a click elsewhere never closes it', () => {
+    const shown: HTMLElement[] = []
+    const was = HTMLElement.prototype.showPopover
+    HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+      shown.push(this)
+    }
+    try {
+      render(<SendPanel {...base} />)
+    } finally {
+      HTMLElement.prototype.showPopover = was
+    }
+    expect(shown.length).toBe(1)
+    expect(shown[0]!.tagName).toBe('DIALOG')
+    expect(shown[0]!.getAttribute('popover')).toBe('manual')
+  })
+})
+
+describe('the focus', () => {
+  it('stays where it was: a browser that focuses a shown dialog’s first control is undone', () => {
+    const was = HTMLElement.prototype.showPopover
+    // As Chromium does for a dialog shown as a popover: its first control takes the focus.
+    HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+      this.setAttribute('open', '')
+      this.querySelector<HTMLElement>('button')?.focus()
+    }
+    const terminal = document.body.appendChild(document.createElement('textarea'))
+    terminal.focus()
+    try {
+      render(<SendPanel {...base} />)
+      expect(document.activeElement).toBe(terminal)
+    } finally {
+      HTMLElement.prototype.showPopover = was
+      terminal.remove()
+    }
+  })
+
+  it('with nothing focused before, nothing in the popover is focused after', () => {
+    const was = HTMLElement.prototype.showPopover
+    HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+      this.setAttribute('open', '')
+      this.querySelector<HTMLElement>('button')?.focus()
+    }
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    try {
+      render(<SendPanel {...base} />)
+      expect(document.activeElement?.closest('.sendpop') ?? null).toBeNull()
+    } finally {
+      HTMLElement.prototype.showPopover = was
+    }
+  })
+})
+
+describe('closing', () => {
+  it('Esc and Cancel close it without sending', () => {
+    const onClose = vi.fn()
+    render(<SendPanel {...base} onClose={onClose} />)
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+})

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { onFrameGrab } from './frameFocus.ts'
-import { openChannel, type Act, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
+import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -21,7 +21,7 @@ export interface Attached {
   dirty(dirty: boolean): void
   /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
    * the client's own reading of the person's click. */
-  act(act: Act, gesture: boolean): Promise<void>
+  act(act: EffectAct, gesture: boolean): Promise<void>
   shown(shown: boolean): void
   /** The page went to another address. */
   left(): void
@@ -63,6 +63,9 @@ export interface ViewFrameProps {
   onLog?: () => void
   /** A guest's view: no effects at all. */
   guest?: boolean
+  /** The page asks to send a text to an agent: the window shows its popover, and the page hears how it ended (null:
+   * sent). The page's `to` only preselects an agent there. */
+  onSendToAgent?: (ask: { text?: string; to?: number }) => Promise<{ code: string; reason?: string } | null>
   handle?: (h: FrameHandle | null) => void
   /** The client's reading of the person's activation (tests replace it). */
   activation?: Pick<Navigator, 'userActivation'>
@@ -188,6 +191,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
             if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
+            if (m.act.kind === 'sendToAgent') {
+              // Not an effect the daemon rules on: core's popover asks the person, who picks the agent and sends.
+              const { kind: _, ...ask } = m.act
+              if (!q.onSendToAgent) return answer({ code: 'unavailable', reason: 'notBuilt' })
+              q.onSendToAgent(ask).then(answer, () => answer({ code: 'cancelled' }))
+              return
+            }
             // The daemon does it: it sends the effect back to this window as client.effect, with its verdict on the
             // click, and the window acts or asks there. The page hears the daemon's answer.
             attached.act(m.act, gesture).then(

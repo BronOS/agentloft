@@ -6,8 +6,9 @@
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { ReactNode } from 'react'
 import { useWin } from '../context.ts'
-import { Icon, KindMark, Status } from '../ui/kit.tsx'
-import { tabStatus } from './tabs.ts'
+import { Icon } from '../ui/kit.tsx'
+import { IsoChip } from '../agents/IsoMark.tsx'
+import { TabMarks } from './TabMarks.tsx'
 
 /** Who set the frame, when an agent did: the opener's agent ("claude"), else its tab's title; null otherwise. */
 export function setBy(tab: TabInfo, tabs: ReadonlyMap<number, TabInfo>): string | null {
@@ -49,18 +50,18 @@ export function FrameButtons({ tab }: { tab: TabInfo }): ReactNode {
 export function Frame(p: { tab: TabInfo; note?: string; compact?: boolean; children?: ReactNode }): ReactNode {
   const { tabs, actions, guest } = useWin()
   const { tab, note, compact = false, children } = p
-  const st = compact ? null : tabStatus(tab)
   const by = setBy(tab, tabs)
   return (
     // The frame is a group named by its title: its header and the program under it.
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header and its program, not a form's fieldset
     <div className="frame" role="group" aria-label={tab.title}>
       <div className="fh">
-        {st ? <Status st={st.st} label={st.label} /> : null}
-        {compact ? null : <KindMark kind={tab.kind} />}
+        {compact ? null : <TabMarks tab={tab} />}
         {by ? <span className="meta">from {by} ·</span> : null}
         <span className="t">{tab.title}</span>
+        {tab.agent?.model ? <span className="meta">{tab.agent.model}</span> : null}
         {note ? <span className="meta">{note}</span> : null}
+        <IsoChip tab={tab} />
         <span className="sp" />
         <FrameButtons tab={tab} />
         {guest ? null : (

@@ -234,6 +234,31 @@ describe('a view frame', () => {
     port2.close()
   })
 
+  it('a page’s ask to send to an agent goes to the window’s popover, never to the daemon as an effect', async () => {
+    const acted: unknown[] = []
+    const asked: unknown[] = []
+    const a = attached({ act: async (x) => void acted.push(x) })
+    const v = await mount({ onSendToAgent: async (ask) => (asked.push(ask), { code: 'cancelled' }) }, a)
+    const port = await handshake(v.iframe()!)
+    const done = nextOn(port, 'done')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 6, act: { kind: 'sendToAgent', text: 'hi', to: 3 } })
+    expect(await act(async () => done)).toEqual({ t: 'done', id: 6, error: { code: 'cancelled' } })
+    expect(asked).toEqual([{ text: 'hi', to: 3 }])
+    expect(acted).toEqual([])
+    port.close()
+    v.unmount()
+    // Where the window has no popover to show, the page hears that it is not built.
+    const w = await mount({}, attached({ act: async (x) => void acted.push(x) }))
+    const port2 = await handshake(w.iframe()!)
+    const none = nextOn(port2, 'done')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port2.postMessage({ t: 'act', id: 7, act: { kind: 'sendToAgent' } })
+    expect(await act(async () => none)).toEqual({ t: 'done', id: 7, error: { code: 'unavailable', reason: 'notBuilt' } })
+    expect(acted).toEqual([])
+    port2.close()
+  })
+
   it('a_page_message_presses_nothing: whatever a page sends, only its own instance hears it', async () => {
     let done: (() => void) | null = null
     const v = await mount({ onDirty: () => done?.() })

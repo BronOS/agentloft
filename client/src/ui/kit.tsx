@@ -56,15 +56,19 @@ export function Notice({
   title,
   children,
   actions = [],
+  quiet = false,
 }: {
   tone?: Tone
   icon?: IconName
   title: ReactNode
   children?: ReactNode
   actions?: NoticeAction[]
+  /** Not announced: for a notice that stands beside something already said, or that is shown again on each visit. */
+  quiet?: boolean
 }) {
+  const role = quiet ? undefined : tone === 'error' || tone === 'warn' ? 'alert' : 'status'
   return (
-    <div className="al-notice" data-tone={tone} role={tone === 'error' || tone === 'warn' ? 'alert' : 'status'}>
+    <div className="al-notice" data-tone={tone} role={role}>
       <Icon name={icon ?? TONE_ICON[tone]} />
       <div className="al-notice-text">
         <b>{title}</b>

@@ -9,10 +9,11 @@ import type { Item, Top } from '@agentloft/sdk/protocol.gen.ts'
 import { useState } from 'react'
 import { useHere, useWin } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
-import { Icon, KindMark, Status } from '../ui/kit.tsx'
+import { Icon, KindMark } from '../ui/kit.tsx'
 import { menuUnder, openOnRelease, Menu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { blockCaption, BlockItems, itemOf, TabMenu } from './TabMenu.tsx'
 import { currentMember, focusedPane, itemName, leafItem, leaves, tabStatus, type RowItem } from './tabs.ts'
+import { TabMarks } from './TabMarks.tsx'
 
 type Block = Exclude<Top, { kind: 'pane' } | { kind: 'view' }>
 
@@ -116,7 +117,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
                     }
               }
             >
-              {m.kind === 'split' ? <Icon name="split" /> : w.st ? <Status st={w.st.st} label={w.st.label} /> : m.kind === 'view' ? <Icon name={views.get(m.placement)?.pluginIcon ?? 'puzzle'} /> : <KindMark kind={tabs.get(m.terminal)?.kind ?? 'shell'} />}
+              {m.kind === 'split' ? <Icon name="split" /> : m.kind === 'view' ? <Icon name={views.get(m.placement)?.pluginIcon ?? 'puzzle'} /> : tabs.get(m.terminal) ? <TabMarks tab={tabs.get(m.terminal)!} /> : <KindMark kind="shell" />}
               <span className="al-lbl">{n}</span>
               <span className="al-hint">
                 {w.text}

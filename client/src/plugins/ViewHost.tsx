@@ -20,6 +20,7 @@ import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
 import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
 import { ViewFrame, type Attached, type FrameHandle } from './ViewFrame.tsx'
+import { SendToAgent } from '../agents/SendHost.tsx'
 import { fontFamily } from '../terminal/fonts.ts'
 import { giveFrameFocus } from './frameFocus.ts'
 
@@ -227,6 +228,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   // In a project's window, or on a settings page (no layout there; its notices are the page's toasts).
   const win = useContext(WinContext)
   const hosts = useContext(HostsContext)
+  const sendToAgent = useContext(SendToAgent)
   const layout = win?.layout
   const notice = win?.notice ?? toast
   const v = model.views[placement]
@@ -346,6 +348,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       // Only a settings view sizes to its page; anywhere else the place decides.
       {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
+      {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; to?: number }) => sendToAgent(placement, v.pluginName, ask) } : {})}
       handle={(h) => {
         page.current = h
         handle?.(h)

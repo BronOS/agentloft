@@ -1,0 +1,88 @@
+// What the backend does with the agents it watches: the button only where a reply is, and an open page told of a
+// newer one. The daemon's side is a fake that records calls; each fake answer has a call cap.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Replies } from '../backend/replies.js'
+
+const CAP = 50
+
+function rig(replies = {}) {
+  const log = []
+  let calls = 0
+  const io = {
+    latestReply: async (terminal) => {
+      if (++calls > CAP) throw new Error('latestReply called past its cap')
+      log.push(['read', terminal])
+      return replies[terminal] ?? null
+    },
+    show: (terminal, on) => void log.push(['show', terminal, on]),
+    post: (terminal, message) => void log.push(['post', terminal, message]),
+  }
+  const r = new Replies(io)
+  r.setKinds([{ id: 'claude', replies: true }, { id: 'plain', replies: false }])
+  return { r, log, replies }
+}
+const agent = (terminal, status, over = {}) => ({ terminal, project: 'p1', agent: 'claude', label: 'Claude Code', mark: 'C', status, queued: 0, isolated: false, ...over })
+const reply = (turnId, at = '2026-12-20T12:05:00Z') => ({ markdown: `turn ${turnId}`, at, turnId })
+
+test('the button shows only on an agent that has a reply', { timeout: 2000 }, async () => {
+  const { r, log } = rig({ 1: reply('a') })
+  await r.onAgents('p1', [agent(1, 'waiting'), agent(2, 'waiting')])
+  assert.deepEqual(log.filter((x) => x[0] === 'show'), [['show', 1, true]])
+})
+
+test('an agent whose adapter keeps no reply is never asked', { timeout: 2000 }, async () => {
+  const { r, log } = rig({ 3: reply('a') })
+  await r.onAgents('p1', [agent(3, 'waiting', { agent: 'plain' })])
+  assert.deepEqual(log, [])
+})
+
+test('it asks again only when the status changes, and a new turn tells the open pages', { timeout: 2000 }, async () => {
+  const { r, log, replies } = rig({ 1: reply('a') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  await r.onAgents('p1', [agent(1, 'waiting', { queued: 1 })])
+  assert.equal(log.filter((x) => x[0] === 'read').length, 1)
+  await r.onAgents('p1', [agent(1, 'busy')])
+  replies[1] = reply('b', '2026-12-20T12:09:00Z')
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  assert.deepEqual(log.at(-1), ['post', 1, { newer: { at: '2026-12-20T12:09:00Z', turnId: 'b' } }])
+  assert.equal(log.filter((x) => x[0] === 'post').length, 1)
+})
+
+test('a page gets the reply for its own terminal, never another', { timeout: 2000 }, async () => {
+  const { r } = rig({ 1: reply('a'), 2: reply('z') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  r.opened(40, 1)
+  assert.deepEqual(await r.forPage(40), { reply: reply('a'), label: 'Claude Code' })
+  assert.deepEqual(await r.forPage(41), { reply: null, label: null })
+})
+
+test('an agent gone from the list loses its button, and only that project’s are forgotten', { timeout: 2000 }, async () => {
+  const { r, log } = rig({ 1: reply('a'), 5: reply('q') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  await r.onAgents('p2', [agent(5, 'waiting', { project: 'p2' })])
+  await r.onAgents('p1', [])
+  assert.deepEqual(log.filter((x) => x[0] === 'show'), [
+    ['show', 1, true],
+    ['show', 5, true],
+    ['show', 1, false],
+  ])
+})
+
+test('a reply that went away hides the button again', { timeout: 2000 }, async () => {
+  const { r, log, replies } = rig({ 1: reply('a') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  delete replies[1]
+  await r.onAgents('p1', [agent(1, 'exited')])
+  assert.deepEqual(log.filter((x) => x[0] === 'show').at(-1), ['show', 1, false])
+})
+
+test('a read that fails leaves the button as it was', { timeout: 2000 }, async () => {
+  const { r, log } = rig({ 1: reply('a') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  r.io.latestReply = async () => {
+    throw new Error('adapter down')
+  }
+  await r.onAgents('p1', [agent(1, 'busy')])
+  assert.deepEqual(log.filter((x) => x[0] === 'show'), [['show', 1, true]])
+})

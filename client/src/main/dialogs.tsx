@@ -2,11 +2,11 @@
 // question before a split or group closes.
 
 import type { NodeId, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
-import { KindMark, Status } from '../ui/kit.tsx'
 import { label, tabStatus } from './tabs.ts'
+import { TabMarks } from './TabMarks.tsx'
 import { splitArgv } from './argv.ts'
 import { projectColour } from './entries.ts'
 
@@ -16,8 +16,28 @@ export type Hit = { project: ProjectInfo; tab: TabInfo }
 export function findTabs(hits: readonly Hit[], query: string): Hit[] {
   const q = query.trim().toLowerCase()
   return hits
-    .filter(({ project, tab }) => !q || `${tab.title} ${project.name} ${tab.argv?.join(' ') ?? ''}`.toLowerCase().includes(q))
+    .filter(({ project, tab }) => !q || haystack(project, tab).toLowerCase().includes(q))
     .slice(0, 40)
+}
+
+/** What a search reads: the tab's title, project and command, and an agent's name and model. */
+function haystack(project: ProjectInfo, tab: TabInfo): string {
+  return [tab.title, project.name, tab.argv?.join(' '), tab.agent?.label, tab.agent?.model].filter(Boolean).join(' ')
+}
+
+/** One found tab: its marks as the tab row draws them, its title (and an agent's model), its project. */
+export function FinderRow({ hit: h }: { hit: Hit }): ReactNode {
+  return (
+    <>
+      <TabMarks tab={h.tab} />
+      {h.tab.title}
+      {h.tab.agent?.model ? <span className="model">{h.tab.agent.model}</span> : null}
+      <span className="m">
+        <span className="pd" style={projectColour(h.project)} />
+        {h.project.name}
+      </span>
+    </>
+  )
 }
 
 export function Finder({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (h: Hit) => void }) {
@@ -87,12 +107,7 @@ export function Finder({ open, onClose, onPick }: { open: boolean; onClose: () =
                 tabIndex={-1}
                 onClick={() => pick(h)}
               >
-                <KindMark kind={h.tab.kind} />
-                {h.tab.title}
-                <span className="m">
-                  <span className="pd" style={projectColour(h.project)} />
-                  {h.project.name}
-                </span>
+                <FinderRow hit={h} />
               </button>
             </li>
           ))}
@@ -361,7 +376,7 @@ export function CloseGroup({
           const st = tabStatus(t)
           return (
             <li key={t.terminal}>
-              {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
+              <TabMarks tab={t} />
               {label(t)}
               <span className="m">{st?.label ?? (t.kind === 'command' ? 'running' : 'shell')}</span>
             </li>

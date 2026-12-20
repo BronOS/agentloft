@@ -1,5 +1,5 @@
 import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { renderInApp, tab } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
@@ -63,5 +63,54 @@ describe('a side panel’s tab strip', () => {
     cleanup()
     panel({ backend: 'stopped' })
     expect(screen.getByRole('tab', { name: /Notes/ }).querySelector('[aria-label="Its backend stopped"]')).not.toBeNull()
+  })
+})
+
+describe('an empty panel’s Open here… menu', () => {
+  it('an agent entry shows its agent’s mark, as in the + menu', { timeout: 2000 }, async () => {
+    const win = {
+      project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+      layout: { ...LAYOUT, right: [] },
+      tabs: new Map(),
+      views: new Map(),
+      view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+      guest: false,
+      panels: { left: false, bottom: false, right: true },
+      actions: { open: () => Promise.resolve(null), panel: () => {} },
+      ask: () => {},
+      notice: () => {},
+    } as unknown as Win
+    const agents = [{ id: 'claude', plugin: 'agentloft.claude', label: 'Claude Code', mark: 'C', state: 'ready', refuses: [], isolated: false, replies: true, models: [], efforts: [] }]
+    renderInApp(
+      <WinContext.Provider value={win}>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+          <Panels />
+        </HereContext.Provider>
+      </WinContext.Provider>,
+      {
+        live: true,
+        settings: {
+          newTabMenu: [
+            { id: 'shell', label: 'Shell', launch: { kind: 'shell' }, scope: 'all', place: 'tab' },
+            { id: 'cc', label: 'claude', launch: { kind: 'agent', agent: 'claude' }, scope: 'all', place: 'tab' },
+          ],
+        } as never,
+        answer: (m) => (m === 'agents.list' ? { agents } : undefined),
+      },
+    )
+    await act(async () => {})
+    // happy-dom has no popovers: opening one says so with the toggle event the menu listens for.
+    const was = HTMLElement.prototype.togglePopover
+    HTMLElement.prototype.togglePopover = function (this: HTMLElement) {
+      this.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }))
+      return true
+    }
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /Open here/ }))
+    } finally {
+      HTMLElement.prototype.togglePopover = was
+    }
+    const row = screen.getByRole('menuitem', { name: /claude/, hidden: true })
+    expect(row.querySelector('.al-am')?.textContent).toBe('C')
   })
 })

@@ -64,9 +64,17 @@ function PlacePic({ place }: { place: EntryPlace }): ReactNode {
 }
 
 /** The efforts a model offers; "Default" passes nothing. */
-function effortsOf(agent: AgentInfo | undefined, model: string) {
+export function effortsOf(agent: AgentInfo | undefined, model: string) {
   if (!agent) return []
   return agent.models.find((m) => m.id === model)?.efforts ?? agent.efforts
+}
+
+/** Why an agent would not start as it is, beside its name; ready and checking say nothing. */
+export const STATE_WORDS: Partial<Record<AgentInfo['state'], string>> = {
+  notInstalled: 'not installed',
+  notSignedIn: 'not signed in',
+  notApproved: 'not approved yet',
+  failed: 'its check failed',
 }
 
 export function EntryDialog({
@@ -207,8 +215,11 @@ export function EntryDialog({
                   {(agents ?? []).map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.label}
+                      {STATE_WORDS[a.state] ? ` (${STATE_WORDS[a.state]})` : ''}
                     </option>
                   ))}
+                  {/* An entry whose agent no plugin offers now keeps it, said so. */}
+                  {agents && !info ? <option value={agent}>{`${agent} (no plugin)`}</option> : null}
                 </select>
               </div>
               <div className="al-field">

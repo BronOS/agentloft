@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { renderInApp } from '../../../test/app.tsx'
 import { currentRoute, resetRouter } from '../../router.ts'
 import { Discover, DiscoverDetail } from './Discover.tsx'
 import { fakeApi, plugin } from './fixtures.ts'
@@ -349,5 +350,58 @@ describe('a plugin’s page', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Uninstall' })))
     expect(f.calls).toContainEqual(['uninstall', 'reviewer', false])
     expect(currentRoute()).toEqual({ page: 'settings', section: 'plugins' })
+  })
+})
+
+const bundled = () => plugin({ id: 'agentloft.codex', name: 'Codex', source: { kind: 'bundled', path: '/b/agentloft.codex' } })
+
+describe('a bundled plugin', () => {
+
+  it('is marked Bundled in the list', () => {
+    const f = fakeApi()
+    render(<Installed plugins={[bundled(), plugin()]} env={envOf(f.api)} trusted />)
+    const chips = screen.getAllByText('Bundled')
+    expect(chips).toHaveLength(1)
+    expect(chips[0]!.getAttribute('title')).toBe('Comes with agentloft: it can be turned off, not removed')
+  })
+
+  it('its page has no Uninstall, and says why', async () => {
+    const f = fakeApi()
+    render(<PluginPage p={bundled()} env={envOf(f.api)} />)
+    await settle()
+    expect(screen.queryByRole('button', { name: 'Uninstall…' })).toBeNull()
+    expect(screen.getByText('Bundled: cannot be removed')).toBeTruthy()
+  })
+
+  it('another plugin’s page keeps Uninstall', async () => {
+    const f = fakeApi()
+    render(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    await settle()
+    expect(screen.getByRole('button', { name: 'Uninstall…' })).toBeTruthy()
+  })
+})
+
+describe('an adapter plugin’s page', () => {
+  it('points at its agent in Settings › Agents, with the agent’s state', async () => {
+    const f = fakeApi()
+    const agents = [{ id: 'codex', plugin: 'agentloft.codex', label: 'Codex', mark: 'X', state: 'notSignedIn', refuses: [], isolated: true, replies: true, models: [], efforts: [] }]
+    renderInApp(<PluginPage p={plugin({ id: 'agentloft.codex', name: 'Codex', source: { kind: 'bundled', path: '/b' } })} env={envOf(f.api)} />, {
+      live: true,
+      settings: {} as never,
+      answer: (m) => (m === 'agents.list' ? { agents } : undefined),
+    })
+    await settle()
+    const group = screen.getByRole('region', { name: 'Its agent' })
+    expect(group.textContent).toContain('Codex')
+    expect(group.textContent).toContain('Not signed in')
+    fireEvent.click(screen.getByRole('link', { name: 'Settings › Agents' }))
+    expect(currentRoute()).toEqual({ page: 'settings', section: 'agents', sub: 'codex' })
+  })
+
+  it('a plugin with no agent has no such row', async () => {
+    const f = fakeApi()
+    renderInApp(<PluginPage p={plugin()} env={envOf(f.api)} />, { live: true, settings: {} as never, answer: (m) => (m === 'agents.list' ? { agents: [] } : undefined) })
+    await settle()
+    expect(screen.queryByRole('region', { name: 'Its agent' })).toBeNull()
   })
 })

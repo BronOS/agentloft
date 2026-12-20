@@ -145,8 +145,22 @@ function sentence(text: string): string {
 }
 
 /** A failed call, as a sentence for the person. */
+/** Why an agent did not open, by the daemon's reason, and what the person can do about it. */
+const AGENT_REFUSALS: Record<string, string> = {
+  agentNotInstalled: 'The agent is not installed on this computer. Settings › Agents says how to install it.',
+  agentNotApproved: 'Its plugin is not approved yet: choose the agent in the + menu to review it.',
+  agentOff: 'Its plugin is off in this project. Turn it on in Settings › Agents.',
+  adapterFailed: 'Its plugin stopped working. Its page in Settings › Plugins has the log and Restart.',
+  modelNotListed: 'That model is no longer offered. Pick another in the entry’s dialog in Settings › New tab menu.',
+  noIsolatedMode: 'This agent has no isolated mode.',
+  untrustedFolder: 'The agent does not trust this project’s folder yet. Start it once in a terminal here and accept the folder.',
+  homeSourceBroken: 'The agent’s own settings could not be read. Its plugin’s log in Settings › Plugins says why.',
+}
+
 export function refusalWords(e: unknown): string {
   if (!(e instanceof ProtocolError)) return sentence(why(e))
+  const agent = e.reason ? AGENT_REFUSALS[e.reason] : undefined
+  if (agent) return agent
   switch (e.code) {
     case 'refused':
       return 'This window may not do that, or what it names is gone.'

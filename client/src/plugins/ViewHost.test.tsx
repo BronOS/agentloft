@@ -9,6 +9,7 @@ import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
 import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
+import { SendToAgent } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
 import { blobBase, CloseUnsaved, HostsContext, keysOf, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
@@ -333,6 +334,23 @@ describe('a page and the window’s connection', () => {
     expect(got).toContainEqual({ t: 'done', id: 11 })
     expect(got).toContainEqual({ t: 'done', id: 12, error: { code: 'unavailable', reason: 'pageGone', message: 'unavailable: that page is gone' } })
     expect(got).toContainEqual({ t: 'msg', data: null, re: 13, error: { code: 'unavailable', reason: 'pageGone', message: 'unavailable: that page is gone' } })
+    port.close()
+  })
+
+  it('a page’s Send to agent reaches the window’s popover with its view and plugin, and the page hears the answer', async () => {
+    const asked: unknown[] = []
+    const send = (placement: number, plugin: string, ask: unknown) => (asked.push([placement, plugin, ask]), Promise.resolve({ code: 'cancelled' }))
+    inWindow(<SendToAgent.Provider value={send}>{both}</SendToAgent.Provider>, { views: [view(5)], answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    await act(async () => {})
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 4, act: { kind: 'sendToAgent', text: 'hi', to: 3 } })
+    await act(async () => {
+      for (let i = 0; i < 10 && !got.some((x) => x.id === 4); i++) await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(asked).toEqual([[5, 'Reviewer', { text: 'hi', to: 3 }]])
+    expect(got.find((x) => x.id === 4)).toMatchObject({ t: 'done', id: 4, error: { code: 'cancelled' } })
     port.close()
   })
 

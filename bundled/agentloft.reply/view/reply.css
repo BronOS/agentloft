@@ -1,0 +1,19 @@
+/* The reply as a page to read: one column, the theme's colours (light and dark come from al.css). */
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--al-bg); color: var(--al-fg); font: var(--al-text-m) / 1.5 var(--al-font-ui); }
+.bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--al-border); }
+.bar .sp { flex: 1; }
+.newer { margin: 8px 12px 0; }
+.md { flex: 1; overflow: auto; padding: 18px 32px 48px; line-height: 1.6; outline: none; }
+.md > * { max-width: 70ch; margin-inline: auto; }
+.md p, .md ol, .md ul, .md blockquote { margin-block: 0 12px; }
+.md h2, .md h3, .md h4, .md h5, .md h6 { font-size: var(--al-text-m); font-weight: 600; margin-block: 20px 8px; }
+.md ol, .md ul { padding-left: 22px; }
+.md blockquote { border-left: 3px solid var(--al-border); padding-left: 12px; color: var(--al-fg-muted); }
+.md code { font-family: var(--al-font-mono); font-size: 12.5px; background: var(--al-surface-2); padding: 1px 4px; border-radius: 4px; }
+.md pre { font: 12.5px/1.5 var(--al-font-mono); background: var(--al-term-bg); color: var(--al-term-fg); padding: 12px; border-radius: var(--al-radius-m); overflow: auto; }
+.md pre code { background: none; padding: 0; }
+.md a { color: var(--al-accent); }
+.md hr { border: 0; border-top: 1px solid var(--al-border); }
+.md .empty { color: var(--al-fg-muted); }
+.md:focus-visible { box-shadow: inset 0 0 0 2px var(--al-focus); }
