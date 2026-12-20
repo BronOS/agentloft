@@ -1,0 +1,169 @@
+// What the Step 3.4 goal specs share: the test agent and the test sender linked and set up, the stand-in agent's
+// files, and the throwaway HOME seeded with an agent CLI's dot folders and hashed before and after, so a spec fails on
+// any change to `~/.claude`, `~/.codex`, `~/.claude.json`, `~/.cache` or a project's `.claude/`/`.codex/`. Nothing here
+// reads the client's or the daemon's code: the plugins are in plugins/, the stand-in in testkit/, public API only.
+
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Client } from '@agentloft/sdk/client.ts'
+import type { PluginId, ProjectId, TabAgent, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import { STAND_IN, type Daemon } from '../fixture.ts'
+import { expect } from './helpers.ts'
+import { copyPlugin, linkAndApprove, probe, type ProbeAnswer } from './plugin-helpers.ts'
+
+export const AGENT = 'test.agent' as PluginId
+export const SENDER = 'test.sender' as PluginId
+/** The test agent's id, as the + menu lists it. */
+export const QA = 'qa'
+
+// ── The seeded HOME ──
+
+/** The person's agent dot folders, as a person with both CLIs signed in has them (dummy values). `inline`: the Codex
+ * config keeps its tables inline, which a text append would break. */
+export function seedHome(home: string, project: string, opts: { inline?: boolean } = {}) {
+  const put = (rel: string, text: string) => {
+    const file = join(home, rel)
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(file, text)
+  }
+  put('.claude/settings.json', JSON.stringify({ model: 'qa-model', hooks: {} }, null, 2))
+  put('.claude.json', JSON.stringify({ projects: { [project]: { hasTrustDialogAccepted: true } } }, null, 2))
+  put(
+    '.codex/config.toml',
+    opts.inline
+      ? `model = "qa-model"\nmcp_servers = { qa = { command = "true" } }\nprojects = { "${project}" = { trust_level = "trusted" } }\n`
+      : `model = "qa-model"\n\n[mcp_servers.qa]\ncommand = "true"\n\n[projects."${project}"]\ntrust_level = "trusted"\n\n[hooks]\n`,
+  )
+  put('.codex/auth.json', JSON.stringify({ tokens: { access_token: 'qa-dummy-access' } }))
+  put('.cache/qa/keep.txt', 'a cache file\n')
+  // The test agent's home: one file linked, one copied.
+  put('.qa/auth.json', JSON.stringify({ token: 'qa-dummy-auth' }))
+  put('.qa/config.toml', 'mode = "qa"\n\n[table]\nkey = 1\n')
+}
+
+/** The trees a spec must leave as they were, under `home`, and each project folder's own `.claude/` and `.codex/`. */
+export function watchedTrees(home: string, projects: string[]): string[] {
+  const own = ['.claude', '.codex', '.claude.json', '.cache', '.qa'].map((p) => join(home, p))
+  return [...own, ...projects.flatMap((p) => [join(p, '.claude'), join(p, '.codex')])]
+}
+
+/** One line per entry, never following a link: its path, kind, mode, and its content's hash or its link's target. */
+export function treeLines(root: string): string[] {
+  if (!existsSync(root) && !lstatOrNull(root)) return [`${root} absent`]
+  const out: string[] = []
+  const walk = (p: string) => {
+    const st = lstatSync(p)
+    const mode = (st.mode & 0o7777).toString(8)
+    if (st.isSymbolicLink()) out.push(`${p} link ${mode} -> ${readlinkSync(p)}`)
+    else if (st.isDirectory()) {
+      out.push(`${p} dir ${mode}`)
+      for (const name of readdirSync(p).toSorted()) walk(join(p, name))
+    } else if (st.isFile()) {
+      out.push(`${p} file ${mode} ${createHash('sha256').update(readFileSync(p)).digest('hex')}`)
+    } else out.push(`${p} other ${mode}`)
+  }
+  walk(root)
+  return out
+}
+
+function lstatOrNull(p: string) {
+  try {
+    return lstatSync(p)
+  } catch {
+    return null
+  }
+}
+
+/** A snapshot of the watched trees; `check()` fails, naming every line that changed, unless all are as they were. */
+export function untouched(home: string, projects: string[]): { check: () => void } {
+  const trees = watchedTrees(home, projects)
+  const before = trees.flatMap(treeLines)
+  return {
+    check() {
+      const after = trees.flatMap(treeLines)
+      const gone = before.filter((l) => !after.includes(l))
+      const added = after.filter((l) => !before.includes(l))
+      expect({ gone, added }, 'the agent dot folders are as they were').toEqual({ gone: [], added: [] })
+    },
+  }
+}
+
+// ── The plugins ──
+
+/** Links copies of `test.agent` (app scope) and `test.sender` (on in `projects`), points the adapter at the stand-in,
+ * and keeps the stand-in's files in the daemon's stand-in folder. */
+export async function installAgentPlugins(daemon: Daemon, projects: ProjectId[], opts: { flags?: string[] } = {}) {
+  const agent = await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'))
+  const sender = await linkAndApprove(daemon, copyPlugin(daemon, 'test.sender'), projects)
+  const trusted = await daemon.trusted()
+  await trusted.call('plugin.settings.grant', { plugin: AGENT, key: 'agent', value: STAND_IN })
+  const project = projects[0]
+  if (project) await setAdapter(trusted, project, 'standIn', { state: daemon.standInState, flags: opts.flags ?? [] })
+  return { agent, sender }
+}
+
+/** `qa-agent <argv>` in `project`, as an owner connection runs it. */
+export function qaAgent(client: Client, project: ProjectId, argv: string[]): Promise<ProbeAnswer> {
+  return probe(client, project, argv, { name: 'qa-agent' })
+}
+
+/** `qa-send <argv>` in `project`. */
+export function qaSend(client: Client, project: ProjectId, argv: string[]): Promise<ProbeAnswer> {
+  return probe(client, project, argv, { name: 'qa-send' })
+}
+
+/** Changes what the test adapter answers (`qa-agent set`); `undefined` puts the default back. */
+export async function setAdapter(client: Client, project: ProjectId, key: string, value?: unknown) {
+  const a = await qaAgent(client, project, value === undefined ? ['set', key] : ['set', key, JSON.stringify(value)])
+  if (!a.ok) throw new Error(`qa-agent set ${key}: ${JSON.stringify(a.error)}`)
+}
+
+// ── The agent's tab and the stand-in's files ──
+
+/** The tab's agent, as the daemon sends it. */
+export async function agentOf(client: Client, terminal: TerminalId): Promise<TabAgent | null | undefined> {
+  const tab = (await client.call('state.sync', {})).tabs.find((t) => t.terminal === terminal)
+  return tab?.agent
+}
+
+/** Waits until the tab's agent has this status; answers it. */
+export async function untilStatus(client: Client, terminal: TerminalId, status: TabAgent['status'], timeout = 15_000) {
+  let last: TabAgent | null | undefined
+  await expect
+    .poll(
+      async () => {
+        last = await agentOf(client, terminal)
+        return last?.status
+      },
+      { message: `terminal ${terminal} is ${status}`, timeout },
+    )
+    .toBe(status)
+  return last!
+}
+
+/** The session ids the stand-in started or resumed, oldest first (its `pids/` files). */
+export function standInSessions(daemon: Daemon): string[] {
+  const dir = join(daemon.standInState, 'pids')
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .map((pid) => ({ pid, at: lstatSync(join(dir, pid)).mtimeMs, id: readFileSync(join(dir, pid), 'utf8') }))
+    .toSorted((a, b) => a.at - b.at)
+    .map((s) => s.id)
+}
+
+/** A stand-in log (`paste.log`, `hooks.log`, `tools.log`) as its JSON lines. */
+export function standInLog(daemon: Daemon, session: string, file: string): Record<string, unknown>[] {
+  const path = join(daemon.standInState, session, file)
+  if (!existsSync(path)) return []
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as Record<string, unknown>)
+}
+
+/** A stand-in JSON file (`skills.json`, `home.json`, `argv.json`), or null before it is written. */
+export function standInFile(daemon: Daemon, session: string, file: string): unknown {
+  const path = join(daemon.standInState, session, file)
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+}
