@@ -7,7 +7,7 @@ import { chord, conflicts, keyOf, show } from '@agentloft/sdk/keymap.ts'
 import { topOf } from '@agentloft/sdk/layout.ts'
 import type { Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useState } from 'react'
-import { useApp, useWin, type Win } from '../context.ts'
+import { useApp, useWin, why, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
 import { navigate } from '../router.ts'
 import { Icon, KindMark } from '../ui/kit.tsx'
@@ -30,6 +30,8 @@ import { AgentEntryRow } from '../agents/AgentEntryRow.tsx'
 import { readiness } from '../agents/readiness.ts'
 import { useAgentStart } from '../agents/useAgentStart.tsx'
 import { StartDialog } from '../agents/StartDialog.tsx'
+import { unlisted } from '../agents/menuAgents.ts'
+import { toast } from '../ui/toast.tsx'
 
 /** The window's keys for tabs, projects and Settings; the bar and the centre have them. */
 export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand | 'settings' | 'openProject'> {
@@ -162,9 +164,19 @@ function PlusMenu({
   onLaunch: (launch: Launch, title: string) => void
   onCommand: () => void
 }) {
-  const { model } = useApp()
+  const { model, session } = useApp()
   const agents = useAgents()
   const entries = entriesFor(model.settings?.newTabMenu ?? [], project.id)
+  const unlistedAgents = unlisted(model.settings?.newTabMenu ?? [], agents, model.plugins, project.id)
+  /** An agent with no entry yet: used once, it gets its own entry at the end of the menu, and its New chip goes. */
+  const startNew = (e: MenuEntry) => {
+    const menu = model.settings?.newTabMenu
+    if (menu) {
+      const kept = { ...e, id: crypto.randomUUID() }
+      void session.call('settings.set', { key: 'newTabMenu', value: [...menu, kept] }).catch((err: unknown) => toast(`Not added to the New tab menu: ${why(err)}`, { error: true }))
+    }
+    onOpen(e)
+  }
   const defaultId = model.settings?.newTabDefault
   const start = useAgentStart(project)
   const [choosing, setChoosing] = useState(false)
@@ -209,8 +221,24 @@ function PlusMenu({
         </button>
       )}
     >
-      {forAgents.length ? <div className="al-menu-cap">Agents</div> : null}
+      {forAgents.length || unlistedAgents.length ? <div className="al-menu-cap">Agents</div> : null}
       {forAgents.map(row)}
+      {unlistedAgents.map((e) => {
+        const launch = e.launch as Extract<Launch, { kind: 'agent' }>
+        const info = agents?.find((a) => a.id === launch.agent)
+        const ready = { ...readiness(info, true), fresh: true }
+        return (
+          <AgentEntryRow
+            key={e.id}
+            glyph={agentGlyph(launch, agents)}
+            label={e.label}
+            hint={launchHint(launch, agents)}
+            keyText={null}
+            ready={ready}
+            onSelect={() => start.choose(info, ready, () => startNew(e))}
+          />
+        )
+      })}
       {agents?.length ? (
         <MenuItem onSelect={() => setChoosing(true)}>
           <span className="al-am more" aria-hidden="true">
