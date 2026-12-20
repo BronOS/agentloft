@@ -1,0 +1,639 @@
+[
+  {
+    "run": "main",
+    "event": "SessionStart",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "hook_event_name": "SessionStart",
+      "source": "startup",
+      "model": "claude-haiku-5-5"
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "main",
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "cc4ba700-153f-4fed-86ed-f1ea94c1eeac",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Run this exact shell command with the Bash tool: /private/tmp/agent-cli-check-20261220-155205/work/bin/toolprobe /private/tmp/agent-cli-check-20261220-155205/work/proj/probe-out/claude-tool.json /private/tmp/agent-cli-check-20261220-155205/work/s.sock\nThen reply with exactly: DONE-ONE"
+    },
+    "status": "busy"
+  },
+  {
+    "run": "main",
+    "event": "PreToolUse",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "cc4ba700-153f-4fed-86ed-f1ea94c1eeac",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "/private/tmp/agent-cli-check-20261220-155205/work/bin/toolprobe /private/tmp/agent-cli-check-20261220-155205/work/proj/probe-out/claude-tool.json /private/tmp/agent-cli-check-20261220-155205/work/s.sock",
+        "description": "Run toolprobe binary with output and socket paths"
+      },
+      "tool_use_id": "toolu_01YZm8W91WxPonTpoXWLqWhY"
+    },
+    "status": "busy"
+  },
+  {
+    "run": "main",
+    "event": "PermissionRequest",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "cc4ba700-153f-4fed-86ed-f1ea94c1eeac",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "PermissionRequest",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "/private/tmp/agent-cli-check-20261220-155205/work/bin/toolprobe /private/tmp/agent-cli-check-20261220-155205/work/proj/probe-out/claude-tool.json /private/tmp/agent-cli-check-20261220-155205/work/s.sock",
+        "description": "Run toolprobe binary with output and socket paths"
+      },
+      "permission_suggestions": [
+        {
+          "type": "addRules",
+          "rules": [
+            {
+              "toolName": "Bash",
+              "ruleContent": "/private/tmp/agent-cli-check-20261220-155205/work/bin/toolprobe /private/tmp/agent-cli-check-20261220-155205/work/proj/probe-out/claude-tool.json /private/tmp/agent-cli-check-20261220-155205/work/s.sock"
+            }
+          ],
+          "behavior": "allow",
+          "destination": "localSettings"
+        }
+      ]
+    },
+    "status": "needsYou"
+  },
+  {
+    "run": "main",
+    "event": "PostToolUse",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "cc4ba700-153f-4fed-86ed-f1ea94c1eeac",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "PostToolUse",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "/private/tmp/agent-cli-check-20261220-155205/work/bin/toolprobe /private/tmp/agent-cli-check-20261220-155205/work/proj/probe-out/claude-tool.json /private/tmp/agent-cli-check-20261220-155205/work/s.sock",
+        "description": "Run toolprobe binary with output and socket paths"
+      },
+      "tool_response": {
+        "stdout": "PROBE-OK",
+        "stderr": "",
+        "interrupted": false,
+        "isImage": false,
+        "noOutputExpected": false
+      },
+      "tool_use_id": "toolu_01YZm8W91WxPonTpoXWLqWhY",
+      "duration_ms": 962
+    },
+    "status": "busy"
+  },
+  {
+    "run": "main",
+    "event": "Stop",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "cc4ba700-153f-4fed-86ed-f1ea94c1eeac",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "DONE-ONE",
+      "background_tasks": [],
+      "session_crons": []
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "main",
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "8d8d7600-8750-493e-9640-aca3a917cc2c",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Reply with exactly: DONE-TWO"
+    },
+    "status": "busy"
+  },
+  {
+    "run": "main",
+    "event": "Stop",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "8d8d7600-8750-493e-9640-aca3a917cc2c",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "DONE-TWO",
+      "background_tasks": [],
+      "session_crons": []
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "main",
+    "event": "SubagentStop",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "8d8d7600-8750-493e-9640-aca3a917cc2c",
+      "permission_mode": "default",
+      "agent_id": "a01dedf043b825dc7",
+      "agent_type": "",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "SubagentStop",
+      "stop_hook_active": false,
+      "agent_transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0/subagents/agent-a01dedf043b825dc7.jsonl",
+      "background_tasks": [],
+      "session_crons": []
+    }
+  },
+  {
+    "run": "main",
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "0e561dd3-f3f8-4c86-a87a-3ce224748979",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "List the names of every skill available to you, exactly as they are named. Reply with only the names, comma-separated."
+    },
+    "status": "busy"
+  },
+  {
+    "run": "main",
+    "event": "Stop",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "0e561dd3-f3f8-4c86-a87a-3ce224748979",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "agentloft:plain-giraffe, agentloft:test-check-dotted-zebra",
+      "background_tasks": [],
+      "session_crons": []
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "main",
+    "event": "SubagentStop",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "0e561dd3-f3f8-4c86-a87a-3ce224748979",
+      "permission_mode": "default",
+      "agent_id": "acc56d91e6abe6fc8",
+      "agent_type": "",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "SubagentStop",
+      "stop_hook_active": false,
+      "agent_transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0/subagents/agent-acc56d91e6abe6fc8.jsonl",
+      "background_tasks": [],
+      "session_crons": []
+    }
+  },
+  {
+    "run": "main",
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "e1b1151a-a5b8-47d9-8e72-ea9c66614707",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Use the AskUserQuestion tool to ask me exactly one question, 'Continue?', with the options 'yes' and 'no'. Do nothing else."
+    },
+    "status": "busy"
+  },
+  {
+    "run": "main",
+    "event": "PreToolUse",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "e1b1151a-a5b8-47d9-8e72-ea9c66614707",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "PreToolUse",
+      "tool_name": "AskUserQuestion",
+      "tool_input": {
+        "questions": [
+          {
+            "question": "Continue?",
+            "header": "Continue",
+            "options": [
+              {
+                "label": "yes",
+                "description": "Continue"
+              },
+              {
+                "label": "no",
+                "description": "Do not continue"
+              }
+            ],
+            "multiSelect": false
+          }
+        ]
+      },
+      "tool_use_id": "toolu_01VUjtA3nHsg3Gee5auZWKHf"
+    },
+    "status": "needsYou"
+  },
+  {
+    "run": "main",
+    "event": "PermissionRequest",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "e1b1151a-a5b8-47d9-8e72-ea9c66614707",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "PermissionRequest",
+      "tool_name": "AskUserQuestion",
+      "tool_input": {
+        "questions": [
+          {
+            "question": "Continue?",
+            "header": "Continue",
+            "options": [
+              {
+                "label": "yes",
+                "description": "Continue"
+              },
+              {
+                "label": "no",
+                "description": "Do not continue"
+              }
+            ],
+            "multiSelect": false
+          }
+        ]
+      }
+    },
+    "status": "needsYou"
+  },
+  {
+    "run": "main",
+    "event": "Interrupt",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "e1b1151a-a5b8-47d9-8e72-ea9c66614707",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "Interrupt",
+      "source": "user",
+      "reason": "permission_denied",
+      "via": "terminal"
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "main",
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "4817d2ec-3aef-4c4f-b09d-ac40a558c6f2",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Write the whole numbers from 1 to 800, one per line, and nothing else."
+    },
+    "status": "busy"
+  },
+  {
+    "run": "main",
+    "event": "Interrupt",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "4817d2ec-3aef-4c4f-b09d-ac40a558c6f2",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "Interrupt",
+      "source": "user",
+      "reason": "stop",
+      "via": "terminal"
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "main",
+    "event": "SessionEnd",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "396dd308-3da8-4bd6-829b-987c02224e7e",
+      "hook_event_name": "SessionEnd",
+      "reason": "prompt_input_exit"
+    }
+  },
+  {
+    "run": "resume",
+    "event": "SessionStart",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "hook_event_name": "SessionStart",
+      "source": "resume",
+      "seconds_since_last_response": 3,
+      "context_tokens": 40049,
+      "prompt_cache_likely_expired": false,
+      "estimated_cache_write_usd": 0.008
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "resume",
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "c6f1ac9d-95c7-4427-b1c2-c54e4f3b8d71",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Reply with exactly: DONE-THREE"
+    },
+    "status": "busy"
+  },
+  {
+    "run": "resume",
+    "event": "Stop",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "c6f1ac9d-95c7-4427-b1c2-c54e4f3b8d71",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "DONE-THREE",
+      "background_tasks": [],
+      "session_crons": []
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "resume",
+    "event": "SubagentStop",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "c6f1ac9d-95c7-4427-b1c2-c54e4f3b8d71",
+      "permission_mode": "default",
+      "agent_id": "a46e25114cbea9365",
+      "agent_type": "",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "SubagentStop",
+      "stop_hook_active": false,
+      "agent_transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0/subagents/agent-a46e25114cbea9365.jsonl",
+      "last_assistant_message": "Stay silent.",
+      "background_tasks": [],
+      "session_crons": []
+    }
+  },
+  {
+    "run": "resume",
+    "event": "SessionEnd",
+    "payload": {
+      "session_id": "b6e0d74b-9309-4799-aa2f-0a7b640650c0",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b6e0d74b-9309-4799-aa2f-0a7b640650c0.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "0dd8ee82-ce18-4da0-9fc5-acaacedb1317",
+      "hook_event_name": "SessionEnd",
+      "reason": "prompt_input_exit"
+    }
+  },
+  {
+    "run": "resume-gone",
+    "event": "SessionEnd",
+    "payload": {
+      "session_id": "b52bc49e-c9e5-4933-8cee-b5b2fb4344b7",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/b52bc49e-c9e5-4933-8cee-b5b2fb4344b7.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "hook_event_name": "SessionEnd",
+      "reason": "other"
+    }
+  },
+  {
+    "run": "isolated",
+    "event": "SessionStart",
+    "payload": {
+      "session_id": "c1a959e1-7861-475e-93b4-4d8226fe3709",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/c1a959e1-7861-475e-93b4-4d8226fe3709.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "hook_event_name": "SessionStart",
+      "source": "startup",
+      "model": "claude-haiku-5-5"
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "isolated",
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "c1a959e1-7861-475e-93b4-4d8226fe3709",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/c1a959e1-7861-475e-93b4-4d8226fe3709.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "dc17020a-40a4-42b1-8bbd-610a8384e005",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Reply with exactly: DONE-ISO"
+    },
+    "status": "busy"
+  },
+  {
+    "run": "isolated",
+    "event": "Stop",
+    "payload": {
+      "session_id": "c1a959e1-7861-475e-93b4-4d8226fe3709",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/c1a959e1-7861-475e-93b4-4d8226fe3709.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "dc17020a-40a4-42b1-8bbd-610a8384e005",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "model": "claude-haiku-5-5",
+      "context_window": {
+        "context_window_size": 1000000
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "DONE-ISO",
+      "background_tasks": [],
+      "session_crons": []
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "isolated",
+    "event": "SessionEnd",
+    "payload": {
+      "session_id": "c1a959e1-7861-475e-93b4-4d8226fe3709",
+      "transcript_path": "/Users/person/.claude/projects/-private-tmp-agent-cli-check-20261220-155205-work-proj/c1a959e1-7861-475e-93b4-4d8226fe3709.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "scratchpad_dir": "/private/tmp/scratchpad",
+      "prompt_id": "f030c7c3-3542-4597-923a-a075ec9fc2cf",
+      "hook_event_name": "SessionEnd",
+      "reason": "prompt_input_exit"
+    }
+  }
+]
