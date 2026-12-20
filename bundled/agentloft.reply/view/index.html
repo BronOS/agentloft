@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Latest reply</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="reply.css" />
+    <script type="module" src="reply.js"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <span class="al-muted" id="when">Reading the reply…</span>
+      <span class="sp"></span>
+      <button type="button" class="al-small" id="copy" disabled>Copy as Markdown</button>
+    </header>
+    <div class="al-notice newer" data-tone="info" role="status" hidden>
+      <div class="al-notice-text">
+        <b id="newer-when">A newer reply came</b>
+        <div class="al-notice-actions"><button type="button" class="al-small" id="newer">Show it</button></div>
+      </div>
+    </div>
+    <article class="md" id="reply" aria-label="The reply" tabindex="0"></article>
+  </body>
+</html>

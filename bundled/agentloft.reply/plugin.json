@@ -1,0 +1,27 @@
+{
+  "api": 2,
+  "id": "agentloft.reply",
+  "name": "Latest reply",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "A button on an agent's terminal that shows its latest reply, to read and copy.",
+  "author": "agentloft",
+  "icon": "info",
+  "capabilities": {
+    "protocol": ["agents.read"]
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "reply",
+        "page": "view/index.html",
+        "title": "Latest reply",
+        "hosts": ["overlay"],
+        "icon": "info"
+      }
+    ],
+    "actions": [{ "id": "reply", "label": "Latest reply", "place": "terminalHover", "icon": "info" }]
+  }
+}
