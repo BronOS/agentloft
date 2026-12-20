@@ -56,7 +56,7 @@ describe('the New tab menu entries', () => {
       ],
     }
     await act(async () => {
-      renderInApp(<NewTabMenu />, { settings: withAgents, answer: (m: string) => (m === 'agents.list' ? { agents } : undefined) })
+      renderInApp(<NewTabMenu />, { live: true, settings: withAgents, answer: (m: string) => (m === 'agents.list' ? { agents } : undefined) })
     })
     const rows = within(screen.getByRole('list', { name: 'Entries' })).getAllByRole('listitem')
     expect(rows[2]!.querySelector('.al-am')?.textContent).toBe('C')
