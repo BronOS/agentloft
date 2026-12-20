@@ -100,6 +100,8 @@ test('the + menu offers an installed adapter’s agent with no entry yet: its ma
   await expect(row).toBeVisible()
   await expect(row.locator('.al-am')).toHaveText('Q')
   await expect(row.locator('.ag-new')).toHaveText('New')
+  // Its hint would only repeat its name: none.
+  await expect(row.locator('.al-hint')).toHaveCount(0)
   await page.keyboard.press('Escape')
 })
 

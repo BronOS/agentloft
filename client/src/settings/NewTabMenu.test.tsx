@@ -53,7 +53,8 @@ describe('the New tab menu entries', () => {
       newTabMenu: [
         ...settings.newTabMenu,
         { id: 'a1', label: 'Claude Code', launch: { kind: 'agent', agent: 'claude', model: 'opus' }, scope: 'all', place: 'tab' },
-        { id: 'a2', label: 'Codex', launch: { kind: 'agent', agent: 'codex' }, scope: 'all', place: 'tab' },
+        { id: 'a2', label: 'Second opinion', launch: { kind: 'agent', agent: 'codex' }, scope: 'all', place: 'tab' },
+        { id: 'a3', label: 'Codex', launch: { kind: 'agent', agent: 'codex' }, scope: 'all', place: 'tab' },
       ],
     }
     await act(async () => {
@@ -65,6 +66,8 @@ describe('the New tab menu entries', () => {
     // No model chosen: the agent's name, never its id.
     expect(rows[3]!.querySelector('.al-am')?.textContent).toBe('C')
     expect(rows[3]!.querySelector('.lbl small.m')?.textContent).toBe('Codex')
+    // Named as its agent: no hint that would only repeat the name.
+    expect(rows[4]!.querySelector('.lbl small.m')).toBeNull()
     expect(within(rows[2]!).queryByText('claude')).toBeNull()
   })
 

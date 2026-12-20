@@ -14,9 +14,13 @@ export function entriesFor(menu: readonly MenuEntry[], project: string): MenuEnt
   return menu.filter((e) => e.scope === 'all' || e.scope.project === project)
 }
 
-/** What an entry starts, in a few words: its agent, the login shell, or its command line. */
-export function launchHint(l: Launch, agents: readonly AgentInfo[] | null = null): string {
-  if (l.kind === 'agent') return agentHint(l, agents)
+/** What an entry starts, in a few words: its agent's model or name, the login shell, or its command line. An agent
+ * entry says nothing that would only repeat its own name (`label`), as "Claude Code" under "Claude Code". */
+export function launchHint(l: Launch, agents: readonly AgentInfo[] | null = null, label?: string): string {
+  if (l.kind === 'agent') {
+    const hint = agentHint(l, agents)
+    return hint === label ? '' : hint
+  }
   return l.kind === 'shell' ? 'login shell' : commandLine(l.argv)
 }
 
