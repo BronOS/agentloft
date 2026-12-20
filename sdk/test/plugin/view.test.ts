@@ -363,6 +363,10 @@ describe('the page module', () => {
     await assert.rejects(h.view.sendToAgent({ text: 5 as unknown as string }), bad)
     await assert.rejects(h.view.sendToAgent({ to: 1.5 }), bad)
     await assert.rejects(h.view.sendToAgent({ to: -1 }), bad)
+    // 64 KiB of UTF-8 at most, what the daemon takes in one send: past it, limited, before the window sees it.
+    const tooBig = (e: unknown) => AgentloftError.is(e) && e.code === 'limited' && e.reason === 'tooBig'
+    await assert.rejects(h.view.sendToAgent({ text: 'é'.repeat(32 * 1024 + 1) }), tooBig)
+    await assert.rejects(h.view.sendToAgent({ text: 'x'.repeat(64 * 1024 + 1) }), tooBig)
     assert.equal(h.pending(), 0, 'a refused send sends nothing')
     h.close()
   })

@@ -114,6 +114,7 @@ function apply(root, theme) {
 
 // view/src/channel.ts
 var MAX_MESSAGE = 1024 * 1024;
+var MAX_SEND = 64 * 1024;
 var DEFAULT_TIMEOUT = 1e4;
 var MAX_TIMEOUT = 6e4;
 var EARLY_MESSAGES = 256;
@@ -489,8 +490,8 @@ function createView(env) {
       if (text !== void 0 && typeof text !== "string") {
         return Promise.reject(new AgentloftError("badParams", "sendToAgent: text must be a string"));
       }
-      if (text !== void 0 && new TextEncoder().encode(text).length > MAX_MESSAGE) {
-        return Promise.reject(new AgentloftError("limited", "sendToAgent: at most 1 MiB of text", { reason: "tooBig" }));
+      if (text !== void 0 && new TextEncoder().encode(text).length > MAX_SEND) {
+        return Promise.reject(new AgentloftError("limited", "sendToAgent: at most 64 KiB of text", { reason: "tooBig" }));
       }
       if (to !== void 0 && !(Number.isSafeInteger(to) && to > 0)) {
         return Promise.reject(new AgentloftError("badParams", "sendToAgent: to is an agent's terminal"));

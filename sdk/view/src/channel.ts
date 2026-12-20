@@ -25,6 +25,8 @@ import type {
 
 /** 1 MiB: the largest message, as JSON text in UTF-8. */
 export const MAX_MESSAGE = 1024 * 1024
+/** The most text `sendToAgent` takes, in bytes of UTF-8: what the daemon takes in one send. */
+export const MAX_SEND = 64 * 1024
 const DEFAULT_TIMEOUT = 10_000
 const MAX_TIMEOUT = 60_000
 /** Messages from the backend kept until the page's first `onMessage`. */
@@ -492,8 +494,8 @@ export function createView(env: Env): View {
       if (text !== undefined && typeof text !== 'string') {
         return Promise.reject(new AgentloftError('badParams', 'sendToAgent: text must be a string'))
       }
-      if (text !== undefined && new TextEncoder().encode(text).length > MAX_MESSAGE) {
-        return Promise.reject(new AgentloftError('limited', 'sendToAgent: at most 1 MiB of text', { reason: 'tooBig' }))
+      if (text !== undefined && new TextEncoder().encode(text).length > MAX_SEND) {
+        return Promise.reject(new AgentloftError('limited', 'sendToAgent: at most 64 KiB of text', { reason: 'tooBig' }))
       }
       if (to !== undefined && !(Number.isSafeInteger(to) && to > 0)) {
         return Promise.reject(new AgentloftError('badParams', "sendToAgent: to is an agent's terminal"))
