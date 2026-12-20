@@ -239,12 +239,14 @@ PASTE_ON, PASTE_OFF = b"\x1b[?2004h", b"\x1b[?2004l"
 REFUSED = []
 # The tools whose dialog a step drives itself: their prompt is left alone.
 DIALOG_TOOLS = ("AskUserQuestion", "ExitPlanMode")
-PROBE = {"path": None}
+# The exact probe commands this run asked for, as argument lists.
+PROBE = {"commands": []}
 SHELL_SIGNS = re.compile(r"[;&|\x60$<>()\n\\]")
 
 
 def permission_verdict(payload):
-    """allow: the script's own probe command, alone; leave: a dialog tool a step answers; refuse: anything else."""
+    """allow: exactly one of the probe commands this run asked for (quoting aside); leave: a dialog tool a step
+    answers; refuse: anything else."""
     if payload.get("tool_name") in DIALOG_TOOLS:
         return "leave"
     tool_input = payload.get("tool_input")
@@ -254,13 +256,13 @@ def permission_verdict(payload):
     if isinstance(command, list) and all(isinstance(a, str) for a in command):
         # ["bash", "-lc", "<line>"] or the program's own argv.
         command = command[-1] if len(command) == 3 and command[1] in ("-c", "-lc") else " ".join(command)
-    probe = PROBE["path"]
-    if not (probe and isinstance(command, str)):
+    if not isinstance(command, str) or SHELL_SIGNS.search(command):
         return "refuse"
-    line = command.strip()
-    if line.startswith(probe + " ") and not SHELL_SIGNS.search(line):
-        return "allow"
-    return "refuse"
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return "refuse"
+    return "allow" if argv in PROBE["commands"] else "refuse"
 
 
 class Session:
@@ -554,7 +556,6 @@ class Kit:
             os.makedirs(d, exist_ok=True)
         self.hooklog = os.path.join(self.bin, "hooklog")
         self.toolprobe = os.path.join(self.bin, "toolprobe")
-        PROBE["path"] = self.toolprobe
         shebang = "#!%s\n" % sys.executable
         write(self.hooklog, shebang + HOOKLOG_PY.replace("%FACTS%", FACTS_PY), 0o755)
         write(self.toolprobe, shebang + TOOLPROBE_PY.replace("%FACTS%", FACTS_PY), 0o755)
@@ -591,6 +592,7 @@ class Kit:
 
     def probe_prompt(self, label):
         out = os.path.join(self.proj, "probe-out", label + ".json")
+        PROBE["commands"].append([self.toolprobe, out, self.sock_path])
         return "%s %s %s" % (self.toolprobe, out, self.sock_path), out
 
 
@@ -1414,8 +1416,9 @@ def main():
     for st in rep.steps:
         counts[st["status"]] = counts.get(st["status"], 0) + 1
     print("\n%s. Report: %s/report.md" % (", ".join("%d %s" % (n, k) for k, n in sorted(counts.items())), out))
-    print("Send report.md, facts.json and fixtures/ to whoever asked for the run. screens/ and work/ (copies of your\n"
-          "config) are private: never send or commit them.")
+    print("Send only report.md, facts.json and fixtures/ to whoever asked for the run. screens/ and work/ are\n"
+          "private: never send or commit them (work/ holds copies of your config, and an auth.json Codex left there\n"
+          "in place of its link holds a live token).")
 
 
 if __name__ == "__main__":
