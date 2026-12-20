@@ -39,3 +39,10 @@
 .tstrips { flex: none; display: grid; gap: 6px; padding: 8px 8px 0; }
 .tstrip .al-notice-text b { font-weight: 600; }
 .tstrip .q { display: block; font-family: var(--al-font-mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* An agent row in the + menu that cannot start as it is: its reason in place of its hint. */
+.al-mi.ag-held .al-am { opacity: 0.55; }
+.al-mi.ag-held .al-hint { display: inline-flex; align-items: center; gap: 4px; color: var(--al-fg-muted); }
+.al-mi.ag-held .al-hint svg { width: 12px; height: 12px; color: var(--al-status-needs-you); }
+.al-mi.ag-held .al-hint[data-icon='power'] svg { color: var(--al-fg-subtle); }
+.al-chip.ag-new { height: 18px; padding: 0 6px; margin-left: 6px; font-size: 11px; color: var(--al-fg); background: var(--al-accent-soft); border-color: transparent; }
