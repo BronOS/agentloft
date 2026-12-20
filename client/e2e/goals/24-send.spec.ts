@@ -4,7 +4,9 @@
 //
 // The senders: `test.agent`'s command (`qa-agent send`, a plugin's ctx.agents.send), the stand-in running
 // `aloft qa-send` in its own terminal (another agent through `test.sender`'s command), and `test.sender`'s panel. What
-// reached the agent is the stand-in's paste log: one bracketed paste per delivered text, then its Enter.
+// reached the agent is the stand-in's paste log: one bracketed paste per delivered text, then its Enter. The bundled
+// Claude and Codex adapters run the stand-in as that CLI; as Codex does by default, it drops every TOKEN variable from
+// its tools and hooks.
 
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
@@ -15,10 +17,13 @@ import { ctrlKeysEverywhere, freshProject } from './layout-helpers.ts'
 import { pluginDaemon, signInTrusted, viewFrame } from './plugin-helpers.ts'
 import {
   AGENT,
+  BUNDLED,
+  BUNDLED_ROOTS,
   SENDER,
   agentOf,
+  approveBundled,
   installAgentPlugins,
-  openQa,
+  openAgent,
   qaAgent,
   qaSend,
   seedHome,
@@ -38,7 +43,7 @@ let project: ProjectId
 let shell: TerminalId
 let home: { check: () => void }
 test.beforeAll(async () => {
-  daemon = await pluginDaemon()
+  daemon = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   owner = await daemon.trusted()
   await ctrlKeysEverywhere(owner)
   await owner.call('settings.set', { key: 'closeOnExit', value: 'never' })
@@ -48,16 +53,17 @@ test.beforeAll(async () => {
   seedHome(daemon.home, `${daemon.home}/harbor`)
   home = untouched(daemon.home, [`${daemon.home}/harbor`])
   await installAgentPlugins(daemon, [project])
+  await approveBundled(daemon, [project])
 })
 test.afterAll(() => daemon?.stop())
 test.afterEach(() => home.check())
 
 type Outcome = { id: string; terminal: TerminalId; outcome: 'delivered' | 'dropped' | 'refused'; reason?: string }
 
-/** A started test agent, waiting: its terminal and the stand-in's session. */
-async function agent(title: string): Promise<{ t: TerminalId; session: string }> {
+/** A started test agent (or `kind`), waiting: its terminal and the stand-in's session. */
+async function agent(title: string, kind = 'qa'): Promise<{ t: TerminalId; session: string }> {
   const before = standInSessions(daemon).length
-  const t = await openQa(owner, project, title)
+  const t = await openAgent(owner, project, kind, title)
   await untilStatus(owner, t, 'waiting')
   await expect.poll(() => standInSessions(daemon).length).toBe(before + 1)
   return { t, session: standInSessions(daemon).at(-1)! }
@@ -292,3 +298,31 @@ test('the popover refuses a text with a command sign and says why; the page lear
     .toMatchObject({ outcome: 'refused', reason: 'prefix' })
   expect(pastes(session)).toEqual([])
 })
+
+for (const { agent: kind, label } of BUNDLED) {
+  test(`${label}, through its bundled adapter: a text is delivered, its own sign refused, and its tools are its agent`, async () => {
+    const a = await agent(`${kind} gets texts`, kind)
+    const sent = await plugSend(a.t, `hello ${kind}`, 10_000)
+    expect(sent.outcome).toMatchObject({ terminal: a.t, outcome: 'delivered' })
+    await expect.poll(() => pastes(a.session)).toEqual([`hello ${kind}`])
+    await untilStatus(owner, a.t, 'waiting')
+
+    // The sign the adapter says its CLI reads as a command is refused, as /, ! and # are.
+    const { agents } = await owner.call('agents.list', {})
+    const refuses = agents.find((x) => x.id === kind)?.refuses ?? []
+    for (const sign of ['/', ...refuses]) {
+      const r = await plugSend(a.t, `${sign}x`, 10_000)
+      const outcome = r.ok ? (r.outcome as Outcome) : { outcome: 'refused', reason: r.error?.reason }
+      expect(outcome, `"${sign}x"`).toMatchObject({ outcome: 'refused', reason: 'prefix' })
+    }
+
+    // Its tool calls reach plugin commands as that terminal's agent. Claude's tools get its token; Codex's run without
+    // any TOKEN variable, as Codex drops them by default.
+    const who = await whoAsTool(a)
+    if (kind === 'codex') expect(who.tokens).toEqual([])
+    else expect(who.tokens.length, 'Claude’s tools get a token variable').toBeGreaterThan(0)
+    expect(who.who.from.principal).toEqual({ kind: 'agent', terminal: a.t })
+    expect(standInLog(daemon, a.session, 'hooks.log').every((l) => l.code === 0)).toBe(true)
+    expect(pastes(a.session)).toEqual([`hello ${kind}`])
+  })
+}
