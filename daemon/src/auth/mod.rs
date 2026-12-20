@@ -367,6 +367,13 @@ impl Credentials {
         self
     }
 
+    /// For a daemon hosted in another program (`Config::hosted`): no pid is the daemon's, so the host's own
+    /// token-less children walk up to its parents and are outside.
+    pub fn hosted(mut self) -> Credentials {
+        self.daemon_pid = -1;
+        self
+    }
+
     /// The clock a ticket's expiry is read against (tests set their own).
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Credentials {
         self.clock = clock;

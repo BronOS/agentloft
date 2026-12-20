@@ -77,13 +77,17 @@ pub enum Place {
 /// How many ancestors are looked at before giving up (which refuses).
 pub const MAX_ANCESTRY: usize = 64;
 
-/// Where `peer` runs, first match wins: its controlling terminal is a live run's pty; its session is a live run's;
+/// Where `peer` runs, first match wins: the daemon's own process (its own code, as in a test that runs the daemon in
+/// process and connects to it) is outside, since nothing the daemon starts runs in it; its controlling terminal is a live run's pty; its session is a live run's;
 /// an ancestor is a live run's program; an ancestor is the daemon (`daemon`, its own pid) or cannot be read, or the
 /// walk is longer than [`MAX_ANCESTRY`]: nobody. An ancestry that reaches the system's first process without any of
 /// these is outside.
 pub fn place(peer: &Peer, runs: &[Placed], daemon: i32, procs: &dyn Procs) -> Place {
-    if peer.pid <= 0 || peer.pid == daemon {
+    if peer.pid <= 0 {
         return Place::Nobody;
+    }
+    if peer.pid == daemon {
+        return Place::Outside;
     }
     let Some(me) = procs.read(peer.pid) else { return Place::Nobody };
     let found = |hit: &dyn Fn(&Placed) -> bool| runs.iter().find(|r| hit(r)).map(|r| Place::Run(r.who.clone(), r.run));
@@ -199,7 +203,13 @@ mod tests {
         let t = table(&[(910, None, 910, 905)]);
         assert_eq!(at(910, &t), Place::Nobody, "an ancestor");
         assert_eq!(at(0, &table(&[])), Place::Nobody, "no pid");
-        assert_eq!(at(DAEMON, &table(&[(DAEMON, None, 400, 1)])), Place::Nobody, "the daemon itself");
+    }
+
+    #[test]
+    fn the_daemon_s_own_process_is_outside() {
+        // Only the daemon's own code runs in its process; what it starts is a child, found by its ancestry.
+        assert_eq!(at(DAEMON, &table(&[(DAEMON, None, 400, 1)])), Place::Outside);
+        assert_eq!(at(DAEMON, &table(&[])), Place::Outside, "not read: there is nothing to find");
     }
 
     #[test]

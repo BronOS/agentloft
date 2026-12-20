@@ -40,7 +40,9 @@ async fn start_daemon(data: &Path) -> PathBuf {
     let deno = deno.canonicalize().unwrap_or_else(|e| panic!("{}: {e}: run scripts/fetch-deno", deno.display()));
     let knobs = json!({ "denoPath": deno }).to_string();
     let args = ["--port", "0", "--plugin-test", &knobs].map(str::to_string);
-    let config = agentloft_daemon::parse_args(args).unwrap();
+    let mut config = agentloft_daemon::parse_args(args).unwrap();
+    // This process starts `aloft` itself, without a token, beside the daemon it runs: the person at a shell.
+    config.hosted = true;
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
     let spawner = agentloft_daemon::state::Spawner {
         backend: Some(std::sync::Arc::new(agentloft_daemon::terminal::pty::PortablePtyBackend)),
