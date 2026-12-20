@@ -64,11 +64,17 @@ impl Fake {
         let line = FakeLine::on();
         let a = AgentLine {
             project: ProjectId(project.into()),
+            run: 1,
             refuses: refuses.iter().map(|s| s.to_string()).collect(),
             line: line.clone(),
         };
         self.agents.lock().unwrap().insert(id, a);
         line
+    }
+    fn set_run(&self, id: TerminalId, run: u32) {
+        if let Some(a) = self.agents.lock().unwrap().get_mut(&id) {
+            a.run = run;
+        }
     }
     fn later(&self, by: Duration) {
         let mut now = self.now.lock().unwrap();
@@ -108,6 +114,11 @@ impl GatePorts for Fake {
     }
     fn plugin_name(&self, plugin: &PluginId) -> String {
         format!("The {}", plugin.0)
+    }
+    fn spawn(&self, work: futures_util::future::BoxFuture<'static, ()>) {
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(work);
+        }
     }
     fn now(&self) -> Instant {
         *self.now.lock().unwrap().get_or_insert_with(Instant::now)
@@ -378,6 +389,7 @@ proptest! {
                 Step::Clear => gate.drop_all(T, DropReason::Cleared),
                 Step::NewRun => {
                     run += 1;
+                    fake.set_run(T, run);
                     (last, busy_since_split, since_split) = (Some(S::Starting), false, 0);
                     gate.report(T, run, core(S::Starting));
                 }
@@ -481,7 +493,7 @@ fn drops_carry_their_reason() {
     let other = gate.send(by_plugin("b", "y"), &anywhere).unwrap().id;
     let mine = gate.send(by_person("z"), &anywhere).unwrap().id;
     gate.drop_sender(&PluginId("a".into()), DropReason::SenderGone);
-    assert_eq!(reason(&fake, &gone), None, "an outcome never reaches a plugin that is gone");
+    assert_eq!(reason(&fake, &gone), dropped(DropReason::SenderGone), "the ports send it only while it is on");
     assert_eq!(gate.queued(T), 2, "only its own texts drop");
     let left: Vec<SendId> = gate.queue(T).into_iter().map(|q| q.send).collect();
     assert_eq!(left, vec![other, mine]);
@@ -660,6 +672,87 @@ fn nothing_happens_before_the_ports_are_set() {
     gate.send(by_plugin("a", "x"), &anywhere).unwrap();
     assert_eq!(line.writes(), vec![paste("x")], "the waiting reported before is the gate's");
     assert!(fake.calls.load(Ordering::SeqCst) > 0);
+}
+
+/// A status reported for one run never lets a text into the next one.
+#[test]
+fn a_status_of_another_run_never_delivers() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    fake.set_run(T, 2);
+    gate.send(by_plugin("a", "x"), &anywhere).unwrap();
+    assert!(line.writes().is_empty(), "the terminal is on run 2, the waiting was run 1's");
+    gate.report(T, 2, adapter(S::Waiting));
+    assert_eq!(line.writes(), vec![paste("x")]);
+}
+
+/// The outcome follows the answer: nothing goes out under a send's id before what follows its answer runs.
+#[test]
+fn the_outcome_follows_the_answer() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    let (refused, then) = gate.send_then(by_plugin("a", "/x"), &anywhere).unwrap();
+    assert_eq!(refused.refused, Some(SendRefusal::Prefix));
+    assert!(fake.outcomes().is_empty());
+    then.run();
+    assert_eq!(fake.outcomes().len(), 1);
+    let (queued, then) = gate.send_then(by_plugin("a", "y"), &anywhere).unwrap();
+    assert!(line.writes().is_empty() && fake.outcomes().len() == 1, "not delivered before the answer");
+    then.run();
+    assert_eq!(fake.outcomes().last().map(|o| (o.0.clone(), o.1)), Some((queued.id, SendOutcomeKind::Delivered)));
+}
+
+/// A line that holds its delivery until it is let go: one terminal slow to take a text.
+struct HeldLine {
+    entered: std::sync::Barrier,
+    release: std::sync::Barrier,
+}
+
+impl Line for HeldLine {
+    fn deliver(&self, _: &[u8], _: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
+        self.entered.wait();
+        self.release.wait();
+        Ok(())
+    }
+    fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
+        Arc::default()
+    }
+}
+
+/// A delivery waiting on one terminal holds up no other tab: its count, another tab's report and send go on.
+#[test]
+fn a_delivery_in_progress_holds_up_no_other_tab() {
+    let (fake, gate) = rig();
+    let gate = Arc::new(gate);
+    let held = Arc::new(HeldLine { entered: std::sync::Barrier::new(2), release: std::sync::Barrier::new(2) });
+    let a = AgentLine { project: ProjectId("p1".into()), run: 1, refuses: vec![], line: held.clone() };
+    fake.agents.lock().unwrap().insert(T, a);
+    let other = TerminalId(8);
+    let other_line = fake.agent_at(other, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    gate.send(by_plugin("a", "held"), &anywhere).unwrap();
+    let g2 = gate.clone();
+    let delivering = std::thread::spawn(move || g2.report(T, 1, adapter(S::Waiting)));
+    held.entered.wait();
+    // The delivery to T is in progress, holding T's lock; the rest goes on, within 5 s or not at all.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let g3 = gate.clone();
+    std::thread::spawn(move || {
+        let count = g3.queued(T);
+        g3.report(other, 1, adapter(S::Waiting));
+        let mut s = by_plugin("a", "free");
+        s.terminal = other;
+        g3.send(s, &anywhere).unwrap();
+        let _ = tx.send(count);
+    });
+    let count = rx.recv_timeout(Duration::from_secs(5));
+    held.release.wait();
+    assert_eq!(count, Ok(1), "the count, another tab's report and send waited for T's delivery");
+    assert_eq!(other_line.writes(), vec![paste("free")]);
+    delivering.join().unwrap();
+    assert_eq!(gate.queued(T), 0);
 }
 
 // ---- the draft ------------------------------------------------------------------------------------------------------

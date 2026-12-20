@@ -133,7 +133,7 @@ pub struct GateView {
 pub struct Busy;
 
 pub mod gate;
-pub use gate::{AgentLine, BadSend, Gate, GatePorts, Keys, Line, Sent};
+pub use gate::{AgentLine, BadSend, Gate, GatePorts, Keys, Line, Sent, Then};
 
 // ---- what a start builds --------------------------------------------------------------------------------------
 

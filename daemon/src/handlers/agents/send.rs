@@ -81,7 +81,7 @@ fn send(
 ) -> Result<Sent, HandlerError> {
     wire(s);
     let terminal = req.terminal;
-    let sent = s.gate.send(req, may).map_err(|e| {
+    let (sent, then) = s.gate.send_then(req, may).map_err(|e| {
         HandlerError(WireError::new(
             ErrorCode::BadParams,
             match e {
@@ -93,6 +93,8 @@ fn send(
     if sent.refused == Some(SendRefusal::NotAnAgent) {
         crate::audit::refused(caller.connection, &caller.identity, method, cap, &Target::Terminal(terminal), false);
     }
+    // The outcome follows the answer: the sender knows the id before anything comes under it.
+    caller.after_response(move || then.run());
     Ok(sent)
 }
 
@@ -148,6 +150,8 @@ fn ports(s: &State) -> StatePorts {
         fanout: s.fanout.clone(),
         agents: s.agents.clone(),
         hub: s.plugins.clone(),
+        // Captured here, on the daemon's runtime: a report or a drop may come from a thread that is not.
+        rt: tokio::runtime::Handle::try_current().ok(),
     }
 }
 
@@ -159,6 +163,7 @@ struct StatePorts {
     fanout: Arc<dyn crate::ports::Fanout>,
     agents: Arc<crate::agents::Agents>,
     hub: crate::plugins::Hub,
+    rt: Option<tokio::runtime::Handle>,
 }
 
 impl StatePorts {
@@ -183,7 +188,7 @@ impl GatePorts for StatePorts {
             return None;
         }
         let refuses = adapter.manifest.contributes.agent.as_ref()?.refuses.clone();
-        Some(AgentLine { project: live.project.clone(), refuses, line: live })
+        Some(AgentLine { project: live.project.clone(), run: live.run, refuses, line: live })
     }
 
     fn delivered(&self, id: TerminalId, run: u32) {
@@ -200,7 +205,7 @@ impl GatePorts for StatePorts {
         if !self.on(key) {
             return;
         }
-        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let Some(rt) = &self.rt else { return };
         let deadline = Instant::now() + Duration::from_millis(u64::from(SEND_OUTCOME_MS));
         let call = self.hub.hosts.call(key.clone(), CallPayload::SendOutcome(data), None, deadline);
         rt.spawn(async move {
@@ -230,6 +235,12 @@ impl GatePorts for StatePorts {
 
     fn plugin_name(&self, plugin: &PluginId) -> String {
         self.hub.registry.record(plugin).map_or_else(|| plugin.0.clone(), |r| r.manifest.name.clone())
+    }
+
+    fn spawn(&self, work: futures_util::future::BoxFuture<'static, ()>) {
+        if let Some(rt) = &self.rt {
+            rt.spawn(work);
+        }
     }
 
     fn sends_per_minute(&self) -> u32 {

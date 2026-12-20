@@ -45,12 +45,24 @@ async fn a_send_to_a_tab_no_adapter_claims_is_refused_like_an_unknown_one() {
         json!({"terminal": 99999, "text": "\u{1b}[2J"}),
     ];
     let mut ids = Vec::new();
+    let mut requests = Vec::new();
     for s in &sends {
         let answer = owner.call("agents.send", s.clone()).await;
         let id = answer["result"]["send"].as_str().unwrap_or_else(|| panic!("a refusal answers its id: {answer}"));
         ids.push(id.to_string());
+        requests.push(answer["id"].clone());
     }
     owner.drain(Duration::from_millis(300)).await;
+    // Each answer comes before its outcome: the sender knows the id before anything comes under it.
+    let frames: Vec<Value> = owner.seen.iter().map(|t| serde_json::from_str(t).unwrap()).collect();
+    for (id, request) in ids.iter().zip(&requests) {
+        let answer = frames.iter().position(|f| f["type"] == "response" && &f["id"] == request);
+        let outcome = frames.iter().position(|f| f["topic"] == "agents.outcome" && f["data"]["send"] == id.as_str());
+        assert!(
+            answer.is_some() && outcome.is_some() && answer < outcome,
+            "{id}: answer at {answer:?}, outcome at {outcome:?}"
+        );
+    }
     let got = outcomes(&owner);
     for (s, id) in sends.iter().zip(&ids) {
         let o: Vec<&Value> = got.iter().filter(|o| o["send"] == id.as_str()).collect();
