@@ -92,7 +92,7 @@ describe('which actions a place shows', () => {
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
-function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean; tabs?: TabInfo[]; layout?: Layout; answer?: () => unknown }) {
+function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean; tabs?: TabInfo[]; layout?: Layout; answer?: (method: string) => unknown; live?: boolean }) {
   const notices: string[] = []
   const tabs = opts.tabs ?? [tab(3, 'server')]
   const win: Win = {
@@ -111,7 +111,7 @@ function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean;
     <WinContext.Provider value={win}>
       <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>{ui}</HereContext.Provider>
     </WinContext.Provider>,
-    { plugins: PLUGINS, actions: opts.actions, guest: opts.guest ?? false, tabs, ...(opts.answer ? { answer: opts.answer } : {}) },
+    { plugins: PLUGINS, actions: opts.actions, guest: opts.guest ?? false, tabs, ...(opts.answer ? { answer: opts.answer } : {}), ...(opts.live ? { live: true, settings: {} as never } : {}) },
   )
   return { ...r, notices }
 }
@@ -195,5 +195,39 @@ describe('the plugins’ buttons in core’s places', () => {
     await act(async () => {})
     const press = calls.find((c) => c.method === 'action.press')
     expect(press?.params).toMatchObject({ plugin: 'dev.x.notes', action: 'jump' })
+  })
+})
+
+const replies = (t: number) => t === 3
+
+describe('an action shown only on agents with replies', () => {
+  const reply = action({
+    plugin: 'dev.x.review',
+    action: 'reply',
+    label: 'Latest reply',
+    place: 'terminalHover',
+    only: 'agentReplies',
+    targets: [{ target: { terminal: 3 } }, { target: { terminal: 5 } }],
+  })
+
+  it('shows on a terminal the rule allows, never on another, and the rule does not touch other actions', () => {
+    expect(actionsAt([reply, review], PLUGINS, 'terminalHover', { terminal: 3 }, 'p1', replies).map((s) => s.label)).toEqual(['Latest reply', 'Review'])
+    expect(actionsAt([reply], PLUGINS, 'terminalHover', { terminal: 5 }, 'p1', replies)).toEqual([])
+    expect(actionsAt([reply], PLUGINS, 'terminalHover', { terminal: 3 }, 'p1')).toEqual([])
+  })
+
+  it('in a window: on an agent whose adapter has replies, not on a shell', async () => {
+    const agentTab = tab(3, 'webhooks', { kind: 'agent', agent: { agent: 'claude', label: 'Claude', mark: 'C', status: 'waiting', isolated: false, queued: 0, freshOffer: false } })
+    const agents = [{ id: 'claude', plugin: 'agentloft.claude', label: 'Claude', mark: 'C', state: 'ready', refuses: [], isolated: true, replies: true, models: [], efforts: [] }]
+    inWindow(
+      <>
+        <HoverButtons terminal={3} title="webhooks" />
+        <HoverButtons terminal={5} title="zsh" />
+      </>,
+      { actions: [reply], tabs: [agentTab, tab(5, 'zsh')], live: true, answer: (m) => (m === 'agents.list' ? { agents } : undefined) },
+    )
+    await act(async () => {})
+    expect(screen.getByRole('toolbar', { name: 'Terminal actions for webhooks' })).toBeTruthy()
+    expect(screen.queryByRole('toolbar', { name: 'Terminal actions for zsh' })).toBeNull()
   })
 })

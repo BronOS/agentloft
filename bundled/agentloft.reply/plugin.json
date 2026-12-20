@@ -22,6 +22,6 @@
         "icon": "info"
       }
     ],
-    "actions": [{ "id": "reply", "label": "Latest reply", "place": "terminalHover", "icon": "info" }]
+    "actions": [{ "id": "reply", "label": "Latest reply", "place": "terminalHover", "only": "agentReplies", "icon": "info" }]
   }
 }
