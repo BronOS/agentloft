@@ -753,3 +753,18 @@ fn a_bundled_plugin_is_installed_on_everywhere() {
     assert_eq!(on, [w.project("p1"), w.project("p2")].into_iter().collect(), "on in every project");
     assert!(p.bundled_install(&id("agentloft.claude")).is_err(), "installed already");
 }
+
+/// Every plugin that ships with agentloft reads as a bundled manifest, so none is refused at start.
+#[test]
+fn every_bundled_manifest_is_valid() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&root).expect("the bundled folder") {
+        let dir = entry.unwrap().path();
+        let Ok(bytes) = std::fs::read(dir.join("plugin.json")) else { continue };
+        let (m, _) = manifest_of(&bytes, true).unwrap_or_else(|e| panic!("{}: {}", dir.display(), e.message));
+        assert_eq!(Some(m.id.0.as_str()), dir.file_name().and_then(|n| n.to_str()), "the folder is named by its id");
+        seen += 1;
+    }
+    assert!(seen >= 1, "agentloft ships plugins");
+}
