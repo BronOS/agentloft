@@ -142,3 +142,20 @@ describe('actions', () => {
     expect(sentence(new Error('socket closed'))).toBe('Socket closed.')
   })
 })
+
+const said = (reason: string, code: ErrorCode = 'refused') => refusalWords(new ProtocolError(code, 'x', undefined, undefined, reason))
+
+describe('why an agent did not open', () => {
+  it('each reason the daemon gives says what to do, whatever code carries it', () => {
+    expect(said('agentNotInstalled')).toBe('The agent is not installed on this computer. Settings › Agents says how to install it.')
+    expect(said('agentNotApproved', 'failed')).toBe('Its plugin is not approved yet: choose the agent in the + menu to review it.')
+    expect(said('agentOff')).toBe('Its plugin is off in this project. Turn it on in Settings › Agents.')
+    expect(said('adapterFailed')).toBe('Its plugin stopped working. Its page in Settings › Plugins has the log and Restart.')
+    expect(said('modelNotListed')).toBe('That model is no longer offered. Pick another in the entry’s dialog in Settings › New tab menu.')
+    expect(said('noIsolatedMode')).toBe('This agent has no isolated mode.')
+    expect(said('untrustedFolder')).toBe('The agent does not trust this project’s folder yet. Start it once in a terminal here and accept the folder.')
+    expect(said('homeSourceBroken')).toBe('The agent’s own settings could not be read. Its plugin’s log in Settings › Plugins says why.')
+    // A reason it does not know falls back to the code's words.
+    expect(said('somethingNew')).toBe('This window may not do that, or what it names is gone.')
+  })
+})

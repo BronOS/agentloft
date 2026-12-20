@@ -69,6 +69,14 @@ function effortsOf(agent: AgentInfo | undefined, model: string) {
   return agent.models.find((m) => m.id === model)?.efforts ?? agent.efforts
 }
 
+/** Why an agent would not start as it is, beside its name; ready and checking say nothing. */
+const STATE_WORDS: Partial<Record<AgentInfo['state'], string>> = {
+  notInstalled: 'not installed',
+  notSignedIn: 'not signed in',
+  notApproved: 'not approved yet',
+  failed: 'its check failed',
+}
+
 export function EntryDialog({
   entry,
   onClose,
@@ -207,8 +215,11 @@ export function EntryDialog({
                   {(agents ?? []).map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.label}
+                      {STATE_WORDS[a.state] ? ` (${STATE_WORDS[a.state]})` : ''}
                     </option>
                   ))}
+                  {/* An entry whose agent no plugin offers now keeps it, said so. */}
+                  {agents && !info ? <option value={agent}>{`${agent} (no plugin)`}</option> : null}
                 </select>
               </div>
               <div className="al-field">

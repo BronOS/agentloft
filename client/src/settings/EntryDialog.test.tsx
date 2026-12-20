@@ -171,6 +171,20 @@ describe('the entry dialog', () => {
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ launch: { kind: 'agent', agent: 'claude', model: 'opus', effort: 'high' } }))
   })
 
+  it('each agent says why it would not start, and one whose plugin is gone stays as “no plugin”', async () => {
+    const more: AgentInfo[] = [
+      agents[0]!,
+      { ...agents[0]!, id: 'codex', label: 'Codex', state: 'notInstalled' },
+      { ...agents[0]!, id: 'pi', label: 'Pi', state: 'notApproved' },
+    ]
+    const kite: MenuEntry = { id: 'k', label: 'Kite', launch: { kind: 'agent', agent: 'kite' }, scope: 'all', place: 'tab' }
+    renderInApp(<EntryDialog entry={kite} onClose={() => {}} onSave={() => {}} />, { settings, answer: (m: string) => (m === 'agents.list' ? { agents: more } : undefined) })
+    const pick = (await screen.findByRole('combobox', { name: 'Agent' })) as HTMLSelectElement
+    await waitFor(() => expect(pick.options.length).toBe(4))
+    expect([...pick.options].map((o) => o.textContent)).toEqual(['Claude', 'Codex (not installed)', 'Pi (not approved yet)', 'kite (no plugin)'])
+    expect(pick.value).toBe('kite')
+  })
+
   it('size belongs to overlays', async () => {
     const lg: MenuEntry = { id: 'lg', label: 'lazygit', launch: { kind: 'command', argv: ['lazygit'] }, scope: 'all', place: 'tab' }
     const { dialog, onSave } = dialogFor(lg)
