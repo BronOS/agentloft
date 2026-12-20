@@ -13,6 +13,7 @@ use crate::router::ConnectionId;
 
 pub mod home;
 pub mod hook;
+pub mod reply;
 pub mod skills;
 mod status;
 #[cfg(test)]

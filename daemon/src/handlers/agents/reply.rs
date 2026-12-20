@@ -1,11 +1,27 @@
-//! `host.agents.latestReply`: an agent's latest reply, from its adapter.
+//! `host.agents.latestReply`: an agent's latest reply, from its adapter. A plugin acting for a guest is refused: a
+//! reply is the person's work.
 
-use agentloft_protocol::HostAgentsLatestReply;
+use agentloft_protocol::{HostAgentsLatestReply, HostAgentsLatestReplyResult};
+use futures_util::FutureExt;
 
-use crate::handlers::plugin::stub;
-use crate::router::Router;
+use crate::access::Cause;
+use crate::handlers::plugin::not_built;
+use crate::router::{HandlerError, Limit, Router};
 use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
-    stub::<HostAgentsLatestReply>(r);
+    r.add_later::<HostAgentsLatestReply>(Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move {
+            if call.cause.as_ref().is_some_and(|c| Cause::of(c) == Cause::Guest) {
+                return Err(HandlerError::refused::<HostAgentsLatestReply>());
+            }
+            if !s.agents.is_wired() {
+                return Err(not_built::<HostAgentsLatestReply>());
+            }
+            let reply = s.agents.latest_reply(p.terminal).await.map_err(HandlerError)?;
+            Ok(HostAgentsLatestReplyResult { reply })
+        }
+        .boxed()
+    });
 }

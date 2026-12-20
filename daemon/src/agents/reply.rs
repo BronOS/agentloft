@@ -1,0 +1,104 @@
+//! An agent's latest reply, from the adapter that claims it: what a view's "latest reply" shows.
+
+use std::time::{Duration, Instant};
+
+use agentloft_protocol::{AGENT_REPLY_MS, CallPayload, LatestReply, ReplyInput, TerminalId, WireError};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use serde_json::Value;
+
+use super::{Agents, Readiness, adapter_key, readiness};
+
+/// The adapter's answer: `null` or `{}` (the host answers a handler's `null` as `{}`) is no reply; anything else
+/// must be a whole reply.
+pub fn read_reply(answer: Value) -> Option<LatestReply> {
+    match answer {
+        Value::Null => None,
+        Value::Object(ref o) if o.is_empty() => None,
+        other => serde_json::from_value(other).ok(),
+    }
+}
+
+impl Agents {
+    /// The tab's agent's latest reply, asked of its adapter (at most [`AGENT_REPLY_MS`]). None, without asking, for
+    /// a tab no adapter claims, with no session, whose adapter keeps no replies or is off where the agent runs.
+    pub fn latest_reply(&self, id: TerminalId) -> BoxFuture<'static, Result<Option<LatestReply>, WireError>> {
+        let none = || async { Ok(None) }.boxed();
+        let Some(w) = self.w() else { return none() };
+        let known = self.lock().tabs.get(&id).map(|t| (t.claim.clone(), t.project.clone()));
+        let Some((claim, project)) = known.or_else(|| Some((w.tabs.claim(id)?, w.tabs.project(id)?))) else {
+            return none();
+        };
+        let Some(session) = claim.session else { return none() };
+        let replies =
+            w.registry.record(&claim.adapter).and_then(|r| r.manifest.contributes.agent.as_ref().map(|a| a.replies));
+        if replies != Some(true) {
+            return none();
+        }
+        let key = adapter_key(&*w.registry, &claim.adapter, &project);
+        if readiness(&*w.registry, &*w.hosts, &key, &project) == Readiness::Off {
+            return none();
+        }
+        let ask = CallPayload::AgentReply(ReplyInput { session_id: session, terminal: id });
+        let wait = Duration::from_millis(AGENT_REPLY_MS.into());
+        let call = w.hosts.call(key, ask, None, Instant::now() + wait);
+        async move { call.await.map(read_reply) }.boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use agentloft_protocol::{ErrorCode, SessionId, TerminalId};
+    use serde_json::json;
+
+    use super::*;
+    use crate::agents::test_rig::{adapter_record, claim, rig};
+    use crate::plugins::host_fake::Act;
+
+    const T: TerminalId = TerminalId(1);
+
+    fn replying(id: &str, agent: &str, on: &[&str]) -> crate::plugins::record::PluginRecord {
+        let mut r = adapter_record(id, agent, on);
+        let mut m = (*r.manifest).clone();
+        if let Some(a) = m.contributes.agent.as_mut() {
+            a.replies = true;
+        }
+        r.manifest = std::sync::Arc::new(m);
+        r
+    }
+
+    #[test]
+    fn null_and_an_empty_object_are_no_reply() {
+        assert_eq!(read_reply(json!(null)), None);
+        assert_eq!(read_reply(json!({})), None);
+        assert_eq!(read_reply(json!({"markdown": "x"})), None, "half a reply is none");
+        let whole = read_reply(json!({"markdown": "**done**", "at": "2026-12-20T10:00:00Z", "turnId": "t1"}));
+        assert_eq!(whole.map(|r| r.markdown), Some("**done**".to_string()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_is_asked_of_the_claiming_adapter_with_its_session() {
+        let r = rig();
+        r.registry.add(replying("a.one", "one", &["p1"]));
+        let mut c = claim("a.one", "one");
+        r.on_reply(|session| Act::Reply(Ok(json!({"markdown": session, "at": "2026-12-20T10:00:00Z", "turnId": "t"}))));
+        r.agents.started(T, 1, &c);
+        assert_eq!(r.agents.latest_reply(T).await.unwrap(), None, "no session: not asked");
+        c.session = SessionId::parse("s-1");
+        r.agents.started(T, 2, &c);
+        let got = r.agents.latest_reply(T).await.unwrap().expect("a reply");
+        assert_eq!(got.markdown, "s-1");
+        // Off where the agent runs: none, without asking.
+        r.registry.add(replying("a.one", "one", &[]));
+        assert_eq!(r.agents.latest_reply(T).await.unwrap(), None);
+        // An adapter that keeps no replies is never asked.
+        r.registry.add(adapter_record("a.one", "one", &["p1"]));
+        r.on_reply(|_| Act::Reply(Ok(json!({"markdown": "no", "at": "x", "turnId": "t"}))));
+        assert_eq!(r.agents.latest_reply(T).await.unwrap(), None);
+        // One that never answers: an error within its limit.
+        r.registry.add(replying("a.one", "one", &["p1"]));
+        r.on_reply(|_| Act::Ignore);
+        let err = r.agents.latest_reply(T).await.unwrap_err();
+        assert_ne!(err.code, ErrorCode::BadParams);
+    }
+}

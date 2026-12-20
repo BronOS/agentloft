@@ -105,6 +105,8 @@ pub struct Got {
 
 /// What a scripted adapter does with a hook.
 pub type OnHook = Arc<dyn Fn(&Got) -> Act + Send + Sync>;
+/// What it does when asked for a session's latest reply.
+pub type OnReply = Arc<dyn Fn(&str) -> Act + Send + Sync>;
 
 pub struct Rig {
     pub agents: Arc<Agents>,
@@ -117,6 +119,7 @@ pub struct Rig {
     /// Every hook every adapter got, in order.
     pub got: Arc<Mutex<Vec<Got>>>,
     pub on_hook: Arc<Mutex<OnHook>>,
+    pub on_reply: Arc<Mutex<OnReply>>,
 }
 
 /// Adapters `a.one` (agent `one`) and `a.two` (agent `two`), on in `p1`; each answers a hook `{}` until told
@@ -133,7 +136,8 @@ pub fn rig() -> Rig {
     let _ = wire.supervisor.set(Arc::downgrade(&sup));
     let got: Arc<Mutex<Vec<Got>>> = Arc::default();
     let on_hook: Arc<Mutex<OnHook>> = Arc::new(Mutex::new(Arc::new(|_| Act::Reply(Ok(json!({}))))));
-    let (seen, act) = (got.clone(), on_hook.clone());
+    let on_reply: Arc<Mutex<OnReply>> = Arc::new(Mutex::new(Arc::new(|_| Act::Reply(Ok(json!(null))))));
+    let (seen, act, reply) = (got.clone(), on_hook.clone(), on_reply.clone());
     *launch.script.lock().unwrap() = Script::on(move |key, call| match &call.what {
         CallPayload::AgentHook(h) => {
             let g = Got {
@@ -147,12 +151,16 @@ pub fn rig() -> Rig {
             let f = act.lock().unwrap().clone();
             f(&g)
         }
+        CallPayload::AgentReply(q) => {
+            let f = reply.lock().unwrap().clone();
+            f(q.session_id.as_str())
+        }
         _ => Act::Reply(Ok(json!({}))),
     });
     let (tabs, gate) = (Arc::new(FakeTabs::default()), Arc::new(FakeGate::default()));
     let notes: Arc<Mutex<Vec<(PluginId, String)>>> = Arc::default();
     let agents = Arc::new(Agents::default());
-    let rig = Rig { agents, sup, launch, registry, tabs, gate, notes, got, on_hook };
+    let rig = Rig { agents, sup, launch, registry, tabs, gate, notes, got, on_hook, on_reply };
     rig.wire_into(&rig.agents);
     rig
 }
@@ -176,6 +184,11 @@ impl Rig {
     /// From now on the adapters do this with each hook.
     pub fn on(&self, f: impl Fn(&Got) -> Act + Send + Sync + 'static) {
         *self.on_hook.lock().unwrap() = Arc::new(f);
+    }
+
+    /// From now on the adapters answer a latest-reply call so.
+    pub fn on_reply(&self, f: impl Fn(&str) -> Act + Send + Sync + 'static) {
+        *self.on_reply.lock().unwrap() = Arc::new(f);
     }
 
     pub fn got(&self) -> Vec<Got> {
