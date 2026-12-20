@@ -2,7 +2,9 @@
 //
 // A graceful stop ends the agent with its terminal; a crash leaves it running (here it ignores the hang-up), and the
 // daemon ends it before it resumes the session, so two runs never write one session. The stand-in keeps its session
-// under its state folder and prints `resumed <id> after N turns` when started with `--resume`.
+// under its state folder and prints `resumed <id> after N turns` when started with `--resume`. Through the bundled
+// adapters it runs as `claude` (`--resume <id>`) and as `codex` (`codex resume <id>`, read from the session file in the
+// private home agentloft gives it).
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,10 +16,13 @@ import { expect, test } from './helpers.ts'
 import { ctrlKeysEverywhere, freshProject } from './layout-helpers.ts'
 import { pluginDaemon, signInTrusted } from './plugin-helpers.ts'
 import {
+  BUNDLED,
+  BUNDLED_ROOTS,
   agentOf,
   alive,
+  approveBundled,
   installAgentPlugins,
-  openQa,
+  openAgent,
   seedHome,
   setAdapter,
   standInFile,
@@ -33,7 +38,7 @@ let daemon: Daemon
 let project: ProjectId
 let home: { check: () => void }
 test.beforeAll(async () => {
-  daemon = await pluginDaemon()
+  daemon = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   const owner = await daemon.trusted()
   await ctrlKeysEverywhere(owner)
   await owner.call('settings.set', { key: 'closeOnExit', value: 'never' })
@@ -41,17 +46,18 @@ test.beforeAll(async () => {
   seedHome(daemon.home, `${daemon.home}/harbor`)
   home = untouched(daemon.home, [`${daemon.home}/harbor`])
   await installAgentPlugins(daemon, [project])
+  await approveBundled(daemon, [project])
 })
 test.afterAll(() => daemon?.stop())
 test.afterEach(() => home.check())
 
 const owner = (): Promise<Client> => daemon.trusted()
 
-/** Starts the test agent and has it answer two turns; answers its terminal and session. */
-async function twoTurns(title: string): Promise<{ t: TerminalId; session: string }> {
+/** Starts the test agent (or `agent`) and has it answer two turns; answers its terminal and session. */
+async function twoTurns(title: string, agent = 'qa'): Promise<{ t: TerminalId; session: string }> {
   const client = await owner()
   const before = standInSessions(daemon).length
-  const t = await openQa(client, project, title)
+  const t = await openAgent(client, project, agent, title)
   await untilStatus(client, t, 'waiting')
   await expect.poll(() => standInSessions(daemon).length).toBe(before + 1)
   const session = standInSessions(daemon).at(-1)!
@@ -151,3 +157,21 @@ test('Run again on an exited agent resumes its session; a failed resume offers a
     await setAdapter(client, project, 'resume')
   }
 })
+
+for (const { agent, label } of BUNDLED) {
+  test(`${label}, through its bundled adapter, resumes its own session after a restart`, async ({ context, page }) => {
+    const { t, session } = await twoTurns(`${agent} resumes`, agent)
+    await daemon.restart()
+    const agentNow = await untilStatus(await owner(), t, 'waiting', 30_000)
+    expect(agentNow.why ?? null).toBeNull()
+    expect(standInPids(daemon, session)).toHaveLength(2)
+    const argv = standInFile(daemon, session, 'argv.json') as string[]
+    if (agent === 'claude') expect(argv.slice(argv.indexOf('--resume'), argv.indexOf('--resume') + 2)).toEqual(['--resume', session])
+    else expect(argv.slice(argv.indexOf('resume'))).toEqual(['resume', '--no-daemon', session])
+
+    await signInTrusted(context, page, daemon)
+    const screen = await screenOf(page, t)
+    await expect(screen).toContainText(`resumed ${session} after 2 turns`)
+    await expect(screen).toContainText('last reply second answer')
+  })
+}

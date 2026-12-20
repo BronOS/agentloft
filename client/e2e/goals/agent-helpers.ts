@@ -262,10 +262,10 @@ export function alive(pid: number): boolean {
   }
 }
 
-/** Types a line into the agent's terminal and waits until the stand-in has finished that turn (its next `waiting`
- * hook) and the tab shows it waiting. */
+/** Types a line into the agent's terminal and waits until the stand-in has finished that turn (its next hook that
+ * ends a turn: `waiting` for the test adapter, `Stop` as Claude or Codex) and the tab shows it waiting. */
 export async function turn(client: Client, daemon: Daemon, terminal: TerminalId, session: string, line: string) {
-  const waits = () => standInLog(daemon, session, 'hooks.log').filter((l) => l.event === 'waiting').length
+  const waits = () => standInLog(daemon, session, 'hooks.log').filter((l) => l.event === 'waiting' || l.event === 'Stop').length
   const before = waits()
   await typeLine(client, terminal, line)
   await expect.poll(waits, { message: `the turn "${line}" ends` }).toBeGreaterThan(before)
