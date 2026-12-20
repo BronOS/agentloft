@@ -112,10 +112,10 @@ export async function installAgentPlugins(
 
 // ── The bundled adapters ──
 
-/** The adapters agentloft ships, each driving the stand-in as that CLI: the test PATH's `claude` and `codex` are
- * wrappers that run it (`fixture.ts`). */
+/** The adapters agentloft ships, by the label each gives its agent (the default + menu entry's title too), each
+ * driving the stand-in as that CLI: the test PATH's `claude` and `codex` are wrappers that run it (`fixture.ts`). */
 export const BUNDLED = [
-  { plugin: 'agentloft.claude' as PluginId, agent: 'claude', label: 'Claude' },
+  { plugin: 'agentloft.claude' as PluginId, agent: 'claude', label: 'Claude Code' },
   { plugin: 'agentloft.codex' as PluginId, agent: 'codex', label: 'Codex' },
 ] as const
 /** The daemon's `bundledRoots` knob: the repo's bundled plugins. */
