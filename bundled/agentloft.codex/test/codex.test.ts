@@ -16,6 +16,7 @@ import {
   trustHash,
 } from "../backend/codex.ts";
 import type { LaunchInput } from "agentloft:plugin";
+import hookPayloads from "./fixtures/hook-payloads.json" with { type: "json" };
 import hooksList from "./fixtures/hooks-list.json" with { type: "json" };
 
 function eq(actual: unknown, expected: unknown, msg?: string): void {
@@ -211,19 +212,15 @@ Deno.test("models and efforts from debug models", () => {
   eq(effortsOf().map((e) => e.id), ["minimal", "low", "medium", "high", "xhigh"]);
 });
 
-// Waits for the real CLI: the payloads Codex sends are recorded by the by-hand check (scrubbed, then committed as
-// fixtures/hook-payloads.json, a list of {event, payload, status}). Until then the tests above use payloads in the
-// documented shape.
-Deno.test({
-  name: "recorded_hook_payloads_map_to_their_statuses (waits for the real Codex's recorded payloads)",
-  ignore: true,
-  async fn() {
-    const url = new URL("./fixtures/hook-payloads.json", import.meta.url);
-    const recorded: { event: string; payload: Record<string, unknown>; status?: string }[] = JSON.parse(
-      await Deno.readTextFile(url),
-    );
-    for (const r of recorded) eq(statusOf(r.event, r.payload).status, r.status, r.event);
-  },
+// Recorded from the real Codex by the by-hand check: every hook payload of its sessions, with the status each event
+// means. The first recording has SessionStart, UserPromptSubmit, Stop and SessionEnd; a later one adds the rest.
+Deno.test("recorded_hook_payloads_map_to_their_statuses", () => {
+  for (const r of hookPayloads as { event: string; payload: Record<string, unknown>; status?: string }[]) {
+    const got = statusOf(r.event, r.payload);
+    eq(got.status, r.status, r.event);
+    if (r.event === "SessionStart") eq(got.sessionId, r.payload.session_id, "SessionStart's session");
+  }
+  eq(hookPayloads.some((r) => r.event === "Stop"), true);
 });
 
 // Recorded from the real Codex by the by-hand check: a hooks.json in a home, and what hooks/list reported for each of
