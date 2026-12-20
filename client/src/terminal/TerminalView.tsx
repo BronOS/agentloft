@@ -87,10 +87,8 @@ export interface NoticeInput {
   connection: number | null
   typed: boolean
   trouble: string | null
-  /** Why the daemon refused Run again, until the tab runs again. */
+  /** Why the daemon refused Run again, until the tab runs again. An agent's new session is offered by its own note. */
   refused: string | null
-  /** Starts the agent's session afresh: offered when the daemon says a resume failed. */
-  fresh: (() => void) | null
   /** Input that stopped short (a paste the program would not read), and why; it stays until the person types again. */
   cut: string | null
   dismissCut: () => void
@@ -115,15 +113,7 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
       ]
     : []
   if (n.trouble) return { tone: 'warn', title: 'This terminal cannot be shown right now', text: n.trouble, actions: [] }
-  if (n.refused && owner)
-    return {
-      tone: 'warn',
-      title: `${tab.title} did not run again`,
-      text: n.refused,
-      actions: n.fresh
-        ? [{ label: 'Start a new session', primary: true, onClick: n.fresh }, { label: 'Run again', onClick: n.run }, { label: 'Close tab', ghost: true, onClick: n.close }]
-        : runAgain,
-    }
+  if (n.refused && owner) return { tone: 'warn', title: `${tab.title} did not run again`, text: n.refused, actions: runAgain }
   if (n.cut)
     return {
       tone: 'warn',
@@ -484,12 +474,6 @@ export function TerminalView({
         typed: typedOn !== null && typedOn === terminal,
         trouble,
         refused: refused && refused.run === tab.run ? refused.text : null,
-        fresh: tab.agent?.freshOffer
-          ? () => {
-              focusTerminal(tab.terminal)
-              session.call('terminal.restart', { terminal: tab.terminal, fresh: true }).catch((e: unknown) => setRefused({ run: tab.run, text: reasonOf(e) }))
-            }
-          : null,
         cut: cut !== null && cut.terminal === terminal ? cut.text : null,
         dismissCut: () => {
           setCut(null)
