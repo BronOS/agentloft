@@ -346,6 +346,20 @@ async fn a_call_during_an_idle_stop_starts_the_backend_again() {
     assert_eq!(state(&r), HostState::Ready);
 }
 
+/// A call waiting for its backend to start, when that start is stopped (a restart, after a setting is granted), waits
+/// for the stop and starts the backend again: it is answered, never told the backend is not running.
+#[tokio::test(start_paused = true)]
+async fn a_call_waiting_on_a_start_outlives_a_restart() {
+    let r = rig(Script { ready: false, ..Script::default() });
+    let call = tokio::spawn(r.sup.call(r.key.clone(), action(), None, Instant::now() + Duration::from_secs(30)));
+    until(&r, HostState::Starting).await;
+    *r.launch.script.lock().unwrap() = Script::on(|_, _| Act::Reply(Ok(json!({"ok": true}))));
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    let answer = call.await.unwrap().map_err(|e| e.message);
+    assert_eq!(answer, Ok(json!({"ok": true})));
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+}
+
 /// A caller that gives up (its future dropped: cancelled, or its connection gone) leaves no pending call, and the
 /// backend hears `abort` for it.
 #[tokio::test(start_paused = true)]
