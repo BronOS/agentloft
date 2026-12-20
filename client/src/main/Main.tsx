@@ -378,7 +378,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   // "Send to agent" with no agent here offers the first agent that can start here (an entry of the New tab menu, or an
   // installed adapter's agent that has none yet).
   const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
-  const firstAgent = project && !guest ? firstReady(entries, agents, model.plugins, project.id) : undefined
+  const firstAgent = project && !guest ? firstReady(entries, agents, model.plugins, project.id, model.settings?.newTabDismissed) : undefined
   const listed = !!firstAgent && entries.some((e) => e.id === firstAgent.id)
   const startAgent = firstAgent
     ? { label: `Start ${firstAgent.label}`, run: () => void (listed ? win.actions.openEntry(firstAgent.id) : win.actions.open(firstAgent.launch, { title: firstAgent.label })) }

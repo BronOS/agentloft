@@ -1,4 +1,4 @@
-import type { Settings } from '@agentloft/sdk/protocol.gen.ts'
+import type { MenuEntry, Settings } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { setWhere, where } from '../keys.ts'
@@ -92,6 +92,16 @@ describe('the New tab menu entries', () => {
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
     const sent = calls.find((c) => c.method === 'settings.set')!.params as { value: Settings['newTabMenu'] }
     expect(sent.value[0]).toEqual({ id: 'e1', label: 'zsh', launch: { kind: 'shell' }, scope: 'all', place: 'tab' })
+  })
+
+  it('removing an agent’s last entry saves it as removed, beside the ones removed before', async () => {
+    const withQa: Settings = { ...settings, newTabMenu: [...settings.newTabMenu, { id: 'q', label: 'QA', launch: { kind: 'agent', agent: 'qa' }, scope: 'all', place: 'tab' }], newTabDismissed: ['kite'] }
+    const { calls } = renderInApp(<NewTabMenu />, { settings: withQa })
+    edit(2)
+    await act(async () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' })))
+    const sets = calls.filter((c) => c.method === 'settings.set').map((c) => c.params as { key: string; value: unknown })
+    expect(sets.find((c) => c.key === 'newTabDismissed')?.value).toEqual(['kite', 'qa'])
+    expect((sets.find((c) => c.key === 'newTabMenu')!.value as MenuEntry[]).map((e) => e.id)).toEqual(['e1', 'e2'])
   })
 
   it('a command entry keeps its command field and can be removed', () => {
