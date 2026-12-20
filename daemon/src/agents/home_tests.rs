@@ -100,7 +100,7 @@ fn a_home_per_terminal_keeps_what_the_cli_wrote() {
     let one = w.build(1, &d, false, &[file("extra.json", "v1")]).unwrap();
     let two = w.build(2, &d, false, &[]).unwrap();
     assert_ne!(one.path, two.path);
-    assert_eq!(one.path, path(&w.data(), &adapter(), TerminalId(1)));
+    assert_eq!(one.path, path(&w.data().canonicalize().unwrap(), &adapter(), TerminalId(1)));
     assert!(one.path.ends_with("agents/a.tool/homes/1"));
     let mode = fs::metadata(&one.path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
@@ -118,6 +118,18 @@ fn a_home_per_terminal_keeps_what_the_cli_wrote() {
         !fs::read_dir(&again.path).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".agentloft"))
     );
     assert!(!two.path.join("sessions").exists());
+}
+
+/// Through a data folder reached by a symlink, the home built is named by its real path.
+#[test]
+fn a_home_is_named_by_its_real_path() {
+    let w = World::new();
+    fs::create_dir(w.data()).unwrap();
+    let link = w.tmp.path().join("link");
+    std::os::unix::fs::symlink(w.data(), &link).unwrap();
+    let built = build(&link, &adapter(), TerminalId(1), &decl(&[], &[]), false, &w.person(), &[], None).unwrap();
+    assert_eq!(built.path, path(&w.data().canonicalize().unwrap(), &adapter(), TerminalId(1)));
+    assert_eq!(built.path.canonicalize().unwrap(), built.path);
 }
 
 #[test]

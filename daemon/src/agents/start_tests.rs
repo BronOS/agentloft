@@ -98,6 +98,8 @@ pub(crate) struct Rig {
     pub p: ProjectId,
     folder: tempfile::TempDir,
     _data: tempfile::TempDir,
+    /// The data folder as the daemon is given it.
+    data: PathBuf,
     log: Arc<crate::terminal::fake::FakeLog>,
     fanout: Arc<RecordingFanout>,
 }
@@ -123,11 +125,32 @@ fn rig_with(
     script: crate::terminal::fake::FakeScript,
     home: Option<serde_json::Value>,
 ) -> Rig {
+    rig_in(isolated, hosts, knobs, script, home, false)
+}
+
+/// [`rig_with`] whose data folder is reached through a symlink when `linked` (as `/tmp` is on macOS).
+fn rig_in(
+    isolated: bool,
+    hosts: Backends,
+    knobs: crate::plugins::knobs::Knobs,
+    script: crate::terminal::fake::FakeScript,
+    home: Option<serde_json::Value>,
+    linked: bool,
+) -> Rig {
     let d = Arc::new(SqlDomains::memory(Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))))).unwrap());
     let folder = tempfile::tempdir().unwrap();
     let p = d.add(folder.path().canonicalize().unwrap()).unwrap().id;
     let data = tempfile::tempdir().unwrap();
-    let registry = Arc::new(ManyRecords::new(data.path().to_path_buf()));
+    let data_dir = if linked {
+        let real = data.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = data.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        link
+    } else {
+        data.path().to_path_buf()
+    };
+    let registry = Arc::new(ManyRecords::new(data_dir.clone()));
     let mut record = test_record(ADAPTER, PluginScope::App, &[&p.0], Default::default());
     let mut manifest = (*record.manifest).clone();
     manifest.contributes.agent = Some(decl(isolated, home));
@@ -143,7 +166,7 @@ fn rig_with(
     plugins.knobs = Arc::new(knobs);
     let shim = crate::plugins::procs::children::Shim { exe: "/bin/false".into(), args: vec![], env: vec![] };
     plugins.work = Arc::new(crate::plugins::work::Work::with_children(
-        data.path().to_path_buf(),
+        data_dir.clone(),
         Arc::new(crate::plugins::procs::children::Children::new(shim).unwrap()),
         Arc::default(),
         crate::plugins::procs::env::BaseEnv::new(Vec::new(), "/usr/bin:/bin".into()),
@@ -174,7 +197,7 @@ fn rig_with(
     let state = Arc::new(State::new(spawner, ports));
     d.wire(fanout.clone(), state.live_status());
     state.wire_agents();
-    Rig { d, state, hosts, p, folder, _data: data, log, fanout }
+    Rig { d, state, hosts, p, folder, _data: data, data: data_dir, log, fanout }
 }
 
 fn open(p: &ProjectId, model: Option<&str>, effort: Option<&str>) -> Open {
@@ -864,8 +887,26 @@ async fn the_home_the_adapter_is_told_is_the_one_the_agent_gets() {
     let spawned = r.log.spawns();
     let given: Vec<&str> = spawned[0].env.iter().filter(|(n, _)| n == "QA_HOME").map(|(_, v)| v.as_str()).collect();
     assert_eq!(given, [told.as_str()]);
-    let path = crate::agents::home::path(r._data.path(), &adapter_id(), id);
+    let path = crate::agents::home::path(&r.data.canonicalize().unwrap(), &adapter_id(), id);
     assert_eq!(told, path.to_string_lossy(), "the home's own path, as core makes it");
+}
+
+/// A data folder reached through a symlink: the adapter is told the home's real path (Codex keys its trusted hooks by
+/// it), and the agent's environment names the same one.
+#[tokio::test]
+async fn the_home_is_told_by_its_real_path() {
+    let home = serde_json::json!({"env": "QA_HOME"});
+    let r = rig_in(false, Backends::default(), Default::default(), Default::default(), Some(home), true);
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+    let CallPayload::AgentLaunch(input) = r.hosts.inner.calls.lock().unwrap()[0].what.clone() else { panic!() };
+    let told = PathBuf::from(input.home.expect("a home is declared"));
+    let real = crate::agents::home::path(&r.data.canonicalize().unwrap(), &adapter_id(), id);
+    assert_eq!(told, real, "no link on the way");
+    assert_eq!(told.canonicalize().unwrap(), told);
+    let spawned = r.log.spawns();
+    let given: Vec<&str> = spawned[0].env.iter().filter(|(n, _)| n == "QA_HOME").map(|(_, v)| v.as_str()).collect();
+    assert_eq!(given, [real.to_string_lossy()]);
 }
 
 /// A tab keeps its agent's name and mark as its adapter declared them: with that adapter gone it still shows them,
