@@ -10,6 +10,9 @@ them: they are QA's, and they test the runtime from the outside.
 | `test.provider/` | app | Provides the `test-echo` service (`echo`, `whoami`), so a project plugin calls across scopes. Guest-aware, so ADR 0015's closure can show `test.runtime` to a guest. |
 | `test.hidden/` | project | A copy of `test.runtime` that does not declare itself guest-aware: a guest must never see any of it. Its command is `probe-hidden`; it uses no service, so it does not join test.provider's group for guests (goal 19 makes a copy that does). |
 
+| `test.agent/` | app | An agent adapter (`qa`, mark `Q`) over the stand-in agent (`testkit/stand-in-agent`, the `agent` setting): it maps hooks one to one (the stand-in names its events after the statuses), keeps the latest reply from the `waiting` hook, has an isolated mode and a home (`QA_HOME`: `~/.qa/auth.json` linked, `~/.qa/config.toml` copied, `skills`), and puts the `secret` setting in the agent's environment. Its command `qa-agent` probes `ctx.agents`. |
+| `test.sender/` | project | Sends text to agents: its command `qa-send` (`ctx.agents.send`; an agent runs it from its terminal), and its panel's two "Send to agent" buttons (with the page's text, and without: `onSendText` gives it). Keeps every outcome it hears. Carries one skill, `skills/qa-probe`. |
+
 `test.hidden/backend/` and `test.hidden/view/` are byte-for-byte copies of `test.runtime`'s; only `plugin.json`
 differs. After changing `test.runtime`, copy them again: `cp -r plugins/test.runtime/{backend,view} plugins/test.hidden/`
 (a test fails while they differ).
@@ -66,3 +69,29 @@ reconnects, the last key, the theme) and has buttons a test clicks: Count (a cou
 backend, Open link and Copy text (gestures), Load a 5 MiB blob, Upload a blob, Probe the sandbox (each line says
 `open` or `blocked`), Leave this page (a second load of the frame), Unsaved changes, and Open in-page dialog (Esc
 closes it first). A nested sandboxed `srcdoc` frame shows a `data:` image.
+
+## The test agent
+
+`test.agent` starts the stand-in with `--hook <aloft hook argv>`, `--session-id <uuid>` (or `--resume <id>`), the model
+and effort, `--skills`, `--isolated`, and `--home-env QA_HOME`. A test sets the `agent` setting to the stand-in's
+absolute path, then changes what the adapter answers through its command (kept in the plugin's app store):
+
+```
+aloft qa-agent set standIn '{"state":"/tmp/x","flags":["--never-hooks"]}'   # the stand-in's --state and extra flags
+aloft qa-agent set trusted false|true|'"hang"'|'"throw"'
+aloft qa-agent set detect '<Detected JSON>'
+aloft qa-agent set launch|resume '"fail"'|'"hang"'
+aloft qa-agent set homeFiles '[{"name":"config.toml","text":"[qa]\nx = 1\n"}]'
+aloft qa-agent set hookMs 2500                                               # onHook answers late
+aloft qa-agent set <key>                                                     # back to the default
+```
+
+| Verb | What it does |
+|---|---|
+| `who`, `seen [kind]` | the `From` of this command; what the adapter was asked (`detect`, `launch`, `resume`, `hook`, `trusted`, `latestReply`, `sendOutcome`, `command`) |
+| `kinds`, `list [project=]`, `watch [project=]`, `watched` | `ctx.agents` reads; `watch` collects into `watched` |
+| `open [agent] [model=] [effort=] [place=] [project=]` | `ctx.agents.open`; answers the terminal |
+| `send <terminal> <text> [wait=<ms>]`, `cancel <id>`, `outcomes` | `ctx.agents.send`, its handle's `cancel`, and every outcome heard (by handle and by `onSendOutcome`) |
+| `reply <terminal>` | `ctx.agents.latestReply` |
+
+`plugins/test.agent/test/` is the adapter's pure part: `deno test --no-config --no-remote --no-npm plugins/test.agent/test/`.

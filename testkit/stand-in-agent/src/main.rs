@@ -256,8 +256,10 @@ impl Agent {
                 }
             }
             Persona::Direct => {
+                // A folder of skills, or one that holds `skills/` (as Claude's plugin folder does).
                 if let Some(dir) = &self.a.skills {
-                    list(dir, "", &mut found);
+                    let inner = dir.join("skills");
+                    list(if inner.is_dir() { &inner } else { dir }, "", &mut found);
                 }
             }
         }
