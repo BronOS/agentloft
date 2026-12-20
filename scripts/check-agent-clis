@@ -27,7 +27,8 @@ What it touches outside <out>:
   - Answering a permission prompt: only the script's own probe command is approved; any other is refused (Esc)
     and reported as a FAIL.
 
---claude-bin and --codex-bin point at another program (a stand-in), to test this script itself.
+--claude-bin and --codex-bin point at another program (a stand-in), to test this script itself. Its own tests, with
+no real CLI: python3 scripts/test_check_agent_clis.py
 """
 
 import argparse
@@ -69,6 +70,12 @@ CLAUDE_FLAGS = ["--session-id", "--settings", "--plugin-dir", "--model", "--effo
                 "--strict-mcp-config", "--tools", "--setting-sources", "--permission-mode"]
 CODEX_FLAGS = ["--no-daemon", "--model", "--config", "--sandbox", "--ask-for-approval", "--profile"]
 HOOK_TIMEOUT = 5
+# Claude's folder trust question, as its screen reads with the spaces taken out (it draws them as cursor moves): the
+# choices are "No, exit", chosen first, and "Yes, I trust this folder".
+CLAUDE_TRUST_YES = "Yes,Itrustthisfolder"
+CLAUDE_TRUST_NO = "No,exit"
+CHOSEN = "❯"
+DOWN = b"\x1b[B"
 SKILLS = ["test.check.dotted-zebra", "plain-giraffe"]
 ESC = b"\x1b"
 
@@ -265,6 +272,20 @@ def permission_verdict(payload):
     return "allow" if argv in PROBE["commands"] else "refuse"
 
 
+def trust_key(screen):
+    """The key a folder trust question on this screen needs, or None. Claude's: Enter once Yes is chosen, Down while
+    No is (Enter there would exit). Any other trust question: Enter, its first choice."""
+    flat = re.sub(r"\s+", "", screen)
+    yes, no = flat.rfind(CHOSEN + CLAUDE_TRUST_YES), flat.rfind(CHOSEN + CLAUDE_TRUST_NO)
+    if yes >= 0 or no >= 0:
+        return b"\r" if yes > no else DOWN
+    if CLAUDE_TRUST_YES in flat:
+        return None
+    if re.search(r"(?i)doyoutrust|trust(thefiles|thisfolder|thecontents)", flat):
+        return b"\r"
+    return None
+
+
 class Session:
     """One CLI in a pseudo-terminal: its output logged, its terminal queries answered, its hook events read from
     the logger's folder. tick() answers dialogs: the folder trust question once; a permission prompt for the
@@ -280,6 +301,8 @@ class Session:
         self.paste_mode = False
         self.last_output = time.time()
         self.trust_answered = False
+        self.trust_mark = 0
+        self.trust_downs = 0
         self.answered = set()
         self.closed = False
         self.log = open(os.path.join(screens, name + ".log"), "wb")
@@ -438,11 +461,18 @@ class Session:
         return False
 
     def tick(self):
-        if not self.trust_answered and re.search(r"(?i)do you trust|trust (the files|this folder|the contents)",
-                                                 self.text(max(0, self.size() - 8000))):
-            self.trust_answered = True
-            time.sleep(0.5)
-            self.write(b"\r")
+        if not self.trust_answered:
+            key = trust_key(self.text(max(self.trust_mark, self.size() - 8000)))
+            if key == b"\r":
+                self.trust_answered = True
+                time.sleep(0.5)
+                self.write(key)
+            elif key == DOWN and self.trust_downs < 3:
+                # Only what is drawn after the key counts next time: the old screen still shows No chosen.
+                self.trust_downs += 1
+                self.trust_mark = self.size()
+                time.sleep(0.3)
+                self.write(key)
         for stamp, name, path in self.event_list():
             if name == "PermissionRequest" and stamp not in self.answered:
                 self.answered.add(stamp)
@@ -930,7 +960,7 @@ def hooks_list(exe, home, proj, kit, label, pre=()):
         srv.close()
         write(os.path.join(kit.screens, "app-server", label + ".json"), json.dumps(log, indent=1))
         write(os.path.join(kit.fixtures, "codex", "app-server", label + ".json"),
-              json.dumps(theirs_scrubbed(log, home), indent=1))
+              json.dumps(machine_scrubbed(theirs_scrubbed(log, home)), indent=1))
 
 
 def codex_hooks_json(kit, events_dir):
@@ -961,6 +991,18 @@ def theirs_scrubbed(obj, home):
     return obj
 
 
+MACHINE_KEYS = ("serverName", "installationId", "userAgent", "cwd")
+
+
+def machine_scrubbed(obj):
+    """The answer without what names this machine or the folder the script was run from."""
+    if isinstance(obj, dict):
+        return {k: ("<private>" if k in MACHINE_KEYS else machine_scrubbed(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [machine_scrubbed(v) for v in obj]
+    return obj
+
+
 def fragment(entries, home):
     """The tables agentloft merges into the copied config.toml: one trusted hash per hook of this home."""
     lines = []
@@ -976,6 +1018,8 @@ def hash_candidates(hooks_bytes, entry, event):
     cands = {"file": hooks_bytes}
     try:
         doc = json.loads(hooks_bytes)
+        # hooks/list names the event in camel case (preToolUse), hooks.json in Pascal case.
+        event = next(k for k in doc["hooks"] if k.lower() == str(event).replace("_", "").lower())
         group = doc["hooks"][event][0]
         handler = group["hooks"][0]
         for name, obj in (("handler", handler), ("group", group)):
@@ -983,7 +1027,8 @@ def hash_candidates(hooks_bytes, entry, event):
             cands[name + ".sorted"] = json.dumps(obj, separators=(",", ":"), sort_keys=True).encode()
             cands[name + ".spaced"] = json.dumps(obj).encode()
         cands["command"] = handler["command"].encode()
-    except (KeyError, IndexError, TypeError, ValueError):
+        cands["codex.identity"] = codex_identity(event, group, handler)
+    except (KeyError, IndexError, TypeError, ValueError, StopIteration):
         pass
     want = (entry_hash(entry) or "").lower()
     hits = []
@@ -995,6 +1040,22 @@ def hash_candidates(hooks_bytes, entry, event):
             if want and want in forms:
                 hits.append("%s(%s)" % (algo, name))
     return hits
+
+
+def codex_identity(event, group, handler):
+    """What Codex 0.179.0 hashes for a hook: {event_name, matcher, hooks: [handler]} as compact JSON with sorted keys,
+    the event in snake case, the matcher left out when there is none, the timeout filled in and clamped."""
+    t = handler.get("timeout")
+    t = max(1, int(t) if isinstance(t, (int, float)) else 600)
+    if event in ("Interrupt", "SessionEnd"):
+        t = min(t, 3)
+    h = {"type": "command", "command": handler["command"], "timeout": t, "async": handler.get("async") is True}
+    if isinstance(handler.get("statusMessage"), str):
+        h["statusMessage"] = handler["statusMessage"]
+    ident = {"event_name": re.sub(r"(?<!^)([A-Z])", r"_\1", event).lower(), "hooks": [h]}
+    if isinstance(group.get("matcher"), str):
+        ident["matcher"] = group["matcher"]
+    return json.dumps(ident, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode()
 
 
 def auth_refresh_fact(path):
@@ -1150,6 +1211,17 @@ def codex_checks(kit, rep, args):
         rep.step("codex_person_hooks_stay_untrusted",
                  "PASS" if all(str(entry_trust(e)).lower() != "trusted" for e in others) else "FAIL",
                  "%d of your own hooks seen: %s" % (len(others), sorted({str(entry_trust(e)) for e in others})))
+        # A home reached through a symlink (a data folder under /tmp on macOS is one): the path Codex keys the hooks
+        # by, and whether the tables keyed by the real path trust them.
+        via = os.path.join(kit.work, "codex-homes", "via-link")
+        os.symlink(ha_home, via)
+        entries, err = hooks_list(exe, via, kit.proj, kit, "hooks-list-via-link")
+        mine_l = [e for e in (entries or []) if ours(e, via) or ours(e, ha_home)]
+        homes_l = sorted({(entry_key(e) or "").rsplit("/hooks.json:", 1)[0] for e in mine_l})
+        trust_l = sorted({str(entry_trust(e)) for e in mine_l})
+        rep.fact("codex.linkHome", {"link": via, "real": ha_home, "keyHomes": homes_l, "trust": trust_l})
+        rep.step("codex_home_through_a_link", "INFO", err or "CODEX_HOME %s, a link to %s: keys name %s; trust: %s" % (
+            via, ha_home, homes_l, trust_l))
         # The profile-file alternative: the tables in <home>/agentloft.config.toml, chosen with -p.
         hc = make_home("profile", link=False)
         write(os.path.join(hc, "hooks.json"), hooks_text)
@@ -1189,9 +1261,10 @@ def codex_checks(kit, rep, args):
             pass
         rep.step("codex_debug_models_signed_in", "PASS" if slugs else "FAIL",
                  ("%d models: %s" % (len(slugs), ", ".join(slugs[:8]))) if slugs else "exit %s, not JSON" % code)
-    model = args.codex_model or next((s for s in slugs if "mini" in s), None)
+    model = args.codex_model or next((s for s in slugs if "mini" in s), None) or next(
+        (s for s in slugs if s.endswith("-sol")), None)
     if not model:
-        rep.step("codex_model", "SKIP", "no model with 'mini' in its name; pass --codex-model")
+        rep.step("codex_model", "SKIP", "no model with 'mini' or '-sol' in its name; pass --codex-model")
         return
     rep.fact("codex.model", model)
     ev = os.path.join(kit.fixtures, "codex", "main")
