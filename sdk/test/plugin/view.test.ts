@@ -347,6 +347,12 @@ describe('the page module', () => {
     assert.deepEqual(act2['act'], { kind: 'sendToAgent' }, 'without text the backend gives it; no field is sent empty')
     h.send({ t: 'done', id: act2['id'], error: { code: 'cancelled', message: 'closed' } })
     await assert.rejects(closed, (e: unknown) => AgentloftError.is(e) && e.code === 'cancelled')
+    for (const error of [{ code: 'limited', message: 'too many' }, { code: 'refused', message: 'not allowed', reason: 'notAllowed' }]) {
+      const refused = h.view.sendToAgent({ text: 'x' })
+      const a = await h.next()
+      h.send({ t: 'done', id: a['id'], error })
+      await assert.rejects(refused, (e: unknown) => AgentloftError.is(e) && e.code === error.code && e.reason === (error as { reason?: string }).reason)
+    }
     h.close()
   })
 

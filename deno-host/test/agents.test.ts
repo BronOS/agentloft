@@ -324,3 +324,12 @@ Deno.test("a send refuses what is not text before it reaches the daemon", async 
   }
   assertEquals([code, h.sent.some((s) => s.method === "host.agents.send")], ["badParams", false]);
 });
+
+Deno.test("on_send_text_gets_the_send_id", async () => {
+  const h = ctxHost();
+  const seen: string[] = [];
+  h.ctx.views.onSendText("panel", (r) => (seen.push(r.id), "the text"));
+  await h.reply(h.call("view.connect", { instance: 11, placement: 12, view: "panel", host: "tab" }));
+  const r = await h.reply(h.call("sendText", { id: "send-41", placement: 12 }));
+  assertEquals([r.result, seen], [{ text: "the text" }, ["send-41"]]);
+});
