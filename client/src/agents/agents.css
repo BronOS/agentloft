@@ -46,3 +46,20 @@
 .al-mi.ag-held .al-hint svg { width: 12px; height: 12px; color: var(--al-status-needs-you); }
 .al-mi.ag-held .al-hint[data-icon='power'] svg { color: var(--al-fg-subtle); }
 .al-chip.ag-new { height: 18px; padding: 0 6px; margin-left: 6px; font-size: 11px; color: var(--al-fg); background: var(--al-accent-soft); border-color: transparent; }
+
+/* Settings › Agents. */
+.ag-card .ag-row + .ag-row { border-top: 1px solid var(--al-border); }
+.ag-row.focus { outline: none; background: var(--al-accent-soft); }
+.ag-row .dev-row { flex-wrap: wrap; }
+.ag-row .dev-row .t b { display: inline-flex; align-items: center; }
+.ag-plink { padding: 0 4px; height: auto; }
+.ag-fix { padding: 0 14px 14px 58px; }
+.ag-on { display: inline-flex; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.ag-help { margin: 8px 2px 0; }
+.ag-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ag-list li { display: flex; align-items: center; gap: 8px; }
+.ag-list small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.al-chip[data-tone='off'] { color: var(--al-fg-muted); }
+.al-chip[data-tone='info'] { color: var(--al-fg-muted); }
+.al-am.lg { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; }
+.ag-p { margin: 0; }
