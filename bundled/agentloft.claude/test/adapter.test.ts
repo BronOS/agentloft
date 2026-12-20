@@ -117,7 +117,10 @@ Deno.test("version_gate_refuses_a_missing_flag", async () => {
   const s = standIn({ help: HELP.replace("--session-id", "--session") });
   const a = claudeAdapter(() => s.ctx);
   const d = await a.detect();
-  eq([d.installed, d.note?.includes("--session-id"), d.note?.includes("2.1.353")], [true, true, true]);
+  // The agent is shown failed with these words; installed stays true.
+  const unusable = (d as { unusable?: string }).unusable;
+  eq([d.installed, unusable?.includes("--session-id"), unusable?.includes("2.1.353")], [true, true, true]);
+  eq((await claudeAdapter(() => standIn().ctx).detect() as { unusable?: string }).unusable, undefined);
   let err: AgentloftError | undefined;
   try {
     await a.launch(INPUT);

@@ -117,10 +117,10 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
         efforts: f.efforts,
       };
       if (f.missing.length) {
-        return {
-          ...d,
-          note: "Claude Code " + f.version + " has no " + f.missing.join(", ") + ": update it (claude update).",
-        };
+        // Unusable until updated: core shows the agent as failed with these words.
+        const unusable = "Claude Code " + f.version + " has no " + f.missing.join(", ") +
+          ": update it (claude update).";
+        return { ...d, unusable } as Detected;
       }
       if (signedIn === false) return { ...d, note: "Not signed in: run claude, then sign in." };
       return d;

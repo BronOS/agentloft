@@ -126,7 +126,9 @@ Deno.test("detect: its calls, signed in, models", async () => {
 Deno.test("version_gate_refuses_a_missing_flag", async () => {
   const s = standIn({ help: HELP.replace("--no-daemon", "--daemon") });
   const a = codexAdapter(() => s.ctx);
-  eq((await a.detect()).note?.includes("--no-daemon"), true);
+  const unusable = ((await a.detect()) as { unusable?: string }).unusable;
+  eq(unusable?.includes("--no-daemon"), true, "the agent is shown failed with these words");
+  eq((await codexAdapter(() => standIn().ctx).detect() as { unusable?: string }).unusable, undefined);
   const e = await refusal(a.launch(INPUT));
   eq([e?.code, e?.reason, e?.message.includes("--no-daemon")], ["failed", "versionGate", true]);
   // A resume is checked against resume's own help.

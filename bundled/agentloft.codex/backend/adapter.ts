@@ -121,7 +121,10 @@ export function codexAdapter(ctxOf: () => Ctx): AgentAdapter {
         efforts: effortsOf(),
       };
       const gaps = [...new Set([...f.missing, ...f.resumeMissing])];
-      if (gaps.length) return { ...d, note: "Codex " + f.version + " has no " + gaps.join(", ") + ": update it." };
+      if (gaps.length) {
+        // Unusable until updated: core shows the agent as failed with these words.
+        return { ...d, unusable: "Codex " + f.version + " has no " + gaps.join(", ") + ": update it." } as Detected;
+      }
       if (signedIn === false) return { ...d, note: "Not signed in: run codex login." };
       return d;
     },
