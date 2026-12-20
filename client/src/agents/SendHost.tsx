@@ -3,7 +3,8 @@
 // became of it after Send comes from the daemon on this connection and is shown in the popover, once. A reload drops
 // the popover, not the send: the daemon keeps it and tells the plugin.
 
-import type { ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { ProtocolError } from '@agentloft/sdk/client.ts'
+import type { PluginErrorCode, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { toast } from '../ui/toast.tsx'
@@ -13,6 +14,25 @@ import { statusFromWire } from './status.ts'
 
 /** What a page hears: null when the text was sent; else why not. */
 export type SendAnswer = { code: string; reason?: string } | null
+/** The codes a page may hear (the plugin API's); a daemon error with another code is told as `fallback`. */
+const PAGE_CODES: ReadonlySet<string> = new Set(['refused', 'badParams', 'limited', 'failed', 'timeout', 'cancelled', 'unavailable'] satisfies PluginErrorCode[])
+
+function failure(e: unknown, fallback: string): { code: string; reason?: string } {
+  if (!(e instanceof ProtocolError) || !PAGE_CODES.has(e.code)) return { code: fallback }
+  return { code: e.code, ...(e.reason ? { reason: e.reason } : {}) }
+}
+
+/** Outcomes kept for a send whose answer has not come yet; every window hears every send's, so only the newest few. */
+const EARLY_MAX = 32
+
+export function keepEarly<T>(m: Map<string, T>, send: string, outcome: T): void {
+  m.set(send, outcome)
+  for (const old of m.keys()) {
+    if (m.size <= EARLY_MAX) break
+    m.delete(old)
+  }
+}
+
 export type AskSend = (placement: number, plugin: string, ask: { text?: string; to?: number }) => Promise<SendAnswer>
 
 /** How a view frame asks; null where there is no popover (a guest's window, Settings). */
@@ -80,7 +100,7 @@ export function SendHost({
         ? c.on('agents.outcome', (d) => {
             const a = now.current
             if (a?.send === d.send && a.sent) setAsking({ ...a, outcome: outcomeOf(d) })
-            else early.current.set(d.send, outcomeOf(d))
+            else keepEarly(early.current, d.send, outcomeOf(d))
           })
         : null
     }
@@ -115,7 +135,7 @@ export function SendHost({
       session.call('agents.sendText', { placement }).then(
         (r) => update(key, (x) => ({ ...x, text: r.text, send: r.send })),
         (e: unknown) => {
-          settle({ code: 'unavailable' })
+          settle(failure(e, 'unavailable'))
           toast(`${plugin} gave no text: ${why(e)}`, { error: true })
           setAsking((x) => (x?.key === key ? null : x))
         },
@@ -139,7 +159,7 @@ export function SendHost({
         update(a.key, (x) => ({ ...x, send: r.send, settle: null, outcome: x.outcome ?? got ?? { kind: 'waiting' } }))
       },
       (e: unknown) => {
-        a.settle?.({ code: 'refused' })
+        a.settle?.(failure(e, 'refused'))
         toast(`Not sent: ${why(e)}`, { error: true })
         setAsking((x) => (x?.key === a.key ? null : x))
       },

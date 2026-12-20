@@ -166,6 +166,35 @@ describe('approving a staged plugin', () => {
     }
   })
 
+  it('a first start from Settings, with no project open, still turns it on in every project', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = fakeApi()
+      render(
+        <ApproveDialog
+          staged={staged()}
+          project={null}
+          projects={projects}
+          api={f.api}
+          confirm={null}
+          firstStart="Claude Code"
+          onDone={() => {}}
+          onClose={() => {}}
+        />,
+      )
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Approve and start Claude Code' })))
+      expect(f.calls).toEqual([
+        ['approve', { stage: 'st1' }],
+        ['enable', 'reviewer', 'p1', true],
+        ['enable', 'reviewer', 'p2', true],
+        ['enable', 'reviewer', 'p3', true],
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('an update that asks for more shows what is new, and Not now discards the stage', () => {
     const o = open(
       staged({

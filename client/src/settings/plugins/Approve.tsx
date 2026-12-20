@@ -111,8 +111,9 @@ export function ApproveDialog({
         ...(approval ? { approval } : {}),
       })
       let done = r.plugin
-      if (!update && project && where === 'all') {
-        const rest = projects.filter((x) => x.id !== project.id)
+      // A first start turns it on everywhere, from a project or from Settings with none open.
+      if (!update && (project || firstStart) && where === 'all') {
+        const rest = projects.filter((x) => x.id !== project?.id)
         for (const x of rest) await api.enable(done.id, x.id, true)
         done = { ...done, on: [...new Set([...done.on, ...rest.map((x) => x.id)])] }
       }

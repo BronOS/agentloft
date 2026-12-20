@@ -2,7 +2,7 @@ import type { AgentInfo, PluginInfo, TabAgent } from '@agentloft/sdk/protocol.ge
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp, tab } from '../../test/app.tsx'
-import { AgentsSection, AgentsTail } from './AgentsSection.tsx'
+import { AgentsSection, AgentsTail, offWords } from './AgentsSection.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -108,5 +108,13 @@ describe('the Agents page’s mark in the Settings list', () => {
     const { container } = renderInApp(<AgentsTail />, { live: true, settings: {} as never, answer: (m) => (m === 'agents.list' ? { agents: [info()] } : undefined) })
     await flush()
     expect(container.textContent).toBe('')
+  })
+})
+
+describe('the words once an agent is off here', () => {
+  it('count its running agents, one or many, and say nothing of none', () => {
+    expect(offWords('Codex', 'harbor', 1)).toBe('Codex is off in harbor. Its 1 agent keeps running.')
+    expect(offWords('Codex', 'harbor', 2)).toBe('Codex is off in harbor. Its 2 agents keep running.')
+    expect(offWords('Codex', 'harbor', 0)).toBe('Codex is off in harbor.')
   })
 })

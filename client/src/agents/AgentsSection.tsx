@@ -101,7 +101,7 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
             const a = off.agent
             setOff(null)
             void call('plugin.enable', { plugin: a.plugin, project: project.id, on: false }).then(
-              () => toast(`${a.label} is off in ${project.name}. Its ${off.running.length} agents keep running.`),
+              () => toast(offWords(a.label, project.name, off.running.length)),
               () => {},
             )
           }}
@@ -124,4 +124,10 @@ export function AgentsTail(): ReactNode {
       <Status st="needs-you" label={title} />
     </span>
   )
+}
+
+/** What the toast says once an agent's plugin is off in a project. */
+export function offWords(label: string, project: string, running: number): string {
+  if (!running) return `${label} is off in ${project}.`
+  return `${label} is off in ${project}. Its ${running} ${running === 1 ? 'agent keeps' : 'agents keep'} running.`
 }

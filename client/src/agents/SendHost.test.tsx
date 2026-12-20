@@ -5,7 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { tab } from '../../test/app.tsx'
 import { App, type AppContext } from '../context.ts'
 import { fromSnapshot } from '../session/model.ts'
-import { SendHost, SendToAgent } from './SendHost.tsx'
+import { ProtocolError } from '@agentloft/sdk/client.ts'
+import { keepEarly, SendHost, SendToAgent } from './SendHost.tsx'
 
 afterEach(cleanup)
 beforeEach(() => vi.useFakeTimers())
@@ -109,6 +110,23 @@ describe('sending a page’s text to an agent', () => {
     expect(r.calls.at(-1)).toEqual({ method: 'agents.cancel', params: { send: 's1' } })
   })
 
+  it('the daemon’s own refusal of the plugin’s text reaches the page, with its reason', async () => {
+    const r = rig({ 'agents.sendText': new ProtocolError('limited', 'too many sends', 2000, undefined, 'sends') })
+    let heard: unknown
+    act(() => void r.ask(7, {}).then((e) => (heard = e)))
+    await flush()
+    expect(heard).toEqual({ code: 'limited', reason: 'sends' })
+  })
+
+  it('a refused send tells the page the daemon’s code', async () => {
+    const r = rig({ 'agents.send': new ProtocolError('limited', 'too many sends', 2000) })
+    let heard: unknown
+    act(() => void r.ask(7, { text: 'x', to: 1 }).then((e) => (heard = e)))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to webhooks' })))
+    expect(heard).toEqual({ code: 'limited' })
+  })
+
   it('a sixth ask in a minute from one view is limited', async () => {
     const r = rig()
     const heard: unknown[] = []
@@ -117,5 +135,14 @@ describe('sending a page’s text to an agent', () => {
     expect(heard).toContainEqual({ code: 'limited' })
     // Each newer ask replaced the one before: those heard cancelled.
     expect(heard.filter((e) => JSON.stringify(e) === '{"code":"cancelled"}')).toHaveLength(4)
+  })
+})
+
+describe('outcomes heard before their send’s answer', () => {
+  it('keeps only the newest few', () => {
+    const m = new Map<string, number>()
+    for (let i = 0; i < 100; i++) keepEarly(m, `s${i}`, i)
+    expect(m.size).toBe(32)
+    expect(m.has('s99') && !m.has('s0')).toBe(true)
   })
 })
