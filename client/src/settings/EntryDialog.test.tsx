@@ -134,6 +134,7 @@ const settings: Settings = {
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
   pluginKeys: [],
+  newTabDismissed: [],
 }
 const answer = (m: string) => (m === 'agents.list' ? { agents } : undefined)
 

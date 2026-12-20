@@ -33,6 +33,7 @@ const settings: Settings = {
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
   pluginKeys: [],
+  newTabDismissed: [],
 }
 
 /** Opens the Edit dialog of the entry at `at` in the list. */
