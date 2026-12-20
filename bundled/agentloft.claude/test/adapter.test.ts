@@ -1,7 +1,7 @@
 // The adapter over a stand-in ctx: the CLI's answers are scripted per argv (each call counted, capped), the store is
 // a map. What it checks: detect's calls, the version gate and its cache, launch and resume, the kept reply.
 
-import { claudeAdapter } from "../backend/adapter.ts";
+import { claudeAdapter, signedInOf } from "../backend/adapter.ts";
 import type { AgentInfo, Ctx, HookInput, LaunchInput } from "agentloft:plugin";
 import { AgentloftError } from "agentloft:plugin";
 
@@ -240,4 +240,12 @@ Deno.test("a hook answers its status even when the store fails", async () => {
   eq(await a.onHook(hook("Stop", { last_assistant_message: "x" })), { status: "waiting" });
   eq(await a.onHook(hook("PreToolUse", { tool_name: "AskUserQuestion" })), { status: "needsYou" });
   await settle();
+});
+
+Deno.test("signed_in_is_unknown_unless_the_cli_says", () => {
+  // An older CLI without the subcommand exits non-zero with a usage error: that says nothing about the sign-in.
+  eq(signedInOf(1, "error: unknown command 'auth'\n"), undefined);
+  eq(signedInOf(1, "Not logged in. Run claude to sign in.\n"), false);
+  eq(signedInOf(0, JSON.stringify({ loggedIn: false })), false);
+  eq(signedInOf(0, JSON.stringify({ loggedIn: true })), true);
 });

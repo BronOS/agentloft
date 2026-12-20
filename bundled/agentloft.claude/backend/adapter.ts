@@ -48,7 +48,8 @@ export function signedInOf(code: number | null, out: string): boolean | undefine
   }
   if (/\bnot (logged|signed) in\b/i.test(out)) return false;
   if (/\b(logged|signed) in\b/i.test(out)) return true;
-  return code !== null && code !== 0 ? false : undefined;
+  // A non-zero exit alone may be a usage error from a CLI without the subcommand: unknown, never signed out.
+  return undefined;
 }
 
 export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
