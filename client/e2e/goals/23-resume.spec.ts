@@ -94,9 +94,9 @@ test('after a crash the agent left running is ended before its session resumes',
   // Watch, while the daemon dies and comes back, when the old run ends and when the resumed one starts.
   let oldGone: number | undefined
   let newUp: number | undefined
-  let watching = true
+  const watching = { on: true }
   const watch = (async () => {
-    while (watching && (oldGone === undefined || newUp === undefined)) {
+    while (watching.on && (oldGone === undefined || newUp === undefined)) {
       const now = performance.now()
       if (oldGone === undefined && !alive(old!)) oldGone = now
       if (newUp === undefined && standInPids(daemon, session).length > 1) newUp = now
@@ -107,7 +107,7 @@ test('after a crash the agent left running is ended before its session resumes',
   // Killed by the daemon, not by the crash: still there just after it.
   const client = await owner()
   await untilStatus(client, t, 'waiting', 30_000)
-  watching = false
+  watching.on = false
   await watch
   expect(oldGone, 'the old run ended').toBeDefined()
   expect(newUp, 'the session resumed').toBeDefined()
