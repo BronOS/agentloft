@@ -43,6 +43,10 @@ pub struct Detected {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note: Option<String>,
+    /// Installed but cannot be used, in the adapter's words (an update it needs): the agent shows as failed with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unusable: Option<String>,
 }
 
 /// What an adapter turns into a command line: the person's choice and the places core prepared.
