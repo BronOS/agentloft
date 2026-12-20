@@ -525,7 +525,7 @@ async fn an_agent_launch_is_resolved_as_the_plugin_s_programs_are() {
     tokio::time::timeout(LIMIT, async {
         let r = rig();
         let record = r.fake.state.plugins.registry.record(&PluginId(APP.into())).unwrap();
-        let grant = RunGrant::of(&r.fake.state, &record, &ProjectId("p1".into()), None).await;
+        let grant = RunGrant::of(&r.fake.state, &record).await;
         let ok = check(vec!["sh".into(), "-c".into(), "true".into()], Default::default(), &grant).unwrap();
         assert!(std::path::Path::new(&ok.argv[0]).is_absolute() && ok.argv[0].ends_with("sh"), "{:?}", ok.argv);
         let tool = r.dir.path().join("project/tool");

@@ -5,11 +5,10 @@
 //! the terminal's token and the adapter's home after these checks, so an adapter can set neither. A refusal names the
 //! program, a flag or a variable, never a value: an adapter may put a key in either.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use agentloft_protocol::{AdapterLaunch, HomeFile, ProjectId, SessionId};
+use agentloft_protocol::{AdapterLaunch, HomeFile, SessionId};
 
 use crate::handlers::plugin::processes::{fenced, setting_programs};
 use crate::plugins::ports::HostKey;
@@ -29,29 +28,41 @@ pub const MAX_ENV_BYTES: usize = 32 * 1024;
 pub const DANGEROUS_FLAGS: [&str; 3] =
     ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"];
 
-/// What an adapter may start: its approved run list, the programs its settings grant (key and program, as the
-/// owner saved them), the login shell's PATH, the folders no program may run from, and the variable core sets to the
-/// adapter's home (if it has one).
-#[derive(Debug, Clone, Default)]
+/// What an adapter may start: its approved run list, the programs its settings grant, the login shell's PATH, the
+/// folders no program may run from, and the variable core sets to the adapter's home (if it has one).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunGrant {
+    /// `capabilities.run`.
     pub run: Vec<String>,
-    pub granted: Vec<(String, String)>,
-    pub path: OsString,
+    /// Programs its settings name, as the owner saved them: those of a `$setting:<key>` its run list names.
+    pub settings: Vec<PathBuf>,
+    /// The login shell's PATH.
+    pub login_path: Vec<PathBuf>,
+    /// The folders no program may run from (every project, the plugin's data, a folder it may write).
     pub fenced: Vec<PathBuf>,
+    /// The variable its manifest's `home.env` names: core sets it, the adapter never does.
     pub home_env: Option<String>,
 }
 
 impl RunGrant {
-    /// What `record`'s adapter may start for an agent in `project`: the same run list, setting grants, PATH and
-    /// fenced folders its own programs get (an adapter is an app plugin; its settings in `project`, else the app's).
-    pub async fn of(s: &State, record: &PluginRecord, project: &ProjectId, home_env: Option<String>) -> RunGrant {
+    /// What `record`'s adapter may start: the same run list, setting grants (the app's: an adapter is an app plugin),
+    /// PATH and fenced folders its own programs get, and its home's variable.
+    pub async fn of(s: &State, record: &PluginRecord) -> RunGrant {
+        let run = record.manifest.capabilities.run.clone();
+        let named: BTreeSet<&str> = run.iter().filter_map(|e| e.strip_prefix("$setting:")).collect();
         let key = HostKey { plugin: record.id.clone(), project: None };
+        let settings = setting_programs(s, &key, None)
+            .into_iter()
+            .filter(|(k, _)| named.contains(k.as_str()))
+            .map(|(_, program)| PathBuf::from(program))
+            .collect();
+        let home_env = record.manifest.contributes.agent.as_ref().and_then(|a| a.home.as_ref()).map(|h| h.env.clone());
         RunGrant {
-            run: record.manifest.capabilities.run.clone(),
-            granted: setting_programs(s, &key, Some(project)),
-            path: s.plugins.work.base_env().await.path.clone(),
+            settings,
+            login_path: std::env::split_paths(&s.plugins.work.base_env().await.path).collect(),
             fenced: fenced(s, record),
             home_env,
+            run,
         }
     }
 }
@@ -156,19 +167,19 @@ fn dangerous(arg: &str) -> Option<&'static str> {
 }
 
 /// The program's real path, if the run list names it: a name on the login PATH, an absolute entry as it is; a
-/// `$setting:<key>` entry covers the program that key's saved value grants.
+/// `$setting:<key>` entry covers the programs its settings grant.
 fn resolve(program: &str, run: &RunGrant) -> Result<PathBuf, Refusal> {
-    let listed = run.run.iter().any(|e| match e.strip_prefix("$setting:") {
-        Some(key) => run.granted.iter().any(|(k, p)| k == key && p == program),
-        None => e == program,
-    });
+    let by_setting = run.run.iter().any(|e| e.starts_with("$setting:"));
+    let listed = run.run.iter().any(|e| e == program)
+        || (by_setting && run.settings.iter().any(|p| p.as_os_str() == std::ffi::OsStr::new(program)));
     if !listed {
         return Err(Refusal::NotListed(program.to_string()));
     }
     let found = if Path::new(program).is_absolute() {
         absolute(Path::new(program), &run.fenced)
     } else {
-        which(program, &entries(&run.path, &run.fenced), &run.fenced)
+        let path = std::env::join_paths(&run.login_path).unwrap_or_default();
+        which(program, &entries(&path, &run.fenced), &run.fenced)
     };
     found.ok_or_else(|| Refusal::NotFound(program.to_string()))
 }
