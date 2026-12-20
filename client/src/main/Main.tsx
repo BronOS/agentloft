@@ -17,6 +17,8 @@ import { toast, Toasts } from '../ui/toast.tsx'
 import { SendHost } from '../agents/SendHost.tsx'
 import { WindowNeedsYou } from '../agents/WindowNeedsYou.tsx'
 import { entriesFor } from './entries.ts'
+import { useAgents } from './agents.ts'
+import { firstReady } from '../agents/menuAgents.ts'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
@@ -63,6 +65,7 @@ function viewOf(first: Layout, start: number | null, restore?: Restore): { view:
 export function Main({ route }: { route: { project?: string; terminal?: number; view?: number } }) {
   const app = useApp()
   const { session, model, guest } = app
+  const agents = useAgents()
   // A guest sees the one project shared with it, whether or not the host has it open.
   const { project, tab } = guest ? guestSelection(model, route.terminal, route.view) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
@@ -372,9 +375,14 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   // One set of places for frames per page; a guest's frames are its tab row's views only.
   const [hosts] = useState(() => new Hosts())
   const windowViews = useMemo(() => windowPlacements(layout, guest), [layout, guest])
-  // "Send to agent" with no agent here offers the New tab menu's first agent entry.
-  const firstAgent = project && !guest ? entriesFor(model.settings?.newTabMenu ?? [], project.id).find((e) => e.launch.kind === 'agent') : undefined
-  const startAgent = firstAgent ? { label: `Start ${firstAgent.label}`, run: () => void win.actions.openEntry(firstAgent.id) } : null
+  // "Send to agent" with no agent here offers the first agent that can start here (an entry of the New tab menu, or an
+  // installed adapter's agent that has none yet).
+  const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
+  const firstAgent = project && !guest ? firstReady(entries, agents, model.plugins, project.id) : undefined
+  const listed = !!firstAgent && entries.some((e) => e.id === firstAgent.id)
+  const startAgent = firstAgent
+    ? { label: `Start ${firstAgent.label}`, run: () => void (listed ? win.actions.openEntry(firstAgent.id) : win.actions.open(firstAgent.launch, { title: firstAgent.label })) }
+    : null
 
   return (
     <WinContext.Provider value={win}>

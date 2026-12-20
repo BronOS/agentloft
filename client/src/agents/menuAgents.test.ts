@@ -1,6 +1,6 @@
 import type { AgentInfo, MenuEntry } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
-import { unlisted } from './menuAgents.ts'
+import { firstReady, unlisted } from './menuAgents.ts'
 
 const agent = (id: string, plugin: string, state: AgentInfo['state'] = 'ready'): AgentInfo =>
   ({ id, plugin, label: id.toUpperCase(), mark: id[0]!.toUpperCase(), state, refuses: [], isolated: false, replies: false, models: [], efforts: [] }) as AgentInfo
@@ -27,5 +27,23 @@ describe('agents the New tab menu has no entry for', () => {
   it('skip an agent whose plugin is off here, and come to nothing before the list arrives', () => {
     expect(unlisted([], agents, plugins, 'p1').map((e) => e.label)).not.toContain('KITE')
     expect(unlisted([], null, plugins, 'p1')).toEqual([])
+  })
+})
+
+describe('the agent the Send popover offers to start', () => {
+  const plugins = [{ id: 'test.agent', on: ['p1'] }, { id: 'agentloft.codex', on: [] }]
+  const qa = agent('qa', 'test.agent')
+  const codex = agent('codex', 'agentloft.codex')
+
+  it('is the first entry whose agent can start here, past one with no plugin and one off here', () => {
+    const got = firstReady([entry('c', 'claude'), entry('x', 'codex'), entry('q', 'qa')], [qa, codex], plugins, 'p1')
+    expect(got?.launch).toEqual({ kind: 'agent', agent: 'qa' })
+    expect(got?.id).toBe('q')
+  })
+
+  it('else an agent ready here with no entry yet, else the first agent entry as it is', () => {
+    expect(firstReady([entry('c', 'claude')], [qa], plugins, 'p1')?.launch).toEqual({ kind: 'agent', agent: 'qa' })
+    expect(firstReady([entry('c', 'claude')], [], plugins, 'p1')?.id).toBe('c')
+    expect(firstReady([], [], plugins, 'p1')).toBeUndefined()
   })
 })
