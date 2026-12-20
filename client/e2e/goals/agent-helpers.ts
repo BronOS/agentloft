@@ -107,6 +107,12 @@ export async function installAgentPlugins(
   await trusted.call('plugin.settings.grant', { plugin: AGENT, key: 'agent', value: STAND_IN })
   const project = projects[0]
   if (project) await setAdapter(trusted, project, 'standIn', { state: daemon.standInState, flags: opts.flags ?? [] })
+  // Until its adapter has listed the models, an agent started with one is refused (the model is not in its list).
+  const listed = async () => {
+    const qa = (await trusted.call('agents.list', {})).agents.find((a) => a.id === QA)
+    return `${qa?.state ?? 'missing'} ${qa?.models?.length ?? 0} models`
+  }
+  await expect.poll(listed, { message: 'the test agent is ready with its models', timeout: 20_000 }).toMatch(/^ready [1-9]/)
   return { agent, sender }
 }
 
