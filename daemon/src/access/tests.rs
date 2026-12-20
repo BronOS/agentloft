@@ -297,7 +297,8 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 !isolated && matches!(origin, AgentOrigin::Owner | AgentOrigin::Plugin(_) | AgentOrigin::Agent(_));
             match cap {
                 Capability::Connected | Capability::AgentHook => true,
-                Capability::CommandRun => unbound,
+                // A guest's work runs commands as that guest; the command handler narrows it to the guest's closure.
+                Capability::CommandRun => unbound || matches!(origin, AgentOrigin::Guest { .. }),
                 Capability::OverlayOpen => unbound && target_project == Some(project),
                 Capability::FrameEdit => {
                     unbound
@@ -1255,26 +1256,108 @@ fn a_claimed_tab_without_origin_is_refused() {
     assert_eq!(by(by_agent(2)), agent_from(1, "p1", false, AgentOrigin::Agent(TerminalId(2))));
     let from_guest = by(Identity::Guest { id: GuestId("g1".into()) });
     assert_eq!(from_guest, agent_from(1, "p1", true, a_guest_origin()));
-    assert!(!allows(&from_guest, Capability::CommandRun, &R::None));
+    assert!(!allows(&from_guest, Capability::OverlayOpen, &project("p1")));
 }
 
-/// A guest's tab carries no agent until its part is projected field by field.
+/// An isolated agent, or one a guest's work started, opens no overlay and edits no frame, even in its own project and
+/// on its own tab: nothing it does reaches past its terminal. A guest's agent runs commands only as that guest (the
+/// handler narrows it); one of no known origin runs none.
 #[test]
-fn a_guest_gets_no_agent_before_projection() {
-    use agentloft_protocol::{AgentId, AgentStatus, TabAgent};
-    let mut tab = tab(1, "p1");
-    tab.agent = Some(TabAgent {
-        agent: AgentId("x".into()),
-        label: "X".into(),
-        mark: "X".into(),
-        model: Some("M".into()),
-        status: AgentStatus::Busy,
-        isolated: false,
-        adapter: Some(pid("a")),
-        effort: None,
-        why: None,
-        queued: 2,
-        fresh_offer: false,
-    });
-    assert!(guest_tab(&tab).agent.is_none());
+fn an_isolated_agent_opens_no_overlay() {
+    let own = placed(1, "p1", Place::Main, Identity::LocalShell);
+    let opened = placed(5, "p1", Place::Overlay, by_agent(1));
+    for who in [
+        agent_from(1, "p1", true, AgentOrigin::Owner),
+        agent_from(1, "p1", true, AgentOrigin::Plugin(pid("a"))),
+        agent_from(1, "p1", true, AgentOrigin::Agent(TerminalId(2))),
+        agent_from(1, "p1", true, a_guest_origin()),
+        agent_from(1, "p1", false, a_guest_origin()),
+        agent_from(1, "p1", true, AgentOrigin::Unknown),
+        agent_from(1, "p1", false, AgentOrigin::Unknown),
+    ] {
+        assert!(!allows(&who, Capability::OverlayOpen, &project("p1")), "{who:?}");
+        assert!(!allows(&who, Capability::FrameEdit, &own), "{who:?}");
+        assert!(!allows(&who, Capability::FrameEdit, &opened), "{who:?}");
+        assert!(allows(&who, Capability::AgentHook, &R::None), "{who:?} still reports its status");
+        let Grant::Agent { origin, .. } = &who else { unreachable!() };
+        let as_guest = matches!(origin, AgentOrigin::Guest { .. });
+        assert_eq!(allows(&who, Capability::CommandRun, &R::None), as_guest, "{who:?}");
+    }
+    assert!(allows(&agent(1, "p1"), Capability::OverlayOpen, &project("p1")), "the owner's agent");
+    assert!(allows(&agent(1, "p1"), Capability::FrameEdit, &opened), "the owner's agent, on a tab it opened");
+}
+
+fn any_agent() -> impl Strategy<Value = agentloft_protocol::TabAgent> {
+    use agentloft_protocol::{AgentId, AgentNote, AgentStatus, TabAgent};
+    let status = prop_oneof![
+        Just(AgentStatus::Starting),
+        Just(AgentStatus::Busy),
+        Just(AgentStatus::Waiting),
+        Just(AgentStatus::NeedsYou),
+        Just(AgentStatus::Exited),
+        Just(AgentStatus::Unknown),
+    ];
+    let why = prop::option::of(prop_oneof![
+        Just(AgentNote::NoAdapter),
+        Just(AgentNote::AdapterFailed),
+        Just(AgentNote::ResumeFailed),
+        Just(AgentNote::NoSession),
+        Just(AgentNote::GuestStarted),
+        Just(AgentNote::WaitingForDraft),
+    ]);
+    (
+        ("[a-z]{1,8}", "[A-Za-z ]{1,12}", "[A-Z]{1,2}", prop::option::of("[a-z0-9.-]{1,12}"), status),
+        (
+            any::<bool>(),
+            prop::option::of("[a-z.]{1,10}"),
+            prop::option::of("[a-z]{1,6}"),
+            why,
+            any::<u16>(),
+            any::<bool>(),
+        ),
+    )
+        .prop_map(
+            |((agent, label, mark, model, status), (isolated, adapter, effort, why, queued, fresh_offer))| TabAgent {
+                agent: AgentId(agent),
+                label,
+                mark,
+                model,
+                status,
+                isolated,
+                adapter: adapter.map(PluginId),
+                effort,
+                why,
+                queued,
+                fresh_offer,
+            },
+        )
+}
+
+proptest! {
+    /// A guest sees which agent a tab runs, its mark, its model and its status, and nothing else of it: never its
+    /// adapter, effort, notes, queue, fresh-start offer or whether it is isolated.
+    #[test]
+    fn a_guest_sees_only_the_agent_s_public_fields(agent in any_agent()) {
+        use agentloft_protocol::TabAgent;
+        let mut owner_s = tab(1, "p1");
+        owner_s.agent = Some(agent.clone());
+        let seen = guest_tab(&owner_s).agent.expect("a guest sees that the tab runs an agent");
+        let public = TabAgent {
+            agent: agent.agent.clone(),
+            label: agent.label.clone(),
+            mark: agent.mark.clone(),
+            model: agent.model.clone(),
+            status: agent.status,
+            isolated: false,
+            adapter: None,
+            effort: None,
+            why: None,
+            queued: 0,
+            fresh_offer: false,
+        };
+        prop_assert_eq!(seen, public);
+        let mut plain = tab(1, "p1");
+        plain.agent = None;
+        prop_assert!(guest_tab(&plain).agent.is_none());
+    }
 }
