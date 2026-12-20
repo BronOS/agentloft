@@ -132,7 +132,7 @@ pub struct GateView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Busy;
 
-mod gate;
+pub mod gate;
 pub use gate::{AgentLine, BadSend, Gate, GatePorts, Keys, Line, Sent};
 
 // ---- what a start builds --------------------------------------------------------------------------------------
