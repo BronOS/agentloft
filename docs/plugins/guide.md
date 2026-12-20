@@ -196,10 +196,9 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 - **`latestReply(terminal)`** is the agent's last answer as Markdown, from its adapter, or `null`.
 - **An agent running your command** arrives as `From` with principal `agent` and its terminal. When the agent was
   started from a guest's work, `from.guest` is set for the agent's whole life: treat the call as that guest's.
-- **An agent that runs shell commands can act as you in agentloft**, as it can anywhere on your machine: a process
-  that double-forks out of its terminal's session reads as the local shell, and `<data>/local-token` signs in as the
-  owner. agentloft never widens what an agent is given, but it does not contain an agent that runs as you: isolated
-  mode and the CLIs' own sandboxes are the boundary (ADR 0034).
+- **An agent that runs shell commands can act as you in agentloft**, as it can on your machine (a double fork out of
+  its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the
+  CLIs' own sandboxes are the boundary (ADR 0034).
 
 ## Writing an adapter
 
@@ -281,16 +280,16 @@ export default definePlugin({
 
 **The home**, when your CLI reads its config from one folder: core builds it per terminal under
 `<data>/agents/<adapter>/homes/<terminal>/`, outside your plugin's reach, and points `env` at it. Each `link` is a link
-to the person's file; each `copy` is that file byte for byte (a regular file of at most 1 MiB); `skills` names the
-subfolder that gets the skill folder. An isolated run gets the links only. `homeFiles` (`{ name, text }`, at most 16
-and 256 KiB, relative names of at most 3 parts) add to it: a linked name is refused; a copied `.toml` is merged as TOML
-(your value wins on a key, and a table of yours whose key names a path in the home replaces the copy's whole; a copy
-that does not parse refuses the start, with words for the person); another copied
-name gets your text appended; any other name is created, 0600. Core re-makes only these names at each start and
-keeps what the CLI writes there, so its sessions survive a resume; the home goes when the tab closes. `input.home`
-gives you the path before it is built, its real path, for config that must name it. Before the merge, core re-roots
-a copied `.toml`'s keys that name a path under the person's folder to the home, so a CLI that keys trust by path
-(Codex's hooks) keeps the person's trust (ADR 0038).
+to the person's file; each `copy` is that file byte for byte (a regular file of at most 1 MiB; a `.toml`'s keys naming
+the person's folder are re-rooted, below); `skills` names the subfolder that gets the skill folder. An isolated run gets
+the links only. `homeFiles` (`{ name, text }`, at most 16 and 256 KiB, relative names of at most 3 parts) add to it: a
+linked name is refused; a copied `.toml` is merged as TOML (your value wins on a key, and a table of yours whose key
+names a path in the home replaces the copy's whole; a copy that does not parse refuses the start, with words for the
+person); another copied name gets your text appended; any other name is created, 0600. Core re-makes only these names at
+each start and keeps what the CLI writes there, so its sessions survive a resume; the home goes when the tab closes.
+`input.home` gives you the path before it is built, its real path, for config that must name it. Before the merge, core
+re-roots a copied `.toml`'s keys that name a path under the person's folder to the home, so a CLI that keys trust by
+path (Codex's hooks) keeps the person's trust (ADR 0038).
 
 **Skills**: core copies the `SKILL.md` folders of the plugins on in the project into one folder per adapter and
 project (`<hash>/agentloft/skills/<plugin>.<skill>/`) and passes it as `input.skills`. Give it to your CLI as it takes

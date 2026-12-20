@@ -41,9 +41,11 @@ holds half a sentence would merge with it and submit both.
   clears it too.
 
 ## Consequences
-A person who types a few letters and walks away holds the queue until they submit or clear the line; the tab shows
-it. The bit is judged from bytes, not from the agent's screen: a prompt that clears its line by a key the rule does
-not know keeps the texts waiting until the next Enter, Ctrl-C or Ctrl-U. Rooms (Step 3.5) deliver through the same
-gate, so the room mark's paste also waits for an empty line (ADR 0016). Tests: the gate's property tests and
-`reports_never_set_the_draft`, `only_text_and_paste_set_the_draft`, `a_draft_waits` (`daemon/src/agents/gate_tests.rs`),
-the lock in `daemon/src/viewers.rs` (a key and a delivery never interleave), and goal 24.
+A person who types a few letters and walks away holds the queue until they submit or clear the line; the tab shows it.
+The bit is judged from bytes, not from the agent's screen: a prompt that clears its line by a key the rule does not know
+keeps the texts waiting until the next Enter, Ctrl-C or Ctrl-U. Rooms (Step 3.5) deliver through the same gate, so the
+room mark's paste also waits for an empty line (ADR 0016). Tests: the gate's property tests and
+`reports_never_set_the_draft`, `only_text_and_paste_set_the_draft`, `a_draft_waits`,
+`the_line_hears_when_the_agent_needs_you` (`daemon/src/agents/gate_tests.rs`),
+`keys_that_answer_the_agent_make_no_draft` and the lock in `daemon/src/viewers.rs` (a key and a delivery never
+interleave), and goal 24.

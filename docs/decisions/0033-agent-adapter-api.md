@@ -27,11 +27,12 @@ refuses on top of its own `/ ! # &` (an adapter adds, never removes); `isolated`
 
 **The home**, `home: { env, link?, copy?, skills? }`: core builds one folder per terminal,
 `<data>/agents/<adapter>/homes/<terminal>/` (0700), outside every plugin's fence, and sets `env` to it. `link` and
-`copy` are at most 8 paths each under `~/`; each lands at the home's top by its last name. A link points at the
-person's file; a copy reads a regular file of at most 1 MiB, byte for byte. `skills` names the subfolder that gets
-core's skill folder. At each launch and resume core re-makes only the names it owns (temp name, then rename) and
-leaves what the CLI wrote, so a session survives; the home goes when the tab closes, and homes of tabs no longer
-kept are swept at start. A missing source is skipped and logged. An isolated run gets links only.
+`copy` are at most 8 paths each under `~/`; each lands at the home's top by its last name. A link points at the person's
+file; a copy reads a regular file of at most 1 MiB, byte for byte but for a `.toml`'s re-rooted keys (ADR 0038).
+`skills` names the subfolder that gets core's skill folder. At each launch and resume core re-makes only the names it
+owns (temp name, then rename) and leaves what the CLI wrote, so a session survives; the home goes when the tab closes,
+and homes of tabs no longer kept are swept at start. A missing source is skipped and logged. An isolated run gets links
+only.
 
 **The backend**, `definePlugin({ agent: { detect, launch, resume, onHook, trusted, latestReply? } })`:
 - `detect()` (10 s) → installed, version, signed in, models, efforts, a note, or `unusable` with words. Core caches
@@ -47,9 +48,9 @@ kept are swept at start. A missing source is skipped and logged. An isolated run
   copy gets the text appended, any other name is created 0600. There is no separate setup call.
 - `onHook({ event, payload?, cut?, terminal, sessionId?, project })` → `{ status?, sessionId?, title? }`. No text
   field: nothing an adapter writes reaches the agent through a hook. An adapter reports only `busy`, `waiting` or
-  `needsYou`; any other word is ignored and logged once. A subagent's events change no status, except its questions
-  to the person (a permission request, an elicitation, a question tool): `needsYou`, then `busy` at that subagent's
-  next tool use.
+  `needsYou`; any other word is ignored and logged once. The bundled adapters ignore a subagent's events, except its
+  questions to the person (Claude: a permission request, an elicitation, AskUserQuestion; Codex: a permission
+  request), which they report as `needsYou`, then `busy` at that subagent's next tool use.
 - `trusted(folder)` (2 s) → whether the agent's own config trusts the folder; asked only before an isolated start
   (ADR 0035). An error or no answer is no.
 - `latestReply({ sessionId, terminal })` (5 s) → `{ markdown, at, turnId } | null`. Its source is the Stop hook's

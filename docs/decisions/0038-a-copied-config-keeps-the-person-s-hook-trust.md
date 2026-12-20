@@ -31,8 +31,6 @@ The gate's first paste lands in that picker, and the person's own hooks stop run
   the person's hooks stop running.
 - **`--dangerously-bypass-hook-trust`** (not chosen): it trusts every hook, also those the person never trusted, and
   core refuses the flag.
-- **Re-key only `hooks.state`** (not chosen): core would parse Codex's own tables by name. Re-rooting every key under
-  the copied folder needs no knowledge of Codex beyond "a key may name a path".
 
 ## Consequences
 A Codex tab runs the hooks the person trusted at home and asks about the rest as their own Codex does. A table key that
