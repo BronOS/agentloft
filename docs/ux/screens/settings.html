@@ -216,6 +216,11 @@ S.schemes ??= { mac: 'cmd', other: 'ctrl' }
 S.grants ??= { languageServer: 'typescript-language-server', folder: '~/notes' }
 S.grants.imapHost ??= 'imap.example.org'; S.grants.smtpHost ??= 'smtp.example.org'
 S.keys ??= { quick: 'C+`', lazygit: 'A+M+G', pnpm: 'M+J' }
+// Step 3.4: the bundled plugins are always installed, and an adapter's on/off here follows the URL's state (?codex=off).
+for (const p of M.plugins.filter((x) => x.bundled || x.id === 'example.kite')) if (!S.installed.includes(p.id)) { S.installed.push(p.id); S.on[p.id] = [...p.on] }
+if (!M.plugins.some((x) => x.id === 'example.kite')) S.installed = S.installed.filter((id) => id !== 'example.kite')
+for (const a of M.adapters.filter((x) => x.state !== 'absent')) { const on = new Set(S.on[a.plugin] || []); a.state === 'off' ? on.delete(PROJ.id) : on.add(PROJ.id); S.on[a.plugin] = [...on] }
+const ADAPTER_OF = (pluginId) => M.adapters.find((a) => a.plugin === pluginId && a.state !== 'absent')
 
 // ── Keys (Step 3.2). Chords are written as M (⌘), C (Ctrl), A (Alt/⌥), S (Shift) and the key, joined by +.
 // A scheme is a whole table, not "replace ⌘ with Ctrl" (design §8). In a browser, a key the browser keeps gets Alt
@@ -330,7 +335,7 @@ function openTurnOff(a) {
     tabs.length ? h('ul', { class: 'ag-list' }, tabs.map((t) => h('li', {}, status(t.status), h('b', {}, t.title), h('small', {}, t.model)))) : null,
     tabs.length && a.id === 'codex' ? notice({ tone: 'warn', title: '1 text waiting for “api docs” is dropped', text: 'Mail sent it; Mail is told it was not delivered.' }) : null,
     h('p', { class: 'al-help', style: { margin: 0 } }, `Its entries stay in the + menu, saying “off here”. Other projects are not changed.`))
-  offDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => offDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { offDlg.close(); a.state = 'off'; toast(`${a.name} is off in ${PROJ.name}. Its ${tabs.length} agents keep running.`); route() } }, 'Turn off'))
+  offDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => offDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { offDlg.close(); a.state = 'off'; toggleOn(a.plugin, false); toast(`${a.name} is off in ${PROJ.name}. Its ${tabs.length} agents keep running.`); route() } }, 'Turn off'))
   offDlg.showModal()
 }
 const agApproveDlg = dialog({ id: 'agapprove', title: '', wide: 480, body: [], foot: [] })
@@ -428,18 +433,18 @@ const PAGES = {
       const w = AG_WORDS[a.state]
       const chip = h('span', { class: 'al-chip', 'data-tone': w.tone }, w.tone === 'ok' ? h('span', { class: 'al-st', 'data-st': 'waiting' }) : w.tone === 'warn' ? icon('warn') : w.tone === 'off' ? icon('power') : icon('info'), w.chip)
       const check = h('button', { class: 'al-small', onclick: () => checkAgain(a, check) }, 'Check again')
-      const on = sw(`on-${a.id}`, a.state !== 'off', (ev) => { if (!ev.target.checked) { ev.target.checked = true; openTurnOff(a) } else { a.state = 'ready'; toast(`${a.name} is on in ${PROJ.name}`); route() } }, `${a.name}: on in ${PROJ.name}`)
+      const on = sw(`on-${a.id}`, a.state !== 'off', (ev) => { if (!ev.target.checked) { ev.target.checked = true; openTurnOff(a) } else { a.state = 'ready'; toggleOn(a.plugin, true); toast(`${a.name} is on in ${PROJ.name}`); route() } }, `${a.name}: on in ${PROJ.name}`)
       const fix = {
         missing: () => notice({ tone: 'warn', title: `${a.name} is not installed on this computer`, text: [`Nothing named `, h('code', {}, a.program), ` on your PATH. Install it the way ${a.name} says, then Check again. Its entries stay in the + menu, saying “not installed”.`], actions: [{ label: 'Check again', primary: true, onclick: () => checkAgain(a) }] }),
         signin: () => notice({ tone: 'warn', title: `${a.name} is not signed in`, text: `Start it, and it asks you to sign in in its own tab, as it would in a terminal. agentloft keeps no key for it.`, actions: [{ label: `Start ${a.name} to sign in`, primary: true, onclick: () => (location.href = `main.html${location.search}${location.search ? '&' : '?'}signin=${a.id}`) }, { label: 'Check again', onclick: () => checkAgain(a) }] }),
-        off: () => notice({ tone: 'off', title: `The ${a.name} plugin is off in ${PROJ.name}`, text: `Its agent cannot start here, and tabs it started keep running with no status.`, actions: [{ label: `Turn ${a.name} on here`, primary: true, onclick: () => { a.state = 'ready'; route() } }] }),
+        off: () => notice({ tone: 'off', title: `The ${a.name} plugin is off in ${PROJ.name}`, text: `Its agent cannot start here, and tabs it started keep running with no status.`, actions: [{ label: `Turn ${a.name} on here`, primary: true, onclick: () => { a.state = 'ready'; toggleOn(a.plugin, true); route() } }] }),
         approve: () => notice({ tone: 'info', title: `${a.name} is bundled and not approved yet`, text: `It is in the + menu already. The first time you start it, you see what its plugin may do and approve it once.`, actions: [{ label: 'Review and approve…', onclick: () => openAgentApprove(a) }] })
       }[a.state]
       const plug = a.bundled ? `${a.name} plugin ${a.version}, bundled with agentloft` : `${a.name} plugin ${a.version} by ${a.by}, from the index`
       return h('div', { class: `ag-row${focus === a.id ? ' focus' : ''}`, id: `ag-${a.id}`, tabindex: focus === a.id ? '-1' : null },
         h('div', { class: 'dev-row', 'data-find': a.name },
           h('span', { class: 'al-am lg', 'aria-hidden': 'true' }, M.agents[a.id].glyph),
-          h('div', { class: 't' }, h('b', {}, a.name, a.state === 'new' ? h('span', { class: 'al-chip ag-new' }, 'New') : null), h('small', {}, w.note(a)), h('small', {}, plug, ' · ', h('a', { href: `#plugins` }, 'Plugin page'))),
+          h('div', { class: 't' }, h('b', {}, a.name, a.state === 'new' ? h('span', { class: 'al-chip ag-new' }, 'New') : null), h('small', {}, w.note(a)), h('small', {}, plug, ' · ', h('a', { href: `#p/${a.plugin}` }, 'Plugin page'))),
           chip, check, h('label', { class: 'ag-on' }, on, h('span', {}, 'On here'))),
         fix ? h('div', { class: 'ag-fix' }, fix()) : null)
     })
@@ -472,9 +477,9 @@ const PAGES = {
     if (tab === 'installed') {
       const list = S.installed.flatMap((id) => {
         const p = P(id)
-        const row = h('div', { class: 'pl-row', 'data-find': p.name }, pIcon(p, true), h('div', { class: 't' }, h('b', {}, p.name), h('small', {}, `${p.blurb}`), sourceLine(p)),
+        const row = h('div', { class: 'pl-row', 'data-find': p.name }, pIcon(p, true), h('div', { class: 't' }, h('b', {}, p.name, p.bundled ? h('span', { class: 'al-chip ag-new', title: 'Comes with agentloft: it can be turned off, not removed' }, 'Bundled') : null), h('small', {}, `${p.blurb}`), sourceLine(p)),
           stopped(p) ? h('span', { class: 'al-chip', title: 'It crashed 3 times in 5 minutes' }, status('exited'), 'Stopped')
-            : h('label', { class: 'here' }, h('span', {}, `On in ${PROJ.name}`), sw(`on-${id}`, isOn(id), (e) => { toggleOn(id, e.target.checked); route() }, `${p.name} on in ${PROJ.name}`)),
+            : h('label', { class: 'here' }, h('span', {}, `On in ${PROJ.name}`), sw(`on-${id}`, isOn(id), (e) => { const a = ADAPTER_OF(id); if (a && !e.target.checked) { e.target.checked = true; openTurnOff(a); return } if (a) a.state = 'ready'; toggleOn(id, e.target.checked); route() }, `${p.name} on in ${PROJ.name}`)),
           h('a', { class: 'al-btn al-small al-ghost', href: `#p/${id}` }, 'Settings', icon('chevr')))
         // A failing plugin and a moved tag say so on their row: what, why, the way out.
         const note = stopped(p) ? stoppedNotice(p)
@@ -583,7 +588,11 @@ function pluginPage(path) {
       group('Editing', '', row({ id: 'tabs', label: 'Indent with tabs', control: sw('tabs', false) }))],
     notes: () => [group('Where notes live', '', grantRow({ id: 'nf', label: 'Notes folder', help: 'Field notes reads and changes files here, and nowhere else.', key: 'folder', kind: 'folder', p }))],
     reviewer: () => [group('Reviews', '', row({ id: 'rvb', label: 'Base branch', scope: h('div', { class: 'scope' }, 'All projects', h('button', { class: 'al-ghost' }, `Set for ${PROJ.name} only`)), control: sel('rvb', ['main', 'develop'], 'main') }))]
-  }[id] || (() => [])
+  }[id] || (() => {
+    // Step 3.4: an adapter's page points at its agent; what the agent detected lives in Settings › Agents.
+    const a = ADAPTER_OF(id)
+    return a ? [group('Its agent', '', row({ id: 'agent', label: a.name, help: AG_WORDS[a.state].note(a), control: h('a', { class: 'al-btn al-small', href: `#agents/${a.id}` }, 'Settings › Agents') }))] : []
+  })
   // A settings view under the rows (design §11): the plugin's own page, in core's card, named by core.
   const settingsView = id === 'mail' ? h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'Rules'), h('p', {}, 'Drawn by Mail.'))),
     h('div', { class: 'al-set-card' }, (() => { const f = h('iframe', { class: 'sv', src: '../shared/view.html?v=rules', title: 'Rules, a view from Mail', 'data-plugin-view': '' }); f.addEventListener('load', () => ALTheme.post(f)); return f })())) : null
@@ -598,7 +607,7 @@ function pluginPage(path) {
   const log = h('section', { class: 'al-set-group', id: 'sec-log' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'Log'), h('p', {}, 'What it wrote, and when agentloft started and stopped it.'))),
     h('div', { class: 'al-set-card', style: { overflow: 'hidden' } }, h('pre', { class: 'logbox', tabindex: '0', 'aria-label': `${p.name} log` }, logLines.map(([c, t]) => [h('span', { class: c }, t), '\n'])),
       h('div', { class: 'card-foot' }, h('span', { class: 'grow' }, src.kind === 'linked' ? 'Linked: Restart reads the folder again.' : 'The last 1 MB is kept.'), h('button', { class: 'al-small', onclick: () => toast('The log opens in your editor') }, 'Open the full log'), h('button', { class: 'al-small', onclick: () => { S.restarted = { ...(S.restarted || {}), [id]: true }; save(); toast(`${p.name} restarted`); route() } }, icon('refresh'), 'Restart'))))
-  return [head(p.name, [`${p.by} · ${p.version} · ${p.globalOnly ? 'the same in every project' : 'can differ per project'}`, sourceLine(p) ? h('div', { style: { marginTop: '3px' } }, sourceLine(p)) : null], [h('button', { class: 'al-ghost', onclick: () => openUninstall(p) }, 'Uninstall…')], h('span', { class: 'picon' }, icon(p.icon))),
+  return [head(p.name, [`${p.by} · ${p.version} · ${p.globalOnly ? 'the same in every project' : 'can differ per project'}`, sourceLine(p) ? h('div', { style: { marginTop: '3px' } }, sourceLine(p)) : null], [p.bundled ? h('span', { class: 'al-chip', title: 'It comes with agentloft: turn it off instead' }, 'Bundled: cannot be removed') : h('button', { class: 'al-ghost', onclick: () => openUninstall(p) }, 'Uninstall…')], h('span', { class: 'picon' }, icon(p.icon))),
     stopped(p) ? h('div', { style: { marginBottom: '18px' } }, stoppedNotice(p)) : null,
     on || p.globalOnly ? null : h('div', { style: { marginBottom: '18px' } }, notice({ tone: 'off', title: `${p.name} is off in ${PROJ.name}`, text: `Installed and on in ${(S.on[id] || []).map((x) => M.projects.find((y) => y.id === x).name).join(', ') || 'no project'}. Its settings below still apply where it is on.`, actions: [{ label: `Turn on in ${PROJ.name}`, primary: true, onclick: () => { toggleOn(id, true); route() } }] })),
     onCard, body(), settingsView, perms, log]
@@ -657,6 +666,7 @@ function doInstall() {
 const srcOf = (p) => S.src?.[p.id] || p.source || { kind: 'index' }
 function sourceLine(p) {
   const src = srcOf(p)
+  if (p.bundled) return h('span', { class: 'src' }, icon('download'), 'Bundled with agentloft ', p.version)
   if (src.kind === 'git') return h('span', { class: 'src' }, icon('git'), h('code', {}, src.url.replace('https://', '')), h('code', {}, src.tag), h('code', {}, src.commit))
   if (src.kind === 'linked') return h('span', { class: 'src' }, icon('folder'), 'Linked: ', h('code', {}, src.path), h('span', { class: 'al-chip', title: 'Runs code from this folder as you; edits run at the next restart' }, 'linked'))
   return null

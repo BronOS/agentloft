@@ -186,8 +186,14 @@ window.MOCK = (() => {
       blurb: 'Your inbox in a panel; send a message to an agent.', caps: ['Connect to the mail servers of the accounts you add', 'Keep account passwords in agentloft’s secret store', 'Show notifications'], settings: true },
     { id: 'team', name: 'Team', by: 'agentloft', version: '2.0.1', scope: 'project', icon: 'room', installed: true, on: ['harbor', 'lumen'],
       blurb: 'Rooms where agents and you talk; a lead and members.', caps: ['Send text to agents through the send gate', 'Run rooms'], settings: true },
-    // Step 3.4: bundled (agentloft.reply), built on the public API only. Read and Copy; notes come in a later version.
-    { id: 'reply', name: 'Latest reply', by: 'agentloft', version: '1.0.0', scope: 'app', icon: 'note', installed: true, on: ['harbor', 'lumen', 'tide', 'field'],
+    // Step 3.4: the bundled plugins. They are listed like any plugin, marked Bundled: they can be turned off, not removed.
+    // The two adapters (one agent each, see adapters below) and Latest reply (agentloft.reply), built on the public API
+    // only: Read and Copy; notes come in a later version.
+    { id: 'agentloft.claude', name: 'Claude Code', by: 'agentloft', version: '2.4.1', scope: 'app', icon: 'term', installed: true, bundled: true, on: ['harbor', 'lumen', 'tide', 'field'],
+      blurb: 'The Claude Code agent: starts it, shows its status, resumes its sessions.', caps: [] },
+    { id: 'agentloft.codex', name: 'Codex', by: 'agentloft', version: '1.12.0', scope: 'app', icon: 'term', installed: true, bundled: true, on: ['harbor', 'lumen', 'tide', 'field'],
+      blurb: 'The Codex agent: starts it in a home of its own, shows its status, resumes its sessions.', caps: [] },
+    { id: 'reply', name: 'Latest reply', by: 'agentloft', version: '1.0.0', scope: 'app', icon: 'note', installed: true, bundled: true, on: ['harbor', 'lumen', 'tide', 'field'],
       blurb: 'A button on an agent’s terminal: its latest reply, to read and copy.', caps: ['Read the latest reply of agents in this project'], settings: true },
     { id: 'speak', name: 'Speak', by: 'example-labs', version: '0.4.0', scope: 'app', icon: 'mic', installed: true, on: ['harbor', 'lumen', 'tide', 'field'],
       blurb: 'Reads replies aloud.', caps: ['Connect to the voice service you choose', 'Play audio'], settings: true },
@@ -235,6 +241,8 @@ window.MOCK = (() => {
   }
   for (const a of adapters) a.state = agentState(a.id)
   if (adapters[2].state !== 'absent') {
+    plugins.push({ id: 'example.kite', name: 'Kite', by: 'example-labs', version: '0.3.0', scope: 'app', icon: 'term', installed: true, on: ['harbor', 'lumen', 'tide', 'field'], cat: 'Agents',
+      blurb: 'The Kite agent in agentloft: starts it and shows its status.', caps: [] })
     const i = plusMenu.findIndex((e) => e.more)
     plusMenu.splice(i, 0, { kind: 'kite', label: 'Kite', hint: 'kite-2', place: 'tab', fresh: adapters[2].state === 'new' })
   }
