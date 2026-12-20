@@ -80,8 +80,8 @@ describe('agent notices', () => {
     const p = base({
       queued: 2,
       queue: [
-        { send: 1, from: { plugin: 'mail', name: 'Mail' }, preview: 'Deploy window moved to Thursday' },
-        { send: 2, from: 'you', preview: 'and check the retry cap' },
+        { send: 's1', from: { plugin: 'mail', name: 'Mail' }, preview: 'Deploy window moved to Thursday' },
+        { send: 's2', from: 'you', preview: 'and check the retry cap' },
       ],
     })
     render(<AgentNotes {...p} />)

@@ -9,7 +9,7 @@ import './agents.css'
 
 /** A text waiting for the agent, as the owner's queue lists it. */
 export interface QueuedText {
-  send: number
+  send: string
   from: { plugin: string; name: string } | 'you'
   preview: string
 }

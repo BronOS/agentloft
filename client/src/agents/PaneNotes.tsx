@@ -1,0 +1,57 @@
+// The notices above one agent's terminal, over the session: the daemon's reason and queue, and what each button
+// does. The owner's only: a guest is told no reason and sees no queue.
+
+import type { Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useApp, why } from '../context.ts'
+import { navigate } from '../router.ts'
+import { toast } from '../ui/toast.tsx'
+import { AgentNotes, type QueuedText } from './AgentNotes.tsx'
+
+export function PaneNotes({ tab, project }: { tab: TabInfo; project: string }): ReactNode {
+  const { session, model, guest } = useApp()
+  const a = tab.agent
+  const queued = guest ? 0 : (a?.queued ?? 0)
+  const [queue, setQueue] = useState<QueuedText[] | null>(null)
+  // The waiting texts are asked for only while some wait, and again when their number changes.
+  useEffect(() => {
+    if (!queued) return
+    let live = true
+    session.call('agents.queue', { terminal: tab.terminal }).then(
+      (r) => live && setQueue(r.queued.map((q) => ({ send: q.send, from: q.from.kind === 'you' ? 'you' : { plugin: q.from.plugin, name: q.from.name }, preview: q.preview }))),
+      () => live && setQueue(null),
+    )
+    return () => {
+      live = false
+    }
+  }, [session, tab.terminal, queued])
+  if (guest || !a) return null
+  const call = <M extends keyof Methods>(method: M, params: Methods[M]['params'], done?: string) =>
+    void session.call(method, params).then(
+      () => done && toast(done),
+      (e: unknown) => toast(`${a.label}: ${why(e)}`, { error: true }),
+    )
+  const adapter = a.adapter
+  const name = model.projects.find((p) => p.id === project)?.name ?? project
+  return (
+    <AgentNotes
+      title={tab.title}
+      agent={a.label}
+      project={name}
+      why={a.why ?? null}
+      queued={queued}
+      queue={queued ? queue : null}
+      freshOffer={a.freshOffer}
+      acts={{
+        restartPlugin: () => adapter && call('plugin.restart', { plugin: adapter }),
+        turnOn: () => adapter && call('plugin.enable', { plugin: adapter, project, on: true }),
+        showLog: () => adapter && navigate({ page: 'settings', section: 'plugin', sub: adapter }),
+        checkSetup: () => navigate({ page: 'settings', section: 'agents', sub: a.agent }),
+        findPlugin: () => navigate({ page: 'settings', section: 'plugins', sub: 'discover' }),
+        clearQueue: () => call('agents.clear', { terminal: tab.terminal }),
+        fresh: () => call('terminal.restart', { terminal: tab.terminal, fresh: true }),
+        resume: () => call('terminal.restart', { terminal: tab.terminal }),
+      }}
+    />
+  )
+}
