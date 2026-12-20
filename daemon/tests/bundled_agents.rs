@@ -1,0 +1,243 @@
+//! The bundled Claude and Codex adapters on the real daemon, end to end, over the stand-in agent posing as `claude` and
+//! `codex` (the test PATH's shims): approval, detect and the version gate, a start, the status from hooks through
+//! `aloft hook`, a turn and its latest reply, Codex's private home, and a resume after a daemon restart. The person's
+//! own `~/.claude` and `~/.codex` (HOME is the test's folder) are never written.
+
+mod common;
+mod plugins;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use common::{Daemon, Folder};
+
+const WAIT: Duration = Duration::from_secs(20);
+const AGENTS: [(&str, &str); 2] = [("agentloft.claude", "claude"), ("agentloft.codex", "codex")];
+
+fn knobs() -> Value {
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled").canonicalize().unwrap();
+    json!({ "bundledRoots": [bundled] })
+}
+
+/// Stages a bundled plugin and approves it, on in `project`, as Settings › Plugins does.
+async fn approve_bundled(d: &Daemon, id: &str, project: &str) {
+    let mut ws = plugins::owner(d).await;
+    let staged = ws.call("plugin.stage", json!({"source": {"kind": "bundled", "id": id}})).await;
+    let stage = staged["result"]["stage"].clone();
+    assert!(stage.is_string(), "staged {id}: {staged}");
+    let approved = ws.call("plugin.approve", json!({"stage": stage, "enableIn": project})).await;
+    assert!(approved.get("result").is_some(), "approve {id}: {approved}");
+}
+
+/// Polls `read` until `done` holds; panics with the last value and the daemon's stderr after [`WAIT`].
+async fn until<F, Fut>(d: &Daemon, what: &str, read: F, done: impl Fn(&Value) -> bool) -> Value
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Value>,
+{
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let v = read().await;
+        if done(&v) {
+            return v;
+        }
+        if Instant::now() > deadline {
+            let stderr = d.stderr.lock().unwrap().clone();
+            panic!("{what}: last {v}\n-- stderr:\n{stderr}");
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+
+async fn agent_entry(d: &Daemon, plugin: &str) -> Value {
+    let list = plugins::owner(d).await.call("agents.list", json!({})).await;
+    list["result"]["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["plugin"] == plugin)
+        .cloned()
+        .unwrap_or_default()
+}
+
+async fn tab(d: &Daemon, terminal: u64) -> Value {
+    let state = plugins::owner(d).await.call("state.sync", json!({})).await;
+    state["result"]["tabs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["terminal"] == terminal)
+        .cloned()
+        .unwrap_or_default()
+}
+
+async fn waiting(d: &Daemon, terminal: u64) -> Value {
+    until(
+        d,
+        &format!("terminal {terminal} waits"),
+        || tab(d, terminal),
+        |t| t["state"]["kind"] == "running" && t["agent"]["status"] == "waiting",
+    )
+    .await
+}
+
+/// The person's agent dot folders under HOME, as a person signed in to both CLIs has them (dummy values).
+fn seed_home(home: &Path) {
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".codex/auth.json"), r#"{"tokens":{"access_token":"qa-dummy"}}"#).unwrap();
+    std::fs::write(
+        home.join(".codex/config.toml"),
+        "# the person's comment\nmodel = \"theirs\"\n\n[profiles.mine]\nmodel = \"y\"\n\n[hooks]\n",
+    )
+    .unwrap();
+    std::fs::write(home.join(".claude/settings.json"), r#"{"model":"theirs"}"#).unwrap();
+    std::fs::write(home.join(".claude.json"), r#"{"projects":{}}"#).unwrap();
+}
+
+/// Every entry under the dot folders, never following a link: its content, or where it links.
+fn dot_folders(home: &Path) -> BTreeMap<String, String> {
+    fn walk(p: &Path, out: &mut BTreeMap<String, String>) {
+        let Ok(meta) = std::fs::symlink_metadata(p) else { return };
+        let key = p.display().to_string();
+        if meta.file_type().is_symlink() {
+            out.insert(key, format!("link {}", std::fs::read_link(p).unwrap().display()));
+        } else if meta.is_dir() {
+            out.insert(key, "dir".into());
+            for e in std::fs::read_dir(p).unwrap().flatten() {
+                walk(&e.path(), out);
+            }
+        } else {
+            out.insert(key, String::from_utf8_lossy(&std::fs::read(p).unwrap()).into_owned());
+        }
+    }
+    let mut out = BTreeMap::new();
+    for name in [".claude", ".codex", ".claude.json", ".cache"] {
+        walk(&home.join(name), &mut out);
+    }
+    out
+}
+
+/// The session each stand-in process ran, by pid (its `pids/` files).
+fn stand_in_runs(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir.join("stand-in/pids"))
+        .map(|r| r.flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect())
+        .unwrap_or_default()
+}
+
+/// The files under `dir`, by path relative to it.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files_under(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// A daemon with both bundled adapters approved in a fresh project, and a plugin that reads `ctx.agents`.
+async fn with_bundled(tag: &str) -> (Folder, Daemon, String) {
+    let folder = Folder::new(tag);
+    seed_home(&folder.0);
+    std::fs::create_dir_all(folder.0.join("project")).unwrap();
+    let d = plugins::start(&folder.0, knobs());
+    let added = plugins::owner(&d).await.call("project.add", json!({"folder": folder.0.join("project")})).await;
+    let project = added["result"]["id"].as_str().unwrap().to_string();
+    for (id, _) in AGENTS {
+        approve_bundled(&d, id, &project).await;
+    }
+    let reach = plugins::reach_plugin(&folder.0.join("reach"), json!({"protocol": ["agents.read"]}));
+    let linked = plugins::link_and_approve(&d, &reach, Some(&project)).await;
+    assert!(linked.get("result").is_some(), "{linked}");
+    (folder, d, project)
+}
+
+fn ids(list: &Value) -> Vec<&str> {
+    list.as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect()
+}
+
+#[tokio::test]
+async fn bundled_adapters_find_the_stand_in_ready() {
+    let (_folder, mut d, _project) = with_bundled("bnd1").await;
+    let claude = until(&d, "claude is ready", || agent_entry(&d, "agentloft.claude"), |e| e["state"] == "ready").await;
+    let codex = until(&d, "codex is ready", || agent_entry(&d, "agentloft.codex"), |e| e["state"] == "ready").await;
+    assert_eq!(claude["version"], "2.1.353 (Claude Code)", "{claude}");
+    assert_eq!(codex["version"], "codex-cli 0.177.4", "{codex}");
+    // Codex lists the models `codex debug models` gave, after core's own "Default".
+    assert_eq!(ids(&codex["models"]), ["default", "qa-model-a", "qa-model-b"], "{codex}");
+    // Claude's efforts are those its --help lists.
+    assert_eq!(ids(&claude["efforts"]), ["default", "low", "medium", "high", "xhigh"], "{claude}");
+    d.stop();
+}
+
+#[tokio::test]
+async fn bundled_agents_run_a_turn_and_resume_after_a_restart() {
+    let (folder, mut d, project) = with_bundled("bnd2").await;
+    let before = dot_folders(&folder.0);
+    let mut terminals = Vec::new();
+    for (id, agent) in AGENTS {
+        until(&d, &format!("{agent} is ready"), || agent_entry(&d, id), |e| e["state"] == "ready").await;
+        let open = json!({"project": project, "launch": {"kind": "agent", "agent": agent}, "cols": 80, "rows": 24});
+        let opened = plugins::owner(&d).await.call("terminal.open", open).await;
+        let t = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("open {agent}: {opened}"));
+        let started = waiting(&d, t).await;
+        assert_eq!(started["agent"]["adapter"], id, "{started}");
+
+        // A turn: the hooks say busy, then waiting with the reply, which the adapter keeps as the latest.
+        let mut ws = plugins::owner(&d).await;
+        ws.call("terminal.attach", json!({"terminal": t, "cols": 80, "rows": 24})).await;
+        ws.call("terminal.input", json!({"terminal": t, "data": format!("reply pong from {agent}\r")})).await;
+        let reply = until(
+            &d,
+            &format!("{agent}'s latest reply"),
+            || plugins::reach(&d, &project, "agents.latestReply", json!([t])),
+            |r| r["result"]["markdown"].as_str().is_some_and(|s| s.contains(&format!("pong from {agent}"))),
+        )
+        .await;
+        assert!(reply["result"]["turnId"].is_string(), "{reply}");
+        waiting(&d, t).await;
+        terminals.push((agent, t));
+    }
+
+    // Codex runs in a home of its own: agentloft's hooks, trusted there and only there; the person's auth linked; its
+    // session file kept in that home.
+    let (_, codex_t) = terminals[1];
+    let home = d.data.join("agents/agentloft.codex/homes").join(codex_t.to_string());
+    let hooks = std::fs::read_to_string(home.join("hooks.json")).expect("the home's hooks.json");
+    assert!(hooks.contains("Stop"), "{hooks}");
+    let config = std::fs::read_to_string(home.join("config.toml")).expect("the home's config.toml");
+    assert!(config.contains("trusted_hash"), "{config}");
+    assert!(config.contains(&home.join("hooks.json").display().to_string()), "trusts this home's hooks: {config}");
+    assert_eq!(std::fs::read_link(home.join("auth.json")).unwrap(), folder.0.join(".codex/auth.json"));
+    let sessions = files_under(&home.join("sessions"));
+    assert_eq!(sessions.len(), 1, "one session file in the home: {sessions:?}");
+
+    // Nothing of the person's was written.
+    assert_eq!(dot_folders(&folder.0), before);
+
+    // After the daemon restarts, each agent resumes its own session: a second run of the same session id.
+    let runs = stand_in_runs(&folder.0);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    d.stop();
+    drop(d);
+    let mut d = plugins::start(&folder.0, knobs());
+    for (_, t) in &terminals {
+        waiting(&d, *t).await;
+    }
+    let mut again = stand_in_runs(&folder.0);
+    again.sort();
+    let mut doubled: Vec<String> = runs.iter().flat_map(|s| [s.clone(), s.clone()]).collect();
+    doubled.sort();
+    assert_eq!(again, doubled, "each session ran twice: started, then resumed");
+    // Codex resumed from the session file in its home: still the one file.
+    assert_eq!(files_under(&home.join("sessions")), sessions);
+    assert_eq!(dot_folders(&folder.0), before);
+    d.stop();
+}
