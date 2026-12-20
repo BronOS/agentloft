@@ -192,8 +192,9 @@ pub struct Modes {
     pub sync: bool,
     /// DECSCUSR's parameter (1-6), when the program set one.
     pub cursor_style: Option<u8>,
-    /// `?12`. In xterm.js it is the cursor-blink option, apart from DECSCUSR.
-    pub cursor_blink: bool,
+    /// `?12`, once the program set it. In xterm.js it is the cursor-blink option, apart from DECSCUSR; until the
+    /// program sets it, the person's setting is the client's.
+    pub cursor_blink: Option<bool>,
     /// `?45`: a backspace at the first column goes to the end of the line above.
     pub reverse_wraparound: bool,
 }
@@ -214,7 +215,7 @@ impl Default for Modes {
             newline: false,
             sync: false,
             cursor_style: None,
-            cursor_blink: false,
+            cursor_blink: None,
             reverse_wraparound: false,
         }
     }
@@ -485,8 +486,11 @@ impl Encoder {
         set(m.insert, "\x1b[4h");
         set(m.newline, "\x1b[20h");
         set(m.sync, "\x1b[?2026h");
-        // Always written: a client's xterm.js keeps the blink option through a reset.
-        self.out.extend_from_slice(if m.cursor_blink { b"\x1b[?12h" } else { b"\x1b[?12l" });
+        // Written either way once the program set it: a client's xterm.js keeps the blink option through a reset.
+        // Never before: it would turn the person's own setting off.
+        if let Some(on) = m.cursor_blink {
+            self.out.extend_from_slice(if on { b"\x1b[?12h" } else { b"\x1b[?12l" });
+        }
         if let Some(style) = m.cursor_style {
             write!(self.out, "\x1b[{style} q").expect("writing to a Vec");
         }
@@ -748,7 +752,7 @@ pub struct Scanner {
     pub reverse_wraparound: bool,
     /// DECSCUSR and `?12`, kept as xterm.js keeps them: apart, where a grid joins them into one cursor style.
     pub cursor_style: Option<u8>,
-    pub cursor_blink: bool,
+    pub cursor_blink: Option<bool>,
     /// Modes a grid may not keep (vt100 has none of these but origin, which it keeps privately).
     pub origin: bool,
     pub autowrap: bool,
@@ -784,7 +788,7 @@ impl Scanner {
             mouse_encoding: MouseEncoding::Default,
             reverse_wraparound: false,
             cursor_style: None,
-            cursor_blink: false,
+            cursor_blink: None,
             origin: false,
             autowrap: true,
             focus: false,
@@ -1149,7 +1153,7 @@ impl Scanner {
                         1006 if on => self.mouse_encoding = MouseEncoding::Sgr,
                         1016 if on => self.mouse_encoding = MouseEncoding::SgrPixels,
                         45 => self.reverse_wraparound = on,
-                        12 => self.cursor_blink = on,
+                        12 => self.cursor_blink = Some(on),
                         1006 | 1016 => self.mouse_encoding = MouseEncoding::Default,
                         6 => {
                             self.origin = on;

@@ -101,18 +101,25 @@ fn a_wide_character_in_one_column_does_not_panic() {
     }
 }
 
-/// xterm.js keeps its cursor-blink option through a reset, so a snapshot says it either way: a client that saw `?12h`
-/// before a resync must not keep blinking.
+/// The cursor-blink option is the person's setting until the program sends `?12`: a snapshot of a program that never
+/// did says nothing, so attaching leaves the setting alone. Once it did, the snapshot says it either way (xterm.js
+/// keeps the option through a reset, so a client that saw `?12h` before a resync must not keep blinking), also after
+/// the program's own reset.
 #[test]
-fn a_snapshot_sets_the_cursor_blink_either_way() {
+fn a_snapshot_sets_the_cursor_blink_only_once_the_program_did() {
     let grids: [Box<dyn Fn() -> Box<dyn Grid>>; 2] =
         [Box::new(|| Box::new(AlacrittyGrid::new(20, 3))), Box::new(|| Box::new(Vt100Grid::new(20, 3)))];
     for make in grids {
         let has = |g: &mut dyn Grid, s: &str| g.snapshot().windows(s.len()).any(|w| w == s.as_bytes());
         let mut grid = make();
-        assert!(has(&mut *grid, "\x1b[?12l") && !has(&mut *grid, "\x1b[?12h"));
+        grid.feed(b"hello");
+        assert!(!has(&mut *grid, "\x1b[?12l") && !has(&mut *grid, "\x1b[?12h"), "the person's setting stands");
         grid.feed(b"\x1b[?12h");
         assert!(has(&mut *grid, "\x1b[?12h") && !has(&mut *grid, "\x1b[?12l"));
+        grid.feed(b"\x1b[?12l");
+        assert!(has(&mut *grid, "\x1b[?12l") && !has(&mut *grid, "\x1b[?12h"));
+        grid.feed(b"\x1bc");
+        assert!(has(&mut *grid, "\x1b[?12l"), "kept through the program's reset, as xterm.js keeps it");
     }
 }
 
