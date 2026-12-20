@@ -87,7 +87,7 @@ export function SendHost({
     () =>
       tabs
         .filter((t) => t.agent && (t.state.kind === 'running' || t.state.kind === 'resuming'))
-        .map((t) => ({ terminal: t.terminal, title: t.title, mark: t.agent!.mark, model: t.agent!.model ?? null, status: statusFromWire(t.agent!.status) })),
+        .map((t) => ({ terminal: t.terminal, title: t.title, mark: t.agent!.mark, model: t.agent!.model ?? null, status: statusFromWire(t.agent!.status), why: t.agent!.why ?? null })),
     [tabs],
   )
 

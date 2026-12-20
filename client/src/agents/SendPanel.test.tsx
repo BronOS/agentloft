@@ -113,6 +113,20 @@ describe('the outcome', () => {
     expect(onDontSend).toHaveBeenCalled()
   })
 
+  it('held by the person’s draft, it says so, not that the agent works', () => {
+    const drafting = { ...targets[1]!, why: 'waitingForDraft' }
+    render(<SendPanel {...sent} sent={drafting} targets={[drafting]} outcome={{ kind: 'waiting' }} />)
+    const s = screen.getByRole('status').textContent
+    expect(s).toContain('Waiting for your draft in rate limiter')
+    expect(s).toContain('Enter or Ctrl-C')
+    expect(s).not.toContain('is working')
+  })
+
+  it('waiting for its turn while the agent waits too: never “is working”', () => {
+    render(<SendPanel {...sent} sent={targets[1]!} targets={[targets[1]!]} outcome={{ kind: 'waiting' }} />)
+    expect(screen.getByRole('status').textContent).toContain('Waiting: rate limiter is about to take it')
+  })
+
   it('says delivered, and when', () => {
     render(<SendPanel {...sent} outcome={{ kind: 'delivered', at: new Date(2026, 11, 20, 12, 7) }} />)
     expect(screen.getByRole('status').textContent).toContain('Delivered to webhooks at 12:07')

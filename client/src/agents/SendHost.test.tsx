@@ -18,10 +18,10 @@ beforeAll(() => {
 })
 
 const agent = (status: TabAgent['status']): TabAgent => ({ agent: 'claude', label: 'Claude Code', mark: 'C', status, isolated: false, queued: 0, freshOffer: false })
-const tabs: TabInfo[] = [tab(1, 'webhooks', { kind: 'agent', agent: agent('waiting') }), tab(2, 'zsh'), tab(3, 'rate limiter', { kind: 'agent', agent: agent('busy') })]
+const TABS: TabInfo[] = [tab(1, 'webhooks', { kind: 'agent', agent: agent('waiting') }), tab(2, 'zsh'), tab(3, 'rate limiter', { kind: 'agent', agent: agent('busy') })]
 const project = { id: 'p1', name: 'harbor-api', color: 'blue' as const, open: true, folder: null }
 
-function rig(answers: Record<string, unknown> = {}) {
+function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS) {
   const calls: { method: string; params: unknown }[] = []
   const handlers = new Map<string, (d: unknown) => void>()
   const client = { on: (topic: string, h: (d: unknown) => void) => (handlers.set(topic, h), () => handlers.delete(topic)) }
@@ -67,6 +67,15 @@ describe('sending a page’s text to an agent', () => {
     expect(screen.getByRole('status').textContent).toContain('Waiting: rate limiter is working')
     r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
     expect(screen.getByRole('status').textContent).toContain('Delivered to rate limiter')
+  })
+
+  it('a text held by the person’s draft says so, as the tab does', async () => {
+    const drafting = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), queued: 1, why: 'waitingForDraft' } })]
+    const r = rig({ 'agents.send': { send: 's1' } }, drafting)
+    act(() => void r.ask(7, { text: 'hello', to: 1 }))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to webhooks' })))
+    expect(screen.getByRole('status').textContent).toContain('Waiting for your draft in webhooks')
   })
 
   it('an outcome heard right after the send’s answer, before the popover draws again, still shows', async () => {
