@@ -92,6 +92,67 @@ describe('sending a page’s text to an agent', () => {
     }
   })
 
+  it('the popover goes with the view that asked: closed before Send, the page hears cancelled and the text is not sent', async () => {
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    document.body.append(frame)
+    try {
+      const r = rig({ 'agents.sendText': { text: 'from the backend', send: 's9' } })
+      let heard: unknown = 'nothing'
+      act(() => void r.ask(7, {}).then((e) => (heard = e)))
+      await flush()
+      expect(document.querySelector('dialog.sendpop')).not.toBeNull()
+      await act(async () => frame.remove())
+      expect(document.querySelector('dialog.sendpop')).toBeNull()
+      expect(heard).toEqual({ code: 'cancelled' })
+      expect(r.calls.at(-1)).toEqual({ method: 'agents.cancel', params: { send: 's9' } })
+    } finally {
+      frame.remove()
+    }
+  })
+
+  it('the popover goes with the view that asked after Send too: the text still goes, as the daemon keeps it', async () => {
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    document.body.append(frame)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 3 }))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+      expect(screen.getByRole('status').textContent).toContain('Waiting')
+      await act(async () => frame.remove())
+      expect(document.querySelector('dialog.sendpop')).toBeNull()
+      expect(r.calls.some((c) => c.method === 'agents.cancel')).toBe(false)
+    } finally {
+      frame.remove()
+    }
+  })
+
+  it('a second ask from the same view goes with it too', async () => {
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    document.body.append(frame)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 3 }))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+      r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
+      let heard: unknown = 'nothing'
+      act(() => void r.ask(7, { text: 'again' }).then((e) => (heard = e)))
+      await flush()
+      await act(async () => frame.remove())
+      expect(document.querySelector('dialog.sendpop')).toBeNull()
+      expect(heard).toEqual({ code: 'cancelled' })
+    } finally {
+      frame.remove()
+    }
+  })
+
   it('a view in an overlay: the popover is drawn inside the overlay, where a modal leaves it usable', async () => {
     const ovl = document.createElement('dialog')
     ovl.className = 'ovl'

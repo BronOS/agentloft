@@ -90,6 +90,25 @@ export function SendHost({
   // The popover stays with the view that asked: while that view's frame is hidden (another tab is shown), so is it.
   const askedBy = asking?.placement ?? null
   const away = useSyncExternalStore(watchFrames, () => askedBy !== null && document.querySelector<HTMLElement>(`.vframe[data-placement="${askedBy}"]`)?.hidden === true)
+  // And it goes with that view: once the frame it was shown beside is taken away (the view closed, or the window went
+  // to another project), the popover closes. Before Send that is a Cancel; after it, the daemon keeps the text.
+  const there = useSyncExternalStore(watchFrames, () => askedBy !== null && document.querySelector(`.vframe[data-placement="${askedBy}"]`) !== null)
+  const seen = useRef<number | null>(null)
+  // Each ask on its own, a second from the same view included.
+  const askKey = asking?.key ?? null
+  useEffect(() => {
+    const a = now.current
+    if (!a || a.key !== askKey) return
+    if (there) seen.current = a.key
+    else if (seen.current === a.key) {
+      if (!a.sent) {
+        a.settle?.({ code: 'cancelled' })
+        if (a.send) void session.call('agents.cancel', { send: a.send }).catch(() => {})
+      }
+      now.current = null
+      setAsking(null)
+    }
+  }, [there, askKey, session])
   // A view in an overlay: the overlay is a modal dialog, which leaves everything outside it inert, so the popover is
   // drawn inside it.
   const overlay = useSyncExternalStore(watchFrames, () =>

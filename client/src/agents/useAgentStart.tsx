@@ -14,34 +14,39 @@ import type { Readiness } from './readiness.ts'
 export function useAgentStart(project: ProjectInfo | null): {
   /** `ready`: the row's readiness, as it drew it. */
   choose: (agent: AgentInfo | undefined, ready: Readiness, start: () => void) => void
+  /** A bundled agent not approved yet, approved from Settings › Agents: the same staging, nothing started after. */
+  approve: (agent: AgentInfo) => void
   node: ReactNode
 } {
   const { session, model } = useApp()
-  const [approving, setApproving] = useState<{ staged: Staged; name: string; start: () => void } | null>(null)
+  const [approving, setApproving] = useState<{ staged: Staged; name: string; start: (() => void) | null } | null>(null)
   const api = sessionApi(session)
+  const stage = (agent: AgentInfo, start: (() => void) | null) =>
+    api.stage({ kind: 'bundled', id: agent.plugin }).then(
+      (staged) => setApproving({ staged, name: agent.label, start }),
+      (e: unknown) => toast(`Can’t ${start ? 'start' : 'approve'} ${agent.label}: ${why(e)}`, { error: true }),
+    )
   const choose = (agent: AgentInfo | undefined, r: Readiness, start: () => void) => {
     if (r.way === 'start') return start()
     if (r.way === 'discover') return navigate({ page: 'settings', section: 'plugins', sub: 'discover' })
     if (r.way === 'settings' || !agent) return navigate({ page: 'settings', section: 'agents', ...(agent ? { sub: agent.id } : {}) })
-    api.stage({ kind: 'bundled', id: agent.plugin }).then(
-      (staged) => setApproving({ staged, name: agent.label, start }),
-      (e: unknown) => toast(`Can’t start ${agent.label}: ${why(e)}`, { error: true }),
-    )
+    void stage(agent, start)
   }
+  const approve = (agent: AgentInfo) => void stage(agent, null)
   const node = approving ? (
     <ApproveDialog
       staged={approving.staged}
       project={project ? { id: project.id, name: project.name } : null}
       projects={model.projects}
       api={api}
-      firstStart={approving.name}
+      {...(approving.start ? { firstStart: approving.name } : { approveAgent: approving.name })}
       onClose={() => setApproving(null)}
       onDone={() => {
         setApproving(null)
         toast(`${approving.name} approved: on in every project`)
-        approving.start()
+        approving.start?.()
       }}
     />
   ) : null
-  return { choose, node }
+  return { choose, approve, node }
 }

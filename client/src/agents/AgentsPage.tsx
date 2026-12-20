@@ -142,9 +142,12 @@ function Row({ a, project, focus, acts }: { a: AgentRow; project: string; focus:
           {c.tone === 'ok' ? <span className="al-st" data-st="waiting" aria-hidden="true" /> : <Icon name={CHIP_ICON[c.tone]} />}
           {c.text}
         </span>
-        <button type="button" className="al-small" onClick={() => acts.check(a.id)}>
-          Check again
-        </button>
+        {/* Before its approval its plugin never runs, so there is nothing to check. */}
+        {a.state === 'notApproved' ? null : (
+          <button type="button" className="al-small" onClick={() => acts.check(a.id)}>
+            Check again
+          </button>
+        )}
         {a.state === 'notApproved' ? null : (
           <span className="ag-on">
             <Switch

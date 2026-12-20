@@ -73,7 +73,7 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
           },
           approve: (id) => {
             const a = find(id)
-            if (a) start.choose(a, { held: null, icon: null, way: 'approve', fresh: true }, () => {})
+            if (a) start.approve(a)
           },
           startToSignIn: (id) => {
             if (!project) return
@@ -86,7 +86,13 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
             const a = find(id)
             if (a) navigate({ page: 'settings', section: 'plugin', sub: a.plugin })
           },
-          pluginPage: (plugin) => navigate({ page: 'settings', section: 'plugin', sub: plugin }),
+          // A plugin not approved yet has no page of its own: it waits in the Plugins list, with Review and approve.
+          pluginPage: (plugin) =>
+            navigate(
+              agents?.some((a) => a.plugin === plugin && a.state === 'notApproved')
+                ? { page: 'settings', section: 'plugins' }
+                : { page: 'settings', section: 'plugin', sub: plugin },
+            ),
           discover: () => navigate({ page: 'settings', section: 'plugins', sub: 'discover' }),
         }}
       />
