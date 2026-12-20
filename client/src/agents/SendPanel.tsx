@@ -117,12 +117,21 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   const ref = useRef<HTMLDialogElement>(null)
   const shownOnce = useRef(false)
   // Shown as a manual popover: in the top layer, but a click elsewhere or a key in the terminal never closes it, so
-  // every close goes through Cancel, ✕, Esc or Close and the page hears once. Showing it does not move the focus.
+  // every close goes through Cancel, ✕, Esc or Close and the page hears once. Showing it does not move the focus: a
+  // browser focuses a shown dialog's first control, so the focus goes back to where it was, or nowhere.
   const place = p.place
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    if (!shownOnce.current && typeof el.showPopover === 'function') el.showPopover()
+    if (!shownOnce.current && typeof el.showPopover === 'function') {
+      const before = document.activeElement
+      el.showPopover()
+      const now = document.activeElement
+      if (now instanceof HTMLElement && el.contains(now)) {
+        if (before instanceof HTMLElement && before !== document.body && !el.contains(before)) before.focus({ preventScroll: true })
+        else now.blur()
+      }
+    }
     shownOnce.current = true
     place?.(el)
   }, [place])

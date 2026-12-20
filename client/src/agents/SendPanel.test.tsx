@@ -180,6 +180,41 @@ describe('the popover', () => {
   })
 })
 
+describe('the focus', () => {
+  it('stays where it was: a browser that focuses a shown dialog’s first control is undone', () => {
+    const was = HTMLElement.prototype.showPopover
+    // As Chromium does for a dialog shown as a popover: its first control takes the focus.
+    HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+      this.setAttribute('open', '')
+      this.querySelector<HTMLElement>('button')?.focus()
+    }
+    const terminal = document.body.appendChild(document.createElement('textarea'))
+    terminal.focus()
+    try {
+      render(<SendPanel {...base} />)
+      expect(document.activeElement).toBe(terminal)
+    } finally {
+      HTMLElement.prototype.showPopover = was
+      terminal.remove()
+    }
+  })
+
+  it('with nothing focused before, nothing in the popover is focused after', () => {
+    const was = HTMLElement.prototype.showPopover
+    HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+      this.setAttribute('open', '')
+      this.querySelector<HTMLElement>('button')?.focus()
+    }
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    try {
+      render(<SendPanel {...base} />)
+      expect(document.activeElement?.closest('.sendpop') ?? null).toBeNull()
+    } finally {
+      HTMLElement.prototype.showPopover = was
+    }
+  })
+})
+
 describe('closing', () => {
   it('Esc and Cancel close it without sending', () => {
     const onClose = vi.fn()
