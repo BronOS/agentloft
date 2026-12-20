@@ -9,6 +9,7 @@ import { lastMainRoute, navigate } from '../router.ts'
 import { Icon } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Toasts } from '../ui/toast.tsx'
+import { AgentsSection, AgentsTail } from '../agents/AgentsSection.tsx'
 import { Access } from './Access.tsx'
 import { NewTabMenu } from './NewTabMenu.tsx'
 import { General } from './General.tsx'
@@ -47,6 +48,14 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     icon: 'plus',
     render: () => <NewTabMenu />,
     finds: ['New tab menu entries', 'New tab starts', 'Switch to a tab I open'],
+  },
+  {
+    id: 'agents',
+    label: 'Agents',
+    icon: 'cpu',
+    render: ({ sub, from }) => <AgentsSection from={from} {...(sub ? { focus: sub } : {})} />,
+    finds: ['Agents', 'Check again', 'On here', 'Get more agents'],
+    tail: () => <AgentsTail />,
   },
   {
     id: 'access',

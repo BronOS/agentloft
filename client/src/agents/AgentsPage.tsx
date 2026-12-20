@@ -121,7 +121,7 @@ function Row({ a, project, focus, acts }: { a: AgentRow; project: string; focus:
   const c = chip(a, project)
   const f = fix(a, project, acts)
   const by = a.plugin.bundled ? 'bundled with agentloft' : a.plugin.by ? `by ${a.plugin.by}` : 'from the index'
-  const plugin = `${a.label} plugin ${a.plugin.version}${a.plugin.bundled ? ', ' : ' '}${by}`
+  const plugin = `${a.label} plugin${a.plugin.version ? ` ${a.plugin.version}` : ''}${a.plugin.bundled ? ', ' : ' '}${by}`
   return (
     <article className={`ag-row${focus ? ' focus' : ''}`} id={`ag-${a.id}`} aria-label={a.label} tabIndex={focus ? -1 : undefined}>
       <div className="dev-row">
