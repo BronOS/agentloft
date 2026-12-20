@@ -58,6 +58,8 @@ pub fn info(adapter: &Adapter, kept: Option<&(Detected, i64)>, running: bool, fa
         (_, Some(why), _) => (AgentState::Failed, Some(why.to_string())),
         (_, None, None) => (AgentState::Checking, None),
         (_, None, Some(d)) if !d.installed => (AgentState::NotInstalled, d.note.clone()),
+        // The adapter's own gate (a CLI too old for a flag it needs): its words.
+        (_, None, Some(d)) if d.unusable.is_some() => (AgentState::Failed, d.unusable.clone()),
         (_, None, Some(d)) if d.signed_in == Some(false) => (AgentState::NotSignedIn, d.note.clone()),
         (_, None, Some(d)) => (AgentState::Ready, d.note.clone()),
     };
@@ -234,6 +236,7 @@ mod tests {
             ],
             efforts: vec![c("low"), c("high")],
             note: None,
+            unusable: None,
         }
     }
 

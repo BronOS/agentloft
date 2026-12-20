@@ -258,6 +258,7 @@ async fn an_unlisted_model_starts_nothing() {
         models: vec![AgentModel { id: "opus".into(), label: "Opus".into(), efforts: vec![choice("max")] }],
         efforts: vec![],
         note: None,
+        unusable: None,
     };
     r.d.set_detected(&PluginId(ADAPTER.into()), &detected, 1).unwrap();
     let refused = start(&r, AgentOrigin::Owner, open(&r.p, Some("gpt-4"), None)).await;
@@ -504,8 +505,15 @@ async fn a_check_keeps_the_answer_and_tells_the_owner() {
 #[tokio::test(start_paused = true)]
 async fn a_failed_check_is_failed_until_one_answers() {
     let r = rig(false, Backends { silent: vec!["agent.detect"], ..Default::default() }, Default::default());
-    let earlier =
-        Detected { installed: true, version: None, signed_in: None, models: vec![], efforts: vec![], note: None };
+    let earlier = Detected {
+        installed: true,
+        version: None,
+        signed_in: None,
+        models: vec![],
+        efforts: vec![],
+        note: None,
+        unusable: None,
+    };
     r.d.set_detected(&adapter_id(), &earlier, 5).unwrap();
     detect::refresh(&r.state, &adapter_id()).await;
     assert_eq!(r.state.detect.failed(&adapter_id()).as_deref(), Some("no answer in time"));
@@ -550,6 +558,7 @@ fn an_agent_shows_what_its_last_check_found() {
         models: vec![AgentModel { id: "opus".into(), label: "Opus".into(), efforts: vec![] }],
         efforts: vec![Choice { id: "high".into(), label: "High".into() }],
         note: Some("words".into()),
+        unusable: None,
     };
     let state = |kept: Option<Detected>, running, failed: Option<&str>| {
         detect::info(&adapter, kept.map(|d| (d, 0)).as_ref(), running, failed).state
@@ -562,6 +571,11 @@ fn an_agent_shows_what_its_last_check_found() {
     assert_eq!(state(Some(found(true, Some(true))), false, Some("x")), S::Failed);
     assert_eq!(state(Some(found(true, Some(true))), true, Some("x")), S::Checking);
     assert_eq!(state(None, false, None), S::Checking);
+    let gated = Detected { unusable: Some("needs 2.1 or later".into()), ..found(true, Some(true)) };
+    let info = detect::info(&adapter, Some(&(gated, 0)), false, None);
+    assert_eq!((info.state, info.note.as_deref()), (S::Failed, Some("needs 2.1 or later")));
+    let missing = Detected { unusable: Some("x".into()), ..found(false, None) };
+    assert_eq!(state(Some(missing), false, None), S::NotInstalled, "not installed says so first");
     let info = detect::info(&adapter, Some(&(found(true, Some(true)), 0)), false, None);
     assert_eq!(info.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["default", "opus"]);
     assert_eq!(info.efforts.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["default", "high"]);

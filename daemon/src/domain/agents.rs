@@ -331,6 +331,7 @@ mod tests {
             models: vec![],
             efforts: vec![],
             note: None,
+            unusable: None,
         };
         {
             let d = SqlDomains::open(data.path(), clock()).unwrap();
