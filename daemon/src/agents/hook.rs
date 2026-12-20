@@ -238,15 +238,15 @@ impl Agents {
                         tab.queue.working = false;
                         // Drained: a replay is over.
                         let replayed = tab.queue.is_empty() && std::mem::take(&mut tab.replaying);
-                        Err(replayed.then_some(tab.run))
+                        Err(replayed.then(|| (tab.run, std::mem::take(&mut tab.replay_busy))))
                     }
                 }
             };
             let (key, seq, call) = match next {
                 Ok(next) => next,
                 Err(replayed) => {
-                    if let Some(run) = replayed {
-                        self.report(id, run, false);
+                    if let Some((run, busy)) = replayed {
+                        self.replayed(id, run, busy);
                         self.changed(id);
                     }
                     return;
@@ -309,6 +309,7 @@ impl Agents {
                     out.changed |= tab.report != Some(status) || tab.core_busy;
                     tab.report = Some(status);
                     tab.core_busy = false;
+                    tab.replay_busy |= tab.replaying && status == AgentStatus::Busy;
                     reported = true;
                 }
                 None => {
@@ -365,8 +366,10 @@ impl Agents {
         }
     }
 
-    /// Tells the gate what the tab shows now (not the adapter's report unless `adapter_report`).
-    fn report(&self, id: TerminalId, run: u32, adapter_report: bool) {
+    /// A replay is over: tells the gate what the tab shows now. Answers replayed reached it as `Replaying`, so when the
+    /// tab shows the adapter's own report the gate hears it as one, after a busy when the replay had one (`busy`): it
+    /// re-arms on that order, as on answers that came live, and never from mid-replay.
+    fn replayed(&self, id: TerminalId, run: u32, busy: bool) {
         let Some(w) = self.w() else { return };
         let facts = {
             let inner = self.lock();
@@ -377,8 +380,10 @@ impl Agents {
         };
         if let Some(facts) = facts {
             let shown = precedence(&facts);
-            let eff = Effective { status: shown.status, adapter_report: adapter_report && shown.adapter_report };
-            w.gate.report(id, run, eff);
+            if busy && shown.adapter_report && shown.status != AgentStatus::Busy {
+                w.gate.report(id, run, Effective { status: AgentStatus::Busy, adapter_report: true });
+            }
+            w.gate.report(id, run, Effective { status: shown.status, adapter_report: shown.adapter_report });
         }
     }
 }
