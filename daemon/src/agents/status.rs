@@ -100,6 +100,8 @@ pub trait GatePort: Send + Sync {
     fn drop_all(&self, id: TerminalId, why: DropReason);
     fn drop_sender(&self, plugin: &PluginId, why: DropReason);
     fn queued(&self, id: TerminalId) -> u16;
+    /// The tab's oldest text waits only for the person's draft.
+    fn held_by_draft(&self, id: TerminalId) -> bool;
 }
 
 impl GatePort for Gate {
@@ -114,6 +116,9 @@ impl GatePort for Gate {
     }
     fn queued(&self, id: TerminalId) -> u16 {
         Gate::queued(self, id)
+    }
+    fn held_by_draft(&self, id: TerminalId) -> bool {
+        Gate::held_by_draft(self, id)
     }
 }
 
@@ -370,7 +375,8 @@ impl Agents {
             isolated: claim.isolated,
             adapter: Some(claim.adapter.clone()),
             effort: claim.effort.clone(),
-            why: shown.why,
+            // A status note wins; else a text the draft alone holds says so.
+            why: shown.why.or_else(|| w.gate.held_by_draft(id).then_some(AgentNote::WaitingForDraft)),
             queued: w.gate.queued(id),
             fresh_offer: false,
         })

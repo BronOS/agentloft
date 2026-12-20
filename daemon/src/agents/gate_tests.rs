@@ -53,6 +53,7 @@ struct Fake {
     to_plugin: Mutex<Vec<(HostKey, SendOutcomeData)>>,
     to_person: Mutex<Vec<(ConnectionId, AgentsOutcomeData)>>,
     delivered: Mutex<Vec<(TerminalId, u32)>>,
+    touched: Mutex<Vec<TerminalId>>,
     calls: AtomicUsize,
 }
 
@@ -98,8 +99,9 @@ impl GatePorts for Fake {
         self.call();
         self.delivered.lock().unwrap().push((id, run));
     }
-    fn touch(&self, _id: TerminalId) {
+    fn touch(&self, id: TerminalId) {
         self.call();
+        self.touched.lock().unwrap().push(id);
     }
     fn to_plugin(&self, key: &HostKey, data: SendOutcomeData) {
         self.call();
@@ -515,6 +517,44 @@ fn a_draft_waits() {
     line.draft.store(false, Ordering::SeqCst);
     gate.try_deliver(T);
     assert_eq!(fake.outcomes(), vec![(id, SendOutcomeKind::Delivered, None)]);
+}
+
+/// A text held only by the person's draft says so, and the tab hears when that starts and ends; held by anything
+/// else (the agent busy, paste off) it does not.
+#[test]
+fn a_draft_hold_is_told() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    let touches = || fake.touched.lock().unwrap().iter().filter(|t| **t == T).count();
+    line.draft.store(true, Ordering::SeqCst);
+    gate.report(T, 1, adapter(S::Busy));
+    gate.send(by_plugin("a", "x"), &anywhere).unwrap();
+    assert!(!gate.held_by_draft(T), "the agent is busy: not the draft alone");
+    let before = touches();
+    gate.report(T, 1, adapter(S::Waiting));
+    assert!(gate.held_by_draft(T));
+    assert!(touches() > before, "the tab hears that the draft holds it");
+    line.paste.store(false, Ordering::SeqCst);
+    gate.try_deliver(T);
+    assert!(!gate.held_by_draft(T), "paste off holds it too");
+    line.paste.store(true, Ordering::SeqCst);
+    gate.try_deliver(T);
+    assert!(gate.held_by_draft(T));
+    let before = touches();
+    gate.try_deliver(T);
+    assert_eq!(touches(), before, "no change, nothing told");
+    line.draft.store(false, Ordering::SeqCst);
+    gate.try_deliver(T);
+    assert!(!gate.held_by_draft(T), "delivered");
+    assert_eq!(line.writes().len(), 1);
+    // Held again, then cleared: nothing waits, so nothing is held.
+    gate.report(T, 1, adapter(S::Busy));
+    gate.report(T, 1, adapter(S::Waiting));
+    line.draft.store(true, Ordering::SeqCst);
+    gate.send(by_plugin("a", "y"), &anywhere).unwrap();
+    assert!(gate.held_by_draft(T));
+    gate.drop_all(T, DropReason::Cleared);
+    assert!(!gate.held_by_draft(T));
 }
 
 /// With bracketed paste off a text waits, and the tick brings it in once paste is on.

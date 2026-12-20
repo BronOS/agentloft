@@ -6,7 +6,7 @@
 //! The gate re-arms only when the adapter reports busy and then waiting after the last delivery (or at a run's
 //! start): a late second "waiting" cannot let a second text into one turn.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -373,6 +373,8 @@ struct Inner {
     core: Mutex<Core>,
     /// How many texts wait, per tab: a leaf lock, so a tab's list never waits for a delivery in progress.
     counts: Mutex<HashMap<TerminalId, u16>>,
+    /// The tabs whose oldest text waits only for the person's draft: a leaf lock, like the counts.
+    held: Mutex<HashSet<TerminalId>>,
     ports: OnceLock<Arc<dyn GatePorts>>,
 }
 
@@ -406,6 +408,9 @@ impl Gate {
     }
 
     fn set_count(&self, id: TerminalId, len: usize) {
+        if len == 0 {
+            self.set_held(id, false);
+        }
         let mut counts = lock(&self.inner.counts);
         if len == 0 {
             counts.remove(&id);
@@ -544,36 +549,60 @@ impl Gate {
         }
     }
 
-    /// Writes the tab's oldest text if everything lets it: its run, waiting, armed, paste on, no draft.
+    /// Writes the tab's oldest text if everything lets it: its run, waiting, armed, paste on, no draft. When the draft
+    /// alone holds it, the tab says so (see [`Gate::held_by_draft`]).
     pub fn try_deliver(&self, id: TerminalId) {
         let Some(ports) = self.ports() else { return };
         // Looked up before the tab's lock: under it, only the viewers lock is taken.
         let Some(agent) = ports.agent(id) else { return };
         let Some(tab) = self.tab(id) else { return };
         let mut effects = Vec::new();
+        let mut held = false;
         {
             let mut t = lock(&tab);
-            let Some(next) = t.queue.front() else { return };
-            if t.status != Some(AgentStatus::Waiting) || !t.armed || t.run != agent.run {
-                return;
+            if let Some(next) = t.queue.front()
+                && t.status == Some(AgentStatus::Waiting)
+                && t.armed
+                && t.run == agent.run
+            {
+                let bytes = paste(&next.text);
+                let mut draft_only = false;
+                let ok = |v: &GateView| {
+                    draft_only = v.bracketed_paste && v.draft;
+                    v.bracketed_paste && !v.draft
+                };
+                if agent.line.deliver(&bytes, &mut { ok }).is_ok() {
+                    let sent = t.queue.pop_front().expect("a front");
+                    self.set_count(id, t.queue.len());
+                    (t.armed, t.busy_seen) = (false, false);
+                    effects.push(Effect::Outcome {
+                        terminal: id,
+                        send: sent,
+                        outcome: SendOutcomeKind::Delivered,
+                        reason: None,
+                    });
+                    effects.push(Effect::Delivered(id, t.run));
+                    effects.push(Effect::Touch(id));
+                } else {
+                    held = draft_only;
+                }
             }
-            let bytes = paste(&next.text);
-            if agent.line.deliver(&bytes, &mut |v| v.bracketed_paste && !v.draft).is_err() {
-                return;
-            }
-            let sent = t.queue.pop_front().expect("a front");
-            self.set_count(id, t.queue.len());
-            (t.armed, t.busy_seen) = (false, false);
-            effects.push(Effect::Outcome {
-                terminal: id,
-                send: sent,
-                outcome: SendOutcomeKind::Delivered,
-                reason: None,
-            });
-            effects.push(Effect::Delivered(id, t.run));
+        }
+        if self.set_held(id, held) && effects.is_empty() {
             effects.push(Effect::Touch(id));
         }
         self.run(&ports, effects);
+    }
+
+    /// Whether the tab's oldest text waits only for the person's draft to clear: what it shows as `waitingForDraft`.
+    pub fn held_by_draft(&self, id: TerminalId) -> bool {
+        lock(&self.inner.held).contains(&id)
+    }
+
+    /// Sets whether the draft alone holds the tab's text; true when that changed.
+    fn set_held(&self, id: TerminalId, held: bool) -> bool {
+        let mut all = lock(&self.inner.held);
+        if held { all.insert(id) } else { all.remove(&id) }
     }
 
     /// Drops every text queued for terminal `id`. When its program ended, the gate forgets the tab.

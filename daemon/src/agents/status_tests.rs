@@ -339,3 +339,16 @@ async fn a_built_skill_folder_lives_while_a_run_uses_it() {
     assert_eq!(r.agents.build_skills(t2, 2, &one, &p1, true).unwrap(), None, "isolated: none");
     assert!(!a.exists(), "no run uses it any more");
 }
+
+/// A text held only by the person's draft shows as waiting for the draft; a status note still wins over it.
+#[tokio::test(start_paused = true)]
+async fn a_text_held_by_the_draft_says_so() {
+    let r = rig();
+    r.agents.started(T, 1, &claim("a.one", "one"));
+    r.agents.hook(T, None, hook("Start", None));
+    r.until("its report", |r| r.events().len() == 1 && r.shows(1).1.is_none()).await;
+    r.gate.held.lock().unwrap().insert(T);
+    assert_eq!(r.shows(1).1, Some(AgentNote::WaitingForDraft));
+    r.registry.add(adapter_record("a.one", "one", &[]));
+    r.until("off", |r| r.shows(1).1 == Some(AgentNote::AdapterOff)).await;
+}
