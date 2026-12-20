@@ -204,6 +204,22 @@ export type PluginKnobs = {
   silenceMs?: number
   pingMs?: number
   readyMs?: number
+  /** An agent silent this long after its start shows `unknown`. */
+  noStatusMs?: number
+  /** A hook's deadline. */
+  hookMs?: number
+  /** Where bundled plugins are looked for (absolute); absent, none. */
+  bundledRoots?: string[]
+  /** The PATH programs are found on, in place of the login shell's; the fixture sets it to the test PATH. */
+  loginPath?: string
+  /** A resumed agent that exits within this long offers a new session. */
+  resumeExitMs?: number
+  /** How long an earlier run's program is waited for after it is killed, before a resume. */
+  killWaitMs?: number
+  /** An adapter's `trusted` deadline. */
+  trustedMs?: number
+  launchMs?: number
+  sendsPerMinute?: number
 }
 
 export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs } = {}): Promise<Daemon> {
@@ -227,7 +243,9 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
     HOME: home,
     SHELL: '/bin/sh',
   }
-  const extra = opts.plugins ? ['--plugin-test', JSON.stringify(opts.plugins)] : []
+  // Always test knobs: programs are found on the test PATH (never the login shell's), and no bundled plugin shows up
+  // unasked.
+  const extra = ['--plugin-test', JSON.stringify({ loginPath: path, ...opts.plugins })]
   let { child, port } = await launch(env, 0, extra)
   const url = `http://localhost:${port}`
   const clients: Client[] = []

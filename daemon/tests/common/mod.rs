@@ -45,6 +45,23 @@ pub fn shims(dir: &Path) -> PathBuf {
     shims
 }
 
+/// The daemon's arguments with the test knob `loginPath` set to `path` (unless the test set its own): the daemon then
+/// finds programs on it, never on the login shell's PATH, which macOS's `path_helper` reorders. Every test daemon gets
+/// test knobs, so none sees a bundled plugin it did not ask for.
+pub fn with_login_path(args: &[&str], path: &str) -> Vec<String> {
+    let mut out: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    match out.iter().position(|a| a == "--plugin-test") {
+        Some(i) => {
+            let mut knobs: serde_json::Value = serde_json::from_str(&out[i + 1]).expect("--plugin-test takes JSON");
+            let map = knobs.as_object_mut().expect("--plugin-test takes an object");
+            map.entry("loginPath").or_insert_with(|| json!(path));
+            out[i + 1] = knobs.to_string();
+        }
+        None => out.extend(["--plugin-test".to_string(), json!({ "loginPath": path }).to_string()]),
+    }
+    out
+}
+
 /// The PATH a test daemon and its `aloft` get: the shims, then [`SYSTEM_PATH`].
 pub fn test_path(dir: &Path) -> String {
     format!("{}:{SYSTEM_PATH}", shims(dir).display())
@@ -102,9 +119,10 @@ impl Daemon {
     /// [`Daemon::start_with`], with these arguments as well (`--plugin-test`).
     pub fn start_args(dir: &Path, envs: &[(&str, &std::ffi::OsStr)], args: &[&str]) -> Daemon {
         let data = dir.join("data");
+        let args = with_login_path(args, &test_path(dir));
         let mut child = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
             .args(["--exit-with-stdin", "--port", "0"])
-            .args(args)
+            .args(&args)
             // Never the runner's PATH, where the real `claude` and `codex` may be: the shims and the system's folders.
             // A test's own PATH (a fake program) comes after and wins.
             .env("PATH", test_path(dir))
