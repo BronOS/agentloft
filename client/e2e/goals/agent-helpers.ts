@@ -5,7 +5,8 @@
 
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { PluginId, ProjectId, TabAgent, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { STAND_IN, type Daemon } from '../fixture.ts'
@@ -109,6 +110,34 @@ export async function installAgentPlugins(
   return { agent, sender }
 }
 
+// ── The bundled adapters ──
+
+/** The adapters agentloft ships, each driving the stand-in as that CLI: the test PATH's `claude` and `codex` are
+ * wrappers that run it (`fixture.ts`). */
+export const BUNDLED = [
+  { plugin: 'agentloft.claude' as PluginId, agent: 'claude', label: 'Claude' },
+  { plugin: 'agentloft.codex' as PluginId, agent: 'codex', label: 'Codex' },
+] as const
+/** The daemon's `bundledRoots` knob: the repo's bundled plugins. */
+export const BUNDLED_ROOTS = [join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'bundled')]
+
+/** Approves both bundled adapters as a person does from Settings, on in `projects`, and waits until both found their
+ * CLI ready. */
+export async function approveBundled(daemon: Daemon, projects: ProjectId[]) {
+  const trusted = await daemon.trusted()
+  const [first, ...rest] = projects
+  for (const { plugin } of BUNDLED) {
+    const { stage } = await trusted.call('plugin.stage', { source: { kind: 'bundled', id: plugin } })
+    await trusted.call('plugin.approve', { stage, ...(first ? { enableIn: first } : {}) })
+    for (const project of rest) await trusted.call('plugin.enable', { plugin, project, on: true })
+  }
+  const states = async () => {
+    const { agents } = await trusted.call('agents.list', {})
+    return BUNDLED.map(({ agent }) => `${agent} ${agents.find((a) => a.id === agent)?.state ?? 'missing'}`)
+  }
+  await expect.poll(states, { message: 'both bundled adapters find their CLI', timeout: 20_000 }).toEqual(['claude ready', 'codex ready'])
+}
+
 /** A plugin command, tried again (at most 5 times) while its backend is starting or stopping: the daemon then answers
  * `unavailable` with a time to retry after, as `aloft` would wait. */
 async function command(client: Client, project: ProjectId, name: string, argv: string[]): Promise<ProbeAnswer> {
@@ -196,8 +225,19 @@ export async function typeLine(client: Client, terminal: TerminalId, line: strin
 }
 
 /** Starts the test agent in `project` over the sdk; answers its terminal. */
-export async function openQa(client: Client, project: ProjectId, title: string, o: { model?: string; effort?: string } = {}) {
-  const launch = { kind: 'agent' as const, agent: QA, ...o }
+export function openQa(client: Client, project: ProjectId, title: string, o: { model?: string; effort?: string } = {}) {
+  return openAgent(client, project, QA, title, o)
+}
+
+/** Starts `agent` (`qa`, `claude` or `codex`) in `project` over the sdk; answers its terminal. */
+export async function openAgent(
+  client: Client,
+  project: ProjectId,
+  agent: string,
+  title: string,
+  o: { model?: string; effort?: string } = {},
+) {
+  const launch = { kind: 'agent' as const, agent, ...o }
   return (await client.call('terminal.open', { project, launch, title, cols: 100, rows: 30 })).terminal
 }
 

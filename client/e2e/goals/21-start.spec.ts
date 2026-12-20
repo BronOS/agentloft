@@ -1,7 +1,8 @@
 // Goal 21: from the + menu, start an agent in a project, choosing a model and an effort.
 //
 // The agent is the test adapter (`plugins/test.agent`) over the stand-in agent: it lists two models and three efforts,
-// and the stand-in prints the model and effort it was started with, and keeps its argv.
+// and the stand-in prints the model and effort it was started with, and keeps its argv. The bundled Claude and Codex
+// adapters start the stand-in too, as the `claude` and `codex` the test PATH has.
 
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
@@ -10,7 +11,19 @@ import type { Daemon } from '../fixture.ts'
 import { expect, test } from './helpers.ts'
 import { ctrlKeysEverywhere, freshProject } from './layout-helpers.ts'
 import { pluginDaemon, signInTrusted } from './plugin-helpers.ts'
-import { AGENT, installAgentPlugins, qaAgent, seedHome, standInFile, standInSessions, untilStatus, untouched } from './agent-helpers.ts'
+import {
+  AGENT,
+  BUNDLED,
+  BUNDLED_ROOTS,
+  approveBundled,
+  installAgentPlugins,
+  qaAgent,
+  seedHome,
+  standInFile,
+  standInSessions,
+  untilStatus,
+  untouched,
+} from './agent-helpers.ts'
 
 let daemon: Daemon
 let owner: Client
@@ -18,7 +31,7 @@ let project: ProjectId
 let other: ProjectId
 let home: { check: () => void }
 test.beforeAll(async () => {
-  daemon = await pluginDaemon()
+  daemon = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   owner = await daemon.trusted()
   await ctrlKeysEverywhere(owner)
   project = (await freshProject(daemon, owner, 'harbor', 1)).project
@@ -27,6 +40,7 @@ test.beforeAll(async () => {
   seedHome(daemon.home, `${daemon.home}/harbor`)
   home = untouched(daemon.home, [`${daemon.home}/harbor`, `${daemon.home}/quay`])
   await installAgentPlugins(daemon, [project])
+  await approveBundled(daemon, [project])
 })
 test.afterAll(() => daemon?.stop())
 test.beforeEach(async ({ context, page }) => {
@@ -55,11 +69,11 @@ async function nthSession(n: number): Promise<string> {
 }
 
 /** The terminal the selected tab runs, as the daemon knows it. */
-async function selectedAgentTab(title: string) {
+async function selectedAgentTab(title: string, agent = 'qa') {
   let found: TerminalId | undefined
   await expect
     .poll(async () => {
-      const tabs = (await owner.call('state.sync', {})).tabs.filter((t) => t.project === project && t.agent?.agent === 'qa')
+      const tabs = (await owner.call('state.sync', {})).tabs.filter((t) => t.project === project && t.agent?.agent === agent)
       found = tabs.at(-1)?.terminal
       return tabs.length
     }, { message: `a tab runs ${title}` })
@@ -91,7 +105,7 @@ test('Agent and model… starts the agent with the model and effort chosen, and 
   await page.goto(`${daemon.url}/p/${project}`)
   const before = standInSessions(daemon).length
   const dialog = await startDialog(page)
-  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toHaveValue('qa')
+  await dialog.getByRole('combobox', { name: 'Agent' }).selectOption('qa')
   await dialog.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'QA model B' })
   await dialog.getByRole('combobox', { name: 'Effort' }).selectOption({ label: 'High' })
   await dialog.getByRole('checkbox', { name: 'Also add it to the New tab menu' }).check()
@@ -130,6 +144,7 @@ test('an agent whose program is missing cannot be started, and the dialog says s
   try {
     await page.goto(`${daemon.url}/p/${project}`)
     const dialog = await startDialog(page)
+    await dialog.getByRole('combobox', { name: 'Agent' }).selectOption('qa')
     await expect(dialog.getByText('QA stand-in is not installed on this computer')).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Start' })).toBeDisabled()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -150,3 +165,63 @@ test('in a project where its plugin is off, the dialog says so and offers to tur
   await dialog.getByRole('button', { name: 'Start' }).click()
   await expect(page.getByRole('tab', { name: /QA stand-in/ }).getByRole('img', { name: 'waiting' })).toBeVisible()
 })
+
+/** The value after `flag` in `argv`. */
+const after = (argv: string[], flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined)
+
+/** What each bundled adapter passes for a chosen model and effort, and a model and effort the stand-in offers it. */
+const CHOICES = {
+  claude: { model: 'Sonnet', modelId: 'sonnet', modelFlags: ['--model', 'sonnet'], effortFlags: ['--effort', 'high'] },
+  codex: {
+    model: 'QA model B',
+    modelId: 'qa-model-b',
+    modelFlags: ['--model', 'qa-model-b'],
+    effortFlags: ['--config', 'model_reasoning_effort=high'],
+  },
+} as const
+
+for (const { plugin, agent, label } of BUNDLED) {
+  test(`${label}, through its bundled adapter, starts from the + menu and from Agent and model…`, async ({ page }) => {
+    await page.goto(`${daemon.url}/p/${project}`)
+    const before = standInSessions(daemon).length
+    // The menu's own entry, titled by the CLI's name.
+    const row = (await newTabMenu(page)).getByRole('menuitem', { name: new RegExp(label, 'i') })
+    await expect(row).toHaveCount(1)
+    await row.click()
+    await expect(page.getByRole('tab', { name: new RegExp(label, 'i') }).last().getByRole('img', { name: 'waiting' })).toBeVisible()
+    const session = await nthSession(before + 1)
+    const argv = standInFile(daemon, session, 'argv.json') as string[]
+    if (agent === 'claude') {
+      // A session id agentloft chose, its hooks in --settings, its skills in a plugin folder.
+      expect(after(argv, '--session-id')).toBe(session)
+      expect(after(argv, '--settings')).toBeTruthy()
+      expect(after(argv, '--plugin-dir')).toBeTruthy()
+    } else {
+      expect(argv).toContain('--no-daemon')
+      expect(argv).not.toContain('--config')
+    }
+    expect(argv).not.toContain('--model')
+    expect(argv).not.toContain('--effort')
+    await expect(page.getByRole('main').locator('.xterm-rows')).toContainText(`stand-in ${agent} session ${session} model - effort -`)
+
+    // A model and an effort the adapter lists, as the CLI's flags.
+    const choice = CHOICES[agent]
+    const dialog = await startDialog(page)
+    await dialog.getByRole('combobox', { name: 'Agent' }).selectOption(agent)
+    await dialog.getByRole('combobox', { name: 'Model' }).selectOption({ label: choice.model })
+    await dialog.getByRole('combobox', { name: 'Effort' }).selectOption({ label: 'High' })
+    await dialog.getByRole('button', { name: 'Start' }).click()
+    await expect(dialog).toBeHidden()
+    const chosen = await nthSession(before + 2)
+    const argv2 = standInFile(daemon, chosen, 'argv.json') as string[]
+    expect(argv2).toEqual(expect.arrayContaining([...choice.modelFlags, ...choice.effortFlags]))
+    await expect(page.getByRole('main').locator('.xterm-rows')).toContainText(`model ${choice.modelId} effort high`)
+    const terminal = await selectedAgentTab(label, agent)
+    const tabAgent = await untilStatus(owner, terminal, 'waiting')
+    expect({ model: tabAgent.model, effort: tabAgent.effort, adapter: tabAgent.adapter }).toEqual({
+      model: choice.model,
+      effort: 'high',
+      adapter: plugin,
+    })
+  })
+}
