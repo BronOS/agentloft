@@ -20,9 +20,27 @@ async fn main() {
         }
         Some("service") => service(&args[1..]),
         Some("plugin") => plugin(&args[1..]).await,
+        Some("hook") => {
+            hook(&args[1..]).await;
+            std::process::exit(0)
+        }
         Some(name) if !aloft::CORE_COMMANDS.contains(&name) => command(name, &args[1..]).await,
         _ => fail(USAGE),
     }
+}
+
+/// `aloft hook <event>`: silent, and exits 0 within its deadline whatever happens (`aloft::hook`).
+async fn hook(args: &[String]) {
+    // Nothing reaches the agent's terminal, not even a panic's words.
+    std::panic::set_hook(Box::new(|_| {}));
+    let [event] = args else { return };
+    if !aloft::hook::event_ok(event) {
+        return;
+    }
+    let Ok(data) = agentloft_protocol::paths::data_dir() else { return };
+    let Ok(socket) = agentloft_protocol::paths::socket_path(&data) else { return };
+    let token = std::env::var("AGENTLOFT_TOKEN").unwrap_or_default();
+    let _ = tokio::time::timeout(aloft::hook::DEADLINE, aloft::hook::run(socket, token, event.clone())).await;
 }
 
 async fn plugin(args: &[String]) {
