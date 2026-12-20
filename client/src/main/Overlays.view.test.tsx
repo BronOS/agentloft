@@ -1,11 +1,14 @@
-import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import { setWhere } from '../keys.ts'
 import type { Actions } from './actions.ts'
 import { Overlays, showFromMark } from './Overlays.tsx'
+
+// A terminal needs xterm.js and a live connection; these tests look only at what sits around it.
+vi.mock('../terminal/TerminalView.tsx', async (actual) => ({ ...(await actual<object>()), TerminalView: () => <div className="cb" /> }))
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -76,5 +79,48 @@ describe('a plugin view on top of the overlays', () => {
     expect(dialog.textContent).toContain('Pad')
     expect(dialog.textContent).not.toMatch(/hides/)
     setWhere({ entries: [] })
+  })
+})
+
+describe('an agent on top of the overlays', () => {
+  it('gets its notices, as in the centre: texts waiting are listed with Don’t send it', async () => {
+    const agent = {
+      terminal: 4,
+      project: 'p1',
+      title: 'webhooks',
+      kind: 'agent',
+      argv: null,
+      run: 1,
+      state: { kind: 'running' },
+      agent: { agent: 'claude', label: 'Claude Code', mark: 'C', status: 'busy', isolated: false, adapter: 'agentloft.claude', queued: 1, freshOffer: false },
+    } satisfies TabInfo
+    const win = {
+      project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+      layout: { ...LAYOUT, overlays: [{ terminal: 4, opener: { kind: 'shell' } }] },
+      tabs: new Map([[4, agent]]),
+      views: new Map(),
+      view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+      guest: false,
+      panels: { left: false, bottom: false, right: false },
+      actions: { close: () => {} } as unknown as Actions,
+      ask: () => {},
+      notice: () => {},
+    } as unknown as Win
+    const r = renderInApp(
+      <WinContext.Provider value={win}>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+          <Overlays />
+        </HereContext.Provider>
+      </WinContext.Provider>,
+      {
+        tabs: [agent],
+        live: true,
+        answer: (m) => (m === 'agents.queue' ? { queued: [{ send: 's1', from: { kind: 'plugin', plugin: 'mail', name: 'Mail' }, preview: 'Deploy moved' }] } : undefined),
+      },
+    )
+    await act(async () => showFromMark())
+    expect(document.body.textContent).toContain('From Mail: “Deploy moved”')
+    fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('dialog.ovl button')].find((b) => b.textContent === 'Don’t send it')!)
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.clear', params: { terminal: 4 } })
   })
 })

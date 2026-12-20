@@ -14,6 +14,7 @@ import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
 import { ViewHost } from '../plugins/ViewHost.tsx'
 import { TerminalView } from '../terminal/TerminalView.tsx'
+import { PaneNotes } from '../agents/PaneNotes.tsx'
 import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
 import { agentGlyph, useAgents } from './agents.ts'
 import { ContextMenu, Menu, MenuItem, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
@@ -287,17 +288,20 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
           {sel?.view !== undefined ? (
             <ViewHost placement={sel.view} closable={false} />
           ) : sel?.tab ? (
-            <TerminalView
-              key={sel.tab.terminal}
-              session={session}
-              tab={sel.tab}
-              owner
-              look={look}
-              settings={model.settings}
-              folder={project?.folder ?? null}
-              active
-              onClose={(t) => actions.close([t.terminal])}
-            />
+            <>
+              {project ? <PaneNotes key={sel.tab.terminal} tab={sel.tab} project={project.id} /> : null}
+              <TerminalView
+                key={sel.tab.terminal}
+                session={session}
+                tab={sel.tab}
+                owner
+                look={look}
+                settings={model.settings}
+                folder={project?.folder ?? null}
+                active
+                onClose={(t) => actions.close([t.terminal])}
+              />
+            </>
           ) : (
             <Empty side={side} />
           )}
