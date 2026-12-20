@@ -374,7 +374,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const windowViews = useMemo(() => windowPlacements(layout, guest), [layout, guest])
   // "Send to agent" with no agent here offers the New tab menu's first agent entry.
   const firstAgent = project && !guest ? entriesFor(model.settings?.newTabMenu ?? [], project.id).find((e) => e.launch.kind === 'agent') : undefined
-  const startAgent = firstAgent ? { label: firstAgent.label, run: () => void win.actions.openEntry(firstAgent.id) } : null
+  const startAgent = firstAgent ? { label: `Start ${firstAgent.label}`, run: () => void win.actions.openEntry(firstAgent.id) } : null
 
   return (
     <WinContext.Provider value={win}>

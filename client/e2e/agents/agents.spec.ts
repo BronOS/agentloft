@@ -1,0 +1,109 @@
+// The agent screens against a real daemon: a page's "Send to agent" opens core's popover beside the view without
+// taking the keys, and closing it tells the page; the + menu and Settings › Agents list the daemon's agents; the
+// popover and the Agents page pass the accessibility checks in light and in dark.
+
+import AxeBuilder from '@axe-core/playwright'
+import type { Client } from '@agentloft/sdk/client.ts'
+import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import { cpSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Page } from '@playwright/test'
+import type { Daemon } from '../fixture.ts'
+import { expect, test } from '../goals/helpers.ts'
+import { ctrlKeysEverywhere, freshProject } from '../goals/layout-helpers.ts'
+import { linkAndApprove, pluginDaemon, signInTrusted, viewFrame } from '../goals/plugin-helpers.ts'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+
+let daemon: Daemon
+let owner: Client
+let project: ProjectId
+let t1: TerminalId
+test.beforeAll(async () => {
+  daemon = await pluginDaemon()
+  owner = await daemon.trusted()
+  await ctrlKeysEverywhere(owner)
+  const p = await freshProject(daemon, owner, 'harbor', 1)
+  project = p.project
+  t1 = p.tabs[0]!
+  const dir = join(daemon.home, 'plugins', 'send-page')
+  cpSync(join(HERE, 'send-page'), dir, { recursive: true })
+  await linkAndApprove(daemon, dir, [project])
+})
+test.afterAll(() => daemon?.stop())
+test.beforeEach(async ({ context, page }) => {
+  await owner.call('settings.set', { key: 'scheme', value: 'light' })
+  await signInTrusted(context, page, daemon)
+  await page.goto(`${daemon.url}/p/${project}/t/${t1}`)
+  await expect(page.getByRole('banner')).toBeVisible()
+})
+
+/** Opens the fixture's page from the command palette; answers its frame once the page is up. */
+async function sendPage(page: Page) {
+  await page.getByRole('tabpanel').locator('.xterm').click()
+  await page.keyboard.press('Control+Alt+Shift+KeyP')
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await palette.getByRole('combobox', { name: 'Command' }).fill('send page')
+  await palette.getByRole('option', { name: /Send page › Open the send page/ }).click()
+  // The press starts the backend; its view opens as a tab of this project.
+  await page.getByRole('tab', { name: /Send page/ }).click()
+  const box = page.locator('[data-placement]').filter({ has: page.locator('iframe[title*="Send page"]') }).first()
+  await expect(box).toBeVisible()
+  const placement = Number(await box.getAttribute('data-placement'))
+  const v = viewFrame(page, placement)
+  await expect(v.state).toHaveAttribute('data-view-state', 'ready')
+  await expect(v.page.getByLabel('Result')).toHaveText('none')
+  return v.page
+}
+
+async function axe(page: Page, include: string) {
+  const found = await new AxeBuilder({ page }).include(include).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+  return found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
+}
+
+test('a page’s Send to agent opens the popover without taking the keys, and closing it tells the page', async ({ page }) => {
+  const frame = await sendPage(page)
+  await frame.getByRole('button', { name: 'Send to agent' }).click()
+  const pop = page.getByRole('dialog', { name: 'Send to an agent' })
+  await expect(pop).toBeVisible()
+  await expect(pop.getByRole('region', { name: 'The text from Send page' })).toHaveText('hello from the page')
+  await expect(pop).toContainText('No agent in harbor to send it to')
+  // The New tab menu's first agent entry (the default menu's `claude`).
+  await expect(pop.getByRole('button', { name: 'Start claude' })).toBeVisible()
+  // Shown without taking the focus: a key meant for the window or a terminal cannot reach Send.
+  expect(await page.evaluate(() => !!document.activeElement?.closest('.sendpop'))).toBe(false)
+  await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
+  await expect(pop).toBeHidden()
+  await expect(frame.getByLabel('Result')).toHaveText('rejected cancelled')
+})
+
+test('the + menu lists the daemon’s agents with their marks', async ({ page }) => {
+  await page.getByRole('button', { name: 'New tab' }).click()
+  const menu = page.getByRole('menu', { name: 'New tab' })
+  const row = menu.getByRole('menuitem', { name: 'claude Claude', exact: true })
+  await expect(row).toBeVisible()
+  await expect(row.locator('.al-am')).toHaveText('C')
+  await page.keyboard.press('Escape')
+})
+
+test('Settings › Agents lists each agent with its plugin', async ({ page }) => {
+  await page.goto(`${daemon.url}/settings/agents`)
+  for (const name of ['Claude', 'Codex']) await expect(page.getByRole('article', { name })).toBeVisible()
+})
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`the popover and Settings › Agents pass the accessibility checks in ${scheme}`, async ({ page }) => {
+    await owner.call('settings.set', { key: 'scheme', value: scheme })
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme)
+    const frame = await sendPage(page)
+    await frame.getByRole('button', { name: 'Send to agent' }).click()
+    await expect(page.getByRole('dialog', { name: 'Send to an agent' })).toBeVisible()
+    expect(await axe(page, '.sendpop')).toEqual([])
+    await page.getByRole('dialog', { name: 'Send to an agent' }).getByRole('button', { name: 'Cancel: send nothing' }).click()
+    await page.goto(`${daemon.url}/settings/agents`)
+    await expect(page.getByRole('article', { name: 'Claude' })).toBeVisible()
+    expect(await axe(page, 'main')).toEqual([])
+  })
+}

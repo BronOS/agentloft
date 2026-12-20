@@ -1,0 +1,15 @@
+{
+  "api": 2,
+  "id": "e2e.sendpage",
+  "name": "Send page",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "project",
+  "main": "backend/main.js",
+  "description": "A page with Send to agent buttons, for the client's own e2e specs.",
+  "capabilities": { "protocol": ["agents.read", "agents.send"] },
+  "contributes": {
+    "views": [{ "id": "page", "page": "view/index.html", "title": "Send page", "hosts": ["overlay", "tab"] }],
+    "actions": [{ "id": "open", "label": "Open the send page", "place": "palette" }]
+  }
+}
