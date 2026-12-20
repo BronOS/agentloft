@@ -166,12 +166,14 @@ fn read_copy(path: &Path) -> Result<Option<Vec<u8>>, HomeError> {
     fs::read(path).map(Some).map_err(io_err)
 }
 
-/// Merges `fragment`'s TOML into `base`: a table into a table, the fragment's value on any leaf.
-fn merge(base: &mut dyn TableLike, fragment: &dyn TableLike) {
+/// Merges `fragment`'s TOML into `base`: a table into a table, the fragment's value on any leaf. A table whose key
+/// names a path in `home` is the adapter's entirely: it replaces the copy's whole (a re-rooted entry of the person's).
+fn merge(base: &mut dyn TableLike, fragment: &dyn TableLike, home: Option<&str>) {
     for (key, item) in fragment.iter() {
-        let into = base.get_mut(key).and_then(Item::as_table_like_mut);
+        let ours = home.is_some_and(|h| key.strip_prefix(h).is_some_and(|rest| rest.starts_with('/')));
+        let into = base.get_mut(key).and_then(Item::as_table_like_mut).filter(|_| !ours);
         match (into, item.as_table_like()) {
-            (Some(into), Some(from)) => merge(into, from),
+            (Some(into), Some(from)) => merge(into, from, home),
             _ => {
                 base.insert(key, item.clone());
             }
@@ -225,12 +227,23 @@ fn rekey(table: &mut dyn TableLike, from: &[String], home: &str) -> bool {
 
 /// A copied `.toml` with the adapter's TOML merged in.
 pub fn merge_toml(copy: &str, copy_path: &str, fragment: &str, name: &str) -> Result<String, HomeError> {
+    merge_toml_in(copy, copy_path, fragment, name, None)
+}
+
+/// [`merge_toml`] into the copy in `home`: the adapter's tables keyed by a path in it replace the copy's whole.
+fn merge_toml_in(
+    copy: &str,
+    copy_path: &str,
+    fragment: &str,
+    name: &str,
+    home: Option<&str>,
+) -> Result<String, HomeError> {
     let mut doc: DocumentMut = copy
         .parse()
         .map_err(|e: toml_edit::TomlError| HomeError::SourceBroken { path: copy_path.into(), why: e.to_string() })?;
     let frag: DocumentMut =
         fragment.parse().map_err(|e: toml_edit::TomlError| HomeError::Refused(format!("{name} is not TOML: {e}")))?;
-    merge(doc.as_table_mut(), frag.as_table());
+    merge(doc.as_table_mut(), frag.as_table(), home);
     Ok(doc.to_string())
 }
 
@@ -286,7 +299,7 @@ pub fn build(
             *bytes = if name.ends_with(".toml") {
                 let text = String::from_utf8(std::mem::take(bytes))
                     .map_err(|_| HomeError::SourceBroken { path: from.clone(), why: "not UTF-8".into() })?;
-                merge_toml(&text, from, &f.text, &f.name)?.into_bytes()
+                merge_toml_in(&text, from, &f.text, &f.name, Some(&home.to_string_lossy()))?.into_bytes()
             } else {
                 let mut b = std::mem::take(bytes);
                 if !b.is_empty() && !b.ends_with(b"\n") {

@@ -251,13 +251,17 @@ fn a_copied_toml_keeps_the_person_s_hook_trust() {
     assert_eq!(doc["hooks"]["stop"].as_array_of_tables().unwrap().len(), 2, "{text}");
     assert!(text.contains("# mine"), "{text}");
 
-    // The adapter's TOML is merged after: on a key the person's re-rooted one also has, the adapter's value wins.
+    // The adapter's TOML is merged after: on a key the person's re-rooted one also has, the adapter's table replaces
+    // theirs whole (their `enabled = false` would turn our hook off).
     let ours = format!("[hooks.state.\"{home}/hooks.json:pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:ours\"\n");
     let built = w.build(1, &d, false, &[file("config.toml", &ours)]).unwrap();
     let text = fs::read_to_string(built.path.join("config.toml")).unwrap();
     let doc: toml_edit::DocumentMut = text.parse().unwrap();
     let key = format!("{home}/hooks.json:pre_tool_use:0:0");
     assert_eq!(doc["hooks"]["state"][key.as_str()]["trusted_hash"].as_str(), Some("sha256:ours"), "{text}");
+    let fields: Vec<String> =
+        doc["hooks"]["state"][key.as_str()].as_table_like().unwrap().iter().map(|(f, _)| f.to_string()).collect();
+    assert_eq!(fields, ["trusted_hash"], "ours stays enabled: {text}");
     assert_eq!(
         doc["hooks"]["state"][format!("{home}/config.toml:stop:0:0").as_str()]["trusted_hash"].as_str(),
         Some("sha256:aa")
