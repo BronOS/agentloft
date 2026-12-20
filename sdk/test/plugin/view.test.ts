@@ -334,9 +334,30 @@ describe('the page module', () => {
     h.close()
   })
 
-  it('reserved_namespaces_are_unavailable: sendToAgent', async () => {
+  it('sendToAgent resolves on Send and rejects cancelled when the popover closes', async () => {
     const h = harness()
-    await assert.rejects(h.view.sendToAgent({ text: 'x' }), (e: unknown) => AgentloftError.is(e) && e.code === 'unavailable')
+    await ready(h)
+    const sent = h.view.sendToAgent({ text: 'fix the test', to: 7 })
+    const act = await h.next()
+    assert.deepEqual(act['act'], { kind: 'sendToAgent', text: 'fix the test', to: 7 })
+    h.send({ t: 'done', id: act['id'] })
+    await sent
+    const closed = h.view.sendToAgent()
+    const act2 = await h.next()
+    assert.deepEqual(act2['act'], { kind: 'sendToAgent' }, 'without text the backend gives it; no field is sent empty')
+    h.send({ t: 'done', id: act2['id'], error: { code: 'cancelled', message: 'closed' } })
+    await assert.rejects(closed, (e: unknown) => AgentloftError.is(e) && e.code === 'cancelled')
+    h.close()
+  })
+
+  it('sendToAgent refuses what is not text or a terminal before the window sees it', async () => {
+    const h = harness()
+    await ready(h)
+    const bad = (e: unknown) => AgentloftError.is(e) && e.code === 'badParams'
+    await assert.rejects(h.view.sendToAgent({ text: 5 as unknown as string }), bad)
+    await assert.rejects(h.view.sendToAgent({ to: 1.5 }), bad)
+    await assert.rejects(h.view.sendToAgent({ to: -1 }), bad)
+    assert.equal(h.pending(), 0, 'a refused send sends nothing')
     h.close()
   })
 })

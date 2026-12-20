@@ -483,8 +483,19 @@ function createView(env) {
         return putBlob(env.fetch, init.blob, data, options);
       }
     },
-    sendToAgent(_options) {
-      return Promise.reject(new AgentloftError("unavailable", "sending to an agent comes in a later version", { reason: "notBuilt" }));
+    sendToAgent(options) {
+      const text = options?.text;
+      const to = options?.to;
+      if (text !== void 0 && typeof text !== "string") {
+        return Promise.reject(new AgentloftError("badParams", "sendToAgent: text must be a string"));
+      }
+      if (text !== void 0 && new TextEncoder().encode(text).length > MAX_MESSAGE) {
+        return Promise.reject(new AgentloftError("limited", "sendToAgent: at most 1 MiB of text", { reason: "tooBig" }));
+      }
+      if (to !== void 0 && !(Number.isSafeInteger(to) && to > 0)) {
+        return Promise.reject(new AgentloftError("badParams", "sendToAgent: to is an agent's terminal"));
+      }
+      return act({ kind: "sendToAgent", ...text === void 0 ? {} : { text }, ...to === void 0 ? {} : { to } });
     }
   };
   if (seen !== null) env.parent.postMessage({ type: "al-ready", nonce: seen.nonce }, "*");
