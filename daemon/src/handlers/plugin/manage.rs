@@ -39,8 +39,20 @@ use crate::state::State;
 const ANSWER: Duration = Duration::from_secs(10);
 
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
-    // The bundled plugins not approved yet: the body comes with the bundled roots.
-    super::stub::<agentloft_protocol::PluginBundled>(r);
+    // The bundled plugins not approved yet, for the Plugins page's offer.
+    r.add::<agentloft_protocol::PluginBundled>(|s, _, _| {
+        let m = manager(s).map_err(HandlerError)?;
+        let plugins = m
+            .bundled_waiting()
+            .into_iter()
+            .map(|b| agentloft_protocol::BundledPlugin {
+                id: b.id,
+                name: b.manifest.name.clone(),
+                version: b.manifest.version.clone(),
+            })
+            .collect();
+        Ok(agentloft_protocol::PluginBundledResult { plugins })
+    });
     r.add::<PluginList>(|s, _, p| {
         // The project only picks settings views; an unknown one is refused, as an unknown target is.
         if p.project.as_ref().is_some_and(|id| s.model.project(id).is_none()) {

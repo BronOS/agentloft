@@ -726,6 +726,19 @@ fn a_bundled_folder_that_is_also_linked_starts() {
 /// A bundled plugin's first use installs it from its folder, on in every project; staging it again is refused, and an
 /// id agentloft does not ship is a bad parameter.
 #[test]
+fn the_bundled_plugins_waiting_are_those_not_approved() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    bundled_folder(root.path(), "agentloft.claude", &adapter("agentloft.claude", "claude"));
+    bundled_folder(root.path(), "agentloft.codex", &adapter("agentloft.codex", "codex"));
+    let p = w.reopen_with_roots(&[root.path()]);
+    let waiting = |p: &Plugins| p.bundled_waiting().into_iter().map(|b| b.id.0).collect::<Vec<_>>();
+    assert_eq!(waiting(&p), ["agentloft.claude", "agentloft.codex"]);
+    p.install(p.bundled_install(&id("agentloft.claude")).unwrap()).unwrap();
+    assert_eq!(waiting(&p), ["agentloft.codex"]);
+}
+
+#[test]
 fn a_bundled_plugin_is_installed_on_everywhere() {
     let w = World::new();
     let root = tempfile::tempdir().unwrap();

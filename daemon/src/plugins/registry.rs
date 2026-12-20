@@ -415,6 +415,11 @@ impl Plugins {
     }
 
     /// Where bundled plugins are looked for.
+    /// The bundled plugins not approved yet: none installed with that id.
+    pub fn bundled_waiting(&self) -> Vec<BundledPlugin> {
+        self.bundled.iter().filter(|b| self.row(&b.id).is_none_or(|r| r.state == RowState::Removed)).cloned().collect()
+    }
+
     pub fn bundled_roots(&self) -> &[PathBuf] {
         &self.roots
     }
