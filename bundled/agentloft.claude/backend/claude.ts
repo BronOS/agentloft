@@ -113,6 +113,8 @@ export function statusOf(event: string, payload: unknown): HookAnswer {
   switch (event) {
     case "SessionStart": {
       const sessionId = typeof p.session_id === "string" ? p.session_id : undefined;
+      // A compaction starts the session again, also inside a turn (auto-compaction): the status stays as it was.
+      if (p.source === "compact") return sessionId === undefined ? {} : { sessionId };
       return sessionId === undefined ? { status: "waiting" } : { status: "waiting", sessionId };
     }
     case "UserPromptSubmit":

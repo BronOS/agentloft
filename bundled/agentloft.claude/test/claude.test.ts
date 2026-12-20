@@ -181,6 +181,16 @@ Deno.test("a subagent's question to the person needs you", () => {
   eq(statusOf("PreToolUse", P("PreToolUse", { ...sub, tool_name: "AskUserQuestion" })), { status: "needsYou" });
 });
 
+Deno.test("a compaction's SessionStart changes no status", () => {
+  eq(statusOf("SessionStart", P("SessionStart", { source: "compact" })), {
+    sessionId: "0b5a2c1e-7f4e-4d4a-9b8e-2d6a3c1f0e9a",
+  });
+  eq(statusOf("SessionStart", { hook_event_name: "SessionStart", source: "compact" }), {});
+  for (const source of ["startup", "resume", "clear"]) {
+    eq(statusOf("SessionStart", P("SessionStart", { source })).status, "waiting", source);
+  }
+});
+
 Deno.test("session_id_from_session_start", () => {
   eq(statusOf("SessionStart", P("SessionStart")).sessionId, "0b5a2c1e-7f4e-4d4a-9b8e-2d6a3c1f0e9a");
   eq(statusOf("Stop", P("Stop")).sessionId, undefined, "only SessionStart names the session");
