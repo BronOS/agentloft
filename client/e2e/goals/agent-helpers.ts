@@ -91,11 +91,17 @@ export function untouched(home: string, projects: string[]): { check: () => void
 
 // ── The plugins ──
 
-/** Links copies of `test.agent` (app scope) and `test.sender` (on in `projects`), points the adapter at the stand-in,
- * and keeps the stand-in's files in the daemon's stand-in folder. */
-export async function installAgentPlugins(daemon: Daemon, projects: ProjectId[], opts: { flags?: string[] } = {}) {
+/** Links copies of `test.agent` and `test.sender`, both on in `projects`, points the adapter at the stand-in, and keeps
+ * the stand-in's files in the daemon's stand-in folder. `editSender` changes the sender's copy before it is linked. */
+export async function installAgentPlugins(
+  daemon: Daemon,
+  projects: ProjectId[],
+  opts: { flags?: string[]; editSender?: (dir: string) => void } = {},
+) {
   const agent = await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'), projects)
-  const sender = await linkAndApprove(daemon, copyPlugin(daemon, 'test.sender'), projects)
+  const senderDir = copyPlugin(daemon, 'test.sender')
+  opts.editSender?.(senderDir)
+  const sender = await linkAndApprove(daemon, senderDir, projects)
   const trusted = await daemon.trusted()
   await trusted.call('plugin.settings.grant', { plugin: AGENT, key: 'agent', value: STAND_IN })
   const project = projects[0]
