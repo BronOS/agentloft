@@ -70,6 +70,8 @@ describe('Settings › Agents', () => {
     render(<AgentsPage project="harbor-api" agents={[row({ state: 'notApproved', on: false })]} acts={a} />)
     expect(card('Claude Code').textContent).toContain('Not approved yet')
     expect(screen.queryByRole('switch')).toBeNull()
+    // Nothing to check before it is approved: its plugin never runs until then.
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Review and approve…' }))
     expect(a.approve).toHaveBeenCalledWith('claude')
   })

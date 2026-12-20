@@ -22,6 +22,9 @@ function Probe({ agent, on, start }: { agent: AgentInfo | undefined; on: boolean
       <button type="button" onClick={() => s.choose(agent, readiness(agent, on), start)}>
         choose
       </button>
+      <button type="button" onClick={() => agent && s.approve(agent)}>
+        approve
+      </button>
       {s.node}
     </>
   )
@@ -52,6 +55,29 @@ describe('choosing an agent row', () => {
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Approve and start Claude Code' })))
       expect(r.calls.find((c) => c.method === 'plugin.approve')?.params).toMatchObject({ stage: 'st9', enableIn: 'p1' })
       expect(start).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('approved from Settings › Agents: in its own words, on in every project, and nothing starts', async () => {
+    vi.useFakeTimers()
+    try {
+      const start = vi.fn()
+      const staged = { stage: 'st9', plugin: { id: 'agentloft.claude', name: 'Claude Code', version: '1.0.0' }, source: { kind: 'bundled', path: '/b' }, manifestHash: 'h', permissions: [], downgrade: false, guestAware: false }
+      const r = renderInApp(<Probe agent={info('notApproved')} on={false} start={start} />, {
+        live: true,
+        projects: [project],
+        answer: (m) => (m === 'plugin.stage' ? staged : m === 'plugin.approve' ? { plugin: { id: 'agentloft.claude', name: 'Claude Code', on: ['p1'] } } : undefined),
+      })
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'approve' })))
+      expect(screen.getByRole('heading', { name: 'Approve Claude Code?' })).toBeTruthy()
+      expect(document.body.textContent).toContain('Approved once, it is on in every project.')
+      act(() => void vi.advanceTimersByTime(1000))
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Approve' })))
+      expect(r.calls.find((c) => c.method === 'plugin.approve')?.params).toMatchObject({ stage: 'st9', enableIn: 'p1' })
+      expect(start).not.toHaveBeenCalled()
+      expect(screen.queryByRole('heading', { name: 'Approve Claude Code?' })).toBeNull()
     } finally {
       vi.useRealTimers()
     }

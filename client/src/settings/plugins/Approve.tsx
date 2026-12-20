@@ -76,6 +76,7 @@ export function ApproveDialog({
   onClose,
   confirm = systemConfirm,
   firstStart,
+  approveAgent,
 }: {
   staged: Staged
   /** The project Settings was opened from: "Turn it on in" offers it. */
@@ -88,11 +89,15 @@ export function ApproveDialog({
   confirm?: Confirm
   /** A bundled agent started for the first time, by its name: approved once, then on in every project. */
   firstStart?: string
+  /** A bundled agent approved from Settings › Agents, by its name: on in every project, nothing started. */
+  approveAgent?: string
 }): ReactNode {
+  /** A bundled agent's approval, at its first start or from Settings › Agents: on in every project. */
+  const agent = firstStart ?? approveAgent
   const { plugin: p, source } = staged
   const update = staged.installed !== undefined
   const linked = source.kind === 'linked'
-  const [where, setWhere] = useState<'here' | 'all'>(firstStart ? 'all' : 'here')
+  const [where, setWhere] = useState<'here' | 'all'>(agent ? 'all' : 'here')
   const [older, setOlder] = useState(false)
   const [oldData, setOldData] = useState<'keep' | 'delete' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -123,7 +128,7 @@ export function ApproveDialog({
       })
       let done = r.plugin
       // A first start turns it on everywhere, from a project or from Settings with none open.
-      if (!update && (project || firstStart) && where === 'all') {
+      if (!update && (project || agent) && where === 'all') {
         const rest = projects.filter((x) => x.id !== project?.id)
         for (const x of rest) await api.enable(done.id, x.id, true)
         done = { ...done, on: [...new Set([...done.on, ...rest.map((x) => x.id)])] }
@@ -140,14 +145,16 @@ export function ApproveDialog({
   const back = update && staged.downgrade
   const title = firstStart
     ? `Start ${firstStart} for the first time?`
-    : back
-      ? `Go back to ${p.name} ${p.version}?`
-      : update
-        ? `Update ${p.name} to ${p.version}?`
-        : linked
-          ? `Add ${p.name} from a folder?`
-          : `Install ${p.name}?`
-  const button = firstStart ? `Approve and start ${firstStart}` : back ? 'Go back' : update ? 'Update' : linked ? 'Add and turn on' : 'Install and turn on'
+    : approveAgent
+      ? `Approve ${approveAgent}?`
+      : back
+        ? `Go back to ${p.name} ${p.version}?`
+        : update
+          ? `Update ${p.name} to ${p.version}?`
+          : linked
+            ? `Add ${p.name} from a folder?`
+            : `Install ${p.name}?`
+  const button = firstStart ? `Approve and start ${firstStart}` : approveAgent ? 'Approve' : back ? 'Go back' : update ? 'Update' : linked ? 'Add and turn on' : 'Install and turn on'
   const was = staged.installed?.version
   return (
     <Dialog
@@ -224,8 +231,10 @@ export function ApproveDialog({
         <p className="al-help">
           You approve it once; then {firstStart} is on in every project. It uses {firstStart}’s own settings and sign-in: agentloft keeps no key for it.
         </p>
+      ) : approveAgent ? (
+        <p className="al-help">Approved once, it is on in every project. It uses {approveAgent}’s own settings and sign-in.</p>
       ) : null}
-      {!update && project && !firstStart ? (
+      {!update && project && !agent ? (
         <div className="al-field">
           <fieldset className="al-seg">
             <legend className="al-sr">Turn it on in</legend>

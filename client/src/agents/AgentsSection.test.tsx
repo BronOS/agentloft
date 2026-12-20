@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp, tab } from '../../test/app.tsx'
 import { AgentsSection, AgentsTail, offWords } from './AgentsSection.tsx'
+import { currentRoute } from '../router.ts'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -64,6 +65,13 @@ describe('Settings › Agents over the session', () => {
     await flush()
     fireEvent.click(within(screen.getByRole('article', { name: 'Codex' })).getByRole('button', { name: 'Check again' }))
     expect(r.calls.at(-1)).toEqual({ method: 'agents.check', params: { agent: 'codex' } })
+  })
+
+  it('not approved yet: its Plugin page is the Plugins list, where it waits for its approval', async () => {
+    mount({ agents: [info({ state: 'notApproved' })] })
+    await act(async () => {})
+    fireEvent.click(within(screen.getByRole('article', { name: 'Codex' })).getByRole('button', { name: 'Plugin page' }))
+    expect(currentRoute()).toEqual({ page: 'settings', section: 'plugins' })
   })
 
   it('turning it off asks first, naming the agents running here and the texts dropped', async () => {
