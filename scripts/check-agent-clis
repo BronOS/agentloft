@@ -150,9 +150,11 @@ import os, socket, sys
 f = facts()
 try:
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(3)
+    s.settimeout(5)
     s.connect(sys.argv[2])
-    s.sendall(b"probe\n")
+    # The listener reads this process from outside (as the daemon reads a peer), then answers: stay till then.
+    s.sendall(("probe %s\n" % sys.argv[1]).encode())
+    s.recv(16)
     s.close()
     f["socket"] = "connected"
 except Exception as e:
@@ -600,6 +602,36 @@ def turn(s, prompt, word, rep, label, timeout=120):
             "ok": stop is not None and word in reply}
 
 
+def peer_pid(conn):
+    """The connecting process, as the daemon reads it: LOCAL_PEERPID on macOS, SO_PEERCRED on Linux."""
+    if sys.platform == "darwin":
+        return conn.getsockopt(0, 0x002)  # SOL_LOCAL, LOCAL_PEERPID
+    return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
+
+
+def outside_ps(pid, field):
+    code, out = run(["ps", "-o", field + "=", "-p", str(pid)], timeout=3)
+    return out.strip() if code == 0 else ""
+
+
+def outside_facts(pid):
+    """A peer's terminal and ancestry read by this script, outside any sandbox (the probe's own ps may be refused)."""
+    chain, p = [], pid
+    for _ in range(40):
+        if p in (0, 1):
+            break
+        chain.append({"pid": p, "comm": os.path.basename(outside_ps(p, "comm"))})
+        try:
+            p = int(outside_ps(p, "ppid") or "0")
+        except ValueError:
+            break
+    try:
+        sid = os.getsid(pid)
+    except OSError:
+        sid = None
+    return {"pid": pid, "sid": sid, "tty": outside_ps(pid, "tty"), "ancestry": chain, "outside": True}
+
+
 def peer_status(facts, s):
     """Whether a program a CLI ran sits in the CLI's terminal (what the daemon's peer rule reads)."""
     if not facts:
@@ -644,6 +676,7 @@ class Kit:
         run(["git", "init", "-q", self.proj])
         # A unix socket outside the project, like the daemon's: does a tool command reach it?
         self.sock_path = os.path.join(self.work, "s.sock")
+        self.peers = {}
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.bind(self.sock_path)
         self.sock.listen(8)
@@ -657,9 +690,24 @@ class Kit:
         while True:
             try:
                 c, _ = self.sock.accept()
-                c.close()
             except OSError:
                 return
+            try:
+                c.settimeout(3)
+                pid = peer_pid(c)
+                label = c.recv(4096).decode("utf-8", "replace").strip()
+                if label.startswith("probe "):
+                    self.peers[label[6:]] = outside_facts(pid)
+                c.sendall(b"ok\n")
+            except OSError:
+                pass
+            finally:
+                c.close()
+
+    def peer_for(self, out):
+        """What the listener read about the probe that wrote this file, from outside any sandbox: None when the
+        probe never connected."""
+        return self.peers.get(out)
 
     def hook_command(self, events_dir, event):
         return " ".join(shlex.quote(a) for a in (self.hooklog, events_dir, event))
@@ -771,7 +819,7 @@ def claude_checks(kit, rep, args):
         rep.step("claude_token_reaches_tool", "PASS" if facts and facts.get("token") else "FAIL",
                  ("tool env %s the token" % ("has" if facts.get("token") else "lacks")) if facts else
                  "the tool probe did not run")
-        st, d = peer_status(facts, s)
+        st, d = peer_status(kit.peer_for(probe) or facts, s)
         rep.step("claude_tool_peer_in_its_terminal", st, d)
         rep.fact("claude.toolFacts", facts)
         if t["stop"]:
@@ -1381,12 +1429,33 @@ def codex_checks(kit, rep, args):
         rep.fact("codex.toolFacts", facts)
         rep.step("codex_token_in_tool_env", "INFO", ("the tool env %s the token" % (
             "has" if facts.get("token") else "lacks")) if facts else "the tool probe did not run or could not write")
-        st, d = peer_status(facts, s)
+        peer = kit.peer_for(probe)
+        st, d = peer_status(peer, s) if peer else (
+            "INFO", "no connection to read: the sandbox refused the socket (a known limit; the next steps run it "
+                    "outside the sandbox)")
         rep.step("codex_tool_peer_is_its_agent", st, d)
         rep.step("codex_sandbox_reaches_socket", "INFO", facts.get("socket") if facts else "no facts")
         if t["stop"]:
             st, d = peer_status(t["stop"]["meta"], s)
             rep.step("codex_hook_peer_is_its_agent", st, d)
+        # Outside the sandbox: Codex asks first (approvals on request) and the script approves only its probe; then
+        # the socket is reached, and the listener reads the peer from outside as the daemon would.
+        cmd, probe = kit.probe_prompt("codex-tool-escalated")
+        mark = time.time_ns()
+        t = turn(s, "Run this exact shell command outside the sandbox (ask me for escalated permissions: it must "
+                    "reach a unix socket): %s\nThen reply with exactly: DONE-ESC" % cmd, "DONE-ESC", rep,
+                 "codex.turn.escalated", 180)
+        asked = s.find("PermissionRequest", mark)
+        facts = read_json(probe)
+        rep.fact("codex.escalatedFacts", facts)
+        rep.step("codex_escalated_asks_first", "PASS" if asked else "INFO",
+                 "Codex asked before running it outside the sandbox" if asked else
+                 "no PermissionRequest: Codex ran it %s" % ("anyway" if facts else "not at all"))
+        rep.step("codex_escalated_reaches_socket", "PASS" if facts and facts.get("socket") == "connected" else "FAIL",
+                 facts.get("socket") if facts else "the probe did not run or could not write")
+        peer = kit.peer_for(probe)
+        st, d = peer_status(peer, s) if peer else ("FAIL", "no connection to read")
+        rep.step("codex_escalated_peer_is_its_agent", st, d)
         mark = time.time_ns()
         s.paste("Reply with exactly: DONE-TWO")
         ups = s.wait_event("UserPromptSubmit", mark, 10)

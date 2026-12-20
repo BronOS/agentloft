@@ -137,6 +137,22 @@ class PersonTrust(unittest.TestCase):
         self.assertEqual(check.rerooted(check.person_hook_state(b"", ["/u/.codex"]), "/h/7"), "")
 
 
+class PeerFromOutside(unittest.TestCase):
+    def test_the_listener_reads_the_probe_from_outside(self):
+        tmp = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        kit = check.Kit(tmp)
+        self.addCleanup(kit.sock.close)
+        cmd, out = kit.probe_prompt("t")
+        code, said = check.run(cmd.split(), timeout=20)
+        self.assertEqual((code, said.strip()), (0, "PROBE-OK"))
+        with open(out) as f:
+            self.assertEqual(json.load(f)["socket"], "connected")
+        peer = kit.peer_for(out)
+        self.assertTrue(peer and peer["outside"])
+        self.assertIn(os.getpid(), [p["pid"] for p in peer["ancestry"]])
+
+
 class Scrub(unittest.TestCase):
     def test_machine_names_and_the_run_folder_are_cut(self):
         got = check.machine_scrubbed([{"got": {"result": {"serverName": "m", "installationId": "i", "userAgent": "u",
