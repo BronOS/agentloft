@@ -239,3 +239,18 @@ Deno.test("version_cache_key_is_path_and_version", async () => {
   eq(a === await gateKey("/usr/local/bin/claude2.1.353", " (Claude Code)"), false, "the parts never run together");
   eq(/^gate:[0-9a-f]{64}$/.test(a), true, a);
 });
+
+// Waits for the real CLI: the payloads Claude Code sends are recorded by the by-hand check (scrubbed, then committed as
+// fixtures/hook-payloads.json, a list of {event, payload, status}). Until then the tests above use payloads in the
+// documented shape.
+Deno.test({
+  name: "recorded_hook_payloads_map_to_their_statuses (waits for the real Claude Code's recorded payloads)",
+  ignore: true,
+  async fn() {
+    const url = new URL("./fixtures/hook-payloads.json", import.meta.url);
+    const recorded: { event: string; payload: Record<string, unknown>; status?: string }[] = JSON.parse(
+      await Deno.readTextFile(url),
+    );
+    for (const r of recorded) eq(statusOf(r.event, r.payload).status, r.status, r.event);
+  },
+});
