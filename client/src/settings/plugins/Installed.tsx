@@ -215,7 +215,7 @@ export function Installed({
           {waiting.map((b) => (
             <div key={b.id} className="pl-item">
               <div className="pl-row">
-                <PluginIcon />
+                <PluginIcon plugin={b.id} />
                 <div className="t">
                   <b>
                     {b.name}

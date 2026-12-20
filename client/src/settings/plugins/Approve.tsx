@@ -167,7 +167,7 @@ export function ApproveDialog({
       }
     >
       <div className="detail-head">
-        <PluginIcon icon={p.icon} />
+        <PluginIcon icon={p.icon} plugin={p.id} />
         <div className="t">
           <b>
             {p.name} {p.version}
