@@ -26,7 +26,6 @@ import {
   missingFlags,
   MODELS,
   replyOf,
-  SCRUB_OFF,
   statusOf,
 } from "./claude.ts";
 
@@ -159,14 +158,15 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
       const sessionId = crypto.randomUUID();
       const argv = argvFor(input, sessionId, null);
       gate(f, argv);
-      return { argv, env: { ...SCRUB_OFF }, sessionId };
+      // No env: the person's own subprocess scrub stands; the daemon knows a token-less aloft by its terminal.
+      return { argv, sessionId };
     },
 
     async resume(input: ResumeInput): Promise<AdapterLaunch> {
       const f = await need();
       const argv = argvFor(input, input.sessionId, input.sessionId);
       gate(f, argv);
-      return { argv, env: { ...SCRUB_OFF } };
+      return { argv };
     },
 
     onHook(input: HookInput): HookAnswer {

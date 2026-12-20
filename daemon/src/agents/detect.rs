@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use agentloft_protocol::{
-    AgentId, AgentInfo, AgentModel, AgentState, AgentsChanged, AgentsListResult, CallPayload, Choice, Detected,
-    PluginId,
+    AgentDecl, AgentId, AgentInfo, AgentModel, AgentState, AgentsChanged, AgentsListResult, CallPayload, Choice,
+    Detected, PluginId,
 };
 
 use crate::agents::start::{Adapter, adapter_of, adapters};
@@ -63,29 +63,38 @@ pub fn info(adapter: &Adapter, kept: Option<&(Detected, i64)>, running: bool, fa
         (_, None, Some(d)) if d.signed_in == Some(false) => (AgentState::NotSignedIn, d.note.clone()),
         (_, None, Some(d)) => (AgentState::Ready, d.note.clone()),
     };
+    let mut out = declared(&adapter.decl, adapter.id(), state);
+    out.models.extend(detected.map(|d| d.models.clone()).unwrap_or_default().into_iter().filter(|m| m.id != DEFAULT));
+    out.efforts.extend(detected.map(|d| d.efforts.clone()).unwrap_or_default().into_iter().filter(|e| e.id != DEFAULT));
+    out.version = detected.and_then(|d| d.version.clone());
+    out.note = note;
+    out.checked_at = kept.map(|(_, at)| Time(*at).rfc3339());
+    out
+}
+
+/// An agent as its manifest declares it, in `state`, offering only "Default": nothing asked its adapter yet.
+fn declared(decl: &AgentDecl, plugin: &PluginId, state: AgentState) -> AgentInfo {
     let default = || Choice { id: DEFAULT.into(), label: "Default".into() };
-    let mut models = vec![AgentModel { id: DEFAULT.into(), label: "Default".into(), efforts: Vec::new() }];
-    models.extend(detected.map(|d| d.models.clone()).unwrap_or_default().into_iter().filter(|m| m.id != DEFAULT));
-    let mut efforts = vec![default()];
-    efforts.extend(detected.map(|d| d.efforts.clone()).unwrap_or_default().into_iter().filter(|e| e.id != DEFAULT));
     AgentInfo {
-        id: AgentId(adapter.decl.id.clone()),
-        plugin: adapter.id().clone(),
-        label: adapter.decl.label.clone(),
-        mark: adapter.decl.mark.clone(),
+        id: AgentId(decl.id.clone()),
+        plugin: plugin.clone(),
+        label: decl.label.clone(),
+        mark: decl.mark.clone(),
         state,
-        version: detected.and_then(|d| d.version.clone()),
-        note,
-        checked_at: kept.map(|(_, at)| Time(*at).rfc3339()),
-        refuses: adapter.decl.refuses.clone(),
-        isolated: adapter.decl.isolated,
-        replies: adapter.decl.replies,
-        models,
-        efforts,
+        version: None,
+        note: None,
+        checked_at: None,
+        refuses: decl.refuses.clone(),
+        isolated: decl.isolated,
+        replies: decl.replies,
+        models: vec![AgentModel { id: DEFAULT.into(), label: "Default".into(), efforts: Vec::new() }],
+        efforts: vec![default()],
     }
 }
 
-/// Every agent an installed adapter that is on somewhere offers.
+/// Every agent an installed adapter that is on somewhere offers, and every agent a bundled adapter not approved yet
+/// would offer, from its manifest alone (its backend never runs before the approval), unless an adapter that is on
+/// offers that agent already.
 pub fn list(state: &State) -> Vec<AgentInfo> {
     let checks = state.detect.lock();
     let mut out: Vec<AgentInfo> = adapters(state)
@@ -96,6 +105,16 @@ pub fn list(state: &State) -> Vec<AgentInfo> {
             info(a, kept.as_ref(), checks.running.contains(a.id()), checks.failed.get(a.id()).map(String::as_str))
         })
         .collect();
+    // No plugin manager (a test's core alone): nothing is bundled.
+    let bundled = state.plugins.registry.manager().map(|m| m.bundled_waiting()).unwrap_or_default();
+    let waiting = bundled.iter().filter_map(|b| {
+        b.manifest.contributes.agent.as_ref().map(|decl| declared(decl, &b.id, AgentState::NotApproved))
+    });
+    for w in waiting {
+        if !out.iter().any(|a| a.id == w.id) {
+            out.push(w);
+        }
+    }
     out.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.id.cmp(&b.id)));
     out
 }

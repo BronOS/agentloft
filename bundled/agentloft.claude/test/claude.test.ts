@@ -11,7 +11,6 @@ import {
   ISOLATED_FLAGS,
   missingFlags,
   replyOf,
-  SCRUB_OFF,
   shellQuote,
   statusOf,
 } from "../backend/claude.ts";
@@ -96,10 +95,6 @@ Deno.test("isolated_flags", () => {
   eq(argv.includes("--safe-mode"), false, "safe mode turns hooks off");
   eq(argv.includes("--plugin-dir"), false, "no skills when isolated");
   eq(ISOLATED_FLAGS, ["--restricted", "--strict-mcp-config", "--tools"]);
-});
-
-Deno.test("scrub_off_so_the_token_reaches_aloft", () => {
-  eq(SCRUB_OFF, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0" });
 });
 
 Deno.test("hook settings: every mapped event, 5 s, every tool", () => {

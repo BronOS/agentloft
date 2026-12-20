@@ -836,7 +836,11 @@ def claude_checks(kit, rep, args):
                                  "timeout": HOOK_TIMEOUT}]}] for e in CLAUDE_EVENTS}
         return json.dumps({"hooks": hooks})
 
-    env = dict(kit.base_env, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="0")
+    # As the adapter: the person's own CLAUDE_CODE_SUBPROCESS_ENV_SCRUB stands (the token may not reach a tool; the
+    # daemon knows a token-less aloft by its terminal, the peer steps).
+    env = dict(kit.base_env)
+    if "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" in os.environ:
+        env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = os.environ["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"]
 
     # 1. A normal session: hooks, the session id, paste plus CR, a permission prompt, the tool's env and peer.
     sid = str(uuid.uuid4())
@@ -871,16 +875,17 @@ def claude_checks(kit, rep, args):
         rep.step("claude_stop_has_last_assistant_message", "PASS" if t["ok"] else "FAIL",
                  "reply %r" % t["reply"][:80])
         facts = read_json(probe)
-        rep.step("claude_token_reaches_tool", "PASS" if facts and facts.get("token") else "FAIL",
-                 ("tool env %s the token" % ("has" if facts.get("token") else "lacks")) if facts else
-                 "the tool probe did not run")
+        rep.step("claude_token_reaches_tool", "INFO" if facts else "FAIL",
+                 ("tool env %s the token (scrub=%s)" % ("has" if facts.get("token") else "lacks",
+                                                       env.get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")))
+                 if facts else "the tool probe did not run")
         st, d = peer_status(kit.peer_for(probe) or facts, s)
         rep.step("claude_tool_peer_in_its_terminal", st, d)
         rep.fact("claude.toolFacts", facts)
         if t["stop"]:
             meta = t["stop"]["meta"]
-            rep.step("claude_token_reaches_hook", "PASS" if meta.get("token") else "FAIL",
-                     "scrub=%s" % meta.get("scrub"))
+            rep.step("claude_token_reaches_hook", "INFO",
+                     "hook env %s the token (scrub=%s)" % ("has" if meta.get("token") else "lacks", meta.get("scrub")))
             st, d = peer_status(meta, s)
             rep.step("claude_hook_peer_in_its_terminal", st, d)
 
@@ -1003,8 +1008,8 @@ def claude_checks(kit, rep, args):
             rep.step("claude_restricted_turn", "PASS" if t["ok"] else "FAIL",
                      "events %s, reply %r" % (t["events"], t["reply"][:60]))
             if t["stop"]:
-                rep.step("claude_restricted_token_reaches_hook",
-                         "PASS" if t["stop"]["meta"].get("token") else "FAIL", "")
+                rep.step("claude_restricted_token_reaches_hook", "INFO",
+                         "hook env %s the token" % ("has" if t["stop"]["meta"].get("token") else "lacks"))
         s.settle()
         s.type_keys("/exit")
         s.close([0.5, b"\r"], 10)

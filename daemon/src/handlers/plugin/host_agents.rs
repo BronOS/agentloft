@@ -5,9 +5,9 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    AgentSummary, AgentsListResult, CallFrom, ErrorCode, HostAgentsKinds, HostAgentsList, HostAgentsListResult,
-    HostAgentsOpen, HostAgentsWatch, HostTerminalsOpenResult, LayoutItem, ListSignal, MoveTo, Opener, ProjectId,
-    SubResult, TabKind, Target, TerminalPlace, WireError, reason,
+    AgentState, AgentSummary, AgentsListResult, CallFrom, ErrorCode, HostAgentsKinds, HostAgentsList,
+    HostAgentsListResult, HostAgentsOpen, HostAgentsWatch, HostTerminalsOpenResult, LayoutItem, ListSignal, MoveTo,
+    Opener, ProjectId, SubResult, TabKind, Target, TerminalPlace, WireError, reason,
 };
 use futures_util::FutureExt;
 
@@ -81,7 +81,10 @@ fn refused(why: &str) -> HandlerError {
 pub fn register(r: &mut Router<State>) {
     r.add::<HostAgentsKinds>(|s, caller, _| {
         host_of(&caller.identity).map_err(HandlerError)?;
-        Ok(AgentsListResult { agents: crate::agents::detect::list(s) })
+        // What a plugin can start: a bundled agent not approved yet is the person's to approve, from the + menu.
+        let agents =
+            crate::agents::detect::list(s).into_iter().filter(|a| a.state != AgentState::NotApproved).collect();
+        Ok(AgentsListResult { agents })
     });
     r.add::<HostAgentsList>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;

@@ -178,12 +178,10 @@ Deno.test("launch and resume", async () => {
   const l = await a.launch(INPUT);
   eq(typeof l.sessionId === "string" && /^[0-9a-f-]{36}$/.test(l.sessionId), true, String(l.sessionId));
   eq(l.argv.slice(0, 3), ["claude", "--session-id", l.sessionId]);
-  eq(l.env, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0" });
+  eq(l.env, undefined, "the person's own subprocess scrub stands");
   eq(l.homeFiles, undefined);
   const r = await a.resume({ ...INPUT, sessionId: "s-9" });
-  eq([r.argv.slice(0, 3), r.env, r.sessionId], [["claude", "--resume", "s-9"], {
-    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0",
-  }, undefined]);
+  eq([r.argv.slice(0, 3), r.env, r.sessionId], [["claude", "--resume", "s-9"], undefined, undefined]);
   const none = standIn({ path: null });
   let code = "";
   try {
