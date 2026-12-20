@@ -1664,7 +1664,7 @@ function redrawPlus() {
   for (const it of plusMenu.querySelectorAll('.al-mi[data-state]')) { const a = ADAPTER[it.querySelector('.al-am')?.dataset.kind]; if (!a) continue; it.dataset.state = a.state; it.classList.toggle('ag-held', !!SHORT[a.state]); if (!SHORT[a.state]) it.querySelector('.al-hint').textContent = M.plusMenu.find((e) => e.kind === a.id)?.hint ?? '' }
 }
 // D15: an adapter turned off here leaves its agents running, with no status.
-for (const a of M.adapters) if (a.state === 'off') for (const t of Object.values(TABS).flat().flatMap(leaves)) if (t.kind === a.id && t.status !== 'exited') { t.status = 'unknown'; t.note = 'off' }
+for (const a of M.adapters) if (a.state === 'off') for (const t of TABS[ST.proj].flatMap(leaves)) if (t.kind === a.id && t.status !== 'exited') { t.status = 'unknown'; t.note = 'off' }
 
 // ── Start ──
 if (GUEST) { ST.sel = 's1'; document.title = 'harbor-api (guest) — agentloft'; document.getElementById('projBtn').disabled = true }
