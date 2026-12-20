@@ -25,7 +25,7 @@ const MODELS = JSON.stringify({ models: [{ slug: "gpt-6.2-sol", display_name: "G
 
 type Answer = { code: number; out: string };
 
-function standIn(o: { path?: string | null; help?: string; login?: Answer } = {}) {
+function standIn(o: { path?: string | null; help?: string; login?: Answer; slowDelete?: boolean } = {}) {
   const calls: string[] = [];
   const store = new Map<string, unknown>();
   let live: number[] = [7];
@@ -61,7 +61,11 @@ function standIn(o: { path?: string | null; help?: string; login?: Answer } = {}
       app: {
         get: (key: string) => Promise.resolve(store.has(key) ? { value: store.get(key), revision: "1" } : null),
         set: (key: string, value: unknown) => (store.set(key, value), Promise.resolve({ revision: "1" })),
-        delete: (key: string) => (store.delete(key), Promise.resolve()),
+        // A slow delete lands after a set sent later, unless the adapter waits for it.
+        delete: (key: string) =>
+          o.slowDelete
+            ? new Promise<void>((r) => setTimeout(() => (store.delete(key), r()), 3))
+            : (store.delete(key), Promise.resolve()),
         list: (opts: { prefix?: string } = {}) =>
           Promise.resolve({
             keys: [...store.keys()].filter((k) => k.startsWith(opts.prefix ?? "")).sort().map((key) => ({
@@ -181,6 +185,61 @@ Deno.test("the reply is kept per terminal, for its session", async () => {
   const r = await a.latestReply!({ sessionId: "019a-uuid", terminal: 7 as HookInput["terminal"] });
   eq([r?.markdown, r?.turnId], ["done", "t-3"]);
   eq(await a.latestReply!({ sessionId: "another", terminal: 7 as HookInput["terminal"] }), null);
+});
+
+const AT_7 = { sessionId: "019a-uuid", terminal: 7 as HookInput["terminal"] };
+const cutHook = (event: string): HookInput => ({
+  event,
+  cut: true,
+  terminal: 7 as HookInput["terminal"],
+  project: "p1" as HookInput["project"],
+  sessionId: "019a-uuid",
+});
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+Deno.test("a new turn clears the last turn's reply", async () => {
+  for (const start of [hook("UserPromptSubmit", { prompt: "next" }), cutHook("UserPromptSubmit")]) {
+    const s = standIn();
+    const a = codexAdapter(() => s.ctx);
+    await a.onHook(hook("Stop", { last_assistant_message: "first" }));
+    await wait(5);
+    eq((await a.latestReply!(AT_7))?.markdown, "first");
+    eq(await a.onHook(start), { status: "busy" });
+    await wait(5);
+    eq(await a.latestReply!(AT_7), null, start.cut ? "a cut prompt" : "a prompt");
+  }
+});
+
+Deno.test("a Stop with no reply to keep clears the last one", async () => {
+  for (const stop of [cutHook("Stop"), hook("Stop", { last_assistant_message: "" }), hook("Stop", {})]) {
+    const s = standIn();
+    const a = codexAdapter(() => s.ctx);
+    await a.onHook(hook("Stop", { last_assistant_message: "first" }));
+    await wait(5);
+    eq(await a.onHook(stop), { status: "waiting" });
+    await wait(5);
+    eq(await a.latestReply!(AT_7), null, Deno.inspect(stop.payload ?? "cut"));
+  }
+});
+
+Deno.test("a subagent's events leave the reply", async () => {
+  const s = standIn();
+  const a = codexAdapter(() => s.ctx);
+  await a.onHook(hook("Stop", { last_assistant_message: "first" }));
+  await wait(5);
+  await a.onHook(hook("UserPromptSubmit", { agent_id: "sub-1" }));
+  await a.onHook(hook("Stop", { agent_id: "sub-1", last_assistant_message: "the subagent's" }));
+  await wait(5);
+  eq((await a.latestReply!(AT_7))?.markdown, "first");
+});
+
+Deno.test("a turn's start and its Stop in a row keep the Stop's reply", async () => {
+  const s = standIn({ slowDelete: true });
+  const a = codexAdapter(() => s.ctx);
+  a.onHook(hook("UserPromptSubmit", { prompt: "next" }));
+  a.onHook(hook("Stop", { last_assistant_message: "second" }));
+  await wait(30);
+  eq((await a.latestReply!(AT_7))?.markdown, "second");
 });
 
 Deno.test("the manifest: the home, and a dollar refused", () => {

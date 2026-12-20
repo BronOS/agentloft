@@ -93,6 +93,13 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
     }
   }
 
+  // The reply's writes, one after another in the order of the hooks: a turn's clear never lands after its reply.
+  // The status answers at once; a failed write only loses the reply.
+  let writes: Promise<void> = Promise.resolve();
+  function store(write: () => Promise<void>): void {
+    writes = writes.then(write).catch((e) => ctxOf().log.warn("the latest reply was not kept", { error: String(e) }));
+  }
+
   /** Keeps a terminal's latest reply under one key, and drops the keys of terminals that are gone. */
   async function keep(input: HookInput, reply: LatestReply): Promise<void> {
     const ctx = ctxOf();
@@ -143,10 +150,14 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
     },
 
     onHook(input: HookInput): HookAnswer {
-      const reply = replyOf(input.event, input.payload, new Date().toISOString(), crypto.randomUUID());
-      // The status answers at once; the reply is written after, and a failed write only loses the reply.
-      if (reply) {
-        keep(input, reply).catch((e) => ctxOf().log.warn("the latest reply was not kept", { error: String(e) }));
+      const edge = turnEdge(input);
+      if (edge) {
+        // A new turn, or a Stop with no reply to keep (cut, or empty): the last turn's reply is not the latest any more.
+        const reply = edge === "end" && !input.cut
+          ? replyOf(input.event, input.payload, new Date().toISOString(), crypto.randomUUID())
+          : null;
+        const key = "reply:" + input.terminal;
+        store(() => (reply ? keep(input, reply) : ctxOf().storage.app.delete(key)));
       }
       return statusOf(input.event, input.payload);
     },
@@ -162,6 +173,14 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
       return kept.reply;
     },
   };
+}
+
+/** The agent's own turn starting (a prompt) or ending (Stop), from a hook; a subagent's events are neither. A cut
+ * hook has no payload: it is the agent's own (a subagent's end is SubagentStop). */
+export function turnEdge(input: HookInput): "start" | "end" | null {
+  const p = input.payload as Record<string, unknown> | null | undefined;
+  if (p && typeof p === "object" && typeof p.agent_id === "string" && p.agent_id !== "") return null;
+  return input.event === "UserPromptSubmit" ? "start" : input.event === "Stop" ? "end" : null;
 }
 
 /** Drops the kept replies of terminals no agent runs in any more. */
