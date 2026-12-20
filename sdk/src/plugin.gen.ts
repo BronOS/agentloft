@@ -145,7 +145,11 @@ export type Access = "read" | "write";
 
 export type ProtocolRight = "notify" | "terminals.open" | "terminals.read" | "files.outside" | "links.open" | "transfers.offer" | "agents.read" | "agents.open" | "agents.send" | "rooms";
 
-export type Contributes = { views: Array<ViewDecl>, actions: Array<ActionDecl>, commands: Array<CommandDecl>, skills: Array<SkillDecl>, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, };
+export type Contributes = { views: Array<ViewDecl>, actions: Array<ActionDecl>, commands: Array<CommandDecl>, skills: Array<SkillDecl>, 
+/**
+ * The agent this plugin starts and claims: it is an agent adapter (app scope only).
+ */
+agent?: AgentDecl, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, };
 
 export type ViewHost = "zone" | "slot" | "tab" | "overlay" | "settings";
 
@@ -202,6 +206,54 @@ stdin: boolean,
 callers?: Array<CommandCaller>, };
 
 export type SkillDecl = { dir: string, };
+
+export type AgentDecl = { 
+/**
+ * `[a-z][a-z0-9-]{0,31}`, unique among the adapters that are on.
+ */
+id: string, 
+/**
+ * The agent's name, as the + menu shows it.
+ */
+label: string, 
+/**
+ * One grapheme, drawn on its tabs.
+ */
+mark: string, 
+/**
+ * One-character prefixes refused in sent text, beside core's own (`/ ! # &`). An adapter adds, never removes.
+ */
+refuses?: Array<string>, 
+/**
+ * It has an isolated mode; without it, an open that needs isolation is refused.
+ */
+isolated: boolean, 
+/**
+ * It answers `latestReply`.
+ */
+replies: boolean, 
+/**
+ * A private home core builds before each launch, outside every plugin's folder.
+ */
+home?: HomeDecl, };
+
+export type HomeDecl = { 
+/**
+ * The environment variable set to the home's path, `[A-Z_][A-Z0-9_]*`.
+ */
+env: string, 
+/**
+ * Paths under the person's home (`~/…`), at most 8.
+ */
+link?: Array<string>, 
+/**
+ * Paths under the person's home (`~/…`), at most 8.
+ */
+copy?: Array<string>, 
+/**
+ * One folder name in the home that core fills with the skill folders.
+ */
+skills?: string, };
 
 export type SettingsDecl = { fields: Array<Field>, };
 

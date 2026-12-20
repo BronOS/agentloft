@@ -381,6 +381,8 @@ registry! {
         crate::plugin::CommandCaller,
         crate::plugin::CommandDecl,
         crate::plugin::SkillDecl,
+        crate::plugin::AgentDecl,
+        crate::plugin::HomeDecl,
         crate::plugin::SettingsDecl,
         crate::plugin::FieldType,
         crate::plugin::ChoiceOption,
