@@ -38,7 +38,7 @@ export interface AgentNotesProps {
   queued: number
   /** The waiting texts, once asked for; null until then. */
   queue: readonly QueuedText[] | null
-  /** A resumed run ended at once: a new session is the first way out. */
+  /** The tab's run had a session, so a new one can be started; with a failed resume it is the first way out. */
   freshOffer: boolean
   acts: NoteActs
 }
@@ -60,8 +60,8 @@ function why(p: AgentNotesProps): Note | null {
   const A = p.agent
   const T = p.title
   const a = p.acts
-  // The daemon offers a new session when a resume failed: the offer stands even when it gives no reason.
-  switch ((p.why ?? (p.freshOffer ? 'resumeFailed' : null)) as AgentNote | null) {
+  // A new session on offer with no reason is any ended run's (a clean exit too): the tab's exit notice offers it.
+  switch (p.why as AgentNote | null) {
     case 'noAdapter':
       return { tone: 'warn', title: `No plugin runs ${A} here`, text: `${T} keeps running, but agentloft cannot tell what it is doing and sends it nothing.`, actions: [{ label: 'Find it in Plugins', onClick: a.findPlugin }] }
     case 'adapterOff':
@@ -116,6 +116,11 @@ function why(p: AgentNotesProps): Note | null {
     default:
       return null
   }
+}
+
+/** Whether the agent's own notice already offers a new session for reason `reason`: the tab's notice then does not. */
+export function noteOffersFresh(reason: string | null | undefined): boolean {
+  return reason === 'resuming' || reason === 'resumeFailed' || reason === 'noSession'
 }
 
 function queued(p: AgentNotesProps): Note | null {

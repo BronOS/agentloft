@@ -13,6 +13,7 @@ import { VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
 import { zoom } from './zoom.ts'
 import { commandLine } from '../main/argv.ts'
+import { noteOffersFresh } from '../agents/AgentNotes.tsx'
 
 export { cutShort, INPUT_MAX, inputPieces, oneKey, PATIENCE_MS } from './input.ts'
 
@@ -95,6 +96,8 @@ export interface NoticeInput {
   folder: string | null
   hostName: string
   run: () => void
+  /** Run an agent again in a new session. */
+  fresh: () => void
   close: () => void
   fit: () => void
 }
@@ -112,8 +115,12 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
         { label: 'Close tab', ghost: true, onClick: n.close },
       ]
     : []
+  // An ended agent run that had a session can also start a new one, unless the agent's own notice offers it.
+  const a = tab.agent
+  const ended: NoticeAction[] =
+    owner && a?.freshOffer && !noteOffersFresh(a.why) ? [runAgain[0]!, { label: 'Start a new session', onClick: n.fresh }, runAgain[1]!] : runAgain
   if (n.trouble) return { tone: 'warn', title: 'This terminal cannot be shown right now', text: n.trouble, actions: [] }
-  if (n.refused && owner) return { tone: 'warn', title: `${tab.title} did not run again`, text: n.refused, actions: runAgain }
+  if (n.refused && owner) return { tone: 'warn', title: `${tab.title} did not run again`, text: n.refused, actions: ended }
   if (n.cut)
     return {
       tone: 'warn',
@@ -142,7 +149,7 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
         tone: code === 0 || code === null ? 'off' : 'error',
         title: `${tab.title} exited${code === null ? '' : ` (code ${code})`}`,
         text: 'The program finished. The tab stays so you can read the output.',
-        actions: runAgain,
+        actions: ended,
       }
     }
     case 'running':
@@ -484,6 +491,10 @@ export function TerminalView({
         run: () => {
           focusTerminal(tab.terminal)
           session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setRefused({ run: tab.run, text: reasonOf(e) }))
+        },
+        fresh: () => {
+          focusTerminal(tab.terminal)
+          session.call('terminal.restart', { terminal: tab.terminal, fresh: true }).catch((e: unknown) => setRefused({ run: tab.run, text: reasonOf(e) }))
         },
         close: () =>
           onClose ? onClose(tab) : void session.call('terminal.close', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
