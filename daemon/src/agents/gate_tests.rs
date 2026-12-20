@@ -58,6 +58,8 @@ impl Line for FakeLine {
 #[derive(Default)]
 struct Fake {
     agents: Mutex<HashMap<TerminalId, AgentLine>>,
+    /// The next lookup finds the agent, then its program ends: every later lookup finds none.
+    ends_after_lookup: AtomicBool,
     now: Mutex<Option<Instant>>,
     to_plugin: Mutex<Vec<(HostKey, SendOutcomeData)>>,
     to_person: Mutex<Vec<(ConnectionId, AgentsOutcomeData)>>,
@@ -102,7 +104,11 @@ impl Fake {
 impl GatePorts for Fake {
     fn agent(&self, id: TerminalId) -> Option<AgentLine> {
         self.call();
-        self.agents.lock().unwrap().get(&id).cloned()
+        let mut agents = self.agents.lock().unwrap();
+        if self.ends_after_lookup.swap(false, Ordering::SeqCst) {
+            return agents.remove(&id);
+        }
+        agents.get(&id).cloned()
     }
     fn delivered(&self, id: TerminalId, run: u32) {
         self.call();
@@ -508,6 +514,23 @@ fn drops_carry_their_reason() {
     assert_eq!(gate.queued(T), 2, "only its own texts drop");
     let left: Vec<SendId> = gate.queue(T).into_iter().map(|q| q.send).collect();
     assert_eq!(left, vec![other, mine]);
+}
+
+/// A send that races its agent's end (found alive, queued after the end's drop took the queue) still settles, as
+/// closed, and its tab's tick stops.
+#[tokio::test(start_paused = true)]
+async fn a_send_racing_the_agent_s_end_settles() {
+    let (fake, gate) = rig();
+    fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    fake.ends_after_lookup.store(true, Ordering::SeqCst);
+    let id = gate.send(by_plugin("a", "late"), &anywhere).unwrap().id;
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == id).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::Closed)))));
+    assert_eq!(gate.queued(T), 0);
+    tokio::time::sleep(TICK * 3).await;
+    let ticking = gate.tab(T).is_some_and(|t| lock(&t).ticking);
+    assert!(!ticking, "no tick left behind");
 }
 
 /// A draft in the prompt line holds a text; it never drops it. Cleared, the text goes in.

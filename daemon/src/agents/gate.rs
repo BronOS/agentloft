@@ -523,6 +523,7 @@ impl Gate {
         self.run(&ports, effects);
         let sent = Sent { id: id.clone(), refused };
         let gate = self.handle();
+        let queued = id.clone();
         let then = match refused {
             Some(r) => {
                 let send = Waiting { id, run, text: String::new(), origin, placement };
@@ -530,7 +531,12 @@ impl Gate {
                 let e = Effect::Outcome { terminal, send, outcome: SendOutcomeKind::Refused, reason };
                 Then(Box::new(move || gate.run(&ports, vec![e])))
             }
-            None => Then(Box::new(move || gate.try_deliver(terminal))),
+            // The agent may have ended between its lookup above and the queueing, after its end's drop took the queue:
+            // looked up again now the text is in, so that drop or this one settles it.
+            None => Then(Box::new(move || match ports.agent(terminal) {
+                Some(_) => gate.try_deliver(terminal),
+                None => gate.drop_send(terminal, &queued, DropReason::Closed),
+            })),
         };
         Ok((sent, then))
     }
@@ -668,6 +674,20 @@ impl Gate {
         }
         if let Some(ports) = self.ports() {
             self.run(&ports, effects);
+        }
+    }
+
+    /// Drops one text queued for terminal `id`, if it still waits there.
+    fn drop_send(&self, id: TerminalId, send: &SendId, why: DropReason) {
+        let Some(tab) = self.tab(id) else { return };
+        let gone = {
+            let mut t = lock(&tab);
+            let gone = t.queue.iter().position(|w| &w.id == send).and_then(|at| t.queue.remove(at));
+            self.set_count(id, t.queue.len());
+            gone
+        };
+        if let (Some(w), Some(ports)) = (gone, self.ports()) {
+            self.run(&ports, vec![settle(id, w, why), Effect::Touch(id)]);
         }
     }
 
