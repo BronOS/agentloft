@@ -23,9 +23,16 @@ pub struct Work {
     tokens: Option<Arc<AgentTokens>>,
     /// What every program's environment starts from, read once (the login shell's PATH).
     base: tokio::sync::OnceCell<BaseEnv>,
+    /// A test daemon's PATH in place of the login shell's, so a test never finds the person's own programs.
+    login_path: Option<std::ffi::OsString>,
 }
 
 pub mod timers;
+
+/// The PATH programs are found on: a test daemon's knob when given (the login shell is never asked), else `ask`.
+fn base_path(knob: Option<std::ffi::OsString>, ask: impl FnOnce() -> std::ffi::OsString) -> std::ffi::OsString {
+    knob.unwrap_or_else(ask)
+}
 
 impl Work {
     /// The daemon's.
@@ -55,6 +62,7 @@ impl Work {
             children,
             tokens: Some(deps.tokens.clone()),
             base: tokio::sync::OnceCell::new(),
+            login_path: deps.knobs.login_path.clone().map(Into::into),
         })
     }
 
@@ -71,6 +79,7 @@ impl Work {
             children: None,
             tokens: None,
             base: tokio::sync::OnceCell::new(),
+            login_path: None,
         }
     }
 
@@ -131,14 +140,17 @@ impl Work {
     /// What every program's environment starts from: the daemon's passed variables and the login shell's PATH (the
     /// daemon's own when the shell fails), read once.
     pub async fn base_env(&self) -> &BaseEnv {
+        let knob = self.login_path.clone();
         self.base
             .get_or_init(|| async {
-                tokio::task::spawn_blocking(|| {
+                tokio::task::spawn_blocking(move || {
                     let vars: Vec<_> = std::env::vars_os().collect();
                     let own_path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
                     let probe = BaseEnv::new(vars.clone(), own_path.clone());
-                    let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/sh"), PathBuf::from);
-                    let path = login_path(&shell, &probe.passed, LOGIN_SHELL_WAIT).unwrap_or(own_path);
+                    let path = base_path(knob, || {
+                        let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/sh"), PathBuf::from);
+                        login_path(&shell, &probe.passed, LOGIN_SHELL_WAIT).unwrap_or(own_path)
+                    });
                     BaseEnv::new(vars, path)
                 })
                 .await
@@ -150,5 +162,22 @@ impl Work {
     /// Every installed plugin's record.
     pub fn records(&self) -> Vec<Arc<PluginRecord>> {
         self.records.as_ref().map(|r| r.plugins()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A test daemon's `loginPath` is the programs' PATH, and the login shell (whose profile may put the person's own
+    /// `claude` first) is not asked.
+    #[test]
+    fn a_login_path_knob_replaces_the_login_shell() {
+        let asked = std::cell::Cell::new(false);
+        let path = super::base_path(Some("/shims:/usr/bin".into()), || {
+            asked.set(true);
+            "/opt/homebrew/bin".into()
+        });
+        assert_eq!(path, "/shims:/usr/bin");
+        assert!(!asked.get(), "the login shell was not asked");
+        assert_eq!(super::base_path(None, || "/from/shell".into()), "/from/shell");
     }
 }
