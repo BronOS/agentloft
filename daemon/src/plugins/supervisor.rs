@@ -115,6 +115,9 @@ fn on_tokio(deadline: Instant) -> tokio::time::Instant {
     tokio::time::Instant::now() + deadline.saturating_duration_since(Instant::now())
 }
 
+/// How many stops of its backend's start a call waits through before it gives up.
+const STOPS_A_CALL_WAITS: u32 = 3;
+
 fn backend_down(why: &str) -> WireError {
     WireError::new(ErrorCode::Unavailable, why.to_string()).because(reason::BACKEND_DOWN)
 }
@@ -886,11 +889,22 @@ impl Hosts for Supervisor {
         let Some(me) = self.me.upgrade() else {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
         };
-        // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop.
+        // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop. So is
+        // one stopped while the call waits for it to start (a restart after a setting is granted), a few times at most.
         async move {
             let deadline_at = on_tokio(deadline);
-            me.until_stopped(&host, deadline_at).await?;
-            me.start_fresh(&host, "started", false).await?;
+            let mut stopped = 0;
+            loop {
+                me.until_stopped(&host, deadline_at).await?;
+                me.start_fresh(&host, "started", false).await?;
+                match me.until_ready(&host, deadline_at).await {
+                    Ok(()) => break,
+                    Err(_) if stopped < STOPS_A_CALL_WAITS && host.lock().state() == HostState::Stopping => {
+                        stopped += 1
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
             me.call_ready(host, what, from, deadline).await
         }
         .boxed()

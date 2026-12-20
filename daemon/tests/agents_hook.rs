@@ -5,6 +5,7 @@ mod common;
 mod plugins;
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use agentloft_daemon::agents::home;
 use agentloft_protocol::{HomeDecl, HomeFile, PluginId, TerminalId};
@@ -123,4 +124,98 @@ async fn the_backend_cannot_read_home_auth() {
         assert!(answer.get("result").is_none(), "{call} {args} read the home: {answer}");
         assert!(!answer.to_string().contains("home-secret"), "{call} {args}: {answer}");
     }
+}
+
+const WAIT: Duration = Duration::from_secs(20);
+
+/// A tab's state and agent, from the owner's view.
+async fn tab_of(d: &Daemon, terminal: u64) -> Value {
+    let mut ws = plugins::owner(d).await;
+    let state = ws.call("state.sync", json!({})).await;
+    let tabs = state["result"]["tabs"].as_array().cloned().unwrap_or_default();
+    tabs.into_iter().find(|t| t["terminal"] == terminal).unwrap_or(Value::Null)
+}
+
+/// Waits until `done` holds for the tab (or the wait runs out); the tab.
+async fn tab_when(d: &Daemon, terminal: u64, done: impl Fn(&Value) -> bool) -> Value {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let tab = tab_of(d, terminal).await;
+        if done(&tab) || Instant::now() > deadline {
+            return tab;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Opens QA's agent in `project`; its terminal, or the whole answer.
+async fn open_agent(d: &Daemon, project: &str) -> Result<u64, Value> {
+    let mut owner = plugins::owner(d).await;
+    let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 80, "rows": 24});
+    let opened = owner.call("terminal.open", open).await;
+    opened["result"]["terminal"].as_u64().ok_or(opened)
+}
+
+async fn add_project(d: &Daemon, dir: &Path) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let mut owner = plugins::owner(d).await;
+    let project = owner.call("project.add", json!({"folder": dir})).await;
+    project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string()
+}
+
+/// QA's app adapter on in two projects, an agent opened in each at once after the setting that restarts its backend
+/// is granted (the open waits for the backend, never answers that it is not running). Turned off in one project: its
+/// agent there shows `unknown` with `adapterOff`; the other project's agent never does and is `waiting` again.
+#[tokio::test]
+async fn an_adapter_off_in_one_project_leaves_the_other_s_agents() {
+    let folder = Folder::new("agents-off-one");
+    std::fs::create_dir_all(folder.0.join(".qa")).unwrap();
+    std::fs::write(folder.0.join(".qa/auth.json"), "{}").unwrap();
+    std::fs::write(folder.0.join(".qa/config.toml"), "[qa]\n").unwrap();
+    let mut d = plugins::start(&folder.0, json!({}));
+    let p1 = add_project(&d, &folder.0.join("one")).await;
+    let p2 = add_project(&d, &folder.0.join("two")).await;
+    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/test.agent");
+    let approved = plugins::link_and_approve(&d, &adapter, Some(&p1)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let mut owner = plugins::owner(&d).await;
+    let on = owner.call("plugin.enable", json!({"plugin": "test.agent", "project": p2, "on": true})).await;
+    assert!(on.get("result").is_some(), "{on}");
+    let program = json!({"plugin": "test.agent", "key": "agent", "value": stand_in()});
+    let granted = owner.call("plugin.settings.grant", program).await;
+    assert!(granted.get("result").is_some(), "{granted}");
+
+    // At once, while the grant restarts the backend.
+    let one = open_agent(&d, &p1).await.unwrap_or_else(|e| panic!("the open right after the grant: {e}"));
+    let two = open_agent(&d, &p2).await.unwrap_or_else(|e| panic!("{e}"));
+    for t in [one, two] {
+        let waiting = tab_when(&d, t, |t| t["agent"]["status"] == "waiting").await;
+        assert_eq!(waiting["agent"]["status"], "waiting", "{waiting}");
+    }
+
+    let off = owner.call("plugin.enable", json!({"plugin": "test.agent", "project": p1, "on": false})).await;
+    assert!(off.get("result").is_some(), "{off}");
+    let gone = tab_when(&d, one, |t| t["agent"]["why"] == "adapterOff").await;
+    assert_eq!(
+        (gone["agent"]["status"].clone(), gone["agent"]["why"].clone()),
+        (json!("unknown"), json!("adapterOff")),
+        "{gone}"
+    );
+    // The other project's agent: watched while the backend restarts without that project.
+    let mut seen = Vec::new();
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        let tab = tab_of(&d, two).await;
+        seen.push((tab["agent"]["status"].clone(), tab["agent"]["why"].clone()));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    eprintln!(
+        "the other project's agent showed: {:?}",
+        seen.iter().map(|(s, w)| format!("{s}/{w}")).collect::<std::collections::BTreeSet<_>>()
+    );
+    assert!(!seen.iter().any(|(_, why)| why == "adapterOff"), "{seen:?}");
+    assert_eq!(seen.last().unwrap(), &(json!("waiting"), Value::Null), "{seen:?}");
+    let still = tab_of(&d, one).await;
+    assert_eq!(still["agent"]["why"], "adapterOff", "{still}");
+    d.stop();
 }
