@@ -59,6 +59,7 @@ export function Frame(p: { tab: TabInfo; note?: string; compact?: boolean; child
         {compact ? null : <TabMarks tab={tab} />}
         {by ? <span className="meta">from {by} ·</span> : null}
         <span className="t">{tab.title}</span>
+        {tab.agent?.model ? <span className="meta">{tab.agent.model}</span> : null}
         {note ? <span className="meta">{note}</span> : null}
         <IsoChip tab={tab} />
         <span className="sp" />

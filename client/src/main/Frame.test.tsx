@@ -75,6 +75,14 @@ describe('Frame', () => {
     expect(calls).toEqual(['press 5 ok', 'close 5'])
   })
 
+  it('an agent’s pane header shows its model after the title', () => {
+    const agent = { agent: 'claude', label: 'Claude Code', mark: 'C', status: 'busy', model: 'Opus 5.5', isolated: false, queued: 0, freshOffer: false } as const
+    const t = tab(2, { title: 'webhook retries', agent })
+    inWindow(<Frame tab={t} />, [t])
+    const head = screen.getByRole('group', { name: 'webhook retries' }).querySelector('.fh')!
+    expect(head.querySelector('.t + .meta')?.textContent).toBe('Opus 5.5')
+  })
+
   it('the header names the agent', () => {
     const agent = { agent: 'claude', label: 'claude', mark: 'C', status: 'busy', isolated: false, queued: 0, freshOffer: false } as const
     const claude = tab(2, { title: 'Lead', agent })

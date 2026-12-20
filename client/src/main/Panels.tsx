@@ -14,7 +14,8 @@ import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
 import { ViewHost } from '../plugins/ViewHost.tsx'
 import { TerminalView } from '../terminal/TerminalView.tsx'
-import { Icon, KindMark } from '../ui/kit.tsx'
+import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
+import { agentGlyph, useAgents } from './agents.ts'
 import { ContextMenu, Menu, MenuItem, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
@@ -339,6 +340,7 @@ function Empty({ side }: { side: Side }) {
   const { model } = useApp()
   const { project, actions } = useWin()
   const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
+  const agents = useAgents()
   return (
     <div className="pempty">
       <b>The {side} panel is empty</b>
@@ -365,9 +367,9 @@ function Empty({ side }: { side: Side }) {
               })
             }
           >
-            <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
+            {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
             <span className="al-lbl">{e.label}</span>
-            <span className="al-hint">{launchHint(e.launch)}</span>
+            <span className="al-hint">{launchHint(e.launch, agents)}</span>
           </MenuItem>
         ))}
       </Menu>
