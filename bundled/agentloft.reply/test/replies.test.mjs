@@ -17,6 +17,7 @@ function rig(replies = {}) {
     },
     show: (terminal, on) => void log.push(['show', terminal, on]),
     post: (terminal, message) => void log.push(['post', terminal, message]),
+    close: (placement) => void log.push(['close', placement]),
   }
   const r = new Replies(io)
   r.setKinds([{ id: 'claude', replies: true }, { id: 'plain', replies: false }])
@@ -85,4 +86,17 @@ test('a read that fails leaves the button as it was', { timeout: 2000 }, async (
   }
   await r.onAgents('p1', [agent(1, 'busy')])
   assert.deepEqual(log.filter((x) => x[0] === 'show'), [['show', 1, true]])
+})
+
+test('an agent that leaves takes its open pages with it, and only its own', { timeout: 2000 }, async () => {
+  const { r, log } = rig({ 1: reply('a'), 2: reply('b') })
+  await r.onAgents('p1', [agent(1, 'waiting'), agent(2, 'waiting')])
+  r.opened(10, 1)
+  r.opened(11, 1)
+  r.opened(20, 2)
+  await r.onAgents('p1', [agent(2, 'waiting')])
+  assert.deepEqual(log.filter((x) => x[0] === 'close'), [['close', 10], ['close', 11]])
+  // Another project's list does not touch this one's pages.
+  await r.onAgents('p2', [])
+  assert.deepEqual(log.filter((x) => x[0] === 'close').length, 2)
 })
