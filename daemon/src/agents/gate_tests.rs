@@ -20,6 +20,7 @@ struct FakeLine {
     changed: Arc<tokio::sync::Notify>,
     /// What the gate told it of the agent needing the person, in order.
     answering: Mutex<Vec<bool>>,
+    submit: Mutex<Option<crate::agents::Submit>>,
 }
 
 impl FakeLine {
@@ -35,8 +36,11 @@ impl FakeLine {
 
 impl Line for FakeLine {
     fn deliver(&self, bytes: &[u8], ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
-        let view =
-            GateView { bracketed_paste: self.paste.load(Ordering::SeqCst), draft: self.draft.load(Ordering::SeqCst) };
+        let view = GateView {
+            bracketed_paste: self.paste.load(Ordering::SeqCst),
+            draft: self.draft.load(Ordering::SeqCst),
+            submit: *self.submit.lock().unwrap(),
+        };
         if !ok(&view) {
             return Err(Busy);
         }
@@ -812,6 +816,64 @@ fn draft_after(chunks: &[&[u8]]) -> Option<bool> {
         }
     }
     draft
+}
+
+/// Enter submits, and so does a paste with a newline; with whether a draft was on the line at the submit.
+#[test]
+fn enter_and_a_paste_with_a_newline_submit() {
+    let mut k = Keys::default();
+    k.feed(b"abc");
+    assert_eq!(k.submitted(false), None, "text alone");
+    k.feed(b"abc\r");
+    assert_eq!(k.submitted(false), Some(true), "text, then Enter on it");
+    k.feed(b"\r");
+    assert_eq!(k.submitted(false), Some(false), "Enter on an empty line");
+    assert_eq!(k.submitted(true), Some(true), "Enter on what an earlier chunk typed");
+    k.feed(b"\x1b[200~one\ntwo\x1b[201~");
+    assert_eq!(k.submitted(false), Some(true), "a paste with a newline");
+    k.feed(b"\x1b[200~one\x1b[201~");
+    assert_eq!(k.submitted(false), None, "a paste without one");
+    k.feed(b"\x03\x1b[A\n");
+    assert_eq!(k.submitted(true), None, "Ctrl-C, an arrow, a line feed");
+    k.feed(b"\x1b[12;40R");
+    assert_eq!(k.submitted(true), None, "a reply ending in R");
+}
+
+/// The person's own submit makes the gate wait for the adapter's next report, or 3 s with none; a text the draft held
+/// goes in only after the adapter's waiting that follows the submit, never by the Enter itself.
+#[test]
+fn the_person_s_submit_makes_the_gate_wait() {
+    use crate::agents::Submit;
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now(), draft: false });
+    gate.send(by_plugin("a", "one"), &anywhere).unwrap();
+    assert!(line.writes().is_empty(), "the person's turn has begun");
+    fake.later(PERSON_TURN - Duration::from_millis(1));
+    gate.try_deliver(T);
+    assert!(line.writes().is_empty(), "still within the person's turn");
+    fake.later(Duration::from_millis(1));
+    gate.try_deliver(T);
+    assert_eq!(line.writes().len(), 1, "no report in 3 s (an Enter on an empty prompt): as it was");
+
+    gate.report(T, 1, adapter(S::Busy));
+    gate.report(T, 1, adapter(S::Waiting));
+    line.draft.store(true, Ordering::SeqCst);
+    gate.send(by_plugin("a", "two"), &anywhere).unwrap();
+    assert!(gate.held_by_draft(T));
+    fake.later(Duration::from_millis(1));
+    line.draft.store(false, Ordering::SeqCst);
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now(), draft: true });
+    gate.try_deliver(T);
+    fake.later(Duration::from_secs(60));
+    gate.try_deliver(T);
+    assert_eq!(line.writes().len(), 1, "never by the Enter itself");
+    assert!(!gate.held_by_draft(T), "the person's turn holds it, not the draft");
+    gate.report(T, 1, adapter(S::Busy));
+    assert_eq!(line.writes().len(), 1);
+    gate.report(T, 1, adapter(S::Waiting));
+    assert_eq!(line.writes().len(), 2, "the adapter's waiting after the submit");
 }
 
 /// The line hears whether the agent needs the person, from the status the gate acts on, adapter's or core's; a report

@@ -58,7 +58,7 @@ fn outcomes<S>(ws: &common::Ws<S>) -> Vec<Value> {
 }
 
 /// A daemon with QA's adapter over the stand-in, one agent tab open and waiting: the daemon, the owner and the tab.
-async fn waiting_agent(folder: &Folder) -> (common::Daemon, common::Ws<tokio::net::TcpStream>, u64) {
+async fn waiting_agent(folder: &Folder) -> (common::Daemon, common::Ws<tokio::net::TcpStream>, u64, String) {
     let project_dir = folder.0.join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     std::fs::create_dir_all(folder.0.join(".qa")).unwrap();
@@ -93,7 +93,7 @@ async fn waiting_agent(folder: &Folder) -> (common::Daemon, common::Ws<tokio::ne
     let terminal = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     let waiting = tab_when(&d, terminal, |t| t["agent"]["status"] == "waiting").await;
     assert_eq!(waiting["agent"]["status"], "waiting", "{waiting}");
-    (d, owner, terminal)
+    (d, owner, terminal, project)
 }
 
 /// Waits for send `id`'s outcome on the owner's connection; the outcome, or the queue and the tab when none came.
@@ -120,7 +120,7 @@ async fn outcome_of(
 #[tokio::test]
 async fn a_text_for_a_waiting_agent_is_delivered() {
     let folder = Folder::new("gate-deliver");
-    let (mut d, mut owner, terminal) = waiting_agent(&folder).await;
+    let (mut d, mut owner, terminal, _) = waiting_agent(&folder).await;
 
     // Two in a row: the second waits for the agent's turn on the first to end, then goes in.
     for text in ["hello there", "and again"] {
@@ -132,13 +132,46 @@ async fn a_text_for_a_waiting_agent_is_delivered() {
     d.stop();
 }
 
+/// The person's own Enter starts a turn before the adapter's busy arrives (its hook is slow here): a text sent right
+/// after it waits for that turn to end, and is never pasted into it.
+#[tokio::test]
+async fn a_text_right_after_the_person_s_enter_waits_for_their_turn() {
+    let folder = Folder::new("gate-person-turn");
+    let (mut d, mut owner, terminal, project) = waiting_agent(&folder).await;
+    assert_eq!(qa(&d, &project, &["set", "hookMs", "1200"]).await["ok"], true);
+    let attached = owner.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    assert!(attached.get("result").is_some(), "{attached}");
+    let typed = owner.call("terminal.input", json!({"terminal": terminal, "data": "sleep 2000\r"})).await;
+    assert!(typed.get("result").is_some(), "{typed}");
+    let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "after the person"})).await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
+    // The stand-in's own record: each submit says whether a turn was running then.
+    let state = folder.0.join("stand-in-state");
+    let session = std::fs::read_dir(&state)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.join("paste.log").exists())
+        .unwrap_or_else(|| panic!("no paste.log under {}", state.display()));
+    let log = std::fs::read_to_string(session.join("paste.log")).unwrap();
+    let submits: Vec<Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v.get("submit").is_some())
+        .collect();
+    let ours = submits.iter().find(|v| v["submit"] == "after the person").unwrap_or_else(|| panic!("{log}"));
+    assert_eq!(ours["busy"], false, "pasted into the person's turn: {log}");
+    d.stop();
+}
+
 /// The first thing the daemon's gate hears is the agent needing the person: a text sent then waits, the person's
 /// key answers the prompt and makes no draft, and the text goes in once the agent waits again. No send came before
 /// this one, in any tab.
 #[tokio::test]
 async fn a_key_answering_the_first_prompt_makes_no_draft() {
     let folder = Folder::new("gate-answer");
-    let (mut d, mut owner, terminal) = waiting_agent(&folder).await;
+    let (mut d, mut owner, terminal, _) = waiting_agent(&folder).await;
     let attached = owner.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
     assert!(attached.get("result").is_some(), "{attached}");
     let asked = owner.call("terminal.input", json!({"terminal": terminal, "data": "ask\r"})).await;
