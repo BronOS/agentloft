@@ -153,6 +153,8 @@ Deno.test("the status map", () => {
   ];
   for (const [event, extra, status] of cases) eq(statusOf(event, P(event, extra)).status, status, event);
   eq(statusOf("Stop", P("Stop", { agent_id: "sub" })), {}, "a subagent's event");
+  eq(statusOf("PreToolUse", P("PreToolUse", { agent_id: "sub", tool_name: "shell" })), {}, "a subagent's tool");
+  eq(statusOf("PermissionRequest", P("PermissionRequest", { agent_id: "sub" })), { status: "needsYou" }, "its ask");
   eq(statusOf("SessionStart", P("SessionStart")).sessionId, "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b");
   eq(statusOf("Stop", P("Stop")).sessionId, undefined);
 });
