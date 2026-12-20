@@ -45,7 +45,8 @@ pub(crate) fn origin_from(text: &str) -> AgentOrigin {
 /// Every agent tab's row. A session id outside the shape is dropped (no resume), never trusted.
 pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<TerminalId, AgentRow>> {
     let mut stmt = c.prepare(
-        "SELECT terminal_id, adapter, agent, model, effort, origin_json, isolated, session, run, pid, started_at
+        "SELECT terminal_id, adapter, agent, model, effort, origin_json, isolated, session, run, pid, started_at,
+                label, mark
          FROM agents",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -54,11 +55,13 @@ pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<Termina
             (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?),
             (r.get::<_, String>(5)?, r.get::<_, i64>(6)?, r.get::<_, Option<String>>(7)?),
             (r.get::<_, u32>(8)?, r.get::<_, Option<u32>>(9)?, r.get::<_, Option<i64>>(10)?),
+            (r.get::<_, Option<String>>(11)?, r.get::<_, Option<String>>(12)?),
         ))
     })?;
     let mut out = HashMap::new();
     for row in rows {
-        let ((id, adapter, agent), (model, effort), (origin, isolated, session), (run, pid, started_at)) = row?;
+        let ((id, adapter, agent), (model, effort), (origin, isolated, session), (run, pid, started_at), (label, mark)) =
+            row?;
         out.insert(
             TerminalId(id),
             AgentRow {
@@ -71,6 +74,8 @@ pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<Termina
                 session: session.as_deref().and_then(SessionId::parse),
                 run: run.max(1),
                 leader: pid.zip(started_at).map(|(pid, started_at)| Leader { pid, started_at }),
+                label,
+                mark,
             }
             .fail_closed(),
         );
@@ -137,6 +142,14 @@ pub(super) fn with_agent(
             agent.queued = view.as_ref().map_or(0, |v| v.queued);
             info.agent = Some(agent);
         }
+        Some((row, None, _)) => {
+            // Its adapter is gone: the agent's own name as that adapter last declared it, not its id.
+            info.agent = view.map(|mut v| {
+                v.label = row.label.clone().unwrap_or(v.label);
+                v.mark = row.mark.clone().unwrap_or(v.mark);
+                v
+            });
+        }
         _ => info.agent = view.or(info.agent),
     }
     if let Some(agent) = info.agent.as_mut() {
@@ -149,12 +162,14 @@ pub(super) fn with_agent(
 pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRow) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO agents
-             (terminal_id, adapter, agent, model, effort, origin_json, isolated, session, run, pid, started_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             (terminal_id, adapter, agent, model, effort, origin_json, isolated, session, run, pid, started_at, label,
+              mark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (terminal_id) DO UPDATE SET
              adapter = excluded.adapter, agent = excluded.agent, model = excluded.model, effort = excluded.effort,
              origin_json = excluded.origin_json, isolated = excluded.isolated, session = excluded.session,
-             run = excluded.run, pid = excluded.pid, started_at = excluded.started_at",
+             run = excluded.run, pid = excluded.pid, started_at = excluded.started_at, label = excluded.label,
+             mark = excluded.mark",
         params![
             id.0,
             row.adapter.as_ref().map(|p| &p.0),
@@ -167,6 +182,8 @@ pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRo
             row.run,
             row.leader.map(|l| l.pid),
             row.leader.map(|l| l.started_at),
+            row.label,
+            row.mark,
         ],
     )?;
     Ok(())
@@ -261,6 +278,8 @@ mod tests {
             session: None,
             run: 1,
             leader: None,
+            label: None,
+            mark: None,
         }
     }
 

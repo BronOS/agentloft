@@ -151,6 +151,9 @@ pub struct AgentRow {
     pub run: u32,
     /// Its latest run's session leader, to end an earlier run still alive before a resume.
     pub leader: Option<Leader>,
+    /// The agent's name and mark as its adapter last declared them: shown while that adapter is gone.
+    pub label: Option<String>,
+    pub mark: Option<String>,
 }
 
 /// A run's session leader: its pid and that process's start time, so a pid used again is never taken for it.
