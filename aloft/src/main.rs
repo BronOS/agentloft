@@ -31,8 +31,8 @@ async fn main() {
 
 /// `aloft hook <event>`: silent, and exits 0 within its deadline whatever happens (`aloft::hook`).
 async fn hook(args: &[String]) {
-    // Nothing reaches the agent's terminal, not even a panic's words.
-    std::panic::set_hook(Box::new(|_| {}));
+    // Nothing reaches the agent's terminal, not even a panic's words, and a panic still exits 0.
+    std::panic::set_hook(Box::new(|_| std::process::exit(0)));
     let [event] = args else { return };
     if !aloft::hook::event_ok(event) {
         return;

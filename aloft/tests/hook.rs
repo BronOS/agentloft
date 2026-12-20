@@ -185,6 +185,38 @@ async fn hook_ignores_a_tty() {
     assert_eq!(seen, [json!({"method": "agent.hook", "params": {"event": "Stop"}})]);
 }
 
+/// A CLI that never closes standard input: the hook stops reading, sends its event with no payload, and exits 0 in
+/// time.
+#[tokio::test(flavor = "multi_thread")]
+async fn hook_with_stdin_held_open_still_reports() {
+    let folder = Folder::new();
+    let seen = stand_in(&folder.0, Answer::Ok);
+    let data = folder.0.clone();
+    let (out, took) = tokio::task::spawn_blocking(move || {
+        let start = Instant::now();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_aloft"))
+            .args(["hook", "Stop"])
+            .env("AGENTLOFT_DATA_DIR", &data)
+            .env("AGENTLOFT_TOKEN", "a-token")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Written, never closed until the hook has exited.
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(b"{\"partial\": ").unwrap();
+        let out = child.wait_with_output().unwrap();
+        drop(input);
+        (out, start.elapsed())
+    })
+    .await
+    .unwrap();
+    silent_and_zero(&out, took);
+    let seen = seen_n(&seen, 1).await;
+    assert_eq!(seen, [json!({"method": "agent.hook", "params": {"event": "Stop"}})]);
+}
+
 /// No daemon (no socket, or no data folder at all): silent, exit 0, at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn hook_with_no_daemon_exits_0() {

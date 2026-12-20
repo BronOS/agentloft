@@ -3,7 +3,7 @@
 //! is queued. `aloft` prints nothing, on stdout or stderr, and exits 0 whatever happens (no daemon, a refusal, no
 //! answer), within [`DEADLINE`]: a hook never stops or stalls the agent, and nothing it prints reaches the agent.
 //!
-//! Standard input is read only when it is not a terminal, and only within the deadline; up to [`MAX_HOOK_PAYLOAD`] of
+//! Standard input is read only when it is not a terminal, and only for [`READ_BUDGET`]; up to [`MAX_HOOK_PAYLOAD`] of
 //! JSON is sent. More is sent as `cut` with no payload, so the event still counts; what was cut is never kept.
 
 use std::io::Read;
@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 
 /// Everything `aloft hook` does, from start to exit.
 pub const DEADLINE: Duration = Duration::from_secs(2);
+
+/// Reading standard input, within [`DEADLINE`]: a CLI that never closes it still has its event sent, with no payload.
+pub const READ_BUDGET: Duration = Duration::from_millis(1500);
 
 /// What standard input held.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,7 +71,8 @@ pub async fn run(socket: PathBuf, token: String, event: String) {
     let payload = if std::io::stdin().is_terminal() {
         Payload::None
     } else {
-        tokio::task::spawn_blocking(|| read_payload(std::io::stdin().lock())).await.unwrap_or(Payload::None)
+        let read = tokio::task::spawn_blocking(|| read_payload(std::io::stdin().lock()));
+        tokio::time::timeout(READ_BUDGET, read).await.ok().and_then(Result::ok).unwrap_or(Payload::None)
     };
     send(&socket, &token, &event, payload).await;
 }
