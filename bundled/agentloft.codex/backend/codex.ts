@@ -46,7 +46,8 @@ const SHORT_TIMEOUT_S = 3;
 /** The efforts Codex's model_reasoning_effort takes, as of 2026-12-20, when the model list names none. */
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 
-const label = (id: string) => id[0].toUpperCase() + id.slice(1);
+/** An effort's words: its id capitalized, and "xhigh" as "Extra high". */
+const label = (id: string) => (id === "xhigh" ? "Extra high" : id[0].toUpperCase() + id.slice(1));
 
 /** A word the shell reads as itself. */
 export function shellQuote(s: string): string {
