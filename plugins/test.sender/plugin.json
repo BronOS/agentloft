@@ -8,15 +8,44 @@
   "main": "backend/main.ts",
   "description": "Sends text to agents from its command and its panel's Send to agent, and carries a skill. For agentloft's own tests.",
   "capabilities": {
-    "protocol": ["agents.read", "agents.send"]
+    "protocol": [
+      "agents.read",
+      "agents.send"
+    ]
   },
   "contributes": {
     "views": [
-      { "id": "panel", "page": "view/index.html", "title": "Sender panel", "hosts": ["zone", "tab", "overlay"], "zone": "right" }
+      {
+        "id": "panel",
+        "page": "view/index.html",
+        "title": "Sender panel",
+        "hosts": [
+          "zone",
+          "tab",
+          "overlay"
+        ],
+        "zone": "right"
+      }
     ],
     "commands": [
-      { "name": "qa-send", "summary": "Send text to an agent, or list what came of it", "usage": "qa-send <terminal> <text> [wait=<ms>] | qa-send outcomes | qa-send text <text>", "stdin": false }
+      {
+        "name": "qa-send",
+        "summary": "Send text to an agent, or list what came of it",
+        "usage": "qa-send <terminal> <text> [wait=<ms>] | qa-send outcomes | qa-send text <text>",
+        "stdin": false
+      }
     ],
-    "skills": [{ "dir": "skills/qa-probe" }]
+    "skills": [
+      {
+        "dir": "skills/qa-probe"
+      }
+    ],
+    "actions": [
+      {
+        "id": "open",
+        "label": "Open the sender panel",
+        "place": "palette"
+      }
+    ]
   }
 }

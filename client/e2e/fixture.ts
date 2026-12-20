@@ -73,6 +73,10 @@ export function writeShims(root: string): string {
     writeFileSync(file, `#!/bin/sh\nexec '${STAND_IN}' --as ${name} --state '${join(root, 'stand-in')}'${fixtures} "$@"\n`)
     chmodSync(file, 0o755)
   }
+  // `aloft`, as a person who installed agentloft has it on their PATH: an agent runs plugin commands with it.
+  const aloft = join(shims, 'aloft')
+  writeFileSync(aloft, `#!/bin/sh\nexec '${join(BIN, 'aloft')}' "$@"\n`)
+  chmodSync(aloft, 0o755)
   return shims
 }
 
