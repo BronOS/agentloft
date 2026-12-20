@@ -208,3 +208,35 @@ Deno.test("models and efforts from debug models", () => {
   eq(modelsOf("not json"), []);
   eq(effortsOf().map((e) => e.id), ["minimal", "low", "medium", "high", "xhigh"]);
 });
+
+// Waits for the real CLI: the payloads Codex sends are recorded by the by-hand check (scrubbed, then committed as
+// fixtures/hook-payloads.json, a list of {event, payload, status}). Until then the tests above use payloads in the
+// documented shape.
+Deno.test({
+  name: "recorded_hook_payloads_map_to_their_statuses (waits for the real Codex's recorded payloads)",
+  ignore: true,
+  async fn() {
+    const url = new URL("./fixtures/hook-payloads.json", import.meta.url);
+    const recorded: { event: string; payload: Record<string, unknown>; status?: string }[] = JSON.parse(
+      await Deno.readTextFile(url),
+    );
+    for (const r of recorded) eq(statusOf(r.event, r.payload).status, r.status, r.event);
+  },
+});
+
+// Waits for the real Codex: the hash Codex expects is what its hooks/list reports as currentHash for our hooks.json,
+// which only the by-hand check records (fixtures/hooks-list.json: {hooksJson, entries: [{eventName, currentHash}]}).
+// Until then trustHash is a guess, and Codex may leave our hooks untrusted.
+Deno.test({
+  name: "trust_hash_is_the_one_codex_reports (waits for a recording of the real Codex)",
+  ignore: true,
+  async fn() {
+    const url = new URL("./fixtures/hooks-list.json", import.meta.url);
+    const rec: { hooksJson: string; entries: { eventName: string; currentHash: string }[] } = JSON.parse(
+      await Deno.readTextFile(url),
+    );
+    for (const e of rec.entries) {
+      eq(await trustHash(JSON.parse(rec.hooksJson), e.eventName), e.currentHash, e.eventName);
+    }
+  },
+});
