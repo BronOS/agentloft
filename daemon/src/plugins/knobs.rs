@@ -49,6 +49,9 @@ pub struct Knobs {
     pub launch_ms: Option<u32>,
     /// How many texts one plugin may send a minute.
     pub sends_per_minute: Option<u32>,
+    /// The flag was given: a test daemon, which sees no bundled plugin it did not name.
+    #[serde(skip)]
+    pub given: bool,
 }
 
 impl Knobs {
@@ -65,7 +68,8 @@ impl Knobs {
 
     /// Reads the flag's value: JSON, every field known; `denoPath` absolute.
     pub fn parse(json: &str) -> Result<Knobs, String> {
-        let knobs: Knobs = serde_json::from_str(json).map_err(|e| format!("--plugin-test: {e}"))?;
+        let mut knobs: Knobs = serde_json::from_str(json).map_err(|e| format!("--plugin-test: {e}"))?;
+        knobs.given = true;
         if knobs.deno_path.as_ref().is_some_and(|p| !p.is_absolute()) {
             return Err("--plugin-test: denoPath must be absolute".into());
         }
@@ -99,6 +103,6 @@ mod tests {
             let one = format!(r#"{{"netNames":{{"{key}":"127.0.0.1:5000"}}}}"#);
             assert!(Knobs::parse(&one).is_err(), "{key}");
         }
-        assert_eq!(Knobs::parse("{}").unwrap(), Knobs::default());
+        assert_eq!(Knobs::parse("{}").unwrap(), Knobs { given: true, ..Knobs::default() });
     }
 }

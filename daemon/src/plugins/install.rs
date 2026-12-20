@@ -172,6 +172,24 @@ pub fn bundled_roots(exe: &Path) -> Vec<PathBuf> {
     vec![dir.join("plugins"), dir.join("../lib/agentloft/plugins"), dir.join("../Resources/plugins")]
 }
 
+/// Where bundled plugins are looked for by this daemon.
+pub fn roots(knobs: &super::knobs::Knobs, exe: Option<&Path>) -> Vec<PathBuf> {
+    roots_for(knobs, exe, knobs.given || cfg!(test), cfg!(debug_assertions))
+}
+
+/// A test daemon looks only where its knob says; a debug build also reads the repository's own `bundled/`, so
+/// `cargo run` finds the adapters without copying them beside the program.
+fn roots_for(knobs: &super::knobs::Knobs, exe: Option<&Path>, under_test: bool, debug: bool) -> Vec<PathBuf> {
+    if under_test {
+        return knobs.bundled_roots.clone().unwrap_or_default();
+    }
+    let mut roots = exe.map(bundled_roots).unwrap_or_default();
+    if debug {
+        roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled"));
+    }
+    roots
+}
+
 /// Whether `folder` is inside one of `roots`, by real path (a link into a bundled root does not count as one).
 pub fn is_bundled(folder: &Path, roots: &[PathBuf]) -> bool {
     let Ok(real) = folder.canonicalize() else { return false };
@@ -471,6 +489,27 @@ pub fn judge(before: &Before, version: &str, source: &agentloft_protocol::Plugin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A test daemon (the flag given) looks only where its knob says, so no bundled plugin shows in a test that did
+    /// not ask; a daemon without the flag looks beside its program, and a debug build also in the repository.
+    #[test]
+    fn bundled_roots_empty_under_test_knobs() {
+        use super::super::knobs::Knobs;
+        let exe = Path::new("/opt/al/bin/agentloft-daemon");
+        let given = Knobs::parse("{}").unwrap();
+        assert!(roots(&given, Some(exe)).is_empty(), "the flag given, no knob: none");
+        assert!(roots_for(&given, Some(exe), true, true).is_empty());
+        let named = Knobs::parse(r#"{"bundledRoots":["/b"]}"#).unwrap();
+        assert_eq!(roots(&named, Some(exe)), [PathBuf::from("/b")]);
+        let plain = Knobs::default();
+        let release = roots_for(&plain, Some(exe), false, false);
+        assert_eq!(release, bundled_roots(exe), "a release build: beside the program only");
+        let debug = roots_for(&plain, Some(exe), false, true);
+        assert_eq!(debug.len(), release.len() + 1);
+        assert!(debug.last().unwrap().ends_with("bundled"), "{debug:?}");
+        let repo = debug.last().unwrap().parent().unwrap();
+        assert!(repo.join("daemon").join("Cargo.toml").exists(), "the repository's own folder: {repo:?}");
+    }
 
     #[test]
     fn a_stage_expires_after_ten_minutes() {

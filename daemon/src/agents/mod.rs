@@ -6,17 +6,22 @@
 //! claim, no status, nothing queued, every send refused as not an agent's. Nothing here ever reports a success it did
 //! not make.
 
-use std::io;
-use std::path::{Path, PathBuf};
-
-use agentloft_protocol::{
-    AgentId, AgentNote, AgentStatus, HomeDecl, HomeFile, PluginId, ProjectId, SendId, SessionId, TabAgent, TerminalId,
-};
-use futures_util::future::BoxFuture;
-use serde_json::Value;
+use agentloft_protocol::{AgentId, AgentNote, AgentStatus, PluginId, SendId, SessionId, TabAgent, TerminalId};
 
 pub use crate::access::AgentOrigin;
 use crate::router::ConnectionId;
+
+pub mod home;
+pub mod hook;
+pub mod reply;
+pub mod skills;
+mod status;
+#[cfg(test)]
+pub(crate) mod test_rig;
+
+pub use status::{
+    Agents, AgentsWiring, Facts, GatePort, ModelTabs, Note, Readiness, Shown, Tabs, adapter_key, precedence, readiness,
+};
 
 /// What core keeps of an agent's tab: who claims it, the person's choice, whose work started it, and its session.
 /// Never the adapter's argv or env (an env may hold a key): each start asks the adapter again.
@@ -31,46 +36,6 @@ pub struct AgentClaim {
     pub isolated: bool,
     pub session: Option<SessionId>,
     pub run: u32,
-}
-
-/// How an adapter's backend is doing, as its agents' status shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Readiness {
-    Ready,
-    Restarting,
-    Failed,
-    Off,
-}
-
-/// The agents' status, one precedence for every window and guest.
-#[derive(Default)]
-pub struct Agents {}
-
-impl Agents {
-    /// A tab's agent as the owner sees it; `None` for a tab no adapter claims.
-    pub fn view(&self, _id: TerminalId) -> Option<TabAgent> {
-        None
-    }
-
-    /// One hook of a terminal's agent, answered within the hook's deadline.
-    pub fn hook(&self, _id: TerminalId, _run: u32, _event: String, _payload: Option<Value>) -> BoxFuture<'static, ()> {
-        Box::pin(async {})
-    }
-
-    /// The gate delivered a text: core's own `busy` until the adapter reports again.
-    pub fn delivered(&self, _id: TerminalId, _run: u32) {}
-
-    /// A run started with this claim.
-    pub fn started(&self, _id: TerminalId, _run: u32, _claim: &AgentClaim) {}
-
-    /// A run ended.
-    pub fn ended(&self, _id: TerminalId, _run: u32) {}
-
-    /// An adapter's backend changed state.
-    pub fn adapter(&self, _plugin: &PluginId, _ready: Readiness) {}
-
-    /// Something the tab shows changed (its queue): tell its viewers.
-    pub fn touch(&self, _id: TerminalId) {}
 }
 
 /// A tab opened as an agent whose claim is not read: its agent by id, with no adapter.
@@ -135,76 +100,15 @@ pub struct Busy;
 pub mod gate;
 pub use gate::{AgentLine, BadSend, Gate, GatePorts, Keys, Line, Sent, Then};
 
-// ---- what a start builds --------------------------------------------------------------------------------------
-
-/// The skill folders of the plugins on in a project, for one adapter.
-pub mod skills {
-    use super::*;
-
-    /// `None` when isolated or when no plugin on there has skills.
-    pub fn build(
-        _data: &Path,
-        _reg: &dyn crate::plugins::ports::Registry,
-        _adapter: &PluginId,
-        _project: &ProjectId,
-        _isolated: bool,
-    ) -> io::Result<Option<PathBuf>> {
-        Ok(None)
-    }
-}
-
-/// An adapter's home for one terminal, rebuilt before each start.
-pub mod home {
-    // A copied `.toml` and an adapter's file of the same name merge as TOML, keeping the person's comments.
-    use toml_edit as _;
-
-    use super::*;
-
-    /// The home built for an adapter's agent in one terminal.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct BuiltHome {
-        /// The variable the home's folder is set in.
-        pub env: String,
-        pub path: PathBuf,
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum HomeError {
-        /// Not built yet, or a file it could not place.
-        Unavailable(String),
-    }
-
-    pub fn path(data: &Path, adapter: &PluginId, terminal: TerminalId) -> PathBuf {
-        data.join("agents").join(&adapter.0).join("home").join(terminal.0.to_string())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn build(
-        _data: &Path,
-        _adapter: &PluginId,
-        _terminal: TerminalId,
-        _decl: &HomeDecl,
-        _isolated: bool,
-        _home_dir: &Path,
-        _files: &[HomeFile],
-    ) -> Result<BuiltHome, HomeError> {
-        Err(HomeError::Unavailable("an adapter's home is not built yet".into()))
-    }
-}
-
-/// `aloft hook`.
-pub mod hook {
-    /// The command line an agent's CLI runs for a hook, before the event's name; empty until it is built.
-    pub fn argv() -> Vec<String> {
-        Vec::new()
-    }
-}
-
 /// What an adapter's launch may run.
 pub mod checks;
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use agentloft_protocol::HomeDecl;
+
     use super::*;
 
     /// Until each part is built, its seam reports nothing done: no claim, no status, every send refused.
@@ -215,9 +119,8 @@ mod tests {
         let data = Path::new("/d");
         let decl = HomeDecl { env: "X_HOME".into(), link: vec![], copy: vec![], skills: None };
         let adapter = PluginId("a".into());
-        assert!(home::build(data, &adapter, t, &decl, false, Path::new("/h"), &[]).is_err());
-        assert_eq!(home::path(data, &adapter, t), Path::new("/d/agents/a/home/1"));
-        assert!(hook::argv().is_empty());
+        assert_eq!(home::path(data, &adapter, t), Path::new("/d/agents/a/homes/1"));
+        let _ = decl;
         let u = unclaimed(&AgentId("x".into()));
         assert_eq!((u.status, u.why, u.adapter), (AgentStatus::Unknown, Some(AgentNote::NoAdapter), None));
     }
