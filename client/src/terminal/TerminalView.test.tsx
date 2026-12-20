@@ -111,7 +111,7 @@ describe('TerminalView', () => {
   })
 
   it('a refused Run again says why in the tab’s notice, leaves a new session to the agent’s note, and goes once it runs', async () => {
-    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'unknown', isolated: false, queued: 0, freshOffer: true } as NonNullable<TabInfo['agent']>
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'unknown', isolated: false, queued: 0, freshOffer: true, why: 'resumeFailed' } as NonNullable<TabInfo['agent']>
     const t = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 1 } as TabInfo['state'], agent })
     const { f, rerender } = view(t, true, 7, (c) =>
       c.answerWith((m, p) => (m === 'terminal.restart' && !(p as { fresh?: boolean }).fresh ? Promise.reject(new Error("failed: the agent's adapter: resume was told to fail")) : answerOf(m))),
@@ -153,6 +153,26 @@ describe('TerminalView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close tab' }))
     expect(f.attaches()).toEqual([3])
     expect(f.calls.at(-1)).toEqual({ method: 'terminal.close', params: { terminal: 3 } })
+  })
+
+  it('an agent that exited after a session offers Start a new session beside Run again, unless its own note does', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'exited', isolated: false, queued: 0, freshOffer: true } as NonNullable<TabInfo['agent']>
+    const t = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 0, closed: false } as TabInfo['state'], agent })
+    const { f, rerender } = view(t)
+    await frame()
+    expect(screen.getByText('rate limiter exited (code 0)')).toBeTruthy()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Run again', 'Start a new session', 'Close tab'])
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new session' }))
+    await frame()
+    expect(f.calls.at(-1)).toEqual({ method: 'terminal.restart', params: { terminal: 3, fresh: true } })
+    // A failed resume's note offers it already: once is enough.
+    rerender({ ...t, agent: { ...agent, why: 'resumeFailed' } })
+    await frame()
+    expect(screen.queryByRole('button', { name: 'Start a new session' })).toBeNull()
+    // With no session to start afresh from, there is nothing to offer.
+    rerender({ ...t, agent: { ...agent, freshOffer: false } })
+    await frame()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Run again', 'Close tab'])
   })
 
   it('a guest gets no Run again', () => {

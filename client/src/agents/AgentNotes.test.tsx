@@ -46,11 +46,10 @@ describe('agent notices', () => {
     expect(screen.getByRole('button', { name: 'Check Claude Code’s setup' })).toBeTruthy()
   })
 
-  it('a new session on offer with no reason given still offers it', () => {
-    const p = base({ freshOffer: true })
-    render(<AgentNotes {...p} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Start a new session' }))
-    expect(p.acts.fresh).toHaveBeenCalled()
+  it('a new session on offer with no reason given is not a failed resume: the tab’s exit notice offers it', () => {
+    render(<AgentNotes {...base({ freshOffer: true })} />)
+    expect(text()).not.toContain('did not resume')
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('resuming offers a new session; a failed resume makes it the first choice', () => {
