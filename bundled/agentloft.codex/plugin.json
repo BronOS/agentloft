@@ -1,0 +1,40 @@
+{
+  "api": 2,
+  "id": "agentloft.codex",
+  "name": "Codex",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Starts Codex in a tab, in a private home with your settings: its status, its sessions resumed, and its latest reply.",
+  "capabilities": {
+    "run": [
+      "codex"
+    ],
+    "protocol": [
+      "agents.read"
+    ]
+  },
+  "contributes": {
+    "agent": {
+      "id": "codex",
+      "label": "Codex",
+      "mark": "X",
+      "refuses": [
+        "$"
+      ],
+      "isolated": true,
+      "replies": true,
+      "home": {
+        "env": "CODEX_HOME",
+        "link": [
+          "~/.codex/auth.json"
+        ],
+        "copy": [
+          "~/.codex/config.toml"
+        ],
+        "skills": "skills"
+      }
+    }
+  }
+}
