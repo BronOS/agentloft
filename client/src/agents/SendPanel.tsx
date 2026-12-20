@@ -162,12 +162,11 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   /** The agent checked for the person, not by them; a new one arms Send again. */
   const [given, setGiven] = useState<number | null>(null)
   const first = ordered.find((x) => canTake(x.status))?.terminal ?? null
-  useEffect(() => {
-    if (picked === null && first !== null) {
-      setPicked(first)
-      setGiven(first)
-    }
-  }, [picked, first])
+  // Fixed while drawing, so the agent drawn checked is the pick from the first frame on.
+  if (picked === null && first !== null) {
+    setPicked(first)
+    setGiven(first)
+  }
   const target = picked ?? first
   const chosen = ordered.find((x) => x.terminal === target && canTake(x.status)) ?? null
   // The second starts when the text is shown, so a text that comes late cannot be sent the moment it appears, and
