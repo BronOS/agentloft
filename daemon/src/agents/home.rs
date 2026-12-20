@@ -6,7 +6,9 @@
 //! A link points at the person's own file; a missing one is skipped, never left dangling. A copy reads the person's
 //! file (following their links) byte for byte, a regular file of at most 1 MiB; isolated, nothing is copied. An
 //! adapter's file never replaces a linked name; on a copied `.toml` it is merged as TOML (its values win, the
-//! person's comments stay), on any other copy it is appended; any other name is created.
+//! person's comments stay), on any other copy it is appended; any other name is created. Before that, a copied
+//! `.toml`'s table keys under the copied file's folder (as given or by its real path) are re-rooted to the home, so the
+//! hooks the person trusted there (Codex keys their trust by path) stay trusted; nothing else in the copy changes.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -15,7 +17,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use agentloft_protocol::{HomeDecl, HomeFile, PluginId, TerminalId};
-use toml_edit::{DocumentMut, Item, TableLike};
+use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 /// An adapter's files, at most.
 pub const MAX_FILES: usize = 16;
@@ -177,6 +179,50 @@ fn merge(base: &mut dyn TableLike, fragment: &dyn TableLike) {
     }
 }
 
+/// A copied `.toml` (read from `src`) with its table keys under `src`'s folder, as given or by its real path, re-rooted
+/// to `home`; `None` when no key changed, or when it is not TOML (a merge then refuses it with words).
+fn reroot_copy(bytes: &[u8], src: &Path, home: &Path) -> Option<String> {
+    let folder = src.parent()?;
+    let mut from = vec![folder.to_string_lossy().into_owned()];
+    if let Ok(real) = fs::canonicalize(folder).map(|r| r.to_string_lossy().into_owned())
+        && real != from[0]
+    {
+        from.push(real);
+    }
+    let mut doc: DocumentMut = std::str::from_utf8(bytes).ok()?.parse().ok()?;
+    rekey(doc.as_table_mut(), &from, &home.to_string_lossy()).then(|| doc.to_string())
+}
+
+/// Renames, in `table` and every table under it, each key that starts with one of `from` and then `/` to start with
+/// `home` instead; values stay as they are. Whether any key changed.
+fn rekey(table: &mut dyn TableLike, from: &[String], home: &str) -> bool {
+    let mut changed = false;
+    for (_, item) in table.iter_mut() {
+        changed |= match item {
+            Item::Table(t) => rekey(t, from, home),
+            Item::Value(Value::InlineTable(t)) => rekey(t, from, home),
+            Item::ArrayOfTables(a) => a.iter_mut().fold(false, |c, t| rekey(t, from, home) | c),
+            _ => false,
+        };
+    }
+    let moved: Vec<(String, String)> = table
+        .iter()
+        .filter_map(|(k, _)| {
+            from.iter().find_map(|f| {
+                let rest = k.strip_prefix(f.as_str()).filter(|rest| rest.starts_with('/'))?;
+                Some((k.to_string(), format!("{home}{rest}")))
+            })
+        })
+        .collect();
+    for (old, new) in moved {
+        if let Some(item) = table.remove(&old) {
+            table.insert(&new, item);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// A copied `.toml` with the adapter's TOML merged in.
 pub fn merge_toml(copy: &str, copy_path: &str, fragment: &str, name: &str) -> Result<String, HomeError> {
     let mut doc: DocumentMut = copy
@@ -218,7 +264,14 @@ pub fn build(
         let name = name_of(p);
         let read = if isolated { None } else { source(home_dir, p).map(|s| read_copy(&s)).transpose()?.flatten() };
         match read {
-            Some(bytes) => copied.push((name, bytes, p.clone())),
+            Some(mut bytes) => {
+                if name.ends_with(".toml")
+                    && let Some(text) = source(home_dir, p).and_then(|s| reroot_copy(&bytes, &s, &home))
+                {
+                    bytes = text.into_bytes();
+                }
+                copied.push((name, bytes, p.clone()))
+            }
             None => {
                 if !isolated {
                     eprintln!("agentloft: {p} is missing: the agent's home has no copy of it");

@@ -94,6 +94,14 @@ fn seed_home(home: &Path) {
         "# the person's comment\nmodel = \"theirs\"\n\n[profiles.mine]\nmodel = \"y\"\n\n[hooks]\n",
     )
     .unwrap();
+    // A hook of the person's that they trusted, keyed as Codex keys it: by their CODEX_HOME's real path.
+    let real = home.join(".codex").canonicalize().unwrap();
+    let trusted = format!(
+        "\n[[hooks.stop]]\ncommand = \"theirs\"\n\n[hooks.state.\"{}/config.toml:stop:0:0\"]\ntrusted_hash = \"sha256:qa-theirs\"\n",
+        real.display()
+    );
+    let mut config = std::fs::OpenOptions::new().append(true).open(home.join(".codex/config.toml")).unwrap();
+    std::io::Write::write_all(&mut config, trusted.as_bytes()).unwrap();
     std::fs::write(home.join(".claude/settings.json"), r#"{"model":"theirs"}"#).unwrap();
     std::fs::write(home.join(".claude.json"), r#"{"projects":{}}"#).unwrap();
 }
@@ -232,6 +240,10 @@ async fn bundled_agents_run_a_turn_and_resume_after_a_restart() {
     // Keyed by the home's real path, as Codex resolves it (on macOS the data folder's /tmp is a link).
     let key = format!("\"{}:", home.canonicalize().unwrap().join("hooks.json").display());
     assert!(config.contains(&key), "trusts this home's hooks by {key}: {config}");
+    // The person's own trusted hook stays trusted, keyed by the home now.
+    let theirs = format!("\"{}:stop:0:0\"", home.canonicalize().unwrap().join("config.toml").display());
+    assert!(config.contains(&theirs) && config.contains("sha256:qa-theirs"), "{theirs}: {config}");
+    assert!(!config.contains(".codex/config.toml"), "{config}");
     assert_eq!(std::fs::read_link(home.join("auth.json")).unwrap(), dir.join(".codex/auth.json"));
     let sessions = files_under(&home.join("sessions"));
     assert_eq!(sessions.len(), 1, "one session file in the home: {sessions:?}");
