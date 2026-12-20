@@ -177,10 +177,13 @@ export async function homeFiles(input: LaunchInput): Promise<HomeFile[]> {
 type Payload = Record<string, unknown>;
 const obj = (p: unknown): Payload => (p !== null && typeof p === "object" && !Array.isArray(p) ? (p as Payload) : {});
 
-/** What a hook means. A subagent's event (it carries agent_id) says nothing about the agent. */
+/** What a hook means. A subagent's event (it carries agent_id) says nothing about the agent, except a permission
+ * request: only the person can answer it. */
 export function statusOf(event: string, payload: unknown): HookAnswer {
   const p = obj(payload);
-  if (typeof p.agent_id === "string" && p.agent_id !== "") return {};
+  if (typeof p.agent_id === "string" && p.agent_id !== "") {
+    return event === "PermissionRequest" ? { status: "needsYou" } : {};
+  }
   switch (event) {
     case "SessionStart": {
       const sessionId = typeof p.session_id === "string" ? p.session_id : undefined;
