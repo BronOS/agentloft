@@ -10,11 +10,22 @@ import type { IconName } from '../../ui/icons.ts'
 import { ICONS } from '../../ui/icons.ts'
 import { Dialog } from '../../ui/dialog.tsx'
 import { Icon, Notice } from '../../ui/kit.tsx'
+import { useAgents } from '../../main/agents.ts'
 import { ArmedButton, PermList } from './Permissions.tsx'
 import type { PluginApi, PluginInfo, PluginSource, Staged } from './shapes.ts'
 import './plugins.css'
 
-export function PluginIcon({ icon }: { icon?: string | undefined }): ReactNode {
+/** A plugin's icon: an adapter's (a plugin `plugin` whose agent the daemon lists) is its agent's mark, as Settings ›
+ * Agents draws it; any other is the icon it declares, or the plugin icon. */
+export function PluginIcon({ icon, plugin }: { icon?: string | undefined; plugin?: string | undefined }): ReactNode {
+  const agents = useAgents()
+  const agent = plugin ? agents?.find((a) => a.plugin === plugin) : undefined
+  if (agent)
+    return (
+      <span className="al-am pl-am" aria-hidden="true">
+        {agent.mark}
+      </span>
+    )
   return (
     <span className="picon">
       <Icon name={icon && icon in ICONS ? (icon as IconName) : 'puzzle'} />

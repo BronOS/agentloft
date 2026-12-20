@@ -8,6 +8,8 @@ import { plugin } from './fixtures.ts'
 const settle = () => act(async () => {})
 /** A plugin's settings view's place, on its page. */
 const drawn = () => document.querySelector('.al-set-card.sv .vplace')
+/** The agent's mark drawn as a plugin's icon in `el`, or null. */
+const mark = (el: HTMLElement) => el.querySelector('.pl-am')?.textContent ?? null
 /** The daemon's answers a plugin's page reads on its own. */
 const answer = (m: string) =>
   m === 'plugin.settings.get' ? { fields: [] } : m === 'plugin.log' ? { lines: [] } : m === 'plugin.status' ? { hosts: [] } : undefined
@@ -32,6 +34,24 @@ describe('Settings › Plugins', () => {
     expect(within(list.getByRole('link', { name: /^Plugins/ })).getByText('1')).toBeTruthy()
     fireEvent.click(notes)
     expect(currentRoute()).toEqual({ page: 'settings', section: 'plugin', sub: 'dev.x.notes' })
+  })
+
+  it('an adapter plugin is drawn with its agent’s mark, in the nav and the Plugins list; another keeps its own icon', async () => {
+    // An adapter declares no icon: without its agent's mark it would get the generic plugin icon.
+    const { icon: _declared, ...codex } = plugin({ id: 'agentloft.codex', name: 'Codex', source: { kind: 'bundled' } as never })
+    const reply = plugin({ id: 'agentloft.reply', name: 'Latest reply', icon: 'info', source: { kind: 'bundled' } as never })
+    const agent = { id: 'codex', plugin: 'agentloft.codex', label: 'Codex', mark: 'X', state: 'ready', refuses: [], isolated: true, replies: true, models: [], efforts: [] }
+    renderInApp(<Settings section="plugins" />, { plugins: [codex, reply], settings: {} as never, live: true, answer: (m) => (m === 'agents.list' ? { agents: [agent] } : answer(m)) })
+    await settle()
+    const nav = within(screen.getByLabelText('Settings'))
+    expect(mark(nav.getByRole('link', { name: /Codex/ }))).toBe('X')
+    expect(mark(nav.getByRole('link', { name: /Latest reply/ }))).toBeNull()
+    expect(nav.getByRole('link', { name: /Latest reply/ }).querySelector('.picon svg')).toBeTruthy()
+    const rows = [...document.querySelectorAll<HTMLElement>('.pl-row')]
+    const row = (name: string) => rows.find((r) => r.textContent?.includes(name))!
+    expect(mark(row('Codex'))).toBe('X')
+    expect(row('Codex').querySelector('.picon')).toBeNull()
+    expect(mark(row('Latest reply'))).toBeNull()
   })
 
   it('no plugin installed: no Plugin settings list', () => {

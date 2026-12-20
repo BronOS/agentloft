@@ -184,6 +184,18 @@ test('Settings’ Back row fits its sidebar: a long project name ends in an elli
   await expect(back).toHaveAttribute('title', 'Back to agent-term-test-1')
 })
 
+test('an adapter plugin is drawn with its agent’s mark in the Plugins list and Plugin settings; another keeps its icon', async ({ page }) => {
+  await page.goto(`${daemon.url}/settings/plugins`)
+  const row = (name: string) => page.locator('.pl-row').filter({ hasText: name })
+  // The first list of agents waits for the adapters to answer once.
+  await expect(row('Test agent').locator('.pl-am')).toHaveText('Q', { timeout: 15_000 })
+  await expect(row('Send page').locator('.pl-am')).toHaveCount(0)
+  await expect(row('Send page').locator('.picon svg')).toBeVisible()
+  const nav = page.getByRole('complementary', { name: 'Settings' })
+  await expect(nav.getByRole('link', { name: /Test agent/ }).locator('.pl-am')).toHaveText('Q')
+  await expect(nav.getByRole('link', { name: /Send page/ }).locator('.pl-am')).toHaveCount(0)
+})
+
 test('on the Plugins list, a long linked folder wraps in its row and never runs under the switch', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 700 })
   await page.goto(`${daemon.url}/settings/plugins`)

@@ -134,7 +134,7 @@ export function PluginNav({ current, from, onGo }: { current: string | null; fro
               navigate({ page: 'settings', section: 'plugin', sub: p.id })
             }}
           >
-            <PluginIcon icon={p.icon} />
+            <PluginIcon icon={p.icon} plugin={p.id} />
             {p.name}
             {failed(hosts.get(p.id)) ? (
               <span className="tail" title={`${p.name} stopped`}>

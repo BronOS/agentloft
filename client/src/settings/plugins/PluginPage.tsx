@@ -125,7 +125,7 @@ export function PluginPage({
         sub={`${p.author ? `${p.author}, ` : ''}version ${p.version}, ${p.scope === 'app' ? 'the same in every project' : 'can differ per project'}`}
         right={
           <>
-            <PluginIcon icon={p.icon} />
+            <PluginIcon icon={p.icon} plugin={p.id} />
             {p.source.kind === 'bundled' ? (
               <span className="al-chip" title="It comes with agentloft: turn it off instead">
                 Bundled: cannot be removed
