@@ -37,12 +37,12 @@ type Kept = { sessionId: string | null; reply: LatestReply };
 const MAX_OUTPUT = 1024 * 1024;
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 
-/** Whether "codex login status" says signed in: its words, else its exit code. */
-export function signedInOf(code: number | null, out: string): boolean | undefined {
+/** Whether "codex login status" says signed in, by its words; undefined when they say neither (the exit code alone
+ * may be a usage error from a CLI without the subcommand). */
+export function signedInOf(_code: number | null, out: string): boolean | undefined {
   if (/\bnot (logged|signed) in\b/i.test(out)) return false;
   if (/\b(logged|signed) in\b/i.test(out)) return true;
-  if (code === null) return undefined;
-  return code === 0;
+  return undefined;
 }
 
 export function codexAdapter(ctxOf: () => Ctx): AgentAdapter {
@@ -63,9 +63,11 @@ export function codexAdapter(ctxOf: () => Ctx): AgentAdapter {
     if (kept) return { version, ...(kept.value as unknown as { missing: string[]; resumeMissing: string[] }) };
     const h = await run(["--help"]);
     const rh = await run(["resume", "--help"]);
-    const read = { missing: missingFlags(h.out, CODEX_FLAGS), resumeMissing: missingFlags(rh.out, RESUME_FLAGS) };
-    // Only help texts that were read whole are kept: a failed run is asked again next time.
-    if (h.code === 0 && rh.code === 0 && h.out.trim() && rh.out.trim()) {
+    // A resume --help that fails says nothing about resume's flags: resume takes the main command's, as listed there.
+    const resumeHelp = rh.code === 0 && rh.out.trim() ? rh.out : h.out;
+    const read = { missing: missingFlags(h.out, CODEX_FLAGS), resumeMissing: missingFlags(resumeHelp, RESUME_FLAGS) };
+    // Only a main help that was read whole is kept: a failed run is asked again next time.
+    if (h.code === 0 && h.out.trim()) {
       await ctx.storage.app.set(key, read as unknown as Json);
     }
     return { version, ...read };
@@ -120,10 +122,10 @@ export function codexAdapter(ctxOf: () => Ctx): AgentAdapter {
         models,
         efforts: effortsOf(),
       };
-      const gaps = [...new Set([...f.missing, ...f.resumeMissing])];
-      if (gaps.length) {
-        // Unusable until updated: core shows the agent as failed with these words.
-        return { ...d, unusable: "Codex " + f.version + " has no " + gaps.join(", ") + ": update it." };
+      // Unusable until updated (core shows the agent as failed with these words). A gap only in resume's help
+      // refuses just a resume, by name: new sessions still start.
+      if (f.missing.length) {
+        return { ...d, unusable: "Codex " + f.version + " has no " + f.missing.join(", ") + ": update it." };
       }
       if (signedIn === false) return { ...d, note: "Not signed in: run codex login." };
       return d;

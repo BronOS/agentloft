@@ -2,7 +2,7 @@
 // a map. What it checks: detect's calls, the version gate and its cache, launch and resume with the home's files, the
 // kept reply, and the manifest.
 
-import { codexAdapter } from "../backend/adapter.ts";
+import { codexAdapter, signedInOf } from "../backend/adapter.ts";
 import type { AgentInfo, Ctx, HookInput, LaunchInput } from "agentloft:plugin";
 import { AgentloftError } from "agentloft:plugin";
 import manifest from "../plugin.json" with { type: "json" };
@@ -193,4 +193,33 @@ Deno.test("the manifest: the home, and a dollar refused", () => {
   });
   eq(m.contributes.agent.refuses, ["$"], "a skill mention");
   eq([m.contributes.agent.isolated, m.contributes.agent.replies, m.capabilities.run], [true, true, ["codex"]]);
+});
+
+Deno.test("signed_in_is_unknown_unless_the_cli_says", () => {
+  eq(signedInOf(2, "error: unrecognized subcommand 'login'\n"), undefined);
+  eq(signedInOf(0, "some other text\n"), undefined);
+  eq(signedInOf(1, "Not logged in\n"), false);
+  eq(signedInOf(0, "Logged in using ChatGPT\n"), true);
+});
+
+Deno.test("a_gap_only_in_resume_help_leaves_new_sessions_usable", async () => {
+  const s = standIn();
+  s.answers["resume --help"] = { code: 0, out: RESUME_HELP.replace("on-request", "on-ask") };
+  const a = codexAdapter(() => s.ctx);
+  eq((await a.detect()).unusable, undefined, "a new session still starts");
+  eq((await a.launch({ ...INPUT, isolated: true })).argv[0], "codex");
+  const e = await refusal(a.resume({ ...INPUT, isolated: true, sessionId: "019a-uuid" }));
+  eq(e?.reason, "versionGate", "the resume itself is refused, naming the flag");
+});
+
+Deno.test("resume_help_that_fails_is_read_from_the_main_help", async () => {
+  const s = standIn();
+  s.answers["resume --help"] = { code: 2, out: "error: unexpected argument '--help'\n" };
+  const a = codexAdapter(() => s.ctx);
+  eq((await a.detect()).unusable, undefined);
+  eq((await a.resume({ ...INPUT, isolated: true, sessionId: "019a-uuid" })).argv.slice(0, 3), [
+    "codex",
+    "resume",
+    "--no-daemon",
+  ]);
 });
