@@ -8,7 +8,7 @@ import { NeedsYouWatch, type NeedsTab } from './needsYou.ts'
 /** How long the region stays empty before it says the next words. */
 const GAP_MS = 100
 
-export function NeedsYouRegion({ tabs, epoch }: { tabs: readonly NeedsTab[]; /** A new value per connection. */ epoch: number }): ReactNode {
+export function NeedsYouRegion({ tabs, epoch }: { tabs: readonly NeedsTab[]; /** A new value per connection, and per project shown. */ epoch: string | number }): ReactNode {
   const [text, setText] = useState('')
   const watch = useRef<NeedsYouWatch | null>(null)
   const seenEpoch = useRef(epoch)

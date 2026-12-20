@@ -29,6 +29,7 @@ import type { FrameHandle } from '../plugins/ViewFrame.tsx'
 import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
 import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pressKey, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
 import { giveFrameFocus } from '../plugins/frameFocus.ts'
+import { PaneNotes } from '../agents/PaneNotes.tsx'
 import './overlays.css'
 
 type FocusCommand = 'focusLeft' | 'focusRight' | 'focusUp' | 'focusDown'
@@ -518,6 +519,7 @@ export function Overlays(): ReactNode {
             </button>
           </div>
           <div className="ob-body">
+            <PaneNotes key={topTab.terminal} tab={topTab} project={project.id} />
             <TerminalView
               key={topTab.terminal}
               session={session}

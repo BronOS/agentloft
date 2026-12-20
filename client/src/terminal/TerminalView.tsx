@@ -211,8 +211,9 @@ export function TerminalView({
   } | null>(null)
   const [size, setSize] = useState<Size | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
-  /** Run again's refusal, with the run it was for: a new run clears it. */
-  const [refused, setRefused] = useState<{ run: number; text: string } | null>(null)
+  /** Run again's refusal, with the terminal and run it was for: a new run clears it, and another tab shown in this
+   * pane never shows it. */
+  const [refused, setRefused] = useState<{ terminal: number; run: number; text: string } | null>(null)
   const [cut, setCut] = useState<{ terminal: number; text: string } | null>(null)
   /** The terminal a guest tried to type into; the notice shows while that terminal is shown. */
   const [typedOn, setTypedOn] = useState<number | null>(null)
@@ -480,7 +481,7 @@ export function TerminalView({
         connection,
         typed: typedOn !== null && typedOn === terminal,
         trouble,
-        refused: refused && refused.run === tab.run ? refused.text : null,
+        refused: refused && refused.terminal === tab.terminal && refused.run === tab.run ? refused.text : null,
         cut: cut !== null && cut.terminal === terminal ? cut.text : null,
         dismissCut: () => {
           setCut(null)
@@ -490,11 +491,13 @@ export function TerminalView({
         hostName,
         run: () => {
           focusTerminal(tab.terminal)
-          session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setRefused({ run: tab.run, text: reasonOf(e) }))
+          session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setRefused({ terminal: tab.terminal, run: tab.run, text: reasonOf(e) }))
         },
         fresh: () => {
           focusTerminal(tab.terminal)
-          session.call('terminal.restart', { terminal: tab.terminal, fresh: true }).catch((e: unknown) => setRefused({ run: tab.run, text: reasonOf(e) }))
+          session.call('terminal.restart', { terminal: tab.terminal, fresh: true }).catch((e: unknown) =>
+            setRefused({ terminal: tab.terminal, run: tab.run, text: reasonOf(e) }),
+          )
         },
         close: () =>
           onClose ? onClose(tab) : void session.call('terminal.close', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),
