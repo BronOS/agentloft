@@ -62,6 +62,13 @@ pub fn peer_uid(stream: &tokio::net::UnixStream) -> Option<u32> {
     stream.peer_cred().ok().map(|c| c.uid())
 }
 
+/// The process that connected (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS), or `None` when the system cannot
+/// tell: a token-less `hello` from it then names no one.
+pub fn peer(stream: &tokio::net::UnixStream) -> Option<super::peer::Peer> {
+    let pid = stream.peer_cred().ok()?.pid()?;
+    (pid > 0).then_some(super::peer::Peer { pid })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +91,7 @@ mod tests {
         let _client = tokio::net::UnixStream::connect(&path).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
         assert!(peer_allowed(peer_uid(&server)));
+        assert_eq!(peer(&server), Some(crate::auth::peer::Peer { pid: std::process::id() as i32 }), "its pid");
     }
 
     #[test]
@@ -142,16 +150,57 @@ mod tests {
         let local = crate::auth::Secret::mint().unwrap();
         let tickets = Arc::new(crate::auth::tickets::Tickets::default());
         let clock = Arc::new(crate::ports::fake::FixedClock(std::sync::Mutex::new(crate::ports::Time(1_000))));
-        let credentials =
-            crate::auth::Credentials::new(local.hash(), model, agents, tickets.clone()).with_clock(clock.clone());
+        // Terminal 3's first run: its program is pid 4050, the leader of its own session.
+        agents.placed(agentloft_protocol::TerminalId(3), 1, 4050, None);
+        let credentials = crate::auth::Credentials::new(local.hash(), model, agents, tickets.clone())
+            .with_clock(clock.clone())
+            .with_procs(Arc::new(Processes::default()), DAEMON);
         Fixture { credentials, local, device, agent, tickets, clock }
     }
 
-    impl Fixture {
-        fn who(&self, token: &str, transport: crate::auth::Transport) -> Option<Identity> {
-            self.credentials.authenticate(token, transport).map(|s| s.who)
+    /// The daemon's pid in [`Processes`].
+    const DAEMON: i32 = 4000;
+    /// A shell in another terminal app.
+    const OUTSIDE: Peer = Peer { pid: 4200 };
+    /// A job of terminal 3's program, in its session.
+    const INSIDE: Peer = Peer { pid: 4100 };
+    /// A program a plugin's backend started: the daemon is its grandparent.
+    const PLUGIN_CHILD: Peer = Peer { pid: 4300 };
+
+    /// A small process table, reads counted and capped.
+    #[derive(Default)]
+    struct Processes(std::sync::atomic::AtomicUsize);
+
+    impl Procs for Processes {
+        fn read(&self, pid: i32) -> Option<Proc> {
+            assert!(self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 1000, "too many reads");
+            let (ctty, sid, ppid) = match pid {
+                4100 => (Some(0x1003), 4050, 4050),
+                4050 => (Some(0x1003), 4050, DAEMON),
+                DAEMON => (None, 3900, 1),
+                4200 => (Some(0x2001), 4200, 4190),
+                4190 => (None, 1, 1),
+                4300 => (None, 4290, 4290),
+                4290 => (None, 4290, DAEMON),
+                _ => return None,
+            };
+            Some(Proc { ctty, sid, ppid })
         }
     }
+
+    impl Fixture {
+        /// Who a hello with `token` names, from a shell outside agentloft when it is on the socket.
+        fn who(&self, token: &str, transport: crate::auth::Transport) -> Option<Identity> {
+            let peer = (transport == Socket).then_some(&OUTSIDE);
+            self.credentials.authenticate(token, transport, peer).map(|s| s.who)
+        }
+
+        fn signed_at(&self, token: &str, peer: Option<&Peer>) -> Option<crate::auth::SignedIn> {
+            self.credentials.authenticate(token, Socket, peer)
+        }
+    }
+
+    use crate::auth::peer::{Peer, Proc, Procs};
 
     use crate::access::Identity;
     use crate::auth::Transport::{Socket, Tcp};
@@ -161,6 +210,70 @@ mod tests {
         let f = fixture();
         assert_eq!(f.who("", Tcp), None);
         assert_eq!(f.who("", Socket), Some(Identity::LocalShell));
+    }
+
+    /// A token-less `aloft` inside a terminal the daemon started is that terminal's agent, for that run; one the
+    /// daemon started outside any live run, one with no readable process, and a hello with no peer at all name no
+    /// one. Only a process the daemon did not start is the local shell.
+    #[test]
+    fn a_tokenless_peer_inside_a_terminal_is_its_agent() {
+        let f = fixture();
+        let agent = Identity::Agent { terminal: agentloft_protocol::TerminalId(3) };
+        let inside = f.signed_at("", Some(&INSIDE)).unwrap();
+        assert_eq!((inside.who, inside.run), (agent, Some(1)));
+        assert_eq!(f.signed_at("", Some(&OUTSIDE)).map(|s| s.who), Some(Identity::LocalShell));
+        assert_eq!(f.signed_at("", Some(&PLUGIN_CHILD)), None, "a program the daemon started");
+        assert_eq!(f.signed_at("", Some(&Peer { pid: 4999 })), None, "a process that cannot be read");
+        assert_eq!(f.signed_at("", None), None, "no peer");
+    }
+
+    /// A run's end forgets where it was: a process left from it is then something the daemon started, nobody.
+    #[test]
+    fn a_placed_run_ends_with_it() {
+        use crate::ports::AgentTokens as _;
+        let f = fixture();
+        f.credentials.agents.forget(agentloft_protocol::TerminalId(3), 1);
+        assert_eq!(f.signed_at("", Some(&INSIDE)), None);
+        // A run placed after its token is gone (it ended while starting) is not recorded.
+        f.credentials.agents.placed(agentloft_protocol::TerminalId(3), 1, 4050, None);
+        assert_eq!(f.signed_at("", Some(&INSIDE)), None);
+        // The next run, placed, is found.
+        f.credentials.agents.mint(agentloft_protocol::TerminalId(3), 2).unwrap();
+        f.credentials.agents.placed(agentloft_protocol::TerminalId(3), 2, 4050, None);
+        assert_eq!(f.signed_at("", Some(&INSIDE)).and_then(|s| s.run), Some(2));
+    }
+
+    /// On a real pty: a program started on it (a session leader with the pty as its terminal) is placed by its
+    /// terminal, and a process with neither is outside. The system's own process table, Linux's or macOS's.
+    #[test]
+    fn a_program_on_a_real_pty_is_placed() {
+        use crate::auth::peer::{Place, Placed, SystemProcs, place};
+        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+        let pair =
+            native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let tty = pair.master.tty_name().expect("the pty's name");
+        let mut cmd = CommandBuilder::new("sleep");
+        cmd.arg("30");
+        let mut child = pair.slave.spawn_command(cmd).unwrap();
+        let pid = child.process_id().unwrap() as i32;
+        use std::os::unix::fs::MetadataExt;
+        let device = std::fs::metadata(&tty).unwrap().rdev();
+        let agent = Identity::Agent { terminal: agentloft_protocol::TerminalId(9) };
+        // Placed by its terminal alone: the run's session is a pid nothing has.
+        let by_tty = [Placed { who: agent.clone(), run: 1, session: -7, tty: Some(device) }];
+        let daemon = std::process::id() as i32;
+        let found = place(&Peer { pid }, &by_tty, daemon, &SystemProcs);
+        // And by its session alone.
+        let by_session = [Placed { who: agent.clone(), run: 1, session: pid, tty: None }];
+        let by_sid = place(&Peer { pid }, &by_session, daemon, &SystemProcs);
+        // This test's process is none of these; the test runner started it, not the daemon (whose pid here is a
+        // pid nothing has).
+        let me = place(&Peer { pid: daemon }, &by_tty, -7, &SystemProcs);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(found, Place::Run(agent.clone(), 1));
+        assert_eq!(by_sid, Place::Run(agent, 1));
+        assert_eq!(me, Place::Outside);
     }
 
     #[test]
@@ -210,11 +323,12 @@ mod tests {
         let local = Identity::Owner { device: agentloft_protocol::DeviceId::local() };
         let (ticket, _) = f.tickets.mint(1_000).unwrap();
         assert_eq!(f.who(ticket.text(), Socket), None, "a ticket on the socket");
-        let signed = f.credentials.authenticate(ticket.text(), Tcp);
-        assert_eq!(signed, Some(SignedIn { who: local.clone(), by: SignInBy::Ticket }));
+        let signed = f.credentials.authenticate(ticket.text(), Tcp, None);
+        assert_eq!(signed, Some(SignedIn { who: local.clone(), by: SignInBy::Ticket, run: None }));
         assert_eq!(f.who(ticket.text(), Tcp), None, "used up");
-        let by_file = f.credentials.authenticate(f.local.text(), Tcp);
-        assert_eq!(by_file, Some(SignedIn { who: local, by: SignInBy::Credential }), "the token file is no ticket");
+        let by_file = f.credentials.authenticate(f.local.text(), Tcp, None);
+        let credential = SignedIn { who: local, by: SignInBy::Credential, run: None };
+        assert_eq!(by_file, Some(credential), "the token file is no ticket");
         let (late, _) = f.tickets.mint(1_000).unwrap();
         *f.clock.0.lock().unwrap() = crate::ports::Time(1_000 + crate::auth::tickets::LIFETIME_MS + 1);
         assert_eq!(f.who(late.text(), Tcp), None, "late");
