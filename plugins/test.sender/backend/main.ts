@@ -1,7 +1,7 @@
 // The test sender: a project plugin that sends text to agents. Its command `qa-send <terminal> <text> [wait=<ms>]`
 // sends with `ctx.agents.send` (an agent runs it from its terminal: another agent through a plugin's command); its
 // panel's "Send to agent" buttons open core's popover, with the text or without it (then `onSendText` gives it). Every
-// outcome it hears is kept: `qa-send outcomes`. Written only against the public plugin API.
+// outcome it hears is kept: `qa-send outcomes`. The palette's "Open the sender panel" opens the panel as a tab. Written only against the public plugin API.
 
 import { AgentloftError, definePlugin } from 'agentloft:plugin'
 import type { CommandCall, Ctx, SendHandle, SendOutcome, TerminalId } from 'agentloft:plugin'
@@ -22,6 +22,10 @@ export default definePlugin({
     // The text the panel's "Send to agent" without text sends; set with `qa-send text <text>`.
     let panelText = 'from the sender panel'
 
+    // From the palette: the panel as a tab of the window that asked.
+    ctx.actions.on('open', async (_target, from) => {
+      await ctx.views.open({ view: 'panel', host: 'tab', key: 'panel', focus: 'take', ...(from.client ? { client: from.client } : {}) })
+    })
     ctx.agents.onSendOutcome((o) => outcomes.push({ via: 'onSendOutcome', outcome: o }))
     ctx.views.onSendOutcome('panel', (o) => outcomes.push({ via: 'views.onSendOutcome', outcome: o }))
     ctx.views.onSendText('panel', (req) => {

@@ -30,6 +30,10 @@ pub enum Mode {
     Help,
     /// `codex debug models`.
     DebugModels,
+    /// `codex resume --help`.
+    ResumeHelp,
+    /// `claude auth status`, `codex login status`.
+    LoginStatus,
 }
 
 /// Which children lose every variable whose name holds `TOKEN` (Codex's default for its tool commands).
@@ -223,6 +227,7 @@ const CLAUDE_BARE: &[&str] = &["--restricted", "--strict-mcp-config"];
 
 fn claude(a: &mut Args, rest: Vec<String>) -> Result<(), Refused> {
     let mut it = rest.into_iter();
+    let mut positional: Vec<String> = Vec::new();
     while let Some(arg) = it.next() {
         // `--flag=value` is the same as `--flag value`.
         let (name, inline) = match arg.split_once('=') {
@@ -258,13 +263,14 @@ fn claude(a: &mut Args, rest: Vec<String>) -> Result<(), Refused> {
             "-v" | "--version" => a.mode = Mode::Version,
             "-h" | "--help" => a.mode = Mode::Help,
             s if s.starts_with('-') => return Err(unknown(s)),
-            _ => {
-                if a.prompt.is_some() {
-                    return Err(Refused { code: 1, message: format!("error: too many arguments: {arg}") });
-                }
-                a.prompt = Some(arg)
-            }
+            _ => positional.push(arg),
         }
+    }
+    match positional.as_slice() {
+        [] => {}
+        [auth, status] if auth == "auth" && status == "status" => a.mode = Mode::LoginStatus,
+        [prompt] => a.prompt = Some(prompt.clone()),
+        [_, extra, ..] => return Err(Refused { code: 1, message: format!("error: too many arguments: {extra}") }),
     }
     if a.session_id.is_some() && a.resume.is_some() {
         return Err(Refused { code: 1, message: "error: --session-id cannot be used with --resume".into() });
@@ -304,6 +310,11 @@ fn codex(a: &mut Args, rest: Vec<String>) -> Result<(), Refused> {
     let mut pos = positional.into_iter();
     match pos.next().as_deref() {
         None => {}
+        Some("resume") if a.mode == Mode::Help => a.mode = Mode::ResumeHelp,
+        Some("login") => match pos.next().as_deref() {
+            Some("status") => a.mode = Mode::LoginStatus,
+            other => return Err(Refused { code: 2, message: format!("error: unknown login command {other:?}") }),
+        },
         Some("resume") => {
             a.resume = Some(pos.next().ok_or_else(|| Refused {
                 code: 2,
@@ -358,6 +369,17 @@ mod tests {
         assert_eq!(a.strip, Strip { hooks: true, tools: true });
         let e = p(&["--as", "codex", "--dangerously-bypass-hook-trust"]).unwrap_err();
         assert!(e.message.contains("unexpected argument"));
+    }
+
+    #[test]
+    fn status_and_resume_help_are_answered() {
+        assert_eq!(p(&["--as", "claude", "auth", "status"]).unwrap().mode, Mode::LoginStatus);
+        assert_eq!(p(&["--as", "codex", "login", "status"]).unwrap().mode, Mode::LoginStatus);
+        assert_eq!(p(&["--as", "codex", "resume", "--help"]).unwrap().mode, Mode::ResumeHelp);
+        assert_eq!(p(&["--as", "codex", "--help"]).unwrap().mode, Mode::Help);
+        let a = p(&["--as", "codex", "resume", "--no-daemon", "--sandbox", "read-only", "u1"]).unwrap();
+        assert_eq!(a.resume.as_deref(), Some("u1"));
+        assert!(p(&["--as", "claude", "one", "two"]).is_err());
     }
 
     #[test]

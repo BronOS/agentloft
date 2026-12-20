@@ -84,6 +84,14 @@ fn main() {
             print!("{}", fixture_text(&a, "debug-models.json").unwrap_or_else(default_models));
             return;
         }
+        Mode::ResumeHelp => {
+            print!("{}", fixture_text(&a, "resume-help.txt").unwrap_or_else(default_resume_help));
+            return;
+        }
+        Mode::LoginStatus => {
+            print!("{}", fixture_text(&a, "login-status.txt").unwrap_or_else(|| default_login(a.persona)));
+            return;
+        }
         Mode::Session => {}
     }
     if a.ignore_hup {
@@ -116,16 +124,35 @@ fn default_help(p: Persona) -> String {
     match p {
         Persona::Codex => {
             "Usage: codex [OPTIONS] [PROMPT]\n       codex [OPTIONS] <COMMAND> [ARGS]\n\nCommands:\n  resume  \
-            Resume a previous interactive session\n  debug   Internal debugging commands\n\nOptions:\n  -c, --config \
-            <key=value>\n  -m, --model <MODEL>\n  -s, --sandbox <SANDBOX_MODE>\n  -a, --ask-for-approval \
-            <APPROVAL_POLICY>\n  -C, --cd <DIR>\n      --no-daemon\n  -h, --help\n  -V, --version\n"
-                .into()
+            Resume a previous interactive session\n  login   Manage login\n  debug   Internal debugging commands\n\n\
+            Options:\n  -c, --config <key=value>\n  -m, --model <MODEL>\n{CODEX_POLICY}  -C, --cd <DIR>\n      \
+            --no-daemon\n  -h, --help\n  -V, --version\n"
+                .replace("{CODEX_POLICY}", CODEX_POLICY)
         }
         _ => "Usage: claude [options] [command] [prompt]\n\nOptions:\n  --session-id <uuid>\n  -r, --resume \
-            [value]\n  --settings <file-or-json>\n  --plugin-dir <path>\n  --model <model>\n  --effort <level>\n  \
+            [value]\n  --settings <file-or-json>\n  --plugin-dir <path>\n  --model <model>\n  --effort <level>  Effort level (choices: low, medium, high, xhigh)\n  \
             --restricted\n  --strict-mcp-config\n  --tools <tools...>\n  --permission-mode <mode>\n  -v, --version\n  \
             -h, --help\n"
             .into(),
+    }
+}
+
+/// The sandbox and approval options as Codex lists them, with their values (the adapter's gate reads both).
+const CODEX_POLICY: &str = "  -s, --sandbox <SANDBOX_MODE>\n          [possible values: read-only, workspace-write, \
+    danger-full-access]\n  -a, --ask-for-approval <APPROVAL_POLICY>\n          [possible values: untrusted, on-failure, \
+    on-request, never]\n";
+
+fn default_resume_help() -> String {
+    format!(
+        "Resume a previous interactive session\n\nUsage: codex resume [OPTIONS] [SESSION_ID] [PROMPT]\n\nOptions:\n  \
+         -c, --config <key=value>\n  -m, --model <MODEL>\n{CODEX_POLICY}      --no-daemon\n  -h, --help\n"
+    )
+}
+
+fn default_login(p: Persona) -> String {
+    match p {
+        Persona::Codex => "Logged in using ChatGPT\n".into(),
+        _ => format!("{}\n", json!({"loggedIn": true, "authMethod": "claude.ai"})),
     }
 }
 

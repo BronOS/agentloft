@@ -10,10 +10,11 @@ It runs in one of three ways:
   `--resume`, `--model`, `--effort`, `--isolated` (only noted), `--skills <dir>` (listed as the CLIs list theirs) and
   `--home-env <NAME>` (the entries of the home that variable names go into `home.json`).
 - **`--as claude`**: takes Claude Code's flags (`--session-id`, `--resume`, `--settings <json or file>`,
-  `--plugin-dir`, `--model`, `--effort`, `--restricted`, `--strict-mcp-config`, `--tools`, `--version`, `--help`) and
-  runs the hook commands from `--settings` with Claude's event names and payload fields.
-- **`--as codex`**: takes Codex's (`--version`, `--help`, `debug models`, `resume <id>`, `-m`, `-c`, `-s`, `-a`,
-  `--no-daemon`), runs the hook commands from `$CODEX_HOME/hooks.json`, lists `$CODEX_HOME/skills/`, keeps its
+  `--plugin-dir`, `--model`, `--effort`, `--restricted`, `--strict-mcp-config`, `--tools`, `--version`, `--help`,
+  `auth status`) and runs the hook commands from `--settings` with Claude's event names and payload fields.
+- **`--as codex`**: takes Codex's (`--version`, `--help`, `resume --help`, `login status`, `debug models`,
+  `resume <id>`, `-m`, `-c`, `-s`, `-a` and their long forms, `--no-daemon`; its help lists the sandbox and approval
+  values, as the real one does), runs the hook commands from `$CODEX_HOME/hooks.json`, lists `$CODEX_HOME/skills/`, keeps its
   session as `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl`, and, as Codex does by default, runs hooks
   and tool commands without any variable whose name holds `TOKEN`.
 
@@ -25,7 +26,7 @@ wrapper scripts (`exec <stand-in> --as claude --state <dir> "$@"`), never links.
 | Option | What it does |
 |---|---|
 | `--state <dir>` | where it keeps sessions and logs (also `$STAND_IN_STATE`); without it, nothing is kept |
-| `--fixtures <dir>` | recorded texts: `help.txt`, `version.txt`, `debug-models.json`, and payloads `<Event>.json` |
+| `--fixtures <dir>` | recorded texts: `help.txt`, `resume-help.txt`, `version.txt`, `login-status.txt`, `debug-models.json`, and payloads `<Event>.json` |
 | `--script <file>` | scripted turns (below) |
 | `--never-hooks` | sends no hook at all |
 | `--ignore-hup` | outlives its terminal (a daemon killed hard), until killed or its time cap |

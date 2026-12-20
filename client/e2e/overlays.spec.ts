@@ -1,44 +1,23 @@
 // The overlay stack in a real window: Esc stays with the program, only the top one is drawn, hiding ends nothing, an
 // agent's overlay waits for a click, another window's only adds to the mark, sizes, the mark's count, and axe with an
-// overlay open. Agents run a fake `claude` that comes first on the daemon's PATH, checked before any agent starts.
+// overlay open. The agent is Claude through its bundled adapter, over the stand-in agent the test PATH has as `claude`.
 
 import AxeBuilder from '@axe-core/playwright'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { MenuEntry, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
-import { BIN } from './goals/helpers.ts'
+import { BUNDLED_ROOTS, approveBundled, openAgent, typeLine, untilStatus } from './goals/agent-helpers.ts'
 import { signIn } from './pages.ts'
 import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 let daemon: Daemon
 let project: ProjectId
-let fake: string
-const path = process.env.PATH
 test.beforeAll(async () => {
-  // A fake claude that opens an overlay as the agent and waits; first on the daemon's PATH, with aloft after it.
-  fake = mkdtempSync(join(tmpdir(), 'al-fake-'))
-  writeFileSync(join(fake, 'claude'), '#!/bin/sh\nexit 1\n')
-  chmodSync(join(fake, 'claude'), 0o755)
-  process.env.PATH = `${fake}:${BIN}:${path}`
-  try {
-    daemon = await startDaemon()
-  } finally {
-    process.env.PATH = path
-  }
+  daemon = await startDaemon({ plugins: { bundledRoots: BUNDLED_ROOTS } })
   project = (await daemon.seed(1)).project
-  // Written once the data folder is known: aloft in a tab finds this daemon's socket through it.
-  writeFileSync(
-    join(fake, 'claude'),
-    `#!/bin/sh\necho fake-claude\nAGENTLOFT_DATA_DIR='${daemon.dataDir}' aloft overlay --title Question -- sh -c 'echo asked; read x; echo "got:$x"; exec cat'\nexec cat\n`,
-  )
+  await approveBundled(daemon, [project])
 })
-test.afterAll(async () => {
-  await daemon?.stop()
-  if (fake) rmSync(fake, { recursive: true, force: true })
-})
+test.afterAll(() => daemon?.stop())
 test.use({ launchOptions: { args: ['--disable-webgl', '--disable-webgl2'] } })
 
 /** Every overlay closed, and the menu back to its own entries: each test starts from an empty stack. */
@@ -173,25 +152,15 @@ test('the overlay key hides and shows the stack', async ({ page }) => {
 
 test('an agent’s overlay waits for a click', async ({ page }) => {
   const owner = await daemon.owner()
-  // The fake comes first on the daemon's PATH: checked in a shell of this daemon before any agent starts.
-  const check = await owner.call('terminal.open', {
-    project,
-    launch: { kind: 'command', argv: ['sh', '-c', 'echo "which:$(command -v claude)"; exec cat'] },
-    title: 'which',
-    cols: 100,
-    rows: 30,
-  })
   await open(page)
-  await page.goto(`${daemon.url}/p/${project}/t/${check.terminal}`)
-  await expect(page.getByRole('main').locator('.xterm-rows')).toContainText(`which:${join(fake, 'claude')}`)
-  await owner.call('terminal.close', { terminal: check.terminal })
-
-  await page.goto(`${daemon.url}/p/${project}`)
   const behind = page.getByRole('main').locator('.xterm')
   await behind.click()
-  await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'claude' }, cols: 100, rows: 30 })
+  // The agent, as one of its tools, opens a program in an overlay that asks something and waits for a line.
+  const agent = await openAgent(owner, project, 'claude', 'claude')
+  await untilStatus(owner, agent, 'waiting')
+  await typeLine(owner, agent, `run aloft overlay --title Question -- sh -c 'echo asked; read x; echo "got:$x"; exec cat'`)
   await expect(overlay(page)).toBeVisible()
-  await expect(overlay(page)).toContainText('from claude · click to type')
+  await expect(overlay(page)).toContainText('from Claude Code · click to type')
   await expect(overlay(page).locator('.xterm-rows')).toContainText('asked')
   // The dialog holds the focus: a key typed now reaches no program, and a space presses no button.
   await expect(overlay(page)).toBeFocused()
