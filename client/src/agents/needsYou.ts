@@ -27,8 +27,10 @@ export class NeedsYouWatch {
 
   /** The tabs as they are now. The first call only learns them: what needed the person before is not news. */
   update(tabs: readonly NeedsTab[]): void {
+    // An empty list is a window between two models (a reconnect), not every tab closing: it is never learnt, so the
+    // tabs coming back are not news.
+    if (!tabs.length) return
     const known = this.#known
-    if (!known && !tabs.length) return
     this.#known = new Map(tabs.map((t) => [t.terminal, t.needs]))
     if (!known) return
     for (const t of tabs) {
@@ -39,7 +41,7 @@ export class NeedsYouWatch {
     if (this.#pending.size && !this.#timer) this.#timer = setTimeout(() => this.#flush(), NEEDS_YOU_PAUSE_MS)
   }
 
-  /** The connection dropped: the next tabs seen are learnt again, not news. An empty list is not learnt. */
+  /** The connection dropped: the next tabs seen are learnt again, not news. */
   reset(): void {
     this.close()
     this.#known = null

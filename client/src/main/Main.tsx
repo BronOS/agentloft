@@ -14,6 +14,7 @@ import { navigate } from '../router.ts'
 import { focus } from '../terminal/focus.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
+import { WindowNeedsYou } from '../agents/WindowNeedsYou.tsx'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
@@ -386,6 +387,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
               <PluginNoticeList notices={notices} />
               <Toasts />
             </div>
+            {/* The one thing said aloud on its own: an agent of this project that comes to need the person. */}
+            <WindowNeedsYou tabs={tabs} />
           </div>
         </HostsContext.Provider>
       </HereContext.Provider>
