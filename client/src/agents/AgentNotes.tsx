@@ -2,6 +2,7 @@
 // says why (a reason name); the words are the window's. A reason this window does not know shows nothing: the status
 // mark still says it. They are quiet: a screen reader hears only "needs you", from the window's one live region.
 
+import type { AgentNote } from '@agentloft/sdk/protocol.gen.ts'
 import type { ReactNode } from 'react'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
@@ -50,11 +51,16 @@ interface Note {
   actions?: NoticeAction[]
 }
 
+/** Every reason the daemon names has a notice here (waiting for a draft is said with the queue): a reason added or
+ * renamed there fails to compile. */
+const NOTES = { noAdapter: 1, adapterOff: 1, adapterRestarting: 1, adapterFailed: 1, replaying: 1, noStatusYet: 1, resuming: 1, resumeFailed: 1, noSession: 1, startFailed: 1, guestStarted: 1, waitingForDraft: 1 } as const satisfies Record<AgentNote, 1>
+void NOTES
+
 function why(p: AgentNotesProps): Note | null {
   const A = p.agent
   const T = p.title
   const a = p.acts
-  switch (p.why) {
+  switch (p.why as AgentNote | null) {
     case 'noAdapter':
       return { tone: 'warn', title: `No plugin runs ${A} here`, text: `${T} keeps running, but agentloft cannot tell what it is doing and sends it nothing.`, actions: [{ label: 'Find it in Plugins', onClick: a.findPlugin }] }
     case 'adapterOff':

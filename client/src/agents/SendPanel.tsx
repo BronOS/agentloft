@@ -3,6 +3,7 @@
 // before then or by a held key, so a key meant for something else cannot send. The panel takes no focus when it
 // opens: the person reaches it with Tab or the pointer. After Send it tells what happened to the text, once.
 
+import type { DropReason, SendRefusal } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AgentMark, Icon, Status, type StatusName } from '../ui/kit.tsx'
 import { STATUS_WORDS } from './status.ts'
@@ -46,8 +47,14 @@ export function orderTargets(targets: readonly SendTarget[], preselect: number |
   return targets.map((x, i) => ({ x, i })).toSorted((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map(({ x }) => x)
 }
 
+/** Every reason the daemon names has words here: a reason added or renamed there fails to compile. */
+const DROPS = { closed: 1, cleared: 1, cancelled: 1, adapterOff: 1, senderGone: 1 } as const satisfies Record<DropReason, 1>
+const REFUSALS = { prefix: 1, control: 1, limited: 1, notAnAgent: 1 } as const satisfies Record<SendRefusal, 1>
+void DROPS
+void REFUSALS
+
 function dropWords(reason: string, title: string): string {
-  switch (reason) {
+  switch (reason as DropReason) {
     case 'closed':
       return `${title} closed before it was waiting.`
     case 'cleared':
@@ -64,7 +71,7 @@ function dropWords(reason: string, title: string): string {
 }
 
 function refuseWords(reason: string, text: string, title: string): { head: string; why: string } {
-  switch (reason) {
+  switch (reason as SendRefusal) {
     case 'prefix': {
       const first = [...text.trimStart()][0] ?? ''
       return { head: `Refused: the text starts with “${first}”`, why: `${title} would run it as a command, so agentloft does not send it.` }
