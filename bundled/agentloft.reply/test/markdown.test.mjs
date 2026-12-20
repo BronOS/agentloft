@@ -72,3 +72,55 @@ test('a reply full of unclosed marks is still one pass', () => {
   parse(`\`${'x '.repeat(500_000)}`)
   assert.ok(Date.now() - started < 2000)
 })
+
+// A reply is the agent's, and the agent reads what anyone wrote: a hostile reply must not stall the page. Each input
+// below fills the adapters' cap and is parsed within a bound; the fastest of three runs, so a pause elsewhere on the
+// machine is not counted.
+const CAP = 256 * 1024
+const fill = (head, unit, tail = '') => head + unit.repeat(Math.floor((CAP - head.length - tail.length) / unit.length)) + tail
+function quick(src) {
+  let best = Infinity
+  let out
+  for (let run = 0; run < 3; run++) {
+    const started = performance.now()
+    out = parse(src)
+    best = Math.min(best, performance.now() - started)
+  }
+  assert.ok(best < 50, `parsed in ${best.toFixed(1)} ms`)
+  return out
+}
+
+test('a heading with a long run of spaces before its end is quick', () => {
+  const out = quick(fill('# a', ' ', 'x'))
+  assert.equal(out[0].t, 'h2')
+  quick(fill('# a', ' \t', '#x'))
+  quick(fill('#', ' '))
+})
+
+test('a heading’s closing hashes and spaces are left out, a hash inside a word is kept', () => {
+  assert.deepEqual(parse('## Notes ##  '), [{ t: 'h3', c: [t('Notes')] }])
+  assert.deepEqual(parse('# C# tips'), [{ t: 'h2', c: [t('C# tips')] }])
+  assert.deepEqual(parse('# issue#12'), [{ t: 'h2', c: [t('issue#12')] }])
+  assert.deepEqual(parse('# ###'), [{ t: 'h2', c: [] }])
+  assert.deepEqual(parse('#hashtag'), [{ t: 'p', c: [t('#hashtag')] }])
+  assert.deepEqual(parse('####### seven'), [{ t: 'p', c: [t('####### seven')] }])
+})
+
+test('quotes nested thousands deep neither overflow nor stall: past a few levels the rest is the quote’s text', () => {
+  const out = quick(fill('', '> ', 'deep'))
+  let depth = 0
+  for (let b = out[0]; b && b.t === 'quote'; b = b.c[0]) depth++
+  assert.ok(depth >= 1 && depth <= 8, `${depth} levels`)
+  assert.deepEqual(parse('> > two'), [{ t: 'quote', c: [{ t: 'quote', c: [{ t: 'p', c: [t('two')] }] }] }])
+})
+
+test('many opened links before one refused target are quick, and stay text', () => {
+  const out = quick(fill('', '[', '](javascript:x)'))
+  assert.ok(out.every((b) => b.c.every((n) => n.t === 'text')))
+  quick(fill('', '[', `](javascript:${'x'.repeat(64 * 1024)})`))
+  quick(fill('', '[a](', ''))
+})
+
+test('the other lines at the cap are quick too', () => {
+  for (const src of [fill('```', ' ', '!'), fill('', '- ', 'x'), fill('', '**', ''), fill('', '`', ''), fill('', '| a ', ''), fill('', '1. ', '')]) quick(src)
+})
