@@ -34,6 +34,10 @@ fn refused(message: impl Into<String>) -> WireError {
     WireError::new(ErrorCode::Refused, message)
 }
 
+fn agent_clash((agent, by): (String, PluginId)) -> WireError {
+    refused(format!("the agent {agent} is {}'s, which is on: turn that one off first", by.0))
+}
+
 fn failed(message: impl std::fmt::Display) -> WireError {
     WireError::new(ErrorCode::Failed, message.to_string())
 }
@@ -150,6 +154,20 @@ pub struct Plugins {
     /// The git installs and the index run; none when this machine has none.
     /// The machine's git, or why there is none to use.
     git: Result<Arc<dyn Git>, String>,
+    /// Where bundled plugins are looked for ([`super::install::roots`]).
+    roots: Vec<PathBuf>,
+    /// The bundled plugins found there at start, approved or not.
+    bundled: Vec<BundledPlugin>,
+}
+
+/// A plugin shipped with agentloft, found in a bundled root: its manifest is read as a bundled one.
+#[derive(Debug, Clone)]
+pub struct BundledPlugin {
+    pub id: PluginId,
+    pub manifest: Arc<Manifest>,
+    pub hash: String,
+    /// Its folder, by real path.
+    pub path: PathBuf,
 }
 
 /// A fetch's place among the stages ([`Plugins::reserve_stage`]); given back when dropped.
@@ -208,6 +226,39 @@ fn system_git(dirs: &PluginDirs) -> Result<Arc<dyn Git>, String> {
     Ok(Arc::new(git))
 }
 
+/// The plugins in the bundled roots: each folder whose manifest reads as a bundled one, the first of an id kept. A
+/// folder that does not read is left out (said on stderr: it ships with the daemon, so it is the build's fault).
+fn scan_bundled(roots: &[PathBuf]) -> Vec<BundledPlugin> {
+    let mut found: Vec<BundledPlugin> = Vec::new();
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(root) else { continue };
+        let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        dirs.sort();
+        for dir in dirs {
+            if !dir.join(super::install::MANIFEST).is_file() || !super::install::is_bundled(&dir, roots) {
+                continue;
+            }
+            let Ok(real) = dir.canonicalize() else { continue };
+            match read_manifest(&real, true) {
+                Ok((m, hash)) if m.id.0.starts_with("agentloft.") => {
+                    if !found.iter().any(|b| b.id == m.id) {
+                        found.push(BundledPlugin { id: m.id.clone(), manifest: Arc::new(m), hash, path: real });
+                    }
+                }
+                Ok((m, _)) => {
+                    eprintln!(
+                        "agentloft-daemon: bundled {}: its id {} is not agentloft.*; left out",
+                        dir.display(),
+                        m.id.0
+                    )
+                }
+                Err(e) => eprintln!("agentloft-daemon: bundled {}: {}; left out", dir.display(), e.message),
+            }
+        }
+    }
+    found
+}
+
 /// The hub's registry: the plugin manager of the daemon's data folder.
 pub fn build(deps: &Deps) -> Arc<dyn Registry> {
     match Plugins::open(deps) {
@@ -226,6 +277,8 @@ impl Plugins {
             .read(|c| Ok((rows::load(c)?, rows::load_picks(c)?)))
             .map_err(|e| format!("the plugin rows: {e}"))?;
         let dirs = plugin_dirs(&deps.data);
+        let roots = super::install::roots(&deps.knobs, std::env::current_exe().ok().as_deref());
+        let bundled = scan_bundled(&roots);
         let p = Arc::new_cyclic(|me| Plugins {
             me: me.clone(),
             store: deps.store.clone(),
@@ -250,6 +303,8 @@ impl Plugins {
             fetching: Arc::default(),
             git: system_git(&dirs),
             dirs,
+            roots,
+            bundled,
         });
         let ids: Vec<PluginId> = p.rows.lock().expect("rows").keys().cloned().collect();
         for id in ids {
@@ -319,6 +374,49 @@ impl Plugins {
         }
         self.fetching.fetch_add(1, Ordering::SeqCst);
         Ok(StageSlot(self.fetching.clone()))
+    }
+
+    /// The bundled plugins this daemon ships, approved or not: what the + menu offers before the first use.
+    pub fn bundled(&self) -> Vec<BundledPlugin> {
+        self.bundled.clone()
+    }
+
+    /// The other plugin, installed and on somewhere, whose adapter answers to `m`'s agent id: two adapters on at once
+    /// never share one, so a tab's claim and the + menu's entry name one plugin.
+    fn agent_taken(&self, id: &PluginId, m: &Manifest) -> Option<(String, PluginId)> {
+        let agent = &m.contributes.agent.as_ref()?.id;
+        let rows = self.rows.lock().expect("rows");
+        let holder = rows.values().find(|r| {
+            r.id != *id
+                && r.state != RowState::Removed
+                && !r.on.is_empty()
+                && r.manifest.as_ref().and_then(|(m, _)| m.contributes.agent.as_ref()).is_some_and(|a| a.id == *agent)
+        })?;
+        Some((agent.clone(), holder.id.clone()))
+    }
+
+    /// What approving a bundled plugin's first use installs: its folder, as found at start. It is turned on in every
+    /// project when approved (it ships with agentloft; the person turns it off where they do not want it).
+    pub fn bundled_install(&self, id: &PluginId) -> Result<Install, WireError> {
+        let found = self.bundled.iter().find(|b| b.id == *id);
+        let found = found.ok_or_else(|| WireError::new(ErrorCode::BadParams, "agentloft ships no such plugin"))?;
+        if self.row(id).is_some_and(|r| r.state != RowState::Removed) {
+            return Err(refused("it is installed already"));
+        }
+        let path = found.path.to_str().ok_or_else(|| failed("the bundled folder's path is not UTF-8"))?;
+        Ok(Install {
+            manifest: (*found.manifest).clone(),
+            hash: found.hash.clone(),
+            source: PluginSource::Bundled { path: path.to_string() },
+            package: None,
+            enable_in: None,
+            delete_old_data: false,
+        })
+    }
+
+    /// Where bundled plugins are looked for.
+    pub fn bundled_roots(&self) -> &[PathBuf] {
+        &self.roots
     }
 
     /// The daemon's data folder.
@@ -471,6 +569,15 @@ impl Plugins {
             }
             on.insert(p.clone());
         }
+        // A bundled plugin's first use turns it on everywhere: it ships with agentloft, approved once.
+        if matches!(i.source, PluginSource::Bundled { .. }) && on.is_empty() {
+            on.extend(self.live_projects()?);
+        }
+        if !on.is_empty()
+            && let Some(taken) = self.agent_taken(&id, &i.manifest)
+        {
+            return Err(agent_clash(taken));
+        }
         let row = PluginRow {
             id: id.clone(),
             version: i.manifest.version.clone(),
@@ -512,6 +619,11 @@ impl Plugins {
             return Err(refused(format!("the command {} is taken", clash.command)));
         }
         let mut row = self.installed_row(id)?;
+        if !row.on.is_empty()
+            && let Some(taken) = self.agent_taken(id, &manifest)
+        {
+            return Err(agent_clash(taken));
+        }
         row.version = manifest.version.clone();
         row.manifest = Some((manifest, h));
         row.state = RowState::Ok;
@@ -538,6 +650,12 @@ impl Plugins {
             }
             None => self.live_projects()?,
         };
+        if on
+            && let Some((m, _)) = &row.manifest
+            && let Some(taken) = self.agent_taken(id, m)
+        {
+            return Err(agent_clash(taken));
+        }
         let mut changed = Vec::new();
         for p in targets {
             let did = if on { row.on.insert(p.clone()) } else { row.on.remove(&p) };
@@ -652,6 +770,9 @@ impl Plugins {
         let done = {
             let _edit = self.edits.lock().expect("edits");
             let row = self.installed_row(id)?;
+            if matches!(row.source, PluginSource::Bundled { .. }) {
+                return Err(refused("a bundled plugin ships with agentloft: turn it off instead"));
+            }
             // Whatever changed before a failure is told: nobody keeps a picture of a plugin that is half gone.
             let done = self.uninstall_row(id, &row, delete_data);
             self.publish(id);
@@ -950,17 +1071,23 @@ impl Registry for Plugins {
     fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError> {
         // The folder is read first, with no lock (its walk can take a while); the row is read again after, under
         // the edit lock, so a change made meanwhile is the one this builds on.
-        let PluginSource::Linked { path } = self.installed_row(id)?.source else { return Ok(Reloaded::Current) };
+        let path = match self.installed_row(id)?.source {
+            PluginSource::Linked { path } | PluginSource::Bundled { path } => path,
+            PluginSource::Git { .. } | PluginSource::Index { .. } => return Ok(Reloaded::Current),
+        };
         // Linked before the link refused such folders: refused at each start until its own folder is linked.
         let real = Path::new(&path).canonicalize().unwrap_or_else(|_| PathBuf::from(&path));
         too_wide(&real, super::home::home().as_deref(), &self.data)?;
-        let (manifest, hash) = read_manifest(Path::new(&path), false)?;
+        // Read as it was linked: a folder in a bundled root keeps its reserved id at each start.
+        let bundled = super::install::is_bundled(&real, &self.roots);
+        let (manifest, hash) = read_manifest(Path::new(&path), bundled)?;
         if manifest.id != *id {
             return Err(refused("the folder's plugin.json names another id"));
         }
         let _edit = self.edits.lock().expect("edits");
         let row = self.installed_row(id)?;
-        if !matches!(&row.source, PluginSource::Linked { path: now } if *now == path) {
+        if !matches!(&row.source, PluginSource::Linked { path: now } | PluginSource::Bundled { path: now } if *now == path)
+        {
             return Ok(Reloaded::Current);
         }
         let (current, current_hash) = row.manifest.clone().ok_or_else(|| refused("no such plugin"))?;
@@ -980,6 +1107,11 @@ impl Registry for Plugins {
             &self.other_commands(id),
         ) {
             return Err(refused(format!("the command {} is taken", clash.command)));
+        }
+        if !row.on.is_empty()
+            && let Some(taken) = self.agent_taken(id, &manifest)
+        {
+            return Err(agent_clash(taken));
         }
         if super::words::widening(&current, &manifest).is_empty() {
             let mut row = row;
