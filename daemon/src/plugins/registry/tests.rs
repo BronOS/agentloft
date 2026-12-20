@@ -749,6 +749,8 @@ fn a_bundled_plugin_is_installed_on_everywhere() {
     let i = p.bundled_install(&id("agentloft.claude")).unwrap();
     assert!(matches!(i.source, PluginSource::Bundled { .. }));
     p.install(i).unwrap();
+    let folder = root.path().join("agentloft.claude").canonicalize().unwrap();
+    assert_eq!(p.package_dir(&id("agentloft.claude")), Some(folder), "its backend runs from the bundled folder");
     let on = p.row(&id("agentloft.claude")).unwrap().on;
     assert_eq!(on, [w.project("p1"), w.project("p2")].into_iter().collect(), "on in every project");
     assert!(p.bundled_install(&id("agentloft.claude")).is_err(), "installed already");
