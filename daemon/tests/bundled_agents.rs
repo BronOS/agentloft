@@ -144,6 +144,8 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
 
 /// A daemon with both bundled adapters approved in a fresh project, and a plugin that reads `ctx.agents`.
 async fn with_bundled(tag: &str) -> (Folder, Daemon, String) {
+    // The adapters' gate reads the stand-in's answers: an old build of it fails here, saying so, not on a timeout.
+    common::stand_in();
     let folder = Folder::new(tag);
     seed_home(&folder.0);
     std::fs::create_dir_all(folder.0.join("project")).unwrap();
