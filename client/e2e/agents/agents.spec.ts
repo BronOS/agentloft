@@ -87,6 +87,16 @@ test('the + menu lists the daemon’s agents with their marks', async ({ page })
   await page.keyboard.press('Escape')
 })
 
+test('Agent and model… opens the start dialog with the daemon’s agents', async ({ page }) => {
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: 'Agent and model…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Start an agent' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('combobox', { name: 'Agent' }).locator('option')).toHaveText(['Claude', 'Codex'])
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+})
+
 test('Settings › Agents lists each agent with its plugin', async ({ page }) => {
   await page.goto(`${daemon.url}/settings/agents`)
   for (const name of ['Claude', 'Codex']) await expect(page.getByRole('article', { name })).toBeVisible()

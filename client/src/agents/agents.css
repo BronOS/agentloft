@@ -70,3 +70,7 @@
 .al-chip.iso svg { width: 11px; height: 11px; }
 .iso-shield { display: inline-flex; flex: none; color: var(--al-fg-subtle); }
 .iso-shield svg { width: 12px; height: 12px; }
+
+/* Agent and model…: model and effort side by side. */
+.start-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--al-space-3); }
+.al-am.more { background: none; border: 1px dashed var(--al-border-strong); }

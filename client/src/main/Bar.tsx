@@ -5,7 +5,7 @@
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import { chord, conflicts, keyOf, show } from '@agentloft/sdk/keymap.ts'
 import { topOf } from '@agentloft/sdk/layout.ts'
-import type { MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useState } from 'react'
 import { useApp, useWin, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
@@ -29,6 +29,7 @@ import { BarSlots } from '../plugins/BarSlot.tsx'
 import { AgentEntryRow } from '../agents/AgentEntryRow.tsx'
 import { readiness } from '../agents/readiness.ts'
 import { useAgentStart } from '../agents/useAgentStart.tsx'
+import { StartDialog } from '../agents/StartDialog.tsx'
 
 /** The window's keys for tabs, projects and Settings; the bar and the centre have them. */
 export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand | 'settings' | 'openProject'> {
@@ -102,6 +103,7 @@ export function Bar() {
             if (e.place === 'tab') void w.actions.open(e.launch, e.launch.kind === 'shell' ? {} : { title: e.label })
             else openEntryByKey(w, e.id, model.settings?.newTabMenu ?? [])
           }}
+          onLaunch={(launch, title) => void w.actions.open(launch, { title })}
           onCommand={() => ask({ kind: 'command' })}
         />
       )}
@@ -148,12 +150,24 @@ function entryKeyHere(e: MenuEntry, isDefault: boolean): string | null {
 }
 
 /** + : the New tab menu, agents first. Each row says where it opens and its key; Command… asks for a command line. */
-function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen: (entry: MenuEntry) => void; onCommand: () => void }) {
+function PlusMenu({
+  project,
+  onOpen,
+  onLaunch,
+  onCommand,
+}: {
+  project: ProjectInfo
+  onOpen: (entry: MenuEntry) => void
+  /** Opens one agent in a tab of its own, from Agent and model…. */
+  onLaunch: (launch: Launch, title: string) => void
+  onCommand: () => void
+}) {
   const { model } = useApp()
   const agents = useAgents()
   const entries = entriesFor(model.settings?.newTabMenu ?? [], project.id)
   const defaultId = model.settings?.newTabDefault
   const start = useAgentStart(project)
+  const [choosing, setChoosing] = useState(false)
   const row = (e: MenuEntry) => {
     const key = entryKeyHere(e, e.id === defaultId)
     if (e.launch.kind === 'agent') {
@@ -197,6 +211,14 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
     >
       {forAgents.length ? <div className="al-menu-cap">Agents</div> : null}
       {forAgents.map(row)}
+      {agents?.length ? (
+        <MenuItem onSelect={() => setChoosing(true)}>
+          <span className="al-am more" aria-hidden="true">
+            …
+          </span>
+          <span className="al-lbl">Agent and model…</span>
+        </MenuItem>
+      ) : null}
       <div className="al-menu-cap">Terminal</div>
       {forTerminal.map(row)}
       <MenuItem onSelect={onCommand}>
@@ -210,6 +232,16 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
       </MenuItem>
     </Menu>
     {start.node}
+    {choosing ? (
+      <StartDialog
+        project={project}
+        onClose={() => setChoosing(false)}
+        onStart={(launch, info) => {
+          const on = model.plugins?.find((p) => p.id === info.plugin)?.on.includes(project.id) ?? true
+          start.choose(info, readiness(info, on), () => onLaunch(launch, info.label))
+        }}
+      />
+    ) : null}
     </>
   )
 }

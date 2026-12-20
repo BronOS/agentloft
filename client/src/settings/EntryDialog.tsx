@@ -64,13 +64,13 @@ function PlacePic({ place }: { place: EntryPlace }): ReactNode {
 }
 
 /** The efforts a model offers; "Default" passes nothing. */
-function effortsOf(agent: AgentInfo | undefined, model: string) {
+export function effortsOf(agent: AgentInfo | undefined, model: string) {
   if (!agent) return []
   return agent.models.find((m) => m.id === model)?.efforts ?? agent.efforts
 }
 
 /** Why an agent would not start as it is, beside its name; ready and checking say nothing. */
-const STATE_WORDS: Partial<Record<AgentInfo['state'], string>> = {
+export const STATE_WORDS: Partial<Record<AgentInfo['state'], string>> = {
   notInstalled: 'not installed',
   notSignedIn: 'not signed in',
   notApproved: 'not approved yet',
