@@ -65,6 +65,8 @@ pub struct Caps {
     pub commands: Vec<String>,
     /// Whether it has any view (a page).
     pub views: bool,
+    /// Its skill folders, sorted: instructions every agent in a project it is on reads.
+    pub skills: Vec<String>,
 }
 
 const SETTING: &str = "$setting:";
@@ -111,10 +113,10 @@ fn right(r: ProtocolRight) -> (&'static str, Vec<Part>) {
         ProtocolRight::TerminalsOpen => {
             ("warn", vec![t("Open terminals in your projects; what runs in them runs as you")])
         }
-        // Reserved for later steps: a manifest asking for one is refused today, but the words exist.
-        ProtocolRight::AgentsRead => ("term", vec![t("See your agents and what they are doing")]),
+        ProtocolRight::AgentsRead => ("term", vec![t("See your agents, what they are doing and their latest replies")]),
         ProtocolRight::AgentsOpen => ("warn", vec![t("Start agents in your projects")]),
-        ProtocolRight::AgentsSend => ("warn", vec![t("Send text to your agents")]),
+        ProtocolRight::AgentsSend => ("warn", vec![t("Type instructions into your agents")]),
+        // Reserved for a later step: a manifest asking for it is refused today, but the words exist.
         ProtocolRight::Rooms => ("link", vec![t("Join your agents' rooms")]),
     }
 }
@@ -143,6 +145,15 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
             "warn",
             vec![t("Open terminals in your projects; what runs in them runs as you")],
             Some("A program in a terminal can do anything you can."),
+        ));
+    }
+    if !caps.skills.is_empty() {
+        out.push(line(
+            format!("skills:{}", caps.skills.join(",")),
+            Tone::Run,
+            "warn",
+            vec![t("Adds instructions your agents follow")],
+            Some("Your agents run as you and do what these instructions say."),
         ));
     }
     if caps.run.iter().any(|r| setting(r)) {
@@ -294,6 +305,7 @@ pub fn caps(m: &Manifest) -> Caps {
         uses,
         commands: m.contributes.commands.iter().map(|c| c.name.clone()).collect(),
         views: !m.contributes.views.is_empty(),
+        skills: m.contributes.skills.iter().map(|s| s.dir.clone()).collect::<BTreeSet<_>>().into_iter().collect(),
     }
 }
 
@@ -432,6 +444,11 @@ fn named_run(key: &str) -> bool {
     key.starts_with("run:") && key != "run:$setting"
 }
 
+/// Whether a line's key names the skill folders (one line for them all).
+fn skills_line(key: &str) -> bool {
+    key.starts_with("skills:")
+}
+
 /// The line for these programs only, if any.
 fn run_line(programs: Vec<String>) -> Option<Line> {
     lines(&Caps { run: programs, ..Caps::default() }).into_iter().find(|l| named_run(&l.key))
@@ -446,6 +463,9 @@ pub fn widening_lines(old: &Caps, new: &Caps) -> Vec<Line> {
     for l in lines(new) {
         let fresh = if named_run(&l.key) {
             run_line(added(&new.run, &old.run))
+        } else if skills_line(&l.key) {
+            // A skill folder not there before is new instructions for every agent; one fewer is not.
+            (!added(&new.skills, &old.skills).is_empty()).then_some(l)
         } else if let Some(root) = l.key.strip_prefix("read:") {
             (!had.contains(&l.key) && !had.contains(&format!("write:{root}"))).then_some(l)
         } else if l.key == "net:$setting" || l.key == "run:$setting" {
@@ -474,6 +494,12 @@ pub fn kept_lines(old: &Caps, new: &Caps) -> Vec<Line> {
             if named_run(&l.key) {
                 return run_line(both(&new.run, &old.run));
             }
+            if skills_line(&l.key) {
+                // Kept when the update adds no folder (a new one makes the line new instead).
+                return (!new.skills.is_empty() && added(&new.skills, &old.skills).is_empty())
+                    .then(|| lines(new).into_iter().find(|l| skills_line(&l.key)))
+                    .flatten();
+            }
             (l.key != "none" && now.contains(&l.key)).then_some(l)
         })
         .collect()
@@ -487,11 +513,11 @@ mod tests {
         v.iter().map(|x| x.to_string()).collect()
     }
 
-    fn r(v: &[&str]) -> Vec<ProtocolRight> {
+    pub(super) fn r(v: &[&str]) -> Vec<ProtocolRight> {
         v.iter().map(|x| serde_json::from_value(serde_json::json!(x)).unwrap()).collect()
     }
 
-    fn render(lines: &[Line]) -> Vec<String> {
+    pub(super) fn render(lines: &[Line]) -> Vec<String> {
         lines
             .iter()
             .map(|l| {
@@ -529,6 +555,7 @@ mod tests {
             uses: s(&["editor"]),
             commands: s(&["review"]),
             views: true,
+            skills: s(&["skills/review"]),
         }
     }
 
@@ -540,6 +567,7 @@ mod tests {
             [
                 "Run Run `git` as you, outside the sandbox",
                 "Run Open terminals in your projects; what runs in them runs as you",
+                "Run Adds instructions your agents follow",
                 "Run Run programs you choose in its settings, as you, outside the sandbox",
                 "Run May change `.git/` in your project: what it holds may run as you",
                 "Write Read and change files in this project",
@@ -721,6 +749,7 @@ mod tests {
 
 #[cfg(test)]
 mod scope_tests {
+    use super::tests::{r, render};
     use super::*;
 
     fn at(scope: &str) -> Manifest {
@@ -749,6 +778,42 @@ mod scope_tests {
             "capabilities": caps
         }))
         .unwrap()
+    }
+
+    fn with_skills(dirs: &[&str]) -> Manifest {
+        let mut m = with(serde_json::json!({}));
+        m.contributes.skills = dirs.iter().map(|d| agentloft_protocol::SkillDecl { dir: d.to_string() }).collect();
+        m
+    }
+
+    /// A skill is instructions every agent follows: its line says so, a folder added by an update asks again (each
+    /// folder in any order), and one fewer or the same does not.
+    #[test]
+    fn a_new_skill_widens() {
+        let one = with_skills(&["skills/review"]);
+        let two = with_skills(&["skills/test", "skills/review"]);
+        assert_eq!(render(&lines(&caps(&one))), ["Run Adds instructions your agents follow"], "the words for a skill");
+        assert_eq!(render(&widening_lines(&caps(&one), &caps(&two))), ["Run new Adds instructions your agents follow"]);
+        assert!(widening(&one, &two).iter().all(|p| p.new == Some(true)), "marked new");
+        assert!(!widening(&with_skills(&[]), &one).is_empty(), "a first skill");
+        assert!(widening(&two, &one).is_empty(), "one fewer");
+        assert!(widening(&two, &with_skills(&["skills/review", "skills/test"])).is_empty(), "the same, reordered");
+        assert_eq!(render(&kept_lines(&caps(&two), &caps(&one))), ["Run Adds instructions your agents follow"]);
+        assert!(kept_lines(&caps(&one), &caps(&two)).is_empty(), "the new line replaces it");
+    }
+
+    /// The agent rights' words, as the approval shows them.
+    #[test]
+    fn agent_rights_have_their_words() {
+        let caps = Caps { protocol: r(&["agents.read", "agents.open", "agents.send"]), ..Caps::default() };
+        assert_eq!(
+            render(&lines(&caps)),
+            [
+                "Other See your agents, what they are doing and their latest replies",
+                "Other Start agents in your projects",
+                "Other Type instructions into your agents",
+            ]
+        );
     }
 
     /// One more setting a host or a program comes from is one more grant (a value saved there earlier joins Deno's
