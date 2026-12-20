@@ -18,6 +18,7 @@ import { TitleEditor } from './rename.tsx'
 import { askGroup, itemOf, TabMenu, ViewMark } from './TabMenu.tsx'
 import { commandLine } from './argv.ts'
 import { focusedPane, needsYou, rowItem, type RowItem, type Views } from './tabs.ts'
+import { IsoShield } from '../agents/IsoMark.tsx'
 import { TabMarks } from './TabMarks.tsx'
 
 /** The view's selection as React state: a component drawn from it draws again when it changes. */
@@ -274,6 +275,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                     {r.text}
                     {r.also ?? ''}
                   </span>
+                  {lone ? <IsoShield tab={lone} /> : null}
                   {top.kind === 'view' && views.get(top.placement)?.badge ? (
                     <span className="al-badge al-quiet" aria-label={`${views.get(top.placement)?.badge} new`}>
                       {views.get(top.placement)?.badge}

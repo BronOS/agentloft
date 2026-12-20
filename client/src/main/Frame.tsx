@@ -7,6 +7,7 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { ReactNode } from 'react'
 import { useWin } from '../context.ts'
 import { Icon } from '../ui/kit.tsx'
+import { IsoChip } from '../agents/IsoMark.tsx'
 import { TabMarks } from './TabMarks.tsx'
 
 /** Who set the frame, when an agent did: the opener's agent ("claude"), else its tab's title; null otherwise. */
@@ -59,6 +60,7 @@ export function Frame(p: { tab: TabInfo; note?: string; compact?: boolean; child
         {by ? <span className="meta">from {by} ·</span> : null}
         <span className="t">{tab.title}</span>
         {note ? <span className="meta">{note}</span> : null}
+        <IsoChip tab={tab} />
         <span className="sp" />
         <FrameButtons tab={tab} />
         {guest ? null : (

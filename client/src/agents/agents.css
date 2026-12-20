@@ -63,3 +63,10 @@
 .al-chip[data-tone='info'] { color: var(--al-fg-muted); }
 .al-am.lg { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; }
 .ag-p { margin: 0; }
+
+/* The isolated mark: a chip above a lone tab's text or in a pane's header, a shield after the tab's title. */
+.tstrip-row { flex: none; padding: 6px 10px 0; }
+.al-chip.iso { height: 18px; padding: 0 7px; gap: 4px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.al-chip.iso svg { width: 11px; height: 11px; }
+.iso-shield { display: inline-flex; flex: none; color: var(--al-fg-subtle); }
+.iso-shield svg { width: 12px; height: 12px; }
