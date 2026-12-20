@@ -3,7 +3,7 @@
 // before then or by a held key, so a key meant for something else cannot send. The panel takes no focus when it
 // opens: the person reaches it with Tab or the pointer. After Send it tells what happened to the text, once.
 
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AgentMark, Icon, Status, type StatusName } from '../ui/kit.tsx'
 import { STATUS_WORDS } from './status.ts'
 import './agents.css'
@@ -101,10 +101,24 @@ export interface SendPanelProps {
   /** Cancel, ✕ or Esc before Send; Close after it. */
   onClose: () => void
   onDontSend: () => void
+  /** Places the shown popover beside the asking view. */
+  place?: (el: HTMLElement) => void
 }
 
 export function SendPanel(p: SendPanelProps): ReactNode {
   const id = useId()
+  const ref = useRef<HTMLDialogElement>(null)
+  const shownOnce = useRef(false)
+  // Shown as a manual popover: in the top layer, but a click elsewhere or a key in the terminal never closes it, so
+  // every close goes through Cancel, ✕, Esc or Close and the page hears once. Showing it does not move the focus.
+  const place = p.place
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (!shownOnce.current && typeof el.showPopover === 'function') el.showPopover()
+    shownOnce.current = true
+    place?.(el)
+  }, [place])
   const ordered = orderTargets(p.targets, p.preselect)
   // The person's pick while it can take the text; else the first that can, so an agent exiting under the panel
   // never leaves Send waiting on it.
@@ -254,8 +268,8 @@ export function SendPanel(p: SendPanelProps): ReactNode {
     )
   }
   return (
-    // A dialog that is not modal: it sits in core's popover beside the asking view and takes no focus.
-    <dialog open className="sendpanel" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`} onKeyDown={onKey}>
+    // A dialog that is not modal: the person keeps working in the window while it is open.
+    <dialog ref={ref} popover="manual" className="sendpop" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`} onKeyDown={onKey}>
       {body}
     </dialog>
   )

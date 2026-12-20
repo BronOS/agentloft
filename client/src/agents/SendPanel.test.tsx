@@ -1,8 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { orderTargets, SendPanel, type SendTarget } from './SendPanel.tsx'
 
 afterEach(cleanup)
+// happy-dom draws no top layer: a shown popover dialog is marked open so its contents can be found by role.
+beforeAll(() => {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.setAttribute('open', '')
+  }
+})
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
@@ -153,6 +159,24 @@ describe('a panel left open', () => {
     rerender(<SendPanel {...base} targets={[t(1, 'webhooks', 'exited'), ...targets.slice(1)]} onSend={onSend} />)
     fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' }))
     expect(onSend).toHaveBeenCalledWith(2)
+  })
+})
+
+describe('the popover', () => {
+  it('is a dialog shown as a manual popover, so a click elsewhere never closes it', () => {
+    const shown: HTMLElement[] = []
+    const was = HTMLElement.prototype.showPopover
+    HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+      shown.push(this)
+    }
+    try {
+      render(<SendPanel {...base} />)
+    } finally {
+      HTMLElement.prototype.showPopover = was
+    }
+    expect(shown.length).toBe(1)
+    expect(shown[0]!.tagName).toBe('DIALOG')
+    expect(shown[0]!.getAttribute('popover')).toBe('manual')
   })
 })
 

@@ -1,6 +1,6 @@
 /* Agents: the Send to agent popover. As drawn in docs/ux/screens/main.html. */
 .sendpop { width: min(390px, calc(100vw - 16px)); margin: 0; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 16px 40px var(--al-shadow), 0 2px 6px var(--al-shadow); }
-.sendpanel { position: static; display: flex; flex-direction: column; width: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: inherit; }
+.sendpop:popover-open { display: flex; flex-direction: column; }
 .sp-head { display: flex; align-items: flex-start; gap: 8px; padding: 12px 8px 0 14px; }
 .sp-h { flex: 1; min-width: 0; }
 .sp-head h2 { margin: 0; font-size: var(--al-text-m); font-weight: 600; }
