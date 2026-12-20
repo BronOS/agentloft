@@ -7,11 +7,13 @@ use rusqlite::params;
 use super::{SqlDomains, identity_json, layouts, name_ok};
 use crate::access::Scope;
 use crate::ports::{
-    Created, DomainError, FrameChange, Launch, LayoutError, NewTerminal, Records, TerminalChange, TerminalRecord,
+    AgentRow, Created, DomainError, FrameChange, Launch, LayoutError, NewTerminal, Records, TerminalChange,
+    TerminalRecord,
 };
 
-impl Records for SqlDomains {
-    fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
+impl SqlDomains {
+    /// A terminal's record and place, with its agent row when it is an agent's tab, in one commit.
+    fn create(&self, new: NewTerminal, row: Option<AgentRow>) -> Result<Created, LayoutError> {
         let frame = new.frame();
         let NewTerminal { project, launch, title, by, at, entry, agent, cwd, .. } = new;
         let project = &project;
@@ -23,8 +25,10 @@ impl Records for SqlDomains {
                 }
                 Some(serde_json::to_string(argv).map_err(|e| DomainError::Invalid(e.to_string()))?)
             }
+            // Its record says what to start; the adapter's command line is never kept.
+            Launch::Agent { agent, .. } if row.as_ref().is_some_and(|r| &r.agent == agent) => None,
             Launch::Agent { .. } => {
-                return Err(DomainError::Invalid("an agent's launch is resolved to its command first".into()).into());
+                return Err(DomainError::Invalid("an agent's tab is created with its agent record".into()).into());
             }
         };
         let title = match title {
@@ -55,7 +59,11 @@ impl Records for SqlDomains {
             let layout = layouts::place(&before, &at, TerminalId(id), entry).map_err(LayoutError::Refused)?;
             (id, layout)
         };
-        let kind = if argv_json.is_some() { "command" } else { "shell" };
+        let kind = match (&launch, &argv_json) {
+            (Launch::Agent { .. }, _) => "agent",
+            (_, Some(_)) => "command",
+            (_, None) => "shell",
+        };
         let frame_title = frame.as_ref().and_then(|f| f.title.clone());
         let agent_id = agent.as_ref().map(|a| a.0.clone());
         // A folder the store cannot hold as text is refused before anything is written.
@@ -84,6 +92,9 @@ impl Records for SqlDomains {
                     cwd_text
                 ],
             )?;
+            if let Some(row) = &row {
+                super::agents::save(tx, TerminalId(id), row)?;
+            }
             layouts::save(tx, project, &layout)?;
             tx.execute("UPDATE meta SET value = ?1 WHERE key = 'next_terminal_id'", [(u64::from(id) + 1).to_string()])?;
             Ok::<_, DomainError>(())
@@ -105,9 +116,38 @@ impl Records for SqlDomains {
         let mine = rank(project);
         let at = m.terminals.iter().position(|t| rank(&t.project) > mine).unwrap_or(m.terminals.len());
         m.terminals.insert(at, record.clone());
+        if let Some(row) = row {
+            m.agents.insert(record.id, row);
+        }
         m.layouts.entry(project.clone()).or_default().layout = layout;
         m.bump(project);
         Ok(Created::New(record))
+    }
+}
+
+impl Records for SqlDomains {
+    fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
+        self.create(new, None)
+    }
+
+    fn create_agent_terminal(&self, new: NewTerminal, row: AgentRow) -> Result<Created, LayoutError> {
+        self.create(new, Some(row.fail_closed()))
+    }
+
+    fn claim(&self, id: TerminalId) -> Option<crate::agents::AgentClaim> {
+        self.agent_row_of(id)?.claim()
+    }
+
+    fn set_session(&self, id: TerminalId, run: u32, session: agentloft_protocol::SessionId) {
+        self.set_agent_session(id, run, session);
+    }
+
+    fn agent_row(&self, id: TerminalId) -> Option<AgentRow> {
+        self.agent_row_of(id)
+    }
+
+    fn put_agent(&self, id: TerminalId, row: AgentRow) -> Result<(), DomainError> {
+        self.put_agent_row(id, row)
     }
 
     fn set_frame(&self, id: TerminalId, change: FrameChange) -> Result<(), DomainError> {
@@ -249,6 +289,7 @@ impl Records for SqlDomains {
                 return;
             };
             m.program_titles.remove(&id);
+            m.agents.remove(&id);
             let mut scopes_changed = false;
             for g in m.guests.values_mut() {
                 if let Scope::Only(ids) = &mut g.scope {

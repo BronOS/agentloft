@@ -31,6 +31,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 5, sql: include_str!("../../migrations/0005_plugins.sql"), then: None },
     Migration { version: 6, sql: include_str!("../../migrations/0006_view_overlay.sql"), then: None },
     Migration { version: 7, sql: include_str!("../../migrations/0007_terminal_cwd.sql"), then: None },
+    Migration { version: 8, sql: include_str!("../../migrations/0008_agents.sql"), then: None },
 ];
 
 /// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a
@@ -484,7 +485,7 @@ mod tests {
             .unwrap();
         }
         let store = Store::open(dir.path()).unwrap();
-        assert_eq!(store.read(version).unwrap(), 7);
+        assert_eq!(store.read(version).unwrap(), known(MIGRATIONS));
         assert_eq!(backups(dir.path()), vec![format!("{DB_FILE}.bak-v4")]);
         let next: String = store
             .read(|c| c.query_row("SELECT value FROM meta WHERE key = 'next_placement_id'", [], |r| r.get(0)))
@@ -585,6 +586,8 @@ mod tests {
     #[test]
     fn migrations_apply_to_an_empty_store_and_to_v1() {
         let expected = [
+            "agent_detect",
+            "agents",
             "devices",
             "guest_tabs",
             "guests",

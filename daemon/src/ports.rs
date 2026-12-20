@@ -132,6 +132,59 @@ pub struct TerminalRecord {
     pub cwd: Option<std::path::PathBuf>,
 }
 
+/// An agent tab's record beside its terminal: the claim, whose work started it and its last run. Never the adapter's
+/// argv or env: each start asks the adapter again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRow {
+    /// The adapter plugin that claims the tab; none for a tab no adapter claimed yet (one opened as an agent before
+    /// agents were plugins): it never resumes, and a fresh start finds the adapter by its agent id.
+    pub adapter: Option<PluginId>,
+    pub agent: AgentId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub origin: crate::access::AgentOrigin,
+    /// Sticky for the tab's life and across restarts.
+    pub isolated: bool,
+    /// The latest session its agent reported.
+    pub session: Option<agentloft_protocol::SessionId>,
+    /// Its latest run's number: a run number is never used twice for one tab, across restarts too.
+    pub run: u32,
+    /// Its latest run's session leader, to end an earlier run still alive before a resume.
+    pub leader: Option<Leader>,
+}
+
+/// A run's session leader: its pid and that process's start time, so a pid used again is never taken for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Leader {
+    pub pid: u32,
+    /// Microseconds since the Unix epoch, as the system reports the process's start.
+    pub started_at: i64,
+}
+
+impl AgentRow {
+    /// The row as it is kept: an origin that may not reach outside its terminal (a guest's, or one not known) is
+    /// isolated, whatever the row said.
+    pub fn fail_closed(mut self) -> AgentRow {
+        use crate::access::AgentOrigin;
+        self.isolated |= !matches!(self.origin, AgentOrigin::Owner | AgentOrigin::Plugin(_) | AgentOrigin::Agent(_));
+        self
+    }
+
+    /// The claim, when an adapter made one.
+    pub fn claim(&self) -> Option<crate::agents::AgentClaim> {
+        Some(crate::agents::AgentClaim {
+            adapter: self.adapter.clone()?,
+            agent: self.agent.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            origin: self.origin.clone(),
+            isolated: self.isolated,
+            session: self.session.clone(),
+            run: self.run,
+        })
+    }
+}
+
 /// A tab's title: the person's, else its opener's (the frame's), else the program's (`program`), else what it runs.
 pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
     if let Some(t) = record.title.as_ref().filter(|t| !t.is_empty()) {
@@ -168,8 +221,8 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
     let (kind, argv) = match &record.launch {
         Launch::Shell => (TabKind::Shell, None),
         Launch::Command { argv } => (TabKind::Command, Some(argv.clone())),
-        // Never stored: an agent's launch becomes its command before the record is made.
-        Launch::Agent { .. } => (TabKind::Command, None),
+        // The adapter's command line is never kept or shown.
+        Launch::Agent { .. } => (TabKind::Agent, None),
     };
     let guest_title = record.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| default_title(record));
     TabInfo {
@@ -515,6 +568,18 @@ pub trait Records: Send + Sync {
     }
     /// The session an agent's run reported; kept nowhere until claims are stored.
     fn set_session(&self, _id: TerminalId, _run: u32, _session: agentloft_protocol::SessionId) {}
+    /// An agent tab's record; none where agents are not kept.
+    fn agent_row(&self, _id: TerminalId) -> Option<AgentRow> {
+        None
+    }
+    /// [`Records::create_terminal`] for an agent's tab: its record and its agent row in one step.
+    fn create_agent_terminal(&self, _new: NewTerminal, _row: AgentRow) -> Result<Created, LayoutError> {
+        Err(DomainError::Invalid("agents are not kept here".into()).into())
+    }
+    /// Replaces an agent tab's row (its isolation stays once set).
+    fn put_agent(&self, _id: TerminalId, _row: AgentRow) -> Result<(), DomainError> {
+        Err(DomainError::Invalid("agents are not kept here".into()))
+    }
 }
 
 /// The projects' layouts. Each change commits, updates memory, then emits `layout.changed`, under the emit mutex.
