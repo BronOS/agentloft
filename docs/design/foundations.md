@@ -221,11 +221,12 @@ the skeleton spike). The daemon:
 A terminal runs an argv (no shell) or the login shell. Where it sits (tab, pane, bottom Terminal panel) is layout,
 not a kind.
 
-**The draft bit (ADR 0036)** replaces v1's sticky `typed` for agent tabs. It belongs to the run and starts clear.
-The person's keys set it with printable text or a paste, clear it with Enter, Ctrl-C or Ctrl-U, and leave it as it is
-with Esc, arrows, function keys and other keys that insert nothing; the terminal's own replies (focus, mouse, cursor
-position, device attributes, OSC and DCS answers) change nothing. A send waits while it is set and goes in once it is
-clear; nothing is dropped for it. `typed` is still recorded (sticky for the terminal's life), and no rule reads it.
+**The draft bit (ADR 0036)** replaces v1's sticky `typed` for agent tabs. It belongs to the run and starts clear. The
+person's keys set it with printable text or a paste, clear it with Enter, Ctrl-C or Ctrl-U, and leave it as it is with
+Esc, arrows, function keys and other keys that insert nothing; the terminal's own replies (focus, mouse, cursor
+position, device attributes, OSC and DCS answers) change nothing, and while the agent is `needsYou` the person's keys
+answer it and leave the bit as it is. A send waits while it is set and goes in once it is clear; nothing is dropped for
+it. `typed` is still recorded (sticky for the terminal's life), and no rule reads it.
 
 **Agents (ADRs 0005, 0033).** A terminal launched through an adapter is *claimed* by it. Adapters are app-scoped
 plugins declaring `contributes.agent` (id, label, mark, extra refused prefixes, an isolated mode, replies, a home) and
@@ -240,26 +241,29 @@ answering, from their backend:
 - `trusted(folder)` → whether the agent's own config trusts the folder, asked only before an isolated start.
 
 There is no setup call: core builds the skill folders and the adapter's home, and passes their paths. Core keeps the
-claim (adapter, agent, model, effort), the origin (ADR 0034), `isolated`, the session id and the run in the store,
-never the adapter's argv or env, and checks every launch: argv[0] in the adapter's approved `run`, caps on argv and
-env, the env names a plugin's programs may not set, and the three `--dangerously-…` flags of Claude and Codex refused
-anywhere. Core adds PATH, the home's variable and the token. Bundled: `agentloft.claude` and `agentloft.codex`, and
-`agentloft.reply` (the latest reply's button and overlay), each approved the first time it is used.
+claim (adapter, agent, model, effort), the origin (ADR 0034), `isolated`, the session id and the run in the store, never
+the adapter's argv or env, and checks every launch: argv[0] in the adapter's approved `run`, caps on argv and env, the
+env names a plugin's programs may not set, and the three `--dangerously-…` flags of Claude and Codex refused anywhere.
+Core adds PATH (`<data>/bin` first, holding only the daemon's own `aloft`, as for every terminal it starts), the home's
+variable and the token. Bundled: `agentloft.claude` and `agentloft.codex`, and `agentloft.reply` (the latest reply's
+button and overlay), each approved the first time it is used.
 
-**Statuses**, one precedence in core, first match wins: the run ended → `exited`; resuming → `starting`; no adapter,
-or the adapter off, restarting or failed, or held hooks replaying, or no report 30 s after the start → `unknown`;
-core's own `busy` after a delivery until the adapter reports again; else the adapter's last report (`busy`,
-`waiting` or `needsYou`, a permission prompt), `starting` before the first. Camel case on the wire. Nothing is
-delivered while `unknown`. The daemon trusts a status only from the adapter that claims the terminal and only for its
-current run; a hold per running agent keeps the adapter up. Turned off while agents run, they keep running as
-`unknown` and their queued texts drop.
+**Statuses**, one precedence in core, first match wins: the run ended → `exited`; resuming → `starting`; no adapter, or
+the adapter off, restarting or failed, or held hooks replaying, or no report 30 s after the start → `unknown`; core's
+own `busy` after a delivery until the adapter reports again; else the adapter's last report (`busy`, `waiting` or
+`needsYou`: a permission prompt or a question to the person, a subagent's included), `starting` before the first. Camel
+case on the wire. Nothing is delivered while `unknown`. The daemon trusts a status only from the adapter that claims the
+terminal and only for its current run; a hold per running agent keeps the adapter up. Turned off while agents run, they
+keep running as `unknown` and their queued texts drop.
 
-**The send gate** (core, one pure function, one locked step per tab): delivery only at the adapter's `waiting`, with
-the gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste (CR in the text becomes LF)
-then one Enter; then core's `busy`. The gate re-arms only when the adapter reports `busy` then `waiting`, so one
-delivery per turn. Refused at once, with a reason: not an agent tab, or one the sender cannot reach (`notAnAgent`, one
-answer for all); a first non-space character in `/ ! # &` or the adapter's own list (`prefix`); ESC, C1, DEL or another
-control character but tab, LF and CR (`control`); over 64 KiB, a 17th text queued, or a plugin's 31st send in a minute
+**The send gate** (core, one pure function, one locked step per tab): delivery only at the adapter's `waiting`, with the
+gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste (CR in the text becomes LF) then
+one Enter; then core's `busy`. The gate re-arms only when the adapter reports `busy` then `waiting`, so one delivery per
+turn. The person's own Enter (or a paste holding a newline) in the agent's terminal holds delivery from that key until
+the adapter's next report, or for 3 s if none comes; a text the draft held goes in only after a `waiting` reported after
+that Enter. Refused at once, with a reason: not an agent tab, or one the sender cannot reach (`notAnAgent`, one answer
+for all); a first non-space character in `/ ! # &` or the adapter's own list (`prefix`); ESC, C1, DEL or another control
+character but tab, LF and CR (`control`); over 64 KiB, a 17th text queued, or a plugin's 31st send in a minute
 (`limited`). A guest's cause is refused by the router before the gate.
 
 **Send outcome (ADR 0016):** every send through the gate gets an id, a refusal included, and settles once: delivered,
@@ -292,10 +296,12 @@ into one folder per adapter and project, named by a hash of the content and neve
 launch (Claude: `--plugin-dir`; Codex: its home's `skills/`). Isolated agents get none. Nothing is written to
 `~/.claude`, `~/.codex` or the project's own agent folders.
 
-**Adapter homes (ADR 0037):** an adapter whose CLI needs a home of its own declares one; core builds it per terminal
-under `<data>/agents/<adapter>/homes/<terminal>/`, outside every plugin's fence, from links and byte copies of the
-person's files and the adapter's `homeFiles`, and keeps what the CLI writes there. Codex's home carries the person's
-`config.toml` and links their `auth.json`; agentloft has no providers of its own.
+**Adapter homes (ADRs 0037, 0038):** an adapter whose CLI needs a home of its own declares one; core builds it per
+terminal under `<data>/agents/<adapter>/homes/<terminal>/`, outside every plugin's fence, from links and byte copies of
+the person's files and the adapter's `homeFiles`, and keeps what the CLI writes there. Codex's home carries the person's
+`config.toml` and links their `auth.json`; agentloft has no providers of its own. A copied `.toml`'s keys under the
+person's folder are re-rooted to the home, so the hooks they trusted stay trusted (ADR 0038); the home is named by its
+real path.
 
 **Daemon restart:** an agent tab with a session id comes back `resuming` and is resumed once the daemon listens; an
 earlier run still alive is ended first (5 s), and one that will not end is never resumed. Guest-started tabs wait for
