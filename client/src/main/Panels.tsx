@@ -14,14 +14,15 @@ import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
 import { ViewHost } from '../plugins/ViewHost.tsx'
 import { TerminalView } from '../terminal/TerminalView.tsx'
-import { Icon, KindMark, Status } from '../ui/kit.tsx'
+import { Icon, KindMark } from '../ui/kit.tsx'
 import { ContextMenu, Menu, MenuItem, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
 import { dock, DOCK_ICON, DOCKS, ViewItems, ViewMark } from './TabMenu.tsx'
-import { tabStatus, viewName } from './tabs.ts'
+import { viewName } from './tabs.ts'
+import { TabMarks } from './TabMarks.tsx'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
 
@@ -230,7 +231,6 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                   )
                 }
                 const t = d.tab
-                const st = tabStatus(t)
                 return (
                   <span className="dtab" role="presentation" key={d.key}>
                     <button
@@ -255,7 +255,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                         }
                       }}
                     >
-                      {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
+                      <TabMarks tab={t} />
                       {t.title}
                     </button>
                     <button type="button" className="x" tabIndex={-1} aria-hidden="true" title="Close: ends the program (Delete)" onClick={() => actions.close([t.terminal])}>

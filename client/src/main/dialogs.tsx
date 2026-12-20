@@ -5,8 +5,9 @@ import type { NodeId, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.t
 import { useId, useState, type FormEvent } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
-import { KindMark, Status } from '../ui/kit.tsx'
+import { KindMark } from '../ui/kit.tsx'
 import { label, tabStatus } from './tabs.ts'
+import { TabMarks } from './TabMarks.tsx'
 import { splitArgv } from './argv.ts'
 import { projectColour } from './entries.ts'
 
@@ -361,7 +362,7 @@ export function CloseGroup({
           const st = tabStatus(t)
           return (
             <li key={t.terminal}>
-              {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
+              <TabMarks tab={t} />
               {label(t)}
               <span className="m">{st?.label ?? (t.kind === 'command' ? 'running' : 'shell')}</span>
             </li>

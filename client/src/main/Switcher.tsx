@@ -6,8 +6,8 @@ import { panes } from '@agentloft/sdk/layout.ts'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useHere, useWin, type Win } from '../context.ts'
 import { ActionGroups } from '../plugins/ActionButtons.tsx'
-import { KindMark, Status } from '../ui/kit.tsx'
-import { itemName, label, tabStatus } from './tabs.ts'
+import { itemName, label } from './tabs.ts'
+import { TabMarks } from './TabMarks.tsx'
 
 /** Opened by the next-tab key: start on the tab before this one. By the previous-tab key: on the oldest. */
 let backwards = false
@@ -102,7 +102,6 @@ export function Switcher({ open, onClose }: { open: boolean; onClose: () => void
           >
             {hits.map((h, i) => {
               const tab = tabs.get(h.t)!
-              const st = tabStatus(tab)
               return (
                 <li key={h.t} role="presentation">
                   <button
@@ -114,7 +113,7 @@ export function Switcher({ open, onClose }: { open: boolean; onClose: () => void
                     tabIndex={-1}
                     onClick={() => choose(i)}
                   >
-                    {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={tab.kind} />}
+                    <TabMarks tab={tab} />
                     <span className="nm">{label(tab)}</span>
                     <span className="g">
                       {h.top.kind === 'group' ? `❐ in group “${itemName(h.top, tabs, views)}”` : h.top.kind === 'split' ? `◫ in split “${itemName(h.top, tabs, views)}”` : ''}

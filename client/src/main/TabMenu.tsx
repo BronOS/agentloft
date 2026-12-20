@@ -8,13 +8,14 @@ import type { Item, Layout, LayoutItem, Leaf, MoveTo, NodeId, TabInfo, Top, Zone
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
-import { Icon, KindMark, Status } from '../ui/kit.tsx'
+import { Icon, Status } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { PluginMenuItems } from '../plugins/ActionButtons.tsx'
 import { ContextMenu, MenuItem, SubMenu, type MenuAt } from '../ui/menu.tsx'
 import { refusalWords } from './actions.ts'
 import { CloseGroup, RenameNode } from './dialogs.tsx'
-import { itemName, label, tabStatus, viewName, type Views } from './tabs.ts'
+import { itemName, label, viewName, type Views } from './tabs.ts'
+import { TabMarks } from './TabMarks.tsx'
 
 /** A tab of the row as the layout names it in a move. */
 export function itemOf(t: Top | Item): LayoutItem {
@@ -129,10 +130,9 @@ function SplitItems({ terminal }: { terminal: number }) {
           <hr />
           <div className="al-menu-cap">Bring a tab beside it</div>
           {others.map((x) => {
-            const st = tabStatus(x)
             return (
               <div className="srow" role="none" key={x.terminal}>
-                {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={x.kind} />}
+                <TabMarks tab={x} />
                 <span className="nm">{label(x)}</span>
                 <MenuItem className="sb" aria-label={`${label(x)}, to the right`} title="To the right" onSelect={() => bring(x, 'right')}>
                   <Icon name="split" />
@@ -189,10 +189,9 @@ function GroupItems({ terminal }: { terminal: number }) {
       {others.length ? <div className="al-menu-cap">New group with</div> : null}
       {others.map((o) => {
         const t = o.kind === 'pane' ? tabs.get(o.terminal) : undefined
-        const st = t ? tabStatus(t) : null
         return (
           <MenuItem key={keyOf(o)} onSelect={() => void actions.move(itemOf(o), { kind: 'into', target: me })}>
-            {o.kind === 'split' ? <Icon name="split" /> : st ? <Status st={st.st} label={st.label} /> : t ? <KindMark kind={t.kind} /> : null}
+            {o.kind === 'split' ? <Icon name="split" /> : t ? <TabMarks tab={t} /> : null}
             <span className="al-lbl">{itemName(o, tabs, views)}</span>
           </MenuItem>
         )

@@ -4,14 +4,19 @@ import { keyOf, panes } from '@agentloft/sdk/layout.ts'
 import type { Item, Layout, Leaf, ProjectInfo, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import type { Model } from '../session/model.ts'
+import { STATUS_WORDS, statusFromWire } from '../agents/status.ts'
 import type { StatusName } from '../ui/kit.tsx'
 
-/** A running terminal shows its kind mark only: without agents, nothing more is known about it. */
+/** A running shell or command shows its kind mark only; an agent shows what it is doing, as the daemon says. An ended
+ * terminal says how it ended, whatever ran in it. */
 export function tabStatus(t: TabInfo): { st: StatusName; label: string } | null {
   switch (t.state.kind) {
     case 'running':
-    case 'resuming':
-      return null
+    case 'resuming': {
+      if (!t.agent) return null
+      const st = statusFromWire(t.agent.status)
+      return { st, label: t.agent.why === 'resuming' ? 'resuming' : STATUS_WORDS[st] }
+    }
     case 'exited':
       return { st: 'exited', label: t.state.code === null ? 'exited' : `exited with code ${t.state.code}` }
     case 'stopped':
@@ -64,11 +69,10 @@ export function programName(argv: readonly string[]): string {
   return argv[0]?.split('/').findLast((part) => part !== '') ?? 'command'
 }
 
-/** The tab needs its person (a question, a failure): the one source of a tab's `!` and ▲. Nothing tells that yet, so
- * no tab does; components take it as an argument that defaults to this, so a test can pass its own. */
+/** The tab needs its person: its agent asks something. The one source of a tab's `!` and ▲; components take it as an
+ * argument that defaults to this, so a test can pass its own. */
 export function needsYou(tab: TabInfo): boolean {
-  void tab
-  return false
+  return tab.agent?.status === 'needsYou' && (tab.state.kind === 'running' || tab.state.kind === 'resuming')
 }
 
 /**
