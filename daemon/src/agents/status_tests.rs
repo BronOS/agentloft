@@ -115,7 +115,7 @@ async fn an_ended_run_is_exited() {
     let t2 = TerminalId(2);
     r.tabs.claims.lock().unwrap().insert(t2, claim("a.one", "one"));
     assert_eq!(r.shows(2), (AgentStatus::Exited, None));
-    r.agents.resuming(t2);
+    r.agents.resuming(t2, 2);
     assert_eq!(r.shows(2), (AgentStatus::Starting, Some(AgentNote::Resuming)));
     let v = r.agents.view(t2).unwrap();
     assert_eq!((v.label.as_str(), v.mark.as_str(), v.adapter), ("Agent one", "A", Some(PluginId("a.one".into()))));
@@ -143,7 +143,8 @@ async fn core_busy_ends_at_the_next_report() {
     let reports = r.gate.reports.lock().unwrap().clone();
     let last = reports.last().unwrap();
     assert_eq!((last.0, last.1, last.2.status, last.2.adapter_report), (T, 1, AgentStatus::Waiting, true));
-    assert_eq!(reports.len(), 2, "only a hook that reported tells the gate: {reports:?}");
+    let own: Vec<_> = reports.iter().filter(|r| r.2.adapter_report).map(|r| r.2.status).collect();
+    assert_eq!(own, [AgentStatus::Waiting, AgentStatus::Waiting], "only the adapter's reports re-arm: {reports:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -214,4 +215,22 @@ async fn hooks_waiting_at_a_turn_off_are_never_replayed() {
     r.until("back", |r| r.shows(1).1.is_none()).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(r.events(), ["Start"]);
+}
+
+/// The gate hears every change of the status, as the adapter's own report only when it is one; an ended run's texts
+/// are dropped as closed.
+#[tokio::test(start_paused = true)]
+async fn the_gate_hears_every_status_change() {
+    let r = rig();
+    r.agents.started(T, 1, &claim("a.one", "one"));
+    r.agents.delivered(T, 1);
+    r.on(|_| Act::Reply(Ok(json!({"status": "waiting"}))));
+    r.agents.hook(T, None, hook("Stop", None));
+    r.until("waiting", |r| r.shows(1).0 == AgentStatus::Waiting).await;
+    r.agents.ended(T, 1);
+    let heard: Vec<_> =
+        r.gate.reports.lock().unwrap().iter().map(|(id, run, e)| (*id, *run, e.status, e.adapter_report)).collect();
+    use AgentStatus::*;
+    assert_eq!(heard, [(T, 1, Starting, false), (T, 1, Busy, false), (T, 1, Waiting, true), (T, 1, Exited, false)]);
+    assert_eq!(r.gate.drops.lock().unwrap().clone(), [(T, DropReason::Closed)]);
 }

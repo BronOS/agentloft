@@ -299,6 +299,21 @@ impl Agents {
         }
     }
 
+    /// The tab's status may have changed by core's own doing: the gate hears it (never as the adapter's report),
+    /// then the viewers.
+    pub(super) fn tell(&self, id: TerminalId) {
+        let Some(w) = self.w() else { return };
+        let now = {
+            let inner = self.lock();
+            inner.tabs.get(&id).map(|t| t.run).zip(inner.facts(id))
+        };
+        if let Some((run, facts)) = now {
+            let shown = precedence(&facts);
+            w.gate.report(id, run, Effective { status: shown.status, adapter_report: false });
+        }
+        self.changed(id);
+    }
+
     /// A tab's agent as the owner sees it; `None` for a tab no adapter claims (and before [`Agents::wire`]).
     pub fn view(&self, id: TerminalId) -> Option<TabAgent> {
         let w = self.w()?;
@@ -371,7 +386,7 @@ impl Agents {
                 }
             });
         }
-        self.changed(id);
+        self.tell(id);
     }
 
     fn timed_out(&self, id: TerminalId, run: u32) {
@@ -386,11 +401,11 @@ impl Agents {
             }
         };
         if shows {
-            self.changed(id);
+            self.tell(id);
         }
     }
 
-    /// A run ended: its hooks waiting go, and the adapter is no longer held for it.
+    /// A run ended: its hooks and texts waiting go, and the adapter is no longer held for it.
     pub fn ended(&self, id: TerminalId, run: u32) {
         let hold = {
             let mut inner = self.lock();
@@ -405,7 +420,10 @@ impl Agents {
             }
         };
         drop(hold);
-        self.changed(id);
+        if let Some(w) = self.w() {
+            w.gate.drop_all(id, DropReason::Closed);
+        }
+        self.tell(id);
     }
 
     /// The tab closed: nothing of it is kept.
@@ -418,10 +436,11 @@ impl Agents {
         drop(tab);
     }
 
-    /// The tab's agent is being resumed: it shows `starting` until its run starts or ends.
-    pub fn resuming(&self, id: TerminalId) {
+    /// The tab's agent is being resumed as `run`: it shows `starting` until a run starts or ends.
+    pub fn resuming(&self, id: TerminalId, run: u32) {
+        let _ = run;
         self.lock().resuming.insert(id);
-        self.changed(id);
+        self.tell(id);
     }
 
     /// The gate delivered a text: core's own `busy` until the adapter reports again.
@@ -433,7 +452,7 @@ impl Agents {
                 _ => return,
             }
         }
-        self.changed(id);
+        self.tell(id);
     }
 
     /// Something the tab shows changed (its queue): tell its viewers.
@@ -495,7 +514,7 @@ impl Agents {
             self.kick(id);
         }
         for id in ids {
-            self.changed(id);
+            self.tell(id);
         }
     }
 

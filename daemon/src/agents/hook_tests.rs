@@ -96,7 +96,8 @@ async fn a_stale_run_s_hook_is_ignored() {
     let sessions: Vec<_> = r.tabs.sessions.lock().unwrap().iter().map(|s| (s.1, s.2.as_str().to_string())).collect();
     assert_eq!(sessions, [(3, "s-new".to_string())]);
     assert!(r.tabs.titles.lock().unwrap().is_empty());
-    let reports: Vec<_> = r.gate.reports.lock().unwrap().iter().map(|r| (r.1, r.2.status)).collect();
+    let reports: Vec<_> =
+        r.gate.reports.lock().unwrap().iter().filter(|r| r.2.adapter_report).map(|r| (r.1, r.2.status)).collect();
     assert_eq!(reports, [(3, AgentStatus::Waiting)]);
 }
 
