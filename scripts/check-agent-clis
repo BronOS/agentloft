@@ -640,6 +640,23 @@ def compact_status(trace):
     return "PASS", "%d compaction(s), %d inside a turn; waiting after" % (trace["compacts"], trace["inTurn"])
 
 
+def subagent_ask_status(events):
+    """Whether a subagent's PermissionRequest names it (agent_id), and whether that subagent's PostToolUse follows (the
+    adapter reads it as the question answered), from a turn's hook events in order ([(event, payload)])."""
+    if not any(p.get("agent_id") for _, p in events):
+        return "INFO", "no subagent's event (the subagent did not run)"
+    asks = [i for i, (e, _) in enumerate(events) if e == "PermissionRequest"]
+    own = [i for i in asks if events[i][1].get("agent_id")]
+    if not own:
+        return "INFO", ("a PermissionRequest came without agent_id while a subagent ran (the main rule answers needs "
+                        "you)" if asks else "the subagent asked nothing")
+    i = own[0]
+    agent = events[i][1]["agent_id"]
+    after = any(e == "PostToolUse" and p.get("agent_id") == agent for e, p in events[i + 1:])
+    return "PASS", "PermissionRequest carries agent_id; that subagent's PostToolUse %s" % (
+        "follows" if after else "did not come")
+
+
 def peer_pid(conn):
     """The connecting process, as the daemon reads it: LOCAL_PEERPID on macOS, SO_PEERCRED on Linux."""
     if sys.platform == "darwin":
@@ -883,6 +900,16 @@ def claude_checks(kit, rep, args):
                  "reply %r" % t["reply"][:200])
         rep.step("claude_skill_name_with_dots", "PASS" if "zebra" in t["reply"] else "FAIL",
                  "test.check.dotted-zebra %s" % ("listed" if "zebra" in t["reply"] else "not listed"))
+
+        # 3b. A subagent asks: does its PermissionRequest name it (agent_id), and does its PostToolUse follow?
+        cmd, probe = kit.probe_prompt("claude-subagent")
+        t = turn(s, "Use the Agent tool to start one general-purpose subagent, and tell it to run this exact shell "
+                    "command with the Bash tool: %s\nWhen it is done, reply with exactly: DONE-SUB" % cmd,
+                 "DONE-SUB", rep, "claude.turn.subagent", timeout=180)
+        events = [(e, s.load(path)[0]) for _, e, path in s.event_list(t["mark"])]
+        st, d = subagent_ask_status(events)
+        rep.step("claude_subagent_ask_names_it", st, "%s; events %s" % (
+            d, ["%s%s" % (e, "(sub)" if p.get("agent_id") else "") for e, p in events]))
 
         # 4. A dialog tool, then Esc on it.
         s.settle()

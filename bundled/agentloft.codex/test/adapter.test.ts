@@ -242,6 +242,20 @@ Deno.test("a turn's start and its Stop in a row keep the Stop's reply", async ()
   eq((await a.latestReply!(AT_7))?.markdown, "second");
 });
 
+Deno.test("a subagent's tool after its own question is busy, once", async () => {
+  const s = standIn();
+  const a = codexAdapter(() => s.ctx);
+  const sub = (event: string, agent: string) => hook(event, { agent_id: agent, tool_name: "Bash" });
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, "no question before");
+  eq(await a.onHook(sub("PermissionRequest", "sub-1")), { status: "needsYou" });
+  eq(await a.onHook(sub("PostToolUse", "sub-2")), {}, "another subagent's tool");
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), { status: "busy" }, "its own tool after its question");
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, "only once");
+  eq(await a.onHook(sub("PermissionRequest", "sub-3")), { status: "needsYou" });
+  eq(await a.onHook({ ...sub("PostToolUse", "sub-3"), terminal: 8 as HookInput["terminal"] }), {}, "another tab");
+  eq(await a.onHook(sub("PostToolUse", "sub-3")), { status: "busy" });
+});
+
 Deno.test("the manifest: the home, and a dollar refused", () => {
   const m = manifest;
   eq(m.contributes.agent.home, {
