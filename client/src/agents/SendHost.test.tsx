@@ -49,7 +49,7 @@ function rig(answers: Record<string, unknown> = {}) {
     </App.Provider>,
   )
   const emit = (topic: string, d: unknown) => act(() => handlers.get(topic)?.(d))
-  return { calls, emit, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a) }
+  return { calls, emit, handlers, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a) }
 }
 const flush = () => act(async () => {})
 const arm = () => act(() => void vi.advanceTimersByTime(1000))
@@ -66,6 +66,22 @@ describe('sending a page’s text to an agent', () => {
     expect(heard).toBeNull()
     expect(screen.getByRole('status').textContent).toContain('Waiting: rate limiter is working')
     r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
+    expect(screen.getByRole('status').textContent).toContain('Delivered to rate limiter')
+  })
+
+  it('an outcome heard right after the send’s answer, before the popover draws again, still shows', async () => {
+    let answer!: (v: unknown) => void
+    const r = rig({ 'agents.send': new Promise((done) => (answer = done)) })
+    act(() => void r.ask(7, { text: 'hello', to: 3 }))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+    // The daemon answers the send and tells its outcome at once: both reach the window before it draws.
+    await act(async () => {
+      answer({ send: 's1' })
+      await Promise.resolve()
+      await Promise.resolve()
+      r.handlers.get('agents.outcome')?.({ send: 's1', terminal: 3, outcome: 'delivered' })
+    })
     expect(screen.getByRole('status').textContent).toContain('Delivered to rate limiter')
   })
 

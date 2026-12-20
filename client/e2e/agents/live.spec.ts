@@ -75,9 +75,7 @@ test('an adapter’s agent: its mark and the status its hook reports, not unknow
   await expect(row.locator('.al-st[data-st]:not([data-st="unknown"])')).toBeVisible({ timeout: 15_000 })
 })
 
-// Held: a text for the stand-in stays queued while it reports waiting, even one sent straight over the API with no page
-// open, so the daemon's gate never delivers it here yet.
-test.fixme('a page’s text sent through the popover reaches the agent: Delivered', async ({ page }) => {
+test('a page’s text sent through the popover reaches the agent: Delivered', async ({ page }) => {
   await at(page, harbor, harborShell)
   const frame = await sendPage(page)
   await frame.getByRole('button', { name: 'Send to agent' }).click()

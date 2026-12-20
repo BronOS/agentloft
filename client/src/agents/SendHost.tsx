@@ -99,7 +99,7 @@ export function SendHost({
       offOutcomes = c
         ? c.on('agents.outcome', (d) => {
             const a = now.current
-            if (a?.send === d.send && a.sent) setAsking({ ...a, outcome: outcomeOf(d) })
+            if (a?.send === d.send && a.sent) setAsking((x) => (x && x.key === a.key ? { ...x, outcome: outcomeOf(d) } : x))
             else keepEarly(early.current, d.send, outcomeOf(d))
           })
         : null
@@ -154,6 +154,8 @@ export function SendHost({
     session.call('agents.send', { terminal, text: a.text, placement: a.placement, ...(a.send ? { send: a.send } : {}) }).then(
       (r) => {
         a.settle?.(null)
+        // The id is the ask's at once: its outcome may come before the popover draws again.
+        if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
         const got = early.current.get(r.send)
         early.current.delete(r.send)
         update(a.key, (x) => ({ ...x, send: r.send, settle: null, outcome: x.outcome ?? got ?? { kind: 'waiting' } }))

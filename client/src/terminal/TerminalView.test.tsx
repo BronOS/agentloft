@@ -110,6 +110,25 @@ describe('TerminalView', () => {
     expect(f.calls[0]!.params).toEqual({ terminal: 3 })
   })
 
+  it('a refused Run again says why in the tab’s notice, offers a new session when the daemon does, and goes once it runs', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'unknown', isolated: false, queued: 0, freshOffer: true } as NonNullable<TabInfo['agent']>
+    const t = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 1 } as TabInfo['state'], agent })
+    const { f, rerender } = view(t, true, 7, (c) =>
+      c.answerWith((m, p) => (m === 'terminal.restart' && !(p as { fresh?: boolean }).fresh ? Promise.reject(new Error("failed: the agent's adapter: resume was told to fail")) : answerOf(m))),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }))
+    await frame()
+    expect(screen.queryByText('This terminal cannot be shown right now')).toBeNull()
+    expect(screen.getByText('rate limiter did not run again')).toBeTruthy()
+    expect(screen.getByText(/resume was told to fail/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new session' }))
+    await frame()
+    expect(f.calls.filter((c) => c.method === 'terminal.restart').map((c) => c.params)).toEqual([{ terminal: 3 }, { terminal: 3, fresh: true }])
+    rerender({ ...t, run: 2, state: { kind: 'running' } })
+    await frame()
+    expect(screen.queryByText('rate limiter did not run again')).toBeNull()
+  })
+
   it('a run change re-attaches', async () => {
     const { f, rerender } = view(tab())
     await act(async () => {})
