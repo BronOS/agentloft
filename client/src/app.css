@@ -40,6 +40,7 @@ body { margin: 0; overflow: hidden; }
 .finder li button { width: 100%; justify-content: flex-start; gap: 8px; border: 0; background: none; height: 30px; font-weight: 400; color: var(--al-fg-muted); }
 .finder li button[aria-selected='true'] { background: var(--al-accent-soft); color: var(--al-fg); }
 .finder .pd { width: 8px; height: 8px; border-radius: 2px; }
+.finder .model { font-size: 11px; color: var(--al-fg-muted); }
 .finder .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); display: inline-flex; align-items: center; gap: 6px; }
 .finder .none { padding: 8px 12px 14px; color: var(--al-fg-subtle); }
 

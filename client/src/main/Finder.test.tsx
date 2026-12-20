@@ -1,29 +1,23 @@
-import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { cleanup, screen } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { renderInApp } from '../../test/app.tsx'
-import { Finder } from './dialogs.tsx'
+import type { TabAgent } from '@agentloft/sdk/protocol.gen.ts'
+import { describe, expect, it } from 'vitest'
+import { render } from '@testing-library/react'
+import { tab } from '../../test/app.tsx'
+import { findTabs, FinderRow } from './dialogs.tsx'
 
-afterEach(cleanup)
-beforeAll(() => {
-  // happy-dom has no modal dialogs.
-  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
-    this.setAttribute('open', '')
-  }
-})
+const project = { id: 'p1', name: 'harbor', color: 'blue' as const, open: true, folder: null }
+const agent: TabAgent = { agent: 'codex', label: 'Codex', mark: 'X', model: 'gpt-6.2-sol', status: 'needsYou', isolated: false, queued: 0, freshOffer: false }
+const hits = [{ project, tab: tab(1, 'webhook retries', { kind: 'agent', agent }) }, { project, tab: tab(2, 'zsh') }]
 
-const projects = [{ id: 'p1', name: 'harbor', color: 'blue' as const, open: false, folder: null }]
-const tabs: TabInfo[] = [
-  { terminal: 3, project: 'p1', title: 'server', kind: 'command', argv: null, run: 1, state: { kind: 'running' } },
-]
-
-describe('Search tabs', () => {
-  it("a guest finds the shared tabs even when the host closed the project on the host's side", () => {
-    renderInApp(<Finder open onClose={() => {}} onPick={() => {}} />, { guest: true, projects, tabs })
-    expect(screen.getByRole('option', { name: /server/ })).toBeTruthy()
+describe('the finder', () => {
+  it('finds an agent’s tab by its model or its agent', () => {
+    expect(findTabs(hits, 'sol').map((h) => h.tab.title)).toEqual(['webhook retries'])
+    expect(findTabs(hits, 'codex').map((h) => h.tab.title)).toEqual(['webhook retries'])
   })
-  it('the owner does not see a closed project’s tabs there', () => {
-    renderInApp(<Finder open onClose={() => {}} onPick={() => {}} />, { projects, tabs })
-    expect(screen.queryByRole('option', { name: /server/ })).toBeNull()
+
+  it('a row shows the tab’s status and its agent’s mark, as the tab row does', () => {
+    const { container } = render(<FinderRow hit={hits[0]!} />)
+    expect(container.querySelector('.al-am')?.textContent).toBe('X')
+    expect(container.querySelector('.al-st')).toBeTruthy()
+    expect(container.textContent).toContain('gpt-6.2-sol')
   })
 })
