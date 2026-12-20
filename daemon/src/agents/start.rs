@@ -512,6 +512,8 @@ pub async fn start_run(
 #[derive(Default)]
 pub struct Resumes {
     inner: std::sync::Mutex<std::collections::HashMap<TerminalId, (u32, std::time::Instant, bool)>>,
+    /// Why a Run again of a tab whose run had ended started nothing: shown beside that ended run until one starts.
+    failed: std::sync::Mutex<std::collections::HashMap<TerminalId, agentloft_protocol::AgentNote>>,
 }
 
 impl Resumes {
@@ -543,6 +545,17 @@ impl Resumes {
     /// A new run of `id` starts, or the tab closes.
     pub fn forget(&self, id: TerminalId) {
         self.lock().remove(&id);
+        self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
+    }
+
+    /// A Run again of `id` started nothing, for this reason.
+    pub fn failed(&self, id: TerminalId, note: agentloft_protocol::AgentNote) {
+        self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, note);
+    }
+
+    /// Why the last Run again of `id` started nothing, until a run starts.
+    pub fn note(&self, id: TerminalId) -> Option<agentloft_protocol::AgentNote> {
+        self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).copied()
     }
 }
 
@@ -595,12 +608,19 @@ pub async fn run_again_with(
 ) -> Result<u32, Refused> {
     let result = run_again_inner(state, id, fresh, colours, end).await;
     if let Err((refused, note)) = &result {
-        if let (Some(record), None) =
-            (state.model.terminal_records().into_iter().find(|r| r.id == id), state.terminal(id))
-        {
-            let run = state.run_of(id).unwrap_or(1);
-            state.set_dormant_why(id, &record.project, run, agentloft_protocol::TabState::Stopped, Some(*note));
-            state.records.changed(id);
+        let record = state.model.terminal_records().into_iter().find(|r| r.id == id);
+        match (record, state.terminal(id)) {
+            (Some(record), None) => {
+                let run = state.run_of(id).unwrap_or(1);
+                state.set_dormant_why(id, &record.project, run, agentloft_protocol::TabState::Stopped, Some(*note));
+                state.records.changed(id);
+            }
+            // Its ended run stays shown; the reason goes beside it, so the tab offers what can still be done.
+            (Some(_), Some(_)) => {
+                state.resumes.failed(id, *note);
+                state.records.changed(id);
+            }
+            _ => {}
         }
         eprintln!("agents: terminal {} did not start again: {}", id.0, refused.words());
     }

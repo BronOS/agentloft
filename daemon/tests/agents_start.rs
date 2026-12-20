@@ -210,6 +210,26 @@ async fn a_closed_agent_tab_takes_its_home() {
     d.stop();
 }
 
+/// Run again on an agent that exited, with the adapter refusing the resume: the tab keeps its ended run and says the
+/// session did not resume (so it offers a new one).
+#[tokio::test]
+async fn a_refused_resume_on_run_again_says_so() {
+    let (_folder, mut d, project) = with_adapter("agents-runagain").await;
+    let terminal = open_running(&d, &project, json!({"kind": "agent", "agent": "qa"})).await;
+    let mut owner = plugins::owner(&d).await;
+    let attached = owner.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    assert!(attached.get("result").is_some(), "{attached}");
+    owner.call("terminal.input", json!({"terminal": terminal, "data": "exit 5\r"})).await;
+    let exited = tab_when(&d, terminal, |t| t["state"]["kind"] == "exited").await;
+    assert_eq!(exited["state"]["code"], 5, "{exited}");
+    assert_eq!(qa(&d, &project, &["set", "resume", "\"fail\""]).await["ok"], true);
+    let again = owner.call("terminal.restart", json!({"terminal": terminal})).await;
+    assert!(again.get("error").is_some(), "the resume fails: {again}");
+    let tab = tab_of(&d, terminal).await;
+    assert_eq!((tab["state"]["code"].clone(), tab["agent"]["why"].clone()), (json!(5), json!("resumeFailed")), "{tab}");
+    d.stop();
+}
+
 /// The adapter's backend killed: the agent's program runs on in its tab (it belongs to the tab, not the adapter).
 #[tokio::test]
 async fn killing_the_adapter_leaves_the_agent() {
