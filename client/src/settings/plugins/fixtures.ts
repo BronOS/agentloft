@@ -77,6 +77,7 @@ export function fakeApi(over: Partial<PluginApi> = {}): { api: PluginApi; calls:
     }
   const base: PluginApi = {
     list: async () => ({ plugins: [plugin()], secrets: { backend: 'keyfile', state: 'ready' } }),
+    bundled: async () => [],
     link: async () => staged({ source: { kind: 'linked', path: '~/code/aloft-todo' } }),
     stage: async () => staged(),
     approve: async () => ({ plugin: plugin() }),
@@ -97,6 +98,7 @@ export function fakeApi(over: Partial<PluginApi> = {}): { api: PluginApi; calls:
     indexList: async () => ({ entries: ENTRIES, hidden: [{ id: 'legacy', name: 'Legacy sync', needs: '0.4.3' }], fetched: '2026-12-17T10:00:00Z', source: 'https://github.com/BronOS/agentloft-plugins' }),
   }
   const merged = { ...base, ...over }
-  const api = Object.fromEntries(Object.entries(merged).map(([k, f]) => [k, rec(k, f as (...a: unknown[]) => unknown)])) as unknown as PluginApi
+  // The bundled list is read whenever the list of installed plugins shows: not one of the calls a test checks.
+  const api = Object.fromEntries(Object.entries(merged).map(([k, f]) => [k, k === 'bundled' ? f : rec(k, f as (...a: unknown[]) => unknown)])) as unknown as PluginApi
   return { api, calls }
 }
