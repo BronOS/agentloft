@@ -1,0 +1,28 @@
+{
+  "api": 2,
+  "id": "agentloft.claude",
+  "name": "Claude Code",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Starts Claude Code in a tab: its status, its sessions resumed, and its latest reply.",
+  "capabilities": {
+    "run": [
+      "claude"
+    ],
+    "protocol": [
+      "agents.read"
+    ]
+  },
+  "contributes": {
+    "agent": {
+      "id": "claude",
+      "label": "Claude Code",
+      "mark": "C",
+      "refuses": [],
+      "isolated": true,
+      "replies": true
+    }
+  }
+}

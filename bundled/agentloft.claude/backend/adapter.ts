@@ -1,0 +1,177 @@
+// The Claude adapter's calls: what is installed (detect), the command lines (launch, resume), what a hook means
+// (onHook), and the latest reply. The CLI is run only for detect and the version gate: which, --version, --help
+// (once a path and version, kept in the store) and auth status.
+
+import { AgentloftError } from "agentloft:plugin";
+import type {
+  AdapterLaunch,
+  AgentAdapter,
+  AgentChoice,
+  Ctx,
+  Detected,
+  HookAnswer,
+  HookInput,
+  Json,
+  LatestReply,
+  LaunchInput,
+  ReplyInput,
+  ResumeInput,
+} from "agentloft:plugin";
+import {
+  argvFor,
+  CLAUDE_FLAGS,
+  effortsOf,
+  flagsOf,
+  gateKey,
+  missingFlags,
+  MODELS,
+  replyOf,
+  SCRUB_OFF,
+  statusOf,
+} from "./claude.ts";
+
+/** What --help said, for one path and version. */
+type Facts = { version: string; missing: string[]; efforts: AgentChoice[] };
+/** A kept reply: the session it came from, so a new session never shows the last one's. */
+type Kept = { sessionId: string | null; reply: LatestReply };
+
+const MAX_OUTPUT = 1024 * 1024;
+const text = (b: Uint8Array) => new TextDecoder().decode(b);
+
+/** Whether "claude auth status" says signed in: its JSON's loggedIn, else its words; undefined when it cannot tell. */
+export function signedInOf(code: number | null, out: string): boolean | undefined {
+  try {
+    const j = JSON.parse(out);
+    if (j && typeof j === "object" && typeof j.loggedIn === "boolean") return j.loggedIn;
+  } catch {
+    // not JSON: read the words
+  }
+  if (/\bnot (logged|signed) in\b/i.test(out)) return false;
+  if (/\b(logged|signed) in\b/i.test(out)) return true;
+  return code !== null && code !== 0 ? false : undefined;
+}
+
+export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
+  const run = async (args: string[]) => {
+    const r = await ctxOf().processes.exec(["claude", ...args], { maxOutputBytes: MAX_OUTPUT });
+    return { code: r.code, out: text(r.stdout) };
+  };
+
+  /** null: not installed. */
+  async function facts(): Promise<Facts | null> {
+    const ctx = ctxOf();
+    const path = await ctx.processes.which("claude");
+    if (!path) return null;
+    const v = await run(["--version"]);
+    const version = v.out.trim().split("\n")[0] ?? "";
+    const key = await gateKey(path, version);
+    const kept = await ctx.storage.app.get(key);
+    if (kept) return { version, ...(kept.value as unknown as { missing: string[]; efforts: AgentChoice[] }) };
+    const h = await run(["--help"]);
+    const read = { missing: missingFlags(h.out, CLAUDE_FLAGS), efforts: effortsOf(h.out) };
+    // Only a help text that was read whole is kept: a failed run is asked again next time.
+    if (h.code === 0 && h.out.trim() !== "") await ctx.storage.app.set(key, read as unknown as Json);
+    return { version, ...read };
+  }
+
+  async function need(): Promise<Facts> {
+    const f = await facts();
+    if (!f) throw new AgentloftError("failed", "Claude Code is not installed: claude is not on the login PATH");
+    return f;
+  }
+
+  /** The version gate: a flag this command line passes that --help does not list refuses it, by name. */
+  function gate(f: Facts, argv: string[]): void {
+    const missing = flagsOf(argv).filter((flag) => f.missing.includes(flag));
+    if (missing.length) {
+      throw new AgentloftError(
+        "failed",
+        "Claude Code " + f.version + " has no " + missing.join(", ") + ": update it (claude update)",
+        { reason: "versionGate" },
+      );
+    }
+  }
+
+  /** Keeps a terminal's latest reply under one key, and drops the keys of terminals that are gone. */
+  async function keep(input: HookInput, reply: LatestReply): Promise<void> {
+    const ctx = ctxOf();
+    const p = input.payload as Record<string, unknown> | undefined;
+    const sessionId = typeof p?.session_id === "string" ? p.session_id : input.sessionId ?? null;
+    await ctx.storage.app.set("reply:" + input.terminal, ({ sessionId, reply } satisfies Kept) as unknown as Json);
+    await prune(ctx);
+  }
+
+  return {
+    async detect(): Promise<Detected> {
+      const f = await facts();
+      if (!f) {
+        return { installed: false, models: [], efforts: [], note: "Install Claude Code: claude is not on the PATH." };
+      }
+      const auth = await run(["auth", "status"]);
+      const signedIn = signedInOf(auth.code, auth.out);
+      const d: Detected = {
+        installed: true,
+        version: f.version,
+        ...(signedIn === undefined ? {} : { signedIn }),
+        models: [...MODELS],
+        efforts: f.efforts,
+      };
+      if (f.missing.length) {
+        return {
+          ...d,
+          note: "Claude Code " + f.version + " has no " + f.missing.join(", ") + ": update it (claude update).",
+        };
+      }
+      if (signedIn === false) return { ...d, note: "Not signed in: run claude, then sign in." };
+      return d;
+    },
+
+    async launch(input: LaunchInput): Promise<AdapterLaunch> {
+      const f = await need();
+      const sessionId = crypto.randomUUID();
+      const argv = argvFor(input, sessionId, null);
+      gate(f, argv);
+      return { argv, env: { ...SCRUB_OFF }, sessionId };
+    },
+
+    async resume(input: ResumeInput): Promise<AdapterLaunch> {
+      const f = await need();
+      const argv = argvFor(input, input.sessionId, input.sessionId);
+      gate(f, argv);
+      return { argv, env: { ...SCRUB_OFF } };
+    },
+
+    onHook(input: HookInput): HookAnswer {
+      const reply = replyOf(input.event, input.payload, new Date().toISOString(), crypto.randomUUID());
+      // The status answers at once; the reply is written after, and a failed write only loses the reply.
+      if (reply) {
+        keep(input, reply).catch((e) => ctxOf().log.warn("the latest reply was not kept", { error: String(e) }));
+      }
+      return statusOf(input.event, input.payload);
+    },
+
+    // A plugin cannot read ~/.claude.json: agentloft asks the person.
+    trusted: () => false,
+
+    async latestReply(input: ReplyInput): Promise<LatestReply | null> {
+      const e = await ctxOf().storage.app.get("reply:" + input.terminal);
+      const kept = e?.value as unknown as Kept | undefined;
+      if (!kept?.reply) return null;
+      if (kept.sessionId !== null && kept.sessionId !== input.sessionId) return null;
+      return kept.reply;
+    },
+  };
+}
+
+/** Drops the kept replies of terminals no agent runs in any more. */
+export async function prune(ctx: Ctx): Promise<void> {
+  const live = new Set((await ctx.agents.list()).map((a) => String(a.terminal)));
+  let after: string | undefined;
+  do {
+    const page = await ctx.storage.app.list({ prefix: "reply:", ...(after === undefined ? {} : { after }) });
+    for (const { key } of page.keys) {
+      if (!live.has(key.slice("reply:".length))) await ctx.storage.app.delete(key);
+    }
+    after = page.next;
+  } while (after !== undefined);
+}
