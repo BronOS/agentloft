@@ -1,0 +1,67 @@
+{
+  "codex": "codex-cli 0.179.0",
+  "home": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a",
+  "hooksJson": "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe SessionStart\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe UserPromptSubmit\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe PreToolUse\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"PermissionRequest\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe PermissionRequest\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe PostToolUse\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"SubagentStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe SubagentStart\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"SubagentStop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe SubagentStop\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe Stop\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"Interrupt\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe Interrupt\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/private/tmp/agent-cli-check-20261220-153942/work/bin/hooklog /private/tmp/agent-cli-check-20261220-153942/fixtures/codex/trust-probe SessionEnd\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+  "entries": [
+    {
+      "event": "SessionStart",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:session_start:0:0",
+      "currentHash": "sha256:991d00e0762b4959b9f5c476d7cbf47e97ec83128aeb4502b705ebdef949f050",
+      "timeoutSec": 5
+    },
+    {
+      "event": "UserPromptSubmit",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:user_prompt_submit:0:0",
+      "currentHash": "sha256:fbbc3e0a20dc7ae20abf61d213cecfc8b1bebad53eefd5fc959d5c7e01424843",
+      "timeoutSec": 5
+    },
+    {
+      "event": "PreToolUse",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:pre_tool_use:0:0",
+      "currentHash": "sha256:5a969183cfd9abc317864b061c1d826867b4e25e4201dcb95f304d4116664365",
+      "timeoutSec": 5
+    },
+    {
+      "event": "PermissionRequest",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:permission_request:0:0",
+      "currentHash": "sha256:1075c220719d059589915e535bb79025ee420f887d58fbf5f59bb1ac44b5d7b4",
+      "timeoutSec": 5
+    },
+    {
+      "event": "PostToolUse",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:post_tool_use:0:0",
+      "currentHash": "sha256:e37523d0e32718b7d69d0c1118edf5b1b7202bec5ca5df79ea40622b3bfa54ff",
+      "timeoutSec": 5
+    },
+    {
+      "event": "SubagentStart",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:subagent_start:0:0",
+      "currentHash": "sha256:b07c8a767ba6e429ee0a3dc02ecf4e038218477f94498f0b93d3d057223a41a7",
+      "timeoutSec": 5
+    },
+    {
+      "event": "SubagentStop",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:subagent_stop:0:0",
+      "currentHash": "sha256:3bbbfbe2d3218af30013ddcb9a0404e518e5a019c847feee93636f5aa887fc58",
+      "timeoutSec": 5
+    },
+    {
+      "event": "Stop",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:stop:0:0",
+      "currentHash": "sha256:5568b389e6f76f6f8417ef7f5c505ecc11b81d01a58ceb97ccb2d977f878f46e",
+      "timeoutSec": 5
+    },
+    {
+      "event": "Interrupt",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:interrupt:0:0",
+      "currentHash": "sha256:f89b7398e3caee1a5b18ab4558fa5883f63ebcc69d247b2d778e7eb5ef3a5c33",
+      "timeoutSec": 3
+    },
+    {
+      "event": "SessionEnd",
+      "key": "/private/tmp/agent-cli-check-20261220-153942/work/codex-homes/terminal-a/hooks.json:session_end:0:0",
+      "currentHash": "sha256:2130da47eee809c81c0609569605f466a259cabc9ba23214c949a516fc1a17cc",
+      "timeoutSec": 3
+    }
+  ]
+}
