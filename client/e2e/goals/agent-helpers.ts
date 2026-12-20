@@ -94,7 +94,7 @@ export function untouched(home: string, projects: string[]): { check: () => void
 /** Links copies of `test.agent` (app scope) and `test.sender` (on in `projects`), points the adapter at the stand-in,
  * and keeps the stand-in's files in the daemon's stand-in folder. */
 export async function installAgentPlugins(daemon: Daemon, projects: ProjectId[], opts: { flags?: string[] } = {}) {
-  const agent = await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'))
+  const agent = await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'), projects)
   const sender = await linkAndApprove(daemon, copyPlugin(daemon, 'test.sender'), projects)
   const trusted = await daemon.trusted()
   await trusted.call('plugin.settings.grant', { plugin: AGENT, key: 'agent', value: STAND_IN })
@@ -166,4 +166,17 @@ export function standInLog(daemon: Daemon, session: string, file: string): Recor
 export function standInFile(daemon: Daemon, session: string, file: string): unknown {
   const path = join(daemon.standInState, session, file)
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+}
+
+/** Types a line into a terminal over the sdk, as another window would (attached first, as a viewer must be), Enter
+ * included. */
+export async function typeLine(client: Client, terminal: TerminalId, line: string) {
+  await client.call('terminal.attach', { terminal, cols: 100, rows: 30 })
+  await client.call('terminal.input', { terminal, data: `${line}\r` })
+}
+
+/** Starts the test agent in `project` over the sdk; answers its terminal. */
+export async function openQa(client: Client, project: ProjectId, title: string, o: { model?: string; effort?: string } = {}) {
+  const launch = { kind: 'agent' as const, agent: QA, ...o }
+  return (await client.call('terminal.open', { project, launch, title, cols: 100, rows: 30 })).terminal
 }
