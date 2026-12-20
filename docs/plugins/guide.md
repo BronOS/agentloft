@@ -177,7 +177,8 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 - **Statuses** are `starting`, `busy`, `waiting`, `needsYou`, `exited` and `unknown`, and the list may grow: read a
   status you do not know as `unknown`.
 - **A send goes through core's gate.** It goes in only while the agent is `waiting`, its prompt holds no text the
-  person is typing, and its terminal takes a bracketed paste; until then it waits, at most 16 texts a terminal from
+  person is typing (what they type to answer a `needsYou` does not count), the person has not just submitted a line
+  of their own, and its terminal takes a bracketed paste; until then it waits, at most 16 texts a terminal from
   every sender together. It is refused at once when the terminal is not an agent you reach (`notAnAgent`, the one
   answer for unknown, unreachable and unclaimed), when its first character after spaces is `/`, `!`, `#`, `&` or one
   the adapter adds (`prefix`), when it holds a control character other than tab, LF and CR (`control`), or when it is
@@ -195,6 +196,10 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 - **`latestReply(terminal)`** is the agent's last answer as Markdown, from its adapter, or `null`.
 - **An agent running your command** arrives as `From` with principal `agent` and its terminal. When the agent was
   started from a guest's work, `from.guest` is set for the agent's whole life: treat the call as that guest's.
+- **An agent that runs shell commands can act as you in agentloft**, as it can anywhere on your machine: a process
+  that double-forks out of its terminal's session reads as the local shell, and `<data>/local-token` signs in as the
+  owner. agentloft never widens what an agent is given, but it does not contain an agent that runs as you: isolated
+  mode and the CLIs' own sandboxes are the boundary (ADR 0034).
 
 ## Writing an adapter
 
@@ -255,12 +260,15 @@ export default definePlugin({
   `DYLD_*`, `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; `--dangerously-skip-permissions`,
   `--dangerously-bypass-approvals-and-sandbox` and `--dangerously-bypass-hook-trust` anywhere; a session id that is
   not `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Your env goes to the agent's terminal only, never to the store or a log.
-  Core adds `PATH` (the login shell's), the home's variable and the terminal's token.
+  Core adds `PATH` (`<data>/bin`, which holds only agentloft's own `aloft`, then the login shell's), the home's
+  variable and the terminal's token.
 - **`onHook`** gets `{ event, payload?, cut?, terminal, sessionId?, project }` and answers `{ status?, sessionId?,
   title? }`, in 1.5 s; a throw or a timeout answers nothing. Report only `busy`, `waiting` or `needsYou`: `starting`,
   `exited` and `unknown` are core's. There is no text in the answer, and `aloft hook` prints nothing, so a hook is never
   a way to write into the agent. `cut` means the payload was over 1 MiB and was left out; the event still counts.
-  Ignore a subagent's events if your CLI sends them.
+  Ignore a subagent's events if your CLI sends them, except its questions to the person (a permission request, an
+  elicitation, a question tool): report `needsYou` for one, and `busy` at that subagent's next tool use, since the
+  person has answered it. The bundled adapters do.
 - **`trusted(folder)`** (2 s) says whether the agent's own config trusts the folder. It is asked only before an isolated
   start; anything but `true` refuses it. If your plugin cannot read the CLI's config (dot files and folders under the
   home are outside every plugin's reach), answer `false`.
@@ -276,10 +284,13 @@ export default definePlugin({
 to the person's file; each `copy` is that file byte for byte (a regular file of at most 1 MiB); `skills` names the
 subfolder that gets the skill folder. An isolated run gets the links only. `homeFiles` (`{ name, text }`, at most 16
 and 256 KiB, relative names of at most 3 parts) add to it: a linked name is refused; a copied `.toml` is merged as TOML
-(your value wins on a key; a copy that does not parse refuses the start, with words for the person); another copied
+(your value wins on a key, and a table of yours whose key names a path in the home replaces the copy's whole; a copy
+that does not parse refuses the start, with words for the person); another copied
 name gets your text appended; any other name is created, 0600. Core re-makes only these names at each start and
 keeps what the CLI writes there, so its sessions survive a resume; the home goes when the tab closes. `input.home`
-gives you the path before it is built, for config that must name it.
+gives you the path before it is built, its real path, for config that must name it. Before the merge, core re-roots
+a copied `.toml`'s keys that name a path under the person's folder to the home, so a CLI that keys trust by path
+(Codex's hooks) keeps the person's trust (ADR 0038).
 
 **Skills**: core copies the `SKILL.md` folders of the plugins on in the project into one folder per adapter and
 project (`<hash>/agentloft/skills/<plugin>.<skill>/`) and passes it as `input.skills`. Give it to your CLI as it takes

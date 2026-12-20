@@ -1,9 +1,9 @@
 # 0033. The agent adapter API: what an adapter answers and what core owns
 
-Status: accepted (2026-12-20, Step 3.4 design and spec review; decisions D10–D24, D27–D31, D35, D38, D40–D42 of the
-run). Refines ADR 0005 (no `setup` call: core builds the skill folders and every adapter home). Amends ADR 0018 (the
-latest reply comes from the Stop hook, never the transcript). Adds to ADR 0025 (plugin API 1.0) and to foundations §4
-and §5.
+Status: accepted (2026-12-20, Step 3.4 design and spec review; decisions D10–D24, D27–D31, D35, D38, D40–D42, D47 and
+D53 of the run). Refines ADR 0005 (no `setup` call: core builds the skill folders and every adapter home). Amends ADR
+0018 (the latest reply comes from the Stop hook, never the transcript). Adds to ADR 0025 (plugin API 1.0) and to
+foundations §4 and §5.
 
 ## Context
 ADR 0005 made adapters plugins and named their methods (`launch`, `resume`, `onHook`, `setup`) without their shapes.
@@ -37,16 +37,19 @@ kept are swept at start. A missing source is skipped and logged. An isolated run
 - `detect()` (10 s) → installed, version, signed in, models, efforts, a note, or `unusable` with words. Core caches
   it in the store, refreshes it at daemon start, on approval or enable, on a settings save and on "Check again", and
   never waits for it to start an agent. A named model or effort must be in the cached lists; `default` always is.
-- `launch(input)` and `resume(input + sessionId)` (10 s) → `{ argv, env?, sessionId?, title?, homeFiles? }`. The
-  input is `{ project, folder, terminal, model?, effort?, isolated, skills?, home?, hook }`: `skills` is the skill
-  folder (none when isolated or empty), `home` the folder core is about to build, `hook` the argv of `aloft hook`.
-  A resume is never told a model or an effort. `homeFiles` are `{ name, text }`, at most 16 and 256 KiB in all,
-  names relative with at most 3 parts: a linked name is refused, a copied `.toml` is merged as TOML data (the
-  adapter's value wins on a leaf; a copy that does not parse refuses the launch with words naming it), another
+- `launch(input)` and `resume(input + sessionId)` (10 s) → `{ argv, env?, sessionId?, title?, homeFiles? }`. The input
+  is `{ project, folder, terminal, model?, effort?, isolated, skills?, home?, hook }`: `skills` is the skill folder
+  (none when isolated or empty), `home` the folder core is about to build, `hook` the argv of `aloft hook`. A resume is
+  never told a model or an effort. `homeFiles` are `{ name, text }`, at most 16 and 256 KiB in all, names relative with
+  at most 3 parts: a linked name is refused, a copied `.toml` is merged as TOML data after its keys under the person's
+  folder are re-rooted to the home (ADR 0038; the adapter's value wins on a leaf, and its table whose key names a path
+  in the home replaces the copy's whole; a copy that does not parse refuses the launch with words naming it), another
   copy gets the text appended, any other name is created 0600. There is no separate setup call.
 - `onHook({ event, payload?, cut?, terminal, sessionId?, project })` → `{ status?, sessionId?, title? }`. No text
   field: nothing an adapter writes reaches the agent through a hook. An adapter reports only `busy`, `waiting` or
-  `needsYou`; any other word is ignored and logged once.
+  `needsYou`; any other word is ignored and logged once. A subagent's events change no status, except its questions
+  to the person (a permission request, an elicitation, a question tool): `needsYou`, then `busy` at that subagent's
+  next tool use.
 - `trusted(folder)` (2 s) → whether the agent's own config trusts the folder; asked only before an isolated start
   (ADR 0035). An error or no answer is no.
 - `latestReply({ sessionId, terminal })` (5 s) → `{ markdown, at, turnId } | null`. Its source is the Stop hook's
@@ -60,12 +63,14 @@ kept are swept at start. A missing source is skipped and logged. An isolated run
   256 arguments and 128 KiB, no NUL; env names refused as for a plugin's programs (`PATH`, `LD_*`, `DYLD_*`,
   `AGENTLOFT_*`) plus the home's own variable, at most 64 and 32 KiB; `--dangerously-skip-permissions`,
   `--dangerously-bypass-approvals-and-sandbox` and `--dangerously-bypass-hook-trust` refused anywhere. Core adds
-  PATH, the home's variable and the terminal's token after the checks. A session id must match
+  PATH (`<data>/bin` first, holding only the daemon's own `aloft`), the home's variable and the terminal's token
+  after the checks. A session id must match
   `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
 - **The status**, one precedence, first match wins: the run ended → `exited`; resuming → `starting`; no adapter
   claims it → `unknown`; the adapter off, restarting or failed → `unknown`; held hooks still replaying → `unknown`;
   no report 30 s after the start → `unknown`; core's own `busy` after a delivery, until the adapter reports again;
   else the adapter's last report, `starting` before the first. Statuses are camel case on the wire (`needsYou`).
+  The gate alone also holds delivery from the person's own Enter until the adapter's next report, or 3 s (ADR 0036).
   `TabAgent.why` gives the reason to the owner.
 - **The hook path**: `aloft hook <event>` reads stdin only when it is not a terminal, sends at most 1 MiB of payload
   (over it, the event alone with `cut`), prints nothing and exits 0 within 2 s whatever happens. The daemon answers it

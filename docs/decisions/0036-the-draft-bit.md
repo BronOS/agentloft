@@ -1,7 +1,7 @@
 # 0036. A draft bit for agent tabs: a send waits while the person is typing
 
-Status: accepted (2026-12-20, Step 3.4 design; Oleg's D5, with the lead's D39 as amended by D44). Replaces the
-`typed` rule of foundations §4 for agent tabs, and amends ADR 0016: no send is dropped because the person typed.
+Status: accepted (2026-12-20, Step 3.4 design; Oleg's D5, with the lead's D39 as amended by D44, D48 and D52). Replaces
+the `typed` rule of foundations §4 for agent tabs, and amends ADR 0016: no send is dropped because the person typed.
 
 ## Context
 v1's `typed` mark was set by a person's keystroke and sticky for the terminal's life; plugin text to a typed
@@ -18,7 +18,13 @@ holds half a sentence would merge with it and submit both.
   - Esc, arrows, function keys, Backspace, Alt with a key and other keys that insert nothing leave it as it is (Esc
     interrupts a busy agent and leaves the line empty, so it must not hold queued texts);
   - the terminal's own replies (focus, mouse reports, cursor position, device attributes, OSC and DCS answers) change
-    nothing, also when split across reads.
+    nothing, also when split across reads;
+  - while the agent's status is `needsYou` (a permission prompt, a question), the person's keys answer it and leave
+    the bit as it is: Claude answers a permission with a lone number key, which must not hold the next send.
+- **The person's own submit makes the gate wait.** Their Enter, or a paste holding a newline, starts a turn before
+  the adapter's busy hook arrives. From that key until the adapter's next report the gate treats the agent as busy and
+  delivers nothing; with no report within 3 s (an Enter on an empty prompt) it goes back to what it last knew. A text
+  held by the draft goes in only after a report of `waiting` that comes after the Enter, never on the Enter itself.
 - **A send waits while the bit is set** and goes in once it is clear and the agent is `waiting`; nothing is dropped
   for it. The tab says why to the owner (`TabAgent.why = waitingForDraft`). The gate's own paste never sets it.
 - **One locked step**: the gate checks the bit and bracketed-paste mode and writes the paste under the terminal's

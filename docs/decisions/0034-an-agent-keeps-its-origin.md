@@ -54,3 +54,8 @@ origin is reached only by daemon unit tests (`a_guest_origin_never_launders_into
 guest could start or steer an agent refused. Write guests bring the entry into it. The grant property test's oracle
 carries the origin. A process the daemon started outside a live run (a plugin's program) that drops its token is
 nobody, never the owner.
+
+An agent that runs shell commands can act as the person in agentloft, as it can anywhere on their machine: a process
+that double-forks out of its terminal's session reaches pid 1 and reads as the local shell, and `<data>/local-token`
+signs in as the owner. The origin and the peer rule keep agentloft from widening what an agent is given; they do not
+contain an agent that runs as the person. The boundary is isolated mode and the CLIs' own sandboxes.

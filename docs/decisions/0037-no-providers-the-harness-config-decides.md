@@ -1,7 +1,7 @@
 # 0037. No providers in agentloft: the agent's own config decides, carried into a home core builds
 
-Status: accepted (2026-12-20, Step 3.4 design; Oleg's D6 and D2, with the lead's D19, D27–D29 and D34). Adds to
-foundations §4 and §5.
+Status: accepted (2026-12-20, Step 3.4 design; Oleg's D6 and D2, with the lead's D19, D27–D29, D34 and D54). Adds to
+foundations §4 and §5. Amended by ADR 0038: the person's own hooks keep their trust in a Codex home.
 
 ## Context
 The first Step 3.4 mock-ups had a Provider between Agent and Model (Codex through OpenRouter, a local model), with a
@@ -26,12 +26,15 @@ need a Codex home of their own. And a home an adapter's backend builds is one it
 - **Codex's home**: `env: CODEX_HOME`, `auth.json` linked to the person's, `config.toml` copied byte for byte (their
   settings, providers, MCP servers and trust entries come along), `skills/` from core's skill folder. The adapter adds
   its `hooks.json` and a `[hooks.state."<home>/hooks.json:<event>:0:0"] trusted_hash` table per event, computed from
-  the hook's content and merged into the copied `config.toml` as TOML data. The person's own hooks come along
-  untrusted, because their trust keys name the person's home, not this one. Core re-makes only these names at each
+  the hook's content and merged into the copied `config.toml` as TOML data. The person's own hooks keep the trust
+  they had at home: their trust keys are re-rooted into the home (ADR 0038). Core re-makes only these names at each
   start and keeps the rest, so Codex's sessions in the home resume.
 - **No token through config.** Codex strips variables whose names hold `TOKEN` from its tool commands; the Codex
   adapter sets nothing in `shell_environment_policy`, and the peer rule (ADR 0034) identifies its `aloft`. The Claude
-  adapter turns `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` off.
+  adapter leaves `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` as the person set it: with it on, Claude strips credentials
+  from its tool commands, and the peer rule identifies its `aloft` as it does Codex's. On Linux it also runs Bash
+  in a PID namespace of its own, where the ancestry may not reach the run; an `aloft` from there is nobody, which is
+  the person's choice.
 - **Isolated**: links only, nothing of the person's config.
 - **If the `auth.json` link does not survive a token refresh**, the fallback is a separate "sign in to Codex for
   agentloft" login, decided before the cut from `scripts/check-agent-clis` (it asks before that one step, because the
