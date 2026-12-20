@@ -51,8 +51,8 @@ pub fn defaults() -> Settings {
         cursor_blink: false,
         new_tab_menu: vec![
             entry(SHELL, "Shell", Launch::Shell),
-            entry("claude", "claude", agent("claude")),
-            entry("codex", "codex", agent("codex")),
+            entry("claude", "Claude Code", agent("claude")),
+            entry("codex", "Codex", agent("codex")),
             quick_entry(),
         ],
         new_tab_default: SHELL.into(),
@@ -401,6 +401,20 @@ mod tests {
         assert_eq!(s.new_tab_menu[1].launch, agent);
         assert_eq!(s.new_tab_menu[3], quick_entry());
         assert_eq!(s.new_tab_default, "shell");
+    }
+
+    /// A default agent entry is titled as its bundled adapter labels the agent, so one name shows everywhere.
+    #[test]
+    fn default_agent_entries_are_titled_by_the_bundled_labels() {
+        let s = domains().snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
+        for agent in ["claude", "codex"] {
+            let path = format!("{}/../bundled/agentloft.{agent}/plugin.json", env!("CARGO_MANIFEST_DIR"));
+            let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let label =
+                manifest["contributes"]["agent"]["label"].as_str().unwrap_or_else(|| panic!("{path} has no label"));
+            let entry = s.new_tab_menu.iter().find(|e| e.id == agent).unwrap();
+            assert_eq!(entry.label, label, "{agent}");
+        }
     }
 
     #[test]
