@@ -6,6 +6,8 @@ mod plugins;
 
 use std::path::Path;
 
+use agentloft_daemon::agents::home;
+use agentloft_protocol::{HomeDecl, HomeFile, PluginId, TerminalId};
 use common::*;
 use serde_json::{Value, json};
 
@@ -77,11 +79,23 @@ async fn the_backend_cannot_read_home_auth() {
     let work = folder.0.join("work");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join("inside.txt"), "hi").unwrap();
-    // An agent's home as core leaves it: a copied sign-in and a config, under the data folder.
-    let home = d.data.join("agents/a.tool/homes/1");
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("auth.json"), "{\"token\": \"home-secret\"}").unwrap();
-    std::fs::write(home.join("config.toml"), "token = \"home-secret\"\n").unwrap();
+    // An agent's home as core builds it, under the data folder: the sign-in linked to the person's own file, a
+    // config copied with the adapter's TOML merged in, and the adapter's own file.
+    let person = folder.0.join("person");
+    std::fs::create_dir_all(person.join(".tool")).unwrap();
+    std::fs::write(person.join(".tool/auth.json"), "{\"token\": \"home-secret\"}").unwrap();
+    std::fs::write(person.join(".tool/config.toml"), "token = \"home-secret\"\n").unwrap();
+    let decl = HomeDecl {
+        env: "TOOL_HOME".into(),
+        link: vec!["~/.tool/auth.json".into()],
+        copy: vec!["~/.tool/config.toml".into()],
+        skills: None,
+    };
+    let files = [HomeFile { name: "notes.txt".into(), text: "home-secret".into() }];
+    let adapter = PluginId("a.tool".into());
+    let built = home::build(&d.data, &adapter, TerminalId(1), &decl, false, &person, &files, None).unwrap();
+    let home = built.path;
+    assert!(home.starts_with(&d.data));
     std::os::unix::fs::symlink(&home, work.join("agent-home")).unwrap();
 
     let mut owner = plugins::owner(&d).await;
@@ -96,7 +110,7 @@ async fn the_backend_cannot_read_home_auth() {
     assert_eq!(read["result"]["bytes"]["utf8"], "hi", "{read}");
 
     let mut tries = Vec::new();
-    for name in ["auth.json", "config.toml"] {
+    for name in ["auth.json", "config.toml", "notes.txt"] {
         let path = home.join(name).display().to_string();
         tries.push(("files.readOutside", json!([path])));
         tries.push(("deno.read", json!([path])));
