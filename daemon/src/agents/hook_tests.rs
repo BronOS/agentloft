@@ -165,6 +165,48 @@ async fn hooks_replay_in_order_after_the_adapter_returns() {
     assert!(r.agents.lock().tabs[&T].hold.is_some(), "held again once back");
 }
 
+/// The gate re-arms on the adapter's own busy then waiting, the replayed ones too: after the adapter crashes mid-turn
+/// (on the busy hook, or on the waiting one with the busy heard before), the replay's end tells the gate busy then
+/// waiting as the adapter's report, so a text queued meanwhile is delivered.
+#[tokio::test(start_paused = true)]
+async fn a_replay_re_arms_the_gate() {
+    // The gate's rule: after a delivery it re-arms on the adapter's busy, then its waiting.
+    let armed = |reports: &[(TerminalId, u32, Effective)]| {
+        let (mut armed, mut busy) = (false, false);
+        for (_, _, e) in reports.iter().filter(|(_, _, e)| e.adapter_report) {
+            match e.status {
+                AgentStatus::Busy => (armed, busy) = (false, true),
+                AgentStatus::Waiting if busy => (armed, busy) = (true, false),
+                _ => {}
+            }
+        }
+        armed
+    };
+    for crash_on in ["submit", "stop"] {
+        let r = rig();
+        r.agents.started(T, 1, &claim("a.one", "one"));
+        let crashed = Arc::new(AtomicBool::new(false));
+        let c = crashed.clone();
+        r.on(move |g| {
+            if g.event == crash_on && !c.swap(true, Ordering::SeqCst) {
+                return Act::Exit(1);
+            }
+            let status = if g.event == "submit" { "busy" } else { "waiting" };
+            Act::Reply(Ok(json!({ "status": status })))
+        });
+        r.agents.hook(T, None, hook("submit", None));
+        if crash_on == "stop" {
+            r.until("busy", |r| r.shows(1).0 == AgentStatus::Busy).await;
+        }
+        r.agents.hook(T, None, hook("stop", None));
+        r.until(&format!("{crash_on}: replayed"), |r| r.events().len() == 3 && r.shows(1).0 == AgentStatus::Waiting)
+            .await;
+        r.settle().await;
+        let reports = r.gate.reports.lock().unwrap().clone();
+        assert!(armed(&reports), "{crash_on}: the gate re-arms: {reports:?}");
+    }
+}
+
 /// `aloft hook` is answered at once: an adapter that never answers holds up nothing but its own queue, one hook at a
 /// time, each tried twice within core's limit and then dropped with a line in its log.
 #[tokio::test(start_paused = true)]

@@ -199,6 +199,8 @@ pub(super) struct Tab {
     pub(super) ended: bool,
     pub(super) timed_out: bool,
     pub(super) replaying: bool,
+    /// A replayed answer said busy: the replay's end tells the gate so, before what the tab shows.
+    pub(super) replay_busy: bool,
     pub(super) queue: Queue,
     pub(super) hold: Option<HoldGuard>,
 }
@@ -401,6 +403,7 @@ impl Agents {
             ended: false,
             timed_out: false,
             replaying: false,
+            replay_busy: false,
             queue: Queue::default(),
             hold,
         };
@@ -557,7 +560,7 @@ impl Agents {
                 match ready {
                     Readiness::Off if moved => {
                         tab.queue.clear();
-                        tab.replaying = false;
+                        (tab.replaying, tab.replay_busy) = (false, false);
                         holds.extend(tab.hold.take());
                         off.push(*id);
                     }
