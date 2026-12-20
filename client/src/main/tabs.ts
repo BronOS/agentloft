@@ -10,6 +10,7 @@ import type { StatusName } from '../ui/kit.tsx'
 export function tabStatus(t: TabInfo): { st: StatusName; label: string } | null {
   switch (t.state.kind) {
     case 'running':
+    case 'resuming':
       return null
     case 'exited':
       return { st: 'exited', label: t.state.code === null ? 'exited' : `exited with code ${t.state.code}` }

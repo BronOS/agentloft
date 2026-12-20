@@ -14,7 +14,7 @@ export function setBy(tab: TabInfo, tabs: ReadonlyMap<number, TabInfo>): string 
   const by = tab.frame?.by
   if (by?.kind !== 'agent') return null
   const opener = tabs.get(by.terminal)
-  return opener?.agent ?? opener?.title ?? 'an agent'
+  return opener?.agent?.label ?? opener?.title ?? 'an agent'
 }
 
 /** The buttons an opener put in a terminal's frame; each press goes back to it. A guest gets none. */

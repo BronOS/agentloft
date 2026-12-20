@@ -97,7 +97,13 @@ describe('a shortcut tells its other devices', () => {
 const agents: AgentInfo[] = [
   {
     id: 'claude',
+    plugin: 'agentloft.claude',
     label: 'Claude',
+    mark: 'C',
+    state: 'ready',
+    refuses: [],
+    isolated: true,
+    replies: true,
     efforts: [
       { id: 'default', label: 'Default' },
       { id: 'high', label: 'High' },
