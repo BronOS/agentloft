@@ -416,6 +416,7 @@ registry! {
         crate::plugin::ViewDecl,
         crate::plugin::ActionPlace,
         crate::plugin::ActionTargetKind,
+        crate::plugin::ActionOnly,
         crate::plugin::ActionDecl,
         crate::plugin::CommandCaller,
         crate::plugin::CommandDecl,

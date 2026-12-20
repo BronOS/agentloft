@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
-    Access, ActionPlace, AgentDecl, CORE_COMMANDS, Field, FieldType, Manifest, PluginScope, ViewHost, since::since,
+    Access, ActionOnly, ActionPlace, ActionTargetKind, AgentDecl, CORE_COMMANDS, Field, FieldType, Manifest,
+    PluginScope, ViewHost, since::since,
 };
 
 /// Where the manifest comes from, for the rules that depend on it.
@@ -322,6 +323,14 @@ impl Manifest {
             }
             if a.overlay_type.is_some() && a.place != ActionPlace::OverlayToolbar {
                 return err(at, "overlayType only with overlayToolbar");
+            }
+            if let Some(only) = a.only {
+                used.note(&format!("contributes.actions[].only={}", only_name(only)));
+                let terminal_place =
+                    matches!(a.place, ActionPlace::TabMenu | ActionPlace::TerminalHover | ActionPlace::TabSwitch);
+                if !terminal_place || !(a.targets.is_empty() || a.targets.contains(&ActionTargetKind::Terminal)) {
+                    return err(at, "only on a place that shows on terminals, with terminal among its targets");
+                }
             }
         }
         let mut commands = BTreeSet::new();
@@ -752,6 +761,12 @@ fn host_name(h: ViewHost) -> &'static str {
         ViewHost::Tab => "tab",
         ViewHost::Overlay => "overlay",
         ViewHost::Settings => "settings",
+    }
+}
+
+fn only_name(o: ActionOnly) -> &'static str {
+    match o {
+        ActionOnly::AgentReplies => "agentReplies",
     }
 }
 

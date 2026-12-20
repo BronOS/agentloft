@@ -414,3 +414,24 @@ fn two_skills_with_one_folder_name_are_refused() {
     let v = with(minimal(), &["contributes"], json!({ "skills": [{ "dir": "a/review" }, { "dir": "b/write" }] }));
     check(v).unwrap();
 }
+
+#[test]
+fn only_agent_replies_is_for_terminal_places() {
+    let only = |place: &str, targets: Option<Value>| {
+        let mut a = json!({ "id": "latest", "label": "Latest reply", "place": place, "only": "agentReplies" });
+        if let Some(t) = targets {
+            a["targets"] = t;
+        }
+        with(full(), &["contributes", "actions", "0"], a)
+    };
+    for place in ["tabMenu", "terminalHover", "tabSwitch"] {
+        check(only(place, None)).unwrap_or_else(|e| panic!("{place}: {e}"));
+    }
+    check(only("tabMenu", Some(json!(["terminal"])))).unwrap();
+    for (place, targets) in [("palette", None), ("tabMenu", Some(json!(["view"])))] {
+        let e = refused(only(place, targets));
+        assert_eq!(e.field, "contributes.actions[0]", "{e}");
+    }
+    let e = refused(with(full(), &["contributes", "actions", "0", "only"], json!("agents")));
+    assert!(e.message.contains("unknown variant"), "a closed list: {e}");
+}

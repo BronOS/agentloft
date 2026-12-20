@@ -24,6 +24,7 @@ pub const SINCE: &[(&str, &str)] = &[
     ("capabilities.protocol[]=transfers.offer", "1.0"),
     ("capabilities.run", "1.0"),
     ("contributes.actions", "1.0"),
+    ("contributes.actions[].only=agentReplies", "1.0"),
     ("contributes.actions[].overlayType", "1.0"),
     ("contributes.actions[].place=overlayToolbar", "1.0"),
     ("contributes.actions[].place=palette", "1.0"),

@@ -266,6 +266,16 @@ pub enum ActionPlace {
     TabSwitch,
 }
 
+/// Where else an action must be to show: a narrowing, never a widening.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ActionOnly {
+    /// Only on an agent's terminal whose adapter declares `replies`.
+    AgentReplies,
+}
+
 /// The kinds of thing an action may act on.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, schemars::JsonSchema,
@@ -299,6 +309,11 @@ pub struct ActionDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ActionTargetKind>>")]
     pub targets: Vec<ActionTargetKind>,
+    /// Shows only on some of its targets: `agentReplies`, an agent's terminal whose adapter declares `replies`
+    /// (`tabMenu`, `terminalHover` and `tabSwitch` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub only: Option<ActionOnly>,
 }
 
 /// Who may run a plugin's command.
