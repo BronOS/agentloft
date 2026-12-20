@@ -153,7 +153,153 @@ const state = await view.request({ q: 'state' })
   only on the person's click there.
 - **Bytes**: `view.blobs.put` uploads up to 64 MiB for the backend's `ctx.blobs.get`; `view.blobUrl(ref)` is a URL an
   `<img>` can show.
-- `view.sendToAgent` exists and answers `unavailable`: agents come in a later version.
+- **Send to agent**: `view.sendToAgent({ text?, to? })` opens the person's own "Send to agent" popover, where they
+  pick the agent and press Send. It resolves when they press it and rejects `cancelled` when they close the popover
+  (`limited` past 5 opens a minute). What became of the text reaches the backend (`ctx.views.onSendOutcome`, else
+  `ctx.agents.onSendOutcome`; see Agents), never the page's promise. Without `text`, the daemon asks the backend's
+  `ctx.views.onSendText(view, …)` for it, under a send id it minted, and the popover shows it read only. `to` only
+  picks the first agent shown; one the person cannot pick is ignored.
+
+## Agents
+
+A plugin with the right `agents.read`, `agents.open` or `agents.send` (approved as "See your agents…", "Start agents
+in your projects", "Type instructions into your agents") drives agents through `ctx.agents`:
+
+```ts
+const [qa] = await ctx.agents.kinds()                        // what can start: agent, label, mark, state, models
+const tab = await ctx.agents.open({ agent: 'claude', project })
+const sent = await ctx.agents.send(tab.terminal, 'Run the tests and fix what fails.')
+const outcome = await sent.outcome                          // { outcome: 'delivered' | 'dropped' | 'refused', reason? }
+```
+
+- **`list` and `watch`** show the agents in the projects the plugin reaches: agent, label, mark, model, effort,
+  status, how many texts wait, and whether it is isolated. Never a session id.
+- **Statuses** are `starting`, `busy`, `waiting`, `needsYou`, `exited` and `unknown`, and the list may grow: read a
+  status you do not know as `unknown`.
+- **A send goes through core's gate.** It goes in only while the agent is `waiting`, its prompt holds no text the
+  person is typing, and its terminal takes a bracketed paste; until then it waits, at most 16 texts a terminal from
+  every sender together. It is refused at once when the terminal is not an agent you reach (`notAnAgent`, the one
+  answer for unknown, unreachable and unclaimed), when its first character after spaces is `/`, `!`, `#`, `&` or one
+  the adapter adds (`prefix`), when it holds a control character other than tab, LF and CR (`control`), or when it is
+  over 64 KiB, the queue is full or the plugin sent 30 in the last minute, refusals counted (`limited`). An empty text
+  is `badParams`. `send` rejects only when the call itself fails: a refusal is an outcome, with an id like any other.
+- **Dropped** texts say why: `closed` (the tab closed or the program ended), `cleared` (the person cleared the queue),
+  `cancelled` (`handle.cancel()` or the person's "Don't send"), `adapterOff` (the agent's adapter was turned off),
+  `senderGone` (your plugin was turned off or lost `agents.send`).
+- **Each outcome arrives at most once.** It goes to the live handle if there is one; else, for a text a view's popover
+  sent, to `ctx.views.onSendOutcome(view, …)`; else to `ctx.agents.onSendOutcome` (one handler a plugin; a second
+  registration throws); with none registered it is lost. The daemon delivers it as a call that starts your backend if it
+  idled out, and never retries it: if that call fails (the backend crashed, the deadline passed), the outcome is lost. A
+  plugin that is off gets none. Keep what you need to act on an outcome in `ctx.storage`, keyed by the send id, not in
+  memory.
+- **`latestReply(terminal)`** is the agent's last answer as Markdown, from its adapter, or `null`.
+- **An agent running your command** arrives as `From` with principal `agent` and its terminal. When the agent was
+  started from a guest's work, `from.guest` is set for the agent's whole life: treat the call as that guest's.
+
+## Writing an adapter
+
+An adapter is an app-scoped plugin that tells agentloft how to start one coding agent's CLI and what its hooks mean.
+Core does the rest the same way for every agent: the status tabs show, the send gate, `aloft hook`, the skill
+folders, the agent's home and who may do what (ADR 0033). The bundled `agentloft.claude` and `agentloft.codex`
+(`bundled/`) and QA's `plugins/test.agent` are complete examples.
+
+**The manifest** adds `contributes.agent`, and the CLI goes in `capabilities.run`:
+
+```jsonc
+"scope": "app",
+"capabilities": { "run": ["mycli"] },
+"contributes": {
+  "agent": {
+    "id": "mycli",            // [a-z][a-z0-9-]{0,31}, unique among the adapters that are on
+    "label": "My CLI",        // at most 40 characters
+    "mark": "M",              // one grapheme: the agent's glyph in menus and tabs
+    "refuses": ["$"],         // up to 8 more one-character prefixes core refuses (never fewer than / ! # &)
+    "isolated": true,         // it has an isolated mode (below)
+    "replies": true,          // it answers latestReply
+    "home": {                 // a home core builds for each terminal (below)
+      "env": "MYCLI_HOME", "link": ["~/.mycli/auth.json"], "copy": ["~/.mycli/config.toml"], "skills": "skills"
+    }
+  }
+}
+```
+
+The approval says the adapter "starts mycli as you, with settings it chooses", and, with a home, "reads your
+~/.mycli/auth.json (linked) and ~/.mycli/config.toml (copied)". An update that adds a home path or a skill asks again.
+
+**The backend** answers five calls, and a sixth if `replies` is set:
+
+```ts
+export default definePlugin({
+  agent: {
+    detect: async () => ({ installed: true, version: '2.1.0', signedIn: true, models, efforts }),
+    launch: (input) => ({ argv: ['mycli', '--session', id, ...hooks(input.hook)], sessionId: id }),
+    resume: (input) => ({ argv: ['mycli', 'resume', input.sessionId, ...hooks(input.hook)] }),
+    onHook: ({ event, payload }) => ({ status: statusOf(event, payload) }),
+    trusted: () => false,
+    latestReply: async ({ terminal, sessionId }) => storedReply(terminal, sessionId),
+  },
+})
+```
+
+- **`detect`** (10 s) says whether the CLI is installed and signed in, its version, and the models and efforts to
+  offer; `unusable: '<words>'` marks it failed with your words (a flag it needs is missing). Core keeps the answer and
+  asks again at daemon start, on enable, on a settings save and on "Check again"; a start never waits for it. "Default"
+  comes first in every list by itself, and a start may name only what your last answer listed.
+- **`launch` and `resume`** (10 s) return the command line: `argv` (program first, one of your `run` entries), and
+  optionally `env`, `sessionId`, `title` and `homeFiles`. The input names the project, folder, terminal, `model`,
+  `effort`, `isolated`, `skills` (a folder to give the CLI, absent when isolated or empty), `home` (the folder core is
+  about to build) and `hook`, the argv of `aloft hook`: wire your CLI's hooks to run it with the event name appended,
+  each with a short timeout of its own (the bundled adapters give 5 s), quoted for a shell if the CLI runs hooks
+  through one. A resume is never told a model or an effort. Core refuses, naming what it refused: a program not in
+  `run`; more than 256 arguments or 128 KiB, or a NUL; an env name a plugin's program may not set (`PATH`, `LD_*`,
+  `DYLD_*`, `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; `--dangerously-skip-permissions`,
+  `--dangerously-bypass-approvals-and-sandbox` and `--dangerously-bypass-hook-trust` anywhere; a session id that is
+  not `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Your env goes to the agent's terminal only, never to the store or a log.
+  Core adds `PATH` (the login shell's), the home's variable and the terminal's token.
+- **`onHook`** gets `{ event, payload?, cut?, terminal, sessionId?, project }` and answers `{ status?, sessionId?,
+  title? }`, in 1.5 s; a throw or a timeout answers nothing. Report only `busy`, `waiting` or `needsYou`: `starting`,
+  `exited` and `unknown` are core's. There is no text in the answer, and `aloft hook` prints nothing, so a hook is never
+  a way to write into the agent. `cut` means the payload was over 1 MiB and was left out; the event still counts.
+  Ignore a subagent's events if your CLI sends them.
+- **`trusted(folder)`** (2 s) says whether the agent's own config trusts the folder. It is asked only before an isolated
+  start; anything but `true` refuses it. If your plugin cannot read the CLI's config (dot files and folders under the
+  home are outside every plugin's reach), answer `false`.
+- **`latestReply`** (5 s) answers `{ markdown, at, turnId }` or `null`. Keep the last reply from your Stop hook's
+  payload in `ctx.storage`, keyed by terminal, with its session id; there is no transcript to read.
+- **Isolated mode** is for a guest's work: no write tools, none of the person's MCP servers or settings, no skills.
+  Check every flag it needs in your CLI's `--help` before you use it.
+- **A version gate** helps: run `--help` once per program path and version, cache it in `ctx.storage`, and refuse
+  with the missing flag's name (the bundled adapters fail `detect` with `unusable`).
+
+**The home**, when your CLI reads its config from one folder: core builds it per terminal under
+`<data>/agents/<adapter>/homes/<terminal>/`, outside your plugin's reach, and points `env` at it. Each `link` is a link
+to the person's file; each `copy` is that file byte for byte (a regular file of at most 1 MiB); `skills` names the
+subfolder that gets the skill folder. An isolated run gets the links only. `homeFiles` (`{ name, text }`, at most 16
+and 256 KiB, relative names of at most 3 parts) add to it: a linked name is refused; a copied `.toml` is merged as TOML
+(your value wins on a key; a copy that does not parse refuses the start, with words for the person); another copied
+name gets your text appended; any other name is created, 0600. Core re-makes only these names at each start and
+keeps what the CLI writes there, so its sessions survive a resume; the home goes when the tab closes. `input.home`
+gives you the path before it is built, for config that must name it.
+
+**Skills**: core copies the `SKILL.md` folders of the plugins on in the project into one folder per adapter and
+project (`<hash>/agentloft/skills/<plugin>.<skill>/`) and passes it as `input.skills`. Give it to your CLI as it takes
+plugins or skills. Never write into the person's `~/.<cli>` or the project's own agent folder.
+
+**Testing**: never run the real CLI in a test. Run a stand-in for it: `testkit/stand-in-agent` plays Claude
+(`--as claude`), Codex (`--as codex`) or a plain agent for `test.agent`, with recorded `--help` texts and hook
+payloads. Keep the pure part (argv, the hook map, `--help` parsing) in a module of its own and test it with `deno
+test`; drive the rest through a daemon with the stand-in on its PATH.
+
+**Known limits** (Step 3.4):
+- Queued texts are kept in memory only: a daemon restart loses them, with no outcome.
+- Core's `busy` after a delivery holds until your adapter reports again. A paste that starts no turn leaves the tab
+  busy, with its queue shown and "Don't send them"; nothing times it out.
+- After a Stop that fired while the daemon was down, `latestReply` is `null` until the next turn.
+- Codex asks its trust question at each start for a folder the person never trusted in their own Codex: the answer
+  lands in the home's `config.toml`, which core re-makes.
+- An isolated Claude runs with `--restricted`, which ignores the person's settings: if they reach models only through
+  their settings (a gateway), an isolated Claude cannot.
+- The bundled adapters answer `trusted` with `false`, so every isolated start is refused with them.
 
 ## Versions
 

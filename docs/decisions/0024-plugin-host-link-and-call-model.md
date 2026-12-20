@@ -1,7 +1,8 @@
 # 0024. A plugin host talks over its own pipes, as a principal of the one router
 
-Status: accepted (2026-12-17, Step 3.3 design). Refines ADR 0011: a
-plugin host has no token, its children do; "guest-originated" is carried as a cause, and a cause is cooperative.
+Status: accepted (2026-12-17, Step 3.3 design). Refines ADR 0011: a plugin host has no token, its children do;
+"guest-originated" is carried as a cause, and a cause is cooperative. Amended by ADR 0034: an agent started from a
+guest's work carries that guest's cause for the terminal's life.
 
 ## Context
 Foundations said a plugin backend is a Deno child of the daemon that "asks", and that every transport sits under one
