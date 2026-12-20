@@ -61,8 +61,13 @@ describe('agent notices', () => {
     ])
   })
 
+  it('says nothing aloud: only “needs you” is announced', () => {
+    render(<AgentNotes {...base({ why: 'adapterFailed', queued: 1 })} />)
+    expect(document.querySelector('[role="alert"], [role="status"], [aria-live]')).toBeNull()
+  })
+
   it('every reason the daemon gives has words, and one it does not know shows nothing', () => {
-    for (const why of ['noAdapter', 'adapterOff', 'adapterRestarting', 'adapterFailed', 'noStatusYet', 'resuming', 'resumeFailed', 'noSession', 'startFailed', 'guestStarted']) {
+    for (const why of ['noAdapter', 'replaying', 'adapterOff', 'adapterRestarting', 'adapterFailed', 'noStatusYet', 'resuming', 'resumeFailed', 'noSession', 'startFailed', 'guestStarted']) {
       const { container, unmount } = render(<AgentNotes {...base({ why })} />)
       expect(container.textContent, why).not.toBe('')
       unmount()

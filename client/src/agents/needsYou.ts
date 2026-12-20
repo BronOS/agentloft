@@ -28,6 +28,7 @@ export class NeedsYouWatch {
   /** The tabs as they are now. The first call only learns them: what needed the person before is not news. */
   update(tabs: readonly NeedsTab[]): void {
     const known = this.#known
+    if (!known && !tabs.length) return
     this.#known = new Map(tabs.map((t) => [t.terminal, t.needs]))
     if (!known) return
     for (const t of tabs) {
@@ -36,6 +37,12 @@ export class NeedsYouWatch {
     }
     for (const id of this.#pending.keys()) if (!this.#known.has(id)) this.#pending.delete(id)
     if (this.#pending.size && !this.#timer) this.#timer = setTimeout(() => this.#flush(), NEEDS_YOU_PAUSE_MS)
+  }
+
+  /** The connection dropped: the next tabs seen are learnt again, not news. An empty list is not learnt. */
+  reset(): void {
+    this.close()
+    this.#known = null
   }
 
   close(): void {

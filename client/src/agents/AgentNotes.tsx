@@ -1,6 +1,6 @@
 // The notices above an agent's terminal, never over it: why its status is what it is, and the way out. The daemon
 // says why (a reason name); the words are the window's. A reason this window does not know shows nothing: the status
-// mark still says it.
+// mark still says it. They are quiet: a screen reader hears only "needs you", from the window's one live region.
 
 import type { ReactNode } from 'react'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
@@ -59,6 +59,8 @@ function why(p: AgentNotesProps): Note | null {
       return { tone: 'warn', title: `No plugin runs ${A} here`, text: `${T} keeps running, but agentloft cannot tell what it is doing and sends it nothing.`, actions: [{ label: 'Find it in Plugins', onClick: a.findPlugin }] }
     case 'adapterOff':
       return { tone: 'off', title: `The ${A} plugin is off in ${p.project}`, text: `${T} keeps running, but agentloft cannot tell what it is doing and sends it nothing.`, actions: [{ label: `Turn ${A} on here`, primary: true, onClick: a.turnOn }] }
+    case 'replaying':
+      return { tone: 'info', icon: 'refresh', title: `${A}’s plugin is catching up`, text: 'It reads what happened while it was down. Nothing is sent until then.' }
     case 'adapterRestarting':
       return { tone: 'info', icon: 'refresh', title: `${A}’s plugin is restarting`, text: 'The status comes back when it is up. Nothing is sent until then.' }
     case 'adapterFailed':
@@ -146,7 +148,7 @@ export function AgentNotes(p: AgentNotesProps): ReactNode {
     <div className="tstrips">
       {notes.map((n) => (
         <div key={n.title} className="tstrip">
-          <Notice tone={n.tone} {...(n.icon ? { icon: n.icon } : {})} title={n.title} actions={n.actions ?? []}>
+          <Notice quiet tone={n.tone} {...(n.icon ? { icon: n.icon } : {})} title={n.title} actions={n.actions ?? []}>
             {n.text}
           </Notice>
         </div>

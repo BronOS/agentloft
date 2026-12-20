@@ -69,6 +69,17 @@ describe('needs you, said once', () => {
     expect(said).toEqual([])
   })
 
+  it('learns the tabs again after a reconnect instead of saying them all again', () => {
+    const said: string[] = []
+    const w = new NeedsYouWatch((s) => said.push(s))
+    w.update([tab(1, 'webhooks', false)])
+    w.reset()
+    w.update([])
+    w.update([tab(1, 'webhooks', true)])
+    vi.advanceTimersByTime(3000)
+    expect(said).toEqual([])
+  })
+
   it('names three or more with commas', () => {
     expect(sayNeeds(['a', 'b', 'c'])).toBe('a, b and c need you')
   })

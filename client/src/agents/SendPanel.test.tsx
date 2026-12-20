@@ -98,7 +98,7 @@ describe('no agent here', () => {
 })
 
 describe('the outcome', () => {
-  const sent = { ...base, sentTo: 1 }
+  const sent = { ...base, sent: targets[0]! }
   it('waits with Don’t send', () => {
     const onDontSend = vi.fn()
     render(<SendPanel {...sent} outcome={{ kind: 'waiting' }} onDontSend={onDontSend} />)
@@ -122,6 +122,37 @@ describe('the outcome', () => {
     expect(screen.getByRole('status').textContent).toContain('webhooks closed before it was waiting.')
     rerender(<SendPanel {...sent} outcome={{ kind: 'dropped', reason: 'somethingNew' }} />)
     expect(screen.getByRole('status').textContent).toContain('Dropped: not sent')
+  })
+})
+
+describe('a panel left open', () => {
+  it('still tells the outcome when the agent it went to has closed', () => {
+    render(<SendPanel {...base} targets={targets.slice(1)} sent={targets[0]!} outcome={{ kind: 'dropped', reason: 'closed' }} />)
+    expect(screen.getByRole('status').textContent).toContain('webhooks closed before it was waiting.')
+    expect(screen.queryByRole('radio')).toBeNull()
+  })
+
+  it('arms Send a second after the text arrives, not after the panel opened', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<SendPanel {...base} text={null} onSend={onSend} />)
+    act(() => vi.advanceTimersByTime(3000))
+    rerender(<SendPanel {...base} onSend={onSend} />)
+    const send = screen.getByRole('button', { name: /^Send to/ })
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(send)
+    expect(onSend).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(send)
+    expect(onSend).toHaveBeenCalledWith(1)
+  })
+
+  it('moves to the next agent that can take it when the picked one exits', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<SendPanel {...base} onSend={onSend} />)
+    act(() => vi.advanceTimersByTime(1000))
+    rerender(<SendPanel {...base} targets={[t(1, 'webhooks', 'exited'), ...targets.slice(1)]} onSend={onSend} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' }))
+    expect(onSend).toHaveBeenCalledWith(2)
   })
 })
 

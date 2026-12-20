@@ -91,8 +91,8 @@ export interface SendPanelProps {
   targets: readonly SendTarget[]
   /** The page's `to`, or the agent this window sent to last: only a preselection the person can change. */
   preselect?: number | null
-  /** Set once Send was pressed. */
-  sentTo?: number | null
+  /** The agent as it was when Send was pressed: its outcome still reads after its tab has gone. */
+  sent?: SendTarget | null
   outcome: SendOutcome | null
   /** "Start Claude Code": the default entry, offered when no agent is here. */
   startLabel?: string | null
@@ -106,15 +106,20 @@ export interface SendPanelProps {
 export function SendPanel(p: SendPanelProps): ReactNode {
   const id = useId()
   const ordered = orderTargets(p.targets, p.preselect)
-  const first = ordered.find((x) => canTake(x.status)) ?? null
-  const [to, setTo] = useState<number | null>(first?.terminal ?? null)
+  // The person's pick while it can take the text; else the first that can, so an agent exiting under the panel
+  // never leaves Send waiting on it.
+  const [picked, setPicked] = useState<number | null>(null)
+  const chosen = ordered.find((x) => x.terminal === picked && canTake(x.status)) ?? ordered.find((x) => canTake(x.status)) ?? null
+  // The second starts when the text is shown, so a text that comes late cannot be sent the moment it appears.
+  const shown = p.text !== null
   const [armed, setArmed] = useState(false)
   useEffect(() => {
+    setArmed(false)
+    if (!shown) return
     const timer = setTimeout(() => setArmed(true), ARM_MS)
     return () => clearTimeout(timer)
-  }, [])
-  const chosen = p.targets.find((x) => x.terminal === (p.sentTo ?? to)) ?? null
-  const ready = armed && p.text !== null && chosen !== null && canTake(chosen.status)
+  }, [shown])
+  const ready = armed && shown && chosen !== null
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -148,12 +153,13 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   )
 
   let body: ReactNode
-  if (p.outcome && chosen) {
-    const T = chosen.title
+  if (p.outcome && p.sent) {
+    const T = p.sent.title
+    const now = p.targets.find((x) => x.terminal === p.sent!.terminal) ?? p.sent
     const o = p.outcome
     const out =
       o.kind === 'waiting'
-        ? { mark: <Status st={chosen.status} label={STATUS_WORDS[chosen.status]} />, head: `Waiting: ${T} is ${chosen.status === 'needs-you' ? 'waiting for an answer from you' : 'working'}`, why: `The text goes in when ${T} waits for you, never into your typing. You can close this: ${p.plugin} hears what happens.` }
+        ? { mark: <Status st={now.status} label={STATUS_WORDS[now.status]} />, head: `Waiting: ${T} is ${now.status === 'needs-you' ? 'waiting for an answer from you' : 'working'}`, why: `The text goes in when ${T} waits for you, never into your typing. You can close this: ${p.plugin} hears what happens.` }
         : o.kind === 'delivered'
           ? { mark: <span className="ok"><Icon name="check" /></span>, head: `Delivered to ${T} at ${hhmm(o.at)}`, why: `${p.plugin} was told.` }
           : o.kind === 'dropped'
@@ -216,7 +222,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
           <div className="sp-list">
             {ordered.map((x) => (
               <label key={x.terminal} className="sp-row">
-                <input type="radio" name={`${id}-to`} value={x.terminal} checked={x.terminal === to} disabled={!canTake(x.status)} onChange={() => setTo(x.terminal)} />
+                <input type="radio" name={`${id}-to`} value={x.terminal} checked={x.terminal === chosen?.terminal} disabled={!canTake(x.status)} onChange={() => setPicked(x.terminal)} />
                 <Status st={x.status} label={STATUS_WORDS[x.status]} />
                 <AgentMark glyph={x.mark} />
                 <span className="t">
