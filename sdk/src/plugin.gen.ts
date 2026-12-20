@@ -233,6 +233,8 @@ export type ActionPlace = "tabMenu" | "terminalHover" | "viewFrame" | "overlayTo
 
 export type ActionTargetKind = "terminal" | "view" | "overlay" | "project";
 
+export type ActionOnly = "agentReplies";
+
 export type ActionDecl = { id: string, label: string, icon?: CoreIcon, place: ActionPlace, 
 /**
  * For `viewFrame`: which of its own views.
@@ -245,7 +247,12 @@ overlayType?: string,
 /**
  * What it acts on; absent, what its place implies.
  */
-targets?: Array<ActionTargetKind>, };
+targets?: Array<ActionTargetKind>, 
+/**
+ * Shows only on some of its targets: `agentReplies`, an agent's terminal whose adapter declares `replies`
+ * (`tabMenu`, `terminalHover` and `tabSwitch` only).
+ */
+only?: ActionOnly, };
 
 export type CommandCaller = "agent" | "localShell" | "plugin" | "owner";
 

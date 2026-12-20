@@ -141,6 +141,17 @@
         "label": {
           "type": "string"
         },
+        "only": {
+          "description": "Shows only on some of its targets: `agentReplies`, an agent's terminal whose adapter declares `replies`\n(`tabMenu`, `terminalHover` and `tabSwitch` only).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionOnly"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "overlayType": {
           "description": "For `overlayToolbar`: overlays of this type, opened by any plugin allowed to.",
           "type": [
@@ -171,6 +182,16 @@
         "id",
         "label",
         "place"
+      ]
+    },
+    "ActionOnly": {
+      "description": "Where else an action must be to show: a narrowing, never a widening.",
+      "oneOf": [
+        {
+          "description": "Only on an agent's terminal whose adapter declares `replies`.",
+          "type": "string",
+          "const": "agentReplies"
+        }
       ]
     },
     "ActionPlace": {

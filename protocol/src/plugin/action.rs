@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{ActionPlace, PlacementId, PluginId, SubId, project_target};
+use super::{ActionOnly, ActionPlace, PlacementId, PluginId, SubId, project_target};
 use crate::capability::Target;
 use crate::methods::{CoreIcon, Empty, ProjectId, TerminalId};
 
@@ -74,6 +74,10 @@ pub struct ActionInfo {
     #[ts(optional)]
     pub icon: Option<CoreIcon>,
     pub targets: Vec<ActionTargetState>,
+    /// The manifest's `only`: the client shows the action only on the targets it names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub only: Option<ActionOnly>,
 }
 
 // ---- owner side --------------------------------------------------------------------------------------------
