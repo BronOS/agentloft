@@ -12,12 +12,20 @@ aloft) that records every hook payload, and drives a few tiny turns (a cheap mod
     <out>/fixtures/       the recorded hook payloads, --help, --version and model list texts
     <out>/screens/        each session's raw terminal output (private: may show your account; never commit)
 
+Run it in a terminal of your own: its questions read /dev/tty.
+
 What it touches outside <out>:
   - Claude runs with your real HOME, only additive flags, and --setting-sources project (your own hooks and
-    settings stay out). Answering its trust question for the throwaway folder adds that folder to ~/.claude.json.
-  - Codex runs in throwaway CODEX_HOME folders. Their config.toml is a byte-for-byte copy of ~/.codex/config.toml
-    plus agentloft's tables; their auth.json is a link to yours. Before the first Codex step that signs in through
-    that link it asks you: a token refresh through the link may sign your own codex out (then run codex login).
+    settings stay out). It leaves, in your real HOME: a trust entry for the throwaway folder in ~/.claude.json,
+    the sessions' transcripts under ~/.claude/projects/<the throwaway folder's name>, and their prompts in
+    ~/.claude/history.jsonl.
+  - Codex runs only in throwaway CODEX_HOME folders. Their config.toml is a byte-for-byte copy of
+    ~/.codex/config.toml plus agentloft's tables; only your own hooks' keys are never trusted there. The first
+    commands (--help, debug models, the app-server schema, the hook list) run without your sign-in. Before the
+    first step that signs in, through a link to your ~/.codex/auth.json, it asks you: a token refresh through the
+    link may sign your own codex out (then run codex login). At the end the links are removed.
+  - Answering a permission prompt: only the script's own probe command is approved; any other is refused (Esc)
+    and reported as a FAIL.
 
 --claude-bin and --codex-bin point at another program (a stand-in), to test this script itself.
 """
@@ -165,7 +173,10 @@ class Report:
         self.save()
 
     def save(self):
-        lines = ["# check-agent-clis report", "", "Started %s on %s." % (STARTED, sys.platform), ""]
+        lines = ["# check-agent-clis report", "", "Started %s on %s." % (STARTED, sys.platform), "",
+                 "screens/ (each session's raw terminal output) is private: it may show your account, your",
+                 "own hooks and paths. It is never shared or committed; send report.md, facts.json and fixtures/.",
+                 ""]
         lines += ["- **%s** %s%s" % (s["status"], s["name"], (": " + s["detail"]) if s["detail"] else "")
                   for s in self.steps]
         write(os.path.join(self.out, "report.md"), "\n".join(lines) + "\n")
@@ -224,10 +235,38 @@ QUERIES = [
 PASTE_ON, PASTE_OFF = b"\x1b[?2004h", b"\x1b[?2004l"
 
 
+# What a permission prompt was refused for: reported at the end as a FAIL.
+REFUSED = []
+# The tools whose dialog a step drives itself: their prompt is left alone.
+DIALOG_TOOLS = ("AskUserQuestion", "ExitPlanMode")
+PROBE = {"path": None}
+SHELL_SIGNS = re.compile(r"[;&|\x60$<>()\n\\]")
+
+
+def permission_verdict(payload):
+    """allow: the script's own probe command, alone; leave: a dialog tool a step answers; refuse: anything else."""
+    if payload.get("tool_name") in DIALOG_TOOLS:
+        return "leave"
+    tool_input = payload.get("tool_input")
+    command = None
+    if isinstance(tool_input, dict):
+        command = tool_input.get("command", tool_input.get("cmd"))
+    if isinstance(command, list) and all(isinstance(a, str) for a in command):
+        # ["bash", "-lc", "<line>"] or the program's own argv.
+        command = command[-1] if len(command) == 3 and command[1] in ("-c", "-lc") else " ".join(command)
+    probe = PROBE["path"]
+    if not (probe and isinstance(command, str)):
+        return "refuse"
+    line = command.strip()
+    if line.startswith(probe + " ") and not SHELL_SIGNS.search(line):
+        return "allow"
+    return "refuse"
+
+
 class Session:
     """One CLI in a pseudo-terminal: its output logged, its terminal queries answered, its hook events read from
-    the logger's folder. tick() answers dialogs: the folder trust question once, each permission prompt with the
-    highlighted (first) choice."""
+    the logger's folder. tick() answers dialogs: the folder trust question once; a permission prompt for the
+    script's own probe command with the highlighted (first) choice, any other with Esc (refused and reported)."""
 
     def __init__(self, name, argv, env, cwd, events, screens, rows=40, cols=120):
         self.name = name
@@ -402,11 +441,20 @@ class Session:
             self.trust_answered = True
             time.sleep(0.5)
             self.write(b"\r")
-        for stamp, name, _ in self.event_list():
+        for stamp, name, path in self.event_list():
             if name == "PermissionRequest" and stamp not in self.answered:
                 self.answered.add(stamp)
+                payload, _ = self.load(path)
+                verdict = permission_verdict(payload)
+                if verdict == "leave":
+                    continue
                 time.sleep(0.8)
-                self.write(b"\r")
+                if verdict == "allow":
+                    self.write(b"\r")
+                else:
+                    self.write(b"\x1b")
+                    REFUSED.append("%s: %s %s" % (self.name, payload.get("tool_name"),
+                                                  json.dumps(payload.get("tool_input"))[:120]))
 
     def close(self, keys=None, wait=8):
         if self.closed:
@@ -506,6 +554,7 @@ class Kit:
             os.makedirs(d, exist_ok=True)
         self.hooklog = os.path.join(self.bin, "hooklog")
         self.toolprobe = os.path.join(self.bin, "toolprobe")
+        PROBE["path"] = self.toolprobe
         shebang = "#!%s\n" % sys.executable
         write(self.hooklog, shebang + HOOKLOG_PY.replace("%FACTS%", FACTS_PY), 0o755)
         write(self.toolprobe, shebang + TOOLPROBE_PY.replace("%FACTS%", FACTS_PY), 0o755)
@@ -877,7 +926,9 @@ def hooks_list(exe, home, proj, kit, label, pre=()):
         return hook_entries(answer["result"]), None
     finally:
         srv.close()
-        write(os.path.join(kit.fixtures, "codex", "app-server", label + ".json"), json.dumps(log, indent=1))
+        write(os.path.join(kit.screens, "app-server", label + ".json"), json.dumps(log, indent=1))
+        write(os.path.join(kit.fixtures, "codex", "app-server", label + ".json"),
+              json.dumps(theirs_scrubbed(log, home), indent=1))
 
 
 def codex_hooks_json(kit, events_dir):
@@ -891,8 +942,21 @@ def toml_str(s):
 
 
 def ours(e, home):
-    """Whether a hook entry is one of this home's: by the home's own folder name, however Codex spells the path."""
-    return ("/codex-homes/%s/" % os.path.basename(home)) in json.dumps(e)
+    """Whether a hook entry is one of this home's hooks.json: by its key, which names that file however Codex
+    spells the path (/tmp or /private/tmp). The person's own hooks (their config.toml's inline ones) never match."""
+    key = entry_key(e) or ""
+    return ("/codex-homes/%s/hooks.json:" % os.path.basename(home)) in key
+
+
+def theirs_scrubbed(obj, home):
+    """The answer with every hook entry that is not this home's cut to its trust: their commands stay private."""
+    if isinstance(obj, dict):
+        if ("currentHash" in obj or "current_hash" in obj) and not ours(obj, home):
+            return {"theirs": True, "trustStatus": entry_trust(obj)}
+        return {k: theirs_scrubbed(v, home) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [theirs_scrubbed(v, home) for v in obj]
+    return obj
 
 
 def fragment(entries, home):
@@ -942,13 +1006,36 @@ def auth_refresh_fact(path):
         return None
 
 
+QUIT_OTHERS = ("Quit every other Codex first (the codex CLI, the Codex app or IDE extension, the ChatGPT app's\n"
+               "Codex): two sign-in refreshes at once can sign you out.")
+
+
 def codex_checks(kit, rep, args):
     print("\nCodex", flush=True)
     exe = args.codex_bin or shutil.which("codex")
     if not exe:
         rep.step("codex_installed", "SKIP", "codex is not on PATH")
         return
-    env0 = dict(kit.base_env)
+    print(QUIT_OTHERS, flush=True)
+    user_config = os.path.expanduser("~/.codex/config.toml")
+    user_auth = os.path.expanduser("~/.codex/auth.json")
+    person = b""
+    if os.path.exists(user_config):
+        with open(user_config, "rb") as f:
+            person = f.read()
+
+    def make_home(name, copy=True, link=True):
+        home = os.path.join(kit.work, "codex-homes", name)
+        os.makedirs(home, exist_ok=True)
+        if copy and person:
+            write(os.path.join(home, "config.toml"), person)
+        if link and os.path.exists(user_auth):
+            os.symlink(user_auth, os.path.join(home, "auth.json"))
+        kit.skills(os.path.join(home, "skills"))
+        return home
+
+    # Until the person says yes to the sign-in question, nothing runs with ~/.codex: a home with no auth.json.
+    env0 = dict(kit.base_env, CODEX_HOME=make_home("bare", link=False))
     code, version = run([exe, "--version"], env=env0)
     save_fixture(kit, "codex", "version.txt", version)
     rep.step("codex_installed", "INFO", "%s: %s" % (exe, version.strip()))
@@ -982,10 +1069,9 @@ def codex_checks(kit, rep, args):
         slugs = [m.get("slug") for m in items if isinstance(m, dict) and m.get("slug")]
     except (ValueError, AttributeError):
         pass
-    rep.step("codex_debug_models", "PASS" if slugs else "FAIL",
-             ("%d models: %s" % (len(slugs), ", ".join(slugs[:8]))) if slugs else "exit %s, not JSON" % code)
-    code, _ = run([exe, "login", "status"], env=env0, timeout=20)
-    rep.step("codex_login_status", "INFO", "exit %s" % code)
+    rep.step("codex_debug_models", "PASS" if slugs else "INFO",
+             ("%d models without a sign-in: %s" % (len(slugs), ", ".join(slugs[:8]))) if slugs else
+             "exit %s, not JSON without a sign-in; asked again once signed in" % code)
 
     schema_dir = os.path.join(kit.work, "codex-schema")
     code, _ = run([exe, "app-server", "generate-json-schema", "--out", schema_dir], env=env0, timeout=60)
@@ -1003,28 +1089,6 @@ def codex_checks(kit, rep, args):
                 kept += 1
     rep.step("codex_app_server_schema", "INFO", "exit %s, kept %d files about hooks" % (code, kept))
 
-    model = args.codex_model or next((s for s in slugs if "mini" in s), None)
-    if not model:
-        rep.step("codex_model", "SKIP", "no model with 'mini' in its name; pass --codex-model")
-        return
-    rep.fact("codex.model", model)
-
-    user_config = os.path.expanduser("~/.codex/config.toml")
-    user_auth = os.path.expanduser("~/.codex/auth.json")
-    person = b""
-    if os.path.exists(user_config):
-        with open(user_config, "rb") as f:
-            person = f.read()
-
-    def make_home(name, copy=True, link=True):
-        home = os.path.join(kit.work, "codex-homes", name)
-        os.makedirs(home, exist_ok=True)
-        if copy and person:
-            write(os.path.join(home, "config.toml"), person)
-        if link and os.path.exists(user_auth):
-            os.symlink(user_auth, os.path.join(home, "auth.json"))
-        kit.skills(os.path.join(home, "skills"))
-        return home
 
     def add_config(home, text):
         path = os.path.join(home, "config.toml")
@@ -1053,7 +1117,9 @@ def codex_checks(kit, rep, args):
     else:
         ha_home, hb_home = homes["terminal-a"], homes["terminal-b"]
         mine = [e for e in lists["terminal-a"] if ours(e, ha_home)]
-        rep.fact("codex.hookEntries.a", lists["terminal-a"])
+        # Only counts and ours: the person's own hooks (their commands) stay out of the facts.
+        rep.fact("codex.hookEntries.a", {"entries": len(lists["terminal-a"]), "ours": [
+            {"key": entry_key(e), "event": event_of(e), "trust": entry_trust(e), "hash": entry_hash(e)} for e in mine]})
         rep.step("codex_hooks_list", "PASS" if mine else "FAIL", "%d entries, %d ours; trust before: %s" % (
             len(lists["terminal-a"]), len(mine), sorted({str(entry_trust(e)) for e in mine})))
         keys = [entry_key(e) for e in mine]
@@ -1102,11 +1168,30 @@ def codex_checks(kit, rep, args):
     if not args.yes_auth and not ask(
             "\nThe next Codex steps sign in through a link to your ~/.codex/auth.json. If Codex refreshes its token\n"
             "through that link, your own codex may be signed out, and you would run 'codex login' again.\n"
-            "Go on with the Codex sessions?"):
+            + QUIT_OTHERS + "\nGo on with the Codex sessions?"):
         rep.step("codex_live_sessions", "SKIP", "you chose not to go on")
         return
 
     live = make_home("live")
+    env_live = dict(kit.base_env, CODEX_HOME=live)
+    code, _ = run([exe, "login", "status"], env=env_live, timeout=20)
+    rep.step("codex_login_status", "INFO", "exit %s (through the linked auth.json)" % code)
+    if not slugs:
+        code, models = run([exe, "debug", "models"], env=env_live)
+        save_fixture(kit, "codex", "debug-models-signed-in.txt", models)
+        try:
+            data = json.loads(models)
+            items = data if isinstance(data, list) else data.get("models", [])
+            slugs = [m.get("slug") for m in items if isinstance(m, dict) and m.get("slug")]
+        except (ValueError, AttributeError):
+            pass
+        rep.step("codex_debug_models_signed_in", "PASS" if slugs else "FAIL",
+                 ("%d models: %s" % (len(slugs), ", ".join(slugs[:8]))) if slugs else "exit %s, not JSON" % code)
+    model = args.codex_model or next((s for s in slugs if "mini" in s), None)
+    if not model:
+        rep.step("codex_model", "SKIP", "no model with 'mini' in its name; pass --codex-model")
+        return
+    rep.fact("codex.model", model)
     ev = os.path.join(kit.fixtures, "codex", "main")
     write(os.path.join(live, "hooks.json"), codex_hooks_json(kit, ev))
     entries, _ = hooks_list(exe, live, kit.proj, kit, "hooks-list-live")
@@ -1237,7 +1322,8 @@ def codex_checks(kit, rep, args):
     link = os.path.join(live, "auth.json")
     intact = os.path.islink(link) and os.path.realpath(link) == os.path.realpath(user_auth)
     after = auth_refresh_fact(user_auth)
-    code, _ = run([exe, "login", "status"], env=env0, timeout=20)
+    # The person's own codex, with its own home: is it still signed in?
+    code, _ = run([exe, "login", "status"], env=dict(kit.base_env), timeout=20)
     refreshed = after != refresh_before
     if not intact or (refreshed and code != 0):
         status = "FAIL"
@@ -1256,6 +1342,29 @@ def codex_checks(kit, rep, args):
 STARTED = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def unlink_auth_links(kit, rep):
+    """Removes the links to ~/.codex/auth.json. One Codex replaced with a file may hold the newest sign-in: it stays,
+    with how to put it back."""
+    root = os.path.join(kit.work, "codex-homes")
+    removed, replaced = 0, []
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        p = os.path.join(root, name, "auth.json")
+        if os.path.islink(p):
+            os.unlink(p)
+            removed += 1
+        elif os.path.isfile(p):
+            replaced.append(p)
+    if not removed and not replaced:
+        return
+    for p in replaced:
+        print("\nCodex replaced the link %s with a file: it may hold your newest sign-in. If your own codex is\n"
+              "signed out, put it back: cp %s ~/.codex/auth.json (then delete it)." % (p, shlex.quote(p)), flush=True)
+    rep.step("codex_auth_links_removed", "FAIL" if replaced else "PASS",
+             "%d links removed%s" % (removed, ("; left as files (copy one back to ~/.codex/auth.json if your codex "
+                                               "is signed out, then delete it): " + ", ".join(replaced))
+                                     if replaced else ""))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--only", choices=["claude", "codex"])
@@ -1267,13 +1376,15 @@ def main():
     p.add_argument("--codex-bin", help=argparse.SUPPRESS)
     p.add_argument("--yes-auth", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
-    stand_in = bool(args.claude_bin or args.codex_bin)
+    # Only when every CLI that runs is a stand-in may the checks below be skipped.
+    running = [c for c in ("claude", "codex") if args.only in (None, c)]
+    all_stand_in = all(getattr(args, c + "_bin") for c in running)
     for name in ("AGENTLOFT_TOKEN", "AGENTLOFT_DATA_DIR", "CI"):
-        if os.environ.get(name) and not stand_in:
+        if os.environ.get(name) and not all_stand_in:
             sys.exit("check-agent-clis: %s is set: run this in an ordinary terminal, never in an agentloft "
                      "terminal, a test or CI." % name)
-    if args.yes_auth and not args.codex_bin:
-        sys.exit("check-agent-clis: --yes-auth is only for a stand-in codex")
+    if args.yes_auth and not all_stand_in:
+        sys.exit("check-agent-clis: --yes-auth is only for a run where every CLI is a stand-in")
     out = args.out or "/tmp/agent-cli-check-%s" % datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     os.makedirs(out, mode=0o700)
     out = os.path.realpath(out)
@@ -1294,6 +1405,9 @@ def main():
         rep.step("interrupted", "FAIL", "stopped by Ctrl-C")
     finally:
         kit.sock.close()
+        unlink_auth_links(kit, rep)
+    rep.step("permission_prompts_only_for_the_probe", "FAIL" if REFUSED else "PASS",
+             ("refused: " + "; ".join(REFUSED)) if REFUSED else "every prompt answered was the probe's")
     counts = {}
     for st in rep.steps:
         counts[st["status"]] = counts.get(st["status"], 0) + 1
