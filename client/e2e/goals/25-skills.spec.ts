@@ -149,9 +149,9 @@ test('Claude, through its bundled adapter, gets the skill in a plugin folder age
 test('Codex, through its bundled adapter, gets the skill in its own home, with the person’s sign-in linked', async () => {
   const { t, session } = await started(project, 'codex skilled', 'codex')
   expect(standInFile(daemon, session, 'skills.json')).toEqual(['test.sender.qa-probe'])
-  const home = join(daemon.dataDir, 'agents', 'agentloft.codex', 'homes', String(t))
-  expect(readFileSync(join(home, 'skills', 'test.sender.qa-probe', 'SKILL.md'), 'utf8')).toBe(PROBE_SKILL())
-  expect(readlinkSync(join(home, 'auth.json'))).toBe(join(daemon.home, '.codex', 'auth.json'))
+  const codexHome = join(daemon.dataDir, 'agents', 'agentloft.codex', 'homes', String(t))
+  expect(readFileSync(join(codexHome, 'skills', 'test.sender.qa-probe', 'SKILL.md'), 'utf8')).toBe(PROBE_SKILL())
+  expect(readlinkSync(join(codexHome, 'auth.json'))).toBe(join(daemon.home, '.codex', 'auth.json'))
   expect(standInFile(daemon, await start(other, 'codex no sender', 'codex'), 'skills.json')).toEqual([])
 })
 
