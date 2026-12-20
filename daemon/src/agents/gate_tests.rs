@@ -18,6 +18,8 @@ struct FakeLine {
     paste: AtomicBool,
     draft: AtomicBool,
     changed: Arc<tokio::sync::Notify>,
+    /// What the gate told it of the agent needing the person, in order.
+    answering: Mutex<Vec<bool>>,
 }
 
 impl FakeLine {
@@ -43,6 +45,9 @@ impl Line for FakeLine {
     }
     fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
         self.changed.clone()
+    }
+    fn answering(&self, on: bool) {
+        self.answering.lock().unwrap().push(on);
     }
 }
 
@@ -759,6 +764,7 @@ impl Line for HeldLine {
     fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
         Arc::default()
     }
+    fn answering(&self, _: bool) {}
 }
 
 /// A delivery waiting on one terminal holds up no other tab: its count, another tab's report and send go on.
@@ -806,6 +812,22 @@ fn draft_after(chunks: &[&[u8]]) -> Option<bool> {
         }
     }
     draft
+}
+
+/// The line hears whether the agent needs the person, from the status the gate acts on, adapter's or core's; a report
+/// of an earlier run tells it nothing.
+#[test]
+fn the_line_hears_when_the_agent_needs_you() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    gate.report(T, 1, adapter(S::NeedsYou));
+    gate.report(T, 1, adapter(S::Waiting));
+    gate.report(T, 1, core(S::NeedsYou));
+    fake.set_run(T, 2);
+    gate.report(T, 2, adapter(S::Busy));
+    gate.report(T, 1, adapter(S::NeedsYou));
+    assert_eq!(*line.answering.lock().unwrap(), [false, true, false, true, false]);
 }
 
 /// A terminal's replies change nothing: focus, mouse reports, the cursor's position, device attributes, OSC and DCS

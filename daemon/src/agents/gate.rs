@@ -216,6 +216,9 @@ pub trait Line: Send + Sync {
     fn deliver(&self, bytes: &[u8], ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy>;
     /// Signalled when the person's draft changes.
     fn draft_changed(&self) -> Arc<tokio::sync::Notify>;
+    /// Whether the agent needs the person (a permission prompt, a question): what they type then answers it and makes
+    /// no draft.
+    fn answering(&self, on: bool);
 }
 
 /// What the gate reaches outside itself.
@@ -510,7 +513,8 @@ impl Gate {
     }
 
     /// The status the gate acts on changed. An adapter's own busy then waiting re-arms it; core's own status never
-    /// does. A later run starts armed, and its predecessor's texts drop as closed.
+    /// does. A later run starts armed, and its predecessor's texts drop as closed. The line hears whether the agent
+    /// needs the person: their keys then answer it and make no draft.
     pub fn report(&self, id: TerminalId, run: u32, eff: Effective) {
         let tab = lock(&self.inner.core).tab(id);
         let mut effects = Vec::new();
@@ -542,6 +546,12 @@ impl Gate {
             !t.queue.is_empty()
         };
         if let Some(ports) = self.ports() {
+            // Outside the tab's lock: the line takes the viewers lock.
+            if let Some(a) = ports.agent(id)
+                && a.run == run
+            {
+                a.line.answering(eff.status == AgentStatus::NeedsYou);
+            }
             self.run(&ports, effects);
         }
         if queued {

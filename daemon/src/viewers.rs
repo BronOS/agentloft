@@ -102,6 +102,8 @@ struct Inner {
     draft: bool,
     /// The person's keys as the draft reads them, a terminal's reply cut across two inputs included.
     keys: crate::agents::Keys,
+    /// The agent needs the person: their keys answer it and leave the draft as it was.
+    answering: bool,
     /// The program's exit status, once its end was recorded.
     exited: Option<Option<i32>>,
     /// `terminal.close` was called: the terminal is on its way out.
@@ -251,6 +253,10 @@ impl crate::agents::Line for Live {
 
     fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
         self.draft_changed.clone()
+    }
+
+    fn answering(&self, on: bool) {
+        self.lock().answering = on;
     }
 }
 
@@ -764,7 +770,10 @@ impl Live {
             })?;
             inner.typed = true;
             let before = inner.draft;
-            if let Some(draft) = inner.keys.feed(data) {
+            // Keys answering the agent still go through the reader, so a paste or a reply cut across inputs stays whole.
+            if let Some(draft) = inner.keys.feed(data)
+                && !inner.answering
+            {
                 inner.draft = draft;
             }
             inner.draft != before
@@ -1536,6 +1545,27 @@ mod tests {
         assert!(!live.draft());
         assert_eq!(live.deliver(b"P", |v| !v.draft), Ok(()));
         assert!(!live.draft(), "the gate's own delivery never sets it");
+    }
+
+    /// While the agent needs the person, their keys answer it: a lone number key makes no draft, and neither key nor
+    /// Enter changes one already there. Once it waits again, the same key is a draft.
+    #[tokio::test]
+    async fn keys_that_answer_the_agent_make_no_draft() {
+        use crate::agents::Line;
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        live.answering(true);
+        input(&o, &r, &state, "1");
+        assert!(!live.draft(), "the key answered the agent");
+        input(&o, &r, &state, "\r");
+        live.answering(false);
+        input(&o, &r, &state, "1");
+        assert!(live.draft(), "a key while waiting is a draft");
+        live.answering(true);
+        input(&o, &r, &state, "y\r");
+        assert!(live.draft(), "an answer leaves the draft as it was");
     }
 
     #[tokio::test]
