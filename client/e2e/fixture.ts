@@ -226,7 +226,8 @@ export type PluginKnobs = {
   sendsPerMinute?: number
 }
 
-export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs } = {}): Promise<Daemon> {
+/** `fakes`: folders of a test's own fake programs, put first on the daemon's PATH (before the shims). */
+export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs; fakes?: string[] } = {}): Promise<Daemon> {
   // Under /tmp, not the macOS temp folder: the socket path must stay short.
   if (!opts.dataDir) sweepStale()
   // The run's folder holds the data folder `d` and HOME side by side; a given data folder gets its HOME beside it.
@@ -235,10 +236,10 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
   mkdirSync(dataDir, { recursive: true, mode: 0o700 })
   const home = join(root, 'home')
   mkdirSync(home, { recursive: true })
-  // Never the runner's PATH, where the real `claude` and `codex` may be.
+  // Never the runner's PATH, where the real `claude` and `codex` may be: a test's own fakes, the shims, the system's.
   const shims = writeShims(root)
-  const path = `${shims}:${SYSTEM_PATH}`
-  guardShims(path, shims)
+  guardShims(`${shims}:${SYSTEM_PATH}`, shims)
+  const path = [...(opts.fakes ?? []), shims, SYSTEM_PATH].join(':')
   const env: NodeJS.ProcessEnv = {
     PATH: path,
     LANG: 'en_US.UTF-8',
