@@ -222,8 +222,6 @@ test('an agent whose tool calls run without its token is still that terminal’s
 })
 
 test('a draft typed in the agent’s prompt holds a text until the person sends or clears it', async ({ context, page }) => {
-  // Known to fail on this build; remove this line once it passes.
-  test.fail(true, "the daemon does not yet name a draft as why a text waits")
   const { t, session } = await agent('draft')
   await signInTrusted(context, page, daemon)
   await page.goto(`${daemon.url}/p/${project}/t/${t}`)
@@ -256,8 +254,6 @@ async function senderPanel(page: Page) {
 }
 
 test('the Send to agent popover delivers to the agent the person picks, and the page learns it', async ({ context, page }) => {
-  // Known to fail on this build; remove this line once it passes.
-  test.fail(true, "the popover does not show a delivered text yet")
   const { session } = await agent('popover')
   await signInTrusted(context, page, daemon)
   await page.goto(`${daemon.url}/p/${project}`)

@@ -68,8 +68,6 @@ async function selectedAgentTab(title: string) {
 }
 
 test('the + menu lists the agent with its mark, and picking it starts it with its own defaults', async ({ page }) => {
-  // Known to fail on this build; remove this line once it passes.
-  test.fail(true, "the + menu does not list an installed adapter's agent yet")
   await page.goto(`${daemon.url}/p/${project}`)
   const before = standInSessions(daemon).length
   const menu = await newTabMenu(page)
@@ -90,8 +88,6 @@ test('the + menu lists the agent with its mark, and picking it starts it with it
 })
 
 test('Agent and model… starts the agent with the model and effort chosen, and can add it to the menu', async ({ page }) => {
-  // Known to fail on this build; remove this line once it passes.
-  test.fail(true, "the tab's model is the model's id, not its label")
   await page.goto(`${daemon.url}/p/${project}`)
   const before = standInSessions(daemon).length
   const dialog = await startDialog(page)

@@ -121,8 +121,6 @@ test('after a crash the agent left running is ended before its session resumes',
 })
 
 test('Run again on an exited agent resumes its session; a failed resume offers a new session', async ({ context, page }) => {
-  // Known to fail on this build; remove this line once it passes.
-  test.fail(true, "a resume that fails offers no new session yet")
   const { t, session } = await twoTurns('third')
   const client = await owner()
   await typeLine(client, t, 'exit 4')
