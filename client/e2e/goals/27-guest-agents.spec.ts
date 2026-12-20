@@ -91,14 +91,16 @@ test('a guest’s connection gets only the agent’s public fields', async () =>
   }
 })
 
+/** How a call ended: `answered`, or its error's code. */
+const refusals = (call: Promise<unknown>): Promise<string> =>
+  call.then(
+    () => 'answered',
+    (e: { code?: string }) => e.code ?? String(e),
+  )
+
 test('a guest is refused every way to start or steer an agent', async () => {
   const guest = await guestClient(daemon, await invite('Lee'))
   try {
-    const refusals = async (call: Promise<unknown>) =>
-      call.then(
-        () => 'answered',
-        (e: { code?: string }) => e.code ?? String(e),
-      )
     const tried = {
       open: await refusals(
         guest.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'mine', cols: 80, rows: 24 }),
