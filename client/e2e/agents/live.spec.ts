@@ -88,6 +88,32 @@ test('a page’s text sent through the popover reaches the agent: Delivered', as
   await expect(frame.getByLabel('Result')).toHaveText('sent')
 })
 
+test('a page in an overlay: its popover can be used over the modal overlay, and Send reaches the agent', async ({ page }) => {
+  await at(page, harbor, harborShell)
+  await page.getByRole('tabpanel').locator('.xterm').click()
+  await page.keyboard.press('Control+Alt+Shift+KeyP')
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await palette.getByRole('combobox', { name: 'Command' }).fill('send page over')
+  await palette.getByRole('option', { name: /Send page › Show the send page over the window/ }).click()
+  const box = page.locator('dialog.ovl [data-placement]').filter({ has: page.locator('iframe[title*="Send page"]') }).first()
+  await expect(box).toBeVisible()
+  const v = viewFrame(page, Number(await box.getAttribute('data-placement')))
+  await expect(v.state).toHaveAttribute('data-view-state', 'ready')
+  await v.page.getByRole('button', { name: 'Send to agent' }).click()
+  const pop = page.getByRole('dialog', { name: 'Send to an agent' })
+  await expect(pop).toBeVisible()
+  // The overlay is modal: what is outside it is inert, so a popover drawn there could not be clicked or focused.
+  expect(await page.evaluate(() => !!document.querySelector('dialog.sendpop')?.closest('dialog.ovl'))).toBe(true)
+  await pop.getByRole('radio', { name: /rate limiter/ }).check()
+  await pop.getByRole('button', { name: 'Send to rate limiter' }).click({ timeout: 5_000 })
+  await expect(pop.getByRole('status')).toContainText('Delivered to rate limiter', { timeout: 15_000 })
+  await expect(v.page.getByLabel('Result')).toHaveText('sent')
+  await pop.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(pop).toBeHidden()
+  await page.locator('dialog.ovl').getByRole('button', { name: /^Close Send page/ }).click()
+  await expect(page.locator('dialog.ovl')).toBeHidden()
+})
+
 test('its plugin off here: the unknown status, and the pane says the plugin is off', async ({ page }) => {
   await at(page, dock, off)
   const row = page.getByRole('tab', { name: /webhooks/ })
