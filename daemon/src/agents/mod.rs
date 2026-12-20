@@ -10,8 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{
-    AgentId, AgentNote, AgentStatus, DropReason, HomeDecl, HomeFile, PluginId, ProjectId, SendId, SendRefusal,
-    SessionId, TabAgent, TerminalId,
+    AgentId, AgentNote, AgentStatus, HomeDecl, HomeFile, PluginId, ProjectId, SendId, SessionId, TabAgent, TerminalId,
 };
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -96,8 +95,11 @@ pub fn unclaimed(agent: &AgentId) -> TabAgent {
 /// Who sends: the person on one connection, or a plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SendOrigin {
-    Person { conn: ConnectionId },
-    Plugin(PluginId),
+    Person {
+        conn: ConnectionId,
+    },
+    /// A plugin's backend; an agent sending through a plugin's command is that plugin.
+    Plugin(crate::plugins::ports::HostKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +107,10 @@ pub struct SendRequest {
     pub terminal: TerminalId,
     pub text: String,
     pub origin: SendOrigin,
+    /// The id the daemon minted for a view's text (`agents.sendText`); none: the gate mints one.
+    pub send: Option<SendId>,
+    /// The view whose popover sent it: its plugin hears the outcome too.
+    pub placement: Option<agentloft_protocol::PlacementId>,
 }
 
 /// The status the gate acts on, and whether it is the adapter's own report (which re-arms the gate).
@@ -126,27 +132,8 @@ pub struct GateView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Busy;
 
-/// Texts waiting for their agent, one locked step per tab.
-#[derive(Default)]
-pub struct Gate {}
-
-impl Gate {
-    /// Refused, until the gate is built: no tab is an agent's to it.
-    pub fn send(&self, _s: SendRequest) -> Result<SendId, SendRefusal> {
-        Err(SendRefusal::NotAnAgent)
-    }
-
-    pub fn report(&self, _id: TerminalId, _run: u32, _eff: Effective) {}
-
-    pub fn drop_all(&self, _id: TerminalId, _why: DropReason) {}
-
-    /// Every text of one plugin, everywhere.
-    pub fn drop_sender(&self, _plugin: &PluginId, _why: DropReason) {}
-
-    pub fn queued(&self, _id: TerminalId) -> u16 {
-        0
-    }
-}
+mod gate;
+pub use gate::{AgentLine, BadSend, Gate, GatePorts, Keys, Line, Sent};
 
 // ---- what a start builds --------------------------------------------------------------------------------------
 
@@ -225,10 +212,6 @@ mod tests {
     fn the_seams_never_report_a_success() {
         let t = TerminalId(1);
         assert!(Agents::default().view(t).is_none());
-        let gate = Gate::default();
-        let s = SendRequest { terminal: t, text: "x".into(), origin: SendOrigin::Plugin(PluginId("a".into())) };
-        assert_eq!(gate.send(s), Err(SendRefusal::NotAnAgent));
-        assert_eq!(gate.queued(t), 0);
         let data = Path::new("/d");
         let decl = HomeDecl { env: "X_HOME".into(), link: vec![], copy: vec![], skills: None };
         let adapter = PluginId("a".into());
