@@ -11,9 +11,22 @@ function assert(ok: unknown, what: string): asserts ok {
 // deno-lint-ignore no-explicit-any -- the fake plays every handler's host side
 type Handler = (...args: any[]) => any
 
+type Kind = { id: string; label?: string; replies: boolean }
+type Options = {
+  /** Pages open before the backend started. */
+  open?: { placement: string; key: string }[]
+  /** A host that sends the first agents list a little after the watch is set up. */
+  later?: { agents: unknown[]; ms: number }
+  /** What `kinds()` answers, read at each call. */
+  kinds?: () => Kind[]
+  /** A host whose first projects list comes as a later signal, after `watch` answered. */
+  projectsLater?: boolean
+}
+
 /** A ctx that records what the backend asks and keeps its handlers, so a test can play the host. */
-function fakeCtx(open: { placement: string; key: string }[] = [], later?: { agents: unknown[]; ms: number }) {
+function fakeCtx({ open = [], later, kinds, projectsLater }: Options = {}) {
   const opened: unknown[] = []
+  const read: unknown[] = []
   const holds: string[] = []
   const updates: unknown[] = []
   const on: Record<string, Handler> = {}
@@ -31,16 +44,24 @@ function fakeCtx(open: { placement: string; key: string }[] = [], later?: { agen
       on: (_a: string, h: Handler) => ((on.press = h), reg),
     },
     agents: {
-      kinds: () => counted(Promise.resolve([{ id: 'claude', label: 'Claude', replies: true }])),
+      kinds: () => counted(Promise.resolve(kinds ? kinds() : [{ id: 'claude', label: 'Claude', replies: true }])),
       watch: (h: Handler) => {
         on.agents = h
         // A host that sends the first list a little after the watch is set up.
         if (later) setTimeout(() => h(later.agents), later.ms)
         return counted(Promise.resolve(reg))
       },
-      latestReply: () => counted(Promise.resolve({ markdown: '**hi**', at: 1, turnId: 't1' })),
+      latestReply: (terminal: unknown) =>
+        counted((read.push(terminal), Promise.resolve({ markdown: '**hi**', at: '2026-12-20T12:00:00Z', turnId: 't1' }))),
     },
-    projects: { watch: (h: Handler) => counted((h([{ id: 'p1', open: true }]), Promise.resolve(reg))) },
+    projects: {
+      watch: (h: Handler) => {
+        const first = () => h([{ id: 'p1', open: true }])
+        if (projectsLater) setTimeout(first, 0)
+        else first()
+        return counted(Promise.resolve(reg))
+      },
+    },
     views: {
       list: () =>
         counted(
@@ -55,10 +76,10 @@ function fakeCtx(open: { placement: string; key: string }[] = [], later?: { agen
         ),
     },
   }
-  return { ctx, holds, updates, on, opened }
+  return { ctx, holds, updates, on, opened, read }
 }
 
-const claude = { terminal: 7, project: 'p1', kind: 'claude', label: 'Claude', status: 'idle' }
+const claude = { terminal: 7, project: 'p1', agent: 'claude', label: 'Claude', status: 'waiting' }
 const settle = () => new Promise((r) => setTimeout(r, 0))
 
 Deno.test({
@@ -75,7 +96,7 @@ Deno.test({
   name: 'a page open before the backend started again still gets its own terminal’s reply',
   sanitizeOps: false,
   fn: async () => {
-    const f = fakeCtx([{ placement: 'pl1', key: 'terminal-7' }])
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }] })
     await plugin.activate(f.ctx as never)
     f.on.agents([claude])
     await settle()
@@ -88,7 +109,7 @@ Deno.test({
   name: 'a window list without the page (none attached yet) does not forget its terminal',
   sanitizeOps: false,
   fn: async () => {
-    const f = fakeCtx([{ placement: 'pl1', key: 'terminal-7' }])
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }] })
     await plugin.activate(f.ctx as never)
     f.on.agents([claude])
     await settle()
@@ -103,9 +124,27 @@ Deno.test({
   sanitizeOps: false,
   sanitizeResources: false,
   fn: async () => {
-    const f = fakeCtx([], { agents: [claude], ms: 20 })
+    const f = fakeCtx({ later: { agents: [claude], ms: 20 } })
     await plugin.activate(f.ctx as never)
     await f.on.press({ terminal: 7 }, {})
     assert(f.opened.length === 1, `opened: ${JSON.stringify(f.opened)}`)
+  },
+})
+
+Deno.test({
+  name: 'an adapter approved after the backend started gets the button on its agents',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let kinds: Kind[] = [{ id: 'claude', replies: true }]
+    const f = fakeCtx({ kinds: () => kinds })
+    await plugin.activate(f.ctx as never)
+    // Codex is approved later: its agents come in a list the backend has no kind for yet.
+    kinds = [{ id: 'claude', replies: true }, { id: 'codex', replies: true }]
+    f.on.agents([{ terminal: 9, project: 'p1', agent: 'codex', label: 'Codex', status: 'busy' }])
+    await settle()
+    assert(f.read.includes(9), `read: ${JSON.stringify(f.read)}`)
+    const shown = f.updates.some((u) => JSON.stringify(u).includes('"hidden":false') && JSON.stringify(u).includes('9'))
+    assert(shown, `updates: ${JSON.stringify(f.updates)}`)
   },
 })

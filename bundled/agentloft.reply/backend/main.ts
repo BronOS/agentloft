@@ -16,6 +16,7 @@ export default definePlugin({
     const handles = new Map<PlacementId, ViewHandle>()
     const replies = new Replies({
       latestReply: (terminal) => ctx.agents.latestReply(terminal),
+      kinds: () => ctx.agents.kinds(),
       show: (terminal, on) => {
         ctx.actions.update(ACTION, { hidden: !on, target: { terminal } }).catch((e) =>
           ctx.log.warn(`button on terminal ${terminal}: ${e}`)

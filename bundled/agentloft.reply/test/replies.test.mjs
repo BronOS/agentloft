@@ -100,3 +100,19 @@ test('an agent that leaves takes its open pages with it, and only its own', { ti
   await r.onAgents('p2', [])
   assert.deepEqual(log.filter((x) => x[0] === 'close').length, 2)
 })
+
+test('a kind not known yet is read again, once per new agent of it; a known kind without replies is not', { timeout: 2000 }, async () => {
+  const { r, log } = rig({ 9: reply('a') })
+  let asked = 0
+  let kinds = [{ id: 'claude', replies: true }, { id: 'plain', replies: false }]
+  r.io.kinds = async () => (asked++, kinds)
+  await r.onAgents('p1', [agent(3, 'waiting', { agent: 'plain' })])
+  await r.onAgents('p1', [agent(3, 'busy', { agent: 'plain' })])
+  assert.equal(asked, 0)
+  kinds = [...kinds, { id: 'codex', replies: true }]
+  await r.onAgents('p1', [agent(9, 'busy', { agent: 'codex' })])
+  assert.equal(asked, 1)
+  assert.deepEqual(log.filter((x) => x[0] === 'show'), [['show', 9, true]])
+  await r.onAgents('p1', [agent(9, 'waiting', { agent: 'codex' })])
+  assert.equal(asked, 1)
+})

@@ -8,8 +8,10 @@
  * @typedef {any} Id
  * @typedef {{ markdown: string, at: string, turnId: string }} Reply
  * @typedef {{ terminal: Id, project: Id, agent: string, label: string, status: string, model?: string }} Agent
+ * @typedef {{ id: string, replies: boolean }} Kind
  * @typedef {{
  *   latestReply(terminal: Id): Promise<Reply | null>,
+ *   kinds?(): Promise<readonly Kind[]>,
  *   show(terminal: Id, on: boolean): void,
  *   post(terminal: Id, message: any): void,
  *   close(placement: Id): void,
@@ -28,12 +30,17 @@ export class Replies {
     this.shown = new Set()
     /** Agents whose adapter keeps a reply. @type {Set<string>} */
     this.keeps = new Set()
+    /** Every agent kind known, with a reply or not: an agent of another kind was approved later. @type {Set<string>} */
+    this.kinds = new Set()
+    /** The kinds being read again, while they are. @type {Promise<void> | undefined} */
+    this.kindsRead = undefined
     /** The terminal each open view was opened for, by placement. @type {Map<Id, Id>} */
     this.views = new Map()
   }
 
-  /** @param {readonly { id: string, replies: boolean }[]} kinds */
+  /** @param {readonly Kind[]} kinds */
   setKinds(kinds) {
+    this.kinds = new Set(kinds.map((k) => k.id))
     this.keeps = new Set(kinds.filter((k) => k.replies).map((k) => k.id))
   }
 
@@ -47,15 +54,29 @@ export class Replies {
       this.#show(t, false)
       for (const [placement, of] of this.views) if (of === t) this.io.close(placement)
     }
-    const reads = []
+    // The map is brought up to date before anything is awaited: lists come one after another and are not awaited.
+    const changed = []
+    let unknown = false
     for (const a of list) {
       const before = this.agents.get(a.terminal)
       this.agents.set(a.terminal, a)
-      if (!this.keeps.has(a.agent)) continue
-      if (before && before.status === a.status) continue
-      reads.push(this.#read(a.terminal))
+      const known = this.kinds.has(a.agent)
+      // An agent of a kind not known yet (its adapter approved after the kinds were read) is read once they are.
+      if (!known && (!before || before.agent !== a.agent || before.status !== a.status)) unknown = true
+      if (!before || before.status !== a.status || !known) changed.push(a)
     }
-    await Promise.all(reads)
+    if (unknown) await this.#readKinds()
+    await Promise.all(changed.filter((a) => this.keeps.has(a.agent)).map((a) => this.#read(a.terminal)))
+  }
+
+  /** Reads the kinds again; one read at a time, and a failed one keeps what was known. */
+  #readKinds() {
+    if (!this.io.kinds) return Promise.resolve()
+    this.kindsRead ??= this.io
+      .kinds()
+      .then((k) => this.setKinds(k), () => {})
+      .finally(() => (this.kindsRead = undefined))
+    return this.kindsRead
   }
 
   /** A view was opened for a terminal. */
