@@ -994,7 +994,8 @@ impl Registry for Plugins {
     fn package_dir(&self, id: &PluginId) -> Option<PathBuf> {
         let row = self.row(id).filter(|r| r.state != RowState::Removed)?;
         match &row.source {
-            PluginSource::Linked { path } => Some(PathBuf::from(path)),
+            // A linked or bundled plugin runs from its own folder: nothing of it is copied into `packages/`.
+            PluginSource::Linked { path } | PluginSource::Bundled { path } => Some(PathBuf::from(path)),
             _ => Some(self.dirs.packages.join(&id.0).join(format!("{}-{}", row.version, row.commit?))),
         }
     }
