@@ -7,6 +7,7 @@
 //! by the same `contract!` tests.
 
 mod access;
+pub(crate) mod agents;
 pub(crate) mod layouts;
 pub mod plugins;
 mod projects;
@@ -201,6 +202,10 @@ pub(crate) struct Mem {
     views: BTreeMap<agentloft_protocol::PlacementId, crate::ports::PlacementRecord>,
     /// The next placement id (the store's `next_placement_id`); past `u32::MAX` there are none left.
     next_placement: u64,
+    /// Agent tabs' rows, by terminal (`agents`).
+    agents: HashMap<TerminalId, crate::ports::AgentRow>,
+    /// Each adapter's last `detect` answer and when it came (`agent_detect`).
+    detected: HashMap<agentloft_protocol::PluginId, (agentloft_protocol::Detected, i64)>,
 }
 
 impl Mem {
@@ -445,14 +450,19 @@ impl SqlDomains {
 
     /// `layout.changed` with a project's layout and its terminals in order.
     fn send_layout(&self, project: &ProjectId) {
-        let (records, titles, layout) = {
+        let (records, titles, layout, parts) = {
             let m = self.read();
             let records = m.tabs_of(project);
             let titles: HashMap<_, _> =
                 records.iter().filter_map(|r| Some((r.id, m.program_titles.get(&r.id)?.clone()))).collect();
-            (records, titles, m.layout(project))
+            let parts = agents::parts(&m, &records);
+            (records, titles, m.layout(project), parts)
         };
-        let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), self.status(r.id))).collect();
+        let live = self.wired.get().map(|w| w.live.as_ref());
+        let tabs = records
+            .iter()
+            .map(|r| agents::with_agent(tab_info(r, titles.get(&r.id), self.status(r.id)), &parts, live))
+            .collect();
         let data = LayoutChangedData { project: project.clone(), rev: layout.rev, layout: layout.layout, tabs };
         self.send::<LayoutChanged>(&data);
         self.layout_seq.send_modify(|n| *n += 1);
@@ -463,10 +473,14 @@ impl SqlDomains {
     fn send_tab(&self, id: TerminalId) -> bool {
         let found = {
             let m = self.read();
-            m.terminal(id).cloned().map(|r| (r, m.program_titles.get(&id).cloned()))
+            m.terminal(id).cloned().map(|r| {
+                let parts = agents::parts(&m, std::iter::once(&r));
+                (r, m.program_titles.get(&id).cloned(), parts)
+            })
         };
-        let Some((record, title)) = found else { return false };
-        let info = tab_info(&record, title.as_ref(), self.status(id));
+        let Some((record, title, parts)) = found else { return false };
+        let live = self.wired.get().map(|w| w.live.as_ref());
+        let info = agents::with_agent(tab_info(&record, title.as_ref(), self.status(id)), &parts, live);
         self.send::<TerminalChanged>(&info);
         self.terminal_seq.send_modify(|n| *n += 1);
         true
@@ -490,6 +504,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
         .parse()
         .unwrap_or(u64::from(u32::MAX) + 1);
     let mut m = Mem {
+        agents: agents::load(c)?,
+        detected: agents::load_detected(c)?,
         projects: Vec::new(),
         retired: BTreeSet::new(),
         terminals: Vec::new(),
@@ -537,6 +553,16 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
     for row in rows {
         let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent), cwd) = row?;
         let launch = match (kind.as_str(), argv) {
+            // Its record is beside it; without one it is left out (an agent never starts without its origin).
+            ("agent", _) => match m.agents.get(&TerminalId(id)) {
+                Some(row) => {
+                    Launch::Agent { agent: row.agent.clone(), model: row.model.clone(), effort: row.effort.clone() }
+                }
+                None => {
+                    eprintln!("store: agent terminal {id} has no agent record; left out");
+                    continue;
+                }
+            },
             ("command", Some(argv)) => match serde_json::from_str::<Vec<String>>(&argv) {
                 Ok(argv) if !argv.is_empty() => Launch::Command { argv },
                 _ => {
@@ -748,10 +774,19 @@ impl Model for SqlDomains {
                     Grant::Guest { project: g.project.clone(), scope: g.scope.clone(), plugins, views }
                 })
             }
-            Identity::Agent { terminal } => m
-                .terminal(*terminal)
-                .filter(|t| m.project(&t.project).is_some())
-                .map(|t| Grant::agent(*terminal, t.project.clone(), t.agent.is_some(), &t.opened_by)),
+            Identity::Agent { terminal } => {
+                let t = m.terminal(*terminal).filter(|t| m.project(&t.project).is_some())?;
+                Some(match m.agents.get(terminal) {
+                    // An agent tab: whose work started it, as its record keeps it.
+                    Some(row) => Grant::Agent {
+                        terminal: *terminal,
+                        project: t.project.clone(),
+                        isolated: row.isolated,
+                        origin: row.origin.clone(),
+                    },
+                    None => Grant::agent(*terminal, t.project.clone(), t.agent.is_some(), &t.opened_by),
+                })
+            }
             // No record, or on in no live project: nobody (fail closed).
             Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => {
                 m.plugins.get(id)?.grant(who, |p| m.project(p).is_some())
@@ -803,15 +838,28 @@ impl Model for SqlDomains {
 
     fn snapshot(&self, status: &dyn LiveStatus, seq: &mut dyn FnMut() -> u32) -> StateSnapshot {
         let _emit = self.emitting();
-        let (projects, records, titles, settings, access, recent, layouts) = {
+        let (projects, records, titles, settings, access, recent, layouts, parts) = {
             let m = self.read();
             let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
             let records: Vec<_> = projects.iter().flat_map(|p: &ProjectInfo| m.tabs_of(&p.id)).collect();
             let layouts: Vec<_> = projects.iter().map(|p: &ProjectInfo| m.layout(&p.id)).collect();
-            (projects, records, m.program_titles.clone(), m.settings.clone(), m.access(), m.recent.clone(), layouts)
+            let parts = agents::parts(&m, &records);
+            (
+                projects,
+                records,
+                m.program_titles.clone(),
+                m.settings.clone(),
+                m.access(),
+                m.recent.clone(),
+                layouts,
+                parts,
+            )
         };
         let seq = seq();
-        let tabs = records.iter().map(|r| tab_info(r, titles.get(&r.id), status.status(r.id))).collect();
+        let tabs = records
+            .iter()
+            .map(|r| agents::with_agent(tab_info(r, titles.get(&r.id), status.status(r.id)), &parts, Some(status)))
+            .collect();
         StateSnapshot {
             seq,
             me: PrincipalKind::LocalShell,

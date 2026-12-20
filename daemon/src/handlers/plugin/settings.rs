@@ -26,7 +26,12 @@ use crate::state::State;
 
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     r.add::<PluginSettingsGet>(|s, _, p| owner_get(s, p).map_err(HandlerError));
-    r.add::<PluginSettingsSet>(|s, _, p| owner_set(s, p).map_err(HandlerError));
+    r.add::<PluginSettingsSet>(|s, _, p| {
+        let plugin = p.plugin.clone();
+        let saved = owner_set(s, p).map_err(HandlerError)?;
+        crate::agents::detect::ask(s, &plugin);
+        Ok(saved)
+    });
     r.add::<PluginSettingsGrant>(move |s, caller, p| owner_grant(&links, s, caller, p));
     r.add::<HostSettingsGet>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;

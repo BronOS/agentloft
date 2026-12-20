@@ -31,8 +31,6 @@ async fn written(path: &Path) -> String {
 /// `env -u AGENTLOFT_TOKEN aloft open --print` in a tab is that tab's agent: asking for a sign-in link is refused,
 /// and the access log names the agent. The same command outside agentloft is the person at a prompt and gets a link.
 #[tokio::test]
-#[ignore = "the daemon places a terminal's run once it knows the run's pid and pty and the record calls it at spawn; \
-            until both land, this aloft is refused as nobody rather than named as its agent"]
 async fn a_tokenless_aloft_in_a_terminal_is_its_agent() {
     let aloft = aloft_bin();
     let folder = Folder::new("tokenless");

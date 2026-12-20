@@ -255,6 +255,22 @@ type Handler<S, R> = Box<dyn Fn(&S, &Caller, Ask, Value) -> Result<R, WireError>
 enum Entry<S> {
     Now(Handler<S, Value>),
     Later(Handler<S, Start<S>>),
+    Either(Handler<S, Ready<S>>),
+}
+
+/// What a method registered with [`Router::add_either`] gave once past its checks: its answer, or the start of a
+/// deferred call.
+enum Ready<S> {
+    Now(Value),
+    Later(Start<S>),
+}
+
+/// What a handler registered with [`Router::add_either`] answers: at once, or later by the future it makes from the
+/// state and the call (as [`Router::add_later`]'s handler does).
+pub enum Soon<R, S> {
+    Now(Result<R, HandlerError>),
+    #[allow(clippy::type_complexity)]
+    Later(Box<dyn FnOnce(&Arc<S>, Call) -> BoxFuture<'static, Result<R, HandlerError>> + Send>),
 }
 
 pub struct Router<S> {
@@ -429,6 +445,70 @@ impl<S: Lookup + 'static> Router<S> {
         assert!(previous.is_none(), "two handlers for {}", M::NAME);
     }
 
+    /// Registers the handler of `M`, which answers each call at once or later, as it says
+    /// ([`Soon`]): the same checks as [`Router::add`], then an at-once answer is answered as [`Router::add`]'s and a
+    /// later one runs as [`Router::add_later`]'s, within `limit`. For a method whose calls mostly answer at once and
+    /// some must wait (an agent's open waits for its adapter); [`Router::dispatch`] answers the at-once ones.
+    pub fn add_either<M: Method + 'static>(
+        &mut self,
+        limit: Limit,
+        handler: impl Fn(&S, &Caller, M::Params) -> Soon<M::Result, S> + Send + Sync + 'static,
+    ) where
+        S: Send + Sync,
+        M::Result: Send,
+    {
+        let entry = Entry::Either(Box::new(move |state, caller, ask, params| {
+            let params: M::Params =
+                serde_json::from_value(params).map_err(|e| wire(ErrorCode::BadParams, e.to_string()))?;
+            let (target, cause) = admit::<M, S>(state, caller, ask, &params)?;
+            *caller.cause.lock().expect("caller lock") = cause.clone();
+            let soon = handler(state, caller, params);
+            *caller.cause.lock().expect("caller lock") = None;
+            let (who, connection) = (caller.identity.clone(), caller.connection);
+            let make = match soon {
+                Soon::Now(result) => {
+                    let result = result.map_err(|e| {
+                        audit_refusal::<M>(&e.0, connection, &who, &target);
+                        e.0
+                    })?;
+                    return Ok(Ready::Now(
+                        serde_json::to_value(result).map_err(|e| wire(ErrorCode::Failed, e.to_string()))?,
+                    ));
+                }
+                Soon::Later(make) => make,
+            };
+            let deadline = Instant::now() + limit.of(ask)?;
+            let after = Arc::new(Mutex::new(Vec::new()));
+            let call = Call {
+                identity: caller.identity.clone(),
+                connection,
+                outbox: caller.outbox.clone(),
+                cause,
+                deadline,
+                after: after.clone(),
+                by_ticket: caller.is_by_ticket(),
+            };
+            Ok(Ready::Later(Box::new(move |state: Arc<S>| {
+                let future = make(&state, call);
+                Answer::Later {
+                    deadline,
+                    future: Box::pin(async move {
+                        let result = future.await.map_err(|e| {
+                            audit_refusal::<M>(&e.0, connection, &who, &target);
+                            e.0
+                        });
+                        let result = result
+                            .and_then(|r| serde_json::to_value(r).map_err(|e| wire(ErrorCode::Failed, e.to_string())));
+                        let after = std::mem::take(&mut *after.lock().expect("call lock"));
+                        (result, after)
+                    }),
+                }
+            }) as Start<S>))
+        }));
+        let previous = self.entries.insert(M::NAME, entry);
+        assert!(previous.is_none(), "two handlers for {}", M::NAME);
+    }
+
     /// The protocol methods that have no handler. The daemon refuses to start unless this is empty, so a
     /// method added to the protocol cannot ship unanswered.
     pub fn missing(&self) -> Vec<&'static str> {
@@ -444,6 +524,11 @@ impl<S: Lookup + 'static> Router<S> {
                 Ok(start) => start(state.clone()),
                 Err(e) => Answer::Now(Err(e)),
             },
+            Some(Entry::Either(entry)) => match entry(state, caller, ask, params) {
+                Ok(Ready::Now(answer)) => Answer::Now(Ok(answer)),
+                Ok(Ready::Later(start)) => start(state.clone()),
+                Err(e) => Answer::Now(Err(e)),
+            },
             None => Answer::Now(Err(wire(ErrorCode::UnknownMethod, format!("no method {method}")))),
         };
         Dispatched { answer, after: caller.take_after() }
@@ -457,6 +542,10 @@ impl<S: Lookup + 'static> Router<S> {
             Some(Entry::Now(entry)) => entry(state, caller, Ask::default(), params),
             Some(Entry::Later(entry)) => entry(state, caller, Ask::default(), params)
                 .and_then(|_| Err(wire(ErrorCode::Failed, format!("{method} answers later: use Router::handle")))),
+            Some(Entry::Either(entry)) => match entry(state, caller, Ask::default(), params)? {
+                Ready::Now(answer) => Ok(answer),
+                Ready::Later(_) => Err(wire(ErrorCode::Failed, format!("{method} answers later: use Router::handle"))),
+            },
             None => Err(wire(ErrorCode::UnknownMethod, format!("no method {method}"))),
         }
     }
@@ -1130,6 +1219,41 @@ mod tests {
             f();
         }
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// A method that answers either way: at once through `dispatch` and `handle` alike, later only through
+    /// `handle`, within its limit; a refusal of either kind is the call's answer, and the grant is checked first.
+    #[tokio::test]
+    async fn an_either_method_answers_now_or_later() {
+        let (s, _) = plugin_world();
+        let mut r: Router<State> = Router::default();
+        r.add_either::<Ping>(Limit::taking(15), |_, caller, _| match caller.connection.0 {
+            1 => Soon::Now(Ok(PingResult { protocol: 1 })),
+            2 => Soon::Now(Err(HandlerError::failed("no"))),
+            3 => Soon::Later(Box::new(|_, call| {
+                let deadline = call.deadline;
+                Box::pin(async move {
+                    assert!(deadline <= Instant::now() + Duration::from_secs(15));
+                    Ok(PingResult { protocol: 2 })
+                })
+            })),
+            _ => Soon::Later(Box::new(|_, _| Box::pin(async { Err(HandlerError::failed("later no")) }))),
+        });
+        let on = |n: u32| Caller::new(owner(), ConnectionId(n), caller(&s, owner()).outbox.clone());
+        assert_eq!(r.dispatch(&s, &on(1), "system.ping", json!({})).unwrap()["protocol"], 1);
+        assert_eq!(r.dispatch(&s, &on(2), "system.ping", json!({})).unwrap_err().message, "no");
+        assert_eq!(r.dispatch(&s, &on(3), "system.ping", json!({})).unwrap_err().code, ErrorCode::Failed);
+        assert!(matches!(r.handle(&s, &on(1), "system.ping", json!({}), Ask::default()).answer, Answer::Now(Ok(_))));
+        let Answer::Later { future, .. } = r.handle(&s, &on(3), "system.ping", json!({}), Ask::default()).answer else {
+            panic!("deferred")
+        };
+        assert_eq!(future.await.0.unwrap()["protocol"], 2);
+        let Answer::Later { future, .. } = r.handle(&s, &on(4), "system.ping", json!({}), Ask::default()).answer else {
+            panic!("deferred")
+        };
+        assert_eq!(future.await.0.unwrap_err().message, "later no");
+        let over = r.handle(&s, &on(3), "system.ping", json!({}), Ask { cause: None, timeout_ms: Some(60_001) });
+        assert!(matches!(over.answer, Answer::Now(Err(ref e)) if e.code == ErrorCode::BadParams));
     }
 
     /// A deferred method's `timeoutMs` may not pass its most; within it, it narrows the default.

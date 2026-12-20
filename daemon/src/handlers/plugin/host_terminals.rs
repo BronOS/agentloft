@@ -23,7 +23,11 @@ use crate::state::State;
 
 /// A subscription that hears the terminal's outcome: `ended { code }` when its program ends, then `closed` when it
 /// is gone, and no more.
-fn outcome(s: &State, key: &HostKey, terminal: TerminalId) -> Result<agentloft_protocol::SubId, HandlerError> {
+pub(super) fn outcome(
+    s: &State,
+    key: &HostKey,
+    terminal: TerminalId,
+) -> Result<agentloft_protocol::SubId, HandlerError> {
     let subs = s.plugins.hosts.subs(key).ok_or_else(|| {
         HandlerError(WireError::new(ErrorCode::Unavailable, "the backend is not running").because(reason::BACKEND_DOWN))
     })?;
