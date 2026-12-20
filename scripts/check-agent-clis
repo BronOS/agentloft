@@ -20,7 +20,7 @@ What it touches outside <out>:
     the sessions' transcripts under ~/.claude/projects/<the throwaway folder's name>, and their prompts in
     ~/.claude/history.jsonl.
   - Codex runs only in throwaway CODEX_HOME folders. Their config.toml is a byte-for-byte copy of
-    ~/.codex/config.toml plus agentloft's tables; only your own hooks' keys are never trusted there. The first
+    ~/.codex/config.toml plus agentloft's tables, which trust only its own hooks.json, never yours. The first
     commands (--help, debug models, the app-server schema, the hook list) run without your sign-in. Before the
     first step that signs in, through a link to your ~/.codex/auth.json, it asks you: a token refresh through the
     link may sign your own codex out (then run codex login). At the end the links are removed.
@@ -1389,6 +1389,8 @@ def main():
     os.makedirs(out, mode=0o700)
     out = os.path.realpath(out)
     print(__doc__.split("\n\n")[0])
+    touches = __doc__[__doc__.index("Run it in a terminal of your own"):__doc__.index("--claude-bin and --codex-bin")]
+    print("\n" + touches.rstrip() + "\n")
     print("Results go to %s." % out)
     what = {"claude": "Claude Code", "codex": "Codex"}.get(args.only, "Claude Code and Codex")
     if not args.yes and not ask("It runs %s with tiny prompts (a few cents). Go on?" % what):
@@ -1412,7 +1414,8 @@ def main():
     for st in rep.steps:
         counts[st["status"]] = counts.get(st["status"], 0) + 1
     print("\n%s. Report: %s/report.md" % (", ".join("%d %s" % (n, k) for k, n in sorted(counts.items())), out))
-    print("Send the folder's path to whoever asked for the run. screens/ is private: never commit it.")
+    print("Send report.md, facts.json and fixtures/ to whoever asked for the run. screens/ and work/ (copies of your\n"
+          "config) are private: never send or commit them.")
 
 
 if __name__ == "__main__":
