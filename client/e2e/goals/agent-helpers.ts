@@ -180,3 +180,34 @@ export async function openQa(client: Client, project: ProjectId, title: string, 
   const launch = { kind: 'agent' as const, agent: QA, ...o }
   return (await client.call('terminal.open', { project, launch, title, cols: 100, rows: 30 })).terminal
 }
+
+/** The stand-in processes that ran `session`, oldest first (its `pids/` files). */
+export function standInPids(daemon: Daemon, session: string): number[] {
+  const dir = join(daemon.standInState, 'pids')
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((pid) => readFileSync(join(dir, pid), 'utf8') === session)
+    .map((pid) => ({ pid: Number(pid), at: lstatSync(join(dir, pid)).mtimeMs }))
+    .toSorted((a, b) => a.at - b.at)
+    .map((p) => p.pid)
+}
+
+/** Whether a process is still there. */
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Types a line into the agent's terminal and waits until the stand-in has finished that turn (its next `waiting`
+ * hook) and the tab shows it waiting. */
+export async function turn(client: Client, daemon: Daemon, terminal: TerminalId, session: string, line: string) {
+  const waits = () => standInLog(daemon, session, 'hooks.log').filter((l) => l.event === 'waiting').length
+  const before = waits()
+  await typeLine(client, terminal, line)
+  await expect.poll(waits, { message: `the turn "${line}" ends` }).toBeGreaterThan(before)
+  await untilStatus(client, terminal, 'waiting')
+}
