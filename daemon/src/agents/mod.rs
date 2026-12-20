@@ -10,8 +10,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{
-    AdapterLaunch, AgentId, AgentNote, AgentStatus, DropReason, HomeDecl, HomeFile, PluginId, ProjectId, SendId,
-    SendRefusal, SessionId, TabAgent, TerminalId,
+    AgentId, AgentNote, AgentStatus, DropReason, HomeDecl, HomeFile, PluginId, ProjectId, SendId, SendRefusal,
+    SessionId, TabAgent, TerminalId,
 };
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -214,37 +214,7 @@ pub mod hook {
 }
 
 /// What an adapter's launch may run.
-pub mod checks {
-    use std::collections::BTreeMap;
-
-    use super::*;
-
-    /// What the adapter's approved manifest lets it run.
-    #[derive(Debug, Clone, Default, PartialEq, Eq)]
-    pub struct RunGrant {
-        /// `capabilities.run`.
-        pub run: Vec<String>,
-        /// Programs its settings name.
-        pub settings: Vec<PathBuf>,
-        /// The login shell's PATH.
-        pub login_path: Vec<PathBuf>,
-        /// The folders its fence grants.
-        pub fenced: Vec<PathBuf>,
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct CheckedLaunch {
-        pub argv: Vec<String>,
-        pub env: BTreeMap<String, String>,
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct Refusal(pub String);
-
-    pub fn launch(_reply: AdapterLaunch, _run: &RunGrant) -> Result<CheckedLaunch, Refusal> {
-        Err(Refusal("an adapter's launch is not checked yet".into()))
-    }
-}
+pub mod checks;
 
 #[cfg(test)]
 mod tests {
@@ -264,9 +234,6 @@ mod tests {
         let adapter = PluginId("a".into());
         assert!(home::build(data, &adapter, t, &decl, false, Path::new("/h"), &[]).is_err());
         assert_eq!(home::path(data, &adapter, t), Path::new("/d/agents/a/home/1"));
-        let reply =
-            AdapterLaunch { argv: vec!["x".into()], env: None, session_id: None, title: None, home_files: None };
-        assert!(checks::launch(reply, &checks::RunGrant::default()).is_err());
         assert!(hook::argv().is_empty());
         let u = unclaimed(&AgentId("x".into()));
         assert_eq!((u.status, u.why, u.adapter), (AgentStatus::Unknown, Some(AgentNote::NoAdapter), None));
