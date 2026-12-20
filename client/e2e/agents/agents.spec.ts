@@ -31,11 +31,9 @@ test.beforeAll(async () => {
   const dir = join(daemon.home, 'plugins', 'send-page')
   cpSync(join(HERE, 'send-page'), dir, { recursive: true })
   await linkAndApprove(daemon, dir, [project])
-  // The agents come from their adapters: QA's test adapter offers `qa`, and the New tab menu starts it.
+  // The agents come from their adapters: QA's test adapter offers `qa`. The New tab menu stays the default one, with
+  // no entry for it.
   await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'), [project])
-  // The default menu's agent entries name agents no adapter offers here: the `qa` entry takes their place.
-  const menu = (await owner.call('state.sync', {})).settings!.newTabMenu.filter((e) => e.launch.kind !== 'agent')
-  await owner.call('settings.set', { key: 'newTabMenu', value: [...menu, { id: 'qa', label: 'qa', launch: { kind: 'agent', agent: 'qa' }, scope: 'all', place: 'tab' }] })
 })
 test.afterAll(() => daemon?.stop())
 test.beforeEach(async ({ context, page }) => {
@@ -76,7 +74,7 @@ test('a page’s Send to agent opens the popover without taking the keys, and cl
   await expect(pop.getByRole('region', { name: 'The text from Send page' })).toHaveText('hello from the page')
   await expect(pop).toContainText('No agent in harbor to send it to')
   // The New tab menu's first agent entry.
-  await expect(pop.getByRole('button', { name: 'Start qa' })).toBeVisible()
+  await expect(pop.getByRole('button', { name: 'Start claude' })).toBeVisible()
   // Shown without taking the focus: a key meant for the window or a terminal cannot reach Send.
   expect(await page.evaluate(() => !!document.activeElement?.closest('.sendpop'))).toBe(false)
   await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
@@ -95,12 +93,13 @@ test('with no text from the page, the popover asks the daemon for its backend’
   await expect(frame.getByLabel('Result')).toHaveText('rejected cancelled')
 })
 
-test('the + menu lists the daemon’s agents with their marks', async ({ page }) => {
+test('the + menu offers an installed adapter’s agent with no entry yet: its mark and a New chip', async ({ page }) => {
   await page.getByRole('button', { name: 'New tab' }).click()
   const menu = page.getByRole('menu', { name: 'New tab' })
-  const row = menu.getByRole('menuitem', { name: /^qa/ })
+  const row = menu.getByRole('menuitem', { name: /QA stand-in/ })
   await expect(row).toBeVisible()
   await expect(row.locator('.al-am')).toHaveText('Q')
+  await expect(row.locator('.ag-new')).toHaveText('New')
   await page.keyboard.press('Escape')
 })
 
