@@ -165,6 +165,25 @@ test('an agent whose entry the person removes in Settings › New tab menu stays
   await expect(plus.getByRole('menuitem', { name: /QA stand-in/ })).toHaveCount(0)
 })
 
+test('Settings’ Back row fits its sidebar: a long project name ends in an ellipsis, and Esc stays inside', async ({ page }) => {
+  const long = await freshProject(daemon, owner, 'agent-term-test-1', 1)
+  await page.goto(`${daemon.url}/p/${long.project}`)
+  await page.getByRole('button', { name: /^Project:/ }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  const nav = page.getByRole('complementary', { name: 'Settings' })
+  const back = nav.getByRole('button', { name: /Back to agent-term-test-1/ })
+  await expect(back).toBeVisible()
+  const side = (await nav.boundingBox())!
+  const chip = (await back.locator('kbd').boundingBox())!
+  const row = (await back.boundingBox())!
+  expect(chip.x + chip.width).toBeLessThanOrEqual(row.x + row.width)
+  expect(row.x + row.width).toBeLessThanOrEqual(side.x + side.width)
+  // The name is cut by the ellipsis, not lost: the whole of it is the button's name and its tooltip.
+  const label = back.locator('.bk')
+  expect(await label.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis')
+  await expect(back).toHaveAttribute('title', 'Back to agent-term-test-1')
+})
+
 test('on the Plugins list, a long linked folder wraps in its row and never runs under the switch', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 700 })
   await page.goto(`${daemon.url}/settings/plugins`)

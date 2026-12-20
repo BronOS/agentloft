@@ -113,16 +113,11 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
         <div className="nav-top">
           <b>Settings</b>
         </div>
-        <button type="button" className="back al-ghost" onClick={() => navigate(back)}>
+        {/* A long project name ends in an ellipsis; the whole of it stays the button's name, and its tooltip. */}
+        <button type="button" className="back al-ghost" title={from ? `Back to ${from.name}` : undefined} onClick={() => navigate(back)}>
           <Icon name="back" />
-          {from ? (
-            <>
-              <span className="pd" style={projectColour(from)} />
-              Back to {from.name}
-            </>
-          ) : (
-            'Back to projects'
-          )}
+          {from ? <span className="pd" style={projectColour(from)} /> : null}
+          <span className="bk">{from ? `Back to ${from.name}` : 'Back to projects'}</span>
           <kbd>Esc</kbd>
         </button>
         <div className="search">
