@@ -178,6 +178,8 @@ test('4. Send to agent: delivered while it waits, queued while it works, refused
   await pop.getByRole('button', { name: /^Send to Claude Code/ }).click({ timeout: 5_000 })
   await expect(pop).toContainText(/Delivered to Claude Code/)
   await expect.poll(pastes).toHaveLength(before + 1)
+  await pop.getByRole('button', { name: 'Close' }).click()
+  await expect(pop).toBeHidden()
 
   // Busy: the text waits, the tab says so, and it goes in when Claude waits again.
   await typeLine(owner, claude, 'sleep 4000')
@@ -187,9 +189,11 @@ test('4. Send to agent: delivered while it waits, queued while it works, refused
   await expect(pop).toContainText(/[Ww]ait/)
   await shot(page, '4-waiting')
   await expect.poll(pastes, { timeout: 15_000 }).toContain('a text while it works')
+  await expect(pop).toContainText(/Delivered to Claude Code/)
+  await pop.getByRole('button', { name: 'Close' }).click()
+  await expect(pop).toBeHidden()
 
   // Control: a text with a command sign never reaches it.
-  await page.keyboard.press('Escape')
   pop = await sendVia('/compact')
   await pop.getByRole('button', { name: /^Send to Claude Code/ }).click({ timeout: 5_000 })
   await expect(pop).toContainText('Refused: the text starts with “/”')
