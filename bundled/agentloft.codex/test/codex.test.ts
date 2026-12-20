@@ -16,6 +16,7 @@ import {
   trustHash,
 } from "../backend/codex.ts";
 import type { LaunchInput } from "agentloft:plugin";
+import hooksList from "./fixtures/hooks-list.json" with { type: "json" };
 
 function eq(actual: unknown, expected: unknown, msg?: string): void {
   const a = Deno.inspect(actual, { depth: 10 });
@@ -78,7 +79,7 @@ Deno.test("isolated: read-only, asks on request, and a resume keeps it", () => {
   eq(argvFor({ ...INPUT, isolated: true }, "019a-uuid"), ["codex", "resume", "--no-daemon", ...flags, "019a-uuid"]);
 });
 
-Deno.test("hooks.json: every mapped event, 5 s, the event's name appended", () => {
+Deno.test("hooks.json: every mapped event, 5 s (3 s for Interrupt, as Codex clamps it), the event's name appended", () => {
   const doc = JSON.parse(hooksJson(["/opt/a b/aloft", "hook"])) as {
     hooks: Record<string, { hooks: { type: string; command: string; timeout: number }[] }[]>;
   };
@@ -92,7 +93,8 @@ Deno.test("hooks.json: every mapped event, 5 s, the event's name appended", () =
     "UserPromptSubmit",
   ]);
   for (const [event, groups] of Object.entries(doc.hooks)) {
-    eq(groups[0].hooks, [{ type: "command", command: "'/opt/a b/aloft' hook " + event, timeout: 5 }], event);
+    const timeout = event === "Interrupt" ? 3 : 5;
+    eq(groups[0].hooks, [{ type: "command", command: "'/opt/a b/aloft' hook " + event, timeout }], event);
   }
 });
 
@@ -224,19 +226,13 @@ Deno.test({
   },
 });
 
-// Waits for the real Codex: the hash Codex expects is what its hooks/list reports as currentHash for our hooks.json,
-// which only the by-hand check records (fixtures/hooks-list.json: {hooksJson, entries: [{eventName, currentHash}]}).
-// Until then trustHash is a guess, and Codex may leave our hooks untrusted.
-Deno.test({
-  name: "trust_hash_is_the_one_codex_reports (waits for a recording of the real Codex)",
-  ignore: true,
-  async fn() {
-    const url = new URL("./fixtures/hooks-list.json", import.meta.url);
-    const rec: { hooksJson: string; entries: { eventName: string; currentHash: string }[] } = JSON.parse(
-      await Deno.readTextFile(url),
-    );
-    for (const e of rec.entries) {
-      eq(await trustHash(JSON.parse(rec.hooksJson), e.eventName), e.currentHash, e.eventName);
-    }
-  },
+// Recorded from the real Codex by the by-hand check: a hooks.json in a home, and what hooks/list reported for each of
+// its hooks (the key it trusts by and the hash it expects). The commands are the check's own, kept byte for byte: they
+// are hashed.
+Deno.test("trust_hash_is_the_one_codex_reports", async () => {
+  for (const e of hooksList.entries) {
+    eq(await trustHash(JSON.parse(hooksList.hooksJson), e.event), e.currentHash, e.event);
+    eq(eventKey(hooksList.home, e.event), e.key, e.event);
+  }
+  eq(hooksList.entries.length, 10);
 });

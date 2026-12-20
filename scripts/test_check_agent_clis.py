@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Tests of scripts/check-agent-clis itself, with no real CLI: python3 scripts/test_check_agent_clis.py"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.environ.get("CHECK_AGENT_CLIS", os.path.join(HERE, "check-agent-clis"))
+loader = importlib.machinery.SourceFileLoader("check_agent_clis", SCRIPT)
+spec = importlib.util.spec_from_loader("check_agent_clis", loader)
+check = importlib.util.module_from_spec(spec)
+loader.exec_module(check)
+
+# The end of Claude's folder trust question as the check's first run read it: spaces drawn as cursor moves.
+SEEN = ("yourteam).Ifnot,takeamomenttoreviewwhat'sinthisfolderfirst.\n\nClaudeCode'llbeabletoread,edit,andexecute"
+        "fileshere.\n\n❯No,exit\n\nYes,Itrustthisfolder\n\nentertoconfirm·esctocancel\n")
+
+# A stand-in for that question in a terminal: No chosen first; Down moves to Yes; Enter on Yes prints TRUSTED and
+# stays, Enter on No prints EXITED and exits. argv[1] "moves" draws spaces as cursor moves, "spaces" as spaces.
+DIALOG = r'''
+import os, sys, time, tty
+tty.setraw(0)
+moves = sys.argv[1] == "moves"
+def out(s):
+    os.write(1, (s.replace(" ", "\x1b[1C") if moves else s).encode())
+def frame(sel, again):
+    out(("\x1b[4A" if again else "") + "Claude Code'll be able to read, edit, and execute files here.\r\n")
+    out(("❯ " if sel == 0 else "  ") + "No, exit\r\n")
+    out(("❯ " if sel == 1 else "  ") + "Yes, I trust this folder\r\n")
+    out("Enter to confirm · Esc to cancel\r\n")
+sel = 0
+frame(sel, False)
+end = time.time() + 20
+while time.time() < end:
+    k = os.read(0, 16)
+    if k.startswith(b"\x1b[B"):
+        sel = min(1, sel + 1)
+        frame(sel, True)
+    elif k.startswith(b"\x1b[A"):
+        sel = max(0, sel - 1)
+        frame(sel, True)
+    elif k.startswith(b"\r"):
+        if sel == 1:
+            os.write(1, b"TRUSTED\r\n")
+            time.sleep(20)
+        os.write(1, b"EXITED\r\n")
+        sys.exit(1)
+'''
+
+
+class TrustKey(unittest.TestCase):
+    def test_no_chosen_gets_down(self):
+        self.assertEqual(check.trust_key(SEEN), check.DOWN)
+
+    def test_yes_chosen_after_a_redraw_gets_enter(self):
+        self.assertEqual(check.trust_key(SEEN + "No,exit\n❯Yes,Itrustthisfolder\n"), b"\r")
+
+    def test_spaced_words_are_read_the_same(self):
+        self.assertEqual(check.trust_key("❯ No, exit\n  Yes, I trust this folder\n"), check.DOWN)
+
+    def test_no_question_no_key(self):
+        self.assertIsNone(check.trust_key("Welcome to Claude Code\n> "))
+
+
+class TrustDialog(unittest.TestCase):
+    @staticmethod
+    def stop(s):
+        if s.alive():
+            os.kill(s.pid, signal.SIGKILL)
+        s.closed = True
+        s.reader.join(2)
+        s.log.close()
+
+    def run_dialog(self, mode):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        prog = os.path.join(tmp, "dialog.py")
+        with open(prog, "w") as f:
+            f.write(DIALOG)
+        s = check.Session("dialog-" + mode, [sys.executable, "-I", prog, mode], {"PATH": "/usr/bin:/bin"}, tmp,
+                          os.path.join(tmp, "events"), tmp)
+        self.addCleanup(self.stop, s)
+        s.wait(lambda: "TRUSTED" in s.text() or "EXITED" in s.text(), 10)
+        return s.text()
+
+    def test_cursor_moves_for_spaces_answered_yes(self):
+        self.assertIn("TRUSTED", self.run_dialog("moves"))
+
+    def test_real_spaces_answered_yes(self):
+        self.assertIn("TRUSTED", self.run_dialog("spaces"))
+
+
+class CodexHash(unittest.TestCase):
+    def test_the_codex_form_matches_every_recorded_hash(self):
+        path = os.path.join(HERE, "..", "bundled", "agentloft.codex", "test", "fixtures", "hooks-list.json")
+        with open(path) as f:
+            rec = json.load(f)
+        for e in rec["entries"]:
+            entry = {"key": e["key"], "currentHash": e["currentHash"]}
+            camel = e["event"][0].lower() + e["event"][1:]
+            hits = check.hash_candidates(rec["hooksJson"].encode(), entry, camel)
+            self.assertIn("sha256(codex.identity)", hits, e["event"])
+
+
+class Scrub(unittest.TestCase):
+    def test_machine_names_and_the_run_folder_are_cut(self):
+        got = check.machine_scrubbed([{"got": {"result": {"serverName": "m", "installationId": "i", "userAgent": "u",
+                                                          "data": [{"cwd": "/home/x", "hooks": []}]}}}])
+        self.assertEqual(json.dumps(got).count("<private>"), 4)
+        self.assertNotIn("/home/x", json.dumps(got))
+
+
+if __name__ == "__main__":
+    unittest.main()

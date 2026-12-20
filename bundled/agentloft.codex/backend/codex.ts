@@ -28,7 +28,7 @@ export const RESUME_FLAGS = [
 /** Isolated: read-only, and Codex asks before anything else. Never "untrusted" (retired) or "never". */
 const ISOLATED = ["--sandbox", "read-only", "--ask-for-approval", "on-request"];
 
-/** The hooks agentloft gives Codex: every event the status map reads. A hook ends within 5 s. */
+/** The hooks agentloft gives Codex: every event the status map reads. A hook ends within 5 s, or 3 where Codex clamps. */
 const EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -39,6 +39,9 @@ const EVENTS = [
   "Interrupt",
 ];
 const HOOK_TIMEOUT_S = 5;
+/** The events whose hook timeout Codex clamps to 3 s (it warns when a hooks.json asks for more). */
+const CLAMPED = new Set(["Interrupt", "SessionEnd"]);
+const SHORT_TIMEOUT_S = 3;
 
 /** The efforts Codex's model_reasoning_effort takes, as of 2026-12-20, when the model list names none. */
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
@@ -88,7 +91,8 @@ export function hooksJson(hook: readonly string[]): string {
   const base = hook.map(shellQuote).join(" ");
   const hooks: Record<string, unknown[]> = {};
   for (const event of EVENTS) {
-    hooks[event] = [{ hooks: [{ type: "command", command: base + " " + event, timeout: HOOK_TIMEOUT_S }] }];
+    const timeout = CLAMPED.has(event) ? SHORT_TIMEOUT_S : HOOK_TIMEOUT_S;
+    hooks[event] = [{ hooks: [{ type: "command", command: base + " " + event, timeout }] }];
   }
   return JSON.stringify({ hooks }, null, 2) + "\n";
 }
@@ -110,13 +114,33 @@ function tomlStr(s: string): string {
 }
 
 /**
- * The hash Codex trusts a hook by, from the hook's definition alone. The by-hand check script records which form
- * Codex computes (hooks/list's currentHash against the content); this function follows it.
+ * The hash Codex trusts a hook by, from the hook's definition alone (as Codex 0.179.0 computes it, checked against its
+ * hooks/list): SHA-256 of compact JSON with every object's keys sorted, over {event_name, matcher, hooks: [handler]},
+ * where the event name is snake case, the matcher is left out when there is none, and the handler is the one hook as
+ * Codex reads it: its timeout filled in and clamped, async written. Neither the file's path nor the hook's place in it
+ * counts, so one hooks.json gives the same hashes in every home.
  */
 export async function trustHash(doc: unknown, event: string): Promise<string> {
-  const handler = (doc as { hooks: Record<string, { hooks: unknown[] }[]> }).hooks[event][0].hooks[0];
-  const data = new TextEncoder().encode(JSON.stringify(sorted(handler)));
+  const group = (doc as { hooks: Record<string, { matcher?: unknown; hooks: Record<string, unknown>[] }[]> })
+    .hooks[event][0];
+  const h = group.hooks[0];
+  const handler: Record<string, unknown> = {
+    type: "command",
+    command: h.command,
+    timeout: codexTimeout(event, h.timeout),
+    async: h.async === true,
+  };
+  if (typeof h.statusMessage === "string") handler.statusMessage = h.statusMessage;
+  const identity: Record<string, unknown> = { event_name: snake(event), hooks: [handler] };
+  if (typeof group.matcher === "string") identity.matcher = group.matcher;
+  const data = new TextEncoder().encode(JSON.stringify(sorted(identity)));
   return "sha256:" + hex(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
+}
+
+/** Codex's timeout for a hook: 600 s when none is given, at least 1, and at most 3 for the events it clamps. */
+function codexTimeout(event: string, t: unknown): number {
+  const s = Math.max(1, typeof t === "number" && Number.isFinite(t) ? Math.floor(t) : 600);
+  return CLAMPED.has(event) ? Math.min(s, SHORT_TIMEOUT_S) : s;
 }
 
 function sorted(v: unknown): unknown {
