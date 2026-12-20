@@ -130,6 +130,25 @@ describe('TerminalView', () => {
     expect(screen.queryByText('rate limiter did not run again')).toBeNull()
   })
 
+  it('a refused Run again stays with its own tab: the next tab shown in the same pane, at the same run, is not told it', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'exited', isolated: false, queued: 0, freshOffer: false } as NonNullable<TabInfo['agent']>
+    const a = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 1 } as TabInfo['state'], agent })
+    const b = { ...a, terminal: 4, title: 'parser' }
+    const { rerender } = view(a, true, 7, (c) =>
+      c.answerWith((m) => (m === 'terminal.restart' ? Promise.reject(new Error('failed: the agent could not start')) : answerOf(m))),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }))
+    await frame()
+    expect(screen.getByText('rate limiter did not run again')).toBeTruthy()
+    rerender(b)
+    await frame()
+    expect(screen.queryByText(/did not run again/)).toBeNull()
+    expect(screen.queryByText(/could not start/)).toBeNull()
+    rerender(a)
+    await frame()
+    expect(screen.getByText('rate limiter did not run again')).toBeTruthy()
+  })
+
   it('a run change re-attaches', async () => {
     const { f, rerender } = view(tab())
     await act(async () => {})
