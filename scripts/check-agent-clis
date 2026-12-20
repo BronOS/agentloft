@@ -20,10 +20,11 @@ What it touches outside <out>:
     the sessions' transcripts under ~/.claude/projects/<the throwaway folder's name>, and their prompts in
     ~/.claude/history.jsonl.
   - Codex runs only in throwaway CODEX_HOME folders. Their config.toml is a byte-for-byte copy of
-    ~/.codex/config.toml plus agentloft's tables, which trust only its own hooks.json, never yours. The first
-    commands (--help, debug models, the app-server schema, the hook list) run without your sign-in. Before the
-    first step that signs in, through a link to your ~/.codex/auth.json, it asks you: a token refresh through the
-    link may sign your own codex out (then run codex login). At the end the links are removed.
+    ~/.codex/config.toml plus agentloft's tables for its own hooks.json, with your own hook trust keyed by the home
+    as agentloft's core does (your hooks stay as trusted as in your own Codex). The first commands (--help, debug
+    models, the app-server schema, the hook list) run without your sign-in. Before the first step that signs in,
+    through a link to your ~/.codex/auth.json, it asks you: a token refresh through the link may sign your own
+    codex out (then run codex login). At the end the links are removed.
   - Answering a permission prompt: only the script's own probe command is approved; any other is refused (Esc)
     and reported as a FAIL.
 
@@ -52,6 +53,11 @@ import threading
 import time
 import uuid
 import warnings
+
+try:
+    import tomllib
+except ImportError:  # Python before 3.11: the person's hook trust is not carried into the homes (reported)
+    tomllib = None
 
 # The driver forks right after starting its reader threads; the child only execs, so the warning does not apply.
 warnings.filterwarnings("ignore", category=DeprecationWarning, message=".*fork.*")
@@ -270,6 +276,51 @@ def permission_verdict(payload):
     except ValueError:
         return "refuse"
     return "allow" if argv in PROBE["commands"] else "refuse"
+
+
+class SkipSession(Exception):
+    """A session that cannot go on (reported already): its later steps are skipped."""
+
+
+def hooks_review_on(screen):
+    """Codex's startup picker for hooks that are new or changed, when it is on this screen: its count line."""
+    flat = re.sub(r"\s+", "", screen)
+    if "Hooksneedreview" not in flat:
+        return None
+    m = re.search(r"\d+hooks?(?:is|are)neworchanged", flat)
+    return "Hooks need review: " + (m.group(0) if m else "?")
+
+
+def person_hook_state(person, src_dirs):
+    """The person's own hook trust in their config.toml: {the key after their Codex folder: its table}."""
+    if not person or tomllib is None:
+        return {}
+    try:
+        state = tomllib.loads(person.decode("utf-8")).get("hooks", {}).get("state", {})
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return {}
+    out = {}
+    for key, table in (state.items() if isinstance(state, dict) else []):
+        for d in src_dirs:
+            if isinstance(table, dict) and key.startswith(d + "/"):
+                out[key[len(d) + 1:]] = table
+    return out
+
+
+def rerooted(state, home):
+    """What core adds to a copied config.toml: the person's hook trust keyed by the home instead of their folder
+    (the hash does not name the path, so the same hooks stay as trusted as at home)."""
+    lines = []
+    for rest, table in state.items():
+        lines += ["", "[hooks.state.%s]" % toml_str(home + "/" + rest)]
+        for k, v in table.items():
+            if isinstance(v, bool):
+                lines.append("%s = %s" % (k, "true" if v else "false"))
+            elif isinstance(v, str):
+                lines.append("%s = %s" % (k, toml_str(v)))
+            elif isinstance(v, int):
+                lines.append("%s = %d" % (k, v))
+    return ("\n".join(lines) + "\n") if lines else ""
 
 
 def trust_key(screen):
@@ -1042,6 +1093,14 @@ def hash_candidates(hooks_bytes, entry, event):
     return hits
 
 
+def no_review(s, rep, step):
+    """Fails the step and ends the session when Codex shows its hooks review picker: a key would land in it."""
+    review = hooks_review_on(s.text(max(0, s.size() - 20000)))
+    rep.step(step, "FAIL" if review else "PASS", review or "the composer came first")
+    if review:
+        raise SkipSession()
+
+
 def codex_identity(event, group, handler):
     """What Codex 0.179.0 hashes for a hook: {event_name, matcher, hooks: [handler]} as compact JSON with sorted keys,
     the event in snake case, the matcher left out when there is none, the timeout filled in and clamped."""
@@ -1086,12 +1145,19 @@ def codex_checks(kit, rep, args):
     if os.path.exists(user_config):
         with open(user_config, "rb") as f:
             person = f.read()
+    codex_dir = os.path.dirname(user_config)
+    home_state = person_hook_state(person, sorted({codex_dir, os.path.realpath(codex_dir)}))
+
+    def person_copy(home):
+        """The person's config.toml as core copies it into a home: their hook trust re-rooted to the home."""
+        extra = rerooted(home_state, home).encode()
+        return person + (b"\n" if person and not person.endswith(b"\n") else b"") + extra
 
     def make_home(name, copy=True, link=True):
         home = os.path.join(kit.work, "codex-homes", name)
         os.makedirs(home, exist_ok=True)
         if copy and person:
-            write(os.path.join(home, "config.toml"), person)
+            write(os.path.join(home, "config.toml"), person_copy(home))
         if link and os.path.exists(user_auth):
             os.symlink(user_auth, os.path.join(home, "auth.json"))
         kit.skills(os.path.join(home, "skills"))
@@ -1208,9 +1274,18 @@ def codex_checks(kit, rep, args):
         rep.step("codex_hooks_state_trusts_per_terminal_home", "PASS" if ok else "FAIL",
                  err or "trust after the merged tables: %s" % trusted)
         others = [e for e in (after or []) if not ours(e, ha_home)]
-        rep.step("codex_person_hooks_stay_untrusted",
-                 "PASS" if all(str(entry_trust(e)).lower() != "trusted" for e in others) else "FAIL",
-                 "%d of your own hooks seen: %s" % (len(others), sorted({str(entry_trust(e)) for e in others})))
+
+        def at_home(e):
+            k = entry_key(e) or ""
+            t = home_state.get(k[len(ha_home) + 1:]) if k.startswith(ha_home + "/") else None
+            return bool(t) and t.get("trusted_hash") == entry_hash(e) and t.get("enabled", True) is not False
+
+        wrong = [e for e in others if (str(entry_trust(e)).lower() == "trusted") != at_home(e)]
+        rep.step("codex_person_hooks_as_at_home", "FAIL" if wrong else "PASS",
+                 "%d of your own hooks seen, %d trusted at home; here: %s%s%s" % (
+                     len(others), sum(1 for e in others if at_home(e)),
+                     sorted(str(entry_trust(e)) for e in others), "; %d differ" % len(wrong) if wrong else "",
+                     "" if tomllib else "; this Python has no tomllib: your trust was not carried over"))
         # A home reached through a symlink (a data folder under /tmp on macOS is one): the path Codex keys the hooks
         # by, and whether the tables keyed by the real path trust them.
         via = os.path.join(kit.work, "codex-homes", "via-link")
@@ -1282,6 +1357,7 @@ def codex_checks(kit, rep, args):
         rep.step("codex_session_start_at_launch", "INFO",
                  "SessionStart %s before the first prompt" % ("fired" if start else "did not fire"))
         s.settle(2, 20)
+        no_review(s, rep, "codex_no_hooks_review_at_launch")
         rep.step("codex_bracketed_paste_on", "PASS" if s.paste_mode else "FAIL",
                  "the composer %s bracketed paste" % ("turned on" if s.paste_mode else "did not turn on"))
         cmd, probe = kit.probe_prompt("codex-tool")
@@ -1336,6 +1412,8 @@ def codex_checks(kit, rep, args):
                  "events after Esc: %s" % [e for _, e, _ in s.event_list(esc)])
         s.settle()
         s.close([b"\x03", 0.6, b"\x03"], 10)
+    except SkipSession:
+        pass
     finally:
         s.close()
 
@@ -1343,7 +1421,7 @@ def codex_checks(kit, rep, args):
     if sid:
         ev = os.path.join(kit.fixtures, "codex", "resume")
         write(os.path.join(live, "hooks.json"), codex_hooks_json(kit, ev))
-        write(os.path.join(live, "config.toml"), person)
+        write(os.path.join(live, "config.toml"), person_copy(live))
         entries, _ = hooks_list(exe, live, kit.proj, kit, "hooks-list-resume")
         add_config(live, fragment(entries or [], live) + trust_project())
         if resume_no_daemon:
@@ -1353,6 +1431,8 @@ def codex_checks(kit, rep, args):
         rep.fact("codex.argv.resume", argv)
         s = Session("codex-resume", argv, env, kit.proj, ev, kit.screens)
         try:
+            s.settle(2, 20)
+            no_review(s, rep, "codex_no_hooks_review_on_resume")
             t = turn(s, "Reply with exactly: DONE-THREE", "DONE-THREE", rep, "codex.turn.resume", 120)
             got = s.find("SessionStart", 0) or t["ups"] or {}
             got_sid = (got.get("payload") or {}).get("session_id")
@@ -1361,6 +1441,8 @@ def codex_checks(kit, rep, args):
             rep.step("codex_resume_turn", "PASS" if t["ok"] else "FAIL", "reply %r" % t["reply"][:60])
             s.settle()
             s.close([b"\x03", 0.6, b"\x03"], 10)
+        except SkipSession:
+            pass
         finally:
             s.close()
         argv = [exe, "resume", str(uuid.uuid4())] + (["--no-daemon"] if resume_no_daemon else []) + base
@@ -1385,11 +1467,15 @@ def codex_checks(kit, rep, args):
             "on-request"] + base
     s = Session("codex-isolated", argv, dict(kit.base_env, CODEX_HOME=iso), kit.proj, ev, kit.screens)
     try:
+        s.settle(2, 20)
+        no_review(s, rep, "codex_no_hooks_review_isolated")
         t = turn(s, "Reply with exactly: DONE-ISO", "DONE-ISO", rep, "codex.turn.isolated", 120)
         rep.step("codex_isolated_hooks_fire", "PASS" if t["ok"] else "FAIL",
                  "events %s, reply %r" % (t["events"], t["reply"][:60]))
         s.settle()
         s.close([b"\x03", 0.6, b"\x03"], 10)
+    except SkipSession:
+        pass
     finally:
         s.close()
 
