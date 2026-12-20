@@ -167,7 +167,7 @@ function PlusMenu({
   const { model, session } = useApp()
   const agents = useAgents()
   const entries = entriesFor(model.settings?.newTabMenu ?? [], project.id)
-  const unlistedAgents = unlisted(model.settings?.newTabMenu ?? [], agents, model.plugins, project.id)
+  const unlistedAgents = unlisted(model.settings?.newTabMenu ?? [], agents, model.plugins, project.id, model.settings?.newTabDismissed)
   /** An agent with no entry yet: used once, it gets its own entry at the end of the menu, and its New chip goes. */
   const startNew = (e: MenuEntry) => {
     const menu = model.settings?.newTabMenu

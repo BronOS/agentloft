@@ -73,7 +73,7 @@ test('a page’s Send to agent opens the popover without taking the keys, and cl
   await expect(pop).toBeVisible()
   await expect(pop.getByRole('region', { name: 'The text from Send page' })).toHaveText('hello from the page')
   await expect(pop).toContainText('No agent in harbor to send it to')
-  // The first agent that can start here: QA's, which has no menu entry, not the default `claude` entry with no plugin.
+  // The first agent that can start here: QA's, which has no menu entry, not the default Claude Code entry with no plugin.
   await expect(pop.getByRole('button', { name: 'Start QA stand-in' })).toBeVisible()
   // Shown without taking the focus: a key meant for the window or a terminal cannot reach Send.
   expect(await page.evaluate(() => !!document.activeElement?.closest('.sendpop'))).toBe(false)
@@ -133,3 +133,18 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await axe(page, 'main')).toEqual([])
   })
 }
+
+test('an agent whose entry the person removes in Settings › New tab menu stays out of the + menu', async ({ page }) => {
+  const menu = (await owner.call('state.sync', {})).settings!.newTabMenu
+  await owner.call('settings.set', { key: 'newTabMenu', value: [...menu, { id: 'qa', label: 'QA', launch: { kind: 'agent', agent: 'qa' }, scope: 'all', place: 'tab' }] })
+  await page.goto(`${daemon.url}/settings/new-tab`)
+  const row = page.getByRole('list', { name: 'Entries' }).getByRole('listitem').filter({ hasText: 'QA stand-in' })
+  await row.getByRole('button', { name: 'Edit' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await expect(row).toHaveCount(0)
+  await page.goto(`${daemon.url}/p/${project}`)
+  await page.getByRole('button', { name: 'New tab' }).click()
+  const plus = page.getByRole('menu', { name: 'New tab' })
+  await expect(plus.getByRole('menuitem', { name: 'Agent and model…' })).toBeVisible()
+  await expect(plus.getByRole('menuitem', { name: /QA stand-in/ })).toHaveCount(0)
+})

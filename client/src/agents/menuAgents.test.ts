@@ -1,6 +1,6 @@
 import type { AgentInfo, MenuEntry } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
-import { firstReady, unlisted } from './menuAgents.ts'
+import { dismissedAfter, firstReady, unlisted } from './menuAgents.ts'
 
 const agent = (id: string, plugin: string, state: AgentInfo['state'] = 'ready'): AgentInfo =>
   ({ id, plugin, label: id.toUpperCase(), mark: id[0]!.toUpperCase(), state, refuses: [], isolated: false, replies: false, models: [], efforts: [] }) as AgentInfo
@@ -24,6 +24,10 @@ describe('agents the New tab menu has no entry for', () => {
     expect(got[0]).toMatchObject({ label: 'QA', scope: 'all', place: 'tab' })
   })
 
+  it('skip an agent the person removed from the menu', () => {
+    expect(unlisted([], agents, plugins, 'p1', ['qa']).map((e) => e.label)).toEqual(['CLAUDE', 'CODEX'])
+  })
+
   it('skip an agent whose plugin is off here, and come to nothing before the list arrives', () => {
     expect(unlisted([], agents, plugins, 'p1').map((e) => e.label)).not.toContain('KITE')
     expect(unlisted([], null, plugins, 'p1')).toEqual([])
@@ -45,5 +49,19 @@ describe('the agent the Send popover offers to start', () => {
     expect(firstReady([entry('c', 'claude')], [qa], plugins, 'p1')?.launch).toEqual({ kind: 'agent', agent: 'qa' })
     expect(firstReady([entry('c', 'claude')], [], plugins, 'p1')?.id).toBe('c')
     expect(firstReady([], [], plugins, 'p1')).toBeUndefined()
+  })
+})
+
+describe('the agents the person removed from the New tab menu', () => {
+  const shell: MenuEntry = { id: 's', label: 'Shell', launch: { kind: 'shell' }, scope: 'all', place: 'tab' }
+
+  it('gain an agent whose last entry was removed, not one that keeps another entry', () => {
+    const before = [shell, entry('a', 'qa'), entry('b', 'kite'), entry('c', 'kite')]
+    expect(dismissedAfter(before, [shell, entry('c', 'kite')], [])).toEqual(['qa'])
+  })
+
+  it('lose an agent added back, and stay as they are when nothing changes for agents', () => {
+    expect(dismissedAfter([shell], [shell, entry('a', 'qa')], ['qa', 'kite'])).toEqual(['kite'])
+    expect(dismissedAfter([shell, entry('a', 'qa')], [entry('a', 'qa'), shell], ['kite'])).toBeNull()
   })
 })

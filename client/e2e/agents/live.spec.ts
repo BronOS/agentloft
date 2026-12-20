@@ -88,9 +88,7 @@ test('a page’s text sent through the popover reaches the agent: Delivered', as
   await expect(frame.getByLabel('Result')).toHaveText('sent')
 })
 
-// Held: turning the adapter off in dock restarts its backend, and once it is back the daemon reports dock's agent
-// `waiting` again, not unknown with its plugin off; so neither of these two can pass yet.
-test.fixme('its plugin off here: the unknown status, and the pane says the plugin is off', async ({ page }) => {
+test('its plugin off here: the unknown status, and the pane says the plugin is off', async ({ page }) => {
   await at(page, dock, off)
   const row = page.getByRole('tab', { name: /webhooks/ })
   // Turned off once the agent is up and has said it waits.
@@ -100,7 +98,7 @@ test.fixme('its plugin off here: the unknown status, and the pane says the plugi
   await expect(page.getByRole('tabpanel')).toContainText('plugin is off in dock')
 })
 
-test.fixme('the popover lists an agent whose plugin is off, but it cannot be chosen', async ({ page }) => {
+test('the popover lists an agent whose plugin is off, but it cannot be chosen', async ({ page }) => {
   await at(page, dock, dockShell)
   const frame = await sendPage(page)
   await frame.getByRole('button', { name: 'Send to agent' }).click()
