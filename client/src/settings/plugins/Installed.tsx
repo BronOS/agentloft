@@ -172,7 +172,7 @@ export function Installed({
           {plugins.map((p) => (
             <div key={p.id} className="pl-item">
               <div className="pl-row">
-                <PluginIcon icon={p.icon} />
+                <PluginIcon icon={p.icon} plugin={p.id} />
                 <div className="t">
                   <b>
                     {p.name}

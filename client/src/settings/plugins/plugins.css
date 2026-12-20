@@ -2,6 +2,8 @@
 
 .picon { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--al-accent-soft); color: var(--al-accent); }
 .picon svg.al-i { width: 18px; height: 18px; }
+/* An adapter plugin's icon is its agent's mark (the theme's .al-am), at the size of the icon it stands for. */
+.pl-am { width: 34px; height: 34px; border-radius: 9px; font-size: 15px; }
 .scope { display: flex; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); margin-top: 3px; }
 .scope button { height: 20px; padding: 0 6px; font-size: var(--al-text-s); }
 .scope .al-chip { height: 18px; }
@@ -108,6 +110,7 @@ label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .nav a .tail { margin-left: auto; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
 .nav a .off { margin-left: auto; font-size: var(--al-text-s); color: var(--al-fg-subtle); border: 1px dashed var(--al-border-strong); border-radius: 8px; padding: 0 6px; }
 .nav a .picon { width: 16px; height: 16px; background: none; }
+.nav a .pl-am { width: 16px; height: 16px; border-radius: 4px; font-size: 9.5px; }
 
 /* Add > From a folder, where this device cannot: the item's name, and under it where it can be done. */
 .al-mi.add-folder { height: auto; padding-block: 6px; align-items: flex-start; }
