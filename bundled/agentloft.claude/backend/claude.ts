@@ -23,9 +23,6 @@ export const CLAUDE_FLAGS = [
 export const ISOLATED_FLAGS = ["--restricted", "--strict-mcp-config", "--tools"];
 const ISOLATED_TOOLS = "Read,Grep,Glob";
 
-/** Claude Code scrubs secrets from its tools' environment; the agent's token must reach aloft. */
-export const SCRUB_OFF: Readonly<Record<string, string>> = { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0" };
-
 /** The model aliases Claude Code takes, as of 2026-12-20; "Default" (the CLI's own) comes first from core. */
 export const MODELS: readonly AgentModel[] = [
   { id: "opus", label: "Opus" },
