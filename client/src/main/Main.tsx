@@ -14,7 +14,9 @@ import { navigate } from '../router.ts'
 import { focus } from '../terminal/focus.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
+import { SendHost } from '../agents/SendHost.tsx'
 import { WindowNeedsYou } from '../agents/WindowNeedsYou.tsx'
+import { entriesFor } from './entries.ts'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
@@ -370,11 +372,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   // One set of places for frames per page; a guest's frames are its tab row's views only.
   const [hosts] = useState(() => new Hosts())
   const windowViews = useMemo(() => windowPlacements(layout, guest), [layout, guest])
+  // "Send to agent" with no agent here offers the New tab menu's first agent entry.
+  const firstAgent = project && !guest ? entriesFor(model.settings?.newTabMenu ?? [], project.id).find((e) => e.launch.kind === 'agent') : undefined
+  const startAgent = firstAgent ? { label: firstAgent.label, run: () => void win.actions.openEntry(firstAgent.id) } : null
 
   return (
     <WinContext.Provider value={win}>
       <HereContext.Provider value={here}>
         <HostsContext.Provider value={hosts}>
+          <SendHost project={guest ? null : project} tabs={guest ? [] : tabs} start={startAgent} off={guest}>
           <div className="window" data-guest={guest ? '' : undefined}>
             <Bar />
             <Centre />
@@ -390,6 +396,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
             {/* The one thing said aloud on its own: an agent of this project that comes to need the person. */}
             <WindowNeedsYou tabs={tabs} />
           </div>
+          </SendHost>
         </HostsContext.Provider>
       </HereContext.Provider>
     </WinContext.Provider>
