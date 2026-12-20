@@ -24,8 +24,8 @@ holds half a sentence would merge with it and submit both.
 - **One locked step**: the gate checks the bit and bracketed-paste mode and writes the paste under the terminal's
   viewers lock, and a person's input sets the bit and is written to the pty in one locked step too, so a key and a
   delivery cannot interleave.
-- `typed` is still recorded per run but no rule reads it: plugin sends go only to agent tabs (any other is
-  `notAnAgent`), and there the draft bit decides.
+- `typed` is still recorded, sticky for the terminal's life, but no rule reads it: plugin sends go only to agent tabs
+  (any other is `notAnAgent`), and there the draft bit decides.
 
 ## Alternatives
 - **`typed` sticky for the tab's life** (v1; not chosen): one key ends every plugin's sends to that agent.

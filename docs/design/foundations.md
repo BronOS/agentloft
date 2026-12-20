@@ -225,7 +225,7 @@ not a kind.
 The person's keys set it with printable text or a paste, clear it with Enter, Ctrl-C or Ctrl-U, and leave it as it is
 with Esc, arrows, function keys and other keys that insert nothing; the terminal's own replies (focus, mouse, cursor
 position, device attributes, OSC and DCS answers) change nothing. A send waits while it is set and goes in once it is
-clear; nothing is dropped for it. `typed` is still recorded per run, and no rule reads it.
+clear; nothing is dropped for it. `typed` is still recorded (sticky for the terminal's life), and no rule reads it.
 
 **Agents (ADRs 0005, 0033).** A terminal launched through an adapter is *claimed* by it. Adapters are app-scoped
 plugins declaring `contributes.agent` (id, label, mark, extra refused prefixes, an isolated mode, replies, a home) and

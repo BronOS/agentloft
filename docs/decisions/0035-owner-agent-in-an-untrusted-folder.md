@@ -17,8 +17,8 @@ every folder its CLI has not seen would cripple every fresh clone, which is most
   error, a refusal or no answer refuses the start (`Untrusted`) before the adapter is asked to launch. An adapter
   without an isolated mode refuses such a start outright (`NoIsolatedMode`).
 - **An adapter that cannot read its agent's config answers false.** The bundled Claude and Codex adapters do: the
-  trust entries sit in `~/.claude.json` and `~/.codex/`, which a plugin's file fence refuses (dot folders under the
-  home).
+  trust entries sit in `~/.claude.json` and `~/.codex/`, which a plugin's file fence refuses (dot files and folders
+  under the home).
 
 ## Alternatives
 - **Isolated, as ADR 0011 was written** (not chosen): safe for `-p`, needless for an agent the person watches answer

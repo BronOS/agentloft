@@ -261,8 +261,8 @@ export default definePlugin({
   `exited` and `unknown` are core's. There is no text in the answer, and `aloft hook` prints nothing, so a hook is never
   a way to write into the agent. `cut` means the payload was over 1 MiB and was left out; the event still counts.
   Ignore a subagent's events if your CLI sends them.
-- **`trusted(folder)`** (2 s) says whether the agent's own config trusts the folder. It is asked only before an
-  isolated start; anything but `true` refuses it. If your plugin cannot read the CLI's config (dot folders under the
+- **`trusted(folder)`** (2 s) says whether the agent's own config trusts the folder. It is asked only before an isolated
+  start; anything but `true` refuses it. If your plugin cannot read the CLI's config (dot files and folders under the
   home are outside every plugin's reach), answer `false`.
 - **`latestReply`** (5 s) answers `{ markdown, at, turnId }` or `null`. Keep the last reply from your Stop hook's
   payload in `ctx.storage`, keyed by terminal, with its session id; there is no transcript to read.

@@ -98,8 +98,9 @@ findings), and every Step 3 screen follows it.
 - `scripts/fetch-deno` once (again after `runtime/deno.toml` changes): puts the pinned Deno at
   `target/runtime/deno`, checked against the pin. The tests that need it fail with this command when it is missing;
   they never skip.
-- `cargo build -p stand-in-agent` before `cargo test` (again after changing it: the daemon's tests fail, never skip,
-  when it is missing or older than its sources), then `cargo test`, `cargo clippy --all-targets -- -D warnings`,
+- `cargo test` (at the root it also builds `testkit/stand-in-agent`, which the daemon's tests run; for
+  `cargo test -p agentloft-daemon` alone, `cargo build -p stand-in-agent` first: they fail, never skip, when it is
+  missing or older than its sources), `cargo clippy --all-targets -- -D warnings`,
   `cargo fmt --all` (width 120, `rustfmt.toml`).
 - `cargo run -p agentloft-protocol --bin gen`: regenerate `sdk/src/protocol.gen.ts`, `sdk/src/plugin.gen.ts`,
   `protocol/capabilities.md`, `sdk/plugin-api/since.json` and `sdk/plugin-api/manifest.schema.json` after any
@@ -139,7 +140,7 @@ findings), and every Step 3 screen follows it.
 - `scripts/check-agent-clis [--only claude|codex] [--out DIR]`: checks, against the real `claude` and `codex`, every
   fact the bundled adapters rest on (flags, hook events and payloads, resume, the Codex home and its trust hash),
   writing a report, facts and recorded fixtures to `--out` (its screens are private: never commit them). It is the one
-  exception to "never run `claude` or `codex`" (Step 3.4's D1): run by hand, in an ordinary terminal on the Mac and on
+  exception to "never run `claude` or `codex`": run by hand, in an ordinary terminal on the Mac and on
   Linux, never from an agentloft tab, a member's tab, a test or CI. It asks before it starts, and again before the
   step that signs Codex in through a link to `~/.codex/auth.json` (your own `codex` may need `codex login` after it).
 - CI (`.github/workflows/ci.yml`) runs only when started by hand (`gh workflow run ci`): run the suites here and on
@@ -200,4 +201,5 @@ findings), and every Step 3 screen follows it.
 - No provider in any agent type (`no_agent_type_names_a_provider`), and an adapter's env reaches only its agent's
   environment (`an_agent_s_secret_reaches_only_its_environment`, `daemon/tests/no_secret_anywhere.rs`).
 - Tests never reach the real `claude` or `codex`: a test daemon finds programs on a system-only PATH with the
-  stand-in's shims first (`loginPath`, `daemon/tests/common/mod.rs`).
+  stand-in's shims first (`loginPath`, `daemon/tests/common/mod.rs`), and an e2e run fails unless both names resolve
+  to the shims (`guardShims`, `client/e2e/fixture.ts`).
