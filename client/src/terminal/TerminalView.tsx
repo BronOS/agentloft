@@ -87,6 +87,10 @@ export interface NoticeInput {
   connection: number | null
   typed: boolean
   trouble: string | null
+  /** Why the daemon refused Run again, until the tab runs again. */
+  refused: string | null
+  /** Starts the agent's session afresh: offered when the daemon says a resume failed. */
+  fresh: (() => void) | null
   /** Input that stopped short (a paste the program would not read), and why; it stays until the person types again. */
   cut: string | null
   dismissCut: () => void
@@ -96,6 +100,9 @@ export interface NoticeInput {
   close: () => void
   fit: () => void
 }
+
+/** A refusal's words, without the error's own name. */
+const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The one notice the strip shows, most pressing first. */
 export function noticeFor(n: NoticeInput): NoticeProps | null {
@@ -108,6 +115,15 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
       ]
     : []
   if (n.trouble) return { tone: 'warn', title: 'This terminal cannot be shown right now', text: n.trouble, actions: [] }
+  if (n.refused && owner)
+    return {
+      tone: 'warn',
+      title: `${tab.title} did not run again`,
+      text: n.refused,
+      actions: n.fresh
+        ? [{ label: 'Start a new session', primary: true, onClick: n.fresh }, { label: 'Run again', onClick: n.run }, { label: 'Close tab', ghost: true, onClick: n.close }]
+        : runAgain,
+    }
   if (n.cut)
     return {
       tone: 'warn',
@@ -198,6 +214,8 @@ export function TerminalView({
   } | null>(null)
   const [size, setSize] = useState<Size | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
+  /** Run again's refusal, with the run it was for: a new run clears it. */
+  const [refused, setRefused] = useState<{ run: number; text: string } | null>(null)
   const [cut, setCut] = useState<{ terminal: number; text: string } | null>(null)
   /** The terminal a guest tried to type into; the notice shows while that terminal is shown. */
   const [typedOn, setTypedOn] = useState<number | null>(null)
@@ -465,6 +483,13 @@ export function TerminalView({
         connection,
         typed: typedOn !== null && typedOn === terminal,
         trouble,
+        refused: refused && refused.run === tab.run ? refused.text : null,
+        fresh: tab.agent?.freshOffer
+          ? () => {
+              focusTerminal(tab.terminal)
+              session.call('terminal.restart', { terminal: tab.terminal, fresh: true }).catch((e: unknown) => setRefused({ run: tab.run, text: reasonOf(e) }))
+            }
+          : null,
         cut: cut !== null && cut.terminal === terminal ? cut.text : null,
         dismissCut: () => {
           setCut(null)
@@ -474,7 +499,7 @@ export function TerminalView({
         hostName,
         run: () => {
           focusTerminal(tab.terminal)
-          session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e)))
+          session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setRefused({ run: tab.run, text: reasonOf(e) }))
         },
         close: () =>
           onClose ? onClose(tab) : void session.call('terminal.close', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),

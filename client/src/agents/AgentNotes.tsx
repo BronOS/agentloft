@@ -60,7 +60,8 @@ function why(p: AgentNotesProps): Note | null {
   const A = p.agent
   const T = p.title
   const a = p.acts
-  switch (p.why as AgentNote | null) {
+  // The daemon offers a new session when a resume failed: the offer stands even when it gives no reason.
+  switch ((p.why ?? (p.freshOffer ? 'resumeFailed' : null)) as AgentNote | null) {
     case 'noAdapter':
       return { tone: 'warn', title: `No plugin runs ${A} here`, text: `${T} keeps running, but agentloft cannot tell what it is doing and sends it nothing.`, actions: [{ label: 'Find it in Plugins', onClick: a.findPlugin }] }
     case 'adapterOff':
