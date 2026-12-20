@@ -82,7 +82,8 @@ pub enum Grant {
     Guest { project: ProjectId, scope: Scope, plugins: BTreeSet<PluginId>, views: BTreeSet<PlacementId> },
     /// An agent in one terminal. Never `access.*`. An isolated agent, or one whose origin is a guest's work or not
     /// known, gets no overlay or frame. A guest's work runs plugin commands only as that guest (its closure, its
-    /// cause, refused once it is revoked: the command handler checks); an unknown origin runs none (fail closed).
+    /// cause, refused once it is revoked: the command handler checks); any other isolated agent, and one of unknown
+    /// origin, runs none: it has no guest to act for (fail closed).
     Agent { terminal: TerminalId, project: ProjectId, isolated: bool, origin: AgentOrigin },
     /// A plugin, from its stored record and approved grants.
     Plugin(PluginGrant),

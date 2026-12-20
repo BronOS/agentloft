@@ -184,11 +184,16 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
         ));
     }
     if caps.run.iter().any(|r| setting(r)) {
+        let text = if caps.adapter {
+            "Starts programs you choose in its settings, as you, with settings it chooses"
+        } else {
+            "Run programs you choose in its settings, as you, outside the sandbox"
+        };
         out.push(line(
             "run:$setting".into(),
             Tone::Run,
             "warn",
-            vec![t("Run programs you choose in its settings, as you, outside the sandbox")],
+            vec![t(text)],
             Some("You approve each program when you save it."),
         ));
     }
@@ -898,6 +903,11 @@ mod scope_tests {
         assert_eq!(
             render(&lines(&caps(&adapter(&["cli"], &[], &[])))),
             ["Run Starts `cli` as you, with settings it chooses"]
+        );
+        // A program the person picks in its settings: still started by the adapter, with settings it chooses.
+        assert_eq!(
+            render(&lines(&caps(&adapter(&["$setting:agent"], &[], &[])))),
+            ["Run Starts programs you choose in its settings, as you, with settings it chooses"]
         );
     }
 
