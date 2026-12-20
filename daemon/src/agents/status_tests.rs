@@ -248,13 +248,13 @@ async fn a_skill_folder_goes_when_no_run_uses_it() {
     let (a, b) = (folder("aaaa"), folder("bbbb"));
     let t2 = TerminalId(2);
     r.agents.started(T, 1, &claim("a.one", "one"));
-    r.agents.uses_skills(T, 1, Some(a.clone()));
+    r.agents.uses_skills(T, 1, a.clone());
     r.agents.started(t2, 1, &claim("a.one", "one"));
-    r.agents.uses_skills(t2, 1, Some(a.clone()));
+    r.agents.uses_skills(t2, 1, a.clone());
     r.agents.ended(T, 1);
     assert!(a.exists(), "another run still uses it");
     r.agents.started(t2, 2, &claim("a.one", "one"));
-    r.agents.uses_skills(t2, 2, Some(b.clone()));
+    r.agents.uses_skills(t2, 2, b.clone());
     assert!(!a.exists(), "no run uses it any more");
     r.agents.forget(t2);
     assert!(!b.exists());
@@ -278,4 +278,35 @@ async fn homes_and_skills_are_swept_when_wired_and_a_closed_tab_s_home_goes() {
     assert!(!data.join("agents/a.one/skills/p1/cccc").exists());
     agents.forget(TerminalId(2));
     assert!(!data.join("agents/a.one/homes/2").exists());
+}
+
+/// A run's skill folder is built and recorded in one step: another tab ending never removes it, and the last run
+/// using it takes it along.
+#[tokio::test(start_paused = true)]
+async fn a_built_skill_folder_lives_while_a_run_uses_it() {
+    let r = rig();
+    let manifest = serde_json::json!({
+        "api": 2, "id": "p.tools", "name": "Tools", "version": "1.0.0", "sdk": "^1.0.0", "scope": "app",
+        "main": "main.ts", "contributes": {"skills": [{"dir": "skills/good"}]},
+    });
+    let mut record = crate::plugins::record::test_record("p.tools", PluginScope::App, &["p1"], Default::default());
+    record.manifest = Arc::new(serde_json::from_value(manifest).unwrap());
+    r.registry.add(record);
+    let skill = r.data.path().join("packages/p.tools/skills/good");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "# Good").unwrap();
+    let (one, p1) = (PluginId("a.one".into()), ProjectId("p1".into()));
+    let t2 = TerminalId(2);
+    for (id, run) in [(T, 1), (t2, 1)] {
+        r.agents.started(id, run, &claim("a.one", "one"));
+    }
+    let a = r.agents.build_skills(T, 1, &one, &p1, false).unwrap().expect("a folder");
+    let b = r.agents.build_skills(t2, 1, &one, &p1, false).unwrap().expect("a folder");
+    assert_eq!(a, b, "the same skills, the same folder");
+    assert!(a.join("skills/p.tools.good/SKILL.md").exists());
+    r.agents.ended(T, 1);
+    assert!(a.exists(), "the other run still uses it");
+    r.agents.started(t2, 2, &claim("a.one", "one"));
+    assert_eq!(r.agents.build_skills(t2, 2, &one, &p1, true).unwrap(), None, "isolated: none");
+    assert!(!a.exists(), "no run uses it any more");
 }

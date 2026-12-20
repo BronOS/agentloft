@@ -134,7 +134,8 @@ pub struct Rig {
 /// Adapters `a.one` (agent `one`) and `a.two` (agent `two`), on in `p1`; each answers a hook `{}` until told
 /// otherwise.
 pub fn rig() -> Rig {
-    let registry = Arc::new(ManyRecords::new("/data".into()));
+    let data = Arc::new(tempfile::tempdir().expect("a data folder"));
+    let registry = Arc::new(ManyRecords::new(data.path().to_path_buf()));
     registry.add(adapter_record("a.one", "one", &["p1"]));
     registry.add(adapter_record("a.two", "two", &["p1"]));
     let launch = Arc::new(FakeLaunch::default());
@@ -169,7 +170,6 @@ pub fn rig() -> Rig {
     let (tabs, gate) = (Arc::new(FakeTabs::default()), Arc::new(FakeGate::default()));
     let notes: Arc<Mutex<Vec<(PluginId, String)>>> = Arc::default();
     let agents = Arc::new(Agents::default());
-    let data = Arc::new(tempfile::tempdir().expect("a data folder"));
     let rig = Rig { agents, sup, launch, registry, tabs, gate, notes, got, on_hook, on_reply, data };
     rig.wire_into(&rig.agents);
     rig

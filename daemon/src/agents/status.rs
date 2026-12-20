@@ -196,8 +196,6 @@ pub(super) struct Tab {
     pub(super) replaying: bool,
     pub(super) queue: Queue,
     pub(super) hold: Option<HoldGuard>,
-    /// The skill folder this run was started with.
-    pub(super) skills: Option<std::path::PathBuf>,
 }
 
 /// Lines logged once (per adapter and value), and at most so many of them.
@@ -248,6 +246,21 @@ impl Inner {
 pub struct Agents {
     pub(super) wired: OnceLock<Wired>,
     pub(super) inner: Mutex<Inner>,
+    /// The skill folder each terminal's run was built with. Its lock is held over a build and a release, so a folder
+    /// is never removed between the build that hands it out and the record that it is in use.
+    pub(super) skills: Mutex<HashMap<TerminalId, (u32, std::path::PathBuf)>>,
+}
+
+/// A skill folder no run uses any more goes; called with the in-use lock held.
+fn release(
+    used: &mut HashMap<TerminalId, (u32, std::path::PathBuf)>,
+    data: &std::path::Path,
+    folder: Option<std::path::PathBuf>,
+) {
+    let Some(folder) = folder else { return };
+    if !used.values().any(|(_, f)| *f == folder) {
+        super::skills::release(data, &folder);
+    }
 }
 
 /// Which backend serves an adapter's agents in a project.
@@ -287,6 +300,7 @@ impl Agents {
             return;
         }
         super::skills::sweep_all(&data);
+        // The model must hold the stored tabs by now: a tab missing from it loses its home.
         super::home::sweep(&data, &|id| kept.contains(&id));
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::spawn(follow(Arc::downgrade(self), hosts, registry));
@@ -382,7 +396,6 @@ impl Agents {
             replaying: false,
             queue: Queue::default(),
             hold,
-            skills: None,
         };
         let old = {
             let mut inner = self.lock();
@@ -390,7 +403,7 @@ impl Agents {
             inner.ready.insert(key, ready);
             inner.tabs.insert(id, tab)
         };
-        self.release(old.and_then(|t| t.skills));
+        drop(old);
         if tokio::runtime::Handle::try_current().is_ok() {
             let (me, wait) = (wired.me.clone(), w.no_status);
             tokio::spawn(async move {
@@ -428,14 +441,13 @@ impl Agents {
                 Some(tab) if tab.run == run => {
                     tab.ended = true;
                     tab.queue.clear();
-                    (tab.hold.take(), tab.skills.take())
+                    tab.hold.take()
                 }
                 _ => return,
             }
         };
-        let (hold, skills) = hold;
         drop(hold);
-        self.release(skills);
+        self.drop_skills(id, Some(run));
         if let Some(w) = self.w() {
             w.gate.drop_all(id, DropReason::Closed);
         }
@@ -449,30 +461,50 @@ impl Agents {
             inner.resuming.remove(&id);
             inner.tabs.remove(&id)
         };
-        self.release(tab.and_then(|t| t.skills));
+        drop(tab);
+        self.drop_skills(id, None);
         if let Some(w) = self.w() {
             super::home::remove(&w.data, id);
         }
     }
 
-    /// The run was started with this skill folder (from `skills::build`): it stays while a live run uses it.
-    pub fn uses_skills(&self, id: TerminalId, run: u32, folder: Option<std::path::PathBuf>) {
-        let old = {
-            let mut inner = self.lock();
-            match inner.tabs.get_mut(&id) {
-                Some(tab) if tab.run == run && !tab.ended => std::mem::replace(&mut tab.skills, folder),
-                _ => folder,
-            }
+    /// Builds the skill folder for a run of `adapter`'s agent in this terminal (`skills::build`) and records it in use
+    /// in one step: it stays while that run lives, and the run's earlier folder goes if no other run uses it.
+    pub fn build_skills(
+        &self,
+        id: TerminalId,
+        run: u32,
+        adapter: &PluginId,
+        project: &ProjectId,
+        isolated: bool,
+    ) -> std::io::Result<Option<std::path::PathBuf>> {
+        let Some(w) = self.w() else { return Err(std::io::Error::other("agents are not wired")) };
+        let mut used = self.skills.lock().unwrap_or_else(|e| e.into_inner());
+        let folder = super::skills::build(&w.data, &*w.registry, adapter, project, isolated)?;
+        let old = match &folder {
+            Some(f) => used.insert(id, (run, f.clone())),
+            None => used.remove(&id),
         };
-        self.release(old);
+        release(&mut used, &w.data, old.map(|(_, f)| f));
+        Ok(folder)
     }
 
-    /// A skill folder no run uses any more goes.
-    fn release(&self, folder: Option<std::path::PathBuf>) {
-        let (Some(folder), Some(w)) = (folder, self.w()) else { return };
-        let used = self.lock().tabs.values().any(|t| t.skills.as_ref() == Some(&folder));
-        if !used {
-            super::skills::release(&w.data, &folder);
+    /// Records a skill folder in use by a run, as `build_skills` does after its build.
+    #[cfg(test)]
+    pub(crate) fn uses_skills(&self, id: TerminalId, run: u32, folder: std::path::PathBuf) {
+        let Some(w) = self.w() else { return };
+        let mut used = self.skills.lock().unwrap();
+        let old = used.insert(id, (run, folder));
+        release(&mut used, &w.data, old.map(|(_, f)| f));
+    }
+
+    /// The terminal's run ended (that run, or with `None` any): its skill folder goes if no other run uses it.
+    fn drop_skills(&self, id: TerminalId, run: Option<u32>) {
+        let Some(w) = self.w() else { return };
+        let mut used = self.skills.lock().unwrap_or_else(|e| e.into_inner());
+        if used.get(&id).is_some_and(|(r, _)| run.is_none_or(|run| run == *r)) {
+            let old = used.remove(&id).map(|(_, f)| f);
+            release(&mut used, &w.data, old);
         }
     }
 
