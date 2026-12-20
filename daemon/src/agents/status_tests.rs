@@ -234,3 +234,48 @@ async fn the_gate_hears_every_status_change() {
     assert_eq!(heard, [(T, 1, Starting, false), (T, 1, Busy, false), (T, 1, Waiting, true), (T, 1, Exited, false)]);
     assert_eq!(r.gate.drops.lock().unwrap().clone(), [(T, DropReason::Closed)]);
 }
+
+/// A skill folder stays while a live run uses it, and goes once none does.
+#[tokio::test(start_paused = true)]
+async fn a_skill_folder_goes_when_no_run_uses_it() {
+    let r = rig();
+    let data = r.data.path();
+    let folder = |h: &str| {
+        let f = data.join("agents/a.one/skills/p1").join(h).join("agentloft");
+        std::fs::create_dir_all(f.join("skills")).unwrap();
+        f
+    };
+    let (a, b) = (folder("aaaa"), folder("bbbb"));
+    let t2 = TerminalId(2);
+    r.agents.started(T, 1, &claim("a.one", "one"));
+    r.agents.uses_skills(T, 1, Some(a.clone()));
+    r.agents.started(t2, 1, &claim("a.one", "one"));
+    r.agents.uses_skills(t2, 1, Some(a.clone()));
+    r.agents.ended(T, 1);
+    assert!(a.exists(), "another run still uses it");
+    r.agents.started(t2, 2, &claim("a.one", "one"));
+    r.agents.uses_skills(t2, 2, Some(b.clone()));
+    assert!(!a.exists(), "no run uses it any more");
+    r.agents.forget(t2);
+    assert!(!b.exists());
+}
+
+/// At the wiring no run is live: every skill folder goes, and every home of a tab no longer kept; a closed tab's
+/// home goes with it.
+#[tokio::test(start_paused = true)]
+async fn homes_and_skills_are_swept_when_wired_and_a_closed_tab_s_home_goes() {
+    let r = rig();
+    let data = r.data.path().to_path_buf();
+    let mk = |rel: &str| std::fs::create_dir_all(data.join(rel)).unwrap();
+    mk("agents/a.one/homes/1");
+    mk("agents/a.one/homes/2");
+    mk("agents/a.one/skills/p1/cccc/agentloft");
+    r.tabs.kept.lock().unwrap().push(TerminalId(2));
+    let agents = Arc::new(Agents::default());
+    r.wire_into(&agents);
+    assert!(!data.join("agents/a.one/homes/1").exists());
+    assert!(data.join("agents/a.one/homes/2").exists());
+    assert!(!data.join("agents/a.one/skills/p1/cccc").exists());
+    agents.forget(TerminalId(2));
+    assert!(!data.join("agents/a.one/homes/2").exists());
+}

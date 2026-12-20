@@ -126,6 +126,8 @@ pub trait Tabs: Send + Sync {
     fn set_session(&self, id: TerminalId, run: u32, session: SessionId);
     /// The program's own title.
     fn set_title(&self, id: TerminalId, title: String);
+    /// Every tab kept.
+    fn terminals(&self) -> Vec<TerminalId>;
 }
 
 /// The daemon's tabs: the records and the model.
@@ -150,6 +152,9 @@ impl Tabs for ModelTabs {
     fn set_title(&self, id: TerminalId, title: String) {
         self.records.set_program_title(id, title)
     }
+    fn terminals(&self) -> Vec<TerminalId> {
+        self.model.terminal_records().into_iter().map(|t| t.id).collect()
+    }
 }
 
 /// Writes a line in an adapter's log.
@@ -157,6 +162,8 @@ pub type Note = Arc<dyn Fn(&PluginId, &str) + Send + Sync>;
 
 /// What [`Agents`] works with, given once the daemon has built it.
 pub struct AgentsWiring {
+    /// The daemon's data folder: the adapters' homes and skill folders are under `agents/` there.
+    pub data: std::path::PathBuf,
     pub tabs: Arc<dyn Tabs>,
     pub hosts: Arc<dyn Hosts>,
     pub registry: Arc<dyn Registry>,
@@ -189,6 +196,8 @@ pub(super) struct Tab {
     pub(super) replaying: bool,
     pub(super) queue: Queue,
     pub(super) hold: Option<HoldGuard>,
+    /// The skill folder this run was started with.
+    pub(super) skills: Option<std::path::PathBuf>,
 }
 
 /// Lines logged once (per adapter and value), and at most so many of them.
@@ -268,13 +277,17 @@ pub fn readiness(registry: &dyn Registry, hosts: &dyn Hosts, key: &HostKey, proj
 }
 
 impl Agents {
-    /// Gives the status what it works with, once; later calls change nothing. Starts following the adapters'
-    /// backends and the plugins' records.
+    /// Gives the status what it works with, once; later calls change nothing. No run is live yet: every skill
+    /// folder goes, and the home of every tab no longer kept. Then it follows the adapters' backends and the plugins'
+    /// records.
     pub fn wire(self: &Arc<Self>, w: AgentsWiring) {
         let (hosts, registry) = (w.hosts.clone(), w.registry.clone());
+        let (data, kept) = (w.data.clone(), w.tabs.terminals().into_iter().collect::<HashSet<_>>());
         if self.wired.set(Wired { w, me: Arc::downgrade(self) }).is_err() {
             return;
         }
+        super::skills::sweep_all(&data);
+        super::home::sweep(&data, &|id| kept.contains(&id));
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::spawn(follow(Arc::downgrade(self), hosts, registry));
         }
@@ -369,6 +382,7 @@ impl Agents {
             replaying: false,
             queue: Queue::default(),
             hold,
+            skills: None,
         };
         let old = {
             let mut inner = self.lock();
@@ -376,7 +390,7 @@ impl Agents {
             inner.ready.insert(key, ready);
             inner.tabs.insert(id, tab)
         };
-        drop(old);
+        self.release(old.and_then(|t| t.skills));
         if tokio::runtime::Handle::try_current().is_ok() {
             let (me, wait) = (wired.me.clone(), w.no_status);
             tokio::spawn(async move {
@@ -414,26 +428,52 @@ impl Agents {
                 Some(tab) if tab.run == run => {
                     tab.ended = true;
                     tab.queue.clear();
-                    tab.hold.take()
+                    (tab.hold.take(), tab.skills.take())
                 }
                 _ => return,
             }
         };
+        let (hold, skills) = hold;
         drop(hold);
+        self.release(skills);
         if let Some(w) = self.w() {
             w.gate.drop_all(id, DropReason::Closed);
         }
         self.tell(id);
     }
 
-    /// The tab closed: nothing of it is kept.
+    /// The tab closed: nothing of it is kept, its homes included.
     pub fn forget(&self, id: TerminalId) {
         let tab = {
             let mut inner = self.lock();
             inner.resuming.remove(&id);
             inner.tabs.remove(&id)
         };
-        drop(tab);
+        self.release(tab.and_then(|t| t.skills));
+        if let Some(w) = self.w() {
+            super::home::remove(&w.data, id);
+        }
+    }
+
+    /// The run was started with this skill folder (from `skills::build`): it stays while a live run uses it.
+    pub fn uses_skills(&self, id: TerminalId, run: u32, folder: Option<std::path::PathBuf>) {
+        let old = {
+            let mut inner = self.lock();
+            match inner.tabs.get_mut(&id) {
+                Some(tab) if tab.run == run && !tab.ended => std::mem::replace(&mut tab.skills, folder),
+                _ => folder,
+            }
+        };
+        self.release(old);
+    }
+
+    /// A skill folder no run uses any more goes.
+    fn release(&self, folder: Option<std::path::PathBuf>) {
+        let (Some(folder), Some(w)) = (folder, self.w()) else { return };
+        let used = self.lock().tabs.values().any(|t| t.skills.as_ref() == Some(&folder));
+        if !used {
+            super::skills::release(&w.data, &folder);
+        }
     }
 
     /// The tab's agent is being resumed as `run`: it shows `starting` until a run starts or ends.

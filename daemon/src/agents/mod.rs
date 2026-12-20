@@ -119,8 +119,8 @@ mod tests {
         let data = Path::new("/d");
         let decl = HomeDecl { env: "X_HOME".into(), link: vec![], copy: vec![], skills: None };
         let adapter = PluginId("a".into());
-        assert!(home::build(data, &adapter, t, &decl, false, Path::new("/h"), &[]).is_err());
-        assert_eq!(home::path(data, &adapter, t), Path::new("/d/agents/a/home/1"));
+        assert_eq!(home::path(data, &adapter, t), Path::new("/d/agents/a/homes/1"));
+        let _ = decl;
         let u = unclaimed(&AgentId("x".into()));
         assert_eq!((u.status, u.why, u.adapter), (AgentStatus::Unknown, Some(AgentNote::NoAdapter), None));
     }

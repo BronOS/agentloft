@@ -54,6 +54,8 @@ pub struct FakeTabs {
     pub claims: Mutex<HashMap<TerminalId, AgentClaim>>,
     pub sessions: Mutex<Vec<(TerminalId, u32, SessionId)>>,
     pub titles: Mutex<Vec<(TerminalId, String)>>,
+    /// The tabs kept, besides those with a claim.
+    pub kept: Mutex<Vec<TerminalId>>,
 }
 
 impl Tabs for FakeTabs {
@@ -68,6 +70,11 @@ impl Tabs for FakeTabs {
     }
     fn set_title(&self, id: TerminalId, title: String) {
         self.titles.lock().unwrap().push((id, title));
+    }
+    fn terminals(&self) -> Vec<TerminalId> {
+        let mut all = self.kept.lock().unwrap().clone();
+        all.extend(self.claims.lock().unwrap().keys());
+        all
     }
 }
 
@@ -120,6 +127,8 @@ pub struct Rig {
     pub got: Arc<Mutex<Vec<Got>>>,
     pub on_hook: Arc<Mutex<OnHook>>,
     pub on_reply: Arc<Mutex<OnReply>>,
+    /// The data folder.
+    pub data: Arc<tempfile::TempDir>,
 }
 
 /// Adapters `a.one` (agent `one`) and `a.two` (agent `two`), on in `p1`; each answers a hook `{}` until told
@@ -160,7 +169,8 @@ pub fn rig() -> Rig {
     let (tabs, gate) = (Arc::new(FakeTabs::default()), Arc::new(FakeGate::default()));
     let notes: Arc<Mutex<Vec<(PluginId, String)>>> = Arc::default();
     let agents = Arc::new(Agents::default());
-    let rig = Rig { agents, sup, launch, registry, tabs, gate, notes, got, on_hook, on_reply };
+    let data = Arc::new(tempfile::tempdir().expect("a data folder"));
+    let rig = Rig { agents, sup, launch, registry, tabs, gate, notes, got, on_hook, on_reply, data };
     rig.wire_into(&rig.agents);
     rig
 }
@@ -170,6 +180,7 @@ impl Rig {
     pub fn wire_into(&self, agents: &Arc<Agents>) {
         let log = self.notes.clone();
         agents.wire(AgentsWiring {
+            data: self.data.path().to_path_buf(),
             tabs: self.tabs.clone(),
             hosts: self.sup.clone(),
             registry: self.registry.clone(),
