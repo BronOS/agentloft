@@ -110,6 +110,33 @@ class CodexHash(unittest.TestCase):
             self.assertIn("sha256(codex.identity)", hits, e["event"])
 
 
+class HooksReview(unittest.TestCase):
+    def test_the_picker_is_seen_through_cursor_moves(self):
+        screen = "Hooks need review\n6 hooks are new or changed.\n> 1. Review hooks\n"
+        self.assertEqual(check.hooks_review_on(screen.replace(" ", "")), "Hooks need review: 6hooksareneworchanged")
+
+    def test_the_composer_is_no_picker(self):
+        self.assertIsNone(check.hooks_review_on("To get started, describe a task\n> "))
+
+
+class PersonTrust(unittest.TestCase):
+    PERSON = (b'model = "m"\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "mine"\n\n'
+              b'[hooks.state."/u/.codex/config.toml:stop:0:0"]\ntrusted_hash = "sha256:ab"\n\n'
+              b'[hooks.state."/elsewhere/config.toml:stop:0:0"]\ntrusted_hash = "sha256:cd"\nenabled = false\n')
+
+    @unittest.skipIf(check.tomllib is None, "no tomllib in this Python")
+    def test_trust_under_their_folder_is_keyed_by_the_home(self):
+        state = check.person_hook_state(self.PERSON, ["/u/.codex"])
+        self.assertEqual(state, {"config.toml:stop:0:0": {"trusted_hash": "sha256:ab"}})
+        copy = self.PERSON + check.rerooted(state, "/h/7").encode()
+        got = check.tomllib.loads(copy.decode())["hooks"]["state"]
+        self.assertEqual(got["/h/7/config.toml:stop:0:0"], {"trusted_hash": "sha256:ab"})
+        self.assertNotIn("/h/7/config.toml:stop:0:0", self.PERSON.decode())
+
+    def test_no_config_adds_nothing(self):
+        self.assertEqual(check.rerooted(check.person_hook_state(b"", ["/u/.codex"]), "/h/7"), "")
+
+
 class Scrub(unittest.TestCase):
     def test_machine_names_and_the_run_folder_are_cut(self):
         got = check.machine_scrubbed([{"got": {"result": {"serverName": "m", "installationId": "i", "userAgent": "u",
