@@ -34,6 +34,7 @@ const base: Settings = {
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
   pluginKeys: [],
+  newTabDismissed: [],
 }
 
 const rowOf = (label: string) => screen.getAllByText(label, { selector: '.kb-row > span:first-child, .kb-row > span:first-child *' })[0]!.closest('.kb-row') as HTMLElement

@@ -273,9 +273,13 @@ pluginIndex: string,
 /**
  * The person's own keys for plugins' palette actions.
  */
-pluginKeys: Array<PluginKey>, };
+pluginKeys: Array<PluginKey>, 
+/**
+ * The agents whose offer in the New tab menu the person dismissed, by agent id.
+ */
+newTabDismissed: Array<string>, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "overlaySize", "value": number } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> };
+export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "overlaySize", "value": number } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
 
 export type ScopeKind = "all" | "only";
 

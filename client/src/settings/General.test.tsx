@@ -23,6 +23,7 @@ const settings: Settings = {
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
   pluginKeys: [],
+  newTabDismissed: [],
 }
 
 function app(login: 'on' | 'off' | 'foreign', answer: 'on' | 'off' | 'foreign' | 'denied' = 'on'): Bridge {

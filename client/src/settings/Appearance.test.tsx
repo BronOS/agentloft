@@ -21,6 +21,7 @@ const settings: Settings = {
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
   pluginKeys: [],
+  newTabDismissed: [],
 }
 
 const menu = () => screen.getByRole('combobox', { name: 'When a program exits' }) as HTMLSelectElement

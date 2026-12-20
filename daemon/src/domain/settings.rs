@@ -63,6 +63,7 @@ pub fn defaults() -> Settings {
         when_app_quits: WhenAppQuits::Keep,
         plugin_index: PLUGIN_INDEX.into(),
         plugin_keys: Vec::new(),
+        new_tab_dismissed: Vec::new(),
     }
 }
 
@@ -258,6 +259,7 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
         SettingChange::PluginIndex(v) => s.plugin_index = v,
         SettingChange::PluginKeys(v) => s.plugin_keys = v,
+        SettingChange::NewTabDismissed(v) => s.new_tab_dismissed = v,
     }
 }
 
@@ -296,7 +298,8 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::CloseOnExit(_)
         | SettingChange::OverlaySize(_)
         | SettingChange::KeyPreset(_)
-        | SettingChange::WhenAppQuits(_) => Ok(()),
+        | SettingChange::WhenAppQuits(_)
+        | SettingChange::NewTabDismissed(_) => Ok(()),
     }
 }
 

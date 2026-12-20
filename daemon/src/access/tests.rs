@@ -688,6 +688,7 @@ fn full_snapshot() -> StateSnapshot {
             when_app_quits: agentloft_protocol::WhenAppQuits::Keep,
             plugin_index: "https://example.dev/index".into(),
             plugin_keys: Vec::new(),
+            new_tab_dismissed: Vec::new(),
         }),
         access: Some(AccessInfo::default()),
         recent: Some(vec![FOLDER.into()]),
