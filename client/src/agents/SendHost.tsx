@@ -91,9 +91,11 @@ export function SendHost({
   // to another project), the popover closes. Before Send that is a Cancel; after it, the daemon keeps the text.
   const there = useSyncExternalStore(watchFrames, () => askedBy !== null && document.querySelector(`.vframe[data-placement="${askedBy}"]`) !== null)
   const seen = useRef<number | null>(null)
+  // Each ask on its own, a second from the same view included.
+  const askKey = asking?.key ?? null
   useEffect(() => {
     const a = now.current
-    if (!a || a.placement !== askedBy) return
+    if (!a || a.key !== askKey) return
     if (there) seen.current = a.key
     else if (seen.current === a.key) {
       if (!a.sent) {
@@ -103,7 +105,7 @@ export function SendHost({
       now.current = null
       setAsking(null)
     }
-  }, [there, askedBy, session])
+  }, [there, askKey, session])
   /** Outcomes that came before their send's answer, by send id. */
   const early = useRef(new Map<string, SendOutcome>())
   const keys = useRef(0)

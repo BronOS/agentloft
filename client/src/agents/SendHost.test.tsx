@@ -131,6 +131,28 @@ describe('sending a page’s text to an agent', () => {
     }
   })
 
+  it('a second ask from the same view goes with it too', async () => {
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    document.body.append(frame)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 3 }))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+      r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
+      let heard: unknown = 'nothing'
+      act(() => void r.ask(7, { text: 'again' }).then((e) => (heard = e)))
+      await flush()
+      await act(async () => frame.remove())
+      expect(document.querySelector('dialog.sendpop')).toBeNull()
+      expect(heard).toEqual({ code: 'cancelled' })
+    } finally {
+      frame.remove()
+    }
+  })
+
   it('a text held by the person’s draft says so, as the tab does', async () => {
     const drafting = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), queued: 1, why: 'waitingForDraft' } })]
     const r = rig({ 'agents.send': { send: 's1' } }, drafting)
