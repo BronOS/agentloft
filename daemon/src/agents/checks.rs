@@ -24,9 +24,29 @@ pub const MAX_ARGV_BYTES: usize = 128 * 1024;
 pub const MAX_ENV_BYTES: usize = 32 * 1024;
 
 /// Flags that turn off an agent's own permission prompts, its sandbox or its trust in hooks: no agent agentloft
-/// starts ever gets one, whatever its adapter says.
-pub const DANGEROUS_FLAGS: [&str; 3] =
-    ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"];
+/// starts ever gets one, whatever its adapter says. `--yolo` is Codex's hidden alias; the last one lets a later
+/// switch to bypass mode happen without asking.
+pub const DANGEROUS_FLAGS: [&str; 5] = [
+    "--dangerously-skip-permissions",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--dangerously-bypass-hook-trust",
+    "--yolo",
+    "--allow-dangerously-skip-permissions",
+];
+
+/// Options whose value turns the same off: their spellings, that value, and the name a refusal gives.
+const DANGEROUS_VALUES: [(&[&str], &str, &str); 3] = [
+    (&["--permission-mode"], "bypassPermissions", "--permission-mode bypassPermissions"),
+    (&["--sandbox", "-s"], "danger-full-access", "--sandbox danger-full-access"),
+    (&["--ask-for-approval", "-a"], "never", "--ask-for-approval never"),
+];
+
+/// The same settings as config overrides (`-c key=value`): the key (its last dotted part, so a profile's too), the
+/// value, the name a refusal gives.
+const DANGEROUS_CONFIG: [(&str, &str, &str); 2] = [
+    ("sandbox_mode", "danger-full-access", "sandbox_mode=danger-full-access"),
+    ("approval_policy", "never", "approval_policy=never"),
+];
 
 /// What an adapter may start: its approved run list, the programs its settings grant, the login shell's PATH, the
 /// folders no program may run from, and the variable core sets to the adapter's home (if it has one).
@@ -145,7 +165,7 @@ pub fn check(argv: Vec<String>, env: BTreeMap<String, String>, run: &RunGrant) -
     if argv.len() > MAX_ARGS || total > MAX_ARGV_BYTES || argv.iter().any(|a| a.contains('\0')) {
         return Err(Refusal::Arguments);
     }
-    if let Some(flag) = argv[1..].iter().find_map(|a| dangerous(a)) {
+    if let Some(flag) = dangerous(&argv[1..]) {
         return Err(Refusal::Dangerous(flag));
     }
     check_names(&env).map_err(Refusal::Env)?;
@@ -161,9 +181,59 @@ pub fn check(argv: Vec<String>, env: BTreeMap<String, String>, run: &RunGrant) -
     Ok(CheckedLaunch { argv, env, session: None, title: None, home_files: Vec::new() })
 }
 
-/// The dangerous flag an argument is, alone or with a value (`--flag=…`).
-fn dangerous(arg: &str) -> Option<&'static str> {
-    DANGEROUS_FLAGS.into_iter().find(|f| arg == *f || arg.strip_prefix(f).is_some_and(|rest| rest.starts_with('=')))
+/// The first off switch among `args`: a [`DANGEROUS_FLAGS`] flag alone or with a value (`--flag=…`); an option of
+/// [`DANGEROUS_VALUES`] with its value next to it, after `=`, or joined to a short option; a config override of
+/// [`DANGEROUS_CONFIG`] after `-c` or `--config`, or joined to either. Values compare without quotes or spaces
+/// around them.
+fn dangerous(args: &[String]) -> Option<&'static str> {
+    let with_value = |arg: &str, option: &str| -> Option<Option<String>> {
+        if arg == option {
+            return Some(None);
+        }
+        let rest = arg.strip_prefix(option)?;
+        let joined =
+            if option.starts_with("--") { rest.strip_prefix('=')? } else { rest.strip_prefix('=').unwrap_or(rest) };
+        Some(Some(joined.to_string()))
+    };
+    let bare = |v: &str| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+    let config = |v: &str| {
+        let (key, value) = v.split_once('=')?;
+        let key = bare(key);
+        let last = key.rsplit('.').next().unwrap_or(&key);
+        let value = bare(value);
+        DANGEROUS_CONFIG.into_iter().find(|(k, v, _)| last == *k && value == *v).map(|(_, _, name)| name)
+    };
+    for (i, arg) in args.iter().enumerate() {
+        let next = args.get(i + 1).map(String::as_str);
+        if let Some(flag) =
+            DANGEROUS_FLAGS.into_iter().find(|f| arg == f || arg.strip_prefix(f).is_some_and(|r| r.starts_with('=')))
+        {
+            return Some(flag);
+        }
+        for (options, value, name) in DANGEROUS_VALUES {
+            for option in options {
+                let given = match with_value(arg, option) {
+                    Some(Some(joined)) => Some(joined),
+                    Some(None) => next.map(str::to_string),
+                    None => None,
+                };
+                if given.is_some_and(|g| bare(&g) == value) {
+                    return Some(name);
+                }
+            }
+        }
+        for option in ["-c", "--config"] {
+            let given = match with_value(arg, option) {
+                Some(Some(joined)) => Some(joined),
+                Some(None) => next.map(str::to_string),
+                None => None,
+            };
+            if let Some(name) = given.as_deref().and_then(config) {
+                return Some(name);
+            }
+        }
+    }
+    None
 }
 
 /// The program's real path, if the run list names it: a name on the login PATH, an absolute entry as it is; a

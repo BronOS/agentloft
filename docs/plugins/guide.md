@@ -252,8 +252,7 @@ export default definePlugin({
   each with a short timeout of its own (the bundled adapters give 5 s), quoted for a shell if the CLI runs hooks
   through one. A resume is never told a model or an effort. Core refuses, naming what it refused: a program not in
   `run`; more than 256 arguments or 128 KiB, or a NUL; an env name a plugin's program may not set (`PATH`, `LD_*`,
-  `DYLD_*`, `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; `--dangerously-skip-permissions`,
-  `--dangerously-bypass-approvals-and-sandbox` and `--dangerously-bypass-hook-trust` anywhere; a session id that is
+  `DYLD_*`, `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; the off switches refused anywhere: `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`, `--yolo` and `--allow-dangerously-skip-permissions`; `--permission-mode bypassPermissions`, `--sandbox`/`-s danger-full-access` and `--ask-for-approval`/`-a never` (the value next to it, after `=` or joined); `-c`/`--config` setting `sandbox_mode` to `danger-full-access` or `approval_policy` to `never` (quoted or not, a profile's too); a session id that is
   not `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Your env goes to the agent's terminal only, never to the store or a log.
   Core adds `PATH` (the login shell's), the home's variable and the terminal's token.
 - **`onHook`** gets `{ event, payload?, cut?, terminal, sessionId?, project }` and answers `{ status?, sessionId?,
