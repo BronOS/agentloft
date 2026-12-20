@@ -157,3 +157,170 @@ Deno.test("an adapter with no reply answers no reply", async () => {
     assertEquals((await w.reply(w.call("agent.reply", { sessionId: "s1", terminal: 7 }))).result, {});
   }
 });
+
+// ctx.agents and the outcome of a send ---------------------------------------------------------------------------
+
+import { createContext } from "../src/ctx/index.ts";
+import type { HostInfo } from "../src/ctx/host.ts";
+import type { SendOutcome } from "../../sdk/src/plugin/ctx.ts";
+import type { TerminalId } from "../../sdk/src/plugin/from.ts";
+
+const INFO = { plugin: { id: "dev.example.notes", version: "1.0.0", dataDir: "/d" } } as unknown as HostInfo;
+
+function ctxHost() {
+  const w = wire();
+  const { ctx, release } = createContext(w.rpc, INFO);
+  w.rpc.open();
+  const answered = new Set<number>();
+  /** Answers the host's next unanswered call to \`method\` (10 s at most). */
+  const respond = async (method: string, result: unknown) => {
+    const end = Date.now() + 10_000;
+    for (;;) {
+      const s = w.sent.find((s) => s.type === "request" && s.method === method && !answered.has(s.id));
+      if (s) {
+        answered.add(s.id);
+        w.answer(s.id, result);
+        return s.params;
+      }
+      if (Date.now() > end) throw new Error("no call to " + method);
+      await new Promise((r) => setTimeout(r, 2));
+    }
+  };
+  const signal = (sub: number, data: unknown) => w.call("signal", { sub, data });
+  return { ...w, ctx, release, respond, signal };
+}
+
+const agent = (terminal: number, status: string) => ({
+  terminal,
+  project: "p1",
+  agent: "claude",
+  label: "Claude Code",
+  mark: "C",
+  status,
+  queued: 0,
+  isolated: false,
+});
+
+Deno.test("a_status_the_reader_does_not_know_reads_as_unknown", async () => {
+  const h = ctxHost();
+  const listed = h.ctx.agents.list();
+  await h.respond("host.agents.list", { agents: [agent(1, "sleeping"), agent(2, "busy"), agent(3, "needsYou")] });
+  assertEquals((await listed).map((a) => a.status), ["unknown", "busy", "needsYou"]);
+
+  const seen: string[][] = [];
+  const watching = h.ctx.agents.watch((list) => seen.push(list.map((a) => a.status)));
+  await h.respond("host.agents.watch", { sub: 5 });
+  await watching;
+  h.signal(5, { snapshot: [agent(1, "dozing"), agent(2, "waiting")] });
+  h.signal(5, { snapshot: [agent(1, "exited")] });
+  await new Promise((r) => setTimeout(r, 20));
+  assertEquals(seen, [["unknown", "waiting"], ["exited"]]);
+});
+
+Deno.test("ctx.agents calls the daemon with the plugin's words", async () => {
+  const h = ctxHost();
+  const kinds = h.ctx.agents.kinds();
+  assertEquals(await h.respond("host.agents.kinds", { agents: [] }), {});
+  assertEquals(await kinds, []);
+
+  const opened = h.ctx.agents.open({ agent: "claude", model: "default", project: "p1" as never });
+  const params = await h.respond("host.agents.open", { terminal: 9, sub: 4 });
+  assertEquals(params, { project: "p1", agent: "claude", model: "default" });
+  const handle = await opened;
+  assertEquals(handle.terminal, 9);
+  h.signal(4, { ended: { code: 0 } });
+  assertEquals(await handle.ended, { code: 0 });
+
+  const reply = h.ctx.agents.latestReply(9 as TerminalId);
+  assertEquals(await h.respond("host.agents.latestReply", { reply: null }), { terminal: 9 });
+  assertEquals(await reply, null);
+  const reply2 = h.ctx.agents.latestReply(9 as TerminalId);
+  await h.respond("host.agents.latestReply", { reply: { markdown: "m", at: "t", turnId: "1" } });
+  assertEquals(await reply2, { markdown: "m", at: "t", turnId: "1" });
+
+  const sending = h.ctx.agents.send(9 as TerminalId, "hello");
+  assertEquals(await h.respond("host.agents.send", { send: "s1" }), { terminal: 9, text: "hello" });
+  const sent = await sending;
+  assertEquals(sent.id, "s1");
+  const cancelling = sent.cancel();
+  assertEquals(await h.respond("host.agents.cancel", {}), { send: "s1" });
+  await cancelling;
+});
+
+Deno.test("a live handle settles with its outcome, and the handler is not called for it", async () => {
+  const h = ctxHost();
+  const told: SendOutcome[] = [];
+  h.ctx.agents.onSendOutcome((o) => told.push(o));
+  const sending = h.ctx.agents.send(9 as TerminalId, "hello");
+  await h.respond("host.agents.send", { send: "s1" });
+  const sent = await sending;
+  const id = h.call("sendOutcome", { id: "s1", terminal: 9, outcome: "dropped", reason: "closed" });
+  assertEquals(await sent.outcome, { id: "s1", terminal: 9, outcome: "dropped", reason: "closed" });
+  assertEquals((await h.reply(id)).result, {});
+  assertEquals(told, []);
+});
+
+Deno.test("an outcome that comes before the send's answer still settles its handle", async () => {
+  const h = ctxHost();
+  const told: SendOutcome[] = [];
+  h.ctx.agents.onSendOutcome((o) => told.push(o));
+  const sending = h.ctx.agents.send(9 as TerminalId, "/clear");
+  await new Promise((r) => setTimeout(r, 5));
+  const id = h.call("sendOutcome", { id: "s2", terminal: 9, outcome: "refused", reason: "prefix" });
+  await new Promise((r) => setTimeout(r, 5));
+  await h.respond("host.agents.send", { send: "s2" });
+  const sent = await sending;
+  assertEquals(await sent.outcome, { id: "s2", terminal: 9, outcome: "refused", reason: "prefix" });
+  assertEquals((await h.reply(id)).result, {});
+  assertEquals(told, []);
+});
+
+Deno.test("outcome_without_a_handle_reaches_on_send_outcome", async () => {
+  const h = ctxHost();
+  const told: SendOutcome[] = [];
+  h.ctx.agents.onSendOutcome((o) => told.push(o));
+  const id = h.call("sendOutcome", { id: "old", terminal: 3, outcome: "delivered" });
+  assertEquals((await h.reply(id)).result, {});
+  assertEquals(told, [{ id: "old", terminal: 3, outcome: "delivered" }]);
+});
+
+Deno.test("outcome_with_a_view_reaches_that_view", async () => {
+  const h = ctxHost();
+  const byView: SendOutcome[] = [];
+  const byAgents: SendOutcome[] = [];
+  h.ctx.views.onSendOutcome("panel", (o) => byView.push(o));
+  h.ctx.agents.onSendOutcome((o) => byAgents.push(o));
+  const one = { id: "v1", terminal: 3, outcome: "delivered", placement: 12, view: "panel" };
+  await h.reply(h.call("sendOutcome", one));
+  assertEquals([byView, byAgents], [[one], []]);
+  // A view with no handler of its own: the plugin's handler hears it.
+  const two = { id: "v2", terminal: 3, outcome: "dropped", reason: "cleared", placement: 13, view: "other" };
+  await h.reply(h.call("sendOutcome", two));
+  assertEquals([byView, byAgents], [[one], [two]]);
+});
+
+Deno.test("an outcome nobody waits for is answered, and a second handler is refused", async () => {
+  const h = ctxHost();
+  assertEquals((await h.reply(h.call("sendOutcome", { id: "x", terminal: 1, outcome: "delivered" }))).result, {});
+  const reg = h.ctx.agents.onSendOutcome(() => {});
+  let refused = false;
+  try {
+    h.ctx.agents.onSendOutcome(() => {});
+  } catch {
+    refused = true;
+  }
+  assertEquals(refused, true);
+  reg.dispose();
+  h.ctx.agents.onSendOutcome(() => {}).dispose();
+});
+
+Deno.test("a send refuses what is not text before it reaches the daemon", async () => {
+  const h = ctxHost();
+  let code = "";
+  try {
+    await h.ctx.agents.send(9 as TerminalId, 5 as unknown as string);
+  } catch (e) {
+    code = (e as { code: string }).code;
+  }
+  assertEquals([code, h.sent.some((s) => s.method === "host.agents.send")], ["badParams", false]);
+});
