@@ -78,7 +78,7 @@ export function NewTabMenu() {
               <Icon name="grip" />
             </span>
             {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
-            <EntryCells entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} hint={launchHint(e.launch, agents)} />
+            <EntryCells entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} hint={launchHint(e.launch, agents, e.label)} />
             <span className="acts">
               <button
                 type="button"
@@ -149,7 +149,7 @@ function EntryCells({ entry, scope, k, hint }: { entry: MenuEntry; scope: string
     <>
       <span className="lbl">
         {entry.label}
-        <small className="m">{hint}</small>
+        {hint ? <small className="m">{hint}</small> : null}
         {flag ? (
           <small className="why">
             <Icon name="warn" />

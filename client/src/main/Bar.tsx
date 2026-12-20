@@ -193,7 +193,7 @@ function PlusMenu({
           key={e.id}
           glyph={agentGlyph(launch, agents)}
           label={e.label}
-          hint={PLACE_WORDS[e.place] ?? launchHint(launch, agents)}
+          hint={PLACE_WORDS[e.place] ?? launchHint(launch, agents, e.label)}
           keyText={key}
           ready={ready}
           onSelect={() => start.choose(info, ready, () => onOpen(e))}
@@ -232,7 +232,7 @@ function PlusMenu({
             key={e.id}
             glyph={agentGlyph(launch, agents)}
             label={e.label}
-            hint={launchHint(launch, agents)}
+            hint={launchHint(launch, agents, e.label)}
             keyText={null}
             ready={ready}
             onSelect={() => start.choose(info, ready, () => startNew(e))}

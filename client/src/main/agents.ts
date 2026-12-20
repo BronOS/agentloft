@@ -78,10 +78,10 @@ export function useAgents(): AgentInfo[] | null {
   return useSyncExternalStore(src.subscribe, src.get)
 }
 
-/** An agent entry's mark: its agent's initial, as the mock-ups draw it. */
+/** An agent entry's mark: its agent's own (Codex is X), or its initial until the agents are known. */
 export function agentGlyph(launch: Extract<Launch, { kind: 'agent' }>, agents: readonly AgentInfo[] | null): string {
-  const label = agents?.find((a) => a.id === launch.agent)?.label ?? launch.agent
-  return label.slice(0, 1).toUpperCase()
+  const agent = agents?.find((a) => a.id === launch.agent)
+  return agent?.mark || (agent?.label ?? launch.agent).slice(0, 1).toUpperCase()
 }
 
 /** An agent entry in a few words: its model's label, else (no model chosen) its agent's. */

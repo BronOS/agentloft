@@ -3,7 +3,7 @@ import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App, type AppContext } from '../context.ts'
 import { fromSnapshot } from '../session/model.ts'
-import { useAgents } from './agents.ts'
+import { agentGlyph, agentHint, useAgents } from './agents.ts'
 
 afterEach(cleanup)
 
@@ -78,5 +78,19 @@ describe('the agents list', () => {
     await act(async () => {})
     expect(r.asks()).toBe(0)
     expect(shown()).toEqual(['none', 'none'])
+  })
+})
+
+describe('an agent entry', () => {
+  const codex: AgentInfo = { ...info('codex', 'ready'), label: 'Codex', mark: 'X', models: [{ id: 'default', label: 'Default' }, { id: 'sol', label: 'gpt-6.2-sol' }] }
+  it('is marked with its agent’s own mark, not its label’s first letter', () => {
+    expect(agentGlyph({ kind: 'agent', agent: 'codex' }, [codex])).toBe('X')
+  })
+  it('before the agents arrive, with its agent’s initial', () => {
+    expect(agentGlyph({ kind: 'agent', agent: 'codex' }, null)).toBe('C')
+  })
+  it('names its model, else its agent', () => {
+    expect(agentHint({ kind: 'agent', agent: 'codex', model: 'sol' }, [codex])).toBe('gpt-6.2-sol')
+    expect(agentHint({ kind: 'agent', agent: 'codex' }, [codex])).toBe('Codex')
   })
 })

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
+import data from '../../theme/themes.json'
 import { appKeys } from '@agentloft/sdk/keymap.ts'
 import { setWhere, where } from '../keys.ts'
 import { HereContext, WinContext, type Win } from '../context.ts'
@@ -11,7 +12,7 @@ import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
 import { SendToAgent } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, CloseUnsaved, HostsContext, keysOf, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -397,5 +398,22 @@ describe('a page and the window’s connection', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })))
     expect(attaches(calls)).toBe(2)
     expect(document.querySelector('.vframe[data-placement="5"] iframe')).not.toBeNull()
+  })
+})
+
+describe('the theme a page is given', () => {
+  const hearth = (data as { themes: Record<string, { light: Record<string, string>; dark: Record<string, string> }> }).themes.hearth!
+  const mono = { family: 'JetBrains Mono', size: 13 }
+  it('is the theme’s own colours for the scheme shown, each under its plain name (the page adds --al-)', () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const t = pageTheme({ theme: 'hearth', scheme }, mono)
+      expect(t.scheme).toBe(scheme)
+      expect(t.colors.bg).toBe(hearth[scheme].bg)
+      expect(t.colors.fg).toBe(hearth[scheme].fg)
+      for (const [k, v] of Object.entries(t.colors)) {
+        expect(k).toMatch(/^[a-z][a-z0-9-]*$/)
+        expect(v).not.toContain('light-dark(')
+      }
+    }
   })
 })

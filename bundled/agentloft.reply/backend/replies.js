@@ -1,6 +1,7 @@
 // What the backend knows of the running agents and their latest replies, apart from the daemon: the button is shown
-// only on an agent's terminal that has a reply, an open page is told when a newer turn's reply comes, and a page is
-// given only the reply of the terminal its view was opened for.
+// only on an agent's terminal that has a reply, an open page is told when a newer turn's reply comes, a page is given
+// only the reply of the terminal its view was opened for, and the pages of an agent that leaves (its tab closed) close
+// with it.
 
 // The ids are the SDK's (branded in its types); here they are only compared and handed back.
 /**
@@ -11,6 +12,7 @@
  *   latestReply(terminal: Id): Promise<Reply | null>,
  *   show(terminal: Id, on: boolean): void,
  *   post(terminal: Id, message: any): void,
+ *   close(placement: Id): void,
  * }} Io
  */
 
@@ -43,6 +45,7 @@ export class Replies {
       this.agents.delete(t)
       this.turns.delete(t)
       this.#show(t, false)
+      for (const [placement, of] of this.views) if (of === t) this.io.close(placement)
     }
     const reads = []
     for (const a of list) {

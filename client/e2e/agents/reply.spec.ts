@@ -4,6 +4,7 @@
 
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { STAND_IN, type Daemon } from '../fixture.ts'
@@ -11,6 +12,9 @@ import { expect, test } from '../goals/helpers.ts'
 import { ctrlKeysEverywhere, freshProject } from '../goals/layout-helpers.ts'
 import { copyPlugin, linkAndApprove, pluginDaemon, signInTrusted, viewFrame } from '../goals/plugin-helpers.ts'
 
+const HEARTH = (JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'theme', 'themes.json'), 'utf8')) as {
+  themes: Record<string, { dark: { bg: string } }>
+}).themes.hearth!
 const BUNDLED = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'bundled')
 
 let daemon: Daemon
@@ -52,4 +56,63 @@ test('after a turn, the terminal’s Latest reply button shows the agent’s rep
   await expect(reply.locator('strong')).toHaveText('fixed', { timeout: 15_000 })
   await expect(reply.locator('code')).toHaveText('bucket.rs')
   await expect(v.page.getByRole('button', { name: 'Copy as Markdown' })).toBeEnabled()
+})
+
+/** A turn at the agent's prompt whose reply is `text`, then its Latest reply opened: the page's frame. */
+async function openReply(page: import('@playwright/test').Page, terminal: TerminalId, title: string, text: string) {
+  await page.goto(`${daemon.url}/p/${project}/t/${terminal}`)
+  const row = page.getByRole('tab', { name: new RegExp(title) })
+  await expect(row.locator('.al-st[data-st="waiting"]')).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tabpanel').locator('.xterm').click()
+  await page.keyboard.type(`reply ${text}`)
+  await page.keyboard.press('Enter')
+  await expect(row.locator('.al-st[data-st="waiting"]')).toBeVisible({ timeout: 15_000 })
+  // Another test's reply may still be open: this one is the placement that comes with the press.
+  const replies = page.locator('[data-placement]').filter({ has: page.locator('iframe[title*="Latest reply"]') })
+  const before = new Set(await replies.evaluateAll((els) => els.map((e) => e.getAttribute('data-placement'))))
+  await page.getByRole('tabpanel').hover()
+  await page.getByRole('toolbar', { name: /Terminal actions for/ }).getByRole('button', { name: 'Latest reply' }).click()
+  let placement = ''
+  await expect(async () => {
+    const now = await replies.evaluateAll((els) => els.map((e) => e.getAttribute('data-placement')))
+    placement = now.find((p) => p !== null && !before.has(p)) ?? ''
+    expect(placement).not.toBe('')
+  }).toPass({ timeout: 10_000 })
+  const box = page.locator(`[data-placement="${placement}"]`)
+  await expect(box).toBeVisible()
+  return { box, v: viewFrame(page, Number(placement)) }
+}
+
+test('in dark the reply page is dark, and Copy says it copied', async ({ page }) => {
+  await owner.call('settings.set', { key: 'scheme', value: 'dark' })
+  try {
+    const { v } = await openReply(page, agent, 'rate limiter', 'Dark **too**.')
+    await expect(v.page.getByRole('article', { name: 'The reply' }).locator('strong')).toHaveText('too', { timeout: 15_000 })
+    // The theme's own dark background, painted by the page: an unset colour leaves the body transparent, and the
+    // browser puts a light backdrop under a frame whose page has no scheme of its own.
+    const { bg, token } = await v.page.locator('body').evaluate((b) => ({
+      bg: getComputedStyle(b).backgroundColor,
+      token: getComputedStyle(document.documentElement).getPropertyValue('--al-bg').trim(),
+    }))
+    expect(token).toBe(HEARTH.dark.bg)
+    expect(bg).toMatch(/^rgb\(/)
+    const [r, g, b] = (bg.match(/\d+/g) ?? []).map(Number)
+    expect((r! + g! + b!) / 3).toBeLessThan(80)
+    await v.page.getByRole('button', { name: 'Copy as Markdown' }).click()
+    await expect(v.page.getByRole('button', { name: 'Copied' })).toBeVisible()
+    await expect(v.page.getByRole('button', { name: 'Copy as Markdown' })).toBeVisible({ timeout: 5000 })
+  } finally {
+    await owner.call('settings.set', { key: 'scheme', value: 'light' })
+  }
+})
+
+test('closing an agent’s tab closes its open Latest reply', async ({ page }) => {
+  const other = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'webhooks', cols: 100, rows: 30 })).terminal
+  const { box, v } = await openReply(page, other, 'webhooks', 'Closing **soon**.')
+  await expect(v.page.getByRole('article', { name: 'The reply' }).locator('strong')).toHaveText('soon', { timeout: 15_000 })
+  // The tab closes under the open reply.
+  await owner.call('terminal.close', { terminal: other })
+  await expect(page.getByRole('tab', { name: /webhooks/ })).toHaveCount(0)
+  await expect(box).toHaveCount(0, { timeout: 10_000 })
+  await expect(page.getByRole('button', { name: /overlay running out of sight/ })).toHaveCount(0)
 })

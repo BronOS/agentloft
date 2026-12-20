@@ -15,13 +15,16 @@ beforeAll(() => {
   HTMLElement.prototype.showPopover = function (this: HTMLElement) {
     this.setAttribute('open', '')
   }
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute('open')
+  }
 })
 
 const agent = (status: TabAgent['status']): TabAgent => ({ agent: 'claude', label: 'Claude Code', mark: 'C', status, isolated: false, queued: 0, freshOffer: false })
-const tabs: TabInfo[] = [tab(1, 'webhooks', { kind: 'agent', agent: agent('waiting') }), tab(2, 'zsh'), tab(3, 'rate limiter', { kind: 'agent', agent: agent('busy') })]
+const TABS: TabInfo[] = [tab(1, 'webhooks', { kind: 'agent', agent: agent('waiting') }), tab(2, 'zsh'), tab(3, 'rate limiter', { kind: 'agent', agent: agent('busy') })]
 const project = { id: 'p1', name: 'harbor-api', color: 'blue' as const, open: true, folder: null }
 
-function rig(answers: Record<string, unknown> = {}) {
+function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS) {
   const calls: { method: string; params: unknown }[] = []
   const handlers = new Map<string, (d: unknown) => void>()
   const client = { on: (topic: string, h: (d: unknown) => void) => (handlers.set(topic, h), () => handlers.delete(topic)) }
@@ -67,6 +70,35 @@ describe('sending a page’s text to an agent', () => {
     expect(screen.getByRole('status').textContent).toContain('Waiting: rate limiter is working')
     r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
     expect(screen.getByRole('status').textContent).toContain('Delivered to rate limiter')
+  })
+
+  it('the popover stays with the view that asked: hidden while its tab is not shown, back when it is', async () => {
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    document.body.append(frame)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 3 }))
+      expect(document.querySelector('dialog.sendpop')!.hasAttribute('open')).toBe(true)
+      // Another tab is selected: the view's frame is hidden, and so is the popover, which keeps its state.
+      await act(async () => void (frame.hidden = true))
+      expect(document.querySelector('dialog.sendpop')!.hasAttribute('open')).toBe(false)
+      await act(async () => void (frame.hidden = false))
+      expect(document.querySelector('dialog.sendpop')!.hasAttribute('open')).toBe(true)
+      expect((screen.getByRole('radio', { name: /rate limiter/ }) as HTMLInputElement).checked).toBe(true)
+    } finally {
+      frame.remove()
+    }
+  })
+
+  it('a text held by the person’s draft says so, as the tab does', async () => {
+    const drafting = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), queued: 1, why: 'waitingForDraft' } })]
+    const r = rig({ 'agents.send': { send: 's1' } }, drafting)
+    act(() => void r.ask(7, { text: 'hello', to: 1 }))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to webhooks' })))
+    expect(screen.getByRole('status').textContent).toContain('Waiting for your draft in webhooks')
   })
 
   it('an outcome heard right after the send’s answer, before the popover draws again, still shows', async () => {

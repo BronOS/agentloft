@@ -32,9 +32,9 @@ export function AgentEntryRow({
           {ready.icon ? <Icon name={ready.icon} /> : null}
           {ready.held}
         </span>
-      ) : (
+      ) : hint ? (
         <span className="al-hint">{hint}</span>
-      )}
+      ) : null}
       {keyText ? <span className="al-key">{keyText}</span> : null}
     </MenuItem>
   )

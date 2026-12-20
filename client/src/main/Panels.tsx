@@ -369,7 +369,7 @@ function Empty({ side }: { side: Side }) {
           >
             {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
             <span className="al-lbl">{e.label}</span>
-            <span className="al-hint">{launchHint(e.launch, agents)}</span>
+            <span className="al-hint">{launchHint(e.launch, agents, e.label)}</span>
           </MenuItem>
         ))}
       </Menu>

@@ -16,6 +16,8 @@ export interface SendTarget {
   mark: string
   model?: string | null
   status: StatusName
+  /** What the tab says holds its texts (`waitingForDraft`: the person's own typing). */
+  why?: string | null
 }
 
 /** What became of a sent text, as the daemon tells it. Reasons are open: one this window does not know still reads. */
@@ -52,6 +54,15 @@ const DROPS = { closed: 1, cleared: 1, cancelled: 1, adapterOff: 1, senderGone: 
 const REFUSALS = { prefix: 1, control: 1, limited: 1, notAnAgent: 1 } as const satisfies Record<SendRefusal, 1>
 void DROPS
 void REFUSALS
+
+/** Why a sent text waits, from what the tab says now: the person's draft, an answer it needs, or its turn. */
+function heldWords(now: SendTarget, T: string, plugin: string): { head: string; why: string } {
+  const close = `You can close this: ${plugin} hears what happens.`
+  if (now.why === 'waitingForDraft')
+    return { head: `Waiting for your draft in ${T}`, why: `You typed in ${T} and have not sent it. The text goes in once you send it or clear it (Enter or Ctrl-C). ${close}` }
+  const state = now.status === 'needs-you' ? 'waiting for an answer from you' : now.status === 'waiting' ? 'about to take it' : 'working'
+  return { head: `Waiting: ${T} is ${state}`, why: `The text goes in when ${T} waits for you, never into your typing. ${close}` }
+}
 
 function dropWords(reason: string, title: string): string {
   switch (reason as DropReason) {
@@ -110,20 +121,28 @@ export interface SendPanelProps {
   onDontSend: () => void
   /** Places the shown popover beside the asking view. */
   place?: (el: HTMLElement) => void
+  /** The asking view is out of sight (another tab is shown): the popover hides with it, keeping its state. */
+  away?: boolean
 }
 
 export function SendPanel(p: SendPanelProps): ReactNode {
   const id = useId()
   const ref = useRef<HTMLDialogElement>(null)
-  const shownOnce = useRef(false)
+  const shown = useRef(false)
   // Shown as a manual popover: in the top layer, but a click elsewhere or a key in the terminal never closes it, so
   // every close goes through Cancel, ✕, Esc or Close and the page hears once. Showing it does not move the focus: a
   // browser focuses a shown dialog's first control, so the focus goes back to where it was, or nowhere.
   const place = p.place
+  const away = !!p.away
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    if (!shownOnce.current && typeof el.showPopover === 'function') {
+    if (away) {
+      if (shown.current && typeof el.hidePopover === 'function') el.hidePopover()
+      shown.current = false
+      return
+    }
+    if (!shown.current && typeof el.showPopover === 'function') {
       const before = document.activeElement
       el.showPopover()
       const now = document.activeElement
@@ -132,9 +151,9 @@ export function SendPanel(p: SendPanelProps): ReactNode {
         else now.blur()
       }
     }
-    shownOnce.current = true
+    shown.current = true
     place?.(el)
-  }, [place])
+  }, [place, away])
   const ordered = orderTargets(p.targets, p.preselect)
   // The person's pick while it can take the text; else the first that can, so an agent exiting under the panel
   // never leaves Send waiting on it.
@@ -189,7 +208,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
     const o = p.outcome
     const out =
       o.kind === 'waiting'
-        ? { mark: <Status st={now.status} label={STATUS_WORDS[now.status]} />, head: `Waiting: ${T} is ${now.status === 'needs-you' ? 'waiting for an answer from you' : 'working'}`, why: `The text goes in when ${T} waits for you, never into your typing. You can close this: ${p.plugin} hears what happens.` }
+        ? { mark: <Status st={now.status} label={STATUS_WORDS[now.status]} />, ...heldWords(now, T, p.plugin) }
         : o.kind === 'delivered'
           ? { mark: <span className="ok"><Icon name="check" /></span>, head: `Delivered to ${T} at ${hhmm(o.at)}`, why: `${p.plugin} was told.` }
           : o.kind === 'dropped'
