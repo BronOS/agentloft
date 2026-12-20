@@ -168,6 +168,7 @@ fn rig_with(
         env: Arc::new(|| vec![("AGENTLOFT_TOKEN".into(), "forged".into()), ("KEEP".into(), "1".into())]),
     };
     let state = Arc::new(State::new(spawner, ports));
+    d.wire(fanout.clone(), state.live_status());
     state.wire_agents();
     Rig { d, state, hosts, p, folder, _data: data, log, fanout }
 }
@@ -570,6 +571,27 @@ async fn a_failed_check_is_made_again_once_its_backend_is_ready() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(r.hosts.kinds(), ["agent.detect", "agent.detect"], "an answered adapter is not asked again");
     watching.abort();
+}
+
+/// A change to an agent the status makes (a text queued for it, a report) reaches the tab's viewers.
+#[tokio::test]
+async fn an_agent_s_change_reaches_its_viewers() {
+    let r = rig(false, Backends::default(), Default::default());
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, None, 1, None));
+    let topics = owner_topics(&r);
+    r.state.agents.touch(id);
+    assert_eq!(topics(), ["terminal.changed"]);
+}
+
+/// The daemon's own lines about an adapter's agents go in that adapter's log.
+#[test]
+fn an_adapter_note_goes_in_its_log() {
+    let data = tempfile::tempdir().unwrap();
+    let note = crate::state::adapter_note(data.path(), Arc::new(crate::ports::SystemClock));
+    note(&adapter_id(), "a status it does not know: dancing");
+    let dir = agentloft_protocol::paths::plugin_dirs(data.path()).logs;
+    let log = std::fs::read_to_string(dir.join(format!("{ADAPTER}.log"))).unwrap();
+    assert!(log.contains("a status it does not know: dancing"), "{log}");
 }
 
 /// An adapter that is on nowhere is never started to be asked.

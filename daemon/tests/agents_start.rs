@@ -192,6 +192,24 @@ async fn an_agent_starts_and_resumes_through_the_real_adapter() {
     d.stop();
 }
 
+/// A closed agent tab takes its home with it.
+#[tokio::test]
+async fn a_closed_agent_tab_takes_its_home() {
+    let (_folder, mut d, project) = with_adapter("agents-close").await;
+    let terminal = open_running(&d, &project, json!({"kind": "agent", "agent": "qa"})).await;
+    let home = d.data.join("agents/test.agent/homes").join(terminal.to_string());
+    assert!(home.is_dir(), "{}", home.display());
+    let mut owner = plugins::owner(&d).await;
+    let closed = owner.call("terminal.close", json!({"terminal": terminal})).await;
+    assert!(closed.get("result").is_some(), "{closed}");
+    let deadline = Instant::now() + WAIT;
+    while home.exists() {
+        assert!(Instant::now() < deadline, "the home is gone: {}", home.display());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    d.stop();
+}
+
 /// The adapter's backend killed: the agent's program runs on in its tab (it belongs to the tab, not the adapter).
 #[tokio::test]
 async fn killing_the_adapter_leaves_the_agent() {

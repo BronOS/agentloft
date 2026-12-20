@@ -1018,8 +1018,7 @@ impl State {
             registry: self.plugins.registry.clone(),
             gate: self.gate.clone(),
             changed: Arc::new(move |id| records.changed(id)),
-            // The daemon's own line about an adapter's agents; core reaches no plugin's log file from here.
-            note: Arc::new(|plugin, text| eprintln!("plugin {}: {text}", plugin.0)),
+            note: adapter_note(data, self.clock.clone()),
             no_status: ms(self.plugins.knobs.no_status_ms, 30_000),
             hook_wait: ms(self.plugins.knobs.hook_ms, 2_000),
         });
@@ -1103,6 +1102,16 @@ pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i3
 /// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) every client is told its end (`terminal.changed`, exited),
 /// then the tab leaves memory and the layout (`layout.changed`).
 /// `false` if a close had begun already.
+/// Writes the daemon's own line about an adapter's agents in that adapter's log, under `data`.
+pub(crate) fn adapter_note(data: &std::path::Path, clock: Arc<dyn Clock>) -> crate::agents::Note {
+    let logs = agentloft_protocol::paths::plugin_dirs(data).logs;
+    Arc::new(move |plugin, text| {
+        if let Ok(mut log) = crate::plugins::log::PluginLog::open(&logs, plugin) {
+            log.write(clock.now(), None, crate::plugins::log::Source::Agentloft, text);
+        }
+    })
+}
+
 fn close_tab(
     live: Arc<Live>,
     terminals: &Terminals,
