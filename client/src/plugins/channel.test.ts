@@ -140,12 +140,22 @@ describe('what a page sends', () => {
   it('reads a page’s ask to send a text to an agent: its text and the agent it suggests, both optional', () => {
     expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent' } })).toEqual({ t: 'act', id: 3, act: { kind: 'sendToAgent' } })
     expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'hi', to: 12 } })).toEqual({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'hi', to: 12 } })
-    // 64 KiB of UTF-8 at most, as the daemon takes; a text past it, or a `to` that is no terminal id, is dropped.
-    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'é'.repeat(32 * 1024) } })).not.toBeNull()
-    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'é'.repeat(32 * 1024 + 1) } })).toBeNull()
-    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 7 } })).toBeNull()
-    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', to: 'webhooks' } })).toBeNull()
-    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', to: -1 } })).toBeNull()
+    // 64 KiB of UTF-8 at most, as the daemon takes. A text past it is refused as limited, and a text or a `to` of the
+    // wrong kind as bad: the page hears either, never waits on an ask that went nowhere.
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'é'.repeat(32 * 1024) } })).toMatchObject({ t: 'act' })
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'é'.repeat(32 * 1024 + 1) } })).toEqual({ t: 'refused', id: 3, error: { code: 'limited', reason: 'tooBig' } })
+    const bad = { t: 'refused', id: 3, error: { code: 'badParams' } }
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 7 } })).toEqual(bad)
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', to: 'webhooks' } })).toEqual(bad)
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', to: -1 } })).toEqual(bad)
+  })
+
+  it('answers every act it can name: a copy past its cap is limited, an act it does not know is bad', () => {
+    expect(readPage({ t: 'act', id: 4, act: { kind: 'copy', text: 'x'.repeat(1024 * 1024 + 1) } })).toEqual({ t: 'refused', id: 4, error: { code: 'limited', reason: 'tooBig' } })
+    expect(readPage({ t: 'act', id: 4, act: { kind: 'focus' } })).toEqual({ t: 'refused', id: 4, error: { code: 'badParams' } })
+    expect(readPage({ t: 'act', id: 4, act: 'open' })).toEqual({ t: 'refused', id: 4, error: { code: 'badParams' } })
+    // Without an id it could be answered by, it is dropped.
+    expect(readPage({ t: 'act', id: -1, act: { kind: 'open', url: 'https://a' } })).toBeNull()
   })
 
   it('drops what it does not know', () => {
@@ -157,7 +167,6 @@ describe('what a page sends', () => {
     expect(readPage({ t: 'msg', data: 1, post: 3 })).toEqual({ t: 'msg', data: 1, post: 3 })
     expect(readPage({ t: 'msg', data: 1, post: 'x' })).toBeNull()
     expect(readPage({ t: 'msg', data: 1, post: 3, req: 4 })).toBeNull()
-    expect(readPage({ t: 'act', id: 1, act: { kind: 'focus' } })).toBeNull()
     expect(readPage({ t: 'act', id: -1, act: { kind: 'open', url: 'https://a' } })).toBeNull()
     expect(readPage({ t: 'key', chord: { code: 'KeyP', ctrl: 1 } })).toBeNull()
     expect(readPage({ t: 'dirty', dirty: 'yes' })).toBeNull()
@@ -165,7 +174,6 @@ describe('what a page sends', () => {
     expect(readPage({ t: 'height', px: 240 })).toEqual({ t: 'height', px: 240 })
     for (const px of [0, -1, 1.5, '240', 100_001, Number.NaN]) expect(readPage({ t: 'height', px }), String(px)).toBeNull()
     expect(readPage('msg')).toBeNull()
-    expect(readPage({ t: 'act', id: 2, act: { kind: 'copy', text: 'x'.repeat(1024 * 1024 + 1) } })).toBeNull()
     expect(readPage({ t: 'key', chord: { code: 'KeyP', ctrl: true, alt: false, shift: true, meta: false, extra: 1 } })).toEqual({
       t: 'key',
       chord: { code: 'KeyP', ctrl: true, alt: false, shift: true, meta: false },

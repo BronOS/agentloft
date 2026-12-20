@@ -130,7 +130,7 @@ export interface ViewTheme {
 export interface RequestOptions extends CallOptions {
 }
 export interface SendToAgentOptions {
-    /** Without text, the backend's `onSendText` gives it. */
+    /** At most 64 KiB of UTF-8 (`limited` past it). Without text, the backend's `onSendText` gives it. */
     readonly text?: string;
     /** The agent's terminal to pick first; the person may pick another. */
     readonly to?: number;

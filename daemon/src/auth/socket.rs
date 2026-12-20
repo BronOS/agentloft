@@ -137,6 +137,7 @@ mod tests {
         agent: String,
         tickets: std::sync::Arc<crate::auth::tickets::Tickets>,
         clock: std::sync::Arc<crate::ports::fake::FixedClock>,
+        procs: std::sync::Arc<Processes>,
     }
 
     fn fixture() -> Fixture {
@@ -152,10 +153,11 @@ mod tests {
         let clock = Arc::new(crate::ports::fake::FixedClock(std::sync::Mutex::new(crate::ports::Time(1_000))));
         // Terminal 3's first run: its program is pid 4050, the leader of its own session.
         agents.placed(agentloft_protocol::TerminalId(3), 1, 4050, None);
+        let procs = Arc::new(Processes::default());
         let credentials = crate::auth::Credentials::new(local.hash(), model, agents, tickets.clone())
             .with_clock(clock.clone())
-            .with_procs(Arc::new(Processes::default()), DAEMON);
-        Fixture { credentials, local, device, agent, tickets, clock }
+            .with_procs(procs.clone(), DAEMON);
+        Fixture { credentials, local, device, agent, tickets, clock, procs }
     }
 
     /// The daemon's pid in [`Processes`].
@@ -167,13 +169,16 @@ mod tests {
     /// A program a plugin's backend started: the daemon is its grandparent.
     const PLUGIN_CHILD: Peer = Peer { pid: 4300 };
 
-    /// A small process table, reads counted and capped.
+    /// A small process table, reads counted and capped; `.1` changes an entry, as a process that moves does.
     #[derive(Default)]
-    struct Processes(std::sync::atomic::AtomicUsize);
+    struct Processes(std::sync::atomic::AtomicUsize, std::sync::Mutex<std::collections::HashMap<i32, Proc>>);
 
     impl Procs for Processes {
         fn read(&self, pid: i32) -> Option<Proc> {
             assert!(self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 1000, "too many reads");
+            if let Some(moved) = self.1.lock().unwrap().get(&pid) {
+                return Some(*moved);
+            }
             let (ctty, sid, ppid) = match pid {
                 4100 => (Some(0x1003), 4050, 4050),
                 4050 => (Some(0x1003), 4050, DAEMON),
@@ -191,12 +196,14 @@ mod tests {
     impl Fixture {
         /// Who a hello with `token` names, from a shell outside agentloft when it is on the socket.
         fn who(&self, token: &str, transport: crate::auth::Transport) -> Option<Identity> {
-            let peer = (transport == Socket).then_some(&OUTSIDE);
-            self.credentials.authenticate(token, transport, peer).map(|s| s.who)
+            let read = (transport == Socket).then(|| self.credentials.lineage(&OUTSIDE));
+            self.credentials.authenticate(token, transport, read.as_ref()).map(|s| s.who)
         }
 
+        /// A hello from `peer`, read as it connects.
         fn signed_at(&self, token: &str, peer: Option<&Peer>) -> Option<crate::auth::SignedIn> {
-            self.credentials.authenticate(token, Socket, peer)
+            let read = peer.map(|p| self.credentials.lineage(p));
+            self.credentials.authenticate(token, Socket, read.as_ref())
         }
     }
 
@@ -225,6 +232,20 @@ mod tests {
         assert_eq!(f.signed_at("", Some(&PLUGIN_CHILD)), None, "a program the daemon started");
         assert_eq!(f.signed_at("", Some(&Peer { pid: 4999 })), None, "a process that cannot be read");
         assert_eq!(f.signed_at("", None), None, "no peer");
+    }
+
+    /// A peer is judged by what it was when it connected: a job of terminal 3 that leaves its session and is adopted
+    /// by the system before its hello (a double fork) is still that terminal's agent. Read at the hello instead, it
+    /// would be outside, the local shell.
+    #[test]
+    fn a_peer_is_read_when_it_connects() {
+        let f = fixture();
+        let at_accept = f.credentials.lineage(&INSIDE);
+        f.procs.1.lock().unwrap().insert(INSIDE.pid, Proc { ctty: None, sid: INSIDE.pid, ppid: 1 });
+        let signed = f.credentials.authenticate("", Socket, Some(&at_accept)).unwrap();
+        assert_eq!(signed.who, Identity::Agent { terminal: agentloft_protocol::TerminalId(3) });
+        let at_hello = f.credentials.lineage(&INSIDE);
+        assert_eq!(f.credentials.authenticate("", Socket, Some(&at_hello)).map(|s| s.who), Some(Identity::LocalShell));
     }
 
     /// A run's end forgets where it was: a process left from it is then something the daemon started, nobody.

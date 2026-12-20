@@ -96,6 +96,13 @@ test('the popover stays with the page that asked: hidden while another tab is sh
   await expect(frame.getByLabel('Result')).toHaveText('rejected cancelled')
 })
 
+test('a text past what the daemon takes in one send is refused at once: limited, and no popover', async ({ page }) => {
+  const frame = await sendPage(page)
+  await frame.getByRole('button', { name: 'Send 100 KiB' }).click()
+  await expect(frame.getByLabel('Result')).toHaveText('rejected limited', { timeout: 3_000 })
+  await expect(page.getByRole('dialog', { name: 'Send to an agent' })).toHaveCount(0)
+})
+
 test('with no text from the page, the popover asks the daemon for its backend’s text', async ({ page }) => {
   const frame = await sendPage(page)
   await frame.getByRole('button', { name: "Send the backend's text" }).click()

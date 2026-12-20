@@ -11,7 +11,6 @@ import {
   ISOLATED_FLAGS,
   missingFlags,
   replyOf,
-  SCRUB_OFF,
   shellQuote,
   statusOf,
 } from "../backend/claude.ts";
@@ -98,10 +97,6 @@ Deno.test("isolated_flags", () => {
   eq(ISOLATED_FLAGS, ["--restricted", "--strict-mcp-config", "--tools"]);
 });
 
-Deno.test("scrub_off_so_the_token_reaches_aloft", () => {
-  eq(SCRUB_OFF, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0" });
-});
-
 Deno.test("hook settings: every mapped event, 5 s, every tool", () => {
   const s = hookSettings(["/opt/a b/aloft", "hook"]) as {
     hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout: number }[] }[]>;
@@ -168,8 +163,26 @@ Deno.test("dialog_tools_need_you", () => {
 });
 
 Deno.test("a subagent's events are ignored", () => {
-  for (const event of ["PreToolUse", "Stop", "PermissionRequest", "SessionStart"]) {
+  for (const event of ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionStart", "Notification"]) {
     eq(statusOf(event, P(event, { agent_id: "sub-1", tool_name: "Bash" })), {}, event);
+  }
+  eq(statusOf("PreToolUse", P("PreToolUse", { agent_id: "sub-1", tool_name: "ExitPlanMode" })), {}, "ExitPlanMode");
+});
+
+Deno.test("a subagent's question to the person needs you", () => {
+  const sub = { agent_id: "sub-1" };
+  eq(statusOf("PermissionRequest", P("PermissionRequest", { ...sub, tool_name: "Bash" })), { status: "needsYou" });
+  eq(statusOf("Elicitation", P("Elicitation", sub)), { status: "needsYou" });
+  eq(statusOf("PreToolUse", P("PreToolUse", { ...sub, tool_name: "AskUserQuestion" })), { status: "needsYou" });
+});
+
+Deno.test("a compaction's SessionStart changes no status", () => {
+  eq(statusOf("SessionStart", P("SessionStart", { source: "compact" })), {
+    sessionId: "0b5a2c1e-7f4e-4d4a-9b8e-2d6a3c1f0e9a",
+  });
+  eq(statusOf("SessionStart", { hook_event_name: "SessionStart", source: "compact" }), {});
+  for (const source of ["startup", "resume", "clear"]) {
+    eq(statusOf("SessionStart", P("SessionStart", { source })).status, "waiting", source);
   }
 });
 

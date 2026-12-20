@@ -92,6 +92,34 @@ export function codexAdapter(ctxOf: () => Ctx): AgentAdapter {
     }
   }
 
+  // The subagents whose question to the person is open, by terminal: the next tool of that subagent means it was
+  // answered, so the tab is busy again (a subagent's other events say nothing).
+  const asking = new Map<string, Set<string>>();
+  function afterQuestion(input: HookInput, answer: HookAnswer): HookAnswer {
+    const sub = subagentOf(input.payload);
+    if (sub === null) return answer;
+    const key = String(input.terminal);
+    const open = asking.get(key);
+    if (answer.status === "needsYou") {
+      if (open) open.add(sub);
+      else asking.set(key, new Set([sub]));
+      return answer;
+    }
+    if (input.event === "PostToolUse" && open?.delete(sub)) {
+      if (open.size === 0) asking.delete(key);
+      return { status: "busy" };
+    }
+    return answer;
+  }
+
+  // The reply's writes, one after another in the order of the hooks: a turn's clear never lands after its reply.
+  // The status answers at once; a failed write only loses the reply.
+  let writes: Promise<void> = Promise.resolve();
+  function store(write: () => Promise<void>): void {
+    writes = writes.then(write).catch((e) => ctxOf().log.warn("the latest reply was not kept", { error: String(e) }));
+  }
+
+  /** Keeps a terminal's latest reply under one key, and drops the keys of terminals that are gone. */
   async function keep(input: HookInput, reply: LatestReply): Promise<void> {
     const ctx = ctxOf();
     const p = input.payload as Record<string, unknown> | undefined;
@@ -136,12 +164,16 @@ export function codexAdapter(ctxOf: () => Ctx): AgentAdapter {
     resume: (input: ResumeInput) => launchOf(input, input.sessionId),
 
     onHook(input: HookInput): HookAnswer {
-      const reply = replyOf(input.event, input.payload, new Date().toISOString(), crypto.randomUUID());
-      // The status answers at once; the reply is written after, and a failed write only loses the reply.
-      if (reply) {
-        keep(input, reply).catch((e) => ctxOf().log.warn("the latest reply was not kept", { error: String(e) }));
+      const edge = turnEdge(input);
+      if (edge) {
+        // A new turn, or a Stop with no reply to keep (cut, or empty): the last turn's reply is not the latest any more.
+        const reply = edge === "end" && !input.cut
+          ? replyOf(input.event, input.payload, new Date().toISOString(), crypto.randomUUID())
+          : null;
+        const key = "reply:" + input.terminal;
+        store(() => (reply ? keep(input, reply) : ctxOf().storage.app.delete(key)));
       }
-      return statusOf(input.event, input.payload);
+      return afterQuestion(input, statusOf(input.event, input.payload));
     },
 
     // A plugin cannot read ~/.codex: agentloft asks the person.
@@ -155,6 +187,19 @@ export function codexAdapter(ctxOf: () => Ctx): AgentAdapter {
       return kept.reply;
     },
   };
+}
+
+/** The subagent a hook came from (its agent_id), or null for the agent's own. */
+export function subagentOf(payload: unknown): string | null {
+  const p = payload as Record<string, unknown> | null | undefined;
+  return p && typeof p === "object" && typeof p.agent_id === "string" && p.agent_id !== "" ? p.agent_id : null;
+}
+
+/** The agent's own turn starting (a prompt) or ending (Stop), from a hook; a subagent's events are neither. A cut
+ * hook has no payload: it is the agent's own (a subagent's end is SubagentStop). */
+export function turnEdge(input: HookInput): "start" | "end" | null {
+  if (subagentOf(input.payload) !== null) return null;
+  return input.event === "UserPromptSubmit" ? "start" : input.event === "Stop" ? "end" : null;
 }
 
 /** Drops the kept replies of terminals no agent runs in any more. */

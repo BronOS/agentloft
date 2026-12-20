@@ -7,12 +7,13 @@ use std::collections::BTreeSet;
 use agentloft_protocol::{
     AgentState, AgentSummary, AgentsListResult, CallFrom, ErrorCode, HostAgentsKinds, HostAgentsList,
     HostAgentsListResult, HostAgentsOpen, HostAgentsWatch, HostTerminalsOpenResult, LayoutItem, ListSignal, MoveTo,
-    Opener, ProjectId, SubResult, TabKind, TerminalPlace, WireError, reason,
+    Opener, ProjectId, SubResult, TabKind, Target, TerminalPlace, WireError, reason,
 };
 use futures_util::FutureExt;
 
 use super::files::host_of;
-use crate::access::{Grant, Identity};
+use crate::access::{Grant, Identity, Resolved};
+use crate::layout::Place;
 use crate::plugins::ports::HostKey;
 use crate::ports::{At, Launch};
 use crate::router::{HandlerError, Limit, Router};
@@ -41,11 +42,20 @@ fn reach(
     reached
 }
 
-/// The agents running in `projects`, in tab order; as a guest sees them when `guest`.
+/// The agents running in `projects`, in tab order; as a guest sees them when `guest`: only those of the main area
+/// (a panel's or the overlay stack's terminal is the owner's alone, as for watching it). A guest's act comes only from
+/// a view, which a guest may use only when it sees every tab of its project, so its scope narrows nothing more here.
 fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<AgentSummary> {
     let tabs = s.model.snapshot(s.live_status().as_ref(), &mut || 0).tabs;
+    let shown = |t: &agentloft_protocol::TabInfo| {
+        !guest
+            || matches!(
+                s.model.resolve(&Target::Terminal(t.terminal)),
+                Some(Resolved::Terminal { place: Place::Main, .. })
+            )
+    };
     tabs.into_iter()
-        .filter(|t| t.kind == TabKind::Agent && projects.contains(&t.project))
+        .filter(|t| t.kind == TabKind::Agent && projects.contains(&t.project) && shown(t))
         .filter_map(|t| {
             let a = t.agent?;
             Some(AgentSummary {

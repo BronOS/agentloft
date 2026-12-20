@@ -153,6 +153,69 @@ class PeerFromOutside(unittest.TestCase):
         self.assertIn(os.getpid(), [p["pid"] for p in peer["ancestry"]])
 
 
+class Compaction(unittest.TestCase):
+    """A compaction's SessionStart (source compact) changes no status in the adapter: what the check reads of it."""
+
+    def trace(self, *events):
+        return check.compact_trace([(e, dict(p)) for e, p in events])
+
+    def test_a_compaction_inside_a_turn_leaves_it_busy_till_its_stop(self):
+        t = self.trace(("UserPromptSubmit", {}), ("PreToolUse", {}), ("PostToolUse", {}),
+                       ("PreCompact", {"trigger": "auto"}), ("SessionStart", {"source": "compact"}),
+                       ("PreToolUse", {}), ("Stop", {}))
+        self.assertEqual((t["compacts"], t["inTurn"], t["status"]), (1, 1, "waiting"))
+        self.assertEqual(check.compact_status(t)[0], "PASS")
+
+    def test_a_compaction_at_idle_stays_waiting(self):
+        t = self.trace(("PreCompact", {"trigger": "manual"}), ("SessionStart", {"source": "compact"}))
+        self.assertEqual((t["compacts"], t["inTurn"], t["status"]), (1, 0, "waiting"))
+        self.assertEqual(check.compact_status(t)[0], "PASS")
+
+    def test_a_compact_command_that_starts_a_turn_with_no_stop_fails(self):
+        t = self.trace(("UserPromptSubmit", {}), ("PreCompact", {"trigger": "manual"}),
+                       ("SessionStart", {"source": "compact"}))
+        self.assertEqual(t["status"], "busy")
+        self.assertEqual(check.compact_status(t)[0], "FAIL")
+
+    def test_another_session_start_inside_a_turn_fails(self):
+        t = self.trace(("UserPromptSubmit", {}), ("SessionStart", {"source": "startup"}), ("Stop", {}))
+        self.assertEqual(t["otherInTurn"], ["startup"])
+        self.assertEqual(check.compact_status(t)[0], "FAIL")
+
+    def test_a_subagent_s_events_are_left_out(self):
+        t = self.trace(("UserPromptSubmit", {}), ("Stop", {"agent_id": "sub"}), ("SessionStart", {"source": "compact"}),
+                       ("Stop", {}))
+        self.assertEqual(t["inTurn"], 1)
+
+    def test_no_compaction_is_info(self):
+        t = self.trace(("UserPromptSubmit", {}), ("Stop", {}))
+        self.assertEqual(check.compact_status(t)[0], "INFO")
+
+
+class SubagentAsk(unittest.TestCase):
+    def test_an_ask_that_names_its_subagent_and_its_tool_after(self):
+        st, d = check.subagent_ask_status([
+            ("UserPromptSubmit", {}), ("PreToolUse", {"tool_name": "Agent"}),
+            ("PreToolUse", {"agent_id": "a1"}), ("PermissionRequest", {"agent_id": "a1"}),
+            ("PostToolUse", {"agent_id": "a1"}), ("Stop", {})])
+        self.assertEqual(st, "PASS")
+        self.assertIn("follows", d)
+
+    def test_no_tool_after_the_ask_is_said(self):
+        st, d = check.subagent_ask_status([("PermissionRequest", {"agent_id": "a1"}),
+                                           ("PostToolUse", {"agent_id": "a2"})])
+        self.assertEqual(st, "PASS")
+        self.assertIn("did not come", d)
+
+    def test_an_ask_without_agent_id_while_a_subagent_ran_is_info(self):
+        st, d = check.subagent_ask_status([("PreToolUse", {"agent_id": "a1"}), ("PermissionRequest", {})])
+        self.assertEqual(st, "INFO")
+        self.assertIn("without agent_id", d)
+
+    def test_no_subagent_is_info(self):
+        self.assertEqual(check.subagent_ask_status([("PermissionRequest", {}), ("Stop", {})])[0], "INFO")
+
+
 class Scrub(unittest.TestCase):
     def test_machine_names_and_the_run_folder_are_cut(self):
         got = check.machine_scrubbed([{"got": {"result": {"serverName": "m", "installationId": "i", "userAgent": "u",

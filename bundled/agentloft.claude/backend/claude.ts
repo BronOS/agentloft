@@ -23,9 +23,6 @@ export const CLAUDE_FLAGS = [
 export const ISOLATED_FLAGS = ["--restricted", "--strict-mcp-config", "--tools"];
 const ISOLATED_TOOLS = "Read,Grep,Glob";
 
-/** Claude Code scrubs secrets from its tools' environment; the agent's token must reach aloft. */
-export const SCRUB_OFF: Readonly<Record<string, string>> = { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0" };
-
 /** The model aliases Claude Code takes, as of 2026-12-20; "Default" (the CLI's own) comes first from core. */
 export const MODELS: readonly AgentModel[] = [
   { id: "opus", label: "Opus" },
@@ -101,13 +98,20 @@ export function flagsOf(argv: readonly string[]): string[] {
 type Payload = Record<string, unknown>;
 const obj = (p: unknown): Payload => (p !== null && typeof p === "object" && !Array.isArray(p) ? (p as Payload) : {});
 
-/** What a hook means. A subagent's event (it carries agent_id) says nothing about the agent. */
+/** What a hook means. A subagent's event (it carries agent_id) says nothing about the agent, except a question
+ * only the person can answer: a permission request, an elicitation or AskUserQuestion. */
 export function statusOf(event: string, payload: unknown): HookAnswer {
   const p = obj(payload);
-  if (typeof p.agent_id === "string" && p.agent_id !== "") return {};
+  if (typeof p.agent_id === "string" && p.agent_id !== "") {
+    const asks = event === "PermissionRequest" || event === "Elicitation" ||
+      (event === "PreToolUse" && p.tool_name === "AskUserQuestion");
+    return asks ? { status: "needsYou" } : {};
+  }
   switch (event) {
     case "SessionStart": {
       const sessionId = typeof p.session_id === "string" ? p.session_id : undefined;
+      // A compaction starts the session again, also inside a turn (auto-compaction): the status stays as it was.
+      if (p.source === "compact") return sessionId === undefined ? {} : { sessionId };
       return sessionId === undefined ? { status: "waiting" } : { status: "waiting", sessionId };
     }
     case "UserPromptSubmit":

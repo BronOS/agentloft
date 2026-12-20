@@ -259,6 +259,19 @@ describe('a view frame', () => {
     port2.close()
   })
 
+  it('an ask to send a text past what the daemon takes is answered limited at once: no popover, no wait', async () => {
+    const asked: unknown[] = []
+    const v = await mount({ onSendToAgent: async (ask) => (asked.push(ask), null) }, attached())
+    const port = await handshake(v.iframe()!)
+    const done = nextOn(port, 'done')
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 8, act: { kind: 'sendToAgent', text: 'x'.repeat(64 * 1024 + 1) } })
+    expect(await act(async () => done)).toEqual({ t: 'done', id: 8, error: { code: 'limited', reason: 'tooBig' } })
+    expect(asked).toEqual([])
+    port.close()
+    v.unmount()
+  })
+
   it('a_page_message_presses_nothing: whatever a page sends, only its own instance hears it', async () => {
     let done: (() => void) | null = null
     const v = await mount({ onDirty: () => done?.() })

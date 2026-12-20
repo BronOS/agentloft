@@ -57,16 +57,14 @@ fn outcomes<S>(ws: &common::Ws<S>) -> Vec<Value> {
         .collect()
 }
 
-/// A text sent to a waiting agent is delivered, and the agent takes it as its next turn.
-#[tokio::test]
-async fn a_text_for_a_waiting_agent_is_delivered() {
-    let folder = Folder::new("gate-deliver");
+/// A daemon with QA's adapter over the stand-in, one agent tab open and waiting: the daemon, the owner and the tab.
+async fn waiting_agent(folder: &Folder) -> (common::Daemon, common::Ws<tokio::net::TcpStream>, u64) {
     let project_dir = folder.0.join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     std::fs::create_dir_all(folder.0.join(".qa")).unwrap();
     std::fs::write(folder.0.join(".qa/auth.json"), "{}").unwrap();
     std::fs::write(folder.0.join(".qa/config.toml"), "[qa]\n").unwrap();
-    let mut d = plugins::start(&folder.0, json!({}));
+    let d = plugins::start(&folder.0, json!({}));
     let mut owner = plugins::owner(&d).await;
     let project = owner.call("project.add", json!({"folder": project_dir})).await;
     let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
@@ -95,24 +93,64 @@ async fn a_text_for_a_waiting_agent_is_delivered() {
     let terminal = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     let waiting = tab_when(&d, terminal, |t| t["agent"]["status"] == "waiting").await;
     assert_eq!(waiting["agent"]["status"], "waiting", "{waiting}");
+    (d, owner, terminal)
+}
+
+/// Waits for send `id`'s outcome on the owner's connection; the outcome, or the queue and the tab when none came.
+async fn outcome_of(
+    d: &common::Daemon,
+    owner: &mut common::Ws<tokio::net::TcpStream>,
+    terminal: u64,
+    id: &str,
+) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !outcomes(owner).iter().any(|o| o["send"] == id) {
+        owner.drain(Duration::from_millis(200)).await;
+    }
+    match outcomes(owner).into_iter().find(|o| o["send"] == id) {
+        Some(o) => o["outcome"].clone(),
+        None => {
+            let queue = owner.call("agents.queue", json!({"terminal": terminal})).await;
+            json!({"none": {"queue": queue, "tab": tab_when(d, terminal, |_| true).await}})
+        }
+    }
+}
+
+/// A text sent to a waiting agent is delivered, and the agent takes it as its next turn.
+#[tokio::test]
+async fn a_text_for_a_waiting_agent_is_delivered() {
+    let folder = Folder::new("gate-deliver");
+    let (mut d, mut owner, terminal) = waiting_agent(&folder).await;
 
     // Two in a row: the second waits for the agent's turn on the first to end, then goes in.
     for text in ["hello there", "and again"] {
         let sent = owner.call("agents.send", json!({"terminal": terminal, "text": text})).await;
         let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
         assert!(sent["result"].get("refused").is_none(), "{sent}");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline && !outcomes(&owner).iter().any(|o| o["send"] == id.as_str()) {
-            owner.drain(Duration::from_millis(200)).await;
-        }
-        let queue = owner.call("agents.queue", json!({"terminal": terminal})).await;
-        let got = outcomes(&owner);
-        assert_eq!(
-            got.iter().find(|o| o["send"] == id.as_str()).map(|o| o["outcome"].clone()),
-            Some(json!("delivered")),
-            "{text}: outcomes {got:?}, queue {queue}, tab {}",
-            tab_when(&d, terminal, |_| true).await
-        );
+        assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered", "{text}");
     }
+    d.stop();
+}
+
+/// The first thing the daemon's gate hears is the agent needing the person: a text sent then waits, the person's
+/// key answers the prompt and makes no draft, and the text goes in once the agent waits again. No send came before
+/// this one, in any tab.
+#[tokio::test]
+async fn a_key_answering_the_first_prompt_makes_no_draft() {
+    let folder = Folder::new("gate-answer");
+    let (mut d, mut owner, terminal) = waiting_agent(&folder).await;
+    let attached = owner.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    assert!(attached.get("result").is_some(), "{attached}");
+    let asked = owner.call("terminal.input", json!({"terminal": terminal, "data": "ask\r"})).await;
+    assert!(asked.get("result").is_some(), "{asked}");
+    let needs = tab_when(&d, terminal, |t| t["agent"]["status"] == "needsYou").await;
+    assert_eq!(needs["agent"]["status"], "needsYou", "{needs}");
+
+    let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "after the answer"})).await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    assert!(sent["result"].get("refused").is_none(), "{sent}");
+    let answered = owner.call("terminal.input", json!({"terminal": terminal, "data": "y"})).await;
+    assert!(answered.get("result").is_some(), "{answered}");
+    assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
     d.stop();
 }

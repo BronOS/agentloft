@@ -54,3 +54,10 @@ origin is reached only by daemon unit tests (`a_guest_origin_never_launders_into
 guest could start or steer an agent refused. Write guests bring the entry into it. The grant property test's oracle
 carries the origin. A process the daemon started outside a live run (a plugin's program) that drops its token is
 nobody, never the owner.
+
+The peer rule is containment, not a boundary. A program in a terminal that double-forks out of its session (or runs
+`setsid nohup`, or starts a tmux server in the tab) is adopted by the system, so its `aloft` without a token is the
+local shell: the owner, pairing a device included. And `<data>/local-token` is readable at the person's uid and signs
+in as the owner. An agent that runs shell commands can act as the person in agentloft, as it can on their machine;
+isolated mode and the CLIs' own sandboxes are the boundary. On Linux the daemon as subreaper would close the double
+fork (backlog: `linux-subreaper-for-the-peer-rule`).

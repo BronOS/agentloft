@@ -25,7 +25,9 @@ const HELP = [
 
 type Answer = { code: number; out: string };
 
-function standIn(o: { path?: string | null; version?: string; help?: string; auth?: Answer } = {}) {
+function standIn(
+  o: { path?: string | null; version?: string; help?: string; auth?: Answer; slowDelete?: boolean } = {},
+) {
   const calls: string[] = [];
   const store = new Map<string, unknown>();
   let live: number[] = [];
@@ -59,7 +61,11 @@ function standIn(o: { path?: string | null; version?: string; help?: string; aut
       app: {
         get: (key: string) => Promise.resolve(store.has(key) ? { value: store.get(key), revision: "1" } : null),
         set: (key: string, value: unknown) => (store.set(key, value), Promise.resolve({ revision: "1" })),
-        delete: (key: string) => (store.delete(key), Promise.resolve()),
+        // A slow delete lands after a set sent later, unless the adapter waits for it.
+        delete: (key: string) =>
+          o.slowDelete
+            ? new Promise<void>((r) => setTimeout(() => (store.delete(key), r()), 3))
+            : (store.delete(key), Promise.resolve()),
         list: (opts: { prefix?: string } = {}) =>
           Promise.resolve({
             keys: [...store.keys()].filter((k) => k.startsWith(opts.prefix ?? "")).sort().map((key) => ({
@@ -172,12 +178,10 @@ Deno.test("launch and resume", async () => {
   const l = await a.launch(INPUT);
   eq(typeof l.sessionId === "string" && /^[0-9a-f-]{36}$/.test(l.sessionId), true, String(l.sessionId));
   eq(l.argv.slice(0, 3), ["claude", "--session-id", l.sessionId]);
-  eq(l.env, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0" });
+  eq(l.env, undefined, "the person's own subprocess scrub stands");
   eq(l.homeFiles, undefined);
   const r = await a.resume({ ...INPUT, sessionId: "s-9" });
-  eq([r.argv.slice(0, 3), r.env, r.sessionId], [["claude", "--resume", "s-9"], {
-    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0",
-  }, undefined]);
+  eq([r.argv.slice(0, 3), r.env, r.sessionId], [["claude", "--resume", "s-9"], undefined, undefined]);
   const none = standIn({ path: null });
   let code = "";
   try {
@@ -231,6 +235,80 @@ Deno.test("a reply of a terminal that is gone is removed", async () => {
   await a.onHook(hook("Stop", { last_assistant_message: "c" }, 9));
   await settle();
   eq([...s.store.keys()].filter((k) => k.startsWith("reply:")).sort(), ["reply:8", "reply:9"]);
+});
+
+const AT_7 = { sessionId: "s-1", terminal: 7 as HookInput["terminal"] };
+const cutHook = (event: string): HookInput => ({
+  event,
+  cut: true,
+  terminal: 7 as HookInput["terminal"],
+  project: "p1" as HookInput["project"],
+  sessionId: "s-1",
+});
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+Deno.test("a new turn clears the last turn's reply", async () => {
+  for (const start of [hook("UserPromptSubmit", { prompt: "next" }), cutHook("UserPromptSubmit")]) {
+    const s = standIn();
+    s.setLive([7]);
+    const a = claudeAdapter(() => s.ctx);
+    await a.onHook(hook("Stop", { last_assistant_message: "first" }));
+    await wait(5);
+    eq((await a.latestReply!(AT_7))?.markdown, "first");
+    eq(await a.onHook(start), { status: "busy" });
+    await wait(5);
+    eq(await a.latestReply!(AT_7), null, start.cut ? "a cut prompt" : "a prompt");
+  }
+});
+
+Deno.test("a Stop with no reply to keep clears the last one", async () => {
+  for (const stop of [cutHook("Stop"), hook("Stop", { last_assistant_message: "" }), hook("Stop", {})]) {
+    const s = standIn();
+    s.setLive([7]);
+    const a = claudeAdapter(() => s.ctx);
+    await a.onHook(hook("Stop", { last_assistant_message: "first" }));
+    await wait(5);
+    eq(await a.onHook(stop), { status: "waiting" });
+    await wait(5);
+    eq(await a.latestReply!(AT_7), null, Deno.inspect(stop.payload ?? "cut"));
+  }
+});
+
+Deno.test("a subagent's events leave the reply", async () => {
+  const s = standIn();
+  s.setLive([7]);
+  const a = claudeAdapter(() => s.ctx);
+  await a.onHook(hook("Stop", { last_assistant_message: "first" }));
+  await wait(5);
+  await a.onHook(hook("UserPromptSubmit", { agent_id: "sub-1" }));
+  await a.onHook(hook("Stop", { agent_id: "sub-1", last_assistant_message: "the subagent's" }));
+  await wait(5);
+  eq((await a.latestReply!(AT_7))?.markdown, "first");
+});
+
+Deno.test("a turn's start and its Stop in a row keep the Stop's reply", async () => {
+  const s = standIn({ slowDelete: true });
+  s.setLive([7]);
+  const a = claudeAdapter(() => s.ctx);
+  a.onHook(hook("UserPromptSubmit", { prompt: "next" }));
+  a.onHook(hook("Stop", { last_assistant_message: "second" }));
+  await wait(30);
+  eq((await a.latestReply!(AT_7))?.markdown, "second");
+});
+
+Deno.test("a subagent's tool after its own question is busy, once", async () => {
+  const s = standIn();
+  s.setLive([7]);
+  const a = claudeAdapter(() => s.ctx);
+  const sub = (event: string, agent: string) => hook(event, { agent_id: agent, tool_name: "Bash" });
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, "no question before");
+  eq(await a.onHook(sub("PermissionRequest", "sub-1")), { status: "needsYou" });
+  eq(await a.onHook(sub("PostToolUse", "sub-2")), {}, "another subagent's tool");
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), { status: "busy" }, "its own tool after its question");
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, "only once");
+  eq(await a.onHook(sub("PermissionRequest", "sub-3")), { status: "needsYou" });
+  eq(await a.onHook({ ...sub("PostToolUse", "sub-3"), terminal: 8 as HookInput["terminal"] }), {}, "another tab");
+  eq(await a.onHook(sub("PostToolUse", "sub-3")), { status: "busy" });
 });
 
 Deno.test("a hook answers its status even when the store fails", async () => {

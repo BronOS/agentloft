@@ -6,6 +6,7 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { PluginErrorCode, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useApp, why } from '../context.ts'
 import { toast } from '../ui/toast.tsx'
 import { Opens } from './opens.ts'
@@ -58,6 +59,8 @@ function watchFrames(onChange: () => void): () => void {
   return () => mo.disconnect()
 }
 
+const within = (host: Element | null, node: ReactNode): ReactNode => (host ? createPortal(node, host) : node)
+
 const outcomeOf = (d: { outcome: string; reason?: string }): SendOutcome =>
   d.outcome === 'delivered' ? { kind: 'delivered', at: new Date() } : d.outcome === 'refused' ? { kind: 'refused', reason: d.reason ?? '' } : { kind: 'dropped', reason: d.reason ?? '' }
 
@@ -106,6 +109,11 @@ export function SendHost({
       setAsking(null)
     }
   }, [there, askKey, session])
+  // A view in an overlay: the overlay is a modal dialog, which leaves everything outside it inert, so the popover is
+  // drawn inside it.
+  const overlay = useSyncExternalStore(watchFrames, () =>
+    askedBy === null ? null : (document.querySelector(`.vframe[data-placement="${askedBy}"]`)?.closest<HTMLDialogElement>('dialog.ovl') ?? null),
+  )
   /** Outcomes that came before their send's answer, by send id. */
   const early = useRef(new Map<string, SendOutcome>())
   const keys = useRef(0)
@@ -218,7 +226,8 @@ export function SendHost({
   return (
     <SendToAgent.Provider value={off ? null : ask}>
       {children}
-      {asking ? (
+      {asking ? within(
+        overlay,
         <SendPanel
           key={asking.key}
           plugin={asking.plugin}
@@ -237,7 +246,7 @@ export function SendHost({
           }}
           place={place}
           away={away}
-        />
+        />,
       ) : null}
     </SendToAgent.Provider>
   )

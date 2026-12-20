@@ -27,6 +27,9 @@ What it touches outside <out>:
     codex out (then run codex login). At the end the links are removed.
   - Answering a permission prompt: only the script's own probe command is approved; any other is refused (Esc)
     and reported as a FAIL.
+  - Compaction: Claude's resumed session runs /compact once, and one more Claude session is told to compact at 1% of
+    its window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), to see whether a compaction inside a turn fires SessionStart. Each
+    compaction is one summary request on your account.
 
 --claude-bin and --codex-bin point at another program (a stand-in), to test this script itself. Its own tests, with
 no real CLI: python3 scripts/test_check_agent_clis.py
@@ -602,6 +605,58 @@ def turn(s, prompt, word, rep, label, timeout=120):
             "ok": stop is not None and word in reply}
 
 
+def compact_trace(events):
+    """What a Claude session's compactions did, from its hook events in order ([(event, payload)]), read with the
+    adapter's rule (a SessionStart of source compact changes no status): how many there were, how many came inside a
+    turn (after a prompt, before its Stop), the sources of any other SessionStart inside a turn, and the status the
+    events leave. A subagent's events are left out, as the adapter leaves them."""
+    status, compacts, in_turn, other = "waiting", 0, 0, []
+    for event, p in events:
+        if p.get("agent_id"):
+            continue
+        if event == "SessionStart":
+            if p.get("source") == "compact":
+                compacts += 1
+                in_turn += status != "waiting"
+            else:
+                if status != "waiting":
+                    other.append(p.get("source"))
+                status = "waiting"
+        elif event in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest"):
+            status = "busy"
+        elif event in ("Stop", "StopFailure", "Interrupt"):
+            status = "waiting"
+    return {"compacts": compacts, "inTurn": in_turn, "otherInTurn": other, "status": status}
+
+
+def compact_status(trace):
+    """A step's status for a compact_trace: FAIL when the adapter's rule would leave the tab wrong."""
+    if trace["otherInTurn"]:
+        return "FAIL", "a SessionStart of source %s inside a turn would show waiting" % trace["otherInTurn"]
+    if not trace["compacts"]:
+        return "INFO", "no SessionStart of source compact"
+    if trace["status"] != "waiting":
+        return "FAIL", "the tab would stay %s after the compaction" % trace["status"]
+    return "PASS", "%d compaction(s), %d inside a turn; waiting after" % (trace["compacts"], trace["inTurn"])
+
+
+def subagent_ask_status(events):
+    """Whether a subagent's PermissionRequest names it (agent_id), and whether that subagent's PostToolUse follows (the
+    adapter reads it as the question answered), from a turn's hook events in order ([(event, payload)])."""
+    if not any(p.get("agent_id") for _, p in events):
+        return "INFO", "no subagent's event (the subagent did not run)"
+    asks = [i for i, (e, _) in enumerate(events) if e == "PermissionRequest"]
+    own = [i for i in asks if events[i][1].get("agent_id")]
+    if not own:
+        return "INFO", ("a PermissionRequest came without agent_id while a subagent ran (the main rule answers needs "
+                        "you)" if asks else "the subagent asked nothing")
+    i = own[0]
+    agent = events[i][1]["agent_id"]
+    after = any(e == "PostToolUse" and p.get("agent_id") == agent for e, p in events[i + 1:])
+    return "PASS", "PermissionRequest carries agent_id; that subagent's PostToolUse %s" % (
+        "follows" if after else "did not come")
+
+
 def peer_pid(conn):
     """The connecting process, as the daemon reads it: LOCAL_PEERPID on macOS, SO_PEERCRED on Linux."""
     if sys.platform == "darwin":
@@ -781,7 +836,11 @@ def claude_checks(kit, rep, args):
                                  "timeout": HOOK_TIMEOUT}]}] for e in CLAUDE_EVENTS}
         return json.dumps({"hooks": hooks})
 
-    env = dict(kit.base_env, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="0")
+    # As the adapter: the person's own CLAUDE_CODE_SUBPROCESS_ENV_SCRUB stands (the token may not reach a tool; the
+    # daemon knows a token-less aloft by its terminal, the peer steps).
+    env = dict(kit.base_env)
+    if "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" in os.environ:
+        env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = os.environ["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"]
 
     # 1. A normal session: hooks, the session id, paste plus CR, a permission prompt, the tool's env and peer.
     sid = str(uuid.uuid4())
@@ -816,16 +875,17 @@ def claude_checks(kit, rep, args):
         rep.step("claude_stop_has_last_assistant_message", "PASS" if t["ok"] else "FAIL",
                  "reply %r" % t["reply"][:80])
         facts = read_json(probe)
-        rep.step("claude_token_reaches_tool", "PASS" if facts and facts.get("token") else "FAIL",
-                 ("tool env %s the token" % ("has" if facts.get("token") else "lacks")) if facts else
-                 "the tool probe did not run")
+        rep.step("claude_token_reaches_tool", "INFO" if facts else "FAIL",
+                 ("tool env %s the token (scrub=%s)" % ("has" if facts.get("token") else "lacks",
+                                                       env.get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")))
+                 if facts else "the tool probe did not run")
         st, d = peer_status(kit.peer_for(probe) or facts, s)
         rep.step("claude_tool_peer_in_its_terminal", st, d)
         rep.fact("claude.toolFacts", facts)
         if t["stop"]:
             meta = t["stop"]["meta"]
-            rep.step("claude_token_reaches_hook", "PASS" if meta.get("token") else "FAIL",
-                     "scrub=%s" % meta.get("scrub"))
+            rep.step("claude_token_reaches_hook", "INFO",
+                     "hook env %s the token (scrub=%s)" % ("has" if meta.get("token") else "lacks", meta.get("scrub")))
             st, d = peer_status(meta, s)
             rep.step("claude_hook_peer_in_its_terminal", st, d)
 
@@ -845,6 +905,16 @@ def claude_checks(kit, rep, args):
                  "reply %r" % t["reply"][:200])
         rep.step("claude_skill_name_with_dots", "PASS" if "zebra" in t["reply"] else "FAIL",
                  "test.check.dotted-zebra %s" % ("listed" if "zebra" in t["reply"] else "not listed"))
+
+        # 3b. A subagent asks: does its PermissionRequest name it (agent_id), and does its PostToolUse follow?
+        cmd, probe = kit.probe_prompt("claude-subagent")
+        t = turn(s, "Use the Agent tool to start one general-purpose subagent, and tell it to run this exact shell "
+                    "command with the Bash tool: %s\nWhen it is done, reply with exactly: DONE-SUB" % cmd,
+                 "DONE-SUB", rep, "claude.turn.subagent", timeout=180)
+        events = [(e, s.load(path)[0]) for _, e, path in s.event_list(t["mark"])]
+        st, d = subagent_ask_status(events)
+        rep.step("claude_subagent_ask_names_it", st, "%s; events %s" % (
+            d, ["%s%s" % (e, "(sub)" if p.get("agent_id") else "") for e, p in events]))
 
         # 4. A dialog tool, then Esc on it.
         s.settle()
@@ -895,6 +965,16 @@ def claude_checks(kit, rep, args):
         if start:
             t = turn(s, "Reply with exactly: DONE-THREE", "DONE-THREE", rep, "claude.turn.resume")
             rep.step("claude_resume_turn", "PASS" if t["ok"] else "FAIL", "reply %r" % t["reply"][:60])
+
+            # 6b. /compact at idle: what it fires, and the status the adapter's rule leaves.
+            s.settle()
+            mark = time.time_ns()
+            s.type_keys("/compact")
+            time.sleep(0.5)
+            s.write(b"\r")
+            s.wait_event("SessionStart", mark, 120, lambda p: p.get("source") == "compact")
+            s.settle(3, 20)
+            compact_step(s, mark, rep, "claude_compact_at_idle", "claude.compact.idle")
         s.settle()
         s.type_keys("/exit")
         s.close([0.5, b"\r"], 10)
@@ -928,13 +1008,47 @@ def claude_checks(kit, rep, args):
             rep.step("claude_restricted_turn", "PASS" if t["ok"] else "FAIL",
                      "events %s, reply %r" % (t["events"], t["reply"][:60]))
             if t["stop"]:
-                rep.step("claude_restricted_token_reaches_hook",
-                         "PASS" if t["stop"]["meta"].get("token") else "FAIL", "")
+                rep.step("claude_restricted_token_reaches_hook", "INFO",
+                         "hook env %s the token" % ("has" if t["stop"]["meta"].get("token") else "lacks"))
         s.settle()
         s.type_keys("/exit")
         s.close([0.5, b"\r"], 10)
     finally:
         s.close()
+
+    # 9. Auto-compaction inside a turn: its own session, told to compact at 1% of the window (one summary's cost).
+    ev = os.path.join(kit.fixtures, "claude", "compact")
+    write(os.path.join(kit.proj, "compact-notes.txt"),
+          "".join("note %d: a line of filler for the compaction check.\n" % i for i in range(800)))
+    argv = [exe, "--session-id", str(uuid.uuid4()), "--settings", settings(ev), "--model", args.claude_model] + common
+    s = Session("claude-compact", argv, dict(env, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="1"), kit.proj, ev, kit.screens)
+    try:
+        start = s.wait_event("SessionStart", 0, 60)
+        if not start:
+            rep.step("claude_auto_compact_in_a_turn", "INFO", "no SessionStart; screen: " + s.text()[-200:])
+        else:
+            t = turn(s, "Read the file compact-notes.txt with the Read tool, then reply with exactly: DONE-COMPACT",
+                     "DONE-COMPACT", rep, "claude.turn.compact", timeout=180)
+            if not t["stop"]:
+                rep.step("claude_auto_compact_in_a_turn", "INFO", "no Stop in 180 s; events %s" % t["events"])
+            else:
+                compact_step(s, t["mark"], rep, "claude_auto_compact_in_a_turn", "claude.compact.auto")
+        s.settle()
+        s.type_keys("/exit")
+        s.close([0.5, b"\r"], 10)
+    finally:
+        s.close()
+
+
+def compact_step(s, mark, rep, name, fact):
+    """Reports what a compaction fired since mark: the events in order, and the status the adapter's rule leaves."""
+    listed = s.event_list(mark)
+    events = [(e, s.load(path)[0]) for _, e, path in listed]
+    trace = compact_trace(events)
+    pre = [p.get("trigger") for e, p in events if e == "PreCompact"]
+    rep.fact(fact, dict(trace, events=[e for e, _ in events], preCompactTriggers=pre))
+    st, d = compact_status(trace)
+    rep.step(name, st, "%s; events %s" % (d, [e for e, _ in events]))
 
 
 # ---------------------------------------------------------------------------------------------------------------
