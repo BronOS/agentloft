@@ -49,3 +49,18 @@ for (const [name, tail] of [
     assert.deepEqual(titles, [], 'the cut title is not set either')
   })
 }
+
+test("a snapshot starts from the person's cursor blink; a program's own ?12 in it wins", async () => {
+  const term = new Terminal({ cols: 20, rows: 4, allowProposedApi: true, cursorBlink: true })
+  // An earlier run turned blinking off, and a reset keeps the option.
+  term.write(enc.encode('\x1b[?12l'))
+  applySnapshot(term as unknown as Writable, 20, 4, enc.encode('hello'), true)
+  await flushed(term)
+  assert.equal(term.options.cursorBlink, true, 'a snapshot without ?12 leaves the setting on')
+  applySnapshot(term as unknown as Writable, 20, 4, enc.encode('\x1b[?12lhello'), true)
+  await flushed(term)
+  assert.equal(term.options.cursorBlink, false, "the program's own ?12l")
+  applySnapshot(term as unknown as Writable, 20, 4, enc.encode('hello'), false)
+  await flushed(term)
+  assert.equal(term.options.cursorBlink, false, 'a setting that is off stays off')
+})

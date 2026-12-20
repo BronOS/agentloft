@@ -128,8 +128,10 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
   })
   const subs: { dispose(): void }[] = [muted]
   let disposed = false
+  /** The person's cursor-blink setting, which each snapshot starts from. */
+  let blink = look.cursorBlink
   return {
-    snapshot: (cols, rows, bytes) => applySnapshot(term, cols, rows, bytes),
+    snapshot: (cols, rows, bytes) => applySnapshot(term, cols, rows, bytes, blink),
     output: (bytes) => term.write(bytes),
     resize: (cols, rows) => applyResize(term, cols, rows),
     clear: () => term.reset(),
@@ -137,6 +139,7 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
     setLook: async (l) => {
       term.options.theme = l.theme
       term.options.cursorBlink = l.cursorBlink
+      blink = l.cursorBlink
       const family = fontFamily(l.font)
       if (term.options.fontFamily === family && term.options.fontSize === l.size) return
       // Measured before the font is ready, the cells would keep the fallback's width.
