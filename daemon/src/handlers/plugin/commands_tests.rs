@@ -275,3 +275,65 @@ async fn a_plugins_program_runs_commands_only_where_its_plugin_is_on() {
     let own = Identity::PluginChild { id: PluginId(APP.into()), project: None, child: ChildId(8) };
     r.run(own, params("greet", "/", Some("p1"))).await.unwrap();
 }
+
+/// A tab a guest's work opened, in `p1`: its agent acts for that guest.
+fn guest_s_agent(r: &Rig) -> (agentloft_protocol::GuestId, Identity) {
+    use crate::ports::{Launch, NewTerminal, Records as _};
+    let guest = r.fake.mem.seed_guest(&ProjectId("p1".into()), "Guest", crate::access::Scope::All, [77; 32]);
+    let by = Identity::Guest { id: guest.clone() };
+    let created = r.fake.mem.create_terminal(NewTerminal::tab(&ProjectId("p1".into()), Launch::Shell, None, &by));
+    let terminal = created.unwrap().record().expect("a new tab").id;
+    (guest, Identity::Agent { terminal })
+}
+
+/// The plugin, written for guests and shown to `p1`'s guests: in their closure.
+fn shown_to_guests(r: &Rig) {
+    let mut record = r.fake.mem.plugin(&PluginId(APP.into())).unwrap().as_ref().clone();
+    let manifest = Arc::make_mut(&mut record.manifest);
+    manifest.guests = serde_json::from_value(json!({"aware": true})).unwrap();
+    record.guests.insert(ProjectId("p1".into()));
+    r.fake.mem.set_plugin(Arc::new(record));
+}
+
+/// An agent a guest's work started runs a plugin's command as that guest: only a plugin in the guest's closure, and
+/// the backend is told the guest behind it.
+#[tokio::test(start_paused = true)]
+async fn a_guest_started_agent_s_command_carries_the_guest() {
+    let r = rig();
+    let (_, agent) = guest_s_agent(&r);
+    let listed = |r: &Rig, who: Identity| {
+        let c = r.caller(who, 4);
+        let task = r.start(&c, "command.list", json!({}));
+        async move { task.await.unwrap().unwrap()["commands"].as_array().unwrap().len() }
+    };
+    assert_eq!(listed(&r, agent.clone()).await, 0, "it lists no command of a plugin the guest may not see");
+    assert_eq!(listed(&r, Identity::LocalShell).await, 4);
+    let hidden = r.run(agent.clone(), params("greet", "/", None)).await.unwrap_err();
+    assert_eq!((hidden.code, hidden.reason.as_deref()), (ErrorCode::Refused, Some("notVisible")));
+    assert!(r.seen.lock().unwrap().from.is_empty(), "the backend never heard it");
+    shown_to_guests(&r);
+    assert_eq!(listed(&r, agent.clone()).await, 4);
+    r.run(agent, params("greet", "/", None)).await.unwrap();
+    let from = last_from(&r);
+    assert!(matches!(from.principal, FromPrincipal::Agent { .. }), "{:?}", from.principal);
+    assert_eq!(from.guest, Some(agentloft_protocol::GuestAccess::Read));
+    // The owner's own agent acts for nobody else.
+    r.run(Identity::LocalShell, params("greet", "/home/x", None)).await.unwrap();
+    assert_eq!(last_from(&r).guest, None);
+}
+
+/// Once the guest is removed, the agent its work started runs no command: the guest is read at each run, never kept.
+#[tokio::test(start_paused = true)]
+async fn a_revoked_guest_s_agent_is_refused() {
+    use crate::ports::{AccessStore as _, Ending};
+    let r = rig();
+    shown_to_guests(&r);
+    let (guest, agent) = guest_s_agent(&r);
+    r.run(agent.clone(), params("greet", "/", None)).await.unwrap();
+    r.fake.mem.end(&Ending::Guest(guest), &mut |_| {}).unwrap();
+    let gone = r.run(agent.clone(), params("greet", "/", None)).await.unwrap_err();
+    assert_eq!((gone.code, gone.reason.as_deref()), (ErrorCode::Refused, Some("revoked")));
+    let list = r.start(&r.caller(agent, 4), "command.list", json!({})).await.unwrap().unwrap_err();
+    assert_eq!(list.reason.as_deref(), Some("revoked"));
+    assert_eq!(r.seen.lock().unwrap().from.len(), 1, "the backend heard only the first");
+}
