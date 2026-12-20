@@ -39,7 +39,7 @@ const MAX_OUTPUT = 1024 * 1024;
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 
 /** Whether "claude auth status" says signed in: its JSON's loggedIn, else its words; undefined when it cannot tell. */
-export function signedInOf(code: number | null, out: string): boolean | undefined {
+export function signedInOf(_code: number | null, out: string): boolean | undefined {
   try {
     const j = JSON.parse(out);
     if (j && typeof j === "object" && typeof j.loggedIn === "boolean") return j.loggedIn;
