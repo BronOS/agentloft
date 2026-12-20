@@ -78,6 +78,17 @@ test('a page’s Send to agent opens the popover without taking the keys, and cl
   await expect(frame.getByLabel('Result')).toHaveText('rejected cancelled')
 })
 
+test('with no text from the page, the popover asks the daemon for its backend’s text', async ({ page }) => {
+  const frame = await sendPage(page)
+  await frame.getByRole('button', { name: "Send the backend's text" }).click()
+  const pop = page.getByRole('dialog', { name: 'Send to an agent' })
+  await expect(pop).toBeVisible()
+  await expect(pop.getByRole('region', { name: 'The text from Send page' })).toHaveText('text from the backend')
+  await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
+  await expect(pop).toBeHidden()
+  await expect(frame.getByLabel('Result')).toHaveText('rejected cancelled')
+})
+
 test('the + menu lists the daemon’s agents with their marks', async ({ page }) => {
   await page.getByRole('button', { name: 'New tab' }).click()
   const menu = page.getByRole('menu', { name: 'New tab' })

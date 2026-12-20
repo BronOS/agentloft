@@ -12,7 +12,8 @@ function assert(ok: unknown, what: string): asserts ok {
 type Handler = (...args: any[]) => any
 
 /** A ctx that records what the backend asks and keeps its handlers, so a test can play the host. */
-function fakeCtx(open: { placement: string; key: string }[] = []) {
+function fakeCtx(open: { placement: string; key: string }[] = [], later?: { agents: unknown[]; ms: number }) {
+  const opened: unknown[] = []
   const holds: string[] = []
   const updates: unknown[] = []
   const on: Record<string, Handler> = {}
@@ -31,7 +32,12 @@ function fakeCtx(open: { placement: string; key: string }[] = []) {
     },
     agents: {
       kinds: () => counted(Promise.resolve([{ id: 'claude', label: 'Claude', replies: true }])),
-      watch: (h: Handler) => counted(((on.agents = h), Promise.resolve(reg))),
+      watch: (h: Handler) => {
+        on.agents = h
+        // A host that sends the first list a little after the watch is set up.
+        if (later) setTimeout(() => h(later.agents), later.ms)
+        return counted(Promise.resolve(reg))
+      },
       latestReply: () => counted(Promise.resolve({ markdown: '**hi**', at: 1, turnId: 't1' })),
     },
     projects: { watch: (h: Handler) => counted((h([{ id: 'p1', open: true }]), Promise.resolve(reg))) },
@@ -42,10 +48,14 @@ function fakeCtx(open: { placement: string; key: string }[] = []) {
         ),
       watch: (_v: string, h: Handler) => counted(((on.views = h), Promise.resolve(reg))),
       onMessage: (_v: string, h: Handler) => ((on.message = h), reg),
-      open: () => counted(Promise.reject(new Error('not in this test'))),
+      open: (o: unknown) =>
+        counted(
+          (opened.push(o),
+            Promise.resolve({ placement: 'pl9', setMeta: () => Promise.resolve(), closed: new Promise(() => {}) })),
+        ),
     },
   }
-  return { ctx, holds, updates, on }
+  return { ctx, holds, updates, on, opened }
 }
 
 const claude = { terminal: 7, project: 'p1', kind: 'claude', label: 'Claude', status: 'idle' }
@@ -85,5 +95,17 @@ Deno.test({
     f.on.views([])
     const answer = await f.on.message({ get: true }, { placement: 'pl1' })
     assert(answer.markdown === '**hi**', `answer: ${JSON.stringify(answer)}`)
+  },
+})
+
+Deno.test({
+  name: 'a press that started the backend waits for the agents it watches, then opens the reply',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const f = fakeCtx([], { agents: [claude], ms: 20 })
+    await plugin.activate(f.ctx as never)
+    await f.on.press({ terminal: 7 }, {})
+    assert(f.opened.length === 1, `opened: ${JSON.stringify(f.opened)}`)
   },
 })
