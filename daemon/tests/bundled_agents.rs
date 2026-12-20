@@ -185,6 +185,37 @@ fn ids(list: &Value) -> Vec<&str> {
     list.as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect()
 }
 
+/// Before the person approves them, the bundled adapters' agents are listed from their manifests alone, as not
+/// approved yet, with their own label and mark: the + menu offers them as any agent and asks on the first start.
+#[tokio::test]
+async fn bundled_agents_are_listed_before_approval_as_not_approved() {
+    common::stand_in();
+    let folder = Folder::new("bnd0");
+    let dir = via(&folder);
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    let mut d = plugins::start(&dir, knobs());
+    let claude = agent_entry(&d, "agentloft.claude").await;
+    let codex = agent_entry(&d, "agentloft.codex").await;
+    assert_eq!(
+        (&claude["id"], &claude["label"], &claude["mark"]),
+        (&json!("claude"), &json!("Claude Code"), &json!("C"))
+    );
+    assert_eq!((&codex["id"], &codex["label"], &codex["mark"]), (&json!("codex"), &json!("Codex"), &json!("X")));
+    for e in [&claude, &codex] {
+        assert_eq!(e["state"], "notApproved", "{e}");
+        // Nothing ran to find out: no version, no check, only the agent's own default.
+        assert!(e.get("version").is_none() && e.get("checkedAt").is_none(), "{e}");
+        assert_eq!(ids(&e["models"]), ["default"], "{e}");
+    }
+    // Approved, it leaves "not approved" for its check's answer.
+    let added = plugins::owner(&d).await.call("project.add", json!({"folder": dir.join("project")})).await;
+    let project = added["result"]["id"].as_str().unwrap().to_string();
+    approve_bundled(&d, "agentloft.codex", &project).await;
+    until(&d, "codex is checked", || agent_entry(&d, "agentloft.codex"), |e| e["state"] != "notApproved").await;
+    assert_eq!(agent_entry(&d, "agentloft.claude").await["state"], "notApproved");
+    d.stop();
+}
+
 #[tokio::test]
 async fn bundled_adapters_find_the_stand_in_ready() {
     let (_folder, mut d, _project) = with_bundled("bnd1").await;

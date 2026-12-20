@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ApproveDialog } from './Approve.tsx'
 import { fakeApi, PERMS, staged } from './fixtures.ts'
 import type { Staged } from './shapes.ts'
+import { renderInApp } from '../../../test/app.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -164,6 +165,18 @@ describe('approving a staged plugin', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('a bundled agent’s plugin is drawn with its agent’s mark, before it is approved too', async () => {
+    const agent = { id: 'codex', plugin: 'agentloft.codex', label: 'Codex', mark: 'X', state: 'notApproved', refuses: [], isolated: true, replies: true, models: [], efforts: [] }
+    const s = staged({ plugin: { id: 'agentloft.codex', name: 'Codex', version: '1.0.0' }, source: { kind: 'bundled', path: '/x' } })
+    renderInApp(<ApproveDialog staged={s} project={project} projects={projects} api={fakeApi().api} confirm={null} firstStart="Codex" onDone={() => {}} onClose={() => {}} />, {
+      settings: {} as never,
+      live: true,
+      answer: (m) => (m === 'agents.list' ? { agents: [agent] } : undefined),
+    })
+    await act(async () => {})
+    expect(document.querySelector('dialog .detail-head .pl-am')?.textContent).toBe('X')
   })
 
   it('a first start from Settings, with no project open, still turns it on in every project', async () => {
