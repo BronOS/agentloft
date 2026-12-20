@@ -3,8 +3,8 @@
 // can start.
 
 import type { AgentInfo, Launch } from '@agentloft/sdk/protocol.gen.ts'
-import { useSyncExternalStore } from 'react'
-import { useApp } from '../context.ts'
+import { useContext, useSyncExternalStore } from 'react'
+import { App } from '../context.ts'
 import type { Session } from '../session/session.ts'
 
 type Client = NonNullable<Session['client']>
@@ -66,12 +66,13 @@ const NOBODY = { subscribe: () => () => {}, get: () => null }
 
 /** The daemon's agents, or null until they arrive (and for a guest, who may not ask). */
 export function useAgents(): AgentInfo[] | null {
-  const { session, model } = useApp()
-  const may = model.settings !== null
-  let list = lists.get(session)
-  if (may && !list) {
-    list = new AgentList(session)
-    lists.set(session, list)
+  // Outside the app (a part drawn on its own) there is no session to ask: nothing.
+  const app = useContext(App)
+  const may = !!app && app.model.settings !== null
+  let list = app ? lists.get(app.session) : undefined
+  if (app && may && !list) {
+    list = new AgentList(app.session)
+    lists.set(app.session, list)
   }
   const src = may && list ? list : NOBODY
   return useSyncExternalStore(src.subscribe, src.get)

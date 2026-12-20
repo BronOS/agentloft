@@ -173,7 +173,14 @@ export function Installed({
               <div className="pl-row">
                 <PluginIcon icon={p.icon} />
                 <div className="t">
-                  <b>{p.name}</b>
+                  <b>
+                    {p.name}
+                    {p.source.kind === 'bundled' ? (
+                      <span className="al-chip ag-new" title="Comes with agentloft: it can be turned off, not removed">
+                        Bundled
+                      </span>
+                    ) : null}
+                  </b>
                   {p.description ? <small>{p.description}</small> : null}
                   {p.source.kind !== 'index' ? <SourceLine source={p.source} /> : null}
                 </div>
