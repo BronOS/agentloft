@@ -4,6 +4,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { MenuEntry, ProjectId, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
+import { BUNDLED_ROOTS, approveBundled } from './goals/agent-helpers.ts'
 import { keyLog } from './keylog.ts'
 import { signIn } from './pages.ts'
 import { terminalsOnly } from '@agentloft/sdk/layout.ts'
@@ -13,8 +14,10 @@ keyLog(test)
 let daemon: Daemon
 let project: ProjectId
 test.beforeAll(async () => {
-  daemon = await startDaemon()
+  // The bundled adapters over the stand-in, as `claude` and `codex` on the test PATH: an agent entry names its agent.
+  daemon = await startDaemon({ plugins: { bundledRoots: BUNDLED_ROOTS } })
   project = (await daemon.seed(1)).project
+  await approveBundled(daemon, [project])
 })
 test.afterAll(() => daemon?.stop())
 test.use({ launchOptions: { args: ['--disable-webgl', '--disable-webgl2'] } })
@@ -115,7 +118,9 @@ test('the + menu names an agent entry’s agent and model, and says where each e
   const plus = page.getByRole('menu', { name: 'New tab' })
   // Asked once connected: the window may draw the settings it knew before the connection is up.
   const agent = plus.getByRole('menuitem', { name: /^Claude Code/ })
-  await expect(agent.locator('.al-hint')).toHaveText('Claude')
+  // Its agent, by the label its adapter gives it.
+  const { agents } = await (await daemon.owner()).call('agents.list', {})
+  await expect(agent.locator('.al-hint')).toHaveText(agents.find((a) => a.id === 'claude')!.label)
   await expect(agent.locator('.al-am')).toHaveText('C')
   const docked = plus.getByRole('menuitem', { name: /^docked/ })
   await expect(docked.locator('.al-hint')).toHaveText('bottom panel')
