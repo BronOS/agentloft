@@ -3,8 +3,8 @@
 // (never --client-dir). The owner signs in the way a person does: `aloft open --print` prints a one-time link, which
 // only this daemon's socket in the temp data folder can answer.
 
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -55,6 +55,37 @@ const BIN = process.env.AGENTLOFT_BIN_DIR ?? join(ROOT, 'target', 'debug')
 const START_MS = 15_000
 const STOP_MS = 5_000
 
+/** The system's own folders, where no agent CLI is installed: a test daemon's PATH ends with them, after its shims. */
+export const SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
+/** The stand-in agent (`testkit/stand-in-agent`), built beside the daemon. */
+export const STAND_IN = join(BIN, 'stand-in-agent')
+
+/** Writes `<root>/shims/claude` and `<root>/shims/codex`: wrapper scripts (never links: a lookup by real path would
+ * name them `stand-in-agent`) that run the stand-in as that CLI, keeping its sessions and logs in `<root>/stand-in`,
+ * with the adapter's recorded texts when they are there. Answers the folder. */
+export function writeShims(root: string): string {
+  const shims = join(root, 'shims')
+  mkdirSync(shims, { recursive: true })
+  for (const name of ['claude', 'codex']) {
+    const recorded = join(ROOT, 'bundled', `agentloft.${name}`, 'test', 'fixtures')
+    const fixtures = existsSync(recorded) ? ` --fixtures '${recorded}'` : ''
+    const file = join(shims, name)
+    writeFileSync(file, `#!/bin/sh\nexec '${STAND_IN}' --as ${name} --state '${join(root, 'stand-in')}'${fixtures} "$@"\n`)
+    chmodSync(file, 0o755)
+  }
+  return shims
+}
+
+/** Fails unless `claude` and `codex` on `path` are the shims in `shims`: a test daemon never reaches the real CLIs. */
+export function guardShims(path: string, shims: string) {
+  for (const name of ['claude', 'codex']) {
+    const found = execFileSync('/bin/sh', ['-c', `command -v ${name}`], { env: { PATH: path }, encoding: 'utf8' }).trim()
+    if (realpathSync(found) !== realpathSync(join(shims, name))) {
+      throw new Error(`${name} resolves to ${found} on the test PATH, not to the stand-in's shim`)
+    }
+  }
+}
+
 export type InviteOpts = {
   project: ProjectId
   name?: string
@@ -87,6 +118,12 @@ export type Daemon = {
   trusted(): Promise<Client>
   /** Stops the daemon and starts it again on the same data and port. */
   restart(): Promise<void>
+  /** Kills the daemon (SIGKILL: nothing of its own shutdown runs) and starts it again on the same data and port. */
+  crash(): Promise<void>
+  /** The PATH the daemon runs with: the stand-in's shims, then the system's folders. */
+  path: string
+  /** Where the shims keep the stand-in's sessions and logs (`<state>/<session>/…`). */
+  standInState: string
   /** Stops the daemon and removes its data. */
   stop(): Promise<void>
 }
@@ -178,8 +215,12 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
   mkdirSync(dataDir, { recursive: true, mode: 0o700 })
   const home = join(root, 'home')
   mkdirSync(home, { recursive: true })
+  // Never the runner's PATH, where the real `claude` and `codex` may be.
+  const shims = writeShims(root)
+  const path = `${shims}:${SYSTEM_PATH}`
+  guardShims(path, shims)
   const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH,
+    PATH: path,
     LANG: 'en_US.UTF-8',
     TERM: 'xterm-256color',
     AGENTLOFT_DATA_DIR: dataDir,
@@ -285,6 +326,19 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
       await exited(child)
       ;({ child } = await launch(env, port, extra))
     },
+    async crash() {
+      for (const c of clients.splice(0)) c.close()
+      ownerClient = null
+      trustedClient = null
+      if (child.exitCode === null && child.signalCode === null) {
+        const gone = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+        child.kill('SIGKILL')
+        await gone
+      }
+      ;({ child } = await launch(env, port, extra))
+    },
+    path,
+    standInState: join(root, 'stand-in'),
     async stop() {
       for (const c of clients.splice(0)) c.close()
       await exited(child)
