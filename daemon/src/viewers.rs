@@ -88,6 +88,8 @@ pub struct Live {
     exit: std::sync::OnceLock<(Option<i32>, bool)>,
     /// Where an owner viewer counts its project as shown; set once the run is registered.
     shown: std::sync::OnceLock<Arc<ShownProjects>>,
+    /// Signalled when the person's draft changes: a text waiting for this agent is tried again.
+    draft_changed: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Default)]
@@ -96,6 +98,10 @@ struct Inner {
     owner: Option<ConnectionId>,
     /// A person typed here (owner or write guest). Sticky for the terminal's life.
     typed: bool,
+    /// The person's prompt line holds keys typed since their last Enter or Ctrl-C; this run's only.
+    draft: bool,
+    /// The person's keys as the draft reads them, a terminal's reply cut across two inputs included.
+    keys: crate::agents::Keys,
     /// The program's exit status, once its end was recorded.
     exited: Option<Option<i32>>,
     /// `terminal.close` was called: the terminal is on its way out.
@@ -234,6 +240,20 @@ fn without_titles(titles: &mut Option<OscFilter>, snapshot: Snapshot) -> Snapsho
     }
 }
 
+impl crate::agents::Line for Live {
+    fn deliver(
+        &self,
+        bytes: &[u8],
+        ok: &mut dyn FnMut(&crate::agents::GateView) -> bool,
+    ) -> Result<(), crate::agents::Busy> {
+        Live::deliver(self, bytes, ok)
+    }
+
+    fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
+        self.draft_changed.clone()
+    }
+}
+
 fn snapshot_frame(id: TerminalId, s: &Snapshot) -> Vec<u8> {
     encode(&Frame::Snapshot { terminal: id, chunk: s.chunk, cols: s.cols, rows: s.rows, bytes: &s.bytes })
 }
@@ -253,6 +273,7 @@ impl Live {
             started: tokio::sync::Notify::new(),
             exit: std::sync::OnceLock::new(),
             shown: std::sync::OnceLock::new(),
+            draft_changed: Arc::default(),
         }
     }
 
@@ -728,14 +749,53 @@ impl Live {
         {
             self.terminal.set_colours(colours);
         }
-        self.terminal.write(data).map_err(|e| match e.kind() {
-            io::ErrorKind::WouldBlock => {
-                HandlerError(WireError::new(ErrorCode::InputFull, "the program is not reading its input"))
+        // The keys and the draft they make in one step under the lock, as a delivery checks the draft and writes: a
+        // key never lands between a delivery's check and its write.
+        let changed = {
+            let mut inner = self.lock();
+            if inner.exited.is_some() {
+                return Err(HandlerError::failed("terminal exited"));
             }
-            _ => HandlerError::failed("terminal exited"),
-        })?;
-        self.lock().typed = true;
+            self.terminal.write(data).map_err(|e| match e.kind() {
+                io::ErrorKind::WouldBlock => {
+                    HandlerError(WireError::new(ErrorCode::InputFull, "the program is not reading its input"))
+                }
+                _ => HandlerError::failed("terminal exited"),
+            })?;
+            inner.typed = true;
+            let before = inner.draft;
+            if let Some(draft) = inner.keys.feed(data) {
+                inner.draft = draft;
+            }
+            inner.draft != before
+        };
+        if changed {
+            self.draft_changed.notify_waiters();
+        }
         Ok(())
+    }
+
+    /// Whether the person's prompt line holds a draft: keys typed since their last Enter or Ctrl-C.
+    pub fn draft(&self) -> bool {
+        self.lock().draft
+    }
+
+    /// Writes a send's `bytes` when `ok` says so of the terminal, in one step under the viewers lock: no key of the
+    /// person's lands between the check and the write. The gate's own delivery never sets the draft.
+    pub fn deliver(
+        &self,
+        bytes: &[u8],
+        ok: impl FnOnce(&crate::agents::GateView) -> bool,
+    ) -> Result<(), crate::agents::Busy> {
+        let inner = self.lock();
+        if inner.exited.is_some() || inner.closing {
+            return Err(crate::agents::Busy);
+        }
+        let view = crate::agents::GateView { bracketed_paste: self.terminal.bracketed_paste(), draft: inner.draft };
+        if !ok(&view) {
+            return Err(crate::agents::Busy);
+        }
+        self.terminal.write(bytes).map_err(|_| crate::agents::Busy)
     }
 
     /// "Fit to this screen": this connection takes the size. Answers the terminal's size after.
@@ -1413,6 +1473,69 @@ mod tests {
 
     fn input(c: &Conn, r: &Router<State>, state: &State, data: &str) {
         c.call(r, state, "terminal.input", json!({"terminal": 1, "data": data})).unwrap();
+    }
+
+    /// A person's key and a delivery never interleave: a key sets the draft in the same locked step as its write, so a
+    /// delivery that waits for no draft never lands between a key and the Enter after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_and_a_delivery_never_interleave() {
+        const KEYS: usize = 3000;
+        let (state, log) = fake_state(&["p1"], FakeScript::default());
+        let r = crate::router();
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24});
+        Conn::new(&state, owner(), 99).call(&r, &state, "terminal.open", open).unwrap();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        let typist = {
+            let (live, c) = (live.clone(), o.id());
+            std::thread::spawn(move || {
+                for _ in 0..KEYS {
+                    live.input(c, b"x").unwrap();
+                    live.input(c, b"\r").unwrap();
+                }
+            })
+        };
+        let gate = {
+            let live = live.clone();
+            std::thread::spawn(move || (0..KEYS * 4).filter(|_| live.deliver(b"P", |v| !v.draft).is_ok()).count())
+        };
+        typist.join().unwrap();
+        let delivered = gate.join().unwrap();
+        let total = KEYS * 2 + delivered;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while log.writes().len() < total {
+            assert!(std::time::Instant::now() < deadline, "every write reaches the program within 10 s");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(delivered > 0, "the gate got its turns");
+        let mut draft = false;
+        for (i, b) in log.writes().into_iter().enumerate() {
+            match b {
+                b'x' => draft = true,
+                b'\r' => draft = false,
+                b'P' => assert!(!draft, "a delivery landed after a key, before its Enter (byte {i})"),
+                _ => {}
+            }
+        }
+    }
+
+    /// The draft is this run's: a terminal's reply leaves it, a key sets it, Enter clears it.
+    #[tokio::test]
+    async fn the_draft_follows_the_person_s_keys() {
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        input(&o, &r, &state, "\u{1b}[I\u{1b}[12;4R");
+        assert!(!live.draft(), "replies change nothing");
+        input(&o, &r, &state, "half a line");
+        assert!(live.draft());
+        assert_eq!(live.deliver(b"P", |v| !v.draft), Err(crate::agents::Busy));
+        input(&o, &r, &state, "\r");
+        assert!(!live.draft());
+        assert_eq!(live.deliver(b"P", |v| !v.draft), Ok(()));
+        assert!(!live.draft(), "the gate's own delivery never sets it");
     }
 
     #[tokio::test]

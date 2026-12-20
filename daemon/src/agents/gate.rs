@@ -1,0 +1,704 @@
+//! The send gate. A text for an agent is refused at once, or waits in its tab's queue until the agent waits for the
+//! person, the gate is armed, the program has bracketed paste on and the prompt line holds no draft; then it is
+//! written under the viewers lock in one step. Every send settles once (delivered, refused or dropped, with its
+//! reason) and its outcome reaches whoever sent it.
+//!
+//! The gate re-arms only when the adapter reports busy and then waiting after the last delivery (or at a run's
+//! start): a late second "waiting" cannot let a second text into one turn.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::time::{Duration, Instant};
+
+use agentloft_protocol::{
+    AgentStatus, AgentsOutcomeData, DropReason, PlacementId, PluginId, ProjectId, QueuedFrom, QueuedSend, SendId,
+    SendOutcomeData, SendOutcomeKind, SendReason, SendRefusal, TerminalId,
+};
+
+use super::{Busy, Effective, GateView, SendOrigin, SendRequest};
+use crate::plugins::ports::HostKey;
+use crate::router::ConnectionId;
+
+/// The most a text may hold, in bytes of UTF-8, measured before a CR becomes LF.
+pub const MAX_TEXT: usize = 64 * 1024;
+/// Texts waiting for one agent, from every sender together.
+pub const MAX_QUEUED: usize = 16;
+/// Sends a minute from one plugin, across its backends, refused ones included.
+pub const SENDS_PER_MINUTE: u32 = 30;
+const MINUTE: Duration = Duration::from_secs(60);
+/// A waiting text is tried again this often, besides at each report and draft change.
+pub const TICK: Duration = Duration::from_secs(1);
+/// The characters of a queued text the queue's list shows.
+pub const PREVIEW: usize = 80;
+/// First signs core refuses for every agent: a CLI's commands, shell escapes, comments, background runs.
+pub const CORE_PREFIXES: [char; 4] = ['/', '!', '#', '&'];
+/// Ids minted for a view's text, waiting for the person's Send.
+const MINTED_MAX: usize = 64;
+const MINTED_FOR: Duration = Duration::from_secs(600);
+
+/// A text that is nothing but spaces: bad params, not a refusal.
+pub fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+/// The checks a text passes whatever its agent's state: its size, no control character, no refused first sign.
+pub fn check_text(text: &str, refuses: &[String]) -> Result<(), SendRefusal> {
+    if text.len() > MAX_TEXT {
+        return Err(SendRefusal::Limited);
+    }
+    if text.chars().any(is_control) {
+        return Err(SendRefusal::Control);
+    }
+    let start = text.trim_start();
+    let core = start.chars().next().is_some_and(|c| CORE_PREFIXES.contains(&c));
+    if core || refuses.iter().any(|r| !r.is_empty() && start.starts_with(r.as_str())) {
+        return Err(SendRefusal::Prefix);
+    }
+    Ok(())
+}
+
+/// ESC, DEL, C1, and C0 other than newline, tab and CR.
+fn is_control(c: char) -> bool {
+    !matches!(c, '\n' | '\t' | '\r') && (c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c))
+}
+
+/// The bytes one delivery writes: the text as a bracketed paste (a CR, or a CR LF, becomes LF), then one Enter.
+pub fn paste(text: &str) -> Vec<u8> {
+    let body = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = Vec::with_capacity(body.len() + 13);
+    out.extend_from_slice(b"\x1b[200~");
+    out.extend_from_slice(body.as_bytes());
+    out.extend_from_slice(b"\x1b[201~\r");
+    out
+}
+
+/// The person's input as the draft bit reads it, chunk after chunk. A terminal's reply (focus, a mouse report, the
+/// cursor's position, device attributes, an OSC or DCS answer) changes nothing; a last key of Enter or Ctrl-C clears
+/// the draft; any other key sets it. A reply cut across two chunks is kept until it ends.
+#[derive(Debug, Default)]
+pub struct Keys {
+    partial: Vec<u8>,
+}
+
+/// An unfinished escape sequence longer than this is taken as keys.
+const PARTIAL_MAX: usize = 4096;
+
+impl Keys {
+    /// The draft after `data`: `Some(false)` when its last key is Enter or Ctrl-C, `Some(true)` after any other key,
+    /// `None` when it holds no key.
+    pub fn feed(&mut self, data: &[u8]) -> Option<bool> {
+        let mut buf = std::mem::take(&mut self.partial);
+        buf.extend_from_slice(data);
+        let mut last = None;
+        let mut i = 0;
+        while i < buf.len() {
+            match token(&buf[i..]) {
+                Token::Reply(n) => i += n,
+                Token::Key(n) => {
+                    let key = &buf[i..i + n];
+                    last = Some(!(key == b"\r" || key == b"\x03"));
+                    i += n;
+                }
+                Token::Partial if buf.len() - i > PARTIAL_MAX => {
+                    last = Some(true);
+                    i = buf.len();
+                }
+                Token::Partial => {
+                    self.partial = buf[i..].to_vec();
+                    break;
+                }
+            }
+        }
+        last
+    }
+}
+
+enum Token {
+    Reply(usize),
+    Key(usize),
+    Partial,
+}
+
+fn token(b: &[u8]) -> Token {
+    if b[0] != 0x1b || b.len() == 1 {
+        // A plain byte, or a lone Esc.
+        return Token::Key(1);
+    }
+    match b[1] {
+        b'[' => csi(b),
+        b']' => until_end(b, true),
+        b'P' => until_end(b, false),
+        b'O' if b.len() >= 3 => Token::Key(3),
+        b'O' => Token::Partial,
+        _ => Token::Key(2),
+    }
+}
+
+/// An OSC (ended by BEL or ST) or a DCS (ended by ST): a reply once ended.
+fn until_end(b: &[u8], bel: bool) -> Token {
+    for j in 2..b.len() {
+        if bel && b[j] == 0x07 {
+            return Token::Reply(j + 1);
+        }
+        if b[j] == 0x1b && b.get(j + 1) == Some(&b'\\') {
+            return Token::Reply(j + 2);
+        }
+    }
+    Token::Partial
+}
+
+fn csi(b: &[u8]) -> Token {
+    // ESC [ M and three bytes: an X10 mouse report.
+    if b.get(2) == Some(&b'M') {
+        return if b.len() >= 6 { Token::Reply(6) } else { Token::Partial };
+    }
+    let mut j = 2;
+    while j < b.len() && (0x20..=0x3f).contains(&b[j]) {
+        j += 1;
+    }
+    let Some(&end) = b.get(j) else { return Token::Partial };
+    if !(0x40..=0x7e).contains(&end) {
+        return Token::Key(j);
+    }
+    let params = &b[2..j];
+    let numbers = |p: &[u8]| !p.is_empty() && p.iter().all(|c| c.is_ascii_digit() || *c == b';');
+    let reply = match end {
+        // Focus in and out.
+        b'I' | b'O' => params.is_empty(),
+        // An SGR mouse report.
+        b'M' | b'm' => params.first() == Some(&b'<') && numbers(&params[1..]),
+        // The cursor's position: row;column.
+        b'R' => numbers(params) && params.iter().filter(|c| **c == b';').count() == 1,
+        // Device attributes, primary and secondary.
+        b'c' => matches!(params.first(), Some(b'?' | b'>')),
+        _ => false,
+    };
+    if reply { Token::Reply(j + 1) } else { Token::Key(j + 1) }
+}
+
+// ---- the queue -------------------------------------------------------------------------------------------------
+
+/// One agent as the gate reaches it: its project, the adapter's refused first signs, and its terminal.
+#[derive(Clone)]
+pub struct AgentLine {
+    pub project: ProjectId,
+    /// The run the terminal is on: a status of another run never lets a text into this one.
+    pub run: u32,
+    pub refuses: Vec<String>,
+    pub line: Arc<dyn Line>,
+}
+
+/// The terminal side of a delivery.
+pub trait Line: Send + Sync {
+    /// Writes `bytes` when `ok` says so of what the terminal shows, in one step under the viewers lock.
+    fn deliver(&self, bytes: &[u8], ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy>;
+    /// Signalled when the person's draft changes.
+    fn draft_changed(&self) -> Arc<tokio::sync::Notify>;
+}
+
+/// What the gate reaches outside itself.
+pub trait GatePorts: Send + Sync {
+    /// The agent of terminal `id`: `None` when it is not an agent's (no claim, no project, its run ended, its adapter
+    /// missing or off).
+    fn agent(&self, id: TerminalId) -> Option<AgentLine>;
+    /// A delivery was written: core's own `busy` until the adapter reports again.
+    fn delivered(&self, id: TerminalId, run: u32);
+    /// The tab's queue changed.
+    fn touch(&self, id: TerminalId);
+    /// The outcome to a plugin's backend, by an answered call that starts it; never to a plugin that is off.
+    fn to_plugin(&self, key: &HostKey, data: SendOutcomeData);
+    /// The outcome to the person's connection that sent it, if it is still open.
+    fn to_person(&self, connection: ConnectionId, data: AgentsOutcomeData);
+    /// A placement's backend and view, for the outcome of a send from its popover.
+    fn view_of(&self, placement: PlacementId) -> Option<(HostKey, String)>;
+    /// A plugin's name, as the queue's list shows it.
+    fn plugin_name(&self, plugin: &PluginId) -> String;
+    /// Runs the gate's own work (the tick) on the daemon's runtime.
+    fn spawn(&self, work: futures_util::future::BoxFuture<'static, ()>);
+    /// Sends a minute from one plugin.
+    fn sends_per_minute(&self) -> u32 {
+        SENDS_PER_MINUTE
+    }
+    fn now(&self) -> Instant;
+}
+
+/// A send's answer: its id, and its refusal when it was refused (its outcome follows the same way).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sent {
+    pub id: SendId,
+    pub refused: Option<SendRefusal>,
+}
+
+/// A send the gate cannot take as given: bad params, not a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadSend {
+    Blank,
+    /// A send id the gate did not mint for this connection and placement, or one already used.
+    UnknownSend,
+}
+
+struct Waiting {
+    id: SendId,
+    /// The run its agent was on when it was sent.
+    run: u32,
+    text: String,
+    origin: SendOrigin,
+    placement: Option<PlacementId>,
+}
+
+#[derive(Default)]
+struct Tab {
+    /// The run the latest report was of; 0 before the first.
+    run: u32,
+    /// The status the gate acts on; none before the first report.
+    status: Option<AgentStatus>,
+    armed: bool,
+    /// The adapter reported busy since the last delivery.
+    busy_seen: bool,
+    queue: VecDeque<Waiting>,
+    /// A tick is running for this tab.
+    ticking: bool,
+}
+
+struct Minted {
+    id: SendId,
+    connection: ConnectionId,
+    placement: PlacementId,
+    at: Instant,
+}
+
+/// What the tabs share: which tabs the gate knows, each plugin's count, the minted ids. Taken briefly and never while
+/// a tab's own lock is held, so a delivery waiting on one terminal holds up no other tab.
+#[derive(Default)]
+struct Core {
+    tabs: HashMap<TerminalId, Arc<Mutex<Tab>>>,
+    rates: HashMap<PluginId, VecDeque<Instant>>,
+    minted: VecDeque<Minted>,
+    next: u64,
+}
+
+impl Core {
+    fn mint(&mut self) -> SendId {
+        self.next += 1;
+        SendId(format!("send-{}", self.next))
+    }
+
+    fn tab(&mut self, id: TerminalId) -> Arc<Mutex<Tab>> {
+        self.tabs.entry(id).or_default().clone()
+    }
+
+    /// Counts a call of `plugin` at `now`; false when it is over the minute's cap.
+    fn count(&mut self, plugin: &PluginId, now: Instant, cap: u32) -> bool {
+        let calls = self.rates.entry(plugin.clone()).or_default();
+        while calls.front().is_some_and(|t| now.saturating_duration_since(*t) >= MINUTE) {
+            calls.pop_front();
+        }
+        calls.push_back(now);
+        calls.len() <= cap as usize
+    }
+
+    fn take_minted(
+        &mut self,
+        id: &SendId,
+        connection: ConnectionId,
+        placement: Option<PlacementId>,
+        now: Instant,
+    ) -> bool {
+        self.minted.retain(|m| now.saturating_duration_since(m.at) < MINTED_FOR);
+        let at = self
+            .minted
+            .iter()
+            .position(|m| &m.id == id && m.connection == connection && Some(m.placement) == placement);
+        at.and_then(|at| self.minted.remove(at)).is_some()
+    }
+}
+
+/// What the gate does once its locks are released.
+enum Effect {
+    Outcome { terminal: TerminalId, send: Waiting, outcome: SendOutcomeKind, reason: Option<SendReason> },
+    Delivered(TerminalId, u32),
+    Touch(TerminalId),
+    Tick(TerminalId),
+}
+
+fn settle(terminal: TerminalId, send: Waiting, why: DropReason) -> Effect {
+    let reason = Some(SendReason::Dropped(why));
+    Effect::Outcome { terminal, send, outcome: SendOutcomeKind::Dropped, reason }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().expect("gate lock")
+}
+
+/// What a send leaves for after its answer: a refusal's outcome, or the first try at delivering it. Run once the
+/// answer is on its way, so the sender knows the id before any outcome under it.
+pub struct Then(Box<dyn FnOnce() + Send>);
+
+impl Then {
+    pub fn run(self) {
+        (self.0)()
+    }
+}
+
+/// Texts waiting for their agents, one locked step per tab.
+#[derive(Default)]
+pub struct Gate {
+    inner: Arc<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    core: Mutex<Core>,
+    /// How many texts wait, per tab: a leaf lock, so a tab's list never waits for a delivery in progress.
+    counts: Mutex<HashMap<TerminalId, u16>>,
+    ports: OnceLock<Arc<dyn GatePorts>>,
+}
+
+impl Gate {
+    /// A gate with its ports.
+    pub fn with(ports: Arc<dyn GatePorts>) -> Gate {
+        let gate = Gate::default();
+        gate.wire(|| ports);
+        gate
+    }
+
+    /// Sets the gate's ports, once: nothing queues before the first send, which wires them.
+    pub fn wire(&self, ports: impl FnOnce() -> Arc<dyn GatePorts>) {
+        let _ = self.inner.ports.get_or_init(ports);
+    }
+
+    fn handle(&self) -> Gate {
+        Gate { inner: self.inner.clone() }
+    }
+
+    fn ports(&self) -> Option<Arc<dyn GatePorts>> {
+        self.inner.ports.get().cloned()
+    }
+
+    fn tab(&self, id: TerminalId) -> Option<Arc<Mutex<Tab>>> {
+        lock(&self.inner.core).tabs.get(&id).cloned()
+    }
+
+    fn tabs(&self) -> Vec<(TerminalId, Arc<Mutex<Tab>>)> {
+        lock(&self.inner.core).tabs.iter().map(|(id, t)| (*id, t.clone())).collect()
+    }
+
+    fn set_count(&self, id: TerminalId, len: usize) {
+        let mut counts = lock(&self.inner.counts);
+        if len == 0 {
+            counts.remove(&id);
+        } else {
+            counts.insert(id, u16::try_from(len).unwrap_or(u16::MAX));
+        }
+    }
+
+    /// A send, with what follows its answer done at once (see [`Gate::send_then`]).
+    pub fn send(&self, s: SendRequest, may: &dyn Fn(&ProjectId) -> bool) -> Result<Sent, BadSend> {
+        let (sent, then) = self.send_then(s, may)?;
+        then.run();
+        Ok(sent)
+    }
+
+    /// A send. Refused at once with its reason, or queued for its agent; either way the outcome follows, from
+    /// [`Then`]. `may` says whether the sender reaches a project; an agent it does not reach is refused as not an
+    /// agent, like an unknown one, before anything about the text is said.
+    pub fn send_then(&self, s: SendRequest, may: &dyn Fn(&ProjectId) -> bool) -> Result<(Sent, Then), BadSend> {
+        if is_blank(&s.text) {
+            return Err(BadSend::Blank);
+        }
+        let Some(ports) = self.ports() else { return Err(BadSend::UnknownSend) };
+        let now = ports.now();
+        let cap = ports.sends_per_minute();
+        let agent = ports.agent(s.terminal);
+        let run = agent.as_ref().map_or(0, |a| a.run);
+        let SendRequest { terminal, text, origin, send, placement } = s;
+        let (id, mut refused, tab) = {
+            let mut core = lock(&self.inner.core);
+            let id = match send {
+                Some(id) => {
+                    let SendOrigin::Person { conn } = &origin else { return Err(BadSend::UnknownSend) };
+                    if !core.take_minted(&id, *conn, placement, now) {
+                        return Err(BadSend::UnknownSend);
+                    }
+                    id
+                }
+                None => core.mint(),
+            };
+            let over = match &origin {
+                SendOrigin::Plugin(key) => !core.count(&key.plugin, now, cap),
+                SendOrigin::Person { .. } => false,
+            };
+            let refused = if over {
+                Some(SendRefusal::Limited)
+            } else {
+                match agent.filter(|a| may(&a.project)) {
+                    None => Some(SendRefusal::NotAnAgent),
+                    Some(a) => check_text(&text, &a.refuses).err(),
+                }
+            };
+            let tab = refused.is_none().then(|| core.tab(terminal));
+            (id, refused, tab)
+        };
+        let mut effects = Vec::new();
+        if let Some(tab) = tab {
+            let mut t = lock(&tab);
+            if t.queue.len() >= MAX_QUEUED {
+                refused = Some(SendRefusal::Limited);
+            } else {
+                t.queue.push_back(Waiting { id: id.clone(), run, text, origin: origin.clone(), placement });
+                self.set_count(terminal, t.queue.len());
+                effects.push(Effect::Touch(terminal));
+                if !t.ticking {
+                    t.ticking = true;
+                    effects.push(Effect::Tick(terminal));
+                }
+            }
+        }
+        self.run(&ports, effects);
+        let sent = Sent { id: id.clone(), refused };
+        let gate = self.handle();
+        let then = match refused {
+            Some(r) => {
+                let send = Waiting { id, run, text: String::new(), origin, placement };
+                let reason = Some(SendReason::Refused(r));
+                let e = Effect::Outcome { terminal, send, outcome: SendOutcomeKind::Refused, reason };
+                Then(Box::new(move || gate.run(&ports, vec![e])))
+            }
+            None => Then(Box::new(move || gate.try_deliver(terminal))),
+        };
+        Ok((sent, then))
+    }
+
+    /// Mints the id of a view's text before the person sends it: only `connection` may send under it, from
+    /// `placement`, once.
+    pub fn mint(&self, connection: ConnectionId, placement: PlacementId) -> SendId {
+        let now = self.ports().map_or_else(Instant::now, |p| p.now());
+        let mut core = lock(&self.inner.core);
+        let id = core.mint();
+        if core.minted.len() >= MINTED_MAX {
+            core.minted.pop_front();
+        }
+        core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now });
+        id
+    }
+
+    /// The status the gate acts on changed. An adapter's own busy then waiting re-arms it; core's own status never
+    /// does. A later run starts armed, and its predecessor's texts drop as closed.
+    pub fn report(&self, id: TerminalId, run: u32, eff: Effective) {
+        let tab = lock(&self.inner.core).tab(id);
+        let mut effects = Vec::new();
+        let queued = {
+            let mut t = lock(&tab);
+            if run < t.run {
+                return;
+            }
+            if run > t.run {
+                // The texts sent to an earlier run drop with it; those sent to this one (before its first report) wait.
+                let (old, kept): (VecDeque<Waiting>, VecDeque<Waiting>) =
+                    std::mem::take(&mut t.queue).into_iter().partition(|w| w.run < run);
+                t.queue = kept;
+                if !old.is_empty() {
+                    effects.extend(old.into_iter().map(|w| settle(id, w, DropReason::Closed)));
+                    self.set_count(id, t.queue.len());
+                    effects.push(Effect::Touch(id));
+                }
+                (t.run, t.armed, t.busy_seen) = (run, true, false);
+            }
+            t.status = Some(eff.status);
+            if eff.adapter_report {
+                match eff.status {
+                    AgentStatus::Busy => t.busy_seen = true,
+                    AgentStatus::Waiting if t.busy_seen => (t.armed, t.busy_seen) = (true, false),
+                    _ => {}
+                }
+            }
+            !t.queue.is_empty()
+        };
+        if let Some(ports) = self.ports() {
+            self.run(&ports, effects);
+        }
+        if queued {
+            self.try_deliver(id);
+        }
+    }
+
+    /// Writes the tab's oldest text if everything lets it: its run, waiting, armed, paste on, no draft.
+    pub fn try_deliver(&self, id: TerminalId) {
+        let Some(ports) = self.ports() else { return };
+        // Looked up before the tab's lock: under it, only the viewers lock is taken.
+        let Some(agent) = ports.agent(id) else { return };
+        let Some(tab) = self.tab(id) else { return };
+        let mut effects = Vec::new();
+        {
+            let mut t = lock(&tab);
+            let Some(next) = t.queue.front() else { return };
+            if t.status != Some(AgentStatus::Waiting) || !t.armed || t.run != agent.run {
+                return;
+            }
+            let bytes = paste(&next.text);
+            if agent.line.deliver(&bytes, &mut |v| v.bracketed_paste && !v.draft).is_err() {
+                return;
+            }
+            let sent = t.queue.pop_front().expect("a front");
+            self.set_count(id, t.queue.len());
+            (t.armed, t.busy_seen) = (false, false);
+            effects.push(Effect::Outcome {
+                terminal: id,
+                send: sent,
+                outcome: SendOutcomeKind::Delivered,
+                reason: None,
+            });
+            effects.push(Effect::Delivered(id, t.run));
+            effects.push(Effect::Touch(id));
+        }
+        self.run(&ports, effects);
+    }
+
+    /// Drops every text queued for terminal `id`. When its program ended, the gate forgets the tab.
+    pub fn drop_all(&self, id: TerminalId, why: DropReason) {
+        let tab = if why == DropReason::Closed { lock(&self.inner.core).tabs.remove(&id) } else { self.tab(id) };
+        let Some(tab) = tab else { return };
+        let queue = std::mem::take(&mut lock(&tab).queue);
+        self.set_count(id, 0);
+        let mut effects: Vec<Effect> = queue.into_iter().map(|w| settle(id, w, why)).collect();
+        if !effects.is_empty() {
+            effects.push(Effect::Touch(id));
+        }
+        if let Some(ports) = self.ports() {
+            self.run(&ports, effects);
+        }
+    }
+
+    /// Drops every text of one plugin, everywhere: it was turned off or lost its right. Its outcome reaches it only
+    /// if it is still on (the ports never start a plugin that is off), so call this once the plugin is off.
+    pub fn drop_sender(&self, plugin: &PluginId, why: DropReason) {
+        lock(&self.inner.core).rates.remove(plugin);
+        let mut effects = Vec::new();
+        for (id, tab) in self.tabs() {
+            let gone: VecDeque<Waiting> = {
+                let mut t = lock(&tab);
+                let theirs = |w: &Waiting| matches!(&w.origin, SendOrigin::Plugin(k) if &k.plugin == plugin);
+                let (gone, kept): (VecDeque<Waiting>, VecDeque<Waiting>) =
+                    std::mem::take(&mut t.queue).into_iter().partition(theirs);
+                t.queue = kept;
+                self.set_count(id, t.queue.len());
+                gone
+            };
+            if !gone.is_empty() {
+                effects.extend(gone.into_iter().map(|w| settle(id, w, why)));
+                effects.push(Effect::Touch(id));
+            }
+        }
+        if let Some(ports) = self.ports() {
+            self.run(&ports, effects);
+        }
+    }
+
+    /// Cancels one queued send: by the person (`by` none) any of them, by a plugin only its own. Unknown, settled or
+    /// another's: nothing happens, and the answer is the same.
+    pub fn cancel(&self, send: &SendId, by: Option<&PluginId>) {
+        let mine = |w: &Waiting| {
+            &w.id == send && by.is_none_or(|p| matches!(&w.origin, SendOrigin::Plugin(k) if &k.plugin == p))
+        };
+        let found = self.tabs().into_iter().find_map(|(id, tab)| {
+            let mut t = lock(&tab);
+            let at = t.queue.iter().position(mine)?;
+            let w = t.queue.remove(at)?;
+            self.set_count(id, t.queue.len());
+            Some((id, w))
+        });
+        if let (Some((id, w)), Some(ports)) = (found, self.ports()) {
+            self.run(&ports, vec![settle(id, w, DropReason::Cancelled), Effect::Touch(id)]);
+        }
+    }
+
+    /// How many texts wait for terminal `id`; never waits for a delivery in progress.
+    pub fn queued(&self, id: TerminalId) -> u16 {
+        lock(&self.inner.counts).get(&id).copied().unwrap_or(0)
+    }
+
+    /// The texts waiting for terminal `id`, oldest first, with their senders.
+    pub fn queue(&self, id: TerminalId) -> Vec<QueuedSend> {
+        let Some(tab) = self.tab(id) else { return Vec::new() };
+        let listed: Vec<(SendId, SendOrigin, String)> = lock(&tab)
+            .queue
+            .iter()
+            .map(|w| (w.id.clone(), w.origin.clone(), w.text.chars().take(PREVIEW).collect()))
+            .collect();
+        let ports = self.ports();
+        let name = |p: &PluginId| ports.as_ref().map_or_else(|| p.0.clone(), |ports| ports.plugin_name(p));
+        listed
+            .into_iter()
+            .map(|(send, origin, preview)| {
+                let from = match origin {
+                    SendOrigin::Person { .. } => QueuedFrom::You,
+                    SendOrigin::Plugin(key) => QueuedFrom::Plugin { name: name(&key.plugin), plugin: key.plugin },
+                };
+                QueuedSend { send, from, preview }
+            })
+            .collect()
+    }
+
+    /// Ends a tab's tick when nothing waits there any more.
+    fn still_ticking(&self, id: TerminalId) -> bool {
+        let Some(tab) = self.tab(id) else { return false };
+        let mut t = lock(&tab);
+        if t.queue.is_empty() {
+            t.ticking = false;
+        }
+        t.ticking
+    }
+
+    fn run(&self, ports: &Arc<dyn GatePorts>, effects: Vec<Effect>) {
+        for e in effects {
+            match e {
+                Effect::Outcome { terminal, send, outcome, reason } => {
+                    let Waiting { id, origin, placement, .. } = send;
+                    match origin {
+                        SendOrigin::Person { conn } => {
+                            ports.to_person(conn, AgentsOutcomeData { send: id.clone(), terminal, outcome, reason });
+                            if let Some((key, view)) = placement.and_then(|p| ports.view_of(p)) {
+                                let data =
+                                    SendOutcomeData { id, terminal, outcome, reason, placement, view: Some(view) };
+                                ports.to_plugin(&key, data);
+                            }
+                        }
+                        SendOrigin::Plugin(key) => {
+                            let data = SendOutcomeData { id, terminal, outcome, reason, placement: None, view: None };
+                            ports.to_plugin(&key, data);
+                        }
+                    }
+                }
+                Effect::Delivered(id, run) => ports.delivered(id, run),
+                Effect::Touch(id) => ports.touch(id),
+                Effect::Tick(id) => self.tick(ports, id),
+            }
+        }
+    }
+
+    /// Tries a tab's oldest text again every second and at each draft change, while something waits there.
+    fn tick(&self, ports: &Arc<dyn GatePorts>, id: TerminalId) {
+        let changed = ports.agent(id).map(|a| a.line.draft_changed());
+        let inner: Weak<Inner> = Arc::downgrade(&self.inner);
+        ports.spawn(Box::pin(async move {
+            loop {
+                match &changed {
+                    Some(changed) => {
+                        let _ = tokio::time::timeout(TICK, changed.notified()).await;
+                    }
+                    None => tokio::time::sleep(TICK).await,
+                }
+                let Some(inner) = inner.upgrade() else { return };
+                let gate = Gate { inner };
+                gate.try_deliver(id);
+                if !gate.still_ticking(id) {
+                    return;
+                }
+            }
+        }));
+    }
+}
+
+#[cfg(test)]
+#[path = "gate_tests.rs"]
+mod tests;
