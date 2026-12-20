@@ -192,6 +192,30 @@ class Compaction(unittest.TestCase):
         self.assertEqual(check.compact_status(t)[0], "INFO")
 
 
+class SubagentAsk(unittest.TestCase):
+    def test_an_ask_that_names_its_subagent_and_its_tool_after(self):
+        st, d = check.subagent_ask_status([
+            ("UserPromptSubmit", {}), ("PreToolUse", {"tool_name": "Agent"}),
+            ("PreToolUse", {"agent_id": "a1"}), ("PermissionRequest", {"agent_id": "a1"}),
+            ("PostToolUse", {"agent_id": "a1"}), ("Stop", {})])
+        self.assertEqual(st, "PASS")
+        self.assertIn("follows", d)
+
+    def test_no_tool_after_the_ask_is_said(self):
+        st, d = check.subagent_ask_status([("PermissionRequest", {"agent_id": "a1"}),
+                                           ("PostToolUse", {"agent_id": "a2"})])
+        self.assertEqual(st, "PASS")
+        self.assertIn("did not come", d)
+
+    def test_an_ask_without_agent_id_while_a_subagent_ran_is_info(self):
+        st, d = check.subagent_ask_status([("PreToolUse", {"agent_id": "a1"}), ("PermissionRequest", {})])
+        self.assertEqual(st, "INFO")
+        self.assertIn("without agent_id", d)
+
+    def test_no_subagent_is_info(self):
+        self.assertEqual(check.subagent_ask_status([("PermissionRequest", {}), ("Stop", {})])[0], "INFO")
+
+
 class Scrub(unittest.TestCase):
     def test_machine_names_and_the_run_folder_are_cut(self):
         got = check.machine_scrubbed([{"got": {"result": {"serverName": "m", "installationId": "i", "userAgent": "u",
