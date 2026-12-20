@@ -1,7 +1,8 @@
 # 0025. Plugin API 1.0: what it holds, and the freeze as code
 
 Status: accepted (2026-12-17, Step 3.3 design). Adds to foundations
-§3 and §5. Added to by ADR 0032 (a page never takes the keyboard by itself).
+§3 and §5. Added to by ADR 0032 (a page never takes the keyboard by itself) and ADR
+0033 (the agent adapter API and `ctx.agents`).
 
 ## Context
 Foundations listed the plugin API in a few lines. Before the design, the four largest v1 plugins (Team, Inbox with
