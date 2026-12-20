@@ -16,6 +16,7 @@ import {
   statusOf,
 } from "../backend/claude.ts";
 import type { LaunchInput } from "agentloft:plugin";
+import hookPayloads from "./fixtures/hook-payloads.json" with { type: "json" };
 
 function eq(actual: unknown, expected: unknown, msg?: string): void {
   const a = Deno.inspect(actual, { depth: 10 });
@@ -240,17 +241,13 @@ Deno.test("version_cache_key_is_path_and_version", async () => {
   eq(/^gate:[0-9a-f]{64}$/.test(a), true, a);
 });
 
-// Waits for the real CLI: the payloads Claude Code sends are recorded by the by-hand check (scrubbed, then committed as
-// fixtures/hook-payloads.json, a list of {event, payload, status}). Until then the tests above use payloads in the
-// documented shape.
-Deno.test({
-  name: "recorded_hook_payloads_map_to_their_statuses (waits for the real Claude Code's recorded payloads)",
-  ignore: true,
-  async fn() {
-    const url = new URL("./fixtures/hook-payloads.json", import.meta.url);
-    const recorded: { event: string; payload: Record<string, unknown>; status?: string }[] = JSON.parse(
-      await Deno.readTextFile(url),
-    );
-    for (const r of recorded) eq(statusOf(r.event, r.payload).status, r.status, r.event);
-  },
+// Recorded from the real Claude Code by the by-hand check: every hook payload of its sessions (a new one, a resume, a
+// resume of a gone session, an isolated one), with the status each event means. The home folder's name is replaced.
+Deno.test("recorded_hook_payloads_map_to_their_statuses", () => {
+  for (const r of hookPayloads as { event: string; payload: Record<string, unknown>; status?: string }[]) {
+    const got = statusOf(r.event, r.payload);
+    eq(got.status, r.status, r.event);
+    if (r.event === "SessionStart") eq(got.sessionId, r.payload.session_id, "SessionStart's session");
+  }
+  eq(hookPayloads.length > 20, true);
 });

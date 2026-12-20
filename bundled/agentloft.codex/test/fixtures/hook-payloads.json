@@ -1,0 +1,69 @@
+[
+  {
+    "run": "main",
+    "event": "SessionEnd",
+    "payload": {
+      "session_id": "01a2953a-f51d-78c0-88cd-4b38f4cc2d00",
+      "transcript_path": "/private/tmp/agent-cli-check-20261220-155205/work/codex-homes/live/sessions/2026/12/20/rollout-2026-12-20T15-53-18-01a2953a-f51d-78c0-88cd-4b38f4cc2d00.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "hook_event_name": "SessionEnd",
+      "reason": "other"
+    }
+  },
+  {
+    "run": "isolated",
+    "event": "SessionStart",
+    "payload": {
+      "session_id": "01a29542-90da-7932-b286-152ca65f693a",
+      "transcript_path": "/private/tmp/agent-cli-check-20261220-155205/work/codex-homes/isolated/sessions/2026/12/20/rollout-2026-12-20T16-01-37-01a29542-90da-7932-b286-152ca65f693a.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "hook_event_name": "SessionStart",
+      "model": "gpt-6.2-sol",
+      "permission_mode": "default",
+      "source": "startup"
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "isolated",
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "01a29542-90da-7932-b286-152ca65f693a",
+      "turn_id": "01a29542-a078-7c81-a89a-93a65a06d680",
+      "transcript_path": "/private/tmp/agent-cli-check-20261220-155205/work/codex-homes/isolated/sessions/2026/12/20/rollout-2026-12-20T16-01-37-01a29542-90da-7932-b286-152ca65f693a.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "hook_event_name": "UserPromptSubmit",
+      "model": "gpt-6.2-sol",
+      "permission_mode": "default",
+      "prompt": "Reply with exactly: DONE-ISO"
+    },
+    "status": "busy"
+  },
+  {
+    "run": "isolated",
+    "event": "Stop",
+    "payload": {
+      "session_id": "01a29542-90da-7932-b286-152ca65f693a",
+      "turn_id": "01a29542-a078-7c81-a89a-93a65a06d680",
+      "transcript_path": "/private/tmp/agent-cli-check-20261220-155205/work/codex-homes/isolated/sessions/2026/12/20/rollout-2026-12-20T16-01-37-01a29542-90da-7932-b286-152ca65f693a.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "hook_event_name": "Stop",
+      "model": "gpt-6.2-sol",
+      "permission_mode": "default",
+      "stop_hook_active": false,
+      "last_assistant_message": "DONE-ISO"
+    },
+    "status": "waiting"
+  },
+  {
+    "run": "isolated",
+    "event": "SessionEnd",
+    "payload": {
+      "session_id": "01a29542-90da-7932-b286-152ca65f693a",
+      "transcript_path": "/private/tmp/agent-cli-check-20261220-155205/work/codex-homes/isolated/sessions/2026/12/20/rollout-2026-12-20T16-01-37-01a29542-90da-7932-b286-152ca65f693a.jsonl",
+      "cwd": "/private/tmp/agent-cli-check-20261220-155205/work/proj",
+      "hook_event_name": "SessionEnd",
+      "reason": "other"
+    }
+  }
+]
