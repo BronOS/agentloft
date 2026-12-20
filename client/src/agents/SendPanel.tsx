@@ -155,20 +155,32 @@ export function SendPanel(p: SendPanelProps): ReactNode {
     place?.(el)
   }, [place, away])
   const ordered = orderTargets(p.targets, p.preselect)
-  // The person's pick while it can take the text; else the first that can, so an agent exiting under the panel
-  // never leaves Send waiting on it.
+  // Send goes only to the agent the person sees checked: the first that can take the text, fixed as the pick once
+  // shown, or the one they pick. It never moves to another on its own: when that one exits or its plugin stops,
+  // nothing is checked and Send waits for the person's next pick.
   const [picked, setPicked] = useState<number | null>(null)
-  const chosen = ordered.find((x) => x.terminal === picked && canTake(x.status)) ?? ordered.find((x) => canTake(x.status)) ?? null
-  // The second starts when the text is shown, so a text that comes late cannot be sent the moment it appears.
-  // Armed for one text: a new text starts its own second.
+  /** The agent checked for the person, not by them; a new one arms Send again. */
+  const [given, setGiven] = useState<number | null>(null)
+  const first = ordered.find((x) => canTake(x.status))?.terminal ?? null
+  useEffect(() => {
+    if (picked === null && first !== null) {
+      setPicked(first)
+      setGiven(first)
+    }
+  }, [picked, first])
+  const target = picked ?? first
+  const chosen = ordered.find((x) => x.terminal === target && canTake(x.status)) ?? null
+  // The second starts when the text is shown, so a text that comes late cannot be sent the moment it appears, and
+  // again when an agent is checked for the person, so a click meant for something else never sends to it. Armed for
+  // one text and that agent: a new text starts its own second. The person's own pick needs no second.
+  const arming = p.text === null ? null : `${given ?? ''} ${p.text}`
   const [armedFor, setArmedFor] = useState<string | null>(null)
   useEffect(() => {
-    if (p.text === null) return
-    const text = p.text
-    const timer = setTimeout(() => setArmedFor(text), ARM_MS)
+    if (arming === null) return
+    const timer = setTimeout(() => setArmedFor(arming), ARM_MS)
     return () => clearTimeout(timer)
-  }, [p.text])
-  const ready = p.text !== null && armedFor === p.text && chosen !== null
+  }, [arming])
+  const ready = arming !== null && armedFor === arming && chosen !== null
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -291,7 +303,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
             type="button"
             className={`al-primary sp-send${ready ? '' : ' arming'}`}
             aria-disabled={ready ? undefined : true}
-            title={ready ? undefined : 'Ready in a second'}
+            title={ready ? undefined : chosen ? 'Ready in a second' : 'Pick an agent to send to'}
             onKeyDown={sendKeys}
             onClick={() => ready && chosen && p.onSend(chosen.terminal)}
           >

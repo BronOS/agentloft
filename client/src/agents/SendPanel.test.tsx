@@ -166,13 +166,45 @@ describe('a panel left open', () => {
     expect(onSend).toHaveBeenCalledWith(1)
   })
 
-  it('moves to the next agent that can take it when the picked one exits', () => {
+  it('never moves to another agent on its own: when the picked one exits, Send waits for the person’s next pick', () => {
     const onSend = vi.fn()
     const { rerender } = render(<SendPanel {...base} onSend={onSend} />)
     act(() => vi.advanceTimersByTime(1000))
     rerender(<SendPanel {...base} targets={[t(1, 'webhooks', 'exited'), ...targets.slice(1)]} onSend={onSend} />)
+    expect(screen.queryByRole('button', { name: 'Send to rate limiter' })).toBeNull()
+    const send = screen.getByRole('button', { name: /^Send/ })
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(send)
+    expect(onSend).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('radio').filter((r) => (r as HTMLInputElement).checked)).toEqual([])
+    // The person picks another: that is theirs, and Send takes it at once.
+    fireEvent.click(screen.getByRole('radio', { name: /rate limiter/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' }))
     expect(onSend).toHaveBeenCalledWith(2)
+  })
+
+  it('the preselected agent stays the one: another coming to the top of the list does not take its place', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<SendPanel {...base} onSend={onSend} />)
+    act(() => vi.advanceTimersByTime(1000))
+    // migrations is preselected now (a new `to`), but the person saw webhooks checked.
+    rerender(<SendPanel {...base} preselect={5} onSend={onSend} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Send to/ }))
+    expect(onSend).toHaveBeenCalledWith(1)
+  })
+
+  it('an agent checked for the person after Send armed arms Send again: no click meant for nothing sends to it', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<SendPanel {...base} targets={[t(3, 'openapi types', 'exited')]} onSend={onSend} />)
+    act(() => vi.advanceTimersByTime(3000))
+    rerender(<SendPanel {...base} targets={[t(3, 'openapi types', 'exited'), t(1, 'webhooks', 'busy')]} onSend={onSend} />)
+    const send = screen.getByRole('button', { name: 'Send to webhooks' })
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(send)
+    expect(onSend).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(send)
+    expect(onSend).toHaveBeenCalledWith(1)
   })
 })
 
